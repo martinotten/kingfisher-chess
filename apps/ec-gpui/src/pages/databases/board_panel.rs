@@ -1,11 +1,12 @@
 //! Database panel of the analysis board: source and reference selection, and
 //! the Stats, Games and Options tabs.
 
+use super::panel_games::{GamesPage, panel_empty_state};
+use super::panel_notices::{panel_auth_warning, panel_no_database_warning};
+use super::panel_state::{DatabasePanelState, DbPanelSource, DbPanelTab, PANEL_PAGE_SIZE};
+use super::panel_stats::{format_count, opening_rows_from_positions};
 use super::widgets::dimmed_text;
-use super::{
-    DatabaseEntry, DatabasePanelState, DbPanelSource, DbPanelTab, PANEL_PAGE_SIZE, alert_box,
-    chip_button, format_count, opening_rows_from_positions, panel_empty_state,
-};
+use super::{DatabaseEntry, alert_box, chip_button};
 use crate::Workspace;
 use crate::i18n::text as t;
 use crate::theme;
@@ -74,7 +75,7 @@ impl Workspace {
             .min_w_0()
             .child(left);
         if panel.tab != DbPanelTab::Options {
-            let matches = format_count(self.panel_header_match_count());
+            let matches = format_count(panel.match_count());
             header = header.child(
                 div()
                     .whitespace_nowrap()
@@ -151,10 +152,10 @@ impl Workspace {
             .gap(px(8.))
             .w_full();
         if panel.source == DbPanelSource::Local && panel.reference.is_none() {
-            return body.child(self.panel_no_database_warning(cx));
+            return body.child(panel_no_database_warning(cx));
         }
         if panel.source.is_explorer() && self.panel_explorer_token().is_none() {
-            return body.child(self.panel_auth_warning(cx));
+            return body.child(panel_auth_warning(cx));
         }
         let error = match (panel.source, panel.tab) {
             (_, DbPanelTab::Options) => return body.child(self.panel_options_tab(cx)),
@@ -219,28 +220,26 @@ impl Workspace {
             let total = panel
                 .games_count
                 .map_or(games.len(), |count| count.max(0) as usize);
-            return self.panel_games_table(
+            let page = GamesPage {
                 games,
-                panel.games_page,
+                page: panel.games_page,
                 total,
-                panel.loading_games,
-                false,
-                cx,
-            );
+                loading: panel.loading_games,
+            };
+            return self.panel_games_table(&page, cx);
         }
         let games = &panel.explorer_games;
         let page_size = PANEL_PAGE_SIZE as usize;
         let pages = games.len().div_ceil(page_size).max(1);
         let page = panel.explorer_games_page.clamp(1, pages as i32);
         let visible = games.chunks(page_size).nth(page as usize - 1);
-        self.panel_games_table(
-            visible.unwrap_or_default(),
+        let page = GamesPage {
+            games: visible.unwrap_or_default(),
             page,
-            games.len(),
-            panel.explorer_loading,
-            true,
-            cx,
-        )
+            total: games.len(),
+            loading: panel.explorer_loading,
+        };
+        self.panel_games_table(&page, cx)
     }
 }
 

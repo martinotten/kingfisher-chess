@@ -2,8 +2,10 @@
 //! panel from in-memory data, and moves through their lists by keyboard.
 
 use super::page_tests::{Ui, check, expect, games, open_list, update};
+use super::panel_state::PANEL_DEBOUNCE_MS;
 use super::tests::{click_id, set_database_panel_tree};
 use super::*;
+use ec_db::PositionStats;
 use gpui::TestAppContext;
 
 fn key(ui: &mut Ui, key: &str) -> bool {
@@ -138,7 +140,7 @@ fn tournament_preview_pages_games_and_ranks_players(cx: &mut TestAppContext) {
     expect(ui, &[], &["db-tournament-game-12"]);
 }
 
-fn open_panel<'a>(cx: &'a mut TestAppContext, dir: &Path) -> Ui<'a> {
+pub(super) fn open_panel<'a>(cx: &'a mut TestAppContext, dir: &Path) -> Ui<'a> {
     let ui = open_list(cx, dir);
     set_database_panel_tree(&ui.0, ui.1, "1. e4 e5 *");
     ui.1.executor()
