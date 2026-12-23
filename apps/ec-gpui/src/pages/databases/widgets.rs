@@ -4,7 +4,7 @@ use crate::Workspace;
 use crate::i18n::text as t;
 use crate::theme;
 use crate::ui::button;
-use gpui::{Context, Div, Stateful, div, prelude::*, px};
+use gpui::{ClickEvent, Context, Div, Stateful, Window, div, prelude::*, px};
 
 /// Small dimmed text used for hints, paths and captions.
 pub(super) fn dimmed_text(content: impl IntoElement) -> Div {
@@ -34,8 +34,18 @@ pub(super) fn centered_message(message: impl IntoElement) -> Div {
         .child(message)
 }
 
-/// A button that returns the keyboard focus to the workspace before it runs
-/// `action`, so that shortcuts keep working after a click.
+/// Click listener that returns the keyboard focus to the workspace before it
+/// runs `action`, so that shortcuts keep working after a click.
+pub(super) fn focused(
+    action: impl Fn(&mut Workspace, &mut Context<Workspace>) + 'static,
+) -> impl Fn(&mut Workspace, &ClickEvent, &mut Window, &mut Context<Workspace>) + 'static {
+    move |view, _, window, cx| {
+        view.focus.focus(window, cx);
+        action(view, cx);
+    }
+}
+
+/// A button with a [`focused`] click listener.
 pub(super) fn action_button(
     label: &'static str,
     selector: &'static str,
@@ -44,10 +54,7 @@ pub(super) fn action_button(
 ) -> Stateful<Div> {
     button(label)
         .debug_selector(move || selector.into())
-        .on_click(cx.listener(move |view, _, window, cx| {
-            view.focus.focus(window, cx);
-            action(view, cx);
-        }))
+        .on_click(cx.listener(focused(action)))
 }
 
 /// [`action_button`] in the red style of destructive actions.
@@ -101,4 +108,9 @@ pub(super) fn dialog_title(label: &'static str) -> Div {
         .text_size(px(theme::scaled_font(theme::FONT_LG)))
         .font_weight(theme::WEIGHT_BOLD)
         .child(t(label))
+}
+
+/// Makes `element` findable in tests by an id that is only known at runtime.
+pub(super) fn with_selector(element: Stateful<Div>, id: String) -> Stateful<Div> {
+    element.debug_selector(|| id)
 }

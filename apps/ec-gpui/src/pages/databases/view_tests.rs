@@ -12,7 +12,7 @@ fn key(ui: &mut Ui, key: &str) -> bool {
     ui.0.update(ui.1, |view, cx| view.databases_key(key, cx))
 }
 
-fn open_view<'a>(cx: &'a mut TestAppContext, dir: &Path, tab: DbTab) -> Ui<'a> {
+pub(super) fn open_view<'a>(cx: &'a mut TestAppContext, dir: &Path, tab: DbTab) -> Ui<'a> {
     let mut ui = open_list(cx, dir);
     update(&mut ui, |view, _| {
         let path = view.databases.entries[0].path.clone();
@@ -39,7 +39,7 @@ fn open_view<'a>(cx: &'a mut TestAppContext, dir: &Path, tab: DbTab) -> Ui<'a> {
     ui
 }
 
-fn view_state(view: &mut Workspace) -> &mut DatabaseViewState {
+pub(super) fn view_state(view: &mut Workspace) -> &mut DatabaseViewState {
     view.databases.view.as_mut().unwrap()
 }
 

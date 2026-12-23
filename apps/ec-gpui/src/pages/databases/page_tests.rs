@@ -3,7 +3,7 @@
 
 use super::tests::{click_id, open_workspace};
 use super::*;
-use gpui::{TestAppContext, VisualTestContext, size};
+use gpui::{MouseButton, TestAppContext, VisualTestContext, size};
 
 pub(super) type Ui<'a> = (Entity<Workspace>, &'a mut VisualTestContext);
 
