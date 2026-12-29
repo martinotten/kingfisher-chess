@@ -1,0 +1,60 @@
+# Which package may depend on which, as fixed by ARCHITECTURE.md.
+# `external` is optional per package: missing means only `[restricted]` limits apply.
+
+[packages.kingfisher-domain]
+internal = []
+external = ["shakmaty", "pgn-reader", "serde", "thiserror"]
+dev-external = ["proptest", "serde_json"]
+
+[packages.kingfisher-app]
+internal = ["kingfisher-domain"]
+
+[packages.kingfisher-engine]
+internal = ["kingfisher-app", "kingfisher-domain"]
+
+[packages.kingfisher-duckdb]
+internal = ["kingfisher-app", "kingfisher-domain"]
+
+[packages.kingfisher-files]
+internal = ["kingfisher-app", "kingfisher-domain"]
+
+[packages.kingfisher-network]
+internal = ["kingfisher-app", "kingfisher-domain"]
+
+[packages.kingfisher-sound]
+internal = ["kingfisher-app", "kingfisher-domain"]
+
+[packages.kingfisher-ui]
+internal = ["kingfisher-app", "kingfisher-domain"]
+
+[packages.kingfisher-desktop]
+internal = [
+    "kingfisher-domain",
+    "kingfisher-app",
+    "kingfisher-engine",
+    "kingfisher-duckdb",
+    "kingfisher-files",
+    "kingfisher-network",
+    "kingfisher-sound",
+    "kingfisher-ui",
+]
+
+[packages.kingfisher-checks]
+internal = []
+
+[restricted]
+gpui = ["kingfisher-ui", "kingfisher-desktop"]
+gpui_platform = ["kingfisher-desktop"]
+duckdb = ["kingfisher-duckdb"]
+rusqlite = ["kingfisher-duckdb"]
+reqwest = ["kingfisher-network"]
+keyring = ["kingfisher-network"]
+rodio = ["kingfisher-sound"]
+tokio = [
+    "kingfisher-app",
+    "kingfisher-engine",
+    "kingfisher-duckdb",
+    "kingfisher-files",
+    "kingfisher-network",
+    "kingfisher-desktop",
+]
