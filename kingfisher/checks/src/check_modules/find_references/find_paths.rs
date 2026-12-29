@@ -113,7 +113,7 @@ pub(super) fn next_path_segment(tokens: &[TokenTree]) -> Option<(String, &[Token
 }
 
 pub(super) enum Resolved {
-    Local(Vec<String>), // pub(super) enum variants are visible
+    Local(Vec<String>),
     External(&'static str, Vec<String>),
 }
 
