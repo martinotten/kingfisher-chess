@@ -1,0 +1,212 @@
+//! Buttons in the four visual kinds plus an icon-only button with a label.
+
+use std::rc::Rc;
+
+use gpui::{App, ClickEvent, Div, Rgba, Role, SharedString, Stateful, Window, div, prelude::*, px};
+
+use super::Theme;
+use super::render_control::{MIN_HIT_SIZE, focus_ring, is_activation};
+
+/// The visual weight of a button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonKind {
+    /// The main action on a surface.
+    Primary,
+    /// A normal action.
+    Secondary,
+    /// A low-emphasis action without a border.
+    Quiet,
+    /// A destructive action.
+    Danger,
+}
+
+type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// A keyboard-accessible button builder.
+pub struct Button {
+    id: SharedString,
+    label: SharedString,
+    kind: ButtonKind,
+    icon: Option<SharedString>,
+    on_click: Option<ClickHandler>,
+}
+
+struct ButtonColors {
+    background: Rgba,
+    hover: Rgba,
+    text: Rgba,
+    border: Rgba,
+}
+
+struct ButtonShape {
+    id: SharedString,
+    label: SharedString,
+    body: SharedString,
+    is_icon: bool,
+    colors: ButtonColors,
+    theme: Theme,
+}
+
+fn colours(theme: &Theme, kind: ButtonKind) -> ButtonColors {
+    let palette = theme.palette;
+    match kind {
+        ButtonKind::Primary => ButtonColors {
+            background: palette.accent,
+            hover: palette.accent_hover,
+            text: palette.accent_text,
+            border: palette.accent,
+        },
+        ButtonKind::Secondary => ButtonColors {
+            background: palette.panel,
+            hover: palette.panel_hover,
+            text: palette.text,
+            border: palette.border,
+        },
+        ButtonKind::Quiet => ButtonColors {
+            background: palette.panel,
+            hover: palette.panel_hover,
+            text: palette.text,
+            border: palette.panel,
+        },
+        ButtonKind::Danger => ButtonColors {
+            background: palette.danger,
+            hover: palette.danger,
+            text: palette.danger_text,
+            border: palette.danger,
+        },
+    }
+}
+
+fn style_button(shape: ButtonShape) -> Stateful<Div> {
+    let theme = shape.theme;
+    let colors = shape.colors;
+    let debug_id = shape.id.to_string();
+    let width = if shape.is_icon {
+        32.0_f32.max(MIN_HIT_SIZE)
+    } else {
+        MIN_HIT_SIZE
+    };
+    let padding = if shape.is_icon {
+        theme.spacing.sm
+    } else {
+        theme.spacing.md
+    };
+    div()
+        .id(shape.id)
+        .debug_selector(move || debug_id)
+        .role(Role::Button)
+        .aria_label(shape.label)
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(32.0_f32.max(MIN_HIT_SIZE)))
+        .min_w(px(width))
+        .px(px(padding))
+        .rounded(px(theme.radius.sm))
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.background)
+        .text_color(colors.text)
+        .text_size(px(theme.text.md))
+        .tab_index(0)
+        .focus(focus_ring(theme))
+        .hover(move |style| style.bg(colors.hover).border_color(colors.hover))
+        .child(shape.body)
+}
+
+fn attach_handler(element: Stateful<Div>, handler: Option<ClickHandler>) -> Stateful<Div> {
+    let key_handler = handler.clone();
+    element
+        .on_key_down(move |event, window, cx| {
+            if !is_activation(event) {
+                return;
+            }
+            window.prevent_default();
+            if let Some(handler) = &key_handler {
+                handler(&ClickEvent::default(), window, cx);
+            }
+        })
+        .on_click(move |event, window, cx| {
+            if let Some(handler) = &handler {
+                handler(event, window, cx);
+            }
+        })
+}
+
+impl Button {
+    /// Creates a text button with an id and accessible label.
+    pub fn new(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        kind: ButtonKind,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            kind,
+            icon: None,
+            on_click: None,
+        }
+    }
+
+    /// Creates an icon-only button whose symbol is separate from its accessible label.
+    pub fn icon(
+        id: impl Into<SharedString>,
+        symbol: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            kind: ButtonKind::Quiet,
+            icon: Some(symbol.into()),
+            on_click: None,
+        }
+    }
+
+    /// Sets the click handler.
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+
+    /// Renders the button using the current global theme.
+    pub fn render(self, cx: &App) -> Stateful<Div> {
+        let theme = Theme::current(cx);
+        let colors = colours(&theme, self.kind);
+        let is_icon = self.icon.is_some();
+        let body = self.icon.unwrap_or_else(|| self.label.clone());
+        let shape = ButtonShape {
+            id: self.id,
+            label: self.label,
+            body,
+            is_icon,
+            colors,
+            theme,
+        };
+        attach_handler(style_button(shape), self.on_click)
+    }
+}
+
+/// Creates a button in one of the four visual kinds.
+pub fn button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    kind: ButtonKind,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    Button::new(id, label, kind).on_click(on_click)
+}
+
+/// Creates an icon-only button with an accessible label.
+pub fn icon_button(
+    id: impl Into<SharedString>,
+    symbol: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    Button::icon(id, symbol, label).on_click(on_click)
+}

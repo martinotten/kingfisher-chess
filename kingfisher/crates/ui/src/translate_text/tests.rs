@@ -1,0 +1,365 @@
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use gpui::TestAppContext;
+
+use super::*;
+use crate::translate_text::read_catalog;
+
+fn collect_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rust_files(&path, out);
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+}
+
+fn split_arguments(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, ch) in text.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(text.get(start..index).unwrap_or_default());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    if let Some(last) = text.get(start..) {
+        parts.push(last);
+    }
+    parts
+}
+
+fn balanced_body(after: &str) -> Option<&str> {
+    let mut depth = 1usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, ch) in after.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return after.get(..index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn string_literal(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    let inner = trimmed.strip_prefix('"')?.strip_suffix('"')?;
+    if inner.contains('"') {
+        return None;
+    }
+    Some(inner.to_owned())
+}
+
+fn keys_in_call(pattern: &str, source: &str, key_count: usize) -> Vec<String> {
+    let mut keys = Vec::new();
+    for (index, _) in source.match_indices(pattern) {
+        let after = source.get(index + pattern.len()..).unwrap_or_default();
+        let Some(body) = balanced_body(after) else {
+            continue;
+        };
+        let parts = split_arguments(body);
+        for part in parts.iter().skip(1).take(key_count) {
+            if let Some(key) = string_literal(part) {
+                keys.push(key);
+            }
+        }
+    }
+    keys
+}
+
+fn broad_scan(source: &str) -> Vec<(String, String)> {
+    let mut keys = Vec::new();
+    for (macro_name, pattern, count) in [
+        ("tr!", "tr!(", 1usize),
+        ("tr_args!", "tr_args!(", 1usize),
+        ("tr_plural!", "tr_plural!(", 2usize),
+    ] {
+        for key in keys_in_call(pattern, source, count) {
+            keys.push((macro_name.to_owned(), key));
+        }
+    }
+    keys
+}
+
+#[test]
+fn catalogues_contain_the_same_keys_and_placeholders() {
+    let english = read_catalog::keys(Language::English).expect("English catalogue parses");
+    let german = read_catalog::keys(Language::German).expect("German catalogue parses");
+    let english: BTreeSet<&str> = english.into_iter().collect();
+    let german: BTreeSet<&str> = german.into_iter().collect();
+    assert_eq!(english, german, "both catalogues must list the same keys");
+    for key in &english {
+        let en = translate(Language::English, key);
+        let de = translate(Language::German, key);
+        assert!(!en.is_empty(), "empty English text for {key}");
+        assert!(!de.is_empty(), "empty German text for {key}");
+        assert_eq!(
+            placeholders(en),
+            placeholders(de),
+            "placeholders differ for {key}"
+        );
+    }
+}
+
+fn placeholders(text: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('{') {
+        let after = rest.get(start + 1..).unwrap_or_default();
+        let Some(end) = after.find('}') else {
+            break;
+        };
+        names.insert(after.get(..end).unwrap_or_default().to_owned());
+        rest = after.get(end + 1..).unwrap_or_default();
+    }
+    names
+}
+
+#[test]
+fn source_scan_finds_every_used_key_in_both_catalogues() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    collect_rust_files(&root, &mut files);
+    let mut used = BTreeSet::new();
+    for path in &files {
+        if path.ends_with("translate_text/tests.rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(path).expect("source is readable");
+        for (macro_name, key) in broad_scan(&source) {
+            assert!(
+                key.contains('.') || !key.is_empty(),
+                "{macro_name} with empty key in {}",
+                path.display()
+            );
+            used.insert(key);
+        }
+    }
+    for language in [Language::English, Language::German] {
+        let entries: BTreeSet<String> = read_catalog::keys(language)
+            .expect("catalogue parses")
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let missing: Vec<&String> = used.difference(&entries).collect();
+        assert!(
+            missing.is_empty(),
+            "keys used without a {:?} translation: {missing:?}",
+            language
+        );
+        let unused: Vec<&String> = entries.difference(&used).collect();
+        assert!(
+            unused.is_empty(),
+            "catalogue entries not used in the ui sources: {unused:?}"
+        );
+    }
+}
+
+#[test]
+fn source_scanner_ignores_text_without_a_complete_call() {
+    let source = r#"let unused = "tr!(language, \"ignored.key\")"; "#;
+    assert!(broad_scan(source).is_empty());
+}
+
+#[test]
+fn source_scanner_reads_all_three_macro_forms() {
+    let source = r#"
+        tr!(lang, "one.key");
+        tr_args!(lang, "two.key", "name" => value);
+        tr_plural!(lang, "three.one", "three.other", count);
+    "#;
+    let keys: Vec<String> = broad_scan(source).into_iter().map(|(_, key)| key).collect();
+    assert_eq!(keys, vec!["one.key", "two.key", "three.one", "three.other"]);
+}
+
+#[test]
+fn translate_returns_the_language_text_and_falls_back() {
+    assert_eq!(translate(Language::English, "common.dismiss"), "Dismiss");
+    assert_eq!(translate(Language::German, "common.dismiss"), "Schließen");
+    assert_eq!(translate(Language::German, "no.such.key"), "no.such.key");
+}
+
+#[test]
+fn translate_with_replaces_known_placeholders_and_keeps_unknown_ones() {
+    let filled = translate_with(
+        Language::English,
+        "no.such.key.{first}.{second}.{first}",
+        &[("first", "A"), ("second", "B")],
+    );
+    assert_eq!(filled, "no.such.key.A.B.A");
+    assert_eq!(
+        translate_with(Language::English, "tail.{missing}", &[]),
+        "tail.{missing}"
+    );
+    assert_eq!(
+        translate_with(Language::English, "open.{name", &[("name", "x")]),
+        "open.{name"
+    );
+    assert_eq!(
+        translate_with(Language::English, "plain text", &[]),
+        "plain text"
+    );
+}
+
+#[test]
+fn plural_forms_choose_one_or_other_and_format_the_count() {
+    assert_eq!(
+        translate_plural(
+            Language::English,
+            "result.{count}.one",
+            "result.{count}.other",
+            1
+        ),
+        "result.1.one"
+    );
+    assert_eq!(
+        translate_plural(
+            Language::English,
+            "result.{count}.one",
+            "result.{count}.other",
+            1200
+        ),
+        "result.1,200.other"
+    );
+    assert_eq!(
+        translate_plural(
+            Language::German,
+            "result.{count}.one",
+            "result.{count}.other",
+            0
+        ),
+        "result.0.other"
+    );
+    assert_eq!(
+        translate_plural(
+            Language::German,
+            "result.{count}.one",
+            "result.{count}.other",
+            2500
+        ),
+        "result.2.500.other"
+    );
+}
+
+#[test]
+fn integers_use_language_specific_separators() {
+    assert_eq!(format_integer(Language::English, 1_234_567), "1,234,567");
+    assert_eq!(format_integer(Language::German, 1_234_567), "1.234.567");
+    assert_eq!(format_integer(Language::English, -1_000), "-1,000");
+    assert_eq!(format_integer(Language::German, -1_000), "-1.000");
+    assert_eq!(format_integer(Language::English, 999), "999");
+    assert_eq!(format_integer(Language::English, 0), "0");
+}
+
+#[test]
+fn decimals_use_language_specific_separators() {
+    assert_eq!(format_number(Language::English, 1234.5, 2), "1,234.50");
+    assert_eq!(format_number(Language::German, 1234.5, 2), "1.234,50");
+    assert_eq!(format_number(Language::English, -1234.5, 0), "-1,234");
+    assert_eq!(format_number(Language::German, 0.25, 3), "0,250");
+}
+
+#[test]
+fn non_finite_numbers_keep_their_textual_form() {
+    assert_eq!(
+        format_number(Language::English, f64::INFINITY, 2),
+        format!("{}", f64::INFINITY)
+    );
+    assert_eq!(
+        format_number(Language::German, f64::NAN, 2),
+        format!("{}", f64::NAN)
+    );
+}
+
+#[test]
+fn dates_are_ordered_for_each_language() {
+    let date = DateParts::new(2026, 12, 29).expect("valid date");
+    assert_eq!(format_date(Language::English, date), "December 29, 2026");
+    assert_eq!(format_date(Language::German, date), "29. Dezember 2026");
+    for month in 1..=12u8 {
+        let date = DateParts::new(2026, month, 1).expect("valid date");
+        assert!(!format_date(Language::English, date).starts_with(", "));
+        assert!(format_date(Language::German, date).starts_with("1. "));
+    }
+    let unknown = DateParts {
+        year: 2026,
+        month: 13,
+        day: 1,
+    };
+    assert_eq!(format_date(Language::English, unknown), " 1, 2026");
+}
+
+#[test]
+fn dates_are_validated() {
+    assert_eq!(DateParts::new(2026, 0, 1), Err(DateError::InvalidMonth));
+    assert_eq!(DateParts::new(2026, 13, 1), Err(DateError::InvalidMonth));
+    assert_eq!(DateParts::new(2026, 1, 0), Err(DateError::InvalidDay));
+    assert_eq!(DateParts::new(2026, 1, 32), Err(DateError::InvalidDay));
+    assert_eq!(
+        DateError::InvalidMonth.to_string(),
+        "month must be between 1 and 12"
+    );
+    assert_eq!(
+        DateError::InvalidDay.to_string(),
+        "day must be between 1 and 31"
+    );
+}
+
+#[test]
+fn language_codes_and_the_global_setting_work() {
+    assert_eq!(Language::default(), Language::English);
+    assert_eq!(Language::English.code(), "en");
+    assert_eq!(Language::German.code(), "de");
+}
+
+#[gpui::test]
+fn language_global_defaults_to_english_and_can_be_replaced(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        assert_eq!(Language::current(cx), Language::English);
+        Language::German.apply(cx);
+        assert_eq!(Language::current(cx), Language::German);
+    });
+}
