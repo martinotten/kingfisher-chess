@@ -51,7 +51,7 @@ pub struct FileChoiceStore {
 
 /// Opens the choice file inside the profile folder.
 ///
-/// An unreadable file is renamed to `choices.json.unreadable-<n>` and reported
+/// A file without valid content is renamed to `choices.json.unreadable-<n>` and reported
 /// through the notice. A file with a newer format number is reported and used
 /// from memory only, so the newer file is never overwritten.
 ///
@@ -154,10 +154,7 @@ fn load(path: &Path) -> Result<(State, Option<StoreNotice>), OpenError> {
         }
         Err(error) => return Err(OpenError::Inspect(error)),
     }
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(_) => return quarantine(path),
-    };
+    let bytes = fs::read(path).map_err(OpenError::Inspect)?;
     match parse(&bytes) {
         Ok(opened) => Ok(opened),
         Err(()) => quarantine(path),
@@ -372,20 +369,12 @@ mod tests {
     }
 
     #[test]
-    fn a_directory_at_the_choice_path_is_moved_to_a_backup() {
+    fn a_choice_path_that_cannot_be_read_right_now_is_an_error_and_stays_in_place() {
         let dir = tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
         fs::create_dir(&path).unwrap();
-        let (_, notice) = open(dir.path()).unwrap();
-        let backup = dir.path().join("choices.json.unreadable-1");
-        assert_eq!(
-            notice,
-            Some(StoreNotice::UnreadableFile {
-                backup: backup.clone()
-            })
-        );
-        assert!(backup.is_dir());
-        assert!(!path.exists());
+        assert!(matches!(open(dir.path()), Err(OpenError::Inspect(_))));
+        assert!(path.is_dir());
     }
 
     #[test]

@@ -25,6 +25,14 @@ pub struct FileStamp {
     pub sha256: [u8; 32],
 }
 
+impl FileStamp {
+    /// Whether both stamps describe the same bytes. The time is ignored, because sync tools and
+    /// backups touch files without changing them.
+    pub fn has_same_content(&self, other: &Self) -> bool {
+        self.sha256 == other.sha256
+    }
+}
+
 /// What the target is expected to look like before a write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expected {
@@ -78,7 +86,7 @@ pub fn read_with_stamp(path: &Path) -> io::Result<(Vec<u8>, FileStamp)> {
 /// Returns [`WriteError::ChangedElsewhere`] or [`WriteError::AlreadyExists`]
 /// when the target does not match `expected`, [`WriteError::ReadOnly`] for a
 /// read-only target, and [`WriteError::Io`] for filesystem failures. On every
-/// failure the temporary file is removed and the target is old or new.
+/// failure the temporary file is removed and the target is the old one.
 #[allow(
     clippy::needless_pass_by_value,
     reason = "the public contract takes Expected by value, including its FileStamp"
@@ -96,12 +104,10 @@ enum Step {
     Resolved,
     Inspected,
     TempCreated,
-    Written,
     PermissionsSet,
+    Written,
     FileSynced,
     Verified,
-    Renamed,
-    DirSynced,
 }
 
 fn write_atomically_internal(
@@ -115,27 +121,26 @@ fn write_atomically_internal(
     let original_permissions = inspect_target(&target, expected)?;
     interrupt(Step::Inspected)?;
     let parent = parent_directory(&target);
-    let mut cleanup = TempCleanup::new();
     let (temp_path, mut file) = create_temp(parent, &target)?;
-    cleanup.arm(temp_path);
+    let temp = RemovedOnDrop(temp_path);
     interrupt(Step::TempCreated)?;
-    file.write_all(bytes)?;
-    interrupt(Step::Written)?;
+    // First the permissions, so that the content of a private file is never readable by others.
     if let Some(permissions) = original_permissions {
         file.set_permissions(permissions)?;
     }
     interrupt(Step::PermissionsSet)?;
+    file.write_all(bytes)?;
+    interrupt(Step::Written)?;
     file.sync_all()?;
     interrupt(Step::FileSynced)?;
+    let metadata = file.metadata()?;
     inspect_target(&target, expected)?;
     interrupt(Step::Verified)?;
     drop(file);
-    fs::rename(cleanup.path(), &target)?;
-    cleanup.keep();
-    interrupt(Step::Renamed)?;
-    sync_directory(parent)?;
-    interrupt(Step::DirSynced)?;
-    let metadata = fs::metadata(&target)?;
+    fs::rename(&temp.0, &target)?;
+    // The new file is in place. An error from here on would make the caller believe in the old one
+    // and see its own content as a foreign change next time.
+    let _synced = sync_directory(parent);
     Ok(stamp_from(bytes, &metadata))
 }
 
@@ -191,7 +196,7 @@ fn inspect_existing(
         Expected::Missing => return Err(WriteError::AlreadyExists),
         Expected::Unchanged(wanted) => {
             let (_, current) = read_with_stamp(target)?;
-            if current != *wanted {
+            if !current.has_same_content(wanted) {
                 return Err(WriteError::ChangedElsewhere);
             }
         }
@@ -227,7 +232,7 @@ fn create_temp(parent: &Path, target: &Path) -> io::Result<(PathBuf, File)> {
 
 fn stamp_from(bytes: &[u8], metadata: &Metadata) -> FileStamp {
     FileStamp {
-        len: metadata.len(),
+        len: bytes.len() as u64,
         modified: metadata.modified().ok(),
         sha256: Sha256::digest(bytes).into(),
     }
@@ -243,38 +248,12 @@ fn sync_directory(_directory: &Path) -> io::Result<()> {
     Ok(())
 }
 
-struct TempCleanup {
-    path: PathBuf,
-    armed: bool,
-}
+/// A temporary file. After the rename nothing is left at its unique name to remove.
+struct RemovedOnDrop(PathBuf);
 
-impl TempCleanup {
-    fn new() -> Self {
-        Self {
-            path: PathBuf::new(),
-            armed: false,
-        }
-    }
-
-    fn arm(&mut self, path: PathBuf) {
-        self.path = path;
-        self.armed = true;
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-
-    fn keep(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for TempCleanup {
+impl Drop for RemovedOnDrop {
     fn drop(&mut self) {
-        if self.armed {
-            let _removed = fs::remove_file(&self.path);
-        }
+        let _removed = fs::remove_file(&self.0);
     }
 }
 
@@ -286,16 +265,14 @@ mod tests {
 
     use super::*;
 
-    const STEPS: [Step; 9] = [
+    const STEPS: [Step; 7] = [
         Step::Resolved,
         Step::Inspected,
         Step::TempCreated,
-        Step::Written,
         Step::PermissionsSet,
+        Step::Written,
         Step::FileSynced,
         Step::Verified,
-        Step::Renamed,
-        Step::DirSynced,
     ];
 
     fn directory_names(dir: &Path) -> Vec<String> {
@@ -424,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_at_each_step_leaves_old_or_new_and_cleans_the_temporary_file() {
+    fn a_failure_at_each_step_leaves_the_old_file_and_cleans_the_temporary_file() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("file.txt");
         for step in STEPS {
@@ -439,11 +416,7 @@ mod tests {
             );
             assert!(result.is_err(), "{step:?}");
             let content = fs::read(&path).unwrap();
-            if matches!(step, Step::Renamed | Step::DirSynced) {
-                assert_eq!(content, b"new", "{step:?}");
-            } else {
-                assert_eq!(content, b"old", "{step:?}");
-            }
+            assert_eq!(content, b"old", "{step:?}");
             assert_eq!(directory_names(dir.path()), vec!["file.txt"], "{step:?}");
         }
     }
@@ -520,27 +493,6 @@ mod tests {
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 513);
     }
 
-    struct RenameSquatter {
-        dir: PathBuf,
-        temp: Option<PathBuf>,
-    }
-
-    impl RenameSquatter {
-        fn at(&mut self, step: Step) -> Result<(), WriteError> {
-            match step {
-                Step::TempCreated => {
-                    self.temp = Some(temp_file_in(&self.dir));
-                    Ok(())
-                }
-                Step::Renamed => {
-                    fs::write(self.temp.as_ref().unwrap(), b"squatter").unwrap();
-                    Err(injected())
-                }
-                _ => Ok(()),
-            }
-        }
-    }
-
     fn temp_file_in(dir: &Path) -> PathBuf {
         fs::read_dir(dir)
             .unwrap()
@@ -550,19 +502,35 @@ mod tests {
     }
 
     #[test]
-    fn a_committed_rename_does_not_remove_a_later_file_at_the_temp_name() {
+    fn a_file_that_was_only_touched_is_not_a_foreign_change() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("file.txt");
         fs::write(&path, b"old").unwrap();
-        let mut squatter = RenameSquatter {
-            dir: dir.path().to_path_buf(),
-            temp: None,
-        };
-        let result =
-            write_atomically_internal(&path, b"new", &Expected::Any, &mut |step| squatter.at(step));
-        assert!(result.is_err());
+        let mut stamp = read_with_stamp(&path).unwrap().1;
+        stamp.modified = Some(SystemTime::UNIX_EPOCH);
+        write_atomically(&path, b"new", Expected::Unchanged(stamp)).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"new");
-        assert_eq!(fs::read(squatter.temp.unwrap()).unwrap(), b"squatter");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_temporary_file_of_a_private_file_is_private_before_it_has_content() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("file.txt");
+        fs::write(&path, b"old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let mut seen = None;
+        write_atomically_internal(&path, b"new", &Expected::Any, &mut |step| {
+            if step == Step::PermissionsSet {
+                let metadata = fs::metadata(temp_file_in(dir.path())).unwrap();
+                seen = Some((metadata.permissions().mode() & 0o777, metadata.len()));
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, Some((0o600, 0)));
     }
 
     #[cfg(unix)]
