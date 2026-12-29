@@ -3023,6 +3023,7 @@ dependencies = [
  "gpui",
  "kingfisher-app",
  "kingfisher-domain",
+ "thiserror 2.0.27",
 ]
 
 [[package]]

@@ -1,7 +1,5 @@
 //! Opens the empty Kingfisher window and provides its root view.
 
-use std::fmt;
-
 use gpui::{
     AppContext as _, AsyncApp, Bounds, Context, Render, Role, SharedString, TitlebarOptions,
     Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, rgb, size,
@@ -37,31 +35,10 @@ impl Render for KingfisherView {
 }
 
 /// The reason the Kingfisher window could not be opened.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("could not open the Kingfisher window: {source}")]
 pub struct OpenWindowError {
-    source: Box<dyn std::error::Error + Send + Sync + 'static>,
-}
-
-impl OpenWindowError {
-    fn new(source: Box<dyn std::error::Error + Send + Sync + 'static>) -> Self {
-        Self { source }
-    }
-}
-
-impl fmt::Display for OpenWindowError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "could not open the Kingfisher window: {}",
-            self.source
-        )
-    }
-}
-
-impl std::error::Error for OpenWindowError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(self.source.as_ref())
-    }
+    source: Box<dyn std::error::Error + Send + Sync>,
 }
 
 /// Opens the Kingfisher window with its title, initial size and minimum size.
@@ -82,9 +59,9 @@ pub async fn open_window(cx: &AsyncApp) -> Result<WindowHandle<KingfisherView>, 
         ..Default::default()
     });
     let opening = cx.open_window(options, |_, cx| cx.new(|_| KingfisherView));
-    opening
-        .await
-        .map_err(|error| OpenWindowError::new(error.into()))
+    opening.await.map_err(|error| OpenWindowError {
+        source: error.into(),
+    })
 }
 
 #[cfg(test)]
