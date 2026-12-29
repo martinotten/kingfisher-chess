@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/domain",
+    "crates/app",
+    "crates/ui",
+    "crates/desktop",
+    "crates/adapters/engine",
+    "crates/adapters/duckdb",
+    "crates/adapters/files",
+    "crates/adapters/network",
+    "crates/adapters/sound",
+    "checks",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+kingfisher-domain = { path = "crates/domain" }
+kingfisher-app = { path = "crates/app" }
+kingfisher-ui = { path = "crates/ui" }
+kingfisher-engine = { path = "crates/adapters/engine" }
+kingfisher-duckdb = { path = "crates/adapters/duckdb" }
+kingfisher-files = { path = "crates/adapters/files" }
+kingfisher-network = { path = "crates/adapters/network" }
+kingfisher-sound = { path = "crates/adapters/sound" }
+gpui = "=0.3.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+cognitive_complexity = "warn"
+too_many_lines = "warn"
+too_many_arguments = "warn"
+excessive_nesting = "warn"
+large_futures = "warn"
+needless_pass_by_value = "warn"
+redundant_clone = "warn"
+let_underscore_must_use = "warn"
+await_holding_lock = "warn"
+wildcard_imports = "warn"
+allow_attributes_without_reason = "warn"
+
+[profile.dev]
+debug = 0

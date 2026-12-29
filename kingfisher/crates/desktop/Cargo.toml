@@ -1,0 +1,25 @@
+[package]
+name = "kingfisher-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "kingfisher"
+path = "src/main.rs"
+
+[dependencies]
+kingfisher-app.workspace = true
+kingfisher-domain.workspace = true
+kingfisher-ui.workspace = true
+kingfisher-engine.workspace = true
+kingfisher-duckdb.workspace = true
+kingfisher-files.workspace = true
+kingfisher-network.workspace = true
+kingfisher-sound.workspace = true
+gpui.workspace = true
