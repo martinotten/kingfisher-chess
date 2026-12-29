@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use crate::report_finding::{Finding, Severity};
 
-use super::define_model::{ComposerEntry, Config, SharedEntry, Workspace, find_crate};
+use super::read_modules::{Workspace, find_crate};
+use super::read_register::{ComposerEntry, Config, SharedEntry};
 
 /// Checks registrations, their users and their wording.
 pub(crate) fn judge_register(workspace: &Workspace, config: &Config) -> Vec<Finding> {
@@ -201,10 +202,10 @@ fn register_finding(rule: &'static str, line: Option<usize>, message: String) ->
 }
 
 #[cfg(test)]
-mod test_private {
+mod tests {
     use std::path::PathBuf;
 
-    use crate::check_modules::define_model::Reference;
+    use crate::check_modules::find_references::Reference;
 
     use super::*;
 

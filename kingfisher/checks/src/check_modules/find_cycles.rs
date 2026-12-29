@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use crate::report_finding::{Finding, Severity};
 
-use super::define_model::{CRATES, Workspace};
+use super::find_references::Reference;
+use super::read_modules::{CRATES, Workspace};
 
 type EdgeLocation = (PathBuf, usize);
 type EdgeMap = BTreeMap<(String, String), EdgeLocation>;
@@ -84,7 +85,7 @@ fn add_edge(
     adjacency: &mut Adjacency,
     edges: &mut EdgeMap,
     pair: (&str, &str),
-    reference: &super::define_model::Reference,
+    reference: &Reference,
 ) {
     let (source, target) = pair;
     let key = (source.to_owned(), target.to_owned());
@@ -179,15 +180,17 @@ fn cycle_findings(crate_short: &str, cycles: &BTreeMap<Vec<String>, EdgeLocation
 }
 
 #[cfg(test)]
-mod test_private {
+mod tests {
+    use crate::check_modules::read_modules::ModuleInfo;
+
     use super::*;
 
     fn segs(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|part| (*part).to_owned()).collect()
     }
 
-    fn module(crate_short: &'static str, path: &[&str]) -> super::super::define_model::ModuleInfo {
-        super::super::define_model::ModuleInfo {
+    fn module(crate_short: &'static str, path: &[&str]) -> ModuleInfo {
+        ModuleInfo {
             crate_short,
             path: segs(path),
             file: PathBuf::from("x.rs"),
@@ -203,9 +206,9 @@ mod test_private {
             Option<&'static str>,
         ),
         member: &[&str],
-    ) -> super::super::define_model::Reference {
+    ) -> Reference {
         let (from_crate, from_top, target_crate, target_module) = ends;
-        super::super::define_model::Reference {
+        Reference {
             from_crate,
             from_top: from_top.map(str::to_owned),
             file: PathBuf::from("x.rs"),

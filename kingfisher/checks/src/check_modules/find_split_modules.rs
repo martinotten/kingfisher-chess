@@ -7,8 +7,8 @@ use syn::visit::Visit;
 
 use crate::report_finding::{Finding, Severity};
 
-use super::define_model::{Config, Workspace, find_crate};
-use super::read_modules::module_items;
+use super::read_modules::{Workspace, find_crate, module_items};
+use super::read_register::Config;
 
 /// Reports shared modules whose users and public items split into components.
 pub(crate) fn find_split_modules(workspace: &Workspace, config: &Config) -> Vec<Finding> {
@@ -376,10 +376,10 @@ fn display_label(label: &str) -> String {
 }
 
 #[cfg(test)]
-mod test_private {
+mod tests {
     use std::path::PathBuf;
 
-    use crate::check_modules::define_model::Reference;
+    use crate::check_modules::find_references::Reference;
 
     use super::*;
 

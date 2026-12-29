@@ -8,16 +8,154 @@ use syn::spanned::Spanned;
 
 use crate::report_finding::CheckError;
 
-use super::define_model::{CRATES, CrateSpec, ModuleInfo, SourceFile, Workspace};
+use super::find_references::{GlobUse, Reference};
+
+/// One crate the module rules look at.
+pub(crate) struct CrateSpec {
+    pub(crate) short: &'static str,
+    pub(crate) folder: &'static str,
+    pub(crate) check_imports: bool,
+}
+
+/// Crates named in the architecture table, in a stable order.
+pub(crate) const CRATES: [CrateSpec; 10] = [
+    CrateSpec {
+        short: "domain",
+        folder: "crates/domain",
+        check_imports: true,
+    },
+    CrateSpec {
+        short: "app",
+        folder: "crates/app",
+        check_imports: true,
+    },
+    CrateSpec {
+        short: "ui",
+        folder: "crates/ui",
+        check_imports: true,
+    },
+    CrateSpec {
+        short: "engine",
+        folder: "crates/adapters/engine",
+        check_imports: true,
+    },
+    CrateSpec {
+        short: "duckdb",
+        folder: "crates/adapters/duckdb",
+        check_imports: true,
+    },
+    CrateSpec {
+        short: "files",
+        folder: "crates/adapters/files",
+        check_imports: true,
+    },
+    CrateSpec {
+        short: "network",
+        folder: "crates/adapters/network",
+        check_imports: true,
+    },
+    CrateSpec {
+        short: "sound",
+        folder: "crates/adapters/sound",
+        check_imports: true,
+    },
+    CrateSpec {
+        short: "desktop",
+        folder: "crates/desktop",
+        check_imports: false,
+    },
+    CrateSpec {
+        short: "checks",
+        folder: "checks",
+        check_imports: false,
+    },
+];
+
+/// Finds the crate with a short name.
+pub(crate) fn find_crate(short: &str) -> Option<&'static CrateSpec> {
+    CRATES.iter().find(|spec| spec.short == short)
+}
+
+/// Maps a library name such as `kingfisher_domain` to its short crate name.
+pub(crate) fn crate_short_from_lib(name: &str) -> Option<&'static str> {
+    match name {
+        "kingfisher_domain" => Some("domain"),
+        "kingfisher_app" => Some("app"),
+        "kingfisher_ui" => Some("ui"),
+        "kingfisher_engine" => Some("engine"),
+        "kingfisher_duckdb" => Some("duckdb"),
+        "kingfisher_files" => Some("files"),
+        "kingfisher_network" => Some("network"),
+        "kingfisher_sound" => Some("sound"),
+        "kingfisher_desktop" => Some("desktop"),
+        "kingfisher_checks" => Some("checks"),
+        _ => None,
+    }
+}
+
+/// Whether a name is a workspace library crate name.
+pub(crate) fn is_workspace_lib(name: &str) -> bool {
+    crate_short_from_lib(name).is_some()
+}
+
+/// A parsed source file.
+pub(crate) struct SourceFile {
+    pub(crate) crate_short: &'static str,
+    pub(crate) rel_path: PathBuf,
+    pub(crate) base_path: Vec<String>,
+    pub(crate) is_tests_file: bool,
+    pub(crate) syntax: syn::File,
+}
+
+/// A module found from a file or an inline declaration.
+#[derive(Clone, Debug)]
+pub(crate) struct ModuleInfo {
+    pub(crate) crate_short: &'static str,
+    pub(crate) path: Vec<String>,
+    pub(crate) file: PathBuf,
+    pub(crate) line: usize,
+}
+
+impl ModuleInfo {
+    /// The last path segment, which is the module's own name.
+    pub(crate) fn name(&self) -> &str {
+        self.path.last().map(String::as_str).unwrap_or_default()
+    }
+}
+
+/// Everything read from the workspace before rules are judged.
+pub(crate) struct Workspace {
+    pub(crate) files: Vec<SourceFile>,
+    pub(crate) modules: Vec<ModuleInfo>,
+    pub(crate) references: Vec<Reference>,
+    pub(crate) globs: Vec<GlobUse>,
+}
+
+impl Workspace {
+    /// Whether a crate has a top-level module with this name.
+    pub(crate) fn has_top_module(&self, crate_short: &str, module: &str) -> bool {
+        self.modules.iter().any(|info| {
+            info.crate_short == crate_short && info.path.len() == 1 && info.name() == module
+        })
+    }
+
+    /// The first module entry for a crate and top-level name.
+    pub(crate) fn top_module(&self, crate_short: &str, module: &str) -> Option<&ModuleInfo> {
+        self.modules.iter().find(|info| {
+            info.crate_short == crate_short && info.path.len() == 1 && info.name() == module
+        })
+    }
+}
 
 /// Reads and parses every `.rs` file below each crate's `src` folder.
 pub(crate) fn read_modules(root: &Path) -> Result<Workspace, CheckError> {
     let mut files = Vec::new();
     for spec in &CRATES {
         let src = root.join(spec.folder).join("src");
-        if !src.is_dir() {
-            continue;
-        }
+        let _ = fs::read_dir(&src).map_err(|source| CheckError::Read {
+            path: src.clone(),
+            source,
+        })?;
         let mut paths = Vec::new();
         collect_rs_files(&src, Path::new(""), &mut paths)?;
         paths.sort();
@@ -229,7 +367,7 @@ fn collect_item_mods(
 }
 
 #[cfg(test)]
-mod test_private {
+mod tests {
     use super::*;
 
     fn segs(parts: &[&str]) -> Vec<String> {

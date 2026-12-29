@@ -6,18 +6,21 @@ use std::path::Path;
 use tempfile::TempDir;
 
 use crate::check_modules::check_modules;
+use crate::check_modules::read_modules::CRATES;
 use crate::report_finding::Finding;
 
 const BASE_CONFIG: &str = r#"verbs = [
-    "analyse", "apply", "cancel", "check", "choose", "close", "create", "define",
+    "analyse", "apply", "cancel", "check", "choose", "close", "count", "create",
     "do", "edit", "filter", "find", "format", "handle", "import", "judge", "list",
     "load", "manage", "move", "open", "perform", "play", "process", "query",
-    "read", "render", "report", "run", "save", "search", "set", "show", "start",
+    "read", "render", "report", "run", "save", "search", "show", "start",
     "stop", "store", "validate", "verify",
 ]
 forbidden = [
     "utils", "util", "misc", "tools", "helpers", "common", "shared",
-    "base", "core", "models", "types", "prelude",
+    "base", "core", "models", "types", "prelude", "model", "type", "helper",
+    "tool", "constants", "consts", "globals", "manager", "handler", "service",
+    "services",
 ]
 roles = ["port", "error", "tests"]
 "#;
@@ -31,6 +34,14 @@ pub(crate) fn workspace() -> TempDir {
 pub(crate) fn workspace_with(extra: &str) -> TempDir {
     let dir = tempfile::tempdir().expect("temp workspace");
     write_file(dir.path(), "quality/modules.toml", &config_text(extra));
+    for spec in &CRATES {
+        write_file(
+            dir.path(),
+            &format!("{}/src/lib.rs", spec.folder),
+            "//! Crate.
+",
+        );
+    }
     dir
 }
 

@@ -1,10 +1,11 @@
 //! Names of modules, imports between them and the register of shared modules.
 
-mod define_model;
 mod find_cycles;
 mod find_references;
 mod find_split_modules;
 mod judge_imports;
+mod judge_module_crate;
+mod judge_module_path;
 mod judge_names;
 mod judge_register;
 mod read_modules;
@@ -24,9 +25,10 @@ use crate::report_finding::{CheckError, Finding};
 /// Returns an error when the workspace cannot be read.
 pub fn check_modules(root: &Path) -> Result<Vec<Finding>, CheckError> {
     let config = read_register::read_register(root)?;
+    let mut findings = judge_module_crate::judge_module_crates(root)?;
     let mut workspace = read_modules::read_modules(root)?;
     find_references::collect_references(&mut workspace);
-    let mut findings = Vec::new();
+    findings.extend(judge_module_path::judge_module_paths(&workspace));
     findings.extend(judge_names::judge_names(&workspace, &config));
     findings.extend(judge_imports::judge_crate_roots(&workspace));
     findings.extend(judge_imports::judge_globs(&workspace));

@@ -8,7 +8,68 @@ use serde::Deserialize;
 
 use crate::report_finding::CheckError;
 
-use super::define_model::{ComposerEntry, Config, SharedEntry};
+/// The register in `quality/modules.toml`.
+#[derive(Clone, Debug)]
+pub(crate) struct Config {
+    pub(crate) verbs: BTreeSet<String>,
+    pub(crate) forbidden: BTreeSet<String>,
+    pub(crate) roles: BTreeSet<String>,
+    pub(crate) shared: Vec<SharedEntry>,
+    pub(crate) composer: Vec<ComposerEntry>,
+}
+
+/// A registered shared module.
+#[derive(Clone, Debug)]
+pub(crate) struct SharedEntry {
+    pub(crate) module: String,
+    pub(crate) rule: String,
+    pub(crate) users: Vec<String>,
+    pub(crate) line: Option<usize>,
+}
+
+/// A registered composer module.
+#[derive(Clone, Debug)]
+pub(crate) struct ComposerEntry {
+    pub(crate) module: String,
+    pub(crate) reason: String,
+    pub(crate) line: Option<usize>,
+}
+
+/// What kind a top-level module has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ModuleKind {
+    /// A flow, the default.
+    Flow,
+    /// A registered shared module.
+    Shared,
+    /// A registered composer.
+    Composer,
+}
+
+impl Config {
+    /// Looks up whether a top-level module is registered as shared.
+    pub(crate) fn is_shared(&self, crate_short: &str, module: &str) -> bool {
+        let full = format!("{crate_short}::{module}");
+        self.shared.iter().any(|entry| entry.module == full)
+    }
+
+    /// Looks up whether a top-level module is registered as a composer.
+    pub(crate) fn is_composer(&self, crate_short: &str, module: &str) -> bool {
+        let full = format!("{crate_short}::{module}");
+        self.composer.iter().any(|entry| entry.module == full)
+    }
+
+    /// The kind of a top-level module.
+    pub(crate) fn kind(&self, crate_short: &str, module: &str) -> ModuleKind {
+        if self.is_composer(crate_short, module) {
+            ModuleKind::Composer
+        } else if self.is_shared(crate_short, module) {
+            ModuleKind::Shared
+        } else {
+            ModuleKind::Flow
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -129,7 +190,7 @@ fn is_module_line(trimmed: &str) -> bool {
 }
 
 #[cfg(test)]
-mod test_private {
+mod tests {
     use super::*;
 
     #[test]

@@ -324,3 +324,52 @@ fn references_to_another_module_are_not_split_users() {
         "{findings:#?}"
     );
 }
+
+#[test]
+fn shared_module_lookup_ignores_nested_modules_with_the_same_name() {
+    let dir = workspace_with(SPLIT_CONFIG);
+    let root = dir.path();
+    write_crate_file(
+        root,
+        "crates/domain",
+        "lib.rs",
+        "mod analyse_position;\nmod game_tree;\n",
+    );
+    write_crate_file(
+        root,
+        "crates/domain",
+        "analyse_position.rs",
+        "mod game_tree {}\n",
+    );
+    write_crate_file(
+        root,
+        "crates/domain",
+        "game_tree.rs",
+        "pub fn used_by_one() {}\npub fn used_by_two() {}\n",
+    );
+    write_crate_file(
+        root,
+        "crates/app",
+        "lib.rs",
+        "mod find_games;\nmod save_game;\n",
+    );
+    write_crate_file(
+        root,
+        "crates/app",
+        "find_games.rs",
+        "use kingfisher_domain::game_tree::used_by_one;\n",
+    );
+    write_crate_file(
+        root,
+        "crates/app",
+        "save_game.rs",
+        "use kingfisher_domain::game_tree::used_by_two;\n",
+    );
+    let findings = check(root);
+    let finding = single(&findings, "split-module");
+    assert_eq!(
+        finding.file,
+        std::path::Path::new("crates/domain/src/lib.rs")
+    );
+    assert_eq!(finding.line, Some(2));
+}

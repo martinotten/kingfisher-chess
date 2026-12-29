@@ -1,12 +1,42 @@
 //! Finds every path that can refer to a module, including paths inside macros.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use proc_macro2::{TokenStream, TokenTree};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use super::define_model::{GlobUse, Reference, SourceFile, Workspace, crate_short_from_lib};
+use super::read_modules::{SourceFile, Workspace, crate_short_from_lib};
+
+mod find_paths;
+
+use find_paths::{
+    Resolved, collect_macro_path, is_cfg_test_attribute, is_root_name, literal_path_segments,
+    path_segments_from_text, resolve_segments,
+};
+
+/// A reference from code to a module or an item inside one.
+#[derive(Clone, Debug)]
+pub(crate) struct Reference {
+    pub(crate) from_crate: &'static str,
+    pub(crate) from_top: Option<String>,
+    pub(crate) file: PathBuf,
+    pub(crate) line: usize,
+    pub(crate) in_test: bool,
+    pub(crate) target_crate: &'static str,
+    pub(crate) target_module: Option<String>,
+    pub(crate) member: Vec<String>,
+}
+
+/// A glob import use tree, kept so the glob rule can inspect its path.
+#[derive(Clone, Debug)]
+pub(crate) struct GlobUse {
+    pub(crate) crate_short: &'static str,
+    pub(crate) file: PathBuf,
+    pub(crate) line: usize,
+    pub(crate) in_test: bool,
+    pub(crate) segments: Vec<String>,
+}
 
 /// Walks all source files and stores the references they contain.
 pub(crate) fn collect_references(workspace: &mut Workspace) {
@@ -44,10 +74,25 @@ impl<'a> RefVisitor<'a> {
     }
 
     fn record_raw(&mut self, segments: &[String], line: usize) {
+        self.record_with_root(segments, line, false);
+    }
+
+    fn record_use(&mut self, segments: &[String], line: usize) {
+        self.record_with_root(segments, line, true);
+    }
+
+    fn record_extern_crate(&mut self, name: &str, line: usize) {
+        if crate_short_from_lib(name).is_some() {
+            self.record_with_root(&[name.to_owned()], line, true);
+        }
+    }
+
+    fn record_with_root(&mut self, segments: &[String], line: usize, allow_root: bool) {
         let site = RefSite {
             file: self.file,
             line,
             in_test: self.in_test,
+            allow_root,
         };
         if let Some(reference) =
             build_reference(self.crate_short, &self.module_path, &site, segments)
@@ -68,14 +113,14 @@ impl<'a> RefVisitor<'a> {
                 if name.ident != "self" {
                     segments.push(name.ident.to_string());
                 }
-                self.record_raw(&segments, name.ident.span().start().line);
+                self.record_use(&segments, name.ident.span().start().line);
             }
             syn::UseTree::Rename(rename) => {
                 let mut segments = prefix.clone();
                 if rename.ident != "self" {
                     segments.push(rename.ident.to_string());
                 }
-                self.record_raw(&segments, rename.ident.span().start().line);
+                self.record_use(&segments, rename.ident.span().start().line);
             }
             syn::UseTree::Glob(_) => {
                 let line = tree.span().start().line;
@@ -86,7 +131,7 @@ impl<'a> RefVisitor<'a> {
                     in_test: self.in_test,
                     segments: prefix.clone(),
                 });
-                self.record_raw(prefix.as_slice(), line);
+                self.record_use(prefix.as_slice(), line);
             }
             syn::UseTree::Group(group) => {
                 for item in &group.items {
@@ -97,18 +142,36 @@ impl<'a> RefVisitor<'a> {
     }
 
     fn scan_tokens(&mut self, stream: TokenStream) {
+        self.scan_tokens_flagged(stream, false);
+    }
+
+    fn scan_attribute_tokens(&mut self, stream: TokenStream) {
+        self.scan_tokens_flagged(stream, true);
+    }
+
+    fn scan_literal(&mut self, literal: &proc_macro2::Literal) {
+        if let Some(segments) = literal_path_segments(literal) {
+            self.record_raw(&segments, literal.span().start().line);
+        }
+    }
+
+    fn scan_tokens_flagged(&mut self, stream: TokenStream, scan_strings: bool) {
         let tokens: Vec<TokenTree> = stream.into_iter().collect();
         let mut rest = tokens.as_slice();
         while let Some((token, tail)) = rest.split_first() {
             match token {
                 TokenTree::Group(group) => {
-                    self.scan_tokens(group.stream());
+                    self.scan_tokens_flagged(group.stream(), scan_strings);
                     rest = tail;
                 }
                 TokenTree::Ident(ident) if is_root_name(&ident.to_string()) => {
                     let (segments, consumed) = collect_macro_path(ident, rest);
                     self.record_raw(&segments, ident.span().start().line);
                     rest = rest.get(consumed.max(1)..).unwrap_or(&[]);
+                }
+                TokenTree::Literal(literal) if scan_strings => {
+                    self.scan_literal(literal);
+                    rest = tail;
                 }
                 _ => rest = tail,
             }
@@ -117,7 +180,30 @@ impl<'a> RefVisitor<'a> {
 }
 
 impl<'ast> Visit<'ast> for RefVisitor<'_> {
-    fn visit_attribute(&mut self, _attribute: &'ast syn::Attribute) {}
+    fn visit_attribute(&mut self, attribute: &'ast syn::Attribute) {
+        if attribute.path().is_ident("doc") {
+            return;
+        }
+        let segments: Vec<String> = attribute
+            .path()
+            .segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect();
+        self.record_raw(&segments, attribute.path().span().start().line);
+        match &attribute.meta {
+            syn::Meta::List(list) => self.scan_attribute_tokens(list.tokens.clone()),
+            syn::Meta::NameValue(value) => {
+                if let syn::Expr::Lit(expr) = &value.value
+                    && let syn::Lit::Str(lit) = &expr.lit
+                    && let Some(segments) = path_segments_from_text(&lit.value())
+                {
+                    self.record_raw(&segments, lit.span().start().line);
+                }
+            }
+            syn::Meta::Path(_) => {}
+        }
+    }
 
     fn visit_item(&mut self, item: &'ast syn::Item) {
         let was_test = self.in_test;
@@ -128,6 +214,10 @@ impl<'ast> Visit<'ast> for RefVisitor<'_> {
             self.module_path.pop();
         }
         self.in_test = was_test;
+    }
+
+    fn visit_item_extern_crate(&mut self, item: &'ast syn::ItemExternCrate) {
+        self.record_extern_crate(&item.ident.to_string(), item.ident.span().start().line);
     }
 
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
@@ -199,70 +289,11 @@ fn item_is_cfg_test(item: &syn::Item) -> bool {
     attrs.iter().any(is_cfg_test_attribute)
 }
 
-fn is_cfg_test_attribute(attr: &syn::Attribute) -> bool {
-    if !attr.path().is_ident("cfg") {
-        return false;
-    }
-    let syn::Meta::List(list) = &attr.meta else {
-        return false;
-    };
-    tokens_contain_ident(list.tokens.clone(), "test")
-}
-
-fn tokens_contain_ident(stream: TokenStream, name: &str) -> bool {
-    for token in stream {
-        match token {
-            TokenTree::Group(group) => {
-                if tokens_contain_ident(group.stream(), name) {
-                    return true;
-                }
-            }
-            TokenTree::Ident(ident) if ident == name => return true,
-            _ => {}
-        }
-    }
-    false
-}
-
-fn is_root_name(name: &str) -> bool {
-    matches!(name, "crate" | "super" | "self") || name.starts_with("kingfisher_")
-}
-
-fn collect_macro_path(first: &proc_macro2::Ident, tokens: &[TokenTree]) -> (Vec<String>, usize) {
-    let mut segments = vec![first.to_string()];
-    let mut consumed = 1usize;
-    let mut rest = tokens.get(1..).unwrap_or(&[]);
-    while let Some((segment, next)) = next_path_segment(rest) {
-        segments.push(segment);
-        consumed = consumed.saturating_add(3);
-        if next.is_empty() {
-            break;
-        }
-        rest = next;
-    }
-    (segments, consumed)
-}
-
-fn next_path_segment(tokens: &[TokenTree]) -> Option<(String, &[TokenTree])> {
-    let [
-        TokenTree::Punct(first),
-        TokenTree::Punct(second),
-        TokenTree::Ident(ident),
-        ..,
-    ] = tokens
-    else {
-        return None;
-    };
-    if first.as_char() != ':' || second.as_char() != ':' {
-        return None;
-    }
-    Some((ident.to_string(), tokens.get(3..)?))
-}
-
 struct RefSite<'a> {
     file: &'a Path,
     line: usize,
     in_test: bool,
+    allow_root: bool,
 }
 
 fn build_reference(
@@ -276,7 +307,7 @@ fn build_reference(
         Resolved::Local(rest) => (from_crate, rest),
         Resolved::External(short, rest) => (short, rest),
     };
-    if rest.is_empty() && target_crate == from_crate {
+    if rest.is_empty() && target_crate == from_crate && !site.allow_root {
         return None;
     }
     let target_module = rest.first().cloned();
@@ -293,55 +324,11 @@ fn build_reference(
     })
 }
 
-enum Resolved {
-    Local(Vec<String>),
-    External(&'static str, Vec<String>),
-}
-
-fn resolve_segments(
-    from_crate: &'static str,
-    from_path: &[String],
-    segments: &[String],
-) -> Option<Resolved> {
-    let first = segments.first()?;
-    match first.as_str() {
-        "crate" => {
-            let rest = segments.iter().skip(1).cloned().collect();
-            Some(Resolved::Local(rest))
-        }
-        "self" => {
-            let mut path = from_path.to_vec();
-            path.extend(segments.iter().skip(1).cloned());
-            Some(Resolved::Local(path))
-        }
-        "super" => Some(Resolved::Local(resolve_super(from_path, segments))),
-        _ => {
-            let short = crate_short_from_lib(first)?;
-            let rest = segments.iter().skip(1).cloned().collect();
-            if short == from_crate {
-                Some(Resolved::Local(rest))
-            } else {
-                Some(Resolved::External(short, rest))
-            }
-        }
-    }
-}
-
-fn resolve_super(from_path: &[String], segments: &[String]) -> Vec<String> {
-    let super_count = segments
-        .iter()
-        .take_while(|segment| segment.as_str() == "super")
-        .count();
-    let mut path = from_path.to_vec();
-    path.truncate(path.len().saturating_sub(super_count));
-    path.extend(segments.iter().skip(super_count).cloned());
-    path
-}
-
 #[cfg(test)]
-mod test_private {
+mod tests {
     use std::path::Path;
 
+    use super::find_paths::next_path_segment;
     use super::*;
 
     fn segs(parts: &[&str]) -> Vec<String> {
@@ -432,6 +419,7 @@ mod test_private {
             file: Path::new("crates/app/src/find_games.rs"),
             line: 7,
             in_test: false,
+            allow_root: false,
         };
         let from = segs(&["find_games"]);
         assert!(build_reference("app", &from, &site, &segs(&["crate"])).is_none());

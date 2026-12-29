@@ -81,6 +81,7 @@ fn macro_tokens_are_scanned_for_paths() {
         "pub fn h() { let _ = probe!(::<T>); }",
         "pub fn i() { let _ = vec![(crate::find_games::Ty)]; }",
         "pub fn j() { let _ = probe!(foo::crate::find_games::Ty); }",
+        "pub fn k() { let _ = probe!(\"crate::find_games::Ty\"); }",
     ]
     .join("\n");
     write_crate_file(dir.path(), "crates/app", "save_game.rs", &code);
@@ -171,10 +172,22 @@ fn a_reference_to_a_crate_root_is_reported() {
     );
     write_crate_file(root, "crates/domain", "lib.rs", "");
     let findings = check(root);
-    let finding = single(&findings, "flow-import");
-    assert_eq!(finding.file, Path::new("crates/app/src/find_games.rs"));
-    assert_eq!(finding.line, Some(1));
-    assert!(finding.message.contains("crate root"));
+    let imports = with_rule(&findings, "flow-import");
+    assert_eq!(imports.len(), 2, "{findings:#?}");
+    assert!(
+        imports
+            .iter()
+            .all(|finding| finding.file == Path::new("crates/app/src/find_games.rs"))
+    );
+    assert!(imports.iter().any(
+        |finding| finding.line == Some(1) && finding.message.contains("crate root of `domain`")
+    ));
+    assert!(
+        imports
+            .iter()
+            .any(|finding| finding.line == Some(2)
+                && finding.message.contains("crate root of `app`"))
+    );
 }
 
 #[test]
