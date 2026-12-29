@@ -1,0 +1,176 @@
+name: Kingfisher quality
+# Quality gates for the kingfisher/ workspace; see kingfisher/quality/README.md.
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: &paths
+      - "kingfisher/**"
+      - "scripts/quality/**"
+      - "quality/config.json"
+      - ".github/workflows/kingfisher.yml"
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kingfisher-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  LINUX_PACKAGES: libfontconfig-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 libasound2-dev
+
+jobs:
+  rules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node
+        uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
+        with:
+          node-version: "24"
+
+      - name: Test quality tooling
+        run: node --test scripts/quality/kingfisher.test.mjs
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_PACKAGES
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "./kingfisher -> target"
+
+      - name: Rust formatting
+        working-directory: kingfisher
+        run: cargo fmt --check
+
+      - name: Rust lints
+        working-directory: kingfisher
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Architecture checks
+        working-directory: kingfisher
+        run: cargo run --locked -p kingfisher-checks
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-deny
+
+      - name: Dependency policy
+        working-directory: kingfisher
+        run: cargo deny check
+
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_PACKAGES
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "./kingfisher -> target"
+
+      - name: Build workspace
+        working-directory: kingfisher
+        run: cargo build --workspace --locked
+
+      - name: Test workspace
+        working-directory: kingfisher
+        run: cargo test --workspace --locked
+
+  coverage:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
+        with:
+          node-version: "24"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_PACKAGES
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "./kingfisher -> target"
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Run tests with coverage
+        run: node scripts/quality/kingfisher.mjs coverage
+
+      - name: Diff coverage
+        run: |
+          base="$(git merge-base "origin/${{ github.base_ref }}" HEAD)"
+          node scripts/quality/kingfisher.mjs diff-coverage "$base"
+
+  mutation:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3
+        with:
+          node-version: "24"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_PACKAGES
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "./kingfisher -> target"
+
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-mutants
+
+      - name: Mutation testing of the changed code
+        run: |
+          base="$(git merge-base "origin/${{ github.base_ref }}" HEAD)"
+          node scripts/quality/kingfisher.mjs mutation "$base"
