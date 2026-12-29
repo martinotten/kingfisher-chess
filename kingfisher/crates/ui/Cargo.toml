@@ -13,3 +13,7 @@ workspace = true
 kingfisher-app.workspace = true
 kingfisher-domain.workspace = true
 gpui.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
