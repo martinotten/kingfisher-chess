@@ -32,11 +32,18 @@ kingfisher-sound = { path = "crates/adapters/sound" }
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 cargo_metadata = "0.19"
+futures-util = "0.3"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+shakmaty = "0.30"
+proptest = "1"
 syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
 thiserror = "2"
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
 toml = "0.9"
 
 [workspace.lints.rust]

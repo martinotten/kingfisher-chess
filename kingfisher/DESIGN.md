@@ -1,0 +1,184 @@
+# Kingfisher design
+
+Which modules exist, what each one owns, and the contracts between them. The rules they follow are in
+[ARCHITECTURE.md](ARCHITECTURE.md). Change a contract here before changing it in code.
+
+## Conventions
+
+- **Chess vocabulary.** `shakmaty` types (`Chess`, `Move`, `Square`, `Role`, `Color`) are the shared
+  language of all layers. Every other wrapped library stays inside its adapter.
+- **State lives in `app`.** A flow in `app` holds state and decisions in plain structs that are tested
+  without GPUI. A view in `ui` holds focus, scroll position and other presentation state, forwards
+  what the user does and draws what the flow says.
+- **Ports** are traits in `app/<flow>/port.rs`, `Send + Sync`, implemented by the adapter flow of the
+  same name. File and database ports are blocking and are called inside a job. Engine and network
+  ports return `futures::future::BoxFuture`.
+- **Errors** are one `thiserror` enum per flow. A variant exists only if someone reacts to it
+  differently or the user reads a different message. Messages shown to users are translated in `ui`
+  from the variant, never from the text.
+- **Cancelling** has one type, `kingfisher_app::run_jobs::Cancel`.
+- **Colours** of scores are always White's point of view inside the app; the engine adapter converts.
+- **Time** enters through a parameter (`now: Timestamp`, `elapsed: Duration`), never through a clock
+  call in `domain` or `app`.
+
+## Domain
+
+| Module | Owns |
+| --- | --- |
+| `game_tree` (shared) | `GameTree`: nodes with stable `NodeId`, moves and null moves, comments, glyphs, tags, outcome. Every node is reachable from its parent. |
+| `parse_pgn` | Text to games. Splits files into games, never loses text. |
+| `write_pgn` | A tree to text, complete or reduced by `PgnOptions`. |
+| `edit_tree` | `Editor`: tree, selection, history, revision. Every change is one `Edit` command. |
+| `read_comment` | Commands inside comments: `[%eval]`, `[%clk]`, `[%emt]`, `[%csl]`, `[%cal]`, and the text without them. |
+| `rate_moves` | Win chance, accuracy, centipawn loss, move quality, game phases, chart series. |
+| `count_material` | Material difference and captured pieces. |
+| `name_opening` | ECO code and opening name for a position. |
+| `schedule_review` | FSRS schedule of a card. |
+| `build_repertoire` | Cards, coverage and gaps of a repertoire tree. |
+| `run_clock` | Time controls, increments, flag fall, from elapsed time given as a parameter. |
+
+### `game_tree`
+
+```rust
+pub struct NodeId(/* private */);            // never reused inside one tree
+pub enum Step { Move(shakmaty::Move), Null }
+pub struct Glyph(pub u8);                     // numeric annotation glyph
+pub struct Tag { pub name: String, pub value: String }
+pub enum Outcome { WhiteWins, BlackWins, Draw, Unknown }
+
+impl GameTree {
+    pub fn new(start: StartPosition) -> Self;  // standard, or a FEN with its castling mode
+    pub fn root(&self) -> NodeId;
+    pub fn node(&self, id: NodeId) -> Option<&Node>;
+    pub fn main_line(&self) -> impl Iterator<Item = NodeId>;
+    // Mutations check everything first and leave the tree unchanged on error.
+    pub fn add_step(&mut self, parent: NodeId, step: Step) -> Result<NodeId, TreeError>;
+    pub fn remove(&mut self, id: NodeId) -> Result<RemovedBranch, TreeError>; // can be put back
+    ...
+}
+impl Node { parent, children, step, position() -> &Chess, comments, starting_comments, glyphs, unread }
+```
+
+A step that already exists as a child returns that child. `unread` is text of the line after this
+node that could not be understood; `write_pgn` writes it back unchanged.
+
+### PGN is lossless
+
+- `split_games(&str)` yields the byte range of every game. Saving replaces only the range of a
+  changed game; all other bytes stay.
+- Parsing never fails because of the content. An illegal or unknown move ends its line, and the rest
+  of that line is kept in `unread` and reported as a `ParseNote` with its byte offset.
+- Kept: tag order, unknown tags, duplicate tags, `;` and `%` lines, comments before moves, glyphs in
+  both notations, null moves (`--`, `Z0`), variations without moves, Chess960.
+- `parse(write(tree)) == tree` for every tree.
+
+### `edit_tree`
+
+```rust
+pub enum Edit { Play(Step), SetComment{..}, ToggleGlyph{..}, SetShapes{..}, Promote(..), MakeMain(..),
+                Delete(..), SetTag{..}, RemoveTag(..), SetOutcome(..), ReplaceStart(..), Attach{..} }
+impl Editor {
+    pub fn new(tree: GameTree) -> Self;
+    pub fn apply(&mut self, edit: Edit) -> Result<Applied, EditError>;  // one undo step
+    pub fn apply_all(&mut self, edits: Vec<Edit>) -> Result<Applied, EditError>; // all or nothing, one undo step
+    pub fn undo(&mut self) -> bool;  pub fn redo(&mut self) -> bool;
+    pub fn select(&mut self, id: NodeId) -> bool;   // never changes the revision
+    pub fn revision(&self) -> Revision;             // names a content: undo returns to the old one
+}
+```
+
+## App
+
+| Module | Kind | Owns |
+| --- | --- | --- |
+| `run_jobs` | shared | A result counts only for the run that asked for it. |
+| `remember_choice` | shared | A stored value is valid or replaced by its default. |
+| `run_engine` | shared | The engine port: launch, options, search, stop. |
+| `allow_network` | shared | Without permission no request leaves the computer. |
+| `open_game` | flow | Read a PGN file, choose a game, recent files. |
+| `edit_game` | flow | The editor of one tab, navigation, board setup. |
+| `save_game` | flow | Save, save as, auto-save, detect foreign changes. |
+| `browse_files` | flow | Folder tree of PGN files, create, rename, delete. |
+| `arrange_tabs` | composer | `TabContent`, order, active tab, closing. |
+| `restore_session` | composer | Tabs after a restart. |
+| `analyse_position` | flow | Live analysis per tab, several engines and lines. |
+| `review_game` | flow | Whole-game report. |
+| `install_engine` | flow | Engine list, detection of options, catalogue download. |
+| `create_database`, `import_games`, `find_games`, `explore_position`, `compare_players`, `export_games`, `clean_database` | flows | Game databases. |
+| `practice_openings` | flow | Repertoire training. |
+| `solve_puzzles` | flow | Puzzle databases and sessions. |
+| `play_engine` | flow | Games against engines or on one board, clocks, takeback, opening book. |
+| `connect_account` | flow | Lichess and Chess.com accounts, sign-in, game download. |
+| `explore_online` | flow | Lichess opening explorer. |
+| `probe_tablebase` | flow | Endgame tablebase. |
+| `check_update` | flow | Newer release available. |
+| `show_settings` | composer | Collects the sections of the flows. |
+
+### `run_jobs`
+
+```rust
+pub struct Cancel;                 // cheap to clone; is_cancelled(), cancelled().await
+pub struct JobSlot<T>;             // owned by the state the job works for; dropping it cancels
+impl<T: Send + 'static> JobSlot<T> {
+    pub fn start<F, Fut>(&mut self, runtime: &Handle, work: F) -> Updates<T>
+        where F: FnOnce(Cancel, Reporter<T>) -> Fut;         // cancels the previous run
+    pub fn start_blocking(..same.., work: FnOnce(Cancel, Reporter<T>));
+    pub fn cancel(&mut self);
+    pub fn is_running(&self) -> bool;
+}
+impl<T> Updates<T> { pub async fn next(&mut self) -> Option<T>; } // None once superseded, cancelled or done
+```
+
+`Reporter::report` of an outdated run is dropped. A panic in `work` ends the run and is reported as
+`JobEnd::Failed`, never as success. Nobody else compares run numbers.
+
+### `remember_choice`
+
+Every flow owns its values as plain structs with `Default`. Each value is stored under its own key as
+JSON. An unreadable value yields its default and is reported once; the other keys stay as they are.
+
+```rust
+pub trait ChoiceStore: Send + Sync { fn read(&self, key: &str) -> Option<String>; fn write(&self, key: &str, json: &str) -> Result<(), StoreError>; }
+pub struct Choice<T>;  // key + validation: Choice::new("save_game.auto_save", |v: &T| bool)
+```
+
+### `run_engine`
+
+```rust
+pub trait EngineLauncher { fn launch(&self, engine: EngineBinary, cancel: Cancel) -> BoxFuture<'static, Result<Box<dyn EngineSession>, EngineError>>; }
+pub trait EngineSession: Send {
+    fn description(&self) -> &EngineDescription;                     // name, author, options
+    fn configure<'a>(&'a mut self, options: &'a [OptionValue]) -> BoxFuture<'a, Result<(), EngineError>>;
+    fn search<'a>(&'a mut self, request: SearchRequest, cancel: Cancel, on_line: LineSink) -> BoxFuture<'a, Result<SearchEnd, EngineError>>;
+    fn close(self: Box<Self>) -> BoxFuture<'static, ()>;
+}
+```
+
+A cancelled search ends within a bounded time. An engine that does not answer in time is killed and
+yields `EngineError::Silent`. Dropping a session kills the process and its children on every platform.
+
+## Adapters
+
+| Crate | Modules |
+| --- | --- |
+| `engine` | `run_engine` |
+| `files` | `write_atomically` (shared), `remember_choice`, `open_game`, `save_game`, `browse_files`, `restore_session`, `practice_openings`, `play_engine` (opening books), `install_engine` |
+| `duckdb` | `open_database` (shared), then one module per database flow and `solve_puzzles` |
+| `network` | `allow_network` (the only HTTP client), `connect_account`, `explore_online`, `probe_tablebase`, `install_engine`, `check_update` |
+| `sound` | `play_sound` |
+
+`write_atomically`: a file is completely old or completely new. Writes to a temporary file in the same
+folder, syncs, keeps the permissions, follows symbolic links, renames. A `FileStamp` (size, time,
+content hash) detects foreign changes before the rename.
+
+## UI
+
+| Module | Kind | Owns |
+| --- | --- | --- |
+| `apply_theme` | shared | Same meaning, same look: colours, spacing, text sizes, buttons, fields. |
+| `translate_text` | shared | Every visible text has a translation or the English fallback. |
+| `draw_board` | shared | A position with pieces, highlights, arrows and coordinates. |
+| `enter_move` | shared | Click, drag, keyboard entry, promotion, premove. |
+| `enter_text` | shared | Text input with IME, selection, clipboard. |
+| `open_window` | composer | The window and what it shows. |
+| one view module per app flow | flow | – |

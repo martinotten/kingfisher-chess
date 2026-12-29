@@ -10,6 +10,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+shakmaty.workspace = true
 kingfisher-app.workspace = true
 kingfisher-domain.workspace = true
 gpui.workspace = true
