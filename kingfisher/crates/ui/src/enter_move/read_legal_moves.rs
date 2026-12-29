@@ -27,30 +27,14 @@ pub(crate) fn matches_squares(moves: Move, from: Square, to: Square) -> bool {
     moves.to() == to || castle_king_destination(moves) == Some(to)
 }
 
-fn role_order(role: Role) -> u8 {
-    match role {
-        Role::Queen => 0,
-        Role::Rook => 1,
-        Role::Bishop => 2,
-        Role::Knight => 3,
-        _ => 4,
-    }
-}
-
 /// The promotion roles available among moves, ordered queen first.
 pub(crate) fn promotion_roles(moves: &[Move]) -> Vec<Role> {
-    let mut roles: Vec<Role> = Vec::new();
-    for moves in moves {
-        let promotion = match *moves {
-            Move::Normal { promotion, .. } => promotion,
-            _ => None,
-        };
-        if let Some(role) = promotion
-            && !roles.contains(&role)
-        {
-            roles.push(role);
-        }
-    }
-    roles.sort_by_key(|role| role_order(*role));
-    roles
+    [Role::Queen, Role::Rook, Role::Bishop, Role::Knight]
+        .into_iter()
+        .filter(|role| {
+            moves.iter().any(|moves| {
+                matches!(*moves, Move::Normal { promotion: Some(chosen), .. } if chosen == *role)
+            })
+        })
+        .collect()
 }

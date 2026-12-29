@@ -19,6 +19,7 @@ const BLACK_KNIGHT: &[u8] = include_bytes!("../../assets/cburnett/bN.svg");
 const BLACK_PAWN: &[u8] = include_bytes!("../../assets/cburnett/bP.svg");
 
 /// All twelve piece assets, keyed by their FEN letter.
+#[cfg(test)]
 pub(crate) const PIECES: [(char, &[u8]); 12] = [
     ('K', WHITE_KING),
     ('Q', WHITE_QUEEN),
@@ -35,24 +36,44 @@ pub(crate) const PIECES: [(char, &[u8]); 12] = [
 ];
 
 struct Cache {
-    images: Vec<(char, Arc<Image>)>,
+    white_king: Arc<Image>,
+    white_queen: Arc<Image>,
+    white_rook: Arc<Image>,
+    white_bishop: Arc<Image>,
+    white_knight: Arc<Image>,
+    white_pawn: Arc<Image>,
+    black_king: Arc<Image>,
+    black_queen: Arc<Image>,
+    black_rook: Arc<Image>,
+    black_bishop: Arc<Image>,
+    black_knight: Arc<Image>,
+    black_pawn: Arc<Image>,
 }
 
 static CACHE: OnceLock<Cache> = OnceLock::new();
 
+fn image(bytes: &[u8]) -> Arc<Image> {
+    Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.to_vec()))
+}
+
 fn cache() -> &'static Cache {
     CACHE.get_or_init(|| Cache {
-        images: PIECES
-            .iter()
-            .map(|(letter, bytes)| {
-                let image = Image::from_bytes(ImageFormat::Svg, bytes.to_vec());
-                (*letter, Arc::new(image))
-            })
-            .collect(),
+        white_king: image(WHITE_KING),
+        white_queen: image(WHITE_QUEEN),
+        white_rook: image(WHITE_ROOK),
+        white_bishop: image(WHITE_BISHOP),
+        white_knight: image(WHITE_KNIGHT),
+        white_pawn: image(WHITE_PAWN),
+        black_king: image(BLACK_KING),
+        black_queen: image(BLACK_QUEEN),
+        black_rook: image(BLACK_ROOK),
+        black_bishop: image(BLACK_BISHOP),
+        black_knight: image(BLACK_KNIGHT),
+        black_pawn: image(BLACK_PAWN),
     })
 }
 
-/// The FEN letter for a shakmaty piece.
+/// The letter for a piece.
 pub fn piece_letter(piece: Piece) -> char {
     let letter = match piece.role {
         shakmaty::Role::Pawn => 'p',
@@ -70,11 +91,20 @@ pub fn piece_letter(piece: Piece) -> char {
 }
 
 /// The cached GPUI image for a piece.
-pub fn piece_image(piece: Piece) -> Option<Arc<Image>> {
-    let letter = piece_letter(piece);
-    cache()
-        .images
-        .iter()
-        .find(|(key, _)| *key == letter)
-        .map(|(_, image)| Arc::clone(image))
+pub fn piece_image(piece: Piece) -> Arc<Image> {
+    let cache = cache();
+    match (piece.color, piece.role) {
+        (shakmaty::Color::White, shakmaty::Role::King) => Arc::clone(&cache.white_king),
+        (shakmaty::Color::White, shakmaty::Role::Queen) => Arc::clone(&cache.white_queen),
+        (shakmaty::Color::White, shakmaty::Role::Rook) => Arc::clone(&cache.white_rook),
+        (shakmaty::Color::White, shakmaty::Role::Bishop) => Arc::clone(&cache.white_bishop),
+        (shakmaty::Color::White, shakmaty::Role::Knight) => Arc::clone(&cache.white_knight),
+        (shakmaty::Color::White, shakmaty::Role::Pawn) => Arc::clone(&cache.white_pawn),
+        (shakmaty::Color::Black, shakmaty::Role::King) => Arc::clone(&cache.black_king),
+        (shakmaty::Color::Black, shakmaty::Role::Queen) => Arc::clone(&cache.black_queen),
+        (shakmaty::Color::Black, shakmaty::Role::Rook) => Arc::clone(&cache.black_rook),
+        (shakmaty::Color::Black, shakmaty::Role::Bishop) => Arc::clone(&cache.black_bishop),
+        (shakmaty::Color::Black, shakmaty::Role::Knight) => Arc::clone(&cache.black_knight),
+        (shakmaty::Color::Black, shakmaty::Role::Pawn) => Arc::clone(&cache.black_pawn),
+    }
 }

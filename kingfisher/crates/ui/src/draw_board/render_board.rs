@@ -135,11 +135,7 @@ pub(crate) fn geometry_for(
     orientation: Orientation,
     coordinates: Coordinates,
 ) -> BoardGeometry {
-    let padding = match coordinates {
-        Coordinates::Outside => (side * 0.04).max(12.0),
-        Coordinates::Inside | Coordinates::Off => 0.0,
-    };
-    BoardGeometry::new(side, orientation).with_padding(padding)
+    BoardGeometry::for_board(side, orientation, coordinates)
 }
 
 /// A board element drawing a shakmaty position with highlights and shapes.
@@ -271,9 +267,7 @@ impl Board {
             let Some(rect) = geometry.square_rect(square) else {
                 continue;
             };
-            let Some(image) = piece_image(piece) else {
-                continue;
-            };
+            let image = piece_image(piece);
             let debug = format!("{}-piece-{}", self.id, square_name(square));
             let element = img(ImageSource::Image(image))
                 .id(ElementId::from(format!("{}-piece-{square}", self.id)))
@@ -286,8 +280,8 @@ impl Board {
         }
         if let Some(ghost) = self.ghost
             && let Some(rect) = geometry.square_rect(ghost.square)
-            && let Some(image) = piece_image(ghost.piece)
         {
+            let image = piece_image(ghost.piece);
             pieces.push(
                 img(ImageSource::Image(image))
                     .id(ElementId::from(format!("{}-ghost", self.id)))

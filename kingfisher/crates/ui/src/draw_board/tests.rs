@@ -207,15 +207,15 @@ fn piece_letters_cover_all_pieces_and_images_are_cached() {
             let piece = piece(color, role);
             let letter = piece_letter(piece);
             assert_eq!(letter.is_ascii_uppercase(), color == Color::White);
-            let image = piece_image(piece).expect("piece image");
-            let again = piece_image(piece).expect("cached image");
+            let image = piece_image(piece);
+            let again = piece_image(piece);
             assert!(Arc::ptr_eq(&image, &again));
             assert!(!image.bytes.is_empty());
             assert!(image.bytes.starts_with(b"<svg"));
         }
     }
-    let white = piece_image(piece(Color::White, Role::King)).expect("king");
-    let black = piece_image(piece(Color::Black, Role::King)).expect("king");
+    let white = piece_image(piece(Color::White, Role::King));
+    let black = piece_image(piece(Color::Black, Role::King));
     assert_ne!(white.bytes, black.bytes);
     assert_ne!(white.id(), black.id());
 }
@@ -373,4 +373,76 @@ async fn board_without_coordinates_or_pieces_renders_cleanly(cx: &mut TestAppCon
     });
     assert!(visual.debug_bounds("empty-piece-a1").is_none());
     assert!(visual.debug_bounds("empty-file-0").is_none());
+}
+
+#[test]
+fn piece_images_are_infallible_and_geometry_matches_board_settings() {
+    for color in [Color::White, Color::Black] {
+        for role in [
+            Role::Pawn,
+            Role::Knight,
+            Role::Bishop,
+            Role::Rook,
+            Role::Queen,
+            Role::King,
+        ] {
+            let image = piece_image(piece(color, role));
+            assert!(!image.bytes.is_empty());
+        }
+    }
+    let geometry = BoardGeometry::for_board(480.0, Orientation::WhiteBottom, Coordinates::Outside);
+    assert!(geometry.padding() > 12.0);
+    let board = Board::from_position("geometry", &Chess::new())
+        .side(480.0)
+        .orientation(Orientation::BlackBottom)
+        .coordinates(Coordinates::Outside);
+    let board_geometry = board.geometry();
+    assert_eq!(board_geometry.orientation(), Orientation::BlackBottom);
+    assert!(!board_geometry.padding().is_nan());
+    assert_eq!(
+        geometry_for(480.0, Orientation::BlackBottom, Coordinates::Outside),
+        board_geometry
+    );
+}
+
+#[gpui::test]
+async fn board_draws_all_shape_colors_and_occupied_destinations(cx: &mut TestAppContext) {
+    install_theme(cx);
+    let board = Board::from_position("shapes", &Chess::new())
+        .side(320.0)
+        .destinations([square("e7"), square("e4")])
+        .circles([
+            Circle::new(square("a1"), ShapeColor::Red),
+            Circle::new(square("b1"), ShapeColor::Yellow),
+            Circle::new(square("c1"), ShapeColor::Blue),
+            Circle::new(square("d1"), ShapeColor::Engine),
+        ])
+        .arrows([
+            Arrow::new(square("g1"), square("f3"), ShapeColor::Red),
+            Arrow::new(square("g1"), square("f3"), ShapeColor::Yellow),
+        ]);
+    let (_view, visual) = cx.add_window_view(|_, cx| BoardView {
+        board: cx.new(|_| board),
+    });
+    assert!(visual.debug_bounds("shapes-piece-e2").is_some());
+}
+
+#[gpui::test]
+async fn board_with_invalid_side_skips_every_paint_layer(cx: &mut TestAppContext) {
+    install_theme(cx);
+    let board = Board::from_position("zero", &Chess::new())
+        .side(0.0)
+        .last_move(square("e2"), square("e4"))
+        .selected(Some(square("e2")))
+        .destinations([square("e4")])
+        .circles([Circle::new(square("e4"), ShapeColor::Green)])
+        .arrows([Arrow::new(square("e2"), square("e4"), ShapeColor::Green)])
+        .ghost(Some(GhostPiece::new(
+            square("e2"),
+            piece(Color::White, Role::Pawn),
+        )));
+    let (_view, visual) = cx.add_window_view(|_, cx| BoardView {
+        board: cx.new(|_| board),
+    });
+    assert!(visual.debug_bounds("zero-piece-e2").is_none());
 }

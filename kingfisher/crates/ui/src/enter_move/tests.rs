@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{Modifiers as GpuiModifiers, MouseButton, TestAppContext};
+use gpui::{Focusable, Modifiers as GpuiModifiers, MouseButton, TestAppContext};
 use shakmaty::{CastlingMode, Chess, Move, Role, Square, fen::Fen, uci::UciMove};
 
 use super::render_enter_move::EnterMoveView;
@@ -1090,4 +1090,183 @@ async fn gpui_board_promotion_panel_chooses_by_keyboard_and_click(cx: &mut TestA
         *fixture.intents.borrow(),
         vec![Intent::Move(expected_uci(&position, "e7e8r"))]
     );
+}
+
+#[test]
+fn keyboard_enter_on_promotion_pawn_opens_and_confirms_promotion() {
+    let position = from_fen("k7/4P3/8/8/8/8/8/4K3 w - - 0 1");
+    let mut machine = MoveMachine::new(&position).with_cursor(sq("e7"));
+    assert_eq!(key(&mut machine, KeyInput::Enter), None);
+    assert_eq!(key(&mut machine, KeyInput::Up), None);
+    assert_eq!(key(&mut machine, KeyInput::Enter), None);
+    assert_eq!(
+        machine.promotion().expect("promotion").selected,
+        Role::Queen
+    );
+    assert_eq!(
+        key(&mut machine, KeyInput::Enter),
+        Some(Intent::Move(expected_uci(&position, "e7e8q")))
+    );
+}
+
+#[test]
+fn keyboard_premove_queues_when_enabled() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position)
+        .with_premove(true)
+        .with_cursor(sq("e2"));
+    assert_eq!(key(&mut machine, KeyInput::Enter), None);
+    assert_eq!(key(&mut machine, KeyInput::Up), None);
+    assert_eq!(key(&mut machine, KeyInput::Up), None);
+    assert_eq!(key(&mut machine, KeyInput::Up), None);
+    assert_eq!(
+        key(&mut machine, KeyInput::Enter),
+        Some(Intent::QueuePremove(Premove::new(sq("e2"), sq("e5"), None)))
+    );
+}
+
+#[test]
+fn drag_release_promotion_opens_the_choice_and_ignores_clicks_while_pending() {
+    let position = from_fen("k7/4P3/8/8/8/8/8/4K3 w - - 0 1");
+    let mut machine = MoveMachine::new(&position);
+    assert_eq!(press(&mut machine, "e7"), None);
+    machine.handle(MoveInput::PointerMove {
+        square: Some(sq("e8")),
+    });
+    assert_eq!(release(&mut machine, "e8"), None);
+    assert!(machine.promotion().is_some());
+    assert_eq!(click(&mut machine, "e8"), None);
+    assert!(machine.promotion().is_some());
+}
+
+#[test]
+fn premove_from_a_non_pawn_has_no_promotion_and_set_orientation_works() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position).with_premove(true);
+    let _ = click(&mut machine, "b1");
+    let intent = click(&mut machine, "b3");
+    assert_eq!(
+        intent,
+        Some(Intent::QueuePremove(Premove::new(sq("b1"), sq("b3"), None)))
+    );
+    machine.set_orientation(Orientation::BlackBottom);
+    assert_eq!(machine.orientation(), Orientation::BlackBottom);
+}
+
+fn center_for(
+    fixture: &mut ViewFixture,
+    square: &str,
+    geometry: BoardGeometry,
+) -> gpui::Point<gpui::Pixels> {
+    let hit = fixture
+        .visual
+        .debug_bounds("enter-move-hit")
+        .expect("board hit bounds");
+    let rect = geometry.square_rect(sq(square)).expect("square rect");
+    gpui::point(
+        hit.origin.x + gpui::px(rect.x + rect.width / 2.0),
+        hit.origin.y + gpui::px(rect.y + rect.height / 2.0),
+    )
+}
+
+#[gpui::test]
+async fn gpui_board_builder_options_queue_premove_and_show_status(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        apply_theme(cx, ThemeSettings::default(), false);
+        Language::English.apply(cx);
+    });
+    let position = start();
+    let intents = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&intents);
+    let (view, visual) = cx.add_window_view(move |_, cx| {
+        EnterMoveView::new(cx, &position)
+            .side(320.0)
+            .coordinates(Coordinates::Outside)
+            .orientation(Orientation::BlackBottom)
+            .allow_premove(true)
+            .last_move(Some((sq("e2"), sq("e4"))))
+            .on_intent(move |intent, _, _| log.borrow_mut().push(*intent))
+    });
+    let mut fixture = ViewFixture {
+        view,
+        intents,
+        visual: visual.clone(),
+    };
+    let geometry = BoardGeometry::for_board(320.0, Orientation::BlackBottom, Coordinates::Outside);
+    let e2 = center_for(&mut fixture, "e2", geometry);
+    let e5 = center_for(&mut fixture, "e5", geometry);
+    fixture.visual.simulate_click(e2, GpuiModifiers::default());
+    fixture.visual.simulate_click(e5, GpuiModifiers::default());
+    assert_eq!(
+        *fixture.intents.borrow(),
+        vec![Intent::QueuePremove(Premove::new(sq("e2"), sq("e5"), None))]
+    );
+    fixture.visual.simulate_accessibility_activation();
+    fixture.visual.update(|window, _| window.refresh());
+    let tree = fixture
+        .visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("tree");
+    assert!(tree.contains("Premove queued"), "{tree}");
+}
+
+#[gpui::test]
+async fn gpui_board_ignores_other_buttons_and_forwards_navigation_keys(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        apply_theme(cx, ThemeSettings::default(), false);
+        Language::English.apply(cx);
+    });
+    let position = start();
+    let intents = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&intents);
+    let (view, visual) = cx.add_window_view(move |_, cx| {
+        EnterMoveView::new(cx, &position)
+            .on_intent(move |intent, _, _| log.borrow_mut().push(*intent))
+    });
+    let mut fixture = ViewFixture {
+        view,
+        intents,
+        visual: visual.clone(),
+    };
+    let e2 = center_of(&mut fixture, "e2");
+    fixture
+        .visual
+        .simulate_mouse_down(e2, MouseButton::Middle, GpuiModifiers::default());
+    fixture.visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| view.focus(window, cx));
+    });
+    fixture
+        .visual
+        .simulate_keystrokes("left down escape backspace");
+    let handle = fixture
+        .visual
+        .read(|cx| fixture.view.read(cx).focus_handle(cx));
+    assert!(
+        fixture
+            .visual
+            .update(|window, _| handle.is_rendered(window))
+    );
+}
+
+#[test]
+fn keyboard_confirm_on_illegal_target_clears_selection() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position).with_cursor(sq("e2"));
+    assert_eq!(key(&mut machine, KeyInput::Enter), None);
+    assert_eq!(key(&mut machine, KeyInput::Up), None);
+    assert_eq!(key(&mut machine, KeyInput::Up), None);
+    assert_eq!(key(&mut machine, KeyInput::Up), None);
+    assert_eq!(key(&mut machine, KeyInput::Enter), None);
+    assert_eq!(machine.selected(), None);
+    assert!(machine.premoves().is_empty());
+}
+
+#[test]
+fn keyboard_select_then_press_another_piece_reselects() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position).with_cursor(sq("e2"));
+    let _ = key(&mut machine, KeyInput::Enter);
+    let _ = key(&mut machine, KeyInput::Right);
+    let _ = key(&mut machine, KeyInput::Enter);
+    assert_eq!(machine.selected(), Some(sq("f2")));
 }

@@ -1022,3 +1022,263 @@ async fn buttons_without_handlers_render_safely(cx: &mut TestAppContext) {
     let bounds = visual.debug_bounds("bare-primary").expect("bounds");
     visual.simulate_click(bounds.center(), Modifiers::default());
 }
+
+struct RowKeyboardView {
+    log: Rc<RefCell<Log>>,
+}
+
+impl Render for RowKeyboardView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let row_log = Rc::clone(&self.log);
+        let tab_log = Rc::clone(&self.log);
+        div()
+            .id("row-keyboard-root")
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(
+                list_row("kb-row", "Row", false, move |_, _, _| {
+                    record(&row_log, "row")
+                })
+                .render(cx),
+            )
+            .child(
+                tab_strip_item("kb-tab", "Tab", false, move |_, _| record(&tab_log, "tab"))
+                    .render(cx),
+            )
+            .child(ListRow::new("bare-row", "Bare row", false).render(cx))
+            .child(TabStripItem::new("bare-tab", "Bare tab", false).render(cx))
+    }
+}
+
+#[gpui::test]
+async fn list_rows_and_tabs_activate_with_keyboard_and_ignore_other_keys(cx: &mut TestAppContext) {
+    install_theme(cx);
+    let log = Rc::new(RefCell::new(Log::default()));
+    let (_view, visual) = cx.add_window_view(|_, _| RowKeyboardView {
+        log: Rc::clone(&log),
+    });
+    visual.update(|window, cx| {
+        window.focus_next(cx);
+    });
+    visual.run_until_parked();
+    draw(visual);
+    visual.simulate_keystrokes("x");
+    assert!(log.borrow().events.is_empty());
+    visual.simulate_keystrokes("space");
+    assert_eq!(log.borrow().events, vec!["row"]);
+    visual.update(|window, cx| {
+        window.focus_next(cx);
+    });
+    visual.run_until_parked();
+    draw(visual);
+    visual.simulate_keystrokes("space");
+    assert_eq!(log.borrow().events, vec!["row", "tab"]);
+    visual.update(|window, cx| {
+        window.focus_next(cx);
+    });
+    visual.run_until_parked();
+    draw(visual);
+    visual.simulate_keystrokes("space");
+    assert_eq!(log.borrow().events.len(), 2);
+}
+
+#[gpui::test]
+async fn bare_tab_ignores_keys_and_clicks_without_a_handler(cx: &mut TestAppContext) {
+    install_theme(cx);
+    let (_view, visual) = cx.add_window_view(|_, _| BareControlsView);
+    visual.update(|window, cx| {
+        window.focus_next(cx);
+        window.focus_next(cx);
+        window.focus_next(cx);
+    });
+    visual.run_until_parked();
+    draw(visual);
+    visual.simulate_keystrokes("x space");
+    let tab = visual.debug_bounds("bare-tab").expect("tab bounds");
+    visual.simulate_click(tab.center(), Modifiers::default());
+}
+
+struct BareControlsView;
+
+impl Render for BareControlsView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("bare-controls-root")
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(Checkbox::new("bare-check", "Check", true).render(cx))
+            .child(Button::new("bare-button", "Button", ButtonKind::Quiet).render(cx))
+            .child(TabStripItem::new("bare-tab", "Bare tab", false).render(cx))
+    }
+}
+
+#[gpui::test]
+async fn bare_checkbox_and_button_accept_input_without_handlers(cx: &mut TestAppContext) {
+    install_theme(cx);
+    let (_view, visual) = cx.add_window_view(|_, _| BareControlsView);
+    visual.update(|window, cx| {
+        window.focus_next(cx);
+    });
+    visual.run_until_parked();
+    draw(visual);
+    visual.simulate_keystrokes("x space");
+    let checkbox = visual.debug_bounds("bare-check").expect("checkbox bounds");
+    visual.simulate_click(checkbox.center(), Modifiers::default());
+    visual.update(|window, cx| {
+        window.focus_next(cx);
+    });
+    visual.run_until_parked();
+    draw(visual);
+    visual.simulate_keystrokes("space");
+    let button = visual.debug_bounds("bare-button").expect("button bounds");
+    visual.simulate_click(button.center(), Modifiers::default());
+}
+
+#[gpui::test]
+async fn dialog_without_close_handler_ignores_other_keys_and_exposes_focus(
+    cx: &mut TestAppContext,
+) {
+    install_theme(cx);
+    struct BareDialogView {
+        dialog: Entity<Dialog>,
+    }
+    impl Render for BareDialogView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("bare-dialog-root")
+                .size_full()
+                .child(self.dialog.clone())
+        }
+    }
+    let (view, visual) = cx.add_window_view(|_, cx| BareDialogView {
+        dialog: cx.new(|cx| Dialog::new(cx, "bare-dialog", "Bare")),
+    });
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.dialog
+                .update(cx, |dialog, cx| dialog.focus(window, cx));
+        });
+    });
+    visual.simulate_keystrokes("a escape");
+    let handle = visual.read(|cx| view.read(cx).dialog.read(cx).focus_handle(cx));
+    assert!(visual.update(|window, _| handle.is_rendered(window)));
+}
+
+#[gpui::test]
+async fn select_edge_cases_ignore_empty_options(cx: &mut TestAppContext) {
+    install_theme(cx);
+    struct EdgeSelectView {
+        select: Entity<Select>,
+    }
+    impl Render for EdgeSelectView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("edge-select-root")
+                .size_full()
+                .child(self.select.clone())
+        }
+    }
+    let (view, visual) = cx.add_window_view(|_, cx| EdgeSelectView {
+        select: cx.new(|cx| Select::new(cx, "empty-select", "Empty", Vec::new()).selected(Some(3))),
+    });
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.select
+                .update(cx, |select, cx| select.focus(window, cx));
+        });
+    });
+    visual.simulate_keystrokes("down");
+    visual.simulate_keystrokes("escape");
+    assert!(!visual.read(|cx| view.read(cx).select.read(cx).is_open()));
+}
+
+#[gpui::test]
+async fn select_without_callback_chooses_and_exposes_focus(cx: &mut TestAppContext) {
+    install_theme(cx);
+    struct CallbacklessSelectView {
+        select: Entity<Select>,
+    }
+    impl Render for CallbacklessSelectView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("callbackless-root")
+                .size_full()
+                .child(self.select.clone())
+        }
+    }
+    let (view, visual) = cx.add_window_view(|_, cx| CallbacklessSelectView {
+        select: cx.new(|cx| {
+            Select::new(
+                cx,
+                "no-handler-select",
+                "Pick",
+                vec![
+                    SelectOption::new("a", "Alpha"),
+                    SelectOption::new("b", "Beta"),
+                ],
+            )
+        }),
+    });
+    let bounds = visual
+        .debug_bounds("no-handler-select")
+        .expect("select bounds");
+    visual.simulate_click(bounds.center(), Modifiers::default());
+    assert!(visual.read(|cx| view.read(cx).select.read(cx).is_open()));
+    let option = visual
+        .debug_bounds("no-handler-select-option-0")
+        .expect("option");
+    visual.simulate_click(option.center(), Modifiers::default());
+    assert!(!visual.read(|cx| view.read(cx).select.read(cx).is_open()));
+    let handle = visual.read(|cx| view.read(cx).select.read(cx).focus_handle(cx));
+    assert!(visual.update(|window, _| handle.is_rendered(window)));
+}
+
+#[gpui::test]
+async fn tooltip_stays_shown_when_hover_repeats(cx: &mut TestAppContext) {
+    install_theme(cx);
+    struct RepeatTipView {
+        tooltip: Entity<Tooltip>,
+    }
+    impl Render for RepeatTipView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("repeat-tip-root")
+                .size_full()
+                .child(self.tooltip.clone())
+        }
+    }
+    let (view, visual) = cx.add_window_view(|_, cx| RepeatTipView {
+        tooltip: cx.new(|cx| {
+            Tooltip::new(cx, "repeat-tip", "Hint").child(|_, cx| {
+                Button::new("repeat-tip-button", "Hover", ButtonKind::Secondary)
+                    .render(cx)
+                    .into_any_element()
+            })
+        }),
+    });
+    let bounds = visual.debug_bounds("repeat-tip").expect("bounds");
+    visual.update(|window, cx| window.simulate_mouse_move(bounds.center(), cx));
+    draw(visual);
+    visual.update(|window, cx| window.simulate_mouse_move(bounds.center(), cx));
+    draw(visual);
+    assert!(view.read_with(visual, |view, cx| view.tooltip.read(cx).is_shown()));
+}
+
+#[gpui::test]
+async fn progress_bar_handles_non_finite_fraction(cx: &mut TestAppContext) {
+    install_theme(cx);
+    struct ProgressView;
+    impl Render for ProgressView {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().id("progress-root").size_full().child(progress_bar(
+                cx,
+                "nan-progress",
+                "Working",
+                f32::NAN,
+            ))
+        }
+    }
+    let (_view, _visual) = cx.add_window_view(|_, _| ProgressView);
+}

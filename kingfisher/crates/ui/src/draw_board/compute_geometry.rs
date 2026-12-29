@@ -182,9 +182,6 @@ impl BoardGeometry {
         let (tx, ty) = self.square_center(to)?;
         let (dx, dy) = (tx - fx, ty - fy);
         let length = dx.hypot(dy);
-        if length <= 0.0 {
-            return None;
-        }
         let (ux, uy) = (dx / length, dy / length);
         let cell = self.cell_size();
         let shaft = width * cell / 2.0;

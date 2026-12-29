@@ -20,8 +20,20 @@ impl MoveMachine {
                 self.typed.pop();
                 None
             }
-            KeyInput::Left | KeyInput::Right | KeyInput::Up | KeyInput::Down => {
-                self.handle_direction(key);
+            KeyInput::Left => {
+                self.handle_direction(Direction::Left);
+                None
+            }
+            KeyInput::Right => {
+                self.handle_direction(Direction::Right);
+                None
+            }
+            KeyInput::Up => {
+                self.handle_direction(Direction::Up);
+                None
+            }
+            KeyInput::Down => {
+                self.handle_direction(Direction::Down);
                 None
             }
         }
@@ -102,12 +114,15 @@ impl MoveMachine {
         }
     }
 
-    fn handle_direction(&mut self, key: KeyInput) {
+    fn handle_direction(&mut self, direction: Direction) {
         if let Some(choice) = self.promotion.as_mut() {
-            cycle_promotion(choice, matches!(key, KeyInput::Right | KeyInput::Down));
+            cycle_promotion(
+                choice,
+                matches!(direction, Direction::Right | Direction::Down),
+            );
             return;
         }
-        self.cursor = step_cursor(self.cursor, key, self.orientation);
+        self.cursor = step_cursor(self.cursor, direction, self.orientation);
     }
 
     fn cancel(&mut self) {
@@ -131,9 +146,6 @@ fn promotion_role(character: char) -> Option<Role> {
 
 fn cycle_promotion(choice: &mut super::resolve_intent::PromotionChoice, forward: bool) {
     let len = choice.options.len();
-    if len == 0 {
-        return;
-    }
     let current = choice
         .options
         .iter()
@@ -149,25 +161,32 @@ fn cycle_promotion(choice: &mut super::resolve_intent::PromotionChoice, forward:
     }
 }
 
-fn direction_delta(key: KeyInput, orientation: Orientation) -> (i16, i16) {
-    match (key, orientation) {
-        (KeyInput::Left, Orientation::WhiteBottom) => (-1, 0),
-        (KeyInput::Right, Orientation::WhiteBottom) => (1, 0),
-        (KeyInput::Up, Orientation::WhiteBottom) => (0, 1),
-        (KeyInput::Down, Orientation::WhiteBottom) => (0, -1),
-        (KeyInput::Left, Orientation::BlackBottom) => (1, 0),
-        (KeyInput::Right, Orientation::BlackBottom) => (-1, 0),
-        (KeyInput::Up, Orientation::BlackBottom) => (0, -1),
-        (KeyInput::Down, Orientation::BlackBottom) => (0, 1),
-        _ => (0, 0),
+#[derive(Clone, Copy)]
+enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+fn direction_delta(direction: Direction, orientation: Orientation) -> (i16, i16) {
+    match (direction, orientation) {
+        (Direction::Left, Orientation::WhiteBottom) => (-1, 0),
+        (Direction::Right, Orientation::WhiteBottom) => (1, 0),
+        (Direction::Up, Orientation::WhiteBottom) => (0, 1),
+        (Direction::Down, Orientation::WhiteBottom) => (0, -1),
+        (Direction::Left, Orientation::BlackBottom) => (1, 0),
+        (Direction::Right, Orientation::BlackBottom) => (-1, 0),
+        (Direction::Up, Orientation::BlackBottom) => (0, -1),
+        (Direction::Down, Orientation::BlackBottom) => (0, 1),
     }
 }
 
-fn step_cursor(square: Square, key: KeyInput, orientation: Orientation) -> Square {
+fn step_cursor(square: Square, direction: Direction, orientation: Orientation) -> Square {
     let raw = u8::from(square);
     let file = i16::from(raw % 8);
     let rank = i16::from(raw / 8);
-    let (df, dr) = direction_delta(key, orientation);
+    let (df, dr) = direction_delta(direction, orientation);
     let new_file = (file + df).clamp(0, 7) as u8;
     let new_rank = (rank + dr).clamp(0, 7) as u8;
     Square::try_from(new_rank * 8 + new_file).unwrap_or(square)

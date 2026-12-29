@@ -3111,6 +3111,7 @@ dependencies = [
  "serde_json",
  "shakmaty",
  "thiserror 2.0.27",
+ "unicode-segmentation",
 ]
 
 [[package]]

@@ -99,9 +99,6 @@ impl MoveMachine {
         }
         let from = self.pressed.take()?;
         self.dragging = false;
-        if self.selected != Some(from) {
-            return None;
-        }
         let Some(to) = square else {
             self.clear_selection();
             return None;
@@ -140,18 +137,13 @@ impl MoveMachine {
             return PlayOutcome::Unmatched;
         }
         let roles = promotion_roles(&matches);
-        if roles.is_empty() {
-            let Some(chosen) = matches.first().copied() else {
-                return PlayOutcome::Unmatched;
-            };
+        if roles.is_empty()
+            && let Some(chosen) = matches.first().copied()
+        {
             self.clear_selection();
             return PlayOutcome::Intent(Intent::Move(chosen));
         }
-        let selected = if roles.contains(&Role::Queen) {
-            Role::Queen
-        } else {
-            roles.first().copied().unwrap_or(Role::Queen)
-        };
+        let selected = roles.first().copied().unwrap_or(Role::Queen);
         self.promotion = Some(PromotionChoice {
             from,
             to,

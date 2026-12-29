@@ -108,9 +108,18 @@ pub(crate) fn render_status(
     if lines.is_empty() {
         return None;
     }
+    let description = SharedString::from(
+        lines
+            .iter()
+            .map(SharedString::as_ref)
+            .collect::<Vec<&str>>()
+            .join(", "),
+    );
     Some(
         div()
             .id("enter-move-status")
+            .role(Role::Group)
+            .aria_label(description)
             .flex()
             .flex_col()
             .gap(px(theme.spacing.xs))
