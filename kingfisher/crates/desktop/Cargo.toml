@@ -23,3 +23,4 @@ kingfisher-files.workspace = true
 kingfisher-network.workspace = true
 kingfisher-sound.workspace = true
 gpui.workspace = true
+gpui_platform.workspace = true

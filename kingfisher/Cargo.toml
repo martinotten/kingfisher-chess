@@ -30,6 +30,14 @@ kingfisher-files = { path = "crates/adapters/files" }
 kingfisher-network = { path = "crates/adapters/network" }
 kingfisher-sound = { path = "crates/adapters/sound" }
 gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+cargo_metadata = "0.19"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+serde = { version = "1", features = ["derive"] }
+syn = { version = "2", features = ["full", "visit"] }
+tempfile = "3"
+thiserror = "2"
+toml = "0.9"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
