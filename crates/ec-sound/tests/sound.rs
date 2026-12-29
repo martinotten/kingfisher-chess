@@ -5,7 +5,10 @@ use ec_sound::{
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
@@ -36,9 +39,13 @@ struct TestTempDir {
 
 impl TestTempDir {
     fn new() -> Self {
+        // The clock alone is too coarse on macOS: two parallel tests got the same
+        // folder, and the first one to finish deleted it.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
         let unique = format!(
-            "ec-sound-test-{}-{}",
+            "ec-sound-test-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -82,6 +89,19 @@ fn player(tmp: &TestTempDir) -> (Arc<SoundPlayer>, Arc<RecordingSink>, Arc<Manua
 
 fn cue(san: &str) -> MoveCue {
     MoveCue::from_san(san)
+}
+
+#[test]
+fn kind_names_match_the_file_names() {
+    for kind in [
+        SoundKind::Move,
+        SoundKind::Capture,
+        SoundKind::Check,
+        SoundKind::Castles,
+        SoundKind::Checkmate,
+    ] {
+        assert_eq!(format!("{}.mp3", kind.as_str()), kind.file_name());
+    }
 }
 
 #[test]
