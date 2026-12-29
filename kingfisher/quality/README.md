@@ -6,9 +6,9 @@ Every change to `kingfisher/` passes these gates in CI before review. The bindin
 | Rule | Check | Run locally |
 | --- | --- | --- |
 | Formatting | `rustfmt` | `cd kingfisher && cargo fmt --check` |
-| Lints and limits | `cargo clippy -- -D warnings`, `clippy.toml` limits | `cd kingfisher && cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| Architecture | Layers, module names and imports, file and function limits, no `unwrap`/`expect`/`panic`/indexing, reason on `#[allow]` | `cd kingfisher && cargo run --locked -p kingfisher-checks` |
-| Dependencies | Allowed crates per layer | `cd kingfisher && cargo deny check` |
+| Lints and limits | Function limits, no `unwrap`/`expect`/`panic`/indexing, calls a layer may not make | `cd kingfisher && cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| Architecture | Dependencies between layers, module names and imports, shared modules, file length, typed errors, reason on `#[allow]` | `cd kingfisher && cargo run --locked -p kingfisher-checks` |
+| Dependencies | Licences, advisories, sources | `cd kingfisher && cargo deny check` |
 | Tests | Workspace builds and tests on Linux, Windows and macOS | `cd kingfisher && cargo test --workspace --locked` |
 | Coverage | Workspace coverage report, repo-relative paths | `node scripts/quality/kingfisher.mjs coverage` |
 | Diff coverage | Changed source lines and branches ≥ `thresholds.diffCoverage` in `quality/config.json` | `node scripts/quality/kingfisher.mjs diff-coverage <base-sha>` |
@@ -25,8 +25,7 @@ and tests a temporary copy, never the checkout.
   and registers read by `kingfisher-checks`.
 - `../deny.toml`: dependency policy for `cargo deny check`.
 - `../clippy.toml`: shared clippy limits. Clippy does not merge configuration files, so each
-  package repeats them in its own `clippy.toml` (`../crates/<layer>/clippy.toml`,
-  `../checks/clippy.toml`).
+  layer repeats them in its own `clippy.toml`.
 - `../../quality/config.json`: thresholds shared with the existing quality gates.
 
 ## Common failures
@@ -37,11 +36,11 @@ and tests a temporary copy, never the checkout.
 - **Clippy or limits:** fix the warning; do not raise thresholds in `clippy.toml`. Do not suppress
   without `reason = "..."` and a real explanation.
 - **Formatting:** run `cargo fmt` in `kingfisher/`.
-- **Dependencies:** use an allowed crate or move the code to the layer that owns the dependency.
+- **Dependencies:** replace or update the crate. Ignore an advisory only by ID and with a reason.
 - **Diff coverage:** add tests for the listed uncovered lines. Test files and module-only files are
   not counted as changed source. A changed source file missing from the report fails.
 - **Mutation:** add or sharpen tests for the listed surviving mutants. A failed test baseline or a
   tool error fails the gate; "no mutants in the diff" is a pass that says so.
 
-The gates only get stricter: thresholds and limits may go up or down in the strict direction, never
-loosen. Changing the tooling to get a green run is a reviewed change of the gates, not a fix.
+The gates only get stricter. No script enforces that, so a reviewer has to agree to every change of
+the files above.

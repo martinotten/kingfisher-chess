@@ -87,27 +87,25 @@ test("kingfisher sources are Rust files under src, excluding test files", () => 
   assert.ok(!isKingfisherSource("kingfisher/crates/domain/src/flow.txt"));
 });
 
-test("a file of docs, attributes and module declarations has no executable lines", () => {
-  const onlyModules = [
-    "//! Domain rules.\n",
-    "/* block /* nested */ comment */\n",
-    "#![allow(missing_docs)]\n",
-    "#[cfg(test)]\n",
-    "mod flow;\n",
-    "pub(crate) mod other;\n",
-    "#[doc = \"mod not_really;\"]\n",
-    "mod real;\n",
-  ].join("\n");
-  assert.equal(hasExecutableLines(onlyModules), false);
-  assert.equal(hasExecutableLines(""), false);
-  assert.equal(hasExecutableLines("// just a comment\n"), false);
+test("files without a function body have no executable lines", () => {
+  for (const source of [
+    "",
+    "//! Domain rules. Call `fn main()` or `vec![]`.\n#![allow(missing_docs)]\n",
+    "#[cfg(test)]\nmod flow;\npub(crate) mod other;\n",
+    "    /// A choice; see `fn answer()`.\npub enum Answer {\n    Yes,\n}\n",
+    "pub const LIMIT: u8 = 3;\npub type Callback = fn(u8) -> u8;\n",
+  ])
+    assert.equal(hasExecutableLines(source), false, source);
 });
 
-test("any item besides module declarations is executable", () => {
-  assert.equal(hasExecutableLines("mod flow;\nuse flow::answer;\n"), true);
-  assert.equal(hasExecutableLines("mod flow;\npub fn answer() -> u8 { 42 }\n"), true);
-  assert.equal(hasExecutableLines("#[cfg(test)]\nmod tests {\n    #[test]\n    fn a() {}\n}\n"), true);
-  assert.equal(hasExecutableLines("pub enum Answer { Yes }\n"), true);
+test("functions and macro calls are executable", () => {
+  for (const source of [
+    "mod flow;\npub fn answer() -> u8 { 42 }\n",
+    "impl Answer {\n    const fn yes() -> Self { Self::Yes }\n}\n",
+    "const QUOTE: char = '\"';\nfn answer() {}\n",
+    "make_answers! { Yes, No }\n",
+  ])
+    assert.equal(hasExecutableLines(source), true, source);
 });
 
 test("failed baselines and errors never count as tested", () => {

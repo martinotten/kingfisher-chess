@@ -59,95 +59,11 @@ export function isKingfisherSource(file) {
   return !/^(?:tests?\.rs|test_.*\.rs|.*_tests?\.rs)$/.test(name);
 }
 
-// Removes comments, string literals and attributes; enough to tell whether a source file has
-// any item besides `mod` declarations. A parse failure is left in place and counts as code.
-function stripRustNoise(source) {
-  let out = "";
-  let i = 0;
-  const n = source.length;
-  const skipBlockComment = () => {
-    let depth = 1;
-    i += 2;
-    while (i < n && depth > 0) {
-      if (source[i] === "/" && source[i + 1] === "*") {
-        depth++;
-        i += 2;
-      } else if (source[i] === "*" && source[i + 1] === "/") {
-        depth--;
-        i += 2;
-      } else {
-        i++;
-      }
-    }
-  };
-  const skipQuoted = (quote) => {
-    i++;
-    while (i < n) {
-      if (source[i] === "\\") {
-        i += 2;
-        continue;
-      }
-      if (source[i] === quote) {
-        i++;
-        return;
-      }
-      i++;
-    }
-  };
-  const skipAttribute = () => {
-    i++;
-    if (source[i] === "!") i++;
-    while (i < n && /\s/.test(source[i])) i++;
-    if (source[i] !== "[") return;
-    let depth = 0;
-    while (i < n) {
-      const ch = source[i];
-      if (ch === "/" && source[i + 1] === "/") {
-        while (i < n && source[i] !== "\n") i++;
-      } else if (ch === "/" && source[i + 1] === "*") {
-        skipBlockComment();
-      } else if (ch === '"') {
-        skipQuoted('"');
-      } else if (ch === "[") {
-        depth++;
-        i++;
-      } else if (ch === "]") {
-        depth--;
-        i++;
-        if (depth === 0) return;
-      } else {
-        i++;
-      }
-    }
-  };
-  while (i < n) {
-    const ch = source[i];
-    if (ch === "/" && source[i + 1] === "/") {
-      while (i < n && source[i] !== "\n") i++;
-    } else if (ch === "/" && source[i + 1] === "*") {
-      skipBlockComment();
-      out += " ";
-    } else if (ch === "#") {
-      skipAttribute();
-      out += " ";
-    } else if (ch === '"') {
-      const start = i;
-      skipQuoted('"');
-      out += source.slice(start, i);
-    } else {
-      out += ch;
-      i++;
-    }
-  }
-  return out;
-}
-
+// llvm-cov reports a file only if it has a function body. A macro call can expand to one. Block
+// comments and strings are not stripped: a wrong hit there fails the gate instead of hiding a file.
 export function hasExecutableLines(source) {
-  const stripped = stripRustNoise(source);
-  const rest = stripped
-    .replace(/\b(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*;/g, "")
-    .replace(/[\s;]+/g, "");
-  return rest.length > 0;
+  const code = source.replace(/^\s*\/\/.*$/gm, "");
+  return /\bfn\s+\w|\w!\s*[([{]/.test(code);
 }
 
 function fileHasNoExecutableLines(file, root = process.cwd()) {
