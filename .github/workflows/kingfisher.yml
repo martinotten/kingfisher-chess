@@ -102,6 +102,12 @@ jobs:
         working-directory: kingfisher
         run: cargo test --workspace --locked
 
+      - name: Open and close the window
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y xvfb xdotool mesa-vulkan-drivers
+          xvfb-run -a scripts/quality/kingfisher-window.sh kingfisher/target/debug/kingfisher
+
   coverage:
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04

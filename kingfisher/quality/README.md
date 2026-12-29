@@ -10,6 +10,7 @@ Every change to `kingfisher/` passes these gates in CI before review. The bindin
 | Architecture | Dependencies between layers, module names and imports, shared modules, file length, typed errors, reason on `#[allow]` | `cd kingfisher && cargo run --locked -p kingfisher-checks` |
 | Dependencies | Licences, advisories, sources | `cd kingfisher && cargo deny check` |
 | Tests | Workspace builds and tests on Linux, Windows and macOS | `cd kingfisher && cargo test --workspace --locked` |
+| Start | The built app shows a visible window and ends when it is closed (Linux) | `xvfb-run -a scripts/quality/kingfisher-window.sh kingfisher/target/debug/kingfisher` |
 | Coverage | Workspace coverage report, repo-relative paths | `node scripts/quality/kingfisher.mjs coverage` |
 | Diff coverage | Changed source lines and branches ≥ `thresholds.diffCoverage` in `quality/config.json` | `node scripts/quality/kingfisher.mjs diff-coverage <base-sha>` |
 | Mutation | Changed code mutation score ≥ `thresholds.mutation.rust` | `node scripts/quality/kingfisher.mjs mutation <base-sha>` |
