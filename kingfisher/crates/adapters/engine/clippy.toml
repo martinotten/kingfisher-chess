@@ -1,0 +1,48 @@
+cognitive-complexity-threshold = 10
+too-many-lines-threshold = 50
+too-many-arguments-threshold = 4
+excessive-nesting-threshold = 4
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-dbg-in-tests = true
+
+disallowed-methods = [
+  { path = "tokio::runtime::Runtime::new", reason = "runtimes are created only in desktop", allow-invalid = true },
+  { path = "tokio::runtime::Builder::new_multi_thread", reason = "runtimes are created only in desktop", allow-invalid = true },
+  { path = "tokio::runtime::Builder::new_current_thread", reason = "runtimes are created only in desktop", allow-invalid = true },
+  { path = "std::fs::write", reason = "files are written only in files, duckdb and network" },
+  { path = "std::fs::rename", reason = "files are written only in files, duckdb and network" },
+  { path = "std::fs::copy", reason = "files are written only in files, duckdb and network" },
+  { path = "std::fs::remove_file", reason = "files are written only in files, duckdb and network" },
+  { path = "std::fs::remove_dir", reason = "files are written only in files, duckdb and network" },
+  { path = "std::fs::remove_dir_all", reason = "files are written only in files, duckdb and network" },
+  { path = "std::fs::create_dir", reason = "files are written only in files, duckdb and network" },
+  { path = "std::fs::create_dir_all", reason = "files are written only in files, duckdb and network" },
+  { path = "std::fs::hard_link", reason = "files are written only in files, duckdb and network" },
+  { path = "std::fs::set_permissions", reason = "files are written only in files, duckdb and network" },
+  { path = "std::fs::DirBuilder::new", reason = "files are written only in files, duckdb and network" },
+  { path = "std::fs::File::create", reason = "files are written only in files, duckdb and network" },
+  { path = "std::fs::File::create_new", reason = "files are written only in files, duckdb and network" },
+  { path = "std::fs::OpenOptions::new", reason = "files are written only in files, duckdb and network" },
+  { path = "tokio::fs::write", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+  { path = "tokio::fs::rename", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+  { path = "tokio::fs::copy", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+  { path = "tokio::fs::remove_file", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+  { path = "tokio::fs::remove_dir", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+  { path = "tokio::fs::remove_dir_all", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+  { path = "tokio::fs::create_dir", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+  { path = "tokio::fs::create_dir_all", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+  { path = "tokio::fs::hard_link", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+  { path = "tokio::fs::set_permissions", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+  { path = "tokio::fs::DirBuilder::new", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+  { path = "tokio::fs::File::create", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+  { path = "tokio::fs::File::create_new", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+  { path = "tokio::fs::OpenOptions::new", reason = "files are written only in files, duckdb and network", allow-invalid = true },
+]
+
+disallowed-types = [
+  { path = "tokio::runtime::Runtime", reason = "runtimes are created only in desktop", allow-invalid = true },
+  { path = "tokio::runtime::Builder", reason = "runtimes are created only in desktop", allow-invalid = true },
+]
