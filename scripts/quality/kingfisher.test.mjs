@@ -10,7 +10,8 @@ import { classifyMutationRun, hasExecutableLines, isKingfisherSource } from "./k
 
 const SCRIPT = fileURLToPath(new URL("kingfisher.mjs", import.meta.url));
 const CONFIG = JSON.stringify({
-  thresholds: { diffCoverage: { lines: 90, branches: 90 }, mutation: { rust: 95 } },
+  diffCoverage: { lines: 98, branches: 98 },
+  mutation: 99,
 });
 
 function write(root, file, content) {
@@ -42,7 +43,7 @@ function commit(root, message) {
 function baseRepository() {
   const root = mkdtempSync(join(tmpdir(), "kingfisher-diff-"));
   git(root, "init", "-q");
-  write(root, "quality/config.json", CONFIG);
+  write(root, "kingfisher/quality/thresholds.json", CONFIG);
   write(root, "README.md", "before kingfisher\n");
   const base = commit(root, "base");
   write(
@@ -124,7 +125,7 @@ test("failed baselines and errors never count as tested", () => {
 test("combine passes, fails on survivors and never passes an untested part", () => {
   const root = mkdtempSync(join(tmpdir(), "kingfisher-combine-"));
   try {
-    write(root, "quality/config.json", CONFIG);
+    write(root, "kingfisher/quality/thresholds.json", CONFIG);
     const save = (name, result) => {
       const file = join(root, `${name}.json`);
       writeFileSync(file, JSON.stringify(result));
@@ -136,17 +137,17 @@ test("combine passes, fails on survivors and never passes an untested part", () 
         encoding: "utf8",
       });
     const passing = save("pass", {
-      counts: { killed: 19, survived: 1 },
+      counts: { killed: 99, survived: 1 },
       survivors: ["kingfisher/x.rs:1"],
       broken: [],
     });
     const passingResult = run(passing);
     assert.equal(passingResult.status, 0, passingResult.stdout + passingResult.stderr);
-    assert.match(passingResult.stdout, /Score on changed code: 95\.0%/);
+    assert.match(passingResult.stdout, /Score on changed code: 99\.0%/);
     assert.match(passingResult.stdout, /kingfisher\/x\.rs:1/);
 
     const failing = save("fail", {
-      counts: { killed: 1, survived: 7 },
+      counts: { killed: 98, survived: 1 },
       survivors: [],
       broken: [],
     });
@@ -187,8 +188,8 @@ test("diff coverage passes a base before kingfisher and ignores module-only file
     ].join("\n");
     const r = runDiffCoverage(root, base, lcov, { GITHUB_STEP_SUMMARY: summary });
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    assert.match(r.stdout, /Changed lines: 2\/2 covered \(100\.0%, gate 90%\)/);
-    assert.match(r.stdout, /Changed branches: 2\/2 covered \(100\.0%, gate 90%\)/);
+    assert.match(r.stdout, /Changed lines: 2\/2 covered \(100\.0%, gate 98%\)/);
+    assert.match(r.stdout, /Changed branches: 2\/2 covered \(100\.0%, gate 98%\)/);
     assert.match(readFileSync(summary, "utf8"), /### Kingfisher diff coverage/);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -210,8 +211,8 @@ test("diff coverage lists uncovered lines and files missing from the report", ()
     ].join("\n");
     const r = runDiffCoverage(root, base, lcov);
     assert.equal(r.status, 1, r.stdout + r.stderr);
-    assert.match(r.stdout, /Changed lines: 1\/2 covered \(50\.0%, gate 90%\)/);
-    assert.match(r.stdout, /Changed branches: 1\/2 covered \(50\.0%, gate 90%\)/);
+    assert.match(r.stdout, /Changed lines: 1\/2 covered \(50\.0%, gate 98%\)/);
+    assert.match(r.stdout, /Changed branches: 1\/2 covered \(50\.0%, gate 98%\)/);
     assert.match(r.stdout, /kingfisher\/crates\/domain\/src\/flow\.rs:4/);
     assert.match(r.stdout, /changed source files in no coverage report: kingfisher\/crates\/domain\/src\/extra\.rs/);
     assert.ok(!/lib\.rs/.test(r.stdout), r.stdout);

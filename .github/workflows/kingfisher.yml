@@ -7,7 +7,6 @@ on:
     paths: &paths
       - "kingfisher/**"
       - "scripts/quality/**"
-      - "quality/config.json"
       - ".github/workflows/kingfisher.yml"
   pull_request:
     paths: *paths

@@ -4,7 +4,7 @@
 //   node scripts/quality/kingfisher.mjs diff-coverage <base-sha>
 //   node scripts/quality/kingfisher.mjs mutation <base-sha>
 //   node scripts/quality/kingfisher.mjs combine <result.json>...
-// Thresholds come from quality/config.json. Mutation supports MUTATION_SHARD=k/n and
+// Thresholds come from kingfisher/quality/thresholds.json. Mutation supports MUTATION_SHARD=k/n and
 // MUTATION_RESULT=<file> like scripts/quality/mutation.mjs.
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -45,7 +45,7 @@ function report(lines) {
 }
 
 function thresholds() {
-  return JSON.parse(readFileSync("quality/config.json", "utf8")).thresholds;
+  return JSON.parse(readFileSync(`${WORKSPACE}/quality/thresholds.json`, "utf8"));
 }
 
 const pct = ({ covered, total }) => (total ? (100 * covered) / total : 100);
@@ -301,7 +301,7 @@ function mutationResult(diff, root) {
 }
 
 function mutationVerdict(result) {
-  const threshold = thresholds().mutation.rust;
+  const threshold = thresholds().mutation;
   if (result.broken?.length || result.errors?.length) {
     report([
       "### Kingfisher mutation",

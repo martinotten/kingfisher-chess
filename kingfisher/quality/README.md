@@ -12,8 +12,8 @@ Every change to `kingfisher/` passes these gates in CI before review. The bindin
 | Tests | Workspace builds and tests on Linux, Windows and macOS | `cd kingfisher && cargo test --workspace --locked` |
 | Start | The built app shows a visible window and ends when it is closed (Linux) | `xvfb-run -a scripts/quality/kingfisher-window.sh kingfisher/target/debug/kingfisher` |
 | Coverage | Workspace coverage report, repo-relative paths | `node scripts/quality/kingfisher.mjs coverage` |
-| Diff coverage | Changed source lines and branches ≥ `thresholds.diffCoverage` in `quality/config.json` | `node scripts/quality/kingfisher.mjs diff-coverage <base-sha>` |
-| Mutation | Changed code mutation score ≥ `thresholds.mutation.rust` | `node scripts/quality/kingfisher.mjs mutation <base-sha>` |
+| Diff coverage | At least 98 % of the changed source lines | `node scripts/quality/kingfisher.mjs diff-coverage <base-sha>` |
+| Mutation | Mutation score of the changed code at least 99 % | `node scripts/quality/kingfisher.mjs mutation <base-sha>` |
 | Gate tooling | Tests for the script above | `node --test scripts/quality/kingfisher.test.mjs` |
 
 Scripts run from the repository root. `diff-coverage` reads `coverage/kingfisher.lcov` written by
@@ -27,7 +27,8 @@ and tests a temporary copy, never the checkout.
 - `../deny.toml`: dependency policy for `cargo deny check`.
 - `../clippy.toml`: shared clippy limits. Clippy does not merge configuration files, so each
   layer repeats them in its own `clippy.toml`.
-- `../../quality/config.json`: thresholds shared with the existing quality gates.
+- `thresholds.json`: coverage and mutation thresholds. The old app keeps its own in
+  `../../quality/config.json`.
 
 ## Common failures
 

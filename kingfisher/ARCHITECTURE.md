@@ -89,7 +89,7 @@ composer.
 
 ## Tests
 
-- Changed code needs at least 90 % line coverage and a mutation score of at least 95 %. **[check]**
+- Changed code needs at least 98 % line coverage and a mutation score of at least 99 %. **[check]**
 - Use cases are tested without GPUI. Adapters pass the same contract tests as the fakes.
 - Tests never use the real network.
 - A pin tests the real caller, not a helper.
