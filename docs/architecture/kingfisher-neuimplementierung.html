@@ -1,0 +1,597 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kingfisher: Plan der Neuimplementierung</title>
+<style>
+:root{
+  color-scheme:light dark;
+  --bg:#f6f9f9;--panel:#ffffff;--ink:#12252a;--soft:#4b6268;--line:#cbd8da;
+  --domain:#0b4f5c;--app:#0a6f85;--ui:#a8430f;--adapter:#5a4a9c;--desk:#3d4d52;
+  --ok:#17693f;--no:#a32020;--okbg:#e3f3ea;--nobg:#fae6e4;--hl:#fff1e6;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f1719;--panel:#172226;--ink:#e4eef0;--soft:#a3b8bd;--line:#33464c;
+  --domain:#14697a;--app:#0d768d;--ui:#b04c17;--adapter:#6b5bb0;--desk:#52656b;
+  --ok:#7fd6a4;--no:#ff9d94;--okbg:#143325;--nobg:#401d1c;--hl:#33231a;
+}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:4rem}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:inherit}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em}
+code{overflow-wrap:anywhere}
+.shell{display:grid;grid-template-columns:13.5rem minmax(0,1fr);max-width:78rem;margin:auto}
+nav{position:sticky;top:0;align-self:start;height:100vh;padding:2.2rem 1rem 1rem 1.2rem;overflow:auto}
+nav b{display:block;margin-bottom:.8rem}
+nav a{display:block;padding:.32rem 0;text-decoration:none;color:var(--soft)}
+nav a:hover,nav a:focus-visible{color:var(--ink);text-decoration:underline}
+main{padding:2.2rem 1.5rem 5rem;min-width:0}
+section{padding-top:3.2rem}
+h1{font-size:clamp(1.9rem,4vw,2.7rem);line-height:1.12;letter-spacing:-.02em;margin:0 0 .8rem;max-width:20ch;text-wrap:balance}
+h2{font-size:1.65rem;line-height:1.2;letter-spacing:-.01em;margin:0 0 .5rem}
+h3{font-size:1.1rem;margin:2rem 0 .5rem}
+p{max-width:68ch;margin:.5rem 0 1rem}
+.lead{font-size:1.13rem;color:var(--soft)}
+.note{background:var(--hl);padding:.8rem 1rem;border-radius:6px;max-width:72ch}
+.scroll{overflow-x:auto;margin:1rem 0}
+table{border-collapse:collapse;width:100%;background:var(--panel)}
+th,td{text-align:left;vertical-align:top;padding:.6rem .75rem;border-bottom:1px solid var(--line)}
+th{font-size:.92rem;color:var(--soft);font-weight:600}
+td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+:focus-visible{outline:3px solid var(--ui);outline-offset:2px}
+button{font:inherit;cursor:pointer}
+
+/* Schichten */
+.stack{display:grid;gap:.55rem;margin:1.2rem 0 .8rem}
+.row{display:grid;grid-template-columns:1fr 1.4fr;gap:2.6rem;position:relative}
+.wall{position:absolute;left:calc((100% - 2.6rem)*1/2.4);width:2.6rem;top:0;bottom:0;display:grid;place-items:center;color:var(--no);font-size:1.4rem;font-weight:700}
+.layer{border:0;border-radius:7px;color:#fff;padding:.85rem 1rem;text-align:left;width:100%;min-height:5rem}
+.layer strong{display:block;font-size:1.1rem}
+.layer span{display:block;font-size:.94rem;line-height:1.4}
+.layer[aria-pressed=true]{box-shadow:0 0 0 3px var(--bg),0 0 0 6px var(--ink)}
+.l-domain{background:var(--domain)}.l-app{background:var(--app)}.l-ui{background:var(--ui)}.l-adapter{background:var(--adapter)}.l-desk{background:var(--desk)}
+#layerinfo{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:1rem 1.2rem;min-height:11rem}
+#layerinfo h4{margin:0 0 .4rem;font-size:1.05rem}
+#layerinfo dl{display:grid;grid-template-columns:7rem 1fr;gap:.3rem .8rem;margin:0}
+#layerinfo dt{color:var(--soft)}#layerinfo dd{margin:0}
+.matrix td,.matrix th{text-align:center}.matrix th:first-child{text-align:left}
+.y{color:var(--ok);background:var(--okbg);font-weight:600}.n{color:var(--no);background:var(--nobg)}.s{color:var(--soft)}
+
+/* Ablauf */
+.flow{list-style:none;padding:0;margin:1.2rem 0;display:grid;grid-template-columns:repeat(3,1fr);gap:1rem 2rem;counter-reset:f}
+.flow li{counter-increment:f;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:.8rem 1rem;position:relative}
+.flow li::before{content:counter(f) ". ";font-weight:700}
+.flow li:not(:nth-child(3n)):not(:last-child)::after{content:"→";position:absolute;right:-1.6rem;top:35%;color:var(--soft)}
+.tag{display:inline-block;color:#fff;border-radius:4px;padding:0 .45rem;font-size:.85rem;margin-left:.2rem}
+.flow p{margin:.3rem 0 0;font-size:.95rem}
+.fork{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+.fork div{border-radius:7px;padding:.8rem 1rem}.fork p{margin:.2rem 0 0}
+.good{background:var(--okbg)}.bad{background:var(--nobg)}
+
+.two{display:grid;grid-template-columns:1fr 1fr;gap:1.5rem}
+.two>*{min-width:0}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:1rem;overflow-x:auto;line-height:1.5;margin:.6rem 0}
+figure{margin:0}figcaption{color:var(--soft);font-size:.95rem;margin-top:.4rem}
+svg{display:block;width:100%;height:auto}
+svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;fill:var(--ink)}
+.box{fill:var(--panel);stroke:var(--line);stroke-width:1.5}
+.edge{stroke:var(--soft);stroke-width:1.8;fill:none}
+svg .w{fill:#fff}
+svg a:hover rect{opacity:.85}
+
+/* Regeln */
+.filter{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}
+.filter button,.act{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;padding:.45rem .85rem;min-height:2.6rem}
+.filter button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+
+/* Tests */
+.bar{display:flex;height:3.2rem;border-radius:7px;overflow:hidden;color:#fff;margin:1rem 0 .3rem}
+.bar div{display:grid;place-items:center;font-weight:600;min-width:0}
+ol.steps{max-width:68ch;padding-left:1.4rem}ol.steps li{margin:.35rem 0}
+
+/* Phasen */
+details{background:var(--panel);border:1px solid var(--line);border-radius:7px;margin:.6rem 0}
+summary{cursor:pointer;padding:.8rem 1rem;font-weight:600}
+summary span{font-weight:400;color:var(--soft)}
+details>div{padding:0 1rem 1rem}
+details h4{margin:.8rem 0 .2rem;font-size:1rem}
+details ul{margin:.2rem 0;padding-left:1.2rem}
+
+fieldset{border:1px solid var(--line);background:var(--panel);border-radius:7px;margin:1rem 0;padding:.9rem 1.1rem}
+legend{font-weight:600;padding:0 .4rem}
+fieldset label{display:block;padding:.35rem 0}
+fieldset p{margin:.1rem 0 .5rem;color:var(--soft)}
+textarea{width:100%;min-height:7rem;font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:.7rem}
+.act{background:var(--domain);color:#fff;border:0;font-weight:600}
+#msg{margin-left:.7rem}
+
+@media (max-width:900px){
+  .shell{display:block}
+  nav{height:auto;padding:.5rem 1rem;display:flex;gap:1.1rem;background:var(--bg);border-bottom:1px solid var(--line);z-index:5;overflow-x:auto}
+  nav b{display:none}nav a{white-space:nowrap;padding:.5rem 0}
+  main{padding:1.6rem 1rem 4rem}
+}
+@media (max-width:640px){
+  .two,.fork,.flow{grid-template-columns:1fr}
+  .flow li::after{display:none}
+  .row{grid-template-columns:1fr;gap:2.2rem}
+  .wall{left:0;width:100%;top:calc(50% - 1.1rem);bottom:auto;height:2.2rem}
+  table:not(.matrix),table:not(.matrix) tbody,table:not(.matrix) tr:not([hidden]),table:not(.matrix) td{display:block}
+  table:not(.matrix) thead{display:none}
+  table:not(.matrix) tr{border-bottom:1px solid var(--line);padding:.7rem .8rem}
+  table:not(.matrix) td{border:0;padding:.12rem 0;white-space:normal}
+  table:not(.matrix) td:first-child{font-weight:600}
+  table:not(.matrix) td:not(:first-child)::before{content:attr(data-h) ": ";color:var(--soft)}
+  .matrix th,.matrix td{padding:.5rem .3rem;font-size:.88rem}
+  #layerinfo dl{grid-template-columns:1fr}
+  #layerinfo dt{margin-top:.4rem}
+}
+@media print{nav,.filter,.act{display:none}.shell{display:block}}
+</style>
+</head>
+<body>
+<div class="shell">
+<nav aria-label="Inhalt">
+  <b>Kingfisher neu</b>
+  <a href="#start">Überblick</a>
+  <a href="#architektur">Architektur</a>
+  <a href="#ablauf">Hintergrundjobs</a>
+  <a href="#modelle">Kernmodelle</a>
+  <a href="#module">Modulschnitt</a>
+  <a href="#einstellungen">Einstellungen</a>
+  <a href="#regeln">Regeln</a>
+  <a href="#tests">Tests</a>
+  <a href="#phasen">Phasen</a>
+  <a href="#risiken">Risiken</a>
+  <a href="#entscheiden">Entschieden</a>
+</nav>
+<main>
+
+<header id="start">
+  <h1>Kingfisher: Plan der Neuimplementierung</h1>
+  <p class="lead">Kingfisher entsteht neu auf Rust und GPUI: zuerst der Spielbaum, dann ganze Abläufe, einer nach dem anderen. Der alte Code dient als Vergleich und wird erst am Ende entfernt.</p>
+  <p>Stand: 29.12.2026. Zweiter Entwurf mit deiner Rückmeldung, umgesetzt ist noch nichts. Neu sind der Schnitt nach aktiv benannten Abläufen und die Aufteilung der Einstellungen.</p>
+
+  <h3>Was sich messbar ändern soll</h3>
+  <div class="scroll" tabindex="0" role="region" aria-label="Vergleich heute und Ziel"><table>
+    <thead><tr><th>Messgröße</th><th>Heute</th><th>Ziel</th><th>Warum das zählt</th></tr></thead>
+    <tbody>
+    <tr><td>Felder im zentralen <code>Workspace</code></td><td class="num">100</td><td>nur Navigation, Layout, Dialoge</td><td>Heute kann jede Funktion jeden Zustand ändern.</td></tr>
+    <tr><td>Seiten mit direktem Zugriff auf Dienste</td><td class="num">32 von 49</td><td class="num">0</td><td>Abläufe sind sonst nur mit Oberfläche testbar.</td></tr>
+    <tr><td>Stellen, die Engines starten</td><td class="num">6</td><td class="num">1</td><td>Timeouts und Aufräumen laufen sonst auseinander.</td></tr>
+    <tr><td>Felder in der gemeinsamen Struktur <code>Preferences</code></td><td class="num">51</td><td>keine gemeinsame Struktur</td><td>Rund 40 Dateien hängen heute an Werten, die nichts miteinander zu tun haben.</td></tr>
+    <tr><td>Verschiedene Abbruch-Typen</td><td class="num">3</td><td class="num">1</td><td>Abbrechen soll überall gleich und sofort wirken.</td></tr>
+    <tr><td>Handgeschriebene <code>generation</code>-Zähler für Jobs</td><td class="num">über 30</td><td class="num">0</td><td>Jede vergessene Prüfung zeigt veraltete Ergebnisse.</td></tr>
+    <tr><td>PGN-Tags, die der DB-Import kennt</td><td class="num">16</td><td>alle</td><td>Alle übrigen gehen heute ohne Meldung verloren.</td></tr>
+    </tbody>
+  </table></div>
+</header>
+
+<section id="architektur">
+  <h2>Architektur</h2>
+  <p>Abhängigkeiten zeigen nur nach unten. Oberfläche und Adapter kennen einander nicht. Wähle eine Schicht, um ihre Regeln zu sehen.</p>
+  <div class="stack" id="stack">
+    <button class="layer l-desk" data-l="desktop" aria-pressed="false"><strong>desktop</strong><span>Startet die App und verbindet alle Teile</span></button>
+    <div class="row">
+      <button class="layer l-ui" data-l="ui" aria-pressed="false"><strong>ui</strong><span>GPUI: Darstellung, Tastatur, Fokus, Übersetzung</span></button>
+      <div class="wall" aria-hidden="true">✕</div>
+      <button class="layer l-adapter" data-l="adapter" aria-pressed="false"><strong>adapters</strong><span>engine, duckdb, files, network, sound</span></button>
+    </div>
+    <button class="layer l-app" data-l="app" aria-pressed="true"><strong>app</strong><span>Use Cases, Tabs, Jobs und die Ports, die sie brauchen</span></button>
+    <button class="layer l-domain" data-l="domain" aria-pressed="false"><strong>domain</strong><span>Spielbaum, PGN, Uhr, Repertoire, Wiederholungsplan</span></button>
+  </div>
+  <div id="layerinfo" aria-live="polite"></div>
+
+  <h3>Wer darf wen nutzen?</h3>
+  <div class="scroll" tabindex="0" role="region" aria-label="Erlaubte Abhängigkeiten"><table class="matrix">
+    <thead><tr><th>Nutzer</th><th>domain</th><th>app</th><th>adapters</th><th>ui</th><th>desktop</th></tr></thead>
+    <tbody>
+    <tr><th>domain</th><td class="s">–</td><td class="n">nein</td><td class="n">nein</td><td class="n">nein</td><td class="n">nein</td></tr>
+    <tr><th>app</th><td class="y">ja</td><td class="s">–</td><td class="n">nein</td><td class="n">nein</td><td class="n">nein</td></tr>
+    <tr><th>adapters</th><td class="y">ja</td><td class="y">ja</td><td class="n">keine anderen</td><td class="n">nein</td><td class="n">nein</td></tr>
+    <tr><th>ui</th><td class="y">ja</td><td class="y">ja</td><td class="n">nein</td><td class="s">–</td><td class="n">nein</td></tr>
+    <tr><th>desktop</th><td class="y">ja</td><td class="y">ja</td><td class="y">ja</td><td class="y">ja</td><td class="s">–</td></tr>
+    </tbody>
+  </table></div>
+  <p>Jede Schicht ist ein eigenes Crate, jeder Adapter ebenfalls. Was nicht in <code>Cargo.toml</code> steht, lässt sich nicht importieren. Die Namen sind Arbeitstitel.</p>
+</section>
+
+<section id="ablauf">
+  <h2>Hintergrundjobs</h2>
+  <p>Engine, Import, Suche und Download folgen demselben Weg. Beispiel: Die Engine rechnet, während du die Partie änderst.</p>
+  <ol class="flow">
+    <li><span class="tag l-ui">ui</span><p>Du startest die Analyse. Die Oberfläche ruft den Use Case auf.</p></li>
+    <li><span class="tag l-app">app</span><p>Der Job merkt sich Tab, Lauf und Revision des Spielbaums.</p></li>
+    <li><span class="tag l-app">app</span><p>Der Use Case ruft seinen Port auf und kennt keine Engine-Technik.</p></li>
+    <li><span class="tag l-adapter">engine</span><p>Die <code>EngineSession</code> rechnet und liefert ein Ergebnis.</p></li>
+    <li><span class="tag l-app">app</span><p>Eine zentrale Stelle prüft: Gelten Lauf und Revision noch?</p></li>
+    <li><span class="tag l-ui">ui</span><p>Die Oberfläche zeigt den geltenden Zustand.</p></li>
+  </ol>
+  <div class="fork">
+    <div class="good"><strong>Noch aktuell</strong><p>Das Ergebnis wird dem richtigen Knoten zugeordnet.</p></div>
+    <div class="bad"><strong>Veraltet</strong><p>Das Ergebnis wird verworfen. Es landet nie am falschen Zug.</p></div>
+  </div>
+  <p>Beim Schließen eines Tabs enden seine Jobs. Alle Jobs nutzen eine gemeinsame Tokio-Runtime.</p>
+</section>
+
+<section id="modelle">
+  <h2>Kernmodelle</h2>
+  <div class="two">
+    <div>
+      <h3>Spielbaum und Editor</h3>
+<pre><code>GameTree
+  Knoten mit stabiler NodeId
+  Züge, auch Nullzüge
+  unbekannter PGN-Text im Original
+
+Editor
+  GameTree + Auswahl
+  Verlauf + Revision
+  apply(Befehl)</code></pre>
+      <p>Jede Änderung läuft über einen Befehl. Er prüft erst alles und ändert dann in einem Schritt. Undo, Auto-Save und Jobs nutzen dieselbe Revision.</p>
+    </div>
+    <div>
+      <h3>Tabs als Varianten</h3>
+<pre><code>enum TabContent {
+  New,
+  Game(GameTab),
+  Play(PlayTab),
+  Practice(PracticeTab),
+  Puzzle(PuzzleTab),
+}</code></pre>
+      <p>Jede Variante hält nur ihren eigenen Zustand. Ein Tab kann nicht gleichzeitig Live-Partie und Datenbankpartie sein. Diese Liste kennt alle Abläufe, aber kein Ablauf kennt sie. Sonst wäre sie selbst ein Knotenpunkt. Abläufe merken sich die <code>TabId</code>, nie „den aktiven Tab“.</p>
+    </div>
+  </div>
+  <h3>Regeln für Nutzerdaten</h3>
+  <ul>
+    <li>Eine unveränderte Partie wird nie neu geschrieben.</li>
+    <li>Schreiben ist atomar. Externe Änderungen werden erkannt und nicht überschrieben.</li>
+    <li>Unlesbare Profildateien werden gesichert, nicht gelöscht.</li>
+    <li>Engines und Downloads starten nur auf deinen Klick.</li>
+  </ul>
+</section>
+
+<section id="module">
+  <h2>Modulschnitt ohne künstliche Knotenpunkte</h2>
+  <p>Viele Nutzer sind kein Problem. Künstlich ist ein Modul, wenn seine Nutzer verschiedene Teile brauchen, die sich aus verschiedenen Gründen ändern.</p>
+  <div class="two">
+    <figure>
+      <svg viewBox="0 0 440 250" role="img" aria-label="Künstlicher Knotenpunkt: Drei Nutzer greifen auf drei unverbundene Teile von models.rs zu">
+        <rect x="225" y="8" width="205" height="234" rx="8" fill="var(--nobg)" stroke="var(--no)" stroke-dasharray="6 5"/>
+        <text x="327" y="34" text-anchor="middle" font-size="16" font-weight="600">models.rs</text>
+        <g font-size="15">
+          <rect class="box" x="8" y="50" width="150" height="44" rx="6"/><text x="83" y="77" text-anchor="middle">Partienliste</text>
+          <rect class="box" x="8" y="114" width="150" height="44" rx="6"/><text x="83" y="141" text-anchor="middle">Puzzles</text>
+          <rect class="box" x="8" y="178" width="150" height="44" rx="6"/><text x="83" y="205" text-anchor="middle">Statistik</text>
+          <rect class="box" x="252" y="50" width="150" height="44" rx="6"/><text x="327" y="77" text-anchor="middle">GameQuery</text>
+          <rect class="box" x="252" y="114" width="150" height="44" rx="6"/><text x="327" y="141" text-anchor="middle">Puzzle</text>
+          <rect class="box" x="252" y="178" width="150" height="44" rx="6"/><text x="327" y="205" text-anchor="middle">StatsData</text>
+        </g>
+        <path class="edge" d="M158 72H252M158 136H252M158 200H252"/>
+      </svg>
+      <figcaption><strong>Künstlich:</strong> drei getrennte Paare unter einem Dach. Das Modul wird aufgeteilt.</figcaption>
+    </figure>
+    <figure>
+      <svg viewBox="0 0 440 250" role="img" aria-label="Echter gemeinsamer Baustein: Drei Nutzer verwenden dieselbe Regel für atomares Schreiben">
+        <rect x="245" y="75" width="185" height="100" rx="8" fill="var(--okbg)" stroke="var(--ok)"/>
+        <text x="337" y="112" text-anchor="middle" font-size="16" font-weight="600">write_atomically</text>
+        <text x="337" y="138" text-anchor="middle" font-size="15">ganz oder gar nicht</text>
+        <text x="337" y="158" text-anchor="middle" font-size="15">schreiben</text>
+        <g font-size="15">
+          <rect class="box" x="8" y="40" width="150" height="44" rx="6"/><text x="83" y="67" text-anchor="middle">PGN speichern</text>
+          <rect class="box" x="8" y="104" width="150" height="44" rx="6"/><text x="83" y="131" text-anchor="middle">Sitzung</text>
+          <rect class="box" x="8" y="168" width="150" height="44" rx="6"/><text x="83" y="195" text-anchor="middle">Einstellungen</text>
+        </g>
+        <path class="edge" d="M158 62L245 105M158 126H245M158 190L245 147"/>
+      </svg>
+      <figcaption><strong>Echt geteilt:</strong> Alle Nutzer brauchen dieselbe Regel. Ändert sie sich, betrifft es alle.</figcaption>
+    </figure>
+  </div>
+
+  <h3>Schnitt nach Abläufen</h3>
+<pre><code>app/                    ein Modul je Ablauf
+  open_game/            Use Case, Port, Typen, Fehler, Tests
+  edit_game/
+  save_game/
+  analyse_position/
+  review_game/          Partiebericht
+  import_games/
+  find_games/
+  explore_position/     Züge und Ergebnisse zu einer Stellung
+  practice_openings/
+  play_engine/
+
+adapters/duckdb/
+  open_database.rs      geteilt: Verbindung mit gültigem Schema
+  import_games.rs       setzt nur diesen einen Port um
+  find_games.rs
+  explore_position.rs
+
+ui/
+  find_games/           Ansicht zum gleichnamigen Ablauf</code></pre>
+  <h3>Aktive Namen</h3>
+  <p>Ein Modul heißt nach dem, was es tut: Verb und Gegenstand. Derselbe Name zieht sich durch <code>app</code>, <code>adapters</code> und <code>ui</code>, sodass ein Ablauf überall leicht zu finden ist.</p>
+  <div class="scroll" tabindex="0" role="region" aria-label="Namen im Vergleich"><table>
+    <thead><tr><th>Statt</th><th>Besser</th><th>Grund</th></tr></thead>
+    <tbody>
+    <tr><td><code>games.rs</code></td><td><code>find_games</code>, <code>import_games</code></td><td>Suche und Import ändern sich aus verschiedenen Gründen.</td></tr>
+    <tr><td><code>players.rs</code></td><td><code>compare_players</code></td><td>Der Name zeigt, wofür die Daten gebraucht werden.</td></tr>
+    <tr><td><code>manage_games</code>, <code>handle_game</code></td><td>konkretes Verb</td><td>Allgemeine Verben sammeln genauso wie <code>utils</code>.</td></tr>
+    <tr><td>Themenordner wie <code>library/</code></td><td>flache Liste</td><td>Ordner kommen erst, wenn die Liste unübersichtlich wird, und heißen dann ebenfalls aktiv.</td></tr>
+    </tbody>
+  </table></div>
+  <p><strong>Ausnahme:</strong> Typen bleiben Substantive, etwa <code>GameTree</code> oder <code>EngineSession</code>. In <code>domain</code> darf ein Modul nach einem Begriff heißen, wenn es dessen Regeln schützt. Zum Start gilt das nur für <code>game_tree</code>. Daneben stehen <code>parse_pgn</code>, <code>write_pgn</code> und <code>schedule_review</code>.</p>
+  <p>Code bleibt beim einzigen Nutzer. Geteilt wird erst, wenn mehrere Nutzer dieselbe Regel brauchen. Ähnlich aussehender Code reicht dafür nicht. Abläufe importieren einander nicht.</p>
+
+  <h3>Geteilte Module zum Start</h3>
+  <p>Jedes neue geteilte Modul braucht einen Eintrag in dieser Liste. Passt die Regel nicht in einen Satz ohne „und“, wird es geteilt.</p>
+  <div class="scroll" tabindex="0" role="region" aria-label="Geteilte Module"><table>
+    <thead><tr><th>Modul</th><th>Regel, die es schützt</th></tr></thead>
+    <tbody>
+    <tr><td><code>run_jobs</code></td><td>Ein Ergebnis gilt nur für den Lauf, der es angefordert hat.</td></tr>
+    <tr><td><code>run_engine</code></td><td>Ein Engine-Prozess folgt immer dem UCI-Protokoll.</td></tr>
+    <tr><td><code>write_atomically</code></td><td>Eine Datei ist vollständig alt oder vollständig neu.</td></tr>
+    <tr><td><code>open_database</code></td><td>Jeder Zugriff nutzt eine Verbindung mit gültigem Schema.</td></tr>
+    <tr><td><code>apply_theme</code></td><td>Gleiche Bedeutung hat überall gleiches Aussehen.</td></tr>
+    <tr><td><code>translate_text</code></td><td>Jeder sichtbare Text hat eine Übersetzung oder den englischen Ersatz.</td></tr>
+    <tr><td><code>remember_choice</code></td><td>Ein gespeicherter Wert ist gültig oder wird durch seinen Standard ersetzt.</td></tr>
+    <tr><td><code>allow_network</code></td><td>Ohne Erlaubnis verlässt keine Anfrage den Rechner.</td></tr>
+    <tr><td><code>game_tree</code></td><td>Jeder Knoten ist von seinem Vorgänger aus erreichbar.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="einstellungen">
+  <h2>Einstellungen</h2>
+  <p>„Einstellungen“ ist eine Seite, keine Fachlichkeit. Jeder Wert gehört dem Ablauf, dessen Verhalten er ändert. Die Seite sammelt nur die Abschnitte ein.</p>
+  <figure>
+    <div class="scroll" tabindex="0" role="region" aria-label="Besitz der Einstellungen"><svg viewBox="0 0 900 270" style="min-width:720px" role="img" aria-label="Die Einstellungsseite zeigt Abschnitte der Abläufe Speichern, Bericht, Spielen und Brett. Jeder Ablauf besitzt seinen Wert und speichert ihn über remember_choice.">
+      <defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--soft)"/></marker></defs>
+      <rect x="10" y="85" width="190" height="100" rx="8" fill="var(--ui)"/><text class="w" x="105" y="128" text-anchor="middle" font-size="17" font-weight="600">Einstellungsseite</text><text class="w" x="105" y="152" text-anchor="middle" font-size="15">ordnet nur an</text>
+      <g fill="none" stroke="var(--soft)" stroke-width="1.8">
+        <path d="M200 110L306 36" marker-end="url(#b)"/><path d="M200 127L306 102" marker-end="url(#b)"/><path d="M200 143L306 168" marker-end="url(#b)"/><path d="M200 160L306 234" marker-end="url(#b)"/>
+        <path d="M590 36L686 110" marker-end="url(#b)"/><path d="M590 102L686 127" marker-end="url(#b)"/><path d="M590 168L686 143" marker-end="url(#b)"/><path d="M590 234L686 160" marker-end="url(#b)"/>
+      </g>
+      <g text-anchor="middle" font-size="15">
+        <rect x="310" y="8" width="280" height="56" rx="7" fill="var(--app)"/><text class="w" x="450" y="32" font-weight="600">save_game</text><text class="w" x="450" y="52">Auto-Save an oder aus</text>
+        <rect x="310" y="74" width="280" height="56" rx="7" fill="var(--app)"/><text class="w" x="450" y="98" font-weight="600">review_game</text><text class="w" x="450" y="118">Engine und Tiefe für Berichte</text>
+        <rect x="310" y="140" width="280" height="56" rx="7" fill="var(--app)"/><text class="w" x="450" y="164" font-weight="600">play_engine</text><text class="w" x="450" y="184">Gegner, Bedenkzeit, Buch</text>
+        <rect x="310" y="206" width="280" height="56" rx="7" fill="var(--ui)"/><text class="w" x="450" y="230" font-weight="600">draw_board</text><text class="w" x="450" y="250">Figuren, Brett, Koordinaten</text>
+        <rect x="690" y="85" width="200" height="100" rx="8" fill="var(--okbg)" stroke="var(--ok)"/><text x="790" y="128" font-size="16" font-weight="600">remember_choice</text><text x="790" y="152">speichert je Schlüssel</text>
+      </g>
+    </svg></div>
+    <figcaption>Die Pfeile zeigen Abhängigkeiten. Kein Ablauf kennt die Einstellungsseite oder die Werte eines anderen Ablaufs.</figcaption>
+  </figure>
+  <h3>Wohin die heutigen Werte gehören</h3>
+  <div class="scroll" tabindex="0" role="region" aria-label="Zuordnung der Einstellungen"><table>
+    <thead><tr><th>Heute in Preferences</th><th>Neuer Besitzer</th><th>Art</th></tr></thead>
+    <tbody>
+    <tr><td><code>auto_save</code></td><td><code>save_game</code></td><td>Verhalten</td></tr>
+    <tr><td><code>report</code></td><td><code>review_game</code></td><td>Verhalten</td></tr>
+    <tr><td><code>game_player1_settings</code>, <code>game_opening_book_path</code> und weitere <code>game_…</code></td><td><code>play_engine</code></td><td>letzte Auswahl</td></tr>
+    <tr><td><code>lines</code>, <code>depth</code>, <code>detached_engine</code></td><td><code>analyse_position</code></td><td>Verhalten</td></tr>
+    <tr><td><code>network_enabled</code></td><td><code>allow_network</code></td><td>Schutzregel</td></tr>
+    <tr><td><code>move_method</code>, <code>auto_promote</code></td><td><code>enter_move</code> in der UI</td><td>Bedienung</td></tr>
+    <tr><td><code>piece_set</code>, <code>board_image</code>, <code>show_coordinates</code></td><td><code>draw_board</code> in der UI</td><td>Darstellung</td></tr>
+    <tr><td><code>app_theme</code>, <code>accent_color</code>, <code>font_size</code></td><td><code>apply_theme</code></td><td>Darstellung</td></tr>
+    <tr><td><code>recent</code></td><td><code>open_game</code></td><td>Verlauf, keine Einstellung</td></tr>
+    <tr><td><code>board_split_ratio</code></td><td><code>arrange_panels</code> in der UI</td><td>Fensterzustand, keine Einstellung</td></tr>
+    <tr><td><code>is_3d</code>, <code>telemetry_enabled</code>, <code>spell_check</code></td><td>entfällt</td><td>heute ohne Wirkung</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Was daraus folgt</h3>
+  <ul>
+    <li>Typ, Standardwert, Prüfung und Text einer Einstellung liegen beim Ablauf oder bei seiner Ansicht.</li>
+    <li>Ein Ablauf erhält nur seine eigenen Werte, nie eine Sammlung aller Einstellungen.</li>
+    <li>Jeder Schlüssel wird einzeln gelesen. Ein ungültiger Wert setzt nur sich selbst zurück.</li>
+    <li>Die Netzwerkerlaubnis wird einmal im Netzwerkadapter geprüft statt vor jeder Anfrage einzeln.</li>
+    <li>Nutzer finden weiterhin alles an einem Ort. Dieselbe Einstellung kann zusätzlich direkt im Ablauf erscheinen.</li>
+  </ul>
+</section>
+
+<section id="regeln">
+  <h2>Regeln und Prüfungen</h2>
+  <p>Eine Regel wird so früh wie möglich geprüft. Nur was Maschinen nicht sicher erkennen, bleibt beim Review.</p>
+  <div class="filter" role="group" aria-label="Regeln filtern">
+    <button data-f="alle" aria-pressed="true">Alle</button><button data-f="Compiler" aria-pressed="false">Compiler</button><button data-f="Linter" aria-pressed="false">Linter</button><button data-f="CI" aria-pressed="false">CI</button><button data-f="Review" aria-pressed="false">Review</button>
+  </div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Regeln"><table id="rules">
+    <thead><tr><th>Regel</th><th>Geprüft durch</th><th>Umsetzung</th></tr></thead>
+    <tbody>
+    <tr data-k="Compiler"><td>Schichten greifen nur nach unten zu</td><td>Compiler</td><td>eigene Crates je Schicht</td></tr>
+    <tr data-k="Compiler"><td>Ungültige Zustände sind nicht darstellbar</td><td>Compiler</td><td>Enums statt mehrerer <code>bool</code> und <code>Option</code></td></tr>
+    <tr data-k="Compiler"><td>IDs und Einheiten werden nicht verwechselt</td><td>Compiler</td><td><code>NodeId</code>, <code>TabId</code>, <code>Millis</code>, <code>Seconds</code></td></tr>
+    <tr data-k="Linter"><td>Kein <code>unwrap</code>, <code>panic!</code> oder ungeprüftes Indizieren</td><td>Linter</td><td>Clippy, außer in Tests</td></tr>
+    <tr data-k="Linter"><td>Höchstens 50 Zeilen und 4 Argumente je Funktion, auch in der UI</td><td>Linter</td><td>Clippy, Ausnahme nur mit Begründung</td></tr>
+    <tr data-k="Linter"><td>Kognitive Komplexität und Verschachtelung begrenzt</td><td>Linter</td><td>höchstens 10 und 4</td></tr>
+    <tr data-k="Linter"><td>Prozesse, Runtimes und Schreibzugriffe nur an ihrer Stelle</td><td>Linter</td><td><code>disallowed_methods</code> je Schicht</td></tr>
+    <tr data-k="CI"><td>Neue Abhängigkeit zwischen Crates ist sichtbar genehmigt</td><td>CI</td><td>Positivliste gegen <code>cargo metadata</code></td></tr>
+    <tr data-k="CI"><td>Keine Sammelnamen: <code>utils</code>, <code>misc</code>, <code>tools</code>, <code>helpers</code>, <code>common</code>, <code>shared</code>, <code>models</code>, <code>types</code></td><td>CI</td><td>Namensprüfung, blockiert</td></tr>
+    <tr data-k="CI"><td>Module in <code>app</code>, <code>adapters</code> und <code>ui</code> beginnen mit einem konkreten Verb</td><td>CI</td><td>gepflegte Verbliste, <code>manage</code>, <code>handle</code> und <code>process</code> sind gesperrt</td></tr>
+    <tr data-k="CI"><td>Nur die Einstellungsseite kennt mehrere Einstellungen</td><td>CI</td><td>Importprüfung, blockiert</td></tr>
+    <tr data-k="CI"><td>Abläufe importieren einander nicht, keine Modulzyklen</td><td>CI</td><td>Importprüfung, blockiert</td></tr>
+    <tr data-k="CI"><td>Geteilte Module sind mit Regel und Nutzern eingetragen</td><td>CI</td><td>Abgleich mit der Liste, blockiert</td></tr>
+    <tr data-k="CI"><td>Modul zerfällt in unverbundene Teile</td><td>CI</td><td>Heuristik, löst nur ein Review aus</td></tr>
+    <tr data-k="CI"><td>Keine <code>Result&lt;_, String&gt;</code> in öffentlichen Funktionen</td><td>CI</td><td>typisierte Fehler je Crate</td></tr>
+    <tr data-k="CI"><td>Höchstens 400 Zeilen je Datei ohne Tests</td><td>CI</td><td>Zählung, blockiert</td></tr>
+    <tr data-k="CI"><td>Geänderter Code: ≥ 90 % Abdeckung, ≥ 95 % Mutation</td><td>CI</td><td>vorhandene Werkzeuge, ab dem ersten Commit</td></tr>
+    <tr data-k="CI"><td>Lizenzen und Sicherheitslücken geprüft</td><td>CI</td><td><code>cargo-deny</code></td></tr>
+    <tr data-k="Review"><td>Eine Einstellung liegt beim Ablauf, dessen Verhalten sie ändert</td><td>Review</td><td>feste Review-Frage</td></tr>
+    <tr data-k="Review"><td>Die Regel liegt dort, wo ihre Daten liegen</td><td>Review</td><td>feste Review-Frage</td></tr>
+    <tr data-k="Review"><td>Abbruch, Tabwechsel und veraltetes Ergebnis sind bedacht</td><td>Review</td><td>feste Review-Frage</td></tr>
+    <tr data-k="Review"><td>Kein Trait ohne I/O-Grenze oder zweite Umsetzung</td><td>Review</td><td>feste Review-Frage</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="tests">
+  <h2>Tests</h2>
+  <p>Die rund 1.275 alten Tests sind Spezifikation, kein Code, den der neue Entwurf erfüllen muss.</p>
+  <div class="bar" role="img" aria-label="Rund 750 Tests in den Crates, rund 525 in der App"><div style="flex:751;background:var(--domain)">Crates: 751</div><div style="flex:524;background:var(--ui)">App: 524</div></div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Umgang mit alten Tests"><table>
+    <thead><tr><th>Bestand</th><th>Umgang</th></tr></thead>
+    <tbody>
+    <tr><td>PGN-Korpus mit 250 Partien, <code>cases.json</code>, FSRS-Fixtures</td><td><strong>Übernehmen.</strong> Reine Daten.</td></tr>
+    <tr><td>Tests der Crates</td><td><strong>Übertragen.</strong> Eingaben und Erwartungen bleiben, Aufrufe werden neu geschrieben.</td></tr>
+    <tr><td>Skript-Engines</td><td><strong>Zusammenführen</strong> zu einer Vertragssuite für <code>EngineSession</code>.</td></tr>
+    <tr><td>Acceptance- und GPUI-Tests</td><td><strong>Neu schreiben.</strong> Abläufe bleiben, meist ohne Oberfläche getestet.</td></tr>
+    <tr><td>Tauri-Formate, React-Parität, alte Profile</td><td><strong>Streichen.</strong> Alte Profile werden nicht übernommen.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="two">
+    <div>
+      <h3>Weg je Funktion</h3>
+      <ol class="steps">
+        <li>Alte Tests sichten: übernehmen, ersetzen oder mit Grund streichen.</li>
+        <li>Ablauf als fehlschlagenden Test ohne GPUI schreiben.</li>
+        <li>Domänenregeln mit Beispielen und Property-Tests absichern.</li>
+        <li>Implementieren und mit Mutationstests prüfen.</li>
+        <li>Einen UI-Test für die Verdrahtung ergänzen.</li>
+      </ol>
+    </div>
+    <div>
+      <h3>Alt gegen neu</h3>
+      <p>Ein eigenes Werkzeug schickt dieselben PGNs und Positionssuchen durch beide Versionen. Jede Abweichung wird eingeordnet:</p>
+      <ul><li>alter Fehler</li><li>neuer Fehler</li><li>gewollte Änderung</li></ul>
+      <p>Der alte Code ist Vergleich, nicht Wahrheit.</p>
+    </div>
+  </div>
+</section>
+
+<section id="phasen">
+  <h2>Phasen</h2>
+  <p>Nach Phase 2 lässt sich die App für eine Partie von Anfang bis Ende benutzen. Danach folgt zuerst die Engine, dann die Datenbank. Die Pfeile zeigen, was fachlich aufeinander aufbaut.</p>
+  <div class="scroll" tabindex="0" role="region" aria-label="Reihenfolge der Phasen"><svg viewBox="0 0 900 230" style="min-width:760px" role="img" aria-label="Phase 0, 1 und 2 folgen aufeinander. Danach führt ein Weg über Engine zu Spielen und ein zweiter über Datenbank zu Training und Konten. Alle enden in der Ablösung.">
+    <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--soft)"/></marker></defs>
+    <g class="edge" marker-end="url(#a)">
+      <path d="M130 115H156" marker-end="url(#a)"/><path d="M280 115H306" marker-end="url(#a)"/>
+      <path d="M430 105L456 45" marker-end="url(#a)"/><path d="M430 115H456" marker-end="url(#a)"/>
+      <path d="M580 35H606" marker-end="url(#a)"/><path d="M580 115H606" marker-end="url(#a)"/><path d="M580 125L606 185" marker-end="url(#a)"/>
+      <path d="M730 35L756 100" marker-end="url(#a)"/><path d="M730 115H756" marker-end="url(#a)"/><path d="M730 195L756 130" marker-end="url(#a)"/>
+    </g>
+    <g font-size="15" text-anchor="middle" font-weight="600">
+      <a href="#p0"><rect x="10" y="87" width="120" height="56" rx="7" fill="var(--desk)"/><text class="w" x="70" y="120">0 Gerüst</text></a>
+      <a href="#p1"><rect x="160" y="87" width="120" height="56" rx="7" fill="var(--domain)"/><text class="w" x="220" y="120">1 Spielbaum</text></a>
+      <a href="#p2"><rect x="310" y="87" width="120" height="56" rx="7" fill="var(--app)"/><text class="w" x="370" y="120">2 Partie</text></a>
+      <a href="#p3"><rect x="460" y="7" width="120" height="56" rx="7" fill="var(--adapter)"/><text class="w" x="520" y="40">3 Engine</text></a>
+      <a href="#p4"><rect x="460" y="87" width="120" height="56" rx="7" fill="var(--adapter)"/><text class="w" x="520" y="120">4 Datenbank</text></a>
+      <a href="#p6"><rect x="610" y="7" width="120" height="56" rx="7" fill="var(--app)"/><text class="w" x="670" y="40">6 Spielen</text></a>
+      <a href="#p5"><rect x="610" y="87" width="120" height="56" rx="7" fill="var(--app)"/><text class="w" x="670" y="120">5 Training</text></a>
+      <a href="#p7"><rect x="610" y="167" width="120" height="56" rx="7" fill="var(--app)"/><text class="w" x="670" y="200">7 Konten</text></a>
+      <a href="#p8"><rect x="760" y="87" width="130" height="56" rx="7" fill="var(--desk)"/><text class="w" x="825" y="120">8 Ablösung</text></a>
+    </g>
+  </svg></div>
+
+  <details id="p0" open><summary>0 Gerüst und Gates <span>– leer, aber streng</span></summary><div>
+    <h4>Inhalt</h4><ul><li>Workspace mit einem Lockfile und fester Rust-Version</li><li>leere Schichten, alle Prüfungen aus dem Regelteil aktiv</li><li>Startfenster mit GPUI in der heute bewährten Version</li></ul>
+    <h4>Fertig, wenn</h4><ul><li>ein absichtlicher Verstoß gegen jede blockierende Regel CI scheitern lässt</li><li>das Startfenster auf allen Zielplattformen gebaut wird</li></ul></div></details>
+  <details id="p1"><summary>1 Spielbaum und PGN <span>– ohne Oberfläche</span></summary><div>
+    <h4>Inhalt</h4><ul><li>Baum mit stabilen <code>NodeId</code>s, Editor, Befehle, Undo, Revision</li><li>verlustfreies PGN mit Nullzügen und unbekanntem Text</li><li>Korpus, Fuzzing und Vergleich mit dem alten Parser</li></ul>
+    <h4>Fertig, wenn</h4><ul><li>unveränderte Partien bytegleich bleiben</li><li>jede Abweichung vom alten Parser eingeordnet ist</li></ul></div></details>
+  <details id="p2"><summary>2 Eine Partie von Anfang bis Ende <span>– erster nutzbarer Stand</span></summary><div>
+    <h4>Inhalt</h4><ul><li>PGN öffnen, auf dem Brett bearbeiten, kommentieren, speichern, Auto-Save</li><li>Tabs und Sitzung nach Neustart wiederherstellen</li><li>Job-System, <code>write_atomically</code>, <code>remember_choice</code>, Theme und Übersetzung</li><li>Einstellungsseite, zunächst nur mit den Abschnitten der vorhandenen Abläufe</li></ul>
+    <h4>Fertig, wenn</h4><ul><li>externe Änderung, Schreibschutz und Absturz keine Daten kosten</li><li>der Ablauf vollständig ohne GPUI getestet ist</li><li>Screenreader, Texteingabe (IME), Windows und Linux an einem installierten Build geprüft sind</li></ul></div></details>
+  <details id="p3"><summary>3 Engine und Analyse</summary><div>
+    <h4>Inhalt</h4><ul><li><code>EngineSession</code>, Engine-Verwaltung, Live-Analyse, Partiebericht</li></ul>
+    <h4>Fertig, wenn</h4><ul><li>stumme und abstürzende Engines nie zum Hängen führen</li><li>nach Abbruch oder App-Ende kein Prozess weiterläuft, auch unter Windows</li><li>das Brett unter Analyse nicht langsamer ist als heute</li></ul></div></details>
+  <details id="p4"><summary>4 Datenbank</summary><div>
+    <h4>Inhalt</h4><ul><li>versioniertes Format mit allen PGN-Tags</li><li>Import aus PGN und aus alten Datenbanken, Partiensuche, Positionsstatistik, Export</li><li>Messung: eigener Positionsindex gegen die heutige AIX-Suche</li></ul>
+    <h4>Fertig, wenn</h4><ul><li>PGN → Datenbank → PGN alle Tags erhält</li><li>Positionsstatistiken mit der alten Version übereinstimmen</li></ul></div></details>
+  <details id="p5"><summary>5 Training <span>– Repertoire und Puzzles</span></summary><div>
+    <h4>Inhalt</h4><ul><li>Karten aus dem Repertoire, Wiederholungsplan, Abdeckung, Puzzles</li></ul>
+    <h4>Fertig, wenn</h4><ul><li>der Wiederholungsplan den FSRS-Fixtures exakt entspricht</li></ul></div></details>
+  <details id="p6"><summary>6 Spielen</summary><div>
+    <h4>Inhalt</h4><ul><li>Partien gegen Engines, Uhren, Eröffnungsbücher, Zugrücknahme</li></ul>
+    <h4>Fertig, wenn</h4><ul><li>späte Engine-Antworten nach einer Zugrücknahme nie ausgeführt werden</li></ul></div></details>
+  <details id="p7"><summary>7 Konten und Importe</summary><div>
+    <h4>Inhalt</h4><ul><li>Lichess, Chess.com, Eröffnungs-Explorer, Tablebase, Kataloge</li></ul>
+    <h4>Fertig, wenn</h4><ul><li>der Netzwerkschalter jede Anfrage verhindert</li><li>Tests ohne echtes Netz auskommen</li></ul></div></details>
+  <details id="p8"><summary>8 Ablösung</summary><div>
+    <h4>Inhalt</h4><ul><li>Leistungsvergleich, installierte Builds auf allen Zielen, Dokumentation</li><li>alten Code und Vergleichswerkzeug entfernen</li></ul>
+    <h4>Fertig, wenn</h4><ul><li>jede alte Funktion ersetzt oder bewusst gestrichen ist</li><li>Warmstart und Speicher nicht über 222 ms und 153 MB liegen (M4 Max)</li><li>du den Code für veröffentlichungsreif hältst</li></ul></div></details>
+</section>
+
+<section id="risiken">
+  <h2>Risiken</h2>
+  <div class="scroll" tabindex="0" role="region" aria-label="Risiken"><table>
+    <thead><tr><th>Risiko</th><th>Gegenmaßnahme</th><th>Umplanen, wenn</th></tr></thead>
+    <tbody>
+    <tr><td>GPUI hat Lücken auf Plattformen oder bei Hilfsmitteln, die noch nicht geprüft sind</td><td>gering eingestuft, da es bei dir gut läuft; Prüfung am ersten nutzbaren Stand in Phase 2</td><td>ein Kernablauf dort nicht bedienbar ist</td></tr>
+    <tr><td>Gelöste Randfälle gehen verloren</td><td>alte Tests je Funktion sichten, Alt-Neu-Vergleich</td><td>Abweichungen nicht eingeordnet werden können</td></tr>
+    <tr><td>Der Umfang wächst bis zur vollen Parität</td><td>Randfunktionen einzeln entscheiden</td><td>eine Phase Funktionen ohne klaren Nutzen enthält</td></tr>
+    <tr><td>Neue Knotenpunkte entstehen trotz Regeln</td><td>Liste geteilter Module, Heuristik, Review</td><td>ein Modul wiederholt auffällt</td></tr>
+    <tr><td>Alt und neu bestehen dauerhaft nebeneinander</td><td>alter Code ist eingefroren, Phase 8 entfernt ihn</td><td>am alten Code wieder Funktionen entstehen</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="entscheiden">
+  <h2>Entschieden</h2>
+  <div class="scroll" tabindex="0" role="region" aria-label="Entscheidungen"><table>
+    <thead><tr><th>Frage</th><th>Entscheidung</th><th>Folge</th></tr></thead>
+    <tbody>
+    <tr><td>Ort</td><td>bestehendes Repository, eigenes Verzeichnis</td><td>Vorschlag: <code>kingfisher/</code> mit eigenem Workspace; der alte Code bleibt eingefroren daneben</td></tr>
+    <tr><td>Alte Daten</td><td>alte Datenbanken importieren, alte Profile nicht</td><td>Import liest die alte Datei nur und schreibt eine neue</td></tr>
+    <tr><td>Randfunktionen</td><td>zunächst weglassen</td><td>Bilderkennung, Cloud-Engines und viele Themes haben keine Phase</td></tr>
+    <tr><td>Nach Phase 2</td><td>Engine</td><td>Phase 3 vor Phase 4</td></tr>
+    <tr><td>Modulnamen</td><td>nach Abläufen, aktiv benannt</td><td>Prüfung in CI ab Phase 0</td></tr>
+    <tr><td>Einstellungen</td><td>nach Fachlichkeit getrennt</td><td>keine gemeinsame Struktur, nur eine gemeinsame Seite</td></tr>
+    <tr><td>GPUI</td><td>gesetzt</td><td>kein Prototyp vorab</td></tr>
+    <tr><td>Veröffentlichung</td><td>alter Code wird nicht veröffentlicht</td><td>keine Release-Arbeit und keine Mutationstests am alten Code</td></tr>
+    <tr><td>Nullzüge</td><td>von Beginn an</td><td>Teil von Phase 1</td></tr>
+    <tr><td>Grenzen für UI-Code</td><td>wie für den übrigen Code (mein Vorschlag)</td><td>50 Zeilen, 4 Argumente, gleiche Mutationsquote</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Weitere Rückmeldung</h3>
+  <form id="form">
+    <label for="notes"><strong>Anmerkungen zu Plan, Regeln oder Architektur</strong></label>
+    <textarea id="notes"></textarea>
+    <p><button type="button" class="act" id="copy">Rückmeldung kopieren</button><span id="msg" role="status"></span></p>
+    <label for="out" id="outl" hidden>Text zum Kopieren</label>
+    <textarea id="out" readonly hidden></textarea>
+  </form>
+</section>
+</main>
+</div>
+<script>
+const info={
+ desktop:["desktop","Liest die Konfiguration, erzeugt die Adapter und übergibt sie an die Use Cases. Besitzt die Tokio-Runtime.","alle Schichten","Fachlogik","ein Starttest je Plattform"],
+ ui:["ui","Zeichnet Zustände, nimmt Eingaben an und übersetzt Fehler in Texte.","app, domain, GPUI","Adapter, Datenbank, HTTP, Prozesse, Dateien schreiben","GPUI-Tests für Fokus, Tastatur und Verdrahtung"],
+ adapter:["adapters","Setzen die Ports der Use Cases mit konkreter Technik um. Technikfehler bleiben hier und werden übersetzt.","app, domain, eigene Technik","GPUI, andere Adapter","Vertragstests: Fake und echte Umsetzung bestehen dieselbe Suite"],
+ app:["app","Führt Abläufe aus und hält den Zustand von Tabs und Jobs. Jeder Ablauf beschreibt selbst, was er von außen braucht.","domain, Tokio für Synchronisierung und Zeit","GPUI, DuckDB, reqwest, Dateisystem, Prozesse","Abläufe mit Fakes, vor allem Abbruch und veraltete Ergebnisse"],
+ domain:["domain","Enthält die Schachregeln und alles, was ohne Umgebung entschieden werden kann.","shakmaty, pgn-reader","I/O, Tokio, GPUI, Systemzeit","Beispiele, Property-Tests, Fuzzing"]};
+document.querySelectorAll("table:not(.matrix)").forEach(t=>{
+  const h=[...t.tHead.rows[0].cells].map(c=>c.textContent);
+  [...t.tBodies[0].rows].forEach(r=>[...r.cells].forEach((c,i)=>c.dataset.h=h[i]));
+});
+const layers=[...document.querySelectorAll(".layer")];
+function show(k){
+  const [n,a,b,c,d]=info[k];
+  document.getElementById("layerinfo").innerHTML=`<h4>${n}</h4><dl><dt>Aufgabe</dt><dd>${a}</dd><dt>Erlaubt</dt><dd>${b}</dd><dt>Verboten</dt><dd>${c}</dd><dt>Tests</dt><dd>${d}</dd></dl>`;
+  layers.forEach(x=>x.setAttribute("aria-pressed",x.dataset.l===k));
+}
+layers.forEach(b=>b.addEventListener("click",()=>show(b.dataset.l)));show("app");
+
+const fs=[...document.querySelectorAll(".filter button")];
+fs.forEach(b=>b.addEventListener("click",()=>{
+  fs.forEach(x=>x.setAttribute("aria-pressed",x===b));
+  document.querySelectorAll("#rules tbody tr").forEach(r=>r.hidden=b.dataset.f!=="alle"&&r.dataset.k!==b.dataset.f);
+}));
+function openTarget(){const d=document.querySelector(location.hash||"#none");if(d&&d.tagName==="DETAILS")d.open=true}
+addEventListener("hashchange",openTarget);openTarget();
+
+const form=document.getElementById("form"),notes=document.getElementById("notes"),key="kingfisher-plan-2";
+try{notes.value=localStorage.getItem(key)||""}catch{}
+form.addEventListener("input",()=>{try{localStorage.setItem(key,notes.value)}catch{}});
+document.getElementById("copy").addEventListener("click",async()=>{
+  const t="Rückmeldung zum zweiten Entwurf\n\n"+(notes.value.trim()||"Keine Anmerkungen, Plan ist freigegeben.");
+  const out=document.getElementById("out"),msg=document.getElementById("msg");
+  try{await navigator.clipboard.writeText(t);msg.textContent="Kopiert. Füge den Text im Chat ein."}
+  catch{out.hidden=false;document.getElementById("outl").hidden=false;out.value=t;out.focus();out.select();msg.textContent="Bitte den markierten Text unten kopieren."}
+});
+</script>
+</body>
+</html>
