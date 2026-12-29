@@ -268,6 +268,11 @@ pub fn apply_theme(cx: &mut App, settings: ThemeSettings, system_dark: bool) {
 }
 
 /// Applies the shared focus ring to a style.
+pub(crate) fn apply_focus_for(style: StyleRefinement, theme: &Theme) -> StyleRefinement {
+    apply_focus(style, theme)
+}
+
+/// Applies the shared focus ring to a style.
 pub(crate) fn apply_focus(mut style: StyleRefinement, theme: &Theme) -> StyleRefinement {
     let ring = theme.palette.focus_ring;
     style.border_color = Some(ring.into());

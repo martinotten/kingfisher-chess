@@ -1,5 +1,7 @@
 //! GPUI views, keyboard handling, focus and translation.
 
 pub mod apply_theme;
+pub mod draw_board;
+pub mod enter_move;
 pub mod open_window;
 pub mod translate_text;
