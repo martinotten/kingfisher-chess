@@ -2,11 +2,10 @@
 
 use shakmaty::{Chess, Move, Position, Square};
 
-use super::describe_game::NO_MOVE_BYTE;
 use super::error::StoreError;
 
 /// Position of a move in the defined `(from, to, promotion)` order.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct MoveKey {
     from: u32,
     to: u32,
@@ -35,7 +34,7 @@ pub(crate) fn encode_move(position: &Chess, target: Move) -> Result<u8, StoreErr
             before = before.saturating_add(1);
         }
     }
-    if !found || before >= usize::from(NO_MOVE_BYTE) {
+    if !found {
         return Err(StoreError::InvalidMove);
     }
     u8::try_from(before).map_err(|_| StoreError::InvalidMove)
@@ -51,4 +50,58 @@ pub(crate) fn decode_move(position: &Chess, byte: u8) -> Result<Move, StoreError
     let (_, selected, _) =
         legal.select_nth_unstable_by_key(index, |candidate| move_key(*candidate));
     Ok(*selected)
+}
+
+#[cfg(test)]
+mod tests {
+    use shakmaty::Role;
+
+    use super::*;
+
+    #[test]
+    fn encoding_a_move_that_is_not_legal_is_rejected() {
+        let position = Chess::new();
+        let illegal = Move::Normal {
+            role: Role::Rook,
+            from: Square::A1,
+            capture: None,
+            to: Square::A8,
+            promotion: None,
+        };
+        assert_eq!(
+            encode_move(&position, illegal),
+            Err(StoreError::InvalidMove)
+        );
+    }
+
+    #[test]
+    fn decoding_a_byte_without_a_legal_move_is_rejected() {
+        let position = Chess::new();
+        assert_eq!(decode_move(&position, 200), Err(StoreError::InvalidMove));
+    }
+
+    #[test]
+    fn keys_order_squares_then_promotion_and_place_drops_last() {
+        let normal = Move::Normal {
+            role: Role::Pawn,
+            from: Square::A7,
+            capture: None,
+            to: Square::A8,
+            promotion: Some(Role::Queen),
+        };
+        let drop = Move::Put {
+            role: Role::Knight,
+            to: Square::A1,
+        };
+        assert_eq!(
+            move_key(normal),
+            MoveKey {
+                from: 48,
+                to: 56,
+                promotion: 5
+            }
+        );
+        assert!(move_key(drop) > move_key(normal));
+        assert_eq!(move_key(drop).promotion, 0);
+    }
 }

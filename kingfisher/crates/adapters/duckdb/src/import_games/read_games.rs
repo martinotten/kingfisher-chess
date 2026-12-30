@@ -260,9 +260,10 @@ impl GameStream {
     }
 
     fn consume_prefix(&mut self, count: usize) {
-        let tail = self.pending.split_off(count.min(self.pending.len()));
+        let consumed = count.min(self.pending.len());
+        let tail = self.pending.split_off(consumed);
         self.pending = tail;
-        self.pending_offset = self.pending_offset.saturating_add(count as u64);
+        self.pending_offset = self.pending_offset.saturating_add(consumed as u64);
     }
 
     fn drain_all(&mut self) {
@@ -362,5 +363,205 @@ fn read_error(input: &InputStream) -> ImportGamesError {
         ImportGamesError::DamagedSource(input.source.clone())
     } else {
         ImportGamesError::SourceUnreadable(input.source.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicU64;
+
+    use super::*;
+    use crate::import_games::open_source::TextDecoder;
+
+    fn test_stream(pending: &str, offset: u64) -> GameStream {
+        GameStream {
+            input: InputStream {
+                reader: Box::new(std::io::empty()),
+                bytes: Arc::new(AtomicU64::new(0)),
+                compressed: false,
+                source: PathBuf::from("probe.pgn"),
+            },
+            decoder: TextDecoder::default(),
+            pending: pending.to_owned(),
+            pending_offset: offset,
+            scan_at: SCAN_MIN,
+            ready: true,
+            eof: false,
+            discarding: false,
+            skip_to_newline: false,
+        }
+    }
+
+    #[test]
+    fn tag_line_detection_rejects_command_and_missing_names() {
+        assert!(is_tag_line("[Event \"E\"]"));
+        assert!(is_tag_line("  [White \"A\"]"));
+        assert!(is_tag_line("[_custom \"x\"]"));
+        assert!(!is_tag_line("["));
+        assert!(!is_tag_line("[%cal Ge2e4]"));
+        assert!(!is_tag_line("[1 \"x\"]"));
+        assert!(!is_tag_line("text [Event \"E\"]"));
+    }
+
+    #[test]
+    fn tag_prefix_detection_accepts_a_started_name() {
+        assert!(is_tag_prefix("["));
+        assert!(is_tag_prefix("[E"));
+        assert!(is_tag_prefix(" \t[White"));
+        assert!(!is_tag_prefix(""));
+        assert!(!is_tag_prefix("[%"));
+        assert!(!is_tag_prefix("x[Event"));
+        assert!(find_tag_line("text\n  [Site \"S\"]").is_some());
+        assert_eq!(find_tag_line("no tags\nhere"), None);
+    }
+
+    #[test]
+    fn next_game_start_skips_the_current_tag_header() {
+        let text = "[Event \"A\"]\n[White \"W\"]\n\n1. e4 *\n\n[Event \"B\"]\n\n1. d4 *";
+        assert_eq!(next_game_start(text), Some(34));
+        let no_header = "1. e4 {\n[Event \"B\"]\n";
+        assert_eq!(next_game_start(no_header), Some(8));
+        assert_eq!(next_game_start("1. e4 *"), None);
+    }
+
+    #[test]
+    fn lines_and_whitespace_handle_crlf_and_the_end_of_text() {
+        assert_eq!(leading_whitespace("  \n x", 0), 4);
+        assert_eq!(line_at("a\r\nb", 0).unwrap().text, "a");
+        assert_eq!(line_at("a\r\nb", 0).unwrap().next, 3);
+        assert_eq!(line_at("a", 1).unwrap().next, 1);
+        assert!(line_at("abc", 4).is_none());
+        assert_eq!(skip_header_tags("  [Event \"E\"]\n[Site \"S\"]\ntext"), 25);
+        assert_eq!(skip_header_tags("text\n[Event \"E\"]"), 0);
+    }
+
+    #[test]
+    fn reporting_an_oversized_game_resumes_at_a_tag_line_in_pending() {
+        let mut stream = test_stream("huge\n[Event \"Next\"]\n\n1. d4 *", 50);
+        let mut out = Vec::new();
+        stream.report_oversized(&mut out);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].too_large);
+        assert_eq!(out[0].offset, 50);
+        assert_eq!(stream.pending_offset, 55);
+        assert!(stream.pending.starts_with("[Event"));
+        assert!(!stream.discarding);
+        assert!(!stream.ready);
+        assert_eq!(stream.scan_at, SCAN_MIN);
+    }
+
+    #[test]
+    fn reporting_an_oversized_game_without_a_following_start_discards_input() {
+        let mut stream = test_stream("huge text\n", 10);
+        let mut out = Vec::new();
+        stream.report_oversized(&mut out);
+        assert!(out[0].too_large);
+        assert!(stream.pending.is_empty());
+        assert_eq!(stream.pending_offset, 20);
+        assert!(stream.discarding);
+        assert!(!stream.skip_to_newline);
+    }
+
+    #[test]
+    fn recovery_skips_to_the_next_line_before_looking_for_a_tag() {
+        let mut stream = test_stream("junk\n[Event \"Next\"]\n", 5);
+        stream.discarding = true;
+        stream.skip_to_newline = true;
+        assert!(stream.recover_from_discard());
+        assert_eq!(stream.pending_offset, 10);
+        assert!(stream.pending.starts_with("[Event"));
+        assert!(!stream.discarding);
+        assert!(!stream.skip_to_newline);
+    }
+
+    #[test]
+    fn recovery_consumes_a_whole_line_when_no_newline_arrives() {
+        let mut stream = test_stream("junk", 3);
+        stream.discarding = true;
+        stream.skip_to_newline = true;
+        assert!(!stream.recover_from_discard());
+        assert!(stream.pending.is_empty());
+        assert_eq!(stream.pending_offset, 7);
+        assert!(stream.skip_to_newline);
+        assert!(!stream.recover_from_discard());
+    }
+
+    #[test]
+    fn recovery_finds_a_tag_after_junk_without_skipping_to_newline() {
+        let mut stream = test_stream("junk\n[White \"Next\"]\n", 0);
+        stream.discarding = true;
+        assert!(stream.recover_from_discard());
+        assert_eq!(stream.pending_offset, 5);
+        assert!(stream.pending.starts_with("[White"));
+        assert!(!stream.discarding);
+    }
+
+    #[test]
+    fn recovery_keeps_a_partial_tag_prefix_for_the_next_chunk() {
+        let mut stream = test_stream("junk\n[", 0);
+        stream.discarding = true;
+        assert!(!stream.recover_from_discard());
+        assert_eq!(stream.pending, "[");
+        assert_eq!(stream.pending_offset, 5);
+        assert!(!stream.skip_to_newline);
+        stream.pending.push_str("Event \"Next\"]");
+        assert!(stream.recover_from_discard());
+        assert!(stream.pending.starts_with("[Event"));
+        assert!(!stream.discarding);
+    }
+
+    #[test]
+    fn recovery_ends_at_a_tag_line_that_arrives_at_the_end_of_a_chunk() {
+        let mut stream = test_stream("junk\n[Ev", 0);
+        stream.discarding = true;
+        assert!(stream.recover_from_discard());
+        assert_eq!(stream.pending, "[Ev");
+        assert_eq!(stream.pending_offset, 5);
+        assert!(!stream.discarding);
+        stream.pending.push_str("ent \"Next\"]");
+        assert_eq!(find_tag_line(&stream.pending), Some(0));
+    }
+
+    #[test]
+    fn recovery_drops_an_unusable_tail_and_marks_mid_line() {
+        let mut stream = test_stream("junk\n[%cal", 0);
+        stream.discarding = true;
+        assert!(!stream.recover_from_discard());
+        assert!(stream.pending.is_empty());
+        assert_eq!(stream.pending_offset, 10);
+        assert!(stream.skip_to_newline);
+    }
+
+    #[test]
+    fn recovery_with_trailing_newline_starts_a_fresh_line() {
+        let mut stream = test_stream("junk\n", 0);
+        stream.discarding = true;
+        assert!(!stream.recover_from_discard());
+        assert!(stream.pending.is_empty());
+        assert!(!stream.skip_to_newline);
+        stream.pending = "more".to_owned();
+        stream.eof = true;
+        assert!(
+            stream
+                .next_batch(
+                    BatchLimits {
+                        max_games: 4,
+                        max_bytes: 64
+                    },
+                    &Cancel::new()
+                )
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn consume_prefix_clamps_to_the_available_text() {
+        let mut stream = test_stream("abc", 1);
+        stream.consume_prefix(10);
+        assert!(stream.pending.is_empty());
+        assert_eq!(stream.pending_offset, 4);
     }
 }

@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use duckdb::types::Value;
 use duckdb::{Connection, params};
 use kingfisher_app::import_games::{ImportGamesError, ImportProgress};
 use kingfisher_app::run_jobs::Cancel;
@@ -170,26 +171,27 @@ impl<'a> BatchWriter<'a> {
         &self,
         games: &[PreparedGame],
     ) -> Result<HashSet<u64>, ImportGamesError> {
+        let mut unique = HashSet::new();
+        for game in games {
+            if let Some(stored) = &game.stored {
+                unique.insert(stored.fingerprint);
+            }
+        }
+        if unique.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let values: Vec<Value> = unique.iter().copied().map(Value::UBigInt).collect();
         let mut statement = self
             .connection
-            .prepare("SELECT EXISTS(SELECT 1 FROM games WHERE fingerprint = ? LIMIT 1);")
+            .prepare("SELECT fingerprint FROM games WHERE fingerprint = ANY(?);")
             .map_err(|error| map_database_error(self.database, &error))?;
-        let mut unique = HashSet::new();
+        let rows = statement
+            .query_map(params![Value::List(values)], |row| row.get::<_, u64>(0))
+            .map_err(|error| map_database_error(self.database, &error))?;
         let mut existing = HashSet::new();
-        for game in games {
-            let Some(stored) = &game.stored else {
-                continue;
-            };
-            let fingerprint = stored.fingerprint;
-            if !unique.insert(fingerprint) {
-                continue;
-            }
-            let found: bool = statement
-                .query_row(params![fingerprint], |row| row.get(0))
-                .map_err(|error| map_database_error(self.database, &error))?;
-            if found {
-                existing.insert(fingerprint);
-            }
+        for row in rows {
+            let fingerprint = row.map_err(|error| map_database_error(self.database, &error))?;
+            existing.insert(fingerprint);
         }
         Ok(existing)
     }
