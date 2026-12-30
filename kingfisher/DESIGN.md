@@ -35,7 +35,6 @@ Which modules exist, what each one owns, and the contracts between them. The rul
 | `name_opening` | ECO code and opening name for a position. |
 | `schedule_review` | FSRS schedule of a card. |
 | `build_repertoire` | Cards, coverage and gaps of a repertoire tree. |
-| `run_clock` | Time controls, increments, flag fall, from elapsed time given as a parameter. |
 
 ### `game_tree`
 
