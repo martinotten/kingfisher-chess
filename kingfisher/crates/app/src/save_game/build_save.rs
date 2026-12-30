@@ -13,7 +13,7 @@ use super::encode_file::{
 use super::error::SaveGameError;
 use crate::locate_game::{Located, locate_game, replacement_key};
 
-use super::find_game::game_count;
+use super::find_game::{game_count, rewritten_game};
 use super::port::{PlanExpectation, ReadFile, SaveFilePort, SavePlan};
 use super::save_request::{ConflictPolicy, EncodingPolicy, ExistingTarget, SaveTarget};
 
@@ -132,7 +132,20 @@ impl ResolveInputs<'_> {
         match locate_game(self.file.text(), self.place) {
             Located::Range { index, range } => Ok(Location::Range { index, range }),
             Located::Empty => Ok(Location::Empty),
+            Located::Missing if self.policy == ConflictPolicy::OverwriteChanged => {
+                self.resolve_rewritten()
+            }
             Located::Missing | Located::Ambiguous => self.resolve_missing(),
+        }
+    }
+
+    fn resolve_rewritten(&self) -> Result<Location, SaveGameError> {
+        if game_count(self.file.text()) == 0 {
+            return Ok(Location::Empty);
+        }
+        match rewritten_game(self.file.text(), self.place.index, self.pgn) {
+            Some((index, range)) => Ok(Location::Range { index, range }),
+            None => self.resolve_missing(),
         }
     }
 
