@@ -1802,3 +1802,29 @@ async fn gpui_board_entry_overlay_appears_only_when_shown_without_moving_board(
             .size
     );
 }
+
+#[gpui::test]
+async fn entering_state_covers_cursor_and_promotion_modes(cx: &mut TestAppContext) {
+    let mut plain = view_fixture(cx, start());
+    assert!(!plain.visual.read(|cx| plain.view.read(cx).is_entering()));
+    plain.visual.update(|window, cx| {
+        plain.view.update(cx, |view, cx| view.focus(window, cx));
+    });
+    plain.visual.simulate_keystrokes("enter");
+    assert!(plain.visual.read(|cx| plain.view.read(cx).is_entering()));
+
+    let promotion_position = from_fen("k7/4P3/8/8/8/8/8/4K3 w - - 0 1");
+    let mut promoting = view_fixture(cx, promotion_position);
+    click_gpui(&mut promoting, "e7");
+    click_gpui(&mut promoting, "e8");
+    assert!(
+        promoting
+            .visual
+            .read(|cx| promoting.view.read(cx).machine().promotion().is_some())
+    );
+    assert!(
+        promoting
+            .visual
+            .read(|cx| promoting.view.read(cx).is_entering())
+    );
+}

@@ -158,15 +158,9 @@ impl DecisionDialogView {
             .flex()
             .flex_col()
             .gap(px(theme.spacing.md))
-            .when(
-                spec.choices.iter().any(|item| !item.description.is_empty()),
-                |panel| panel.w(px(520.0)),
-            )
-            .when(
-                !spec.choices.iter().any(|item| !item.description.is_empty()),
-                |panel| panel.min_w(px(320.0)).max_w(px(520.0)),
-            )
+            .w(px(520.0))
             .max_w_full()
+            .min_w_0()
             .p(px(theme.spacing.lg))
             .rounded(px(theme.radius.md))
             .border_1()
@@ -184,8 +178,10 @@ impl DecisionDialogView {
             .child(
                 div()
                     .id("decision-dialog-message")
+                    .debug_selector(|| "decision-dialog-message".to_owned())
                     .role(Role::Alert)
                     .aria_label(spec.message.clone())
+                    .min_w_0()
                     .text_size(px(theme.text.sm))
                     .text_color(theme.palette.text)
                     .child(spec.message.clone()),
@@ -309,10 +305,53 @@ mod tests {
         Box::leak(value.to_owned().into_boxed_str())
     }
 
-    #[gpui::test]
-    async fn conflict_dialog_buttons_fit_inside_the_dialog_at_narrow_width_and_long_german_text(
-        cx: &mut TestAppContext,
+    fn show_dialog(
+        dialog: &Entity<DecisionDialogView>,
+        visual: &mut VisualTestContext,
+        spec: DialogSpec,
     ) {
+        dialog.update(visual, |view, cx| view.show(spec, cx));
+        draw(visual);
+    }
+
+    fn assert_choices_layout(visual: &mut VisualTestContext, spec: &DialogSpec, stacked: bool) {
+        let panel = visual
+            .debug_bounds("decision-dialog")
+            .expect("dialog bounds");
+        assert_eq!(f32::from(panel.size.width), 520.0);
+        let message = visual
+            .debug_bounds("decision-dialog-message")
+            .expect("message bounds");
+        assert!(message.origin.x >= panel.origin.x);
+        assert!(message.origin.x + message.size.width <= panel.origin.x + panel.size.width);
+        assert_buttons_inside_dialog(visual, spec);
+        let first_y = spec.choices.first().map(|choice| {
+            let id = format!("dialog-choice-{}", choice.id);
+            visual
+                .debug_bounds(leak(&id))
+                .expect("first button")
+                .origin
+                .y
+        });
+        let mut previous_y = None;
+        for choice in &spec.choices {
+            let id = format!("dialog-choice-{}", choice.id);
+            let button = visual.debug_bounds(leak(&id)).expect("button bounds");
+            if stacked {
+                assert!(
+                    previous_y.is_none_or(|y| button.origin.y > y),
+                    "{id} should be stacked vertically"
+                );
+                previous_y = Some(button.origin.y);
+            } else {
+                assert_eq!(Some(button.origin.y), first_y, "{id} should be in one row");
+            }
+        }
+    }
+
+    fn dialog_fixture(
+        cx: &mut TestAppContext,
+    ) -> (Entity<DecisionDialogView>, &mut VisualTestContext) {
         cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
         let (host, visual) = cx.add_window_view(|_, cx| Host {
             dialog: cx.new(DecisionDialogView::new),
@@ -320,16 +359,31 @@ mod tests {
         visual.simulate_accessibility_activation();
         visual.simulate_resize(gpui::size(px(960.0), px(640.0)));
         let dialog = host.read_with(visual, |host, _| host.dialog.clone());
+        (dialog, visual)
+    }
+
+    #[gpui::test]
+    async fn explained_choices_stack_inside_the_dialog_at_narrow_width_in_both_languages(
+        cx: &mut TestAppContext,
+    ) {
+        let (dialog, visual) = dialog_fixture(cx);
+        let error =
+            kingfisher_app::save_game::SaveGameError::ChangedElsewhere(std::path::PathBuf::from(
+                "/home/someone/Documents/very/long/folder/name/with/many/parts/game.pgn",
+            ));
+        for language in [Language::English, Language::German] {
+            let spec = save_error_spec(language, &error);
+            show_dialog(&dialog, visual, spec.clone());
+            assert_choices_layout(visual, &spec, true);
+        }
+    }
+
+    #[gpui::test]
+    async fn plain_choices_stay_in_one_fitted_row_with_long_language_text(cx: &mut TestAppContext) {
+        let (dialog, visual) = dialog_fixture(cx);
         let path = std::path::PathBuf::from(
             "/home/someone/Documents/very/long/folder/name/with/many/parts/game.pgn",
         );
-        let error = kingfisher_app::save_game::SaveGameError::ChangedElsewhere(path.clone());
-        for language in [Language::English, Language::German] {
-            let spec = save_error_spec(language, &error);
-            dialog.update(visual, |view, cx| view.show(spec.clone(), cx));
-            draw(visual);
-            assert_buttons_inside_dialog(visual, &spec);
-        }
         for spec in [
             close_tab_spec(Language::German, "ein sehr langer Dateiname.pgn", None),
             quit_spec(Language::German, 3, true),
@@ -337,10 +391,10 @@ mod tests {
                 Language::German,
                 &kingfisher_app::save_game::SaveGameError::AlreadyExists(path),
             ),
+            quit_spec(Language::English, 1, false),
         ] {
-            dialog.update(visual, |view, cx| view.show(spec.clone(), cx));
-            draw(visual);
-            assert_buttons_inside_dialog(visual, &spec);
+            show_dialog(&dialog, visual, spec.clone());
+            assert_choices_layout(visual, &spec, false);
         }
     }
 }

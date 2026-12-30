@@ -24,7 +24,7 @@ pub(super) fn format_score(language: Language, score: Option<Score>) -> String {
     match score {
         Score::Centipawns(cp) => format_centipawns(language, cp),
         Score::Mate(0) => format_centipawns(language, 0),
-        Score::Mate(mate) if mate > 0 => format!("M{mate}"),
+        Score::Mate(mate @ 1..) => format!("M{mate}"),
         Score::Mate(mate) => format!("-M{}", mate.abs()),
     }
 }

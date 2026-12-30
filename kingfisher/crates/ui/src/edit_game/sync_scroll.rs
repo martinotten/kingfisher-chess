@@ -42,7 +42,7 @@ impl EditGameView {
         changed
     }
 
-    fn splice_changed_rows(&self, next: &[NotationRow]) -> bool {
+    pub(super) fn splice_changed_rows(&self, next: &[NotationRow]) -> bool {
         let old = &self.rows;
         let prefix = old
             .iter()

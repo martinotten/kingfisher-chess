@@ -301,7 +301,7 @@ pub(crate) fn board_orientation(orientation: Orientation) -> BoardOrientation {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     use gpui::{Bounds, TestAppContext, point, size};
@@ -388,6 +388,42 @@ mod tests {
         view.update(visual, |view, cx| {
             assert!(view.stage_layout(899.0, 800.0, cx).stacked);
             assert!(!view.stage_layout(900.0, 800.0, cx).stacked);
+            view.stage_layout(1000.0, 1000.0, cx);
+            let side = view.board_side;
+            view.board_side = side + 0.5;
+            view.stage_layout(1000.0, 1000.0, cx);
+            assert_eq!(view.board_side, side + 0.5);
+            view.board_side = side + 0.51;
+            view.stage_layout(1000.0, 1000.0, cx);
+            assert_eq!(view.board_side, side);
         });
+    }
+
+    #[gpui::test]
+    async fn refresh_layout_notifies_and_deferred_bounds_refresh_reaches_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, visual) = cx
+            .add_window_view(|_, cx| EditGameView::new(GameAccess::new(|_| None, |_, _| None), cx));
+        visual.simulate_accessibility_activation();
+        let notifications = Rc::new(Cell::new(0_usize));
+        let counter = Rc::clone(&notifications);
+        let view_slot = view.clone();
+        visual.update(|_, cx| {
+            cx.observe(&view_slot, move |_, _| counter.set(counter.get() + 1))
+                .detach();
+        });
+        view.update(visual, |view, cx| view.refresh_layout(cx));
+        visual.update(|_, cx| {
+            cx.refresh_windows();
+        });
+        assert!(notifications.get() > 0);
+        notifications.set(0);
+        visual.update(|window, cx| {
+            schedule_bounds_refresh(view.downgrade(), window, cx);
+        });
+        visual.run_until_parked();
+        visual.update(|_, cx| cx.refresh_windows());
+        assert!(notifications.get() > 0);
     }
 }

@@ -308,4 +308,16 @@ mod tests {
         assert!(matches!(rows[0].kind, RowKind::VariationStart));
         assert!(matches!(&rows[1].kind, RowKind::Move { moves } if moves.len() == 1));
     }
+
+    #[test]
+    fn duplicate_black_moves_never_pair_into_one_line() {
+        let collapsed = HashSet::new();
+        let rows = build_rows(
+            &[move_item(Color::Black, 1), move_item(Color::Black, 1)],
+            &collapsed,
+        );
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(&rows[0].kind, RowKind::Move { moves } if moves.len() == 1));
+        assert!(matches!(&rows[1].kind, RowKind::Move { moves } if moves.len() == 1));
+    }
 }

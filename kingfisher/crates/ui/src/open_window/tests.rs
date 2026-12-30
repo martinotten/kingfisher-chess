@@ -800,6 +800,19 @@ async fn opens_window_with_start_tab_and_toolbar(cx: &mut TestAppContext) {
     assert!(visual.debug_bounds("start-open-file").is_some());
     let tree = a11y(&mut visual);
     assert!(tree.contains("Kingfisher"));
+    let parsed: serde_json::Value = serde_json::from_str(&tree).expect("tree json");
+    let window_label = parsed
+        .get("nodes")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|nodes| {
+            nodes.values().find_map(|node| {
+                let aria = node.get("aria")?;
+                (aria.get("role").and_then(serde_json::Value::as_str) == Some("Window"))
+                    .then(|| aria.get("label").and_then(serde_json::Value::as_str))
+                    .flatten()
+            })
+        });
+    assert_eq!(window_label, Some("Kingfisher"));
     let root = handle.root(cx).expect("root handle");
     let tab_count = root.read_with(cx, |ws, _| ws.tabs.len());
     assert_eq!(tab_count, 1);
@@ -1229,6 +1242,10 @@ async fn unsaved_and_file_issue_marks_stay_visible_with_accessibility_and_toolti
     assert!(mark.origin.x + mark.size.width <= close.origin.x);
     assert!(f32::from(mark.size.width) > 0.0);
     let tree = a11y(&mut visual);
+    assert!(
+        tree.contains("a-very-long-file-name-that-truncates-in-the-tab-bar.pgn · game 1"),
+        "{tree}"
+    );
     assert!(tree.contains("Unsaved changes"), "{tree}");
     assert!(tree.contains("This tab has unsaved changes."), "{tree}");
     visual.simulate_mouse_move(mark.center(), None, Modifiers::none());
