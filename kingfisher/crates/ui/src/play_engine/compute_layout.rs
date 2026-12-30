@@ -11,7 +11,7 @@ use crate::apply_theme::Theme;
 /// Below this width the panel moves below the board.
 pub(super) const STACK_BREAKPOINT: f32 = 900.0;
 const PANEL_MIN_WIDTH: f32 = 320.0;
-pub(super) const PLAYER_ROW_HEIGHT: f32 = 64.0;
+pub(super) const PLAYER_ROW_HEIGHT: f32 = 52.0;
 
 /// The measured outer size of the play view.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,12 +26,13 @@ pub(super) struct BoardLayout {
 
 /// Picks the largest square board that fits the layout.
 pub(super) fn board_side_for(layout: &BoardLayout, theme: &Theme) -> f32 {
-    let outer = theme.spacing.lg * 2.0;
     if layout.stacked {
-        let by_width = (layout.width - outer).max(200.0);
-        let by_height = (layout.height * 0.36).max(200.0);
+        let outer = theme.spacing.md * 2.0;
+        let by_width = (layout.width - outer).max(160.0);
+        let by_height = (layout.height * 0.27).max(160.0);
         by_width.min(by_height)
     } else {
+        let outer = theme.spacing.lg * 2.0;
         let by_width = (layout.width - PANEL_MIN_WIDTH - outer - theme.spacing.lg).max(200.0);
         let overhead = outer + PLAYER_ROW_HEIGHT * 2.0 + theme.spacing.xs * 4.0;
         let by_height = (layout.height - overhead).max(200.0);

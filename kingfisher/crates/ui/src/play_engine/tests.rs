@@ -1207,7 +1207,7 @@ async fn game_tab_order_reaches_board_and_buttons(cx: &mut TestAppContext) {
 async fn layout_and_command_helpers_cover_wide_stacked_and_commands(_cx: &mut TestAppContext) {
     let theme = Theme::default();
     for (width, height, stacked, expected) in
-        [(1280.0, 820.0, false, 644.0), (700.0, 600.0, true, 216.0)]
+        [(1280.0, 820.0, false, 668.0), (700.0, 600.0, true, 162.0)]
     {
         let layout = BoardLayout {
             width,
@@ -1600,4 +1600,241 @@ fn field_input_helpers_cover_names_values_and_edits() {
         SetupEdit::SetFen("fen".into())
     );
     let _ = FieldInput::FirstName;
+}
+
+#[gpui::test]
+async fn empty_view_clears_and_external_form_changes_sync_inputs(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, None, OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Game unavailable"]);
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.snapshot().is_none())
+    );
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::SetSideName(SideSlot::First, "External".into()));
+    let next = setup_snapshot(form);
+    fixture.tab.borrow_mut().snapshot = Some(next);
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    draw(visual);
+    fixture.view.read_with(visual, |view, cx| {
+        assert_eq!(view.inputs.text(FieldInput::FirstName, cx), "External");
+        assert!(view.snapshot().is_some());
+    });
+    fixture.tab.borrow_mut().snapshot = None;
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    draw(visual);
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.snapshot().is_none())
+    );
+    assert!(visual.debug_bounds("play-engine-empty").is_some());
+}
+
+#[gpui::test]
+async fn setup_action_error_is_shown_dismissed_and_clock_errors_are_handled(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    fixture.tab.borrow_mut().error = Some(PlayError::GameOver);
+    click(visual, "play-colours-first-black");
+    let tree = a11y(visual);
+    assert_contains(&tree, &["The game is already over.", "Dismiss"]);
+    click(visual, "play-action-error-dismiss");
+    assert!(visual.debug_bounds("play-action-error").is_none());
+    let (fixture, visual) = open(cx, Some(running_game()), OpenOptions::default());
+    fixture.tab.borrow_mut().error = Some(PlayError::GameOver);
+    visual_advance(visual, Duration::from_millis(100));
+    assert_eq!(tick_count(&fixture.tab), 1);
+    assert!(visual.debug_bounds("play-action-error").is_none());
+    fixture.tab.borrow_mut().error = Some(PlayError::IllegalMove);
+    visual_advance(visual, Duration::from_millis(100));
+    let tree = a11y(visual);
+    assert_contains(&tree, &["That move is not legal.", "Try again."]);
+    let (fixture, visual) = open(cx, Some(paused_game()), OpenOptions::default());
+    visual_advance(visual, Duration::from_secs(5));
+    assert_eq!(tick_count(&fixture.tab), 0);
+}
+
+#[gpui::test]
+async fn game_shows_setting_up_thinking_no_clock_and_black_material(cx: &mut TestAppContext) {
+    let mut game = base_game(GameState::SettingUp);
+    game.white_clock = None;
+    game.black_clock = None;
+    game.material = MaterialPoints(-2);
+    game.resign_side = None;
+    let (_fixture, visual) = open(cx, Some(game_snapshot(1, game)), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &[
+            "Getting ready…",
+            "No clock",
+            "+2",
+            "Black leads by 2 points (+2)",
+        ],
+    );
+    let mut game = base_game(GameState::EngineThinking {
+        side: Color::White,
+        paused: None,
+    });
+    game.white.name = "Stockfish 17.1".into();
+    game.white.engine = true;
+    game.resign_side = Some(Color::Black);
+    let (_fixture, visual) = open(cx, Some(game_snapshot(1, game)), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Stockfish 17.1 is thinking…"]);
+}
+
+#[gpui::test]
+async fn board_intents_outside_turns_are_ignored(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(active_game()), OpenOptions::default());
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.handle_intent(
+                &crate::enter_move::Intent::QueuePremove(crate::enter_move::Premove::new(
+                    Square::E7,
+                    Square::E5,
+                    None,
+                )),
+                window,
+                cx,
+            );
+            view.handle_intent(
+                &crate::enter_move::Intent::DrawCircle {
+                    square: Square::E4,
+                    color: crate::draw_board::ShapeColor::Green,
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    assert!(
+        !fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::QueuePremove(_)))
+    );
+    let mut snapshot = active_game();
+    if let PlayScreen::Game(game) = &mut snapshot.screen {
+        game.state = GameState::EngineThinking {
+            side: Color::Black,
+            paused: None,
+        };
+        game.premove_allowed = true;
+        game.resign_side = Some(Color::White);
+    }
+    let (fixture, visual) = open(cx, Some(snapshot), OpenOptions::default());
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            let mv = shakmaty::Move::Normal {
+                role: shakmaty::Role::Pawn,
+                from: Square::E2,
+                capture: None,
+                to: Square::E4,
+                promotion: None,
+            };
+            view.handle_intent(&crate::enter_move::Intent::Move(mv), window, cx);
+        });
+    });
+    assert!(
+        !fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::PlayMove(_)))
+    );
+    let mut snapshot = active_game();
+    if let PlayScreen::Game(game) = &mut snapshot.screen {
+        game.state = GameState::EngineThinking {
+            side: Color::Black,
+            paused: None,
+        };
+        game.premove_allowed = false;
+        game.resign_side = Some(Color::White);
+    }
+    let (fixture, visual) = open(cx, Some(snapshot), OpenOptions::default());
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.handle_intent(
+                &crate::enter_move::Intent::QueuePremove(crate::enter_move::Premove::new(
+                    Square::E7,
+                    Square::E5,
+                    None,
+                )),
+                window,
+                cx,
+            );
+        });
+    });
+    assert!(
+        !fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::QueuePremove(_)))
+    );
+}
+
+#[gpui::test]
+async fn dismiss_and_press_keys_resign_without_open_dialog(cx: &mut TestAppContext) {
+    let (_fixture, visual) = open(cx, Some(running_game()), OpenOptions::default());
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    assert!(visual.debug_bounds("play-resign-dialog").is_none());
+}
+
+#[test]
+fn field_input_edits_cover_every_field() {
+    let cases = [
+        (
+            FieldInput::FirstName,
+            SetupEdit::SetSideName(SideSlot::First, "x".into()),
+        ),
+        (
+            FieldInput::FirstStrength,
+            SetupEdit::SetStrengthValue(SideSlot::First, "x".into()),
+        ),
+        (
+            FieldInput::FirstClockInitial,
+            SetupEdit::SetClockInitial(SideSlot::First, "x".into()),
+        ),
+        (
+            FieldInput::FirstClockIncrement,
+            SetupEdit::SetClockIncrement(SideSlot::First, "x".into()),
+        ),
+        (
+            FieldInput::SecondName,
+            SetupEdit::SetSideName(SideSlot::Second, "x".into()),
+        ),
+        (
+            FieldInput::SecondStrength,
+            SetupEdit::SetStrengthValue(SideSlot::Second, "x".into()),
+        ),
+        (
+            FieldInput::SecondClockInitial,
+            SetupEdit::SetClockInitial(SideSlot::Second, "x".into()),
+        ),
+        (
+            FieldInput::SecondClockIncrement,
+            SetupEdit::SetClockIncrement(SideSlot::Second, "x".into()),
+        ),
+        (FieldInput::Fen, SetupEdit::SetFen("x".into())),
+        (FieldInput::BookPath, SetupEdit::SetBookPath("x".into())),
+        (
+            FieldInput::BookMaxPlies,
+            SetupEdit::SetBookMaxPlies("x".into()),
+        ),
+    ];
+    for (field, expected) in cases {
+        assert_eq!(super::build_inputs::edit_for(field, "x".into()), expected);
+    }
 }

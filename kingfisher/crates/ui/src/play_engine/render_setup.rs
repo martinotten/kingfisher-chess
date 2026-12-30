@@ -142,7 +142,7 @@ impl PlayEngineView {
                     .flex()
                     .justify_center()
                     .w_full()
-                    .p(px(theme.spacing.lg))
+                    .p(px(theme.spacing.md))
                     .child(self.render_setup_page(&state, cx)),
             )
     }
@@ -167,7 +167,7 @@ impl PlayEngineView {
             .flex_row()
             .flex_wrap()
             .items_start()
-            .gap(px(theme.spacing.md))
+            .gap(px(theme.spacing.sm))
             .w_full()
             .child(
                 div()
@@ -185,7 +185,7 @@ impl PlayEngineView {
             .aria_label(tr!(language, "play.setup.title"))
             .flex()
             .flex_col()
-            .gap(px(theme.spacing.md))
+            .gap(px(theme.spacing.sm))
             .w_full()
             .max_w(px(1180.0))
             .min_w(px(0.0))
@@ -231,7 +231,7 @@ impl PlayEngineView {
         let mut column = div()
             .flex()
             .flex_col()
-            .gap(px(theme.spacing.md))
+            .gap(px(theme.spacing.sm))
             .flex_1()
             .min_w(px(320.0))
             .child(start)

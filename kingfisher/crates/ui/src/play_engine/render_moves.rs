@@ -63,7 +63,7 @@ impl PlayEngineView {
             .w_full()
             .min_w(px(0.0));
         let list_box = if stacked {
-            list_box.h(px(280.0)).flex_none()
+            list_box.h(px(112.0)).flex_none()
         } else {
             list_box.flex_1().min_h(px(120.0))
         };

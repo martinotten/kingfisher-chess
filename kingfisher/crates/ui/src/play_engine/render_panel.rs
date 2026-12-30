@@ -29,17 +29,18 @@ impl PlayEngineView {
             .aria_label(tr!(language, "play.game.label"))
             .flex()
             .flex_col()
-            .flex_1()
             .min_w(px(320.0))
             .min_h(px(0.0))
-            .gap(px(theme.spacing.sm))
+            .gap(px(theme.spacing.xs))
             .p(px(theme.spacing.sm))
             .rounded(px(theme.radius.md))
             .border_1()
             .border_color(theme.palette.border)
             .bg(theme.palette.panel);
-        if !stacked {
-            panel = panel.h_full();
+        if stacked {
+            panel = panel.flex_none();
+        } else {
+            panel = panel.flex_1().h_full();
         }
         if let Some(error) = self.render_action_error(cx) {
             panel = panel.child(error);

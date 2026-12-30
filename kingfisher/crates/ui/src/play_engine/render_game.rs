@@ -26,8 +26,13 @@ impl PlayEngineView {
         };
         let layout = self.viewport_layout(window);
         let staged = self.stage_layout(layout.width, layout.height, cx);
-        let board_column = self.render_board_column(game, cx);
+        let board_column = self.render_board_column(game, staged.stacked, cx);
         let panel = self.render_panel(game, staged.stacked, cx);
+        let padding = if staged.stacked {
+            theme.spacing.md
+        } else {
+            theme.spacing.lg
+        };
         div()
             .id("play-game")
             .debug_selector(|| "play-game".to_owned())
@@ -41,25 +46,41 @@ impl PlayEngineView {
                     .flex_col()
                     .size_full()
                     .min_h(px(0.0))
-                    .p(px(theme.spacing.lg))
+                    .p(px(padding))
                     .child(game_content(board_column, panel, staged.stacked, theme)),
             )
     }
 
-    fn render_board_column(&self, game: &GameSnapshot, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_board_column(
+        &self,
+        game: &GameSnapshot,
+        stacked: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let top = !game.bottom;
         let bottom = game.bottom;
-        div()
+        let mut column = div()
             .id("play-board-column")
             .debug_selector(|| "play-board-column".to_owned())
             .flex()
             .flex_col()
             .gap(px(theme.spacing.xs))
-            .w(px(self.board_side))
-            .flex_none()
+            .flex_none();
+        column = if stacked {
+            column.w_full()
+        } else {
+            column.w(px(self.board_side))
+        };
+        column
             .child(self.render_player_row(game, top, cx))
-            .child(self.board.clone())
+            .child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .w_full()
+                    .child(self.board.clone()),
+            )
             .child(self.render_player_row(game, bottom, cx))
     }
 
@@ -130,7 +151,7 @@ fn game_content(
             .debug_selector(|| "play-game-stacked".to_owned())
             .flex()
             .flex_col()
-            .gap(px(theme.spacing.lg))
+            .gap(px(theme.spacing.sm))
             .size_full()
             .min_h(px(0.0))
             .overflow_y_scroll()
