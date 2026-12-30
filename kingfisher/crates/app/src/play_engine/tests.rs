@@ -92,7 +92,7 @@ impl TestGame {
     }
 
     async fn next_background(&mut self) -> Option<BackgroundEvent> {
-        self.events.next().await
+        next_event(&mut self.events).await
     }
 
     async fn close(self) {
@@ -111,6 +111,13 @@ impl std::ops::Deref for TestGame {
 impl std::ops::DerefMut for TestGame {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.game
+    }
+}
+
+async fn next_event(events: &mut GameEvents) -> Option<BackgroundEvent> {
+    match tokio::time::timeout(std::time::Duration::from_secs(5), events.next()).await {
+        Ok(event) => event,
+        Err(_) => panic!("event stream stalled"),
     }
 }
 
@@ -1157,6 +1164,16 @@ impl FakeEngine {
     }
 
     async fn wait_searches(&self, count: usize) {
+        let wait = self.wait_for_searches(count);
+        if tokio::time::timeout(std::time::Duration::from_secs(5), wait)
+            .await
+            .is_err()
+        {
+            panic!("engine did not start {count} searches");
+        }
+    }
+
+    async fn wait_for_searches(&self, count: usize) {
         loop {
             let notified = self.shared.started.notified();
             if self.shared.state.lock().unwrap().requests.len() >= count {
@@ -4056,7 +4073,7 @@ async fn the_event_stream_runs_beside_inputs_and_ends_on_close() {
     .await
     .unwrap();
     let waiter = tokio::spawn(async move {
-        let event = events.next().await;
+        let event = next_event(&mut events).await;
         (events, event)
     });
     tokio::task::yield_now().await;
@@ -4078,14 +4095,14 @@ async fn the_event_stream_runs_beside_inputs_and_ends_on_close() {
         }
     ));
     game.close().await;
-    assert!(events.next().await.is_none());
+    assert!(next_event(&mut events).await.is_none());
 }
 
 #[tokio::test]
 async fn the_event_stream_ends_when_a_game_is_dropped() {
     let TestGame { game, mut events } = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
     drop(game);
-    assert!(events.next().await.is_none());
+    assert!(next_event(&mut events).await.is_none());
 }
 
 #[tokio::test]
