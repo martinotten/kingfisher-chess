@@ -418,4 +418,23 @@ mod tests {
         let mainline = snapshot("1. e4 e5 *", &[0, 0]);
         assert!(!command_enabled(CommandId::MakeMain, Some(&mainline)));
     }
+
+    #[test]
+    fn command_keys_variation_threshold_and_promotion_edges_are_exact() {
+        assert_eq!(command_key(CommandId::Flip), "F");
+        assert_eq!(command_key(CommandId::Previous), "Left");
+        assert_eq!(command_key(CommandId::OpenMenu), "Shift+F10");
+        let single = snapshot("1. e4 *", &[0]);
+        assert!(!command_enabled(
+            CommandId::PreviousVariation,
+            Some(&single)
+        ));
+        assert!(!command_enabled(CommandId::NextVariation, Some(&single)));
+        let root = snapshot("1. e4 *", &[]);
+        assert!(!command_enabled(CommandId::Promote, Some(&root)));
+        let mainline = snapshot("1. e4 e5 *", &[0, 0]);
+        assert!(!command_enabled(CommandId::Promote, Some(&mainline)));
+        let variation = snapshot("1. e4 e5 (1... c5 2. Nf3) *", &[0, 1, 0]);
+        assert!(command_enabled(CommandId::Promote, Some(&variation)));
+    }
 }

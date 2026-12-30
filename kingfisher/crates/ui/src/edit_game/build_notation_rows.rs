@@ -257,4 +257,55 @@ mod tests {
         );
         assert!(matches!(rows[0].kind, RowKind::VariationStart));
     }
+
+    #[test]
+    fn move_pairing_rejects_mismatched_columns_and_nested_collapse_keeps_skipping() {
+        let collapsed = HashSet::new();
+        let rows = build_rows(
+            &[
+                move_item(Color::White, 1),
+                move_item(Color::Black, 2),
+                move_item(Color::Black, 1),
+            ],
+            &collapsed,
+        );
+        assert_eq!(rows.len(), 3);
+        let item = |side, depth, number| NotationItem::Move {
+            node: NodeId::root(),
+            depth,
+            number,
+            side,
+            san: "x".into(),
+            glyphs: Vec::new(),
+        };
+        let rows = build_rows(
+            &[item(Color::White, 0, 1), item(Color::Black, 1, 1)],
+            &collapsed,
+        );
+        assert_eq!(rows.len(), 2);
+        let rows = build_rows(
+            &[item(Color::Black, 0, 1), item(Color::White, 0, 1)],
+            &collapsed,
+        );
+        assert_eq!(rows.len(), 2);
+
+        let root = NodeId::root();
+        let collapsed = HashSet::from([root]);
+        let rows = build_rows(
+            &[
+                NotationItem::VariationStart {
+                    depth: 0,
+                    node: root,
+                },
+                NotationItem::VariationEnd { depth: 1 },
+                item(Color::White, 0, 1),
+                NotationItem::VariationEnd { depth: 0 },
+                item(Color::White, 0, 1),
+            ],
+            &collapsed,
+        );
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(rows[0].kind, RowKind::VariationStart));
+        assert!(matches!(&rows[1].kind, RowKind::Move { moves } if moves.len() == 1));
+    }
 }

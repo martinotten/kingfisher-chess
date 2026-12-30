@@ -267,3 +267,21 @@ impl EditGameView {
             .children(items)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_and_inactive_menu_items_use_distinct_colours() {
+        let theme = Theme::default();
+        assert_eq!(
+            menu_item_colours(true, theme),
+            (theme.palette.selection, theme.palette.selection_text)
+        );
+        assert_eq!(
+            menu_item_colours(false, theme),
+            (theme.palette.panel, theme.palette.text)
+        );
+    }
+}
