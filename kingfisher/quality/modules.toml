@@ -424,7 +424,7 @@ users = [
 module = "domain::count_material"
 rule = "Material difference and captured pieces are counted in one way."
 users = [
-    "app::review_game",
+    "domain::rate_moves",
     "ui::edit_game",
 ]
 

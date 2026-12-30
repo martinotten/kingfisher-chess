@@ -1,17 +1,13 @@
 //! Remembered review settings, stored one key per meaning.
 
 use crate::remember_choice::{Choice, ChoiceStore, StoreError};
-use crate::run_engine::{EngineBinary, OptionValue};
 
 use super::describe_review::{
-    ReviewEngine, ReviewLimit, ReviewOptions, ReviewSettingName, ReviewSettings,
-    ReviewSettingsLoad, option_is_valid,
+    EngineId, ReviewLimit, ReviewOptions, ReviewSettingName, ReviewSettings, ReviewSettingsLoad,
 };
 
-/// Key of the engine binary in the choice store.
-pub const ENGINE_BINARY_KEY: &str = "review_game.engine_binary";
-/// Key of the engine option list in the choice store.
-pub const ENGINE_OPTIONS_KEY: &str = "review_game.engine_options";
+/// Key of the chosen installed engine identifier.
+pub const ENGINE_KEY: &str = "review_game.engine";
 /// Key of the per-position search limit in the choice store.
 pub const LIMIT_KEY: &str = "review_game.limit";
 /// Key of the only-mark-mistakes option in the choice store.
@@ -30,30 +26,16 @@ impl ReviewSettings {
     pub fn load(store: &dyn ChoiceStore) -> ReviewSettingsLoad {
         let defaults = ReviewOptions::default();
         let mut replaced = Vec::new();
-        let (binary, binary_replaced) = binary_choice().read(store);
-        let binary = binary.unwrap_or_else(|| ReviewEngine::default().binary);
-        record(
-            &mut replaced,
-            ReviewSettingName::EngineBinary,
-            binary_replaced,
-        );
-        let (engine_options, options_replaced) = options_choice().read(store);
-        record(
-            &mut replaced,
-            ReviewSettingName::EngineOptions,
-            options_replaced,
-        );
+        let (engine, engine_replaced) = engine_choice().read(store);
+        record(&mut replaced, ReviewSettingName::Engine, engine_replaced);
         let (limit, limit_replaced) = limit_choice().read(store);
         record(&mut replaced, ReviewSettingName::Limit, limit_replaced);
-        let review_options = load_flags(store, defaults, &mut replaced);
+        let options = load_flags(store, defaults, &mut replaced);
         ReviewSettingsLoad {
             settings: ReviewSettings {
-                engine: ReviewEngine {
-                    binary,
-                    options: engine_options,
-                },
+                engine,
                 limit,
-                options: review_options,
+                options,
             },
             replaced,
         }
@@ -65,8 +47,7 @@ impl ReviewSettings {
     ///
     /// Returns the first error reported by the store or a validator.
     pub fn save(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        binary_choice().write(store, &Some(self.engine.binary.clone()))?;
-        options_choice().write(store, &self.engine.options)?;
+        engine_choice().write(store, &self.engine)?;
         limit_choice().write(store, &self.limit)?;
         save_flags(store, self.options)
     }
@@ -131,21 +112,12 @@ fn record(replaced: &mut Vec<ReviewSettingName>, name: ReviewSettingName, was_re
     }
 }
 
-fn binary_choice() -> Choice<Option<EngineBinary>> {
-    Choice::new(ENGINE_BINARY_KEY, |binary: &Option<EngineBinary>| {
-        binary.as_ref().is_none_or(|binary| {
-            !binary.path.as_os_str().is_empty()
-                && binary
-                    .arguments
-                    .iter()
-                    .all(|argument| !argument.contains(['\n', '\r']))
+fn engine_choice() -> Choice<Option<EngineId>> {
+    Choice::new(ENGINE_KEY, |engine: &Option<EngineId>| {
+        engine.as_ref().is_none_or(|engine| {
+            let id = engine.as_str();
+            !id.trim().is_empty() && id.chars().count() <= 256 && !id.chars().any(char::is_control)
         })
-    })
-}
-
-fn options_choice() -> Choice<Vec<OptionValue>> {
-    Choice::new(ENGINE_OPTIONS_KEY, |options: &Vec<OptionValue>| {
-        options.iter().all(option_is_valid)
     })
 }
 

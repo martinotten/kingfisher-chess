@@ -8,6 +8,7 @@ use crate::position_score::{Score, Wdl};
 mod build_series;
 mod calculate_scores;
 mod detect_phases;
+mod detect_sacrifice;
 mod grade_game;
 mod grade_move;
 
@@ -23,6 +24,7 @@ pub use detect_phases::{
     GamePhase, GamePhases, PhaseMarker, count_majors_and_minors, detect_game_phases,
     has_sparse_backrank, measure_mixedness, mixedness_region_score,
 };
+pub use detect_sacrifice::is_sacrifice;
 pub use grade_game::{GameRating, rate_game};
 pub use grade_move::{
     Annotation, MoveContext, MoveQuality, RankedMove, annotation_for_glyph,

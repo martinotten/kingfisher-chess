@@ -58,22 +58,30 @@ impl ReviewLimit {
     }
 }
 
-/// The engine binary and options used for a review.
+/// Stable identifier of an installed engine chosen for reviews.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct EngineId(String);
+
+impl EngineId {
+    /// Creates an engine identifier from its stable text.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    /// The identifier text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The engine binary and options used for a review request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewEngine {
     /// Executable started for the review.
     pub binary: EngineBinary,
     /// Options sent before the first search.
     pub options: Vec<OptionValue>,
-}
-
-impl Default for ReviewEngine {
-    fn default() -> Self {
-        Self {
-            binary: EngineBinary::new("stockfish"),
-            options: Vec::new(),
-        }
-    }
 }
 
 impl ReviewEngine {
@@ -156,8 +164,8 @@ pub struct ReviewSettingsLoad {
 /// All remembered review settings grouped for convenience.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReviewSettings {
-    /// Engine used for the review.
-    pub engine: ReviewEngine,
+    /// Chosen installed engine, resolved to a binary by the caller.
+    pub engine: Option<EngineId>,
     /// Search limit per position.
     pub limit: ReviewLimit,
     /// Report and edit options.
@@ -165,12 +173,17 @@ pub struct ReviewSettings {
 }
 
 impl ReviewSettings {
-    /// Builds a request from stored settings and a game snapshot.
-    pub fn request(&self, tree: GameTree, revision: Revision) -> ReviewRequest {
+    /// Builds a request from stored settings, a game snapshot and the chosen engine.
+    pub fn request(
+        &self,
+        tree: GameTree,
+        revision: Revision,
+        engine: ReviewEngine,
+    ) -> ReviewRequest {
         ReviewRequest {
             tree,
             revision,
-            engine: self.engine.clone(),
+            engine,
             limit: self.limit,
             options: self.options,
         }
@@ -180,10 +193,8 @@ impl ReviewSettings {
 /// The name of a remembered setting whose value was replaced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReviewSettingName {
-    /// The engine binary.
-    EngineBinary,
-    /// The engine option list.
-    EngineOptions,
+    /// The chosen installed engine identifier.
+    Engine,
     /// The per-position search limit.
     Limit,
     /// The only-mark-mistakes option.

@@ -1,17 +1,16 @@
 //! Spaced-repetition training session over one repertoire.
 
+mod apply_answer;
 mod describe_hint;
 mod select_cards;
 
 use std::collections::{BTreeSet, VecDeque};
 
 use kingfisher_domain::schedule_review::ReviewGrade;
-use shakmaty::san::SanPlus;
-use shakmaty::{Chess, Move, Position};
+use shakmaty::{Chess, Move};
 
 use self::describe_hint::build_hint;
 use self::select_cards::{SessionRandom, build_queue, scan_queue};
-use super::error::PracticeError;
 use super::read_repertoire::{ExpectedMove, PositionKey, Repertoire};
 use super::schedule_progress::{
     DailyLimit, PracticeStats, PracticeTime, RepertoireProgress, is_due, is_new,
@@ -103,13 +102,6 @@ struct Queued {
     scheduled: bool,
 }
 
-struct AnswerAttempt {
-    played: Move,
-    played_san: Option<String>,
-    expected: Vec<ExpectedMove>,
-    correct: bool,
-}
-
 /// One running training session over a repertoire and its progress.
 pub struct PracticeSession {
     repertoire: Repertoire,
@@ -175,107 +167,6 @@ impl PracticeSession {
         &self.progress
     }
 
-    /// Answers the current card with `played`.
-    ///
-    /// Grade table: no hint shows the scheduler `Easy`; one or two hints show
-    /// `Hard`; after hint three showed the full answer a correct move counts as
-    /// `Again` and the card is not learned.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PracticeError::NoCurrentCard`] when no card is waiting and
-    /// [`PracticeError::UnknownCard`] for inconsistent progress.
-    pub fn answer(
-        &mut self,
-        played: &Move,
-        time: impl Into<PracticeTime>,
-    ) -> Result<AnswerOutcome, PracticeError> {
-        let time = time.into();
-        let queued = self.current.clone().ok_or(PracticeError::NoCurrentCard)?;
-        let attempt = self.prepare_attempt(&queued, played)?;
-        if attempt.correct {
-            self.apply_correct(queued, attempt, time)
-        } else {
-            self.apply_wrong(queued, attempt, time)
-        }
-    }
-
-    fn prepare_attempt(
-        &self,
-        queued: &Queued,
-        played: &Move,
-    ) -> Result<AnswerAttempt, PracticeError> {
-        let position = self
-            .repertoire
-            .position(&queued.key)
-            .cloned()
-            .ok_or(PracticeError::NoCurrentCard)?;
-        let expected = self.repertoire.expected_moves(&queued.key);
-        let correct = expected.iter().any(|item| item.chess_move == *played);
-        let played_san = position
-            .is_legal(*played)
-            .then(|| SanPlus::from_move(position, *played).to_string());
-        Ok(AnswerAttempt {
-            played: *played,
-            played_san,
-            expected,
-            correct,
-        })
-    }
-
-    fn apply_wrong(
-        &mut self,
-        queued: Queued,
-        attempt: AnswerAttempt,
-        time: PracticeTime,
-    ) -> Result<AnswerOutcome, PracticeError> {
-        if queued.scheduled {
-            self.progress
-                .record_review(&queued.key, ReviewGrade::Again, time)?;
-        }
-        self.wrong = self.wrong.saturating_add(1);
-        self.streak = 0;
-        let key = queued.key.clone();
-        self.queue.push_back(queued);
-        self.advance_from_queue();
-        Ok(AnswerOutcome {
-            correct: false,
-            card: key,
-            played: attempt.played,
-            played_san: attempt.played_san,
-            expected: attempt.expected,
-            opponent_move: None,
-            repeated: true,
-            next: self.current(),
-        })
-    }
-
-    fn apply_correct(
-        &mut self,
-        queued: Queued,
-        attempt: AnswerAttempt,
-        time: PracticeTime,
-    ) -> Result<AnswerOutcome, PracticeError> {
-        if queued.scheduled {
-            self.progress
-                .record_review(&queued.key, self.correct_grade(), time)?;
-        }
-        self.correct = self.correct.saturating_add(1);
-        self.streak = self.streak.saturating_add(1);
-        self.best_streak = self.best_streak.max(self.streak);
-        let opponent_move = self.after_correct(&queued, &attempt.played, time);
-        Ok(AnswerOutcome {
-            correct: true,
-            card: queued.key,
-            played: attempt.played,
-            played_san: attempt.played_san,
-            expected: attempt.expected,
-            opponent_move,
-            repeated: false,
-            next: self.current(),
-        })
-    }
-
     /// Reveals the next hint level for the current card, if available.
     pub fn next_hint(&mut self) -> Option<Hint> {
         let key = self.current.as_ref()?.key.clone();
@@ -321,7 +212,7 @@ impl PracticeSession {
             .stats(&self.repertoire, time, self.options.daily_new_limit)
     }
 
-    fn correct_grade(&self) -> ReviewGrade {
+    pub(super) fn correct_grade(&self) -> ReviewGrade {
         match self.hint {
             0 => ReviewGrade::Easy,
             1 | 2 => ReviewGrade::Hard,

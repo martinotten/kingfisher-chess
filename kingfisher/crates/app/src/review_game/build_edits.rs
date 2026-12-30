@@ -9,12 +9,11 @@ use kingfisher_domain::rate_moves::MoveQuality;
 use kingfisher_domain::read_comment::{read, set_eval};
 use shakmaty::Move as ChessMove;
 
-use super::build_report::{MoveReport, OpeningExit};
+use super::build_report::MoveReport;
 use super::describe_review::{ReviewOptions, ReviewRequest};
 use super::read_engine_lines::PositionEvaluation;
 use super::read_mainline::MainlineData;
 
-const NOVELTY_GLYPH: Glyph = Glyph(146);
 const MAX_VARIATION_PLIES: usize = 10;
 
 /// Everything a report produces for the edit builder.
@@ -23,7 +22,6 @@ pub(super) struct EditInput<'a> {
     pub(super) data: &'a MainlineData,
     pub(super) analyses: &'a BTreeMap<usize, PositionEvaluation>,
     pub(super) moves: &'a [MoveReport],
-    pub(super) opening_left: Option<OpeningExit>,
 }
 
 /// Builds the edit list for a game report snapshot.
@@ -37,11 +35,6 @@ pub(super) fn build_edits(input: &EditInput<'_>) -> Vec<Edit> {
         edits: Vec::new(),
     };
     builder.add_moves();
-    if builder.options.compare_with_book
-        && let Some(exit) = input.opening_left
-    {
-        builder.add_novelty(exit);
-    }
     builder.edits
 }
 
@@ -136,9 +129,15 @@ impl EditBuilder<'_, '_> {
             .map(|item| item.comments().to_vec())
             .unwrap_or_default();
         let existing = comments.iter().any(|comment| read(comment).eval.is_some());
-        if !(existing && !self.options.overwrite_earlier_marks) {
-            let text = update_eval_comment(&comments, score, existing);
-            self.edits.push(Edit::SetComment { node, text });
+        if existing && !self.options.overwrite_earlier_marks {
+            return;
+        }
+        let updated = update_eval_comments(&comments, score, existing);
+        if updated != comments {
+            self.edits.push(Edit::SetComments {
+                node,
+                comments: updated,
+            });
         }
     }
 
@@ -169,26 +168,6 @@ impl EditBuilder<'_, '_> {
         }
     }
 
-    fn add_novelty(&mut self, exit: OpeningExit) {
-        let node = self
-            .input
-            .data
-            .nodes
-            .get(exit.ply + 1)
-            .copied()
-            .unwrap_or_else(NodeId::root);
-        let mut glyphs = self.glyphs.remove(&node).unwrap_or_default();
-        if !glyphs.contains(&NOVELTY_GLYPH) {
-            glyphs.push(NOVELTY_GLYPH);
-            glyphs.sort_unstable();
-            self.edits.push(Edit::ToggleGlyph {
-                node,
-                glyph: NOVELTY_GLYPH,
-            });
-        }
-        self.glyphs.insert(node, glyphs);
-    }
-
     fn add_variation(&mut self, parent: NodeId, moves: &[ChessMove]) {
         let Some(branch) = build_branch(&mut self.scratch, parent, moves) else {
             return;
@@ -214,7 +193,11 @@ fn is_quality_glyph(glyph: Glyph) -> bool {
     MoveQuality::from_glyph(glyph).is_some()
 }
 
-pub(super) fn update_eval_comment(comments: &[String], score: Score, existing: bool) -> String {
+pub(super) fn update_eval_comments(
+    comments: &[String],
+    score: Score,
+    existing: bool,
+) -> Vec<String> {
     let mut updated = comments.to_vec();
     if existing {
         for comment in updated
@@ -223,19 +206,10 @@ pub(super) fn update_eval_comment(comments: &[String], score: Score, existing: b
         {
             *comment = set_eval(comment, Some(score));
         }
-    } else {
-        let token = set_eval("", Some(score));
-        match updated.first_mut() {
-            Some(first) if !first.is_empty() => *first = format!("{token} {first}"),
-            Some(first) => *first = token,
-            None => updated.push(token),
-        }
+        return updated;
     }
+    updated.insert(0, set_eval("", Some(score)));
     updated
-        .into_iter()
-        .filter(|comment| !comment.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 fn build_branch(

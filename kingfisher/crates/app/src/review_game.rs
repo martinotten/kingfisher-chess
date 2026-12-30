@@ -26,13 +26,13 @@ use self::store_state::SharedState;
 
 pub use self::build_report::{GameReport, MoveReport, OpeningExit, PartialReview, PhaseReport};
 pub use self::describe_review::{
-    ReviewEngine, ReviewLimit, ReviewOptions, ReviewRequest, ReviewSettingName, ReviewSettings,
-    ReviewSettingsLoad,
+    EngineId, ReviewEngine, ReviewLimit, ReviewOptions, ReviewRequest, ReviewSettingName,
+    ReviewSettings, ReviewSettingsLoad,
 };
 pub use self::error::{ReviewError, ReviewFailure};
 pub use self::remember_settings::{
-    ADD_EVALUATIONS_KEY, ADD_VARIATION_KEY, COMPARE_WITH_BOOK_KEY, ENGINE_BINARY_KEY,
-    ENGINE_OPTIONS_KEY, LIMIT_KEY, ONLY_MISTAKES_KEY, OVERWRITE_MARKS_KEY,
+    ADD_EVALUATIONS_KEY, ADD_VARIATION_KEY, COMPARE_WITH_BOOK_KEY, ENGINE_KEY, LIMIT_KEY,
+    ONLY_MISTAKES_KEY, OVERWRITE_MARKS_KEY,
 };
 pub use self::store_state::{ReviewProgress, ReviewSnapshot, ReviewStatus};
 

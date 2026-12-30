@@ -566,8 +566,8 @@ async fn terminal_final_position_is_not_searched() {
     let report = review.snapshot().report.unwrap();
     assert_eq!(engine.requests().len(), 4);
     assert_eq!(report.moves.len(), 4);
-    assert!(report.moves[3].score_after.is_none());
-    assert!(report.chart.points[3].terminal.is_some());
+    assert_eq!(report.moves[3].score_after, Some(Score::Mate(-1)));
+    assert_eq!(report.chart.points[3].score, Some(Score::Mate(-1)));
 }
 
 #[tokio::test]
@@ -677,12 +677,10 @@ fn settings_round_trip_per_key_and_report_invalid_values() {
     let defaults = ReviewSettings::load(&store);
     assert!(defaults.replaced.is_empty());
     assert_eq!(defaults.settings.limit, ReviewLimit::Time { millis: 500 });
+    assert!(defaults.settings.engine.is_none());
     let mut settings = ReviewSettings::default();
     assert_eq!(settings, defaults.settings);
-    settings.engine.options = vec![OptionValue::Spin {
-        name: "Hash".into(),
-        value: 64,
-    }];
+    settings.engine = Some(super::EngineId::new("stockfish-16"));
     settings.limit = ReviewLimit::Nodes { nodes: 1000 };
     settings.options.only_mark_mistakes = true;
     settings.options.add_better_variation = false;
@@ -696,8 +694,7 @@ fn settings_round_trip_per_key_and_report_invalid_values() {
 
 fn assert_all_keys_present(store: &MemoryStore) {
     for key in [
-        super::ENGINE_BINARY_KEY,
-        super::ENGINE_OPTIONS_KEY,
+        super::ENGINE_KEY,
         super::LIMIT_KEY,
         super::ONLY_MISTAKES_KEY,
         super::ADD_VARIATION_KEY,
@@ -718,21 +715,17 @@ fn invalid_stored_settings_are_replaced_and_reported_once() {
         .write(super::LIMIT_KEY, r#"{"kind":"depth","value":0}"#)
         .unwrap();
     store.write(super::ONLY_MISTAKES_KEY, "{").unwrap();
-    store
-        .write(
-            super::ENGINE_OPTIONS_KEY,
-            r#"[{"Spin":{"name":"Hash","value":"x"}}]"#,
-        )
-        .unwrap();
+    store.write(super::ENGINE_KEY, "true").unwrap();
     let broken = ReviewSettings::load(&store);
     assert_eq!(
         broken.replaced,
         vec![
-            ReviewSettingName::EngineOptions,
+            ReviewSettingName::Engine,
             ReviewSettingName::Limit,
             ReviewSettingName::OnlyMarkMistakes,
         ]
     );
+    assert!(broken.settings.engine.is_none());
     assert_eq!(broken.settings.limit, ReviewLimit::Time { millis: 500 });
     assert!(!broken.settings.options.only_mark_mistakes);
 }
@@ -1082,8 +1075,8 @@ async fn comparing_with_the_book_marks_the_exit_move() {
         .map(|id| tree.node(id).unwrap().position().clone())
         .collect();
     let expected_ply = positions
-        .windows(2)
-        .position(|pair| find_opening(&pair[0]).is_some() && find_opening(&pair[1]).is_none())
+        .iter()
+        .rposition(|position| find_opening(position).is_some())
         .unwrap();
     let exit = report.opening_left.unwrap();
     assert_eq!(exit.ply, expected_ply);
@@ -1091,17 +1084,21 @@ async fn comparing_with_the_book_marks_the_exit_move() {
         exit.move_number,
         u32::try_from(expected_ply / 2 + 1).unwrap()
     );
-    let exit_node = tree.main_line().nth(exit.ply + 1).unwrap();
     let mut editor = Editor::new(tree);
     report.apply(&mut editor).unwrap();
-    assert!(
-        editor
-            .tree()
-            .node(exit_node)
-            .unwrap()
-            .glyphs()
-            .contains(&Glyph(146))
-    );
+    let has_novelty = editor
+        .tree()
+        .descendants(editor.tree().root())
+        .unwrap()
+        .any(|id| {
+            editor
+                .tree()
+                .node(id)
+                .unwrap()
+                .glyphs()
+                .contains(&Glyph(146))
+        });
+    assert!(!has_novelty);
 }
 
 #[tokio::test]
@@ -1241,7 +1238,7 @@ async fn an_existing_novelty_glyph_is_not_added_again() {
     review.start(review_request(&tree)).unwrap();
     wait_finished(&review).await;
     let report = review.snapshot().report.unwrap();
-    assert_eq!(report.opening_left.unwrap().ply, 3);
+    assert!(report.opening_left.is_some());
     let mut editor = Editor::new(tree);
     report.apply(&mut editor).unwrap();
     let glyphs = editor.tree().node(exit_node).unwrap().glyphs();
@@ -1298,8 +1295,11 @@ async fn black_sacrifice_is_graded_brilliant() {
 }
 
 #[test]
-fn review_engine_validation_and_settings_request_cover_all_options() {
-    let engine = ReviewEngine::default();
+fn review_engine_validation_accepts_only_safe_binaries_and_options() {
+    let engine = ReviewEngine {
+        binary: EngineBinary::new("/fake/engine"),
+        options: Vec::new(),
+    };
     assert!(engine.is_valid());
     let mut invalid_path = engine.clone();
     invalid_path.binary = EngineBinary::new("");
@@ -1319,7 +1319,7 @@ fn review_engine_validation_and_settings_request_cover_all_options() {
         value: "a\nb".into(),
     }];
     assert!(!bad_value.is_valid());
-    let mut good_options = engine.clone();
+    let mut good_options = engine;
     good_options.options = vec![
         OptionValue::Check {
             name: "A".into(),
@@ -1328,33 +1328,36 @@ fn review_engine_validation_and_settings_request_cover_all_options() {
         OptionValue::Button { name: "B".into() },
     ];
     assert!(good_options.is_valid());
+}
+
+#[test]
+fn settings_build_a_request_with_the_chosen_engine() {
+    let engine_id = super::EngineId::new("stockfish-16");
+    assert_eq!(engine_id.as_str(), "stockfish-16");
     let settings = ReviewSettings {
-        engine,
+        engine: Some(engine_id),
         limit: ReviewLimit::Depth { plies: 5 },
         options: ReviewOptions::default(),
     };
+    let engine = ReviewEngine {
+        binary: EngineBinary::new("/fake/engine"),
+        options: Vec::new(),
+    };
     let tree = parsed_tree("1. e4 *");
-    let request = settings.request(tree.clone(), Revision::from(3));
+    let request = settings.request(tree.clone(), Revision::from(3), engine.clone());
     assert_eq!(request.revision, Revision::from(3));
     assert_eq!(request.limit, ReviewLimit::Depth { plies: 5 });
     assert_eq!(request.tree, tree);
+    assert_eq!(request.engine, engine);
 }
 
 #[tokio::test]
-async fn invalid_remembered_binary_and_not_started_review_are_handled() {
+async fn invalid_remembered_engine_and_not_started_review_are_handled() {
     let store = MemoryStore::new();
-    store
-        .write(
-            super::ENGINE_BINARY_KEY,
-            r#"{"path":"/engine","arguments":["a\nb"]}"#,
-        )
-        .unwrap();
+    store.write(super::ENGINE_KEY, r#"{"bad":true}"#).unwrap();
     let loaded = ReviewSettings::load(&store);
-    assert!(loaded.replaced.contains(&ReviewSettingName::EngineBinary));
-    assert_eq!(
-        loaded.settings.engine.binary,
-        ReviewEngine::default().binary
-    );
+    assert!(loaded.replaced.contains(&ReviewSettingName::Engine));
+    assert!(loaded.settings.engine.is_none());
     let runtime = Handle::current();
     let mut review = GameReview::new(FakeEngine::new().launcher(), &runtime);
     assert_eq!(review.snapshot().status, ReviewStatus::Idle);
@@ -1409,19 +1412,21 @@ fn shared_state_ignores_stale_events_and_cancels_when_the_job_vanishes() {
 }
 
 #[test]
-fn eval_comment_helper_covers_empty_and_existing_comments() {
+fn eval_comment_helper_keeps_comments_separate() {
     let empty =
-        super::build_edits::update_eval_comment(&[String::new()], Score::Centipawns(5), false);
-    assert!(empty.contains("[%eval"));
-    let none = super::build_edits::update_eval_comment(&[], Score::Centipawns(5), false);
-    assert!(none.contains("[%eval"));
-    let multiple = super::build_edits::update_eval_comment(
+        super::build_edits::update_eval_comments(&[String::new()], Score::Centipawns(5), false);
+    assert_eq!(empty.len(), 2);
+    assert!(empty[0].contains("[%eval"));
+    let none = super::build_edits::update_eval_comments(&[], Score::Centipawns(5), false);
+    assert_eq!(none.len(), 1);
+    assert!(none[0].contains("[%eval"));
+    let multiple = super::build_edits::update_eval_comments(
         &["hello".into(), "[%eval 1.00] x".into()],
         Score::Centipawns(5),
         true,
     );
-    assert!(multiple.contains("hello"));
-    assert!(multiple.contains("0.05"));
+    assert_eq!(multiple[0], "hello");
+    assert!(multiple[1].contains("0.05"));
 }
 
 #[test]
@@ -1450,7 +1455,6 @@ fn edit_builder_without_analysis_skips_the_variation_target() {
         data: &data,
         analyses: &analyses,
         moves: &moves,
-        opening_left: None,
     };
     let edits = super::build_edits::build_edits(&input);
     assert!(
@@ -1458,4 +1462,119 @@ fn edit_builder_without_analysis_skips_the_variation_target() {
             .iter()
             .any(|edit| matches!(edit, Edit::ToggleGlyph { glyph, .. } if *glyph == Glyph(4)))
     );
+}
+
+#[tokio::test]
+async fn played_move_inside_the_search_uses_its_own_line_score() {
+    let tree = parsed_tree("1. e4 e5 *");
+    let engine = FakeEngine::new();
+    engine.push(Behavior::Reply(vec![line(-100, &["g1f3"])]));
+    engine.push(Behavior::Reply(vec![line(-100, &["g8f6"])]));
+    engine.push(Behavior::Reply(vec![
+        line(0, &["e2e4", "e7e5"]),
+        line(-500, &["d2d4", "d7d5"]),
+    ]));
+    let mut review = GameReview::new(engine.launcher(), &Handle::current());
+    review.start(review_request(&tree)).unwrap();
+    wait_finished(&review).await;
+    let report = review.snapshot().report.unwrap();
+    assert_eq!(report.moves[0].quality, None);
+    assert_eq!(report.moves[0].score_after, Some(Score::Centipawns(0)));
+    assert_eq!(report.moves[0].accuracy.unwrap().value(), 100.0);
+    assert_eq!(report.moves[0].centipawn_loss.unwrap().value(), 0.0);
+    assert_eq!(report.chart.points[0].score, Some(Score::Centipawns(0)));
+    assert_eq!(report.rating.white_accuracy.unwrap().value(), 100.0);
+    assert_eq!(report.rating.white_centipawn_loss.unwrap().value(), 0.0);
+}
+
+#[tokio::test]
+async fn stalemate_from_a_won_position_is_a_blunder_with_known_value() {
+    let start = StartPosition::from_fen("7k/8/6K1/8/8/8/8/5Q2 w - - 0 1").unwrap();
+    let mut tree = GameTree::new(start);
+    add_uci_to_end(&mut tree, "f1f7");
+    let engine = FakeEngine::new();
+    engine.push(Behavior::Reply(vec![line(600, &["f1f2"])]));
+    let mut review = GameReview::new(engine.launcher(), &Handle::current());
+    review.start(review_request(&tree)).unwrap();
+    wait_finished(&review).await;
+    let report = review.snapshot().report.unwrap();
+    assert_eq!(report.moves.len(), 1);
+    assert_eq!(report.moves[0].quality, Some(MoveQuality::Blunder));
+    assert_eq!(report.moves[0].score_after, Some(Score::Centipawns(0)));
+    assert_eq!(report.chart.points[0].score, Some(Score::Centipawns(0)));
+    assert!(report.moves[0].accuracy.is_some());
+    assert!(report.rating.white_accuracy.is_some());
+}
+
+#[tokio::test]
+async fn comments_stay_separate_when_an_evaluation_is_added() {
+    let tree = parsed_tree("1. e4 {gut} {zweiter} e5 *");
+    let node_id = tree.main_line().nth(1).unwrap();
+    assert_eq!(tree.node(node_id).unwrap().comments().len(), 2);
+    let engine = blunder_engine();
+    let mut review = GameReview::new(engine.launcher(), &Handle::current());
+    let mut request = review_request(&tree);
+    request.options.compare_with_book = false;
+    request.options.add_better_variation = false;
+    review.start(request).unwrap();
+    wait_finished(&review).await;
+    let mut editor = Editor::new(tree);
+    review
+        .snapshot()
+        .report
+        .unwrap()
+        .apply(&mut editor)
+        .unwrap();
+    let comments = editor.tree().node(node_id).unwrap().comments();
+    assert!(comments.iter().any(|comment| comment == "gut"));
+    assert!(comments.iter().any(|comment| comment == "zweiter"));
+    assert!(
+        comments
+            .iter()
+            .any(|comment| read_comment(comment).eval.is_some())
+    );
+    assert!(
+        !comments
+            .iter()
+            .any(|comment| comment.contains("gut zweiter"))
+    );
+}
+
+#[tokio::test]
+async fn opening_exit_is_reported_after_the_last_named_position() {
+    let pgn = "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 Nb8 10. d4 Nbd7 11. a3 a5 *";
+    let tree = parsed_tree(pgn);
+    let positions: Vec<Chess> = tree
+        .main_line()
+        .map(|id| tree.node(id).unwrap().position().clone())
+        .collect();
+    let last_named = positions
+        .iter()
+        .rposition(|position| find_opening(position).is_some())
+        .unwrap();
+    let engine = FakeEngine::new();
+    let mut review = GameReview::new(engine.launcher(), &Handle::current());
+    review.start(review_request(&tree)).unwrap();
+    wait_finished(&review).await;
+    let report = review.snapshot().report.unwrap();
+    let expected = (last_named + 1 < positions.len()).then(|| super::OpeningExit {
+        ply: last_named,
+        move_number: u32::try_from(last_named / 2 + 1).unwrap(),
+    });
+    assert_eq!(report.opening_left, expected);
+    let mut editor = Editor::new(tree);
+    report.apply(&mut editor).unwrap();
+    let has_novelty = editor
+        .tree()
+        .descendants(editor.tree().root())
+        .unwrap()
+        .any(|id| {
+            editor
+                .tree()
+                .node(id)
+                .unwrap()
+                .glyphs()
+                .contains(&Glyph(146))
+        });
+    assert!(!has_novelty);
 }

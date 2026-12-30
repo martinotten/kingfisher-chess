@@ -8,7 +8,7 @@ use tokio::sync::watch;
 
 use crate::run_jobs::JobEnd;
 
-use super::build_report::{GameReport, PartialReview, build_partial, build_report};
+use super::build_report::{GameReport, PartialReview, PartialTracker, build_report};
 use super::describe_review::ReviewRequest;
 use super::error::ReviewFailure;
 use super::read_engine_lines::PositionEvaluation;
@@ -95,6 +95,7 @@ struct State {
     analyses: BTreeMap<usize, PositionEvaluation>,
     status: ReviewStatus,
     partial: PartialReview,
+    tracker: Option<PartialTracker>,
     report: Option<GameReport>,
 }
 
@@ -108,6 +109,7 @@ impl State {
             analyses: BTreeMap::new(),
             status: ReviewStatus::Idle,
             partial: PartialReview::default(),
+            tracker: None,
             report: None,
         }
     }
@@ -143,13 +145,15 @@ impl SharedState {
     /// Begins a fresh review and returns its generation and search targets.
     pub(super) fn begin(&self, request: ReviewRequest, data: MainlineData) -> (u64, Vec<usize>) {
         let targets = data.targets.clone();
+        let tracker = PartialTracker::new(&data, &BTreeMap::new());
         let mut state = self.lock();
         state.generation = state.generation.wrapping_add(1);
         state.request = Some(request);
         state.data = Some(data);
         state.analyses.clear();
         state.status = ReviewStatus::Running;
-        state.partial = PartialReview::default();
+        state.partial = tracker.snapshot();
+        state.tracker = Some(tracker);
         state.report = None;
         self.touch(&mut state);
         (state.generation, targets)
@@ -196,13 +200,7 @@ impl SharedState {
         }
         match event {
             ReviewEvent::Evaluated { index, evaluation } => {
-                state.analyses.insert(index, evaluation);
-                state.partial = state
-                    .data
-                    .as_ref()
-                    .map_or_else(PartialReview::default, |data| {
-                        build_partial(data, &state.analyses)
-                    });
+                record_evaluation(&mut state, index, evaluation);
                 self.touch(&mut state);
             }
             ReviewEvent::Finished => {
@@ -214,6 +212,7 @@ impl SharedState {
                     };
                     state.report = Some(report);
                     state.status = ReviewStatus::Finished;
+                    state.tracker = None;
                     self.touch(&mut state);
                 }
             }
@@ -265,5 +264,20 @@ impl SharedState {
                 return;
             }
         }
+    }
+}
+
+fn record_evaluation(state: &mut State, index: usize, evaluation: PositionEvaluation) {
+    state.analyses.insert(index, evaluation);
+    let State {
+        tracker,
+        data,
+        analyses,
+        partial,
+        ..
+    } = state;
+    if let (Some(tracker), Some(data)) = (tracker.as_mut(), data.as_ref()) {
+        tracker.update(index, data, analyses);
+        *partial = tracker.snapshot();
     }
 }
