@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::de::{self, Deserialize, Deserializer, SeqAccess, Visitor};
-use serde::ser::{Serialize, SerializeSeq, Serializer};
+use serde::ser::{Serialize, Serializer};
 
 /// A path encoded so that non-Unicode names survive a session round trip.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -125,12 +125,11 @@ pub(crate) fn serialize_paths<S: Serializer>(
     paths: &[PathBuf],
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    let mut sequence = serializer.serialize_seq(Some(paths.len()))?;
+    let mut stored = Vec::with_capacity(paths.len());
     for path in paths {
-        let stored = StoredPath::checked_from_path::<S>(path)?;
-        sequence.serialize_element(&stored)?;
+        stored.push(StoredPath::checked_from_path::<S>(path)?);
     }
-    sequence.end()
+    stored.serialize(serializer)
 }
 
 /// Restores a path list written by [`serialize_paths`].

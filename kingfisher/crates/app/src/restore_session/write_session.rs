@@ -130,10 +130,7 @@ impl WriteSession {
     }
 
     fn mark_written(&mut self, revision: u64) {
-        self.written_revision = self.written_revision.max(revision);
-        if self.revision == self.written_revision {
-            self.due_at = None;
-        }
+        self.written_revision = revision;
         self.retry_at = None;
         self.backoff = self.debounce;
         self.failure_reported = false;
@@ -164,18 +161,13 @@ impl WriteSession {
     ) -> Result<(), RestoreSessionError> {
         let request = self.take_flush_request(tabs)?;
         let result = request.run(port);
-        if self.in_flight == Some(result.revision) {
-            self.in_flight = None;
-        }
+        self.in_flight = None;
         match result.outcome {
             Ok(()) => {
                 self.mark_written(result.revision);
                 Ok(())
             }
-            Err(error) => {
-                self.failure_reported = true;
-                Err(error)
-            }
+            Err(error) => Err(error),
         }
     }
 }

@@ -501,3 +501,25 @@ fn cloned_opened_files_share_one_decoded_text() {
     assert!(std::ptr::eq(opened.file(), clone.file()));
     assert_eq!(clone.len(), opened.len());
 }
+
+#[test]
+fn open_file_refuses_utf16_and_open_error_converts_locate_errors() {
+    let reader = FakeReader::new();
+    reader.insert("wide.pgn", vec![0xff, 0xfe, 0x41, 0x00], stamp(0));
+    assert!(matches!(
+        open_file(&reader, Path::new("wide.pgn")),
+        Err(OpenGameError::Utf16(_))
+    ));
+    let converted = OpenGameError::from(crate::locate_game::LocateGameError::Utf16(PathBuf::from(
+        "wide.pgn",
+    )));
+    assert!(matches!(converted, OpenGameError::Utf16(_)));
+    let converted = OpenGameError::from(crate::locate_game::LocateGameError::GameOutOfRange {
+        index: 2,
+        count: 1,
+    });
+    assert!(matches!(
+        converted,
+        OpenGameError::GameOutOfRange { index: 2, count: 1 }
+    ));
+}

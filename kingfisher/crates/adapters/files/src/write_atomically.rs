@@ -14,7 +14,7 @@ static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 const MAX_TEMP_ATTEMPTS: usize = 1024;
 
-pub use kingfisher_app::locate_game::FileStamp;
+use kingfisher_app::locate_game::FileStamp;
 
 /// What the target is expected to look like before a write.
 #[derive(Clone, Debug, PartialEq, Eq)]

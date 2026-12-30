@@ -1157,3 +1157,36 @@ fn play_placed_illegal_overwrite_leaves_tree_and_selection_unchanged() {
     assert_eq!(editor.selected(), e4);
     assert_eq!(editor.revision(), revision);
 }
+
+#[test]
+fn overwrite_promotes_an_existing_variation_that_is_not_first_in_the_remaining_list() {
+    use kingfisher_domain::edit_tree::PlayPlace;
+    use shakmaty::san::San;
+
+    let mut editor = Editor::new(tree_of("1. e4 e5 (1... d6) (1... c5) *"));
+    let e4 = node_named(editor.tree(), "e4");
+    editor.select(e4);
+    let position = editor.tree().node(e4).unwrap().position().clone();
+    let c5 = San::from_ascii(b"c5").unwrap().to_move(&position).unwrap();
+    let before = editor.tree().clone();
+    editor
+        .apply(Edit::Play {
+            step: Step::Move(c5),
+            place: PlayPlace::Overwrite,
+        })
+        .unwrap();
+    let children = editor.tree().children(e4).unwrap();
+    assert_eq!(children.len(), 2);
+    assert_eq!(
+        editor.tree().node(children[0]).unwrap().step(),
+        Some(Step::Move(c5))
+    );
+    assert_eq!(
+        editor.tree().node(children[1]).unwrap().step(),
+        Some(Step::Move(
+            San::from_ascii(b"d6").unwrap().to_move(&position).unwrap()
+        ))
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.tree(), &before);
+}

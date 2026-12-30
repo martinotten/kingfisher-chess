@@ -1494,3 +1494,41 @@ fn sendable_auto_save_requests_and_results_are_send() {
     assert_send::<AutoSaveRequest>();
     assert_send::<AutoSaveResult>();
 }
+
+#[test]
+fn auto_save_disabled_schedule_does_nothing_and_result_reports_its_revision() {
+    let store = MemoryStore::new();
+    let mut disabled = AutoSave::load(&store).0;
+    disabled.set_enabled(&store, false).unwrap();
+    disabled.schedule(Duration::from_millis(0));
+    assert!(!disabled.is_pending());
+    let port = FakePort::default();
+    port.insert("games.pgn", b"[Event \"A\"]\n\n1. e4 *".to_vec());
+    let place = place_for(&port, "games.pgn", 0);
+    let request = SaveRequest::in_place(
+        place,
+        "[Event \"A\"]\n\n1. e4 e5 *".into(),
+        Revision::from(7),
+    );
+    let mut auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(10));
+    auto.schedule(Duration::from_millis(0));
+    let request = auto
+        .take_save_request(Duration::from_millis(10), || Some(request))
+        .unwrap();
+    let result = request.run(&service(), &port);
+    assert_eq!(result.revision(), Revision::from(7));
+    assert!(
+        matches!(auto.take_result(result), AutoSaveEvent::Saved(saved) if saved.revision == Revision::from(7))
+    );
+}
+
+#[test]
+fn auto_save_due_request_build_returning_none_clears_the_deadline() {
+    let mut auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(10));
+    auto.schedule(Duration::from_millis(0));
+    assert!(
+        auto.take_save_request(Duration::from_millis(10), || None)
+            .is_none()
+    );
+    assert!(!auto.is_pending());
+}

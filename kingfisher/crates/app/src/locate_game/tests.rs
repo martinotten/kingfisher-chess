@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use kingfisher_domain::game_tree::Outcome;
 use kingfisher_domain::parse_pgn::split_games;
@@ -203,4 +203,76 @@ fn assert_summary_matches_tags(pgn: &str) {
             .unwrap_or(Outcome::Unknown);
         assert_eq!(summary.result, result, "{pgn}");
     }
+}
+
+struct OnePath(PathBuf);
+
+impl serde::Serialize for OnePath {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        super::store_path::serialize_path(&self.0, serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OnePath {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self(super::store_path::deserialize_path(deserializer)?))
+    }
+}
+
+#[derive(Debug)]
+struct ManyPaths(Vec<PathBuf>);
+
+impl serde::Serialize for ManyPaths {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        super::store_path::serialize_paths(&self.0, serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ManyPaths {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self(super::store_path::deserialize_paths(deserializer)?))
+    }
+}
+
+#[test]
+fn stored_paths_round_trip_text_and_raw_platform_units() {
+    let text = OnePath(PathBuf::from("plain.pgn"));
+    let json = serde_json::to_string(&text).unwrap();
+    assert_eq!(json, "\"plain.pgn\"");
+    let restored: OnePath = serde_json::from_str(&json).unwrap();
+    assert_eq!(restored.0, text.0);
+    let list = ManyPaths(vec![PathBuf::from("a"), PathBuf::from("b")]);
+    let json = serde_json::to_string(&list).unwrap();
+    let restored: ManyPaths = serde_json::from_str(&json).unwrap();
+    assert_eq!(restored.0, list.0);
+    #[cfg(unix)]
+    {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let raw = PathBuf::from(OsString::from_vec(b"a\xff.pgn".to_vec()));
+        let one = OnePath(raw.clone());
+        let json = serde_json::to_string(&one).unwrap();
+        assert!(json.contains("\"unix\""));
+        let restored: OnePath = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.0, raw);
+        let list = ManyPaths(vec![raw.clone()]);
+        let json = serde_json::to_string(&list).unwrap();
+        let restored: ManyPaths = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.0, vec![raw]);
+    }
+}
+
+#[test]
+fn stored_paths_report_nul_foreign_platform_and_wrong_shape_errors() {
+    let bad = OnePath(PathBuf::from("bad\0path"));
+    assert!(serde_json::to_string(&bad).is_err());
+    assert!(serde_json::from_str::<OnePath>("\"bad\\u0000path\"").is_err());
+    assert!(serde_json::from_str::<OnePath>("{\"windows\":[97]}").is_err());
+    assert!(serde_json::from_str::<OnePath>("42").is_err());
+    let list = ManyPaths(vec![PathBuf::from("bad\0path")]);
+    assert!(serde_json::to_string(&list).is_err());
+    let error = serde_json::from_str::<ManyPaths>("\"not a list\"").unwrap_err();
+    assert!(error.to_string().contains("list of stored paths"));
+    assert!(serde_json::from_str::<ManyPaths>("[{\"windows\":[97]}]").is_err());
+    assert!(serde_json::from_str::<ManyPaths>("\"bad\\u0000path\"").is_err());
 }

@@ -444,3 +444,133 @@ fn an_older_save_result_does_not_regress_a_newer_saved_game() {
     };
     assert_eq!(place.stamp, newer.stamp);
 }
+
+#[test]
+fn applying_a_saved_place_updates_a_pending_tab_of_the_same_path() {
+    let mut fixture = fixture();
+    let pending_id = fixture.tabs.open_new(pending("games.pgn", 0, false));
+    let place = crate::locate_game::FilePlace {
+        path: PathBuf::from("games.pgn"),
+        index: 3,
+        key: crate::locate_game::GameKey::of_text("1. e4 *"),
+        stamp: crate::locate_game::FileStamp::new(1, None, [7; 32]),
+    };
+    fixture.tabs.apply_saved(
+        pending_id,
+        kingfisher_domain::edit_tree::Revision::from(1),
+        &place,
+    );
+    let pending = fixture
+        .tabs
+        .tab(pending_id)
+        .unwrap()
+        .content()
+        .as_pending()
+        .unwrap();
+    let GameOrigin::File(updated) = &pending.origin else {
+        panic!("expected file origin");
+    };
+    assert_eq!(updated.stamp, place.stamp);
+    assert_eq!(updated.index, 0);
+    assert_eq!(
+        fixture.tabs.tab(pending_id).unwrap().title(),
+        TabTitle::File {
+            path: PathBuf::from("games.pgn"),
+            index: 0
+        }
+    );
+}
+
+#[test]
+fn applying_a_saved_place_ignores_other_paths_origins_and_start_tabs() {
+    let mut fixture = fixture();
+    let other_pending = fixture.tabs.open_new(pending("other.pgn", 0, false));
+    let new_game = fixture.tabs.open_new(TabContent::game(EditedGame::new()));
+    let start = fixture.first;
+    let place = crate::locate_game::FilePlace {
+        path: PathBuf::from("games.pgn"),
+        index: 3,
+        key: crate::locate_game::GameKey::of_text("1. e4 *"),
+        stamp: crate::locate_game::FileStamp::new(1, None, [7; 32]),
+    };
+    fixture.tabs.apply_saved(
+        other_pending,
+        kingfisher_domain::edit_tree::Revision::from(1),
+        &place,
+    );
+    let other = fixture
+        .tabs
+        .tab(other_pending)
+        .unwrap()
+        .content()
+        .as_pending()
+        .unwrap();
+    let GameOrigin::File(other_place) = &other.origin else {
+        panic!("expected file origin");
+    };
+    assert_ne!(other_place.stamp, place.stamp);
+    assert!(matches!(
+        fixture
+            .tabs
+            .tab(new_game)
+            .unwrap()
+            .content()
+            .as_game()
+            .unwrap()
+            .origin(),
+        GameOrigin::New
+    ));
+    assert!(matches!(
+        fixture.tabs.tab(start).unwrap().content(),
+        TabContent::Start
+    ));
+}
+
+fn edit_comment_revision(tabs: &mut Tabs, id: TabId, text: &str) -> Revision {
+    let game = tabs
+        .tab_mut(id)
+        .unwrap()
+        .content_mut()
+        .as_game_mut()
+        .unwrap();
+    game.set_comment(game.selected(), text).unwrap();
+    game.revision()
+}
+
+fn file_place_for(index: usize, stamp_seed: u8) -> crate::locate_game::FilePlace {
+    crate::locate_game::FilePlace {
+        path: PathBuf::from("games.pgn"),
+        index,
+        key: crate::locate_game::GameKey::of_text("1. e4 *"),
+        stamp: crate::locate_game::FileStamp::new(1, None, [stamp_seed; 32]),
+    }
+}
+
+#[test]
+fn saving_an_undone_older_revision_still_marks_it_saved() {
+    let mut fixture = fixture();
+    let id = fixture.tabs.open_new(file_game("games.pgn", 0));
+    let first_revision = edit_comment_revision(&mut fixture.tabs, id, "first");
+    let second_revision = edit_comment_revision(&mut fixture.tabs, id, "second");
+    fixture
+        .tabs
+        .apply_saved(id, second_revision, &file_place_for(2, 2));
+    let game = fixture
+        .tabs
+        .tab_mut(id)
+        .unwrap()
+        .content_mut()
+        .as_game_mut()
+        .unwrap();
+    assert!(game.undo());
+    assert_eq!(game.revision(), first_revision);
+    let first_place = file_place_for(1, 1);
+    fixture.tabs.apply_saved(id, first_revision, &first_place);
+    let game = fixture.tabs.tab(id).unwrap().content().as_game().unwrap();
+    assert_eq!(game.saved_revision(), Some(first_revision));
+    assert!(!game.is_unsaved());
+    assert_eq!(
+        game.origin(),
+        &crate::edit_game::GameOrigin::File(first_place)
+    );
+}

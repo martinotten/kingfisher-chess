@@ -956,3 +956,169 @@ fn flush_reports_port_errors_even_after_an_earlier_reported_failure() {
         Err(RestoreSessionError::Io { .. })
     ));
 }
+
+#[test]
+fn empty_tab_list_snapshot_and_default_writer_store_a_start_tab() {
+    let port = FakePort::default();
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    let mut writer: WriteSession = Default::default();
+    let request = writer.take_flush_request(&tabs).unwrap();
+    let result = request.run(&port);
+    writer
+        .take_write_result(result, Duration::from_millis(0))
+        .unwrap();
+    let restored = restore(&port).unwrap();
+    assert_eq!(restored.tab_count(), 1);
+    assert!(restored.tabs()[0].start);
+    assert_eq!(restored.tabs()[0].title, TabTitle::Start);
+}
+
+#[test]
+fn a_failed_flush_leaves_work_pending_for_a_later_request() {
+    let port = FakePort::default();
+    port.fail_write.store(true, Ordering::SeqCst);
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    let tabs = Tabs::new();
+    writer.schedule_save(Duration::from_millis(0));
+    assert!(writer.flush(&port, &tabs).is_err());
+    assert!(writer.is_pending());
+    port.fail_write.store(false, Ordering::SeqCst);
+    let request = writer
+        .take_write_request(&tabs, Duration::from_millis(0))
+        .unwrap()
+        .unwrap();
+    let result = request.run(&port);
+    assert!(
+        writer
+            .take_write_result(result, Duration::from_millis(0))
+            .unwrap()
+    );
+    assert!(!writer.is_pending());
+}
+
+#[test]
+fn activation_requests_expose_ids_and_apply_once_to_a_changed_file() {
+    let saved = FileStamp::new(10, Some(1), [1; 32]);
+    let port = FakePort::default();
+    port.set_stamp("changed.pgn", FileStamp::new(10, Some(2), [2; 32]));
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    let id = tabs.open_new(TabContent::pending(PendingGame {
+        pgn: "1. e4 *".into(),
+        origin: GameOrigin::File(file_place("changed.pgn", 0, saved)),
+        orientation: Orientation::White,
+        selected: Vec::new(),
+        unsaved: false,
+        issue: None,
+        needs_hash: true,
+    }));
+    let first = take_activation(&mut tabs, id).unwrap().unwrap();
+    assert_eq!(first.tab_id(), id);
+    let second = take_activation(&mut tabs, id).unwrap().unwrap();
+    let result = first.run(&port);
+    assert_eq!(result.tab_id(), id);
+    assert!(matches!(result.issue(), Some(TabIssue::FileChanged { .. })));
+    assert!(apply_activation(&mut tabs, result).unwrap());
+    let late = second.run(&port);
+    assert!(!apply_activation(&mut tabs, late).unwrap());
+}
+
+#[test]
+fn activation_requests_resolve_non_file_missing_and_unknown_tab_results() {
+    let saved = FileStamp::new(10, Some(1), [1; 32]);
+    let port = FakePort::default();
+    let mut ghost_tabs = Tabs::new();
+    let ghost = ghost_tabs.open_new(TabContent::pending(PendingGame {
+        pgn: "1. d4 *".into(),
+        origin: GameOrigin::New,
+        orientation: Orientation::White,
+        selected: Vec::new(),
+        unsaved: false,
+        issue: None,
+        needs_hash: true,
+    }));
+    let request = take_activation(&mut ghost_tabs, ghost).unwrap().unwrap();
+    let result = request.run(&port);
+    assert!(result.issue().is_none());
+    let mut empty = Tabs::new();
+    empty.clear();
+    assert!(matches!(
+        apply_activation(&mut empty, result),
+        Err(crate::arrange_tabs::ArrangeTabsError::UnknownTab(_))
+    ));
+    let mut missing_tabs = Tabs::new();
+    missing_tabs.clear();
+    let missing = missing_tabs.open_new(TabContent::pending(PendingGame {
+        pgn: "1. c4 *".into(),
+        origin: GameOrigin::File(file_place("missing.pgn", 0, saved)),
+        orientation: Orientation::White,
+        selected: Vec::new(),
+        unsaved: false,
+        issue: None,
+        needs_hash: true,
+    }));
+    let request = take_activation(&mut missing_tabs, missing)
+        .unwrap()
+        .unwrap();
+    let result = request.run(&port);
+    assert!(matches!(result.issue(), Some(TabIssue::FileMissing { .. })));
+}
+
+#[test]
+fn encoding_failure_of_a_snapshot_is_an_error_and_keeps_the_writer_pending() {
+    let port = FakePort::default();
+    let mut game = EditedGame::from_tree(parse_game("1. e4 *").tree);
+    game.set_origin(GameOrigin::File(file_place("bad\0.pgn", 0, stamp(1))));
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    tabs.open(TabContent::game(game));
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    writer.schedule_save(Duration::from_millis(0));
+    assert!(matches!(
+        writer.take_write_request(&tabs, Duration::from_millis(10)),
+        Err(RestoreSessionError::Encode { .. })
+    ));
+    assert!(writer.is_pending());
+    assert!(matches!(
+        writer.take_flush_request(&tabs),
+        Err(RestoreSessionError::Encode { .. })
+    ));
+    assert_eq!(port.write_count(), 0);
+}
+
+#[test]
+fn backoff_doubles_up_to_the_cap() {
+    let port = FakePort::default();
+    let tabs = Tabs::new();
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    port.fail_write.store(true, Ordering::SeqCst);
+    writer.schedule_save(Duration::from_millis(0));
+    assert!(write_due(&mut writer, &port, &tabs, Duration::from_millis(10)).is_err());
+    assert!(!write_due(&mut writer, &port, &tabs, Duration::from_millis(29)).unwrap());
+    assert!(!write_due(&mut writer, &port, &tabs, Duration::from_millis(30)).unwrap());
+    assert!(!write_due(&mut writer, &port, &tabs, Duration::from_millis(69)).unwrap());
+    assert!(!write_due(&mut writer, &port, &tabs, Duration::from_millis(70)).unwrap());
+    assert!(!write_due(&mut writer, &port, &tabs, Duration::from_millis(129)).unwrap());
+    assert!(!write_due(&mut writer, &port, &tabs, Duration::from_millis(130)).unwrap());
+    assert!(!write_due(&mut writer, &port, &tabs, Duration::from_millis(189)).unwrap());
+    assert!(!write_due(&mut writer, &port, &tabs, Duration::from_millis(190)).unwrap());
+}
+
+#[test]
+fn success_resets_the_failure_streak_and_backoff() {
+    let port = FakePort::default();
+    let tabs = Tabs::new();
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    port.fail_write.store(true, Ordering::SeqCst);
+    writer.schedule_save(Duration::from_millis(0));
+    assert!(write_due(&mut writer, &port, &tabs, Duration::from_millis(10)).is_err());
+    port.fail_write.store(false, Ordering::SeqCst);
+    assert!(write_due(&mut writer, &port, &tabs, Duration::from_millis(30)).unwrap());
+    assert!(!writer.is_pending());
+    port.fail_write.store(true, Ordering::SeqCst);
+    writer.schedule_save(Duration::from_millis(100));
+    assert!(write_due(&mut writer, &port, &tabs, Duration::from_millis(110)).is_err());
+    assert!(!write_due(&mut writer, &port, &tabs, Duration::from_millis(129)).unwrap());
+    assert!(!write_due(&mut writer, &port, &tabs, Duration::from_millis(130)).unwrap());
+}

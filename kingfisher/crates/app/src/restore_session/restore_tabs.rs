@@ -41,14 +41,10 @@ pub struct RestoredTabs {
 /// file that must be moved aside cannot be renamed.
 pub fn restore(port: &dyn SessionFilePort) -> Result<RestoredTabs, RestoreSessionError> {
     let (stored, notice) = load_file(port)?;
-    let mut tabs = build_tabs(stored.tabs, port);
-    if tabs.is_empty() {
-        tabs.push(RestoredTab::Start);
-    }
-    let active = stored.active.min(tabs.len().saturating_sub(1));
+    let tabs = build_tabs(stored.tabs, port);
     Ok(RestoredTabs {
         tabs,
-        active,
+        active: stored.active,
         notice,
     })
 }
@@ -167,7 +163,7 @@ impl RestoredTabs {
             .map(|(index, tab)| match tab {
                 RestoredTab::Start => RestoredTabInfo {
                     index,
-                    title: TabTitle::Start,
+                    title: title_for(tab),
                     start: true,
                     unsaved: false,
                     issue: None,
@@ -217,11 +213,7 @@ impl RestoredTabs {
             };
             ids.push(tabs.open_new(content));
         }
-        if ids.is_empty() {
-            ids.push(tabs.open_new(TabContent::Start));
-        }
-        let active = self.active.min(ids.len().saturating_sub(1));
-        if let Some(id) = ids.get(active).copied() {
+        if let Some(id) = ids.get(self.active).copied() {
             tabs.activate(id)?;
         }
         Ok(ids)
