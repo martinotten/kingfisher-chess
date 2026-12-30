@@ -2,23 +2,31 @@
 
 use std::time::Duration;
 
+use kingfisher_domain::position_score::Score;
 use kingfisher_domain::read_comment::{
-    Arrow, Centipawns, Circle, CommentParts, Eval, ShapeColor, UnknownCommand, read, set_clock,
+    Arrow, Circle, CommentParts, ShapeBrush, UnknownCommand, read, set_clock,
     set_elapsed_move_time, set_eval, set_shapes, write,
 };
 use proptest::prelude::*;
 use shakmaty::Square;
 
-fn cp(value: f64) -> Eval {
-    Eval::Centipawns(Centipawns(value))
+fn cp(value: f64) -> Score {
+    Score::Centipawns(value as i32)
 }
 
-fn circle(color: ShapeColor, square: Square) -> Circle {
-    Circle { color, square }
+fn circle(color: ShapeBrush, square: Square) -> Circle {
+    Circle {
+        brush: color,
+        square,
+    }
 }
 
-fn arrow(color: ShapeColor, from: Square, to: Square) -> Arrow {
-    Arrow { color, from, to }
+fn arrow(color: ShapeBrush, from: Square, to: Square) -> Arrow {
+    Arrow {
+        brush: color,
+        from,
+        to,
+    }
 }
 
 #[test]
@@ -49,9 +57,9 @@ fn parses_eval_numbers_mate_and_depth_suffix() {
         ("[%eval +0.35,18]", cp(35.0)),
         ("[%eval -1.25]", cp(-125.0)),
         ("[%eval -1]", cp(-100.0)),
-        ("[%eval #3]", Eval::Mate(3)),
-        ("[%eval #-3]", Eval::Mate(-3)),
-        ("[%eval #0]", Eval::Mate(0)),
+        ("[%eval #3]", Score::Mate(3)),
+        ("[%eval #-3]", Score::Mate(-3)),
+        ("[%eval #0]", Score::Mate(0)),
         ("[%eval +0.3][%eval 0.75]", cp(75.0)),
     ];
     for (comment, expected) in cases {
@@ -134,29 +142,29 @@ fn parses_circles_and_arrows_in_their_order() {
     assert_eq!(
         parts.circles,
         vec![
-            circle(ShapeColor::Green, Square::C3),
-            circle(ShapeColor::Red, Square::A1),
+            circle(ShapeBrush::Green, Square::C3),
+            circle(ShapeBrush::Red, Square::A1),
         ]
     );
     assert_eq!(
         parts.arrows,
         vec![
-            arrow(ShapeColor::Blue, Square::D2, Square::D4),
-            arrow(ShapeColor::Green, Square::E2, Square::E4),
+            arrow(ShapeBrush::Blue, Square::D2, Square::D4),
+            arrow(ShapeBrush::Green, Square::E2, Square::E4),
         ]
     );
     assert_eq!(parts.text, "note end");
     assert_eq!(write(&parts), "[%csl Gc3,Ra1] [%cal Bd2d4,Ge2e4] note end");
     for (code, color) in [
-        ('G', ShapeColor::Green),
-        ('R', ShapeColor::Red),
-        ('Y', ShapeColor::Yellow),
-        ('B', ShapeColor::Blue),
+        ('G', ShapeBrush::Green),
+        ('R', ShapeBrush::Red),
+        ('Y', ShapeBrush::Yellow),
+        ('B', ShapeBrush::Blue),
     ] {
-        assert_eq!(ShapeColor::parse(code), Some(color));
+        assert_eq!(ShapeBrush::from_code(code), Some(color));
         assert_eq!(color.code(), code);
     }
-    assert_eq!(ShapeColor::parse('X'), None);
+    assert_eq!(ShapeBrush::from_code('X'), None);
 }
 
 #[test]
@@ -211,9 +219,9 @@ fn unknown_commands_survive_in_order_with_known_commands() {
 #[test]
 fn write_uses_canonical_order_for_fresh_parts() {
     let mut parts = CommentParts::new("note");
-    parts.arrows = vec![arrow(ShapeColor::Green, Square::E2, Square::E4)];
-    parts.circles = vec![circle(ShapeColor::Red, Square::A1)];
-    parts.eval = Some(Eval::Mate(-3));
+    parts.arrows = vec![arrow(ShapeBrush::Green, Square::E2, Square::E4)];
+    parts.circles = vec![circle(ShapeBrush::Red, Square::A1)];
+    parts.eval = Some(Score::Mate(-3));
     parts.elapsed_move_time = Some(Duration::from_millis(875));
     parts.clock = Some(Duration::from_secs(60));
     parts.unknown = vec![UnknownCommand {
@@ -236,7 +244,7 @@ fn setting_eval_changes_only_the_eval_command() {
         inserted,
         "[%eval 0.35] note [%clk 0:01:00] [%foo keep] [%cal Ge2e4] tail"
     );
-    let changed = set_eval(&inserted, Some(Eval::Mate(-3)));
+    let changed = set_eval(&inserted, Some(Score::Mate(-3)));
     assert_eq!(
         changed,
         "[%eval #-3] note [%clk 0:01:00] [%foo keep] [%cal Ge2e4] tail"
@@ -290,8 +298,8 @@ fn setting_clock_and_elapsed_time_changes_only_that_command() {
 #[test]
 fn setting_shapes_changes_only_the_shape_commands() {
     let original = "note [%csl Ba1] [%clk 0:01:00] [%cal Ge2e4] [%foo x] tail";
-    let new_circles = [circle(ShapeColor::Red, Square::H8)];
-    let new_arrows = [arrow(ShapeColor::Yellow, Square::A2, Square::A4)];
+    let new_circles = [circle(ShapeBrush::Red, Square::H8)];
+    let new_arrows = [arrow(ShapeBrush::Yellow, Square::A2, Square::A4)];
     let updated = set_shapes(original, &new_circles, &new_arrows);
     assert_eq!(
         updated,
@@ -321,8 +329,8 @@ fn multiple_commands_of_one_kind_merge_and_keep_positions() {
     assert_eq!(
         parts.circles,
         vec![
-            circle(ShapeColor::Red, Square::A1),
-            circle(ShapeColor::Green, Square::B2),
+            circle(ShapeBrush::Red, Square::A1),
+            circle(ShapeBrush::Green, Square::B2),
         ]
     );
     assert_eq!(write(&parts), "[%csl Ra1,Gb2] [%foo x] note");
@@ -336,8 +344,8 @@ fn reference_parts() -> CommentParts {
     parts.eval = Some(cp(35.0));
     parts.clock = Some(Duration::from_secs(60));
     parts.elapsed_move_time = Some(Duration::from_millis(25));
-    parts.circles = vec![circle(ShapeColor::Green, Square::A1)];
-    parts.arrows = vec![arrow(ShapeColor::Red, Square::B1, Square::B2)];
+    parts.circles = vec![circle(ShapeBrush::Green, Square::A1)];
+    parts.arrows = vec![arrow(ShapeBrush::Red, Square::B1, Square::B2)];
     parts.unknown = vec![UnknownCommand {
         name: "foo".to_string(),
         value: "bar".to_string(),
@@ -376,10 +384,10 @@ fn text_strategy() -> impl Strategy<Value = String> {
     prop::collection::vec("[a-z0-9]{1,5}", 0..4).prop_map(|words| words.join(" "))
 }
 
-fn eval_strategy() -> impl Strategy<Value = Eval> {
+fn eval_strategy() -> impl Strategy<Value = Score> {
     prop_oneof![
-        (-10_000i32..=10_000).prop_map(|value| Eval::Centipawns(Centipawns(f64::from(value)))),
-        (-20i32..=20).prop_map(Eval::Mate),
+        (-10_000i32..=10_000).prop_map(Score::Centipawns),
+        (-20i32..=20).prop_map(Score::Mate),
     ]
 }
 
@@ -392,12 +400,12 @@ fn square_strategy() -> impl Strategy<Value = Square> {
     (0u32..64).prop_map(Square::new)
 }
 
-fn color_strategy() -> impl Strategy<Value = ShapeColor> {
+fn color_strategy() -> impl Strategy<Value = ShapeBrush> {
     prop_oneof![
-        Just(ShapeColor::Green),
-        Just(ShapeColor::Red),
-        Just(ShapeColor::Yellow),
-        Just(ShapeColor::Blue),
+        Just(ShapeBrush::Green),
+        Just(ShapeBrush::Red),
+        Just(ShapeBrush::Yellow),
+        Just(ShapeBrush::Blue),
     ]
 }
 
@@ -405,7 +413,7 @@ fn shapes_of_circles() -> impl Strategy<Value = Vec<Circle>> {
     prop::collection::vec((color_strategy(), square_strategy()), 0..3).prop_map(|items| {
         items
             .into_iter()
-            .map(|(color, square)| Circle { color, square })
+            .map(|(brush, square)| Circle { brush, square })
             .collect()
     })
 }
@@ -418,7 +426,7 @@ fn shapes_of_arrows() -> impl Strategy<Value = Vec<Arrow>> {
     .prop_map(|items| {
         items
             .into_iter()
-            .map(|(color, from, to)| Arrow { color, from, to })
+            .map(|(brush, from, to)| Arrow { brush, from, to })
             .collect()
     })
 }

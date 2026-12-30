@@ -2,24 +2,26 @@
 
 use shakmaty::{Chess, Color, Position};
 
-/// A score in hundredths of a pawn.
+use crate::position_score::Score;
+
+/// A finite centipawn value.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
-pub struct Centipawns(pub f64);
+pub struct Centipawns(f64);
 
 impl Centipawns {
+    /// Creates a finite value, rejecting NaN and infinities.
+    pub fn new(value: f64) -> Option<Self> {
+        value.is_finite().then_some(Self(value))
+    }
+
     /// Numeric centipawn value.
     pub fn value(self) -> f64 {
         self.0
     }
-}
 
-/// An evaluation from White's point of view.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Eval {
-    /// Centipawn score.
-    Centipawns(Centipawns),
-    /// Mate in this many moves; negative when White is mated.
-    Mate(i32),
+    pub(super) fn finite(value: f64) -> Self {
+        Self(value)
+    }
 }
 
 /// Win probability in the closed interval `0..=100`.
@@ -27,6 +29,11 @@ pub enum Eval {
 pub struct WinChance(f64);
 
 impl WinChance {
+    /// Clamps a finite percentage into `0..=100`.
+    pub fn from_percent(value: f64) -> Option<Self> {
+        value.is_finite().then(|| Self(value.clamp(0.0, 100.0)))
+    }
+
     /// Numeric percentage.
     pub fn value(self) -> f64 {
         self.0
@@ -38,9 +45,9 @@ impl WinChance {
 pub struct Accuracy(f64);
 
 impl Accuracy {
-    /// Clamps a percentage into `0..=100` and preserves NaN.
-    pub fn from_percent(value: f64) -> Self {
-        Self(clamp(value, 0.0, 100.0))
+    /// Clamps a finite percentage into `0..=100`.
+    pub fn from_percent(value: f64) -> Option<Self> {
+        value.is_finite().then(|| Self(value.clamp(0.0, 100.0)))
     }
 
     /// Numeric percentage.
@@ -48,8 +55,8 @@ impl Accuracy {
         self.0
     }
 
-    pub(super) fn from_raw(value: f64) -> Self {
-        Self(value)
+    fn finite(value: f64) -> Self {
+        Self(value.clamp(0.0, 100.0))
     }
 }
 
@@ -63,43 +70,27 @@ pub struct MoveRating {
 }
 
 /// Neutral evaluation used when a game has no root evaluation.
-pub const INITIAL_EVAL: Eval = Eval::Centipawns(Centipawns(15.0));
+pub const INITIAL_EVAL: Score = Score::Centipawns(15);
 
 const CP_CEILING: f64 = 1_000.0;
 
 /// Converts a mover-perspective score into clamped centipawns.
 ///
-/// Mate scores are pinned to +/-1000; mate zero stays zero. NaN is preserved.
-pub fn normalize_score(score: Eval, mover: Color) -> Centipawns {
-    let mut cp = match score {
-        Eval::Centipawns(cp) => cp.0,
-        Eval::Mate(mate) => mate as f64,
+/// Mate scores are pinned to +/-1000. An unresolved mate zero yields `None`.
+pub fn normalize_score(score: Score, mover: Color) -> Option<Centipawns> {
+    let value = match score {
+        Score::Centipawns(cp) => {
+            let cp = f64::from(cp);
+            if mover == Color::Black { -cp } else { cp }
+        }
+        Score::Mate(0) => return None,
+        Score::Mate(mate) => {
+            let white_wins = mate > 0;
+            let positive = white_wins == (mover == Color::White);
+            if positive { CP_CEILING } else { -CP_CEILING }
+        }
     };
-    if mover == Color::Black {
-        cp = -cp;
-    }
-    if matches!(score, Eval::Mate(_)) {
-        cp = CP_CEILING * sign(cp);
-    }
-    Centipawns(clamp(cp, -CP_CEILING, CP_CEILING))
-}
-
-fn sign(value: f64) -> f64 {
-    if value > 0.0 {
-        1.0
-    } else if value < 0.0 {
-        -1.0
-    } else {
-        0.0
-    }
-}
-
-fn clamp(value: f64, min: f64, max: f64) -> f64 {
-    if value.is_nan() {
-        f64::NAN
-    } else {
-        value.max(min).min(max)
-    }
+    Some(Centipawns::finite(value.clamp(-CP_CEILING, CP_CEILING)))
 }
 
 fn win_chance_raw(centipawns: f64) -> f64 {
@@ -108,71 +99,65 @@ fn win_chance_raw(centipawns: f64) -> f64 {
 
 /// Converts centipawns into a win chance in `0..=100`.
 pub fn calculate_win_chance(centipawns: Centipawns) -> WinChance {
-    WinChance(clamp(win_chance_raw(centipawns.0), 0.0, 100.0))
+    let raw = win_chance_raw(centipawns.value());
+    WinChance(raw.clamp(0.0, 100.0))
 }
 
 /// Accuracy of a move from the evaluation before and after it.
-pub fn calculate_accuracy(previous: Eval, next: Eval, mover: Color) -> Accuracy {
-    let (prev_cp, next_cp) = normalized_pair(previous, next, mover);
+pub fn calculate_accuracy(previous: Score, next: Score, mover: Color) -> Option<Accuracy> {
+    let (prev_cp, next_cp) = normalized_pair(previous, next, mover)?;
     let raw = 103.166_8 * (-0.043_54 * (win_chance_raw(prev_cp) - win_chance_raw(next_cp))).exp()
         - 3.166_9
         + 1.0;
-    Accuracy(clamp(raw, 0.0, 100.0))
+    Some(Accuracy::finite(raw))
 }
 
 /// Centipawns lost by a move, never negative.
-pub fn calculate_centipawn_loss(previous: Eval, next: Eval, mover: Color) -> Centipawns {
-    let (prev_cp, next_cp) = normalized_pair(previous, next, mover);
-    Centipawns((prev_cp - next_cp).max(0.0))
+pub fn calculate_centipawn_loss(previous: Score, next: Score, mover: Color) -> Option<Centipawns> {
+    let (prev_cp, next_cp) = normalized_pair(previous, next, mover)?;
+    Some(Centipawns::finite((prev_cp - next_cp).max(0.0)))
 }
 
 /// Accuracy and centipawn loss of one move.
-pub fn rate_move(previous: Eval, next: Eval, mover: Color) -> MoveRating {
-    MoveRating {
-        accuracy: calculate_accuracy(previous, next, mover),
-        centipawn_loss: calculate_centipawn_loss(previous, next, mover),
+pub fn rate_move(previous: Score, next: Score, mover: Color) -> Option<MoveRating> {
+    Some(MoveRating {
+        accuracy: calculate_accuracy(previous, next, mover)?,
+        centipawn_loss: calculate_centipawn_loss(previous, next, mover)?,
+    })
+}
+
+fn normalized_pair(previous: Score, next: Score, mover: Color) -> Option<(f64, f64)> {
+    Some((
+        normalize_score(previous, mover)?.value(),
+        normalize_score(next, mover)?.value(),
+    ))
+}
+
+/// Arithmetic mean; `None` for an empty slice.
+pub fn mean(values: &[f64]) -> Option<f64> {
+    if values.is_empty() {
+        return None;
     }
-}
-
-fn normalized_pair(previous: Eval, next: Eval, mover: Color) -> (f64, f64) {
-    (
-        normalize_score(previous, mover).0,
-        normalize_score(next, mover).0,
-    )
-}
-
-/// Arithmetic mean; NaN for an empty slice.
-pub fn mean(values: &[f64]) -> f64 {
     let sum = values.iter().fold(0.0, |total, value| total + value);
-    sum / values.len() as f64
+    Some(sum / values.len() as f64)
 }
 
-/// Harmonic mean with values below one treated as one; NaN for an empty slice.
-pub fn harmonic_mean(values: &[f64]) -> f64 {
-    let sum = values.iter().fold(0.0, |total, value| {
-        let denominator = if value.is_nan() {
-            f64::NAN
-        } else {
-            value.max(1.0)
-        };
-        total + 1.0 / denominator
-    });
-    values.len() as f64 / sum
+/// Harmonic mean with values below one treated as one; `None` for empty input.
+pub fn harmonic_mean(values: &[f64]) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    let sum = values
+        .iter()
+        .fold(0.0, |total, value| total + 1.0 / value.max(1.0));
+    Some(values.len() as f64 / sum)
 }
 
-/// Resolves a mate-zero score using a checkmate position.
-pub(super) fn resolve_score(score: Eval, position: Option<&Chess>) -> Eval {
-    if score != Eval::Mate(0) {
-        return score;
+/// Resolves a score after the move; mate zero needs a checkmate position.
+pub(super) fn resolve_score(score: Score, position: Option<&Chess>) -> Option<Score> {
+    if score != Score::Mate(0) {
+        return Some(score);
     }
-    match position {
-        Some(position) if position.is_checkmate() => {
-            Eval::Mate(if position.turn() == Color::White {
-                -1
-            } else {
-                1
-            })
-        }
-        _ => score,
-    }
+    let checkmated = position.filter(|position| position.is_checkmate())?;
+    Some(score.resolve_mate_zero(checkmated.turn()))
 }

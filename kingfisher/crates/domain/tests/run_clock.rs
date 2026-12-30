@@ -1,7 +1,7 @@
-//! Chess clock behaviour, late moves and takebacks.
+//! Chess clock behaviour, time controls, late moves and takebacks.
 
 use kingfisher_domain::run_clock::{
-    ChessClock, ClockError, ClockTimes, Millis, TimeControl, Timestamp,
+    ChessClock, ClockError, ClockTimes, Millis, Period, TimeControl, Timestamp,
 };
 use proptest::prelude::*;
 use shakmaty::Color;
@@ -14,11 +14,24 @@ fn ms(value: u64) -> Millis {
     Millis(value)
 }
 
-fn increment(initial: u64, increment: u64) -> TimeControl {
-    TimeControl::Increment {
-        initial: ms(initial),
+fn period(moves: Option<u32>, time: u64, increment: u64) -> Period {
+    Period {
+        moves,
+        time: ms(time),
         increment: ms(increment),
     }
+}
+
+fn timed(periods: Vec<Period>) -> TimeControl {
+    TimeControl::Timed(periods)
+}
+
+fn sudden(initial: u64) -> TimeControl {
+    timed(vec![period(None, initial, 0)])
+}
+
+fn increment(initial: u64, increment: u64) -> TimeControl {
+    timed(vec![period(None, initial, increment)])
 }
 
 #[test]
@@ -49,13 +62,7 @@ fn unlimited_clock_has_no_remaining_time_or_flag() {
 
 #[test]
 fn sudden_death_charges_the_mover_without_increment() {
-    let mut clock = ChessClock::start(
-        TimeControl::SuddenDeath { initial: ms(5_000) },
-        TimeControl::SuddenDeath { initial: ms(5_000) },
-        Color::White,
-        at(0),
-    )
-    .unwrap();
+    let mut clock = ChessClock::start(sudden(5_000), sudden(5_000), Color::White, at(0)).unwrap();
     assert_eq!(clock.flag_at(), Some(at(5_000)));
     clock.press(Color::White, at(1_500)).unwrap();
     assert_eq!(clock.turn(), Color::Black);
@@ -105,13 +112,7 @@ fn increment_is_added_after_a_press_and_sides_can_differ() {
 
 #[test]
 fn flag_falls_at_the_exact_deadline_and_late_presses_lose() {
-    let mut clock = ChessClock::start(
-        TimeControl::SuddenDeath { initial: ms(1_000) },
-        TimeControl::SuddenDeath { initial: ms(1_000) },
-        Color::White,
-        at(0),
-    )
-    .unwrap();
+    let mut clock = ChessClock::start(sudden(1_000), sudden(1_000), Color::White, at(0)).unwrap();
     assert_eq!(clock.flagged(at(999)), None);
     assert_eq!(clock.flagged(at(1_000)), Some(Color::White));
     assert_eq!(
@@ -157,12 +158,8 @@ fn a_move_exactly_at_the_end_loses_on_time_even_with_increment() {
         })
     );
     assert_eq!(clock.remaining_for(Color::White, at(500)), Some(ms(0)));
-    assert_eq!(
-        clock.press(Color::White, at(499)).map(|()| {
-            assert_eq!(clock.remaining_for(Color::White, at(499)), Some(ms(10_001)));
-        }),
-        Ok(())
-    );
+    clock.press(Color::White, at(499)).unwrap();
+    assert_eq!(clock.remaining_for(Color::White, at(499)), Some(ms(10_001)));
 }
 
 #[test]
@@ -209,87 +206,88 @@ fn wrong_side_is_rejected_without_changing_the_clock() {
 }
 
 #[test]
-fn moves_per_period_resets_after_each_players_period() {
-    let control = TimeControl::MovesPerPeriod {
-        moves: 2,
-        initial: ms(10_000),
-        increment: ms(1_000),
-    };
-    let mut clock = ChessClock::start(
-        control,
-        TimeControl::SuddenDeath {
-            initial: ms(60_000),
-        },
-        Color::White,
-        at(0),
-    )
-    .unwrap();
+fn period_end_adds_remaining_time_and_the_next_period_time() {
+    let control = timed(vec![
+        period(Some(2), 10_000, 1_000),
+        period(None, 30_000, 500),
+    ]);
+    let mut clock = ChessClock::start(control, sudden(60_000), Color::White, at(0)).unwrap();
+    assert_eq!(clock.remaining_for(Color::White, at(0)), Some(ms(10_000)));
     clock.press(Color::White, at(0)).unwrap();
     assert_eq!(clock.remaining_for(Color::White, at(0)), Some(ms(11_000)));
     clock.press(Color::Black, at(1_000)).unwrap();
     clock.press(Color::White, at(2_000)).unwrap();
     assert_eq!(
         clock.remaining_for(Color::White, at(2_000)),
-        Some(ms(10_000))
+        Some(ms(41_000))
     );
     clock.press(Color::Black, at(2_000)).unwrap();
-    clock.press(Color::White, at(4_000)).unwrap();
+    clock.press(Color::White, at(3_000)).unwrap();
     assert_eq!(
-        clock.remaining_for(Color::White, at(4_000)),
-        Some(ms(9_000))
+        clock.remaining_for(Color::White, at(3_000)),
+        Some(ms(40_500))
     );
 }
 
 #[test]
-fn one_move_period_resets_on_every_press_and_zero_moves_is_invalid() {
-    let control = TimeControl::MovesPerPeriod {
-        moves: 1,
-        initial: ms(10_000),
-        increment: ms(1_000),
-    };
-    let mut clock = ChessClock::start(control, control, Color::White, at(0)).unwrap();
+fn classic_three_period_control_adds_time_at_forty_moves() {
+    let control = timed(vec![
+        period(Some(40), 5_400_000, 0),
+        period(None, 1_800_000, 30_000),
+    ]);
+    let mut clock = ChessClock::start(control.clone(), control, Color::White, at(0)).unwrap();
+    let mut now = 0;
+    for _ in 0..40 {
+        now += 100;
+        clock.press(Color::White, at(now)).unwrap();
+        now += 100;
+        clock.press(Color::Black, at(now)).unwrap();
+    }
+    assert_eq!(
+        clock.remaining_for(Color::White, at(now)),
+        Some(ms(7_196_000))
+    );
+}
+
+#[test]
+fn a_last_finite_period_continues_without_adding_more_time() {
+    let control = timed(vec![period(Some(1), 5_000, 100)]);
+    let mut clock = ChessClock::start(control.clone(), control, Color::White, at(0)).unwrap();
+    clock.press(Color::White, at(1_000)).unwrap();
+    assert_eq!(
+        clock.remaining_for(Color::White, at(1_000)),
+        Some(ms(4_100))
+    );
+    clock.press(Color::Black, at(1_000)).unwrap();
     clock.press(Color::White, at(2_000)).unwrap();
     assert_eq!(
         clock.remaining_for(Color::White, at(2_000)),
-        Some(ms(10_000))
+        Some(ms(3_200))
     );
-    assert_eq!(
-        ChessClock::start(
-            TimeControl::MovesPerPeriod {
-                moves: 0,
-                initial: ms(10),
-                increment: ms(0),
-            },
-            TimeControl::Unlimited,
-            Color::White,
-            at(0),
-        ),
-        Err(ClockError::InvalidControl)
-    );
-    assert_eq!(
-        ChessClock::start(
-            TimeControl::Unlimited,
-            TimeControl::MovesPerPeriod {
-                moves: 0,
-                initial: ms(10),
-                increment: ms(0),
-            },
-            Color::White,
-            at(0),
-        ),
-        Err(ClockError::InvalidControl)
-    );
+}
+
+#[test]
+fn invalid_controls_are_rejected() {
+    let invalid = [
+        timed(Vec::new()),
+        timed(vec![period(None, 0, 0)]),
+        timed(vec![period(Some(0), 1_000, 0)]),
+        timed(vec![period(None, 1_000, 0), period(None, 1_000, 0)]),
+    ];
+    for control in invalid {
+        assert_eq!(
+            ChessClock::start(control, sudden(1_000), Color::White, at(0)),
+            Err(ClockError::InvalidControl)
+        );
+    }
+    let increment_only = timed(vec![period(None, 0, 1_000)]);
+    assert!(ChessClock::start(increment_only, sudden(1_000), Color::White, at(0)).is_ok());
 }
 
 #[test]
 fn mixed_unlimited_and_timed_sides_track_only_the_timed_clock() {
-    let mut clock = ChessClock::start(
-        TimeControl::Unlimited,
-        TimeControl::SuddenDeath { initial: ms(1_000) },
-        Color::White,
-        at(0),
-    )
-    .unwrap();
+    let mut clock =
+        ChessClock::start(TimeControl::Unlimited, sudden(1_000), Color::White, at(0)).unwrap();
     assert_eq!(clock.flag_at(), None);
     clock.press(Color::White, at(50_000)).unwrap();
     assert_eq!(clock.flag_at(), Some(at(51_000)));
@@ -353,10 +351,6 @@ fn takeback_all_moves_restores_initial_times_and_turn() {
         Some(ms(600_000))
     );
     assert_eq!(
-        clock.remaining_for(Color::Black, at(7_000)),
-        Some(ms(600_000))
-    );
-    assert_eq!(
         clock.remaining_for(Color::Black, at(8_000)),
         Some(ms(600_000))
     );
@@ -389,26 +383,24 @@ fn takeback_rejects_more_moves_than_recorded_without_changing_state() {
 }
 
 #[test]
-fn takeback_restores_a_moves_per_period_counter() {
-    let control = TimeControl::MovesPerPeriod {
-        moves: 2,
-        initial: ms(10_000),
-        increment: ms(1_000),
-    };
-    let mut clock = ChessClock::start(control, control, Color::White, at(0)).unwrap();
+fn takeback_restores_a_period_transition() {
+    let control = timed(vec![period(Some(1), 10_000, 0), period(None, 20_000, 0)]);
+    let mut clock = ChessClock::start(control.clone(), control, Color::White, at(0)).unwrap();
     clock.press(Color::White, at(1_000)).unwrap();
-    clock.press(Color::Black, at(2_000)).unwrap();
-    clock.press(Color::White, at(3_000)).unwrap();
     assert_eq!(
-        clock.remaining_for(Color::White, at(3_000)),
+        clock.remaining_for(Color::White, at(1_000)),
+        Some(ms(29_000))
+    );
+    clock.take_back(1, at(2_000)).unwrap();
+    assert_eq!(clock.turn(), Color::White);
+    assert_eq!(
+        clock.remaining_for(Color::White, at(2_000)),
         Some(ms(10_000))
     );
-    clock.take_back(1, at(4_000)).unwrap();
-    assert_eq!(clock.turn(), Color::White);
-    clock.press(Color::White, at(4_000)).unwrap();
+    clock.press(Color::White, at(2_500)).unwrap();
     assert_eq!(
-        clock.remaining_for(Color::White, at(4_000)),
-        Some(ms(10_000))
+        clock.remaining_for(Color::White, at(2_500)),
+        Some(ms(29_500))
     );
 }
 
@@ -420,8 +412,8 @@ proptest! {
     ) {
         let elapsed = elapsed.min(initial);
         let clock = ChessClock::start(
-            TimeControl::SuddenDeath { initial: ms(initial) },
-            TimeControl::SuddenDeath { initial: ms(initial) },
+            sudden(initial),
+            sudden(initial),
             Color::White,
             at(10_000),
         ).unwrap();

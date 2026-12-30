@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use super::read_parts::command_name;
 use super::write_parts::{arrows_token, circles_token, clock_token, elapsed_token, eval_token};
-use super::{Arrow, Circle, Eval};
+use crate::position_score::Score;
+
+use super::{Arrow, Circle};
 
 struct Span {
     start: usize,
@@ -14,7 +16,7 @@ struct Span {
 /// Replaces the evaluation command in `comment`, or inserts one when absent.
 ///
 /// `None` removes the command. Text and all other commands stay untouched.
-pub fn set_eval(comment: &str, eval: Option<Eval>) -> String {
+pub fn set_eval(comment: &str, eval: Option<Score>) -> String {
     let replacement = eval_token(eval);
     replace_by_name(comment, "eval", replacement.as_deref())
 }

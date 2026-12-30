@@ -16,10 +16,10 @@ use std::time::{Duration, Instant};
 
 use kingfisher_app::run_engine::{
     EngineBinary, EngineError, EngineLauncher, EngineLog, EngineLogDirection, EngineSession,
-    LineSink, MultiPv, OptionValue, Score, ScoreBound, SearchEnd, SearchLimit, SearchLine,
-    SearchRequest,
+    LineSink, MultiPv, OptionValue, ScoreBound, SearchEnd, SearchLimit, SearchLine, SearchRequest,
 };
 use kingfisher_app::run_jobs::Cancel;
+use kingfisher_domain::position_score::Score;
 use kingfisher_engine::run_engine::{EngineTimeouts, UciEngineLauncher};
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;

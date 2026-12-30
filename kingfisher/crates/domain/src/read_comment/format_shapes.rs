@@ -1,3 +1,5 @@
+//! Shape markup and comment markup extraction.
+
 use shakmaty::Square;
 
 /// Colour of a highlighted square or arrow.
@@ -47,7 +49,8 @@ pub struct Shape {
     pub brush: ShapeBrush,
 }
 
-pub(super) fn replace_shapes(comments: &[String], shapes: &[Shape]) -> Vec<String> {
+/// Replaces all shape commands in `comments` with one trailing markup comment.
+pub fn replace_shapes(comments: &[String], shapes: &[Shape]) -> Vec<String> {
     let mut cleaned: Vec<String> = comments
         .iter()
         .map(|comment| remove_shape_markup(comment))
@@ -117,13 +120,12 @@ fn shape_code(shape: &Shape) -> String {
     code
 }
 
-pub(super) fn extract_markups(comment: &str) -> Vec<String> {
+/// Collects complete `[%...]` markup tokens from a comment.
+pub fn extract_markups(comment: &str) -> Vec<String> {
     let mut markups = Vec::new();
     let mut rest = comment;
     while let Some(start) = rest.find("[%") {
-        let Some(tail) = rest.get(start + 2..) else {
-            break;
-        };
+        let tail = rest.get(start + 2..).unwrap_or("");
         let Some((inside, after)) = tail.split_once(']') else {
             break;
         };

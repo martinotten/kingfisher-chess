@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use shakmaty::Square;
 
-use super::{Arrow, Centipawns, Circle, CommentParts, Eval, ShapeColor, Slot, UnknownCommand};
+use crate::position_score::Score;
+
+use super::{Arrow, Circle, CommentParts, ShapeBrush, Slot, UnknownCommand};
 
 struct Span {
     start: usize,
@@ -69,6 +71,10 @@ fn readable_line(line: &str, spans: &[Span]) -> String {
 }
 
 fn append_segment(output: &mut String, part: &str) {
+    let trimmed = part.trim_start_matches([' ', '\t']);
+    if trimmed.is_empty() {
+        return;
+    }
     if output
         .chars()
         .any(|character| !matches!(character, ' ' | '\t' | '\r'))
@@ -76,18 +82,9 @@ fn append_segment(output: &mut String, part: &str) {
         while output.ends_with([' ', '\t']) {
             output.pop();
         }
-        append_next(output, part.trim_start_matches([' ', '\t']));
-    } else {
-        output.push_str(part.trim_start_matches([' ', '\t']));
+        output.push(' ');
     }
-}
-
-fn append_next(output: &mut String, next: &str) {
-    if next.is_empty() {
-        return;
-    }
-    output.push(' ');
-    output.push_str(next);
+    output.push_str(trimmed);
 }
 
 /// Name part of a command's inner text.
@@ -183,18 +180,17 @@ fn push_unknown(parts: &mut CommentParts, name: &str, value: &str) {
     parts.layout.push(Slot::Unknown(index));
 }
 
-fn parse_eval_token(value: &str) -> Option<Eval> {
+fn parse_eval_token(value: &str) -> Option<Score> {
     let head = value.split(',').next()?.trim();
     if let Some(mate) = head.strip_prefix('#') {
-        return mate.trim().parse::<i32>().ok().map(Eval::Mate);
+        return mate.trim().parse::<i32>().ok().map(Score::Mate);
     }
     let pawns = head.parse::<f64>().ok()?;
-    if !pawns.is_finite() {
+    let raw = pawns * 100.0;
+    if !raw.is_finite() || raw < f64::from(i32::MIN) || raw > f64::from(i32::MAX) {
         return None;
     }
-    let raw = pawns * 100.0;
-    let rounded = (raw * 1_000_000.0).round() / 1_000_000.0;
-    Some(Eval::Centipawns(Centipawns(rounded)))
+    Some(Score::Centipawns(raw.round() as i32))
 }
 
 fn parse_duration(value: &str) -> Option<Duration> {
@@ -252,10 +248,13 @@ fn parse_circles(value: &str) -> Option<Vec<Circle>> {
     for token in value.split(',') {
         let token = token.trim();
         let mut characters = token.chars();
-        let color = ShapeColor::parse(characters.next()?)?;
+        let color = ShapeBrush::from_code(characters.next()?)?;
         let rest = characters.as_str();
         let square = Square::from_ascii(rest.as_bytes()).ok()?;
-        circles.push(Circle { color, square });
+        circles.push(Circle {
+            brush: color,
+            square,
+        });
     }
     Some(circles)
 }
@@ -268,7 +267,7 @@ fn parse_arrows(value: &str) -> Option<Vec<Arrow>> {
     for token in value.split(',') {
         let token = token.trim();
         let mut characters = token.chars();
-        let color = ShapeColor::parse(characters.next()?)?;
+        let color = ShapeBrush::from_code(characters.next()?)?;
         let rest = characters.as_str();
         if rest.len() != 4 {
             return None;
@@ -276,7 +275,11 @@ fn parse_arrows(value: &str) -> Option<Vec<Arrow>> {
         let bytes = rest.as_bytes();
         let from = Square::from_ascii(bytes.get(0..2)?).ok()?;
         let to = Square::from_ascii(bytes.get(2..4)?).ok()?;
-        arrows.push(Arrow { color, from, to });
+        arrows.push(Arrow {
+            brush: color,
+            from,
+            to,
+        });
     }
     Some(arrows)
 }

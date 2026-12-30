@@ -5,6 +5,7 @@
 //! already exists as a child is reused, and node ids are never handed out
 //! twice in one tree, even after a removal is undone.
 
+mod describe_glyph;
 mod navigate_tree;
 mod play_step;
 mod read_start;

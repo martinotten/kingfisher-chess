@@ -1,41 +1,38 @@
 //! A chess clock as a value: time controls, presses, flags and takebacks.
 
+use std::collections::VecDeque;
+
 use shakmaty::Color;
 
 /// A duration in whole milliseconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Millis(pub u64);
 
-/// An absolute time in Unix milliseconds.
+/// A reading of a monotonic clock that never goes backwards, in milliseconds.
+///
+/// It is not Unix time: a corrected wall clock must not change a chess clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Timestamp(pub u64);
 
-/// Time control for one side.
+/// One period of a chess time control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Period {
+    /// Moves in this period; `None` means the period lasts until the game ends.
+    pub moves: Option<u32>,
+    /// Time added when the period starts.
+    pub time: Millis,
+    /// Time added after each successful move in this period.
+    pub increment: Millis,
+}
+
+/// Time control for one side.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TimeControl {
     /// The side never runs out of time.
     Unlimited,
-    /// One fixed period without increment.
-    SuddenDeath {
-        /// Starting time.
-        initial: Millis,
-    },
-    /// A base time plus an increment for every successful press.
-    Increment {
-        /// Starting time.
-        initial: Millis,
-        /// Time added after each successful press.
-        increment: Millis,
-    },
-    /// A repeating period of `moves` moves with a fresh starting time.
-    MovesPerPeriod {
-        /// Moves per period; must be at least one.
-        moves: u32,
-        /// Starting time for each period.
-        initial: Millis,
-        /// Time added after each successful press within the period.
-        increment: Millis,
-    },
+    /// One or more consecutive periods; the first period's time is the start
+    /// time and later periods' time is added when that period begins.
+    Timed(Vec<Period>),
 }
 
 /// Remaining times of both sides; `None` means unlimited.
@@ -73,55 +70,73 @@ pub enum ClockError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+enum SideTimer {
+    Unlimited,
+    Timed {
+        current: Period,
+        upcoming: VecDeque<Period>,
+        moves_in_period: u32,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct SideState {
-    control: TimeControl,
+    timer: SideTimer,
     remaining: Millis,
-    moves_in_period: u32,
 }
 
 impl SideState {
     fn new(control: TimeControl) -> Self {
-        let remaining = match control {
-            TimeControl::Unlimited => Millis(0),
-            TimeControl::SuddenDeath { initial }
-            | TimeControl::Increment { initial, .. }
-            | TimeControl::MovesPerPeriod { initial, .. } => initial,
-        };
-        Self {
-            control,
-            remaining,
-            moves_in_period: 0,
+        match control {
+            TimeControl::Unlimited => Self {
+                timer: SideTimer::Unlimited,
+                remaining: Millis(0),
+            },
+            TimeControl::Timed(periods) => {
+                let mut iter = periods.into_iter();
+                let current = iter.next().unwrap_or(Period {
+                    moves: None,
+                    time: Millis(0),
+                    increment: Millis(0),
+                });
+                Self {
+                    timer: SideTimer::Timed {
+                        current,
+                        upcoming: iter.collect(),
+                        moves_in_period: 0,
+                    },
+                    remaining: current.time,
+                }
+            }
         }
     }
 
     fn is_timed(&self) -> bool {
-        !matches!(self.control, TimeControl::Unlimited)
+        matches!(self.timer, SideTimer::Timed { .. })
     }
 
     fn advance(&mut self, elapsed: Millis) {
-        match self.control {
-            TimeControl::Unlimited => {}
-            TimeControl::SuddenDeath { .. } => {
-                self.remaining = Millis(self.remaining.0.saturating_sub(elapsed.0));
-            }
-            TimeControl::Increment { increment, .. } => {
-                let base = self.remaining.0.saturating_sub(elapsed.0);
-                self.remaining = Millis(base.saturating_add(increment.0));
-            }
-            TimeControl::MovesPerPeriod {
-                moves,
-                initial,
-                increment,
-            } => {
-                let base = self.remaining.0.saturating_sub(elapsed.0);
-                self.moves_in_period = self.moves_in_period.saturating_add(1);
-                if self.moves_in_period >= moves {
-                    self.moves_in_period = 0;
-                    self.remaining = initial;
-                } else {
-                    self.remaining = Millis(base.saturating_add(increment.0));
-                }
-            }
+        let SideTimer::Timed {
+            current,
+            upcoming,
+            moves_in_period,
+        } = &mut self.timer
+        else {
+            return;
+        };
+        self.remaining = Millis(self.remaining.0.saturating_sub(elapsed.0));
+        self.remaining = Millis(self.remaining.0.saturating_add(current.increment.0));
+        let Some(limit) = current.moves else {
+            return;
+        };
+        *moves_in_period = moves_in_period.saturating_add(1);
+        if *moves_in_period < limit {
+            return;
+        }
+        *moves_in_period = 0;
+        if let Some(next) = upcoming.pop_front() {
+            self.remaining = Millis(self.remaining.0.saturating_add(next.time.0));
+            *current = next;
         }
     }
 }
@@ -148,16 +163,17 @@ impl ChessClock {
     ///
     /// # Errors
     ///
-    /// Returns [`ClockError::InvalidControl`] when a time control has zero
-    /// moves per period.
+    /// Returns [`ClockError::InvalidControl`] when a control has no periods,
+    /// a period with more than zero moves after an open-ended period, zero
+    /// moves or a period with neither time nor increment.
     pub fn start(
         white: TimeControl,
         black: TimeControl,
         turn: Color,
         now: Timestamp,
     ) -> Result<Self, ClockError> {
-        validate_control(white)?;
-        validate_control(black)?;
+        validate_control(&white)?;
+        validate_control(&black)?;
         Ok(Self {
             white: SideState::new(white),
             black: SideState::new(black),
@@ -172,7 +188,7 @@ impl ChessClock {
         self.turn
     }
 
-    /// Time of the side to move, if any, projected to `now`.
+    /// Remaining times of both sides projected to `now`.
     pub fn remaining(&self, now: Timestamp) -> ClockTimes {
         let elapsed = elapsed_since(self.last_tick, now).0;
         ClockTimes {
@@ -203,7 +219,7 @@ impl ChessClock {
     }
 
     /// Records a successful move by `mover` at `at`, charging elapsed time and
-    /// adding the increment.
+    /// adding increment and any next-period time.
     ///
     /// # Errors
     ///
@@ -279,13 +295,26 @@ impl ChessClock {
     }
 }
 
-fn validate_control(control: TimeControl) -> Result<(), ClockError> {
-    let invalid = matches!(control, TimeControl::MovesPerPeriod { moves: 0, .. });
-    if invalid {
-        Err(ClockError::InvalidControl)
-    } else {
-        Ok(())
+fn validate_control(control: &TimeControl) -> Result<(), ClockError> {
+    let TimeControl::Timed(periods) = control else {
+        return Ok(());
+    };
+    if periods.is_empty() {
+        return Err(ClockError::InvalidControl);
     }
+    let last = periods.len().saturating_sub(1);
+    for (index, period) in periods.iter().enumerate() {
+        if period.time == Millis(0) && period.increment == Millis(0) {
+            return Err(ClockError::InvalidControl);
+        }
+        if period.moves == Some(0) {
+            return Err(ClockError::InvalidControl);
+        }
+        if index < last && period.moves.is_none() {
+            return Err(ClockError::InvalidControl);
+        }
+    }
+    Ok(())
 }
 
 fn elapsed_since(last: Timestamp, now: Timestamp) -> Millis {

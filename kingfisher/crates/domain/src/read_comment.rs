@@ -1,76 +1,36 @@
-//! Commands embedded in PGN comments.
+//! Commands embedded in PGN comments and the readable comment text.
 //!
 //! A comment consists of readable text and commands such as `[%eval 0.35]`,
-//! `[%clk 0:01:00]`, `[%emt ...]`, `[%csl ...]` and `[%cal ...]`. Commands that
-//! are not understood are kept verbatim as structured unknown commands so a
-//! round trip through [`read`] and [`write`] does not lose them.
+//! `[%clk 0:01:00]`, `[%emt ...]`, `[%csl ...]` and `[%cal ...]`. Unknown
+//! commands are kept in order so a round trip through [`read`] and [`write`]
+//! does not lose them.
 
 use std::time::Duration;
 
 use shakmaty::Square;
 
+use crate::position_score::Score;
+
 mod edit_comment;
+mod format_shapes;
 mod read_parts;
 mod write_parts;
 
 pub use edit_comment::{set_clock, set_elapsed_move_time, set_eval, set_shapes};
+pub use format_shapes::{Shape, ShapeBrush, extract_markups, replace_shapes};
 pub use read_parts::read;
 pub use write_parts::write;
 
-/// A score in hundredths of a pawn.
-#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
-pub struct Centipawns(pub f64);
-
-/// An engine evaluation in a PGN comment.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Eval {
-    /// Centipawn score from White's point of view.
-    Centipawns(Centipawns),
-    /// Mate in this many moves; negative when White is mated.
-    Mate(i32),
-}
-
-/// Colour code of a PGN square or arrow command.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ShapeColor {
-    /// Green.
-    Green,
-    /// Red.
-    Red,
-    /// Yellow.
-    Yellow,
-    /// Blue.
-    Blue,
-}
-
-impl ShapeColor {
-    /// PGN code letter of this colour.
-    pub fn code(self) -> char {
-        match self {
-            Self::Green => 'G',
-            Self::Red => 'R',
-            Self::Yellow => 'Y',
-            Self::Blue => 'B',
-        }
-    }
-
-    /// Parses a PGN colour code letter.
-    pub fn parse(code: char) -> Option<Self> {
-        match code {
-            'G' => Some(Self::Green),
-            'R' => Some(Self::Red),
-            'Y' => Some(Self::Yellow),
-            'B' => Some(Self::Blue),
-            _ => None,
-        }
-    }
+/// The readable part of a comment with all command markup removed.
+pub fn comment_text(comment: &str) -> String {
+    read(comment).text
 }
 
 /// One highlighted square from a `[%csl ...]` command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Circle {
     /// Highlight colour.
-    pub color: ShapeColor,
+    pub brush: ShapeBrush,
     /// Highlighted square.
     pub square: Square,
 }
@@ -79,7 +39,7 @@ pub struct Circle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Arrow {
     /// Arrow colour.
-    pub color: ShapeColor,
+    pub brush: ShapeBrush,
     /// Tail square.
     pub from: Square,
     /// Head square.
@@ -111,7 +71,7 @@ pub struct CommentParts {
     /// Readable text with all command markup removed.
     pub text: String,
     /// Evaluation command.
-    pub eval: Option<Eval>,
+    pub eval: Option<Score>,
     /// Clock command.
     pub clock: Option<Duration>,
     /// Elapsed move time command.

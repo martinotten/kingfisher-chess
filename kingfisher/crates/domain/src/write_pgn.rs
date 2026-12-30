@@ -6,13 +6,13 @@
 //! The parser turns such a block back into one comment, so writing remains
 //! lossless for every comment string.
 
-mod format_comment;
 mod format_pgn;
 mod write_tokens;
 
 use crate::game_tree::GameTree;
+use crate::read_comment::extract_markups;
 
-pub use format_comment::comment_text;
+pub use crate::read_comment::comment_text;
 
 /// Options controlling PGN export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +35,23 @@ impl Default for PgnOptions {
             variations: true,
             extra_markups: true,
         }
+    }
+}
+
+/// Formats one comment according to the export options.
+fn format_comment(comment: &str, options: PgnOptions) -> Option<String> {
+    if options.comments && options.extra_markups {
+        return Some(comment.to_string());
+    }
+    if !options.comments && !options.extra_markups {
+        return None;
+    }
+    if options.extra_markups {
+        let markups = extract_markups(comment).join(" ");
+        (!markups.is_empty()).then_some(markups)
+    } else {
+        let text = comment_text(comment);
+        (!text.is_empty()).then_some(text)
     }
 }
 

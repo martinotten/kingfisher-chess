@@ -16,9 +16,9 @@ mod edit_details {
 
     use super::super::apply_change::{Change, apply_change};
     use super::super::build_plan::{SelectionPlan, build_plan};
-    use super::super::format_shapes::{extract_markups, replace_shapes};
     use super::super::run_editor::MAX_HISTORY_BYTES;
     use super::super::{Edit, EditError, Editor, Revision, Shape, ShapeBrush};
+    use crate::read_comment::{extract_markups, replace_shapes};
 
     fn same<A: PartialEq<B> + std::fmt::Debug, B: std::fmt::Debug>(actual: A, expected: B) {
         let equal = actual == expected;

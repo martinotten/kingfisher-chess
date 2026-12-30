@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use super::{Arrow, Circle, CommentParts, Eval, Slot, UnknownCommand};
+use crate::position_score::Score;
+
+use super::{Arrow, Circle, CommentParts, Slot, UnknownCommand};
 
 #[derive(Default)]
 struct Emitted {
@@ -89,15 +91,25 @@ fn emit_unknown(
     emitted.unknown.push(index);
 }
 
-pub(super) fn eval_token(eval: Option<Eval>) -> Option<String> {
+pub(super) fn eval_token(eval: Option<Score>) -> Option<String> {
     eval.map(|eval| match eval {
-        Eval::Centipawns(cp) => format!("[%eval {}]", format_pawns(cp.0)),
-        Eval::Mate(mate) => format!("[%eval #{mate}]"),
+        Score::Centipawns(cp) => format!("[%eval {}]", format_pawns(cp)),
+        Score::Mate(mate) => format!("[%eval #{mate}]"),
     })
 }
 
-fn format_pawns(centipawns: f64) -> String {
-    format!("{}", centipawns / 100.0)
+fn format_pawns(centipawns: i32) -> String {
+    let sign = if centipawns < 0 { "-" } else { "" };
+    let magnitude = centipawns.unsigned_abs();
+    let whole = magnitude / 100;
+    let fraction = magnitude % 100;
+    if fraction == 0 {
+        format!("{sign}{whole}")
+    } else if fraction.is_multiple_of(10) {
+        format!("{sign}{whole}.{}", fraction / 10)
+    } else {
+        format!("{sign}{whole}.{fraction:02}")
+    }
 }
 
 /// Formats a clock or elapsed-move-time command token.
@@ -130,7 +142,7 @@ pub(super) fn circles_token(circles: &[Circle]) -> Option<String> {
     }
     let codes: Vec<String> = circles
         .iter()
-        .map(|circle| format!("{}{}", circle.color.code(), circle.square))
+        .map(|circle| format!("{}{}", circle.brush.code(), circle.square))
         .collect();
     Some(format!("[%csl {}]", codes.join(",")))
 }
@@ -142,7 +154,7 @@ pub(super) fn arrows_token(arrows: &[Arrow]) -> Option<String> {
     }
     let codes: Vec<String> = arrows
         .iter()
-        .map(|arrow| format!("{}{}{}", arrow.color.code(), arrow.from, arrow.to))
+        .map(|arrow| format!("{}{}{}", arrow.brush.code(), arrow.from, arrow.to))
         .collect();
     Some(format!("[%cal {}]", codes.join(",")))
 }

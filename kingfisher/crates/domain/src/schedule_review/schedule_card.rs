@@ -1,15 +1,14 @@
 //! Scheduling a card review into the four possible grade outcomes.
 
+use super::calculate_interval::{RecallInput, ReviewContext, add_days, add_minutes};
 use super::{
-    CardState, ReviewCard, ReviewChoices, ReviewGrade, ReviewItem, ReviewLog, ReviewRating,
-    Scheduler,
-    calculate_interval::{RecallInput, date_scheduler},
+    CardState, Days, ReviewCard, ReviewChoices, ReviewGrade, ReviewItem, ReviewLog, Scheduler,
+    Timestamp,
 };
 
 struct StepContext<'a> {
-    now_ms: i64,
-    seed: &'a str,
-    elapsed: i64,
+    now: Timestamp,
+    review: ReviewContext<'a>,
 }
 
 #[derive(Debug, Clone)]
@@ -18,22 +17,22 @@ pub(super) struct SchedulingCard {
     hard: ReviewCard,
     good: ReviewCard,
     easy: ReviewCard,
-    last_review: i64,
-    last_elapsed_days: i64,
+    last_review: Timestamp,
+    last_elapsed_days: Days,
 }
 
 impl SchedulingCard {
-    fn new(card: &ReviewCard, now_ms: i64) -> Self {
+    fn new(card: &ReviewCard, now: Timestamp) -> Self {
         let last_review = card.last_review.unwrap_or(card.due);
         let last_elapsed_days = card.elapsed_days;
         let mut base = card.clone();
         base.elapsed_days = if base.state == CardState::New {
-            0
+            Days(0)
         } else {
-            super::date_diff_days(now_ms, last_review)
+            super::date_diff_days(now, last_review)
         };
-        base.last_review = Some(now_ms);
-        base.reps += 1;
+        base.last_review = Some(now);
+        base.reps = base.reps.saturating_add(1);
         Self {
             again: base.clone(),
             hard: base.clone(),
@@ -63,67 +62,69 @@ impl SchedulingCard {
                 self.hard.state = CardState::Review;
                 self.good.state = CardState::Review;
                 self.easy.state = CardState::Review;
-                self.again.lapses += 1;
+                self.again.lapses = self.again.lapses.saturating_add(1);
             }
         }
     }
 
-    fn schedule(&mut self, now_ms: i64, intervals: [i64; 3]) {
+    fn schedule(&mut self, now: Timestamp, intervals: [Days; 3]) {
         let [hard_interval, good_interval, easy_interval] = intervals;
-        self.again.scheduled_days = 0;
+        self.again.scheduled_days = Days(0);
         self.hard.scheduled_days = hard_interval;
         self.good.scheduled_days = good_interval;
         self.easy.scheduled_days = easy_interval;
-        self.again.due = date_scheduler(now_ms, 5, false);
-        self.hard.due = if hard_interval > 0 {
-            date_scheduler(now_ms, hard_interval, true)
+        self.again.due = add_minutes(now, 5);
+        self.hard.due = if hard_interval.0 > 0 {
+            add_days(now, hard_interval)
         } else {
-            date_scheduler(now_ms, 10, false)
+            add_minutes(now, 10)
         };
-        self.good.due = date_scheduler(now_ms, good_interval, true);
-        self.easy.due = date_scheduler(now_ms, easy_interval, true);
+        self.good.due = add_days(now, good_interval);
+        self.easy.due = add_days(now, easy_interval);
     }
 
-    fn record_log(&self, source: &ReviewCard, elapsed: i64, now_ms: i64) -> ReviewChoices {
-        let make = |rating: ReviewRating| ReviewLog {
+    fn record_log(&self, source: &ReviewCard, context: &StepContext<'_>) -> ReviewChoices {
+        let make = |rating: ReviewGrade| ReviewLog {
             rating,
             state: source.state,
             due: self.last_review,
             stability: source.stability,
             difficulty: source.difficulty,
-            elapsed_days: elapsed,
+            elapsed_days: context.review.elapsed,
             last_elapsed_days: self.last_elapsed_days,
             scheduled_days: source.scheduled_days,
-            review: now_ms,
+            review: context.now,
         };
-        let item = |card: &ReviewCard, rating: ReviewRating| ReviewItem {
+        let item = |card: &ReviewCard, rating: ReviewGrade| ReviewItem {
             card: card.clone(),
             log: make(rating),
         };
         ReviewChoices {
-            again: item(&self.again, ReviewRating::Again),
-            hard: item(&self.hard, ReviewRating::Hard),
-            good: item(&self.good, ReviewRating::Good),
-            easy: item(&self.easy, ReviewRating::Easy),
+            again: item(&self.again, ReviewGrade::Again),
+            hard: item(&self.hard, ReviewGrade::Hard),
+            good: item(&self.good, ReviewGrade::Good),
+            easy: item(&self.easy, ReviewGrade::Easy),
         }
     }
 }
 
 impl Scheduler {
-    /// Computes all four grade outcomes for reviewing `card` at `now_ms`.
-    pub fn schedule(&self, card: &ReviewCard, now_ms: i64) -> ReviewChoices {
-        let mut scheduling = SchedulingCard::new(card, now_ms);
+    /// Computes all four grade outcomes for reviewing `card` at `now`.
+    pub fn schedule(&self, card: &ReviewCard, now: Timestamp) -> ReviewChoices {
+        let mut scheduling = SchedulingCard::new(card, now);
         scheduling.update_state(card.state);
         let elapsed = if card.state == CardState::New {
-            0
+            Days(0)
         } else {
-            super::date_diff_days(now_ms, card.last_review.unwrap_or(card.due))
+            super::date_diff_days(now, card.last_review.unwrap_or(card.due))
         };
-        let seed = format!("{now_ms}{}", card.reps + 1);
         let context = StepContext {
-            now_ms,
-            seed: &seed,
-            elapsed,
+            now,
+            review: ReviewContext {
+                card,
+                review_number: card.reps.saturating_add(1),
+                elapsed,
+            },
         };
         match card.state {
             CardState::New => self.schedule_new(&mut scheduling, &context),
@@ -134,37 +135,38 @@ impl Scheduler {
                 self.schedule_review(&mut scheduling, card, &context);
             }
         }
-        scheduling.record_log(card, elapsed, now_ms)
+        scheduling.record_log(card, &context)
     }
 
     /// Schedules one grade only.
-    pub fn schedule_grade(&self, card: &ReviewCard, now_ms: i64, grade: ReviewGrade) -> ReviewItem {
-        self.schedule(card, now_ms).get(grade).clone()
+    pub fn schedule_grade(
+        &self,
+        card: &ReviewCard,
+        now: Timestamp,
+        grade: ReviewGrade,
+    ) -> ReviewItem {
+        self.schedule(card, now).get(grade).clone()
     }
 
     fn schedule_new(&self, scheduling: &mut SchedulingCard, context: &StepContext<'_>) {
-        let now_ms = context.now_ms;
         self.init_ds(scheduling);
-        scheduling.again.due = date_scheduler(now_ms, 1, false);
-        scheduling.hard.due = date_scheduler(now_ms, 5, false);
-        scheduling.good.due = date_scheduler(now_ms, 10, false);
-        let easy_interval =
-            self.next_interval(scheduling.easy.stability, context.elapsed, context.seed);
+        scheduling.again.due = add_minutes(context.now, 1);
+        scheduling.hard.due = add_minutes(context.now, 5);
+        scheduling.good.due = add_minutes(context.now, 10);
+        let easy_interval = self.next_interval(scheduling.easy.stability, &context.review);
         scheduling.easy.scheduled_days = easy_interval;
-        scheduling.easy.due = date_scheduler(now_ms, easy_interval, true);
+        scheduling.easy.due = add_days(context.now, easy_interval);
     }
 
     fn schedule_learning(&self, scheduling: &mut SchedulingCard, context: &StepContext<'_>) {
-        let hard_interval = 0;
-        let good_interval =
-            self.next_interval(scheduling.good.stability, context.elapsed, context.seed);
-        let easy_interval = self
-            .next_interval(scheduling.easy.stability, context.elapsed, context.seed)
-            .max(good_interval + 1);
-        scheduling.schedule(
-            context.now_ms,
-            [hard_interval, good_interval, easy_interval],
+        let hard_interval = Days(0);
+        let good_interval = self.next_interval(scheduling.good.stability, &context.review);
+        let easy_interval = Days(
+            self.next_interval(scheduling.easy.stability, &context.review)
+                .0
+                .max(good_interval.0 + 1),
         );
+        scheduling.schedule(context.now, [hard_interval, good_interval, easy_interval]);
     }
 
     fn schedule_review(
@@ -173,21 +175,18 @@ impl Scheduler {
         card: &ReviewCard,
         context: &StepContext<'_>,
     ) {
-        let retrievability = self.forgetting_curve(context.elapsed as f64, card.stability);
+        let retrievability = self.forgetting_curve(context.review.elapsed.0 as f64, card.stability);
         self.next_ds(scheduling, card, retrievability);
-        let hard_interval =
-            self.next_interval(scheduling.hard.stability, context.elapsed, context.seed);
-        let good_interval =
-            self.next_interval(scheduling.good.stability, context.elapsed, context.seed);
-        let hard_interval = hard_interval.min(good_interval);
-        let good_interval = good_interval.max(hard_interval + 1);
-        let easy_interval = self
-            .next_interval(scheduling.easy.stability, context.elapsed, context.seed)
-            .max(good_interval + 1);
-        scheduling.schedule(
-            context.now_ms,
-            [hard_interval, good_interval, easy_interval],
+        let hard = self.next_interval(scheduling.hard.stability, &context.review);
+        let good = self.next_interval(scheduling.good.stability, &context.review);
+        let hard_interval = Days(hard.0.min(good.0));
+        let good_interval = Days(good.0.max(hard_interval.0 + 1));
+        let easy_interval = Days(
+            self.next_interval(scheduling.easy.stability, &context.review)
+                .0
+                .max(good_interval.0 + 1),
         );
+        scheduling.schedule(context.now, [hard_interval, good_interval, easy_interval]);
     }
 
     fn init_ds(&self, card: &mut SchedulingCard) {

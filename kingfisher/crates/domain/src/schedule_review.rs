@@ -1,23 +1,16 @@
 //! FSRS spaced-repetition scheduling for review cards.
-//!
-//! The algorithm matches `ts-fsrs` 3.5.1, including the deterministic
-//! `seedrandom`-based interval fuzzing. Timestamps are Unix milliseconds.
-
-use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 mod calculate_interval;
-mod generate_random;
 mod schedule_card;
-mod undo_review;
 
-pub use calculate_interval::{date_diff_days, date_scheduler, get_fuzz_range};
+pub use calculate_interval::{date_diff_days, get_fuzz_range};
 
 /// Default requested recall probability.
 pub const DEFAULT_REQUEST_RETENTION: f64 = 0.9;
-/// Default maximum review interval in days.
-pub const DEFAULT_MAXIMUM_INTERVAL: i64 = 36_500;
+/// Default maximum review interval.
+pub const DEFAULT_MAXIMUM_INTERVAL: Days = Days(36_500);
 /// Default for fuzzing intervals.
 pub const DEFAULT_ENABLE_FUZZ: bool = false;
 /// Default FSRS weights.
@@ -27,6 +20,20 @@ pub const DEFAULT_WEIGHTS: [f64; 17] = [
 ];
 
 const DECAY: f64 = -0.5;
+
+/// A whole number of days as used by FSRS intervals.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct Days(pub i64);
+
+/// A point in time in Unix milliseconds.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct Timestamp(pub i64);
 
 /// FSRS card state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -43,7 +50,7 @@ pub enum CardState {
 }
 
 impl CardState {
-    /// Parses the numeric representation used by `ts-fsrs`.
+    /// Parses the stored numeric representation.
     pub fn from_u8(value: u8) -> Option<Self> {
         match value {
             0 => Some(Self::New),
@@ -69,51 +76,7 @@ impl<'de> Deserialize<'de> for CardState {
     }
 }
 
-/// Rating stored in a review log; includes manual resets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum ReviewRating {
-    /// Manual reset or forget action.
-    Manual = 0,
-    /// Failed recall.
-    Again = 1,
-    /// Recalled with difficulty.
-    Hard = 2,
-    /// Recalled correctly.
-    Good = 3,
-    /// Recalled easily.
-    Easy = 4,
-}
-
-impl ReviewRating {
-    /// Parses the numeric representation used by `ts-fsrs`.
-    pub fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(Self::Manual),
-            1 => Some(Self::Again),
-            2 => Some(Self::Hard),
-            3 => Some(Self::Good),
-            4 => Some(Self::Easy),
-            _ => None,
-        }
-    }
-}
-
-impl Serialize for ReviewRating {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_u8(*self as u8)
-    }
-}
-
-impl<'de> Deserialize<'de> for ReviewRating {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = u8::deserialize(deserializer)?;
-        Self::from_u8(value)
-            .ok_or_else(|| serde::de::Error::custom(format!("invalid rating: {value}")))
-    }
-}
-
-/// The four non-manual review grades.
+/// The four review grades.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum ReviewGrade {
@@ -136,7 +99,7 @@ impl ReviewGrade {
         ReviewGrade::Easy,
     ];
 
-    /// Parses the numeric representation used by `ts-fsrs`.
+    /// Parses the numeric representation used by fixtures.
     pub fn from_u8(value: u8) -> Option<Self> {
         match value {
             1 => Some(Self::Again),
@@ -144,16 +107,6 @@ impl ReviewGrade {
             3 => Some(Self::Good),
             4 => Some(Self::Easy),
             _ => None,
-        }
-    }
-
-    /// Converts the grade to its logged rating.
-    pub fn rating(self) -> ReviewRating {
-        match self {
-            Self::Again => ReviewRating::Again,
-            Self::Hard => ReviewRating::Hard,
-            Self::Good => ReviewRating::Good,
-            Self::Easy => ReviewRating::Easy,
         }
     }
 
@@ -192,11 +145,11 @@ impl<'de> Deserialize<'de> for ReviewGrade {
 pub struct ReviewParameters {
     /// Requested probability of recall at the due date.
     pub request_retention: f64,
-    /// Upper bound for intervals in days.
-    pub maximum_interval: i64,
+    /// Upper bound for intervals.
+    pub maximum_interval: Days,
     /// The 17 FSRS weights.
     pub w: [f64; 17],
-    /// Whether intervals are fuzzed deterministically.
+    /// Whether intervals are deterministically fuzzed.
     pub enable_fuzz: bool,
 }
 
@@ -224,16 +177,16 @@ impl ReviewParameters {
 /// A flashcard or repertoire position review card.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReviewCard {
-    /// Next due timestamp in Unix milliseconds.
-    pub due: i64,
+    /// Next due timestamp.
+    pub due: Timestamp,
     /// Memory stability in days.
     pub stability: f64,
     /// Difficulty between 1 and 10.
     pub difficulty: f64,
     /// Days elapsed at the last review.
-    pub elapsed_days: i64,
+    pub elapsed_days: Days,
     /// Scheduled interval at the last review.
-    pub scheduled_days: i64,
+    pub scheduled_days: Days,
     /// Number of reviews.
     pub reps: u32,
     /// Number of lapses.
@@ -242,30 +195,30 @@ pub struct ReviewCard {
     pub state: CardState,
     /// Timestamp of the last review, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_review: Option<i64>,
+    pub last_review: Option<Timestamp>,
 }
 
 /// Log entry describing one review.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReviewLog {
-    /// Grade or manual action.
-    pub rating: ReviewRating,
+    /// Grade of the review.
+    pub rating: ReviewGrade,
     /// State before the review.
     pub state: CardState,
     /// Logical due timestamp recorded in the log.
-    pub due: i64,
+    pub due: Timestamp,
     /// Stability before the review.
     pub stability: f64,
     /// Difficulty before the review.
     pub difficulty: f64,
     /// Elapsed days used for the review.
-    pub elapsed_days: i64,
+    pub elapsed_days: Days,
     /// Elapsed days stored on the card before the review.
-    pub last_elapsed_days: i64,
+    pub last_elapsed_days: Days,
     /// Scheduled interval stored on the card before the review.
-    pub scheduled_days: i64,
-    /// Review timestamp in Unix milliseconds.
-    pub review: i64,
+    pub scheduled_days: Days,
+    /// Review timestamp.
+    pub review: Timestamp,
 }
 
 /// One scheduled outcome with its review log.
@@ -307,32 +260,6 @@ impl ReviewChoices {
     }
 }
 
-/// Result of forgetting a card.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ForgetOutcome {
-    /// Reset card.
-    pub card: ReviewCard,
-    /// Log of the manual reset.
-    pub log: ReviewLog,
-}
-
-/// Why a review could not be undone.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ReviewError {
-    /// A manual reset or forget cannot be rolled back as a review.
-    ManualRollback,
-}
-
-impl fmt::Display for ReviewError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ManualRollback => formatter.write_str("cannot roll back a manual rating"),
-        }
-    }
-}
-
-impl std::error::Error for ReviewError {}
-
 /// Immutable FSRS scheduler configured with review parameters.
 #[derive(Debug, Clone)]
 pub struct Scheduler {
@@ -341,14 +268,14 @@ pub struct Scheduler {
     factor: f64,
 }
 
-/// Creates an empty card due at `now_ms`.
-pub fn new_card(now_ms: i64) -> ReviewCard {
+/// Creates an empty card due at `now`.
+pub fn new_card(now: Timestamp) -> ReviewCard {
     ReviewCard {
-        due: now_ms,
+        due: now,
         stability: 0.0,
         difficulty: 0.0,
-        elapsed_days: 0,
-        scheduled_days: 0,
+        elapsed_days: Days(0),
+        scheduled_days: Days(0),
         reps: 0,
         lapses: 0,
         state: CardState::New,

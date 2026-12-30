@@ -37,16 +37,18 @@ pub(super) fn strip_glyphs(mut word: &str) -> (&str, Vec<Glyph>) {
 }
 
 fn cut_one_glyph(word: &str) -> Option<(&str, Glyph)> {
-    for (suffix, number) in [
-        ("!!", 3),
-        ("??", 4),
-        ("!?", 5),
-        ("?!", 6),
-        ("!", 1),
-        ("?", 2),
-    ] {
-        if let Some(rest) = word.strip_suffix(suffix) {
-            return Some((rest, Glyph(number)));
+    for length in [2usize, 1] {
+        let Some(start) = word.len().checked_sub(length) else {
+            continue;
+        };
+        let Some(suffix) = word.get(start..) else {
+            continue;
+        };
+        let Some(glyph) = Glyph::from_symbol(suffix) else {
+            continue;
+        };
+        if matches!(glyph.0, 1..=6) {
+            return Some((word.get(..start)?, glyph));
         }
     }
     None
@@ -54,39 +56,7 @@ fn cut_one_glyph(word: &str) -> Option<(&str, Glyph)> {
 
 /// Parses a standalone glyph token such as `!`, `?!` or `±`.
 pub(super) fn parse_glyph(word: &str) -> Option<Glyph> {
-    let number = match word {
-        "!" => 1,
-        "?" => 2,
-        "!!" => 3,
-        "??" => 4,
-        "!?" => 5,
-        "?!" => 6,
-        "□" => 7,
-        "⊗" => 9,
-        "=" => 10,
-        "∞" => 13,
-        "⩲" => 14,
-        "⩱" => 15,
-        "±" => 16,
-        "∓" => 17,
-        "+-" => 18,
-        "-+" => 19,
-        "⨀" => 22,
-        "↑↑" => 32,
-        "↑" => 36,
-        "→" => 40,
-        "=∞" => 44,
-        "⇆" => 132,
-        "⊕" => 138,
-        "∆" => 140,
-        "N" => 146,
-        "+/-" => 16,
-        "+/=" => 14,
-        "=/+" => 15,
-        "-/+" => 17,
-        _ => return None,
-    };
-    Some(Glyph(number))
+    Glyph::from_symbol(word)
 }
 
 /// Parses a PGN numeric glyph token beginning with `$`.

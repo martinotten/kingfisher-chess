@@ -4,7 +4,8 @@ use std::iter::Peekable;
 use std::str::FromStr;
 use std::time::Duration;
 
-use kingfisher_app::run_engine::{MultiPv, Score, ScoreBound, SearchLine, Wdl};
+use kingfisher_app::run_engine::{MultiPv, ScoreBound, SearchLine};
+use kingfisher_domain::position_score::{Score, Wdl};
 use shakmaty::{Chess, Color, Move, Position};
 
 use super::parse_bestmove::parse_move_token;

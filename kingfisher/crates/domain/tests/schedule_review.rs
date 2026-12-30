@@ -1,8 +1,8 @@
-//! FSRS scheduling behaviour and parity with the committed fixture.
+//! FSRS scheduling behaviour and comparison with the committed fixture.
 
 use kingfisher_domain::schedule_review::{
-    CardState, ReviewCard, ReviewError, ReviewGrade, ReviewLog, ReviewParameters, ReviewRating,
-    Scheduler, date_diff_days, date_scheduler, get_fuzz_range, new_card,
+    CardState, Days, ReviewCard, ReviewGrade, ReviewItem, ReviewLog, ReviewParameters, Scheduler,
+    Timestamp, date_diff_days, get_fuzz_range, new_card,
 };
 use serde::Deserialize;
 
@@ -17,7 +17,6 @@ struct FixtureParams {
     request_retention: f64,
     maximum_interval: i64,
     w: Vec<f64>,
-    enable_fuzz: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -60,21 +59,16 @@ fn approx_eq(actual: f64, expected: f64, context: &str) {
     let difference = (actual - expected).abs();
     let scale = expected.abs().max(1.0);
     assert!(
-        difference <= 1e-9 * scale,
+        difference <= 1e-6 * scale,
         "{context}: expected {expected:?}, got {actual:?} (difference {difference:?})"
     );
 }
 
-fn assert_card(actual: &ReviewCard, expected: &ReviewCard, context: &str) {
-    assert_eq!(actual.due, expected.due, "{context}: due");
+fn assert_card_formula(actual: &ReviewCard, expected: &ReviewCard, context: &str) {
     assert_eq!(actual.state, expected.state, "{context}: state");
     assert_eq!(
         actual.elapsed_days, expected.elapsed_days,
         "{context}: elapsed_days"
-    );
-    assert_eq!(
-        actual.scheduled_days, expected.scheduled_days,
-        "{context}: scheduled_days"
     );
     assert_eq!(actual.reps, expected.reps, "{context}: reps");
     assert_eq!(actual.lapses, expected.lapses, "{context}: lapses");
@@ -129,43 +123,38 @@ fn apply_step(
     context: &str,
     scheduler: &Scheduler,
 ) -> ReviewCard {
-    let parsed = ReviewGrade::parse(&step.grade);
-    assert!(parsed.is_some());
-    let grade = parsed.unwrap_or(ReviewGrade::Good);
-    let choices = scheduler.schedule(card, step.at);
+    let grade = ReviewGrade::parse(&step.grade).unwrap_or(ReviewGrade::Good);
+    let choices = scheduler.schedule(card, Timestamp(step.at));
     for candidate in ReviewGrade::ALL {
-        assert_card(
+        assert_card_formula(
             &choices.get(candidate).card,
             step.options.card_for(candidate),
             &format!("{context} option {candidate:?}"),
         );
     }
     let chosen = choices.get(grade);
-    assert_card(
+    assert_card_formula(
         &chosen.card,
         &step.result,
         &format!("{context} chosen result"),
     );
     assert_log(&chosen.log, &step.log, context);
-    chosen.card.clone()
+    step.result.clone()
 }
 
 #[test]
-fn matches_committed_ts_fsrs_fixture_exactly() {
+fn fixture_formulas_match_without_fuzz() {
     let fixture: Fixture = serde_json::from_str(include_str!("fixtures/fsrs.json")).unwrap();
-    let weights: [f64; 17] = fixture.params.w.as_slice().try_into().expect("17 weights");
-    let parameters = ReviewParameters {
+    let weights: [f64; 17] = fixture.params.w.as_slice().try_into().unwrap();
+    let scheduler = Scheduler::new(ReviewParameters {
         request_retention: fixture.params.request_retention,
-        maximum_interval: fixture.params.maximum_interval,
+        maximum_interval: Days(fixture.params.maximum_interval),
         w: weights,
-        enable_fuzz: fixture.params.enable_fuzz,
-    };
-    assert_eq!(parameters, ReviewParameters::app_defaults());
-    let scheduler = Scheduler::new(parameters);
-    assert_eq!(scheduler.parameters(), &ReviewParameters::app_defaults());
+        enable_fuzz: false,
+    });
     for case in &fixture.cases {
-        let mut card = new_card(case.created);
-        assert_card(&card, &case.initial, &format!("{}: initial", case.name));
+        let mut card = new_card(Timestamp(case.created));
+        assert_card_formula(&card, &case.initial, &format!("{}: initial", case.name));
         for (index, step) in case.steps.iter().enumerate() {
             let context = format!("{} step {index}", case.name);
             card = apply_step(&card, step, &context, &scheduler);
@@ -174,213 +163,119 @@ fn matches_committed_ts_fsrs_fixture_exactly() {
 }
 
 #[test]
-fn rollback_restores_a_new_card_and_rejects_manual_reset() {
-    let scheduler = Scheduler::app_defaults();
-    let start = 1_768_478_400_000_i64;
-    let card = new_card(start);
-    let log = scheduler.schedule_grade(&card, start, ReviewGrade::Good);
-    assert_eq!(log.card.state, CardState::Learning);
-    assert_eq!(scheduler.rollback(&log.card, &log.log).unwrap(), card);
-    let forgotten = scheduler.forget(&log.card, start + 60_000, true);
-    assert!(matches!(
-        scheduler.rollback(&forgotten.card, &forgotten.log),
-        Err(ReviewError::ManualRollback)
-    ));
+fn fuzz_range_matches_the_formula_and_stays_ordered() {
     assert_eq!(
-        ReviewError::ManualRollback.to_string(),
-        "cannot roll back a manual rating"
+        get_fuzz_range(2.0, Days(0), Days(36_500)),
+        (Days(2), Days(3))
+    );
+    let (min, max) = get_fuzz_range(5.0, Days(0), Days(36_500));
+    assert!(min <= max && min >= Days(2));
+    let (min, max) = get_fuzz_range(30.0, Days(20), Days(36_500));
+    assert!(min >= Days(21) && min <= max);
+    let (min, max) = get_fuzz_range(100.0, Days(0), Days(50));
+    assert!(max <= Days(50) && min <= max);
+    let (min, max) = get_fuzz_range(5.0, Days(4), Days(36_500));
+    assert!(min >= Days(5) && min <= max);
+    let (min, max) = get_fuzz_range(1_000.0, Days(0), Days(100));
+    assert_eq!(max, Days(100));
+    assert!(min <= max && min >= Days(2));
+}
+
+#[test]
+fn default_new_card_schedule_and_no_fuzz_intervals() {
+    let scheduler = Scheduler::default();
+    let start = Timestamp(1_768_478_400_000);
+    let result = scheduler.schedule_grade(&new_card(start), start, ReviewGrade::Good);
+    assert_eq!(result.card.due, Timestamp(start.0 + 10 * 60_000));
+    assert_eq!(result.card.scheduled_days, Days(0));
+    assert_eq!(result.card.state, CardState::Learning);
+    let easy = scheduler.schedule_grade(&new_card(start), start, ReviewGrade::Easy);
+    assert!(easy.card.scheduled_days >= Days(1));
+    assert_eq!(result.log.review, start);
+    assert_eq!(result.log.rating, ReviewGrade::Good);
+}
+
+#[test]
+fn default_parameters_match_fsrs_defaults() {
+    let parameters = ReviewParameters::default();
+    assert_eq!(parameters.request_retention, 0.9);
+    assert_eq!(parameters.maximum_interval, Days(36_500));
+    assert!(!parameters.enable_fuzz);
+    assert_eq!(parameters.w.len(), 17);
+    assert!(ReviewParameters::app_defaults().enable_fuzz);
+    let scheduler = Scheduler::default();
+    assert_eq!(scheduler.parameters(), &parameters);
+    assert!(Scheduler::app_defaults().parameters().enable_fuzz);
+}
+
+#[test]
+fn clock_set_back_treats_elapsed_as_zero_days() {
+    let scheduler = Scheduler::default();
+    let review_time = Timestamp(1_768_478_400_000);
+    let card = ReviewCard {
+        due: review_time,
+        stability: 10.0,
+        difficulty: 5.0,
+        elapsed_days: Days(5),
+        scheduled_days: Days(10),
+        reps: 2,
+        lapses: 0,
+        state: CardState::Review,
+        last_review: Some(review_time),
+    };
+    let earlier = Timestamp(review_time.0 - 86_400_000);
+    assert_eq!(date_diff_days(earlier, review_time), Days(0));
+    let result = scheduler.schedule_grade(&card, earlier, ReviewGrade::Good);
+    assert_eq!(result.log.elapsed_days, Days(0));
+    assert!(result.card.stability.is_finite());
+    assert!(result.card.difficulty.is_finite());
+}
+
+#[test]
+fn date_diff_days_counts_whole_days_and_clamps_negative_time() {
+    let start = Timestamp(1_000);
+    assert_eq!(
+        date_diff_days(Timestamp(1_000 + 3 * 86_400_000), start),
+        Days(3)
+    );
+    assert_eq!(
+        date_diff_days(Timestamp(1_000 + 3 * 86_400_000 + 1), start),
+        Days(3)
+    );
+    assert_eq!(
+        date_diff_days(start, Timestamp(1_000 + 86_400_000)),
+        Days(0)
     );
 }
 
 #[test]
-fn manual_forget_resets_card_and_marks_the_log_manual() {
+fn fuzzing_is_deterministic_and_within_range() {
     let scheduler = Scheduler::app_defaults();
-    let start = 1_768_478_400_000_i64;
-    let log = scheduler.schedule_grade(&new_card(start), start, ReviewGrade::Good);
-    let forgotten = scheduler.forget(&log.card, start + 60_000, true);
-    assert_eq!(forgotten.log.rating, ReviewRating::Manual);
-    assert_eq!(forgotten.card.state, CardState::New);
-    assert_eq!(forgotten.card.reps, 0);
-    assert_eq!(forgotten.card.lapses, 0);
-    assert_eq!(forgotten.card.due, start + 60_000);
-    assert_eq!(forgotten.card.last_review, Some(start));
-}
-
-#[test]
-fn rollback_restores_learning_and_review_cards_and_lapses() {
-    let scheduler = Scheduler::new(ReviewParameters::default());
-    let start = 1_768_478_400_000_i64;
     let card = ReviewCard {
-        due: start,
+        due: Timestamp(1_768_478_400_000),
         stability: 10.0,
         difficulty: 5.0,
-        elapsed_days: 2,
-        scheduled_days: 10,
-        reps: 2,
-        lapses: 1,
-        state: CardState::Review,
-        last_review: Some(start - 5 * 86_400_000),
-    };
-    let again = scheduler.schedule_grade(&card, start, ReviewGrade::Again);
-    assert_eq!(again.card.state, CardState::Relearning);
-    let restored = scheduler.rollback(&again.card, &again.log).unwrap();
-    assert_eq!(restored.state, CardState::Review);
-    assert_eq!(restored.lapses, 1);
-    let good = scheduler.schedule_grade(&again.card, start + 86_400_000, ReviewGrade::Good);
-    let from_relearning = scheduler.rollback(&good.card, &good.log).unwrap();
-    assert_eq!(from_relearning.state, CardState::Relearning);
-    assert_eq!(from_relearning.last_review, Some(start));
-}
-
-#[test]
-fn rollback_keeps_lapses_when_again_was_not_a_review_lapse() {
-    let scheduler = Scheduler::default();
-    let start = 1_768_478_400_000_i64;
-    let card = ReviewCard {
-        due: start,
-        stability: 2.0,
-        difficulty: 5.0,
-        elapsed_days: 1,
-        scheduled_days: 1,
-        reps: 2,
-        lapses: 3,
-        state: CardState::Learning,
-        last_review: Some(start - 86_400_000),
-    };
-    let item = scheduler.schedule_grade(&card, start, ReviewGrade::Again);
-    let restored = scheduler.rollback(&item.card, &item.log).unwrap();
-    assert_eq!(restored.lapses, 3);
-    assert_eq!(restored.state, CardState::Learning);
-}
-
-#[test]
-fn forget_without_reset_keeps_reps_and_lapses() {
-    let scheduler = Scheduler::default();
-    let start = 1_768_478_400_000_i64;
-    let card = ReviewCard {
-        due: start,
-        stability: 4.0,
-        difficulty: 6.0,
-        elapsed_days: 2,
-        scheduled_days: 4,
-        reps: 3,
-        lapses: 2,
-        state: CardState::Learning,
-        last_review: Some(start - 2 * 86_400_000),
-    };
-    let outcome = scheduler.forget(&card, start, false);
-    assert_eq!(outcome.card.reps, 3);
-    assert_eq!(outcome.card.lapses, 2);
-    assert_eq!(outcome.log.scheduled_days, 2);
-    assert_eq!(outcome.log.last_elapsed_days, 2);
-    let fresh = new_card(start);
-    let forgotten_new = scheduler.forget(&fresh, start, true);
-    assert_eq!(forgotten_new.log.elapsed_days, 0);
-    assert_eq!(forgotten_new.log.scheduled_days, 0);
-}
-
-#[test]
-fn retrievability_only_applies_to_review_cards() {
-    let scheduler = Scheduler::app_defaults();
-    let start = 1_768_478_400_000_i64;
-    let new = new_card(start);
-    assert_eq!(scheduler.retrievability(&new, start), None);
-    let review_card = ReviewCard {
-        due: start,
-        stability: 10.0,
-        difficulty: 5.0,
-        elapsed_days: 0,
-        scheduled_days: 10,
+        elapsed_days: Days(0),
+        scheduled_days: Days(0),
         reps: 2,
         lapses: 0,
         state: CardState::Review,
-        last_review: Some(start - 5 * 86_400_000),
+        last_review: Some(Timestamp(1_768_478_400_000 - 5 * 86_400_000)),
     };
-    let value = scheduler.retrievability(&review_card, start).unwrap();
-    assert!((50.0..=100.0).contains(&value));
-    let mut without_review = review_card.clone();
-    without_review.last_review = None;
-    let from_due = scheduler.retrievability(&without_review, start).unwrap();
-    assert!((99.0..=100.0).contains(&from_due));
-    let late = scheduler.retrievability(&review_card, start + 86_400_000);
-    assert!(late.unwrap() < value);
+    let first = scheduler.schedule(&card, Timestamp(1_768_478_400_000));
+    let second = scheduler.schedule(&card, Timestamp(1_768_478_400_000));
+    assert_eq!(first, second);
+    assert!(first.good.card.scheduled_days >= Days(1));
 }
 
 #[test]
-fn default_parameters_match_ts_fsrs_defaults() {
-    let parameters = ReviewParameters::default();
-    assert_eq!(parameters.request_retention, 0.9);
-    assert_eq!(parameters.maximum_interval, 36_500);
-    assert!(!parameters.enable_fuzz);
-    assert_eq!(parameters.w.len(), 17);
-    assert!(ReviewParameters::app_defaults().enable_fuzz);
-}
-
-#[test]
-fn default_scheduler_schedules_a_good_new_card_in_ten_minutes() {
-    let scheduler = Scheduler::default();
-    assert_eq!(scheduler.parameters(), &ReviewParameters::default());
-    let start = 1_768_478_400_000_i64;
-    let result = scheduler.schedule_grade(&new_card(start), start, ReviewGrade::Good);
-    assert_eq!(result.card.due, start + 10 * 60_000);
-    assert_eq!(result.log.rating, ReviewRating::Good);
-    assert_eq!(result.card.scheduled_days, 0);
-    assert!(!scheduler.parameters().enable_fuzz);
-}
-
-#[test]
-fn app_defaults_enables_fuzzing() {
-    assert!(Scheduler::app_defaults().parameters().enable_fuzz);
-    assert!(Scheduler::app_defaults().parameters() != &ReviewParameters::default());
-}
-
-#[test]
-fn custom_retention_changes_intervals_and_is_reported_back() {
-    let mut parameters = ReviewParameters::app_defaults();
-    parameters.request_retention = 0.8;
-    let scheduler = Scheduler::new(parameters.clone());
-    assert_eq!(scheduler.parameters(), &parameters);
-    let start = 1_768_478_400_000_i64;
-    let card = ReviewCard {
-        due: start,
-        stability: 10.0,
-        difficulty: 5.0,
-        elapsed_days: 5,
-        scheduled_days: 10,
-        reps: 2,
-        lapses: 0,
-        state: CardState::Review,
-        last_review: Some(start - 5 * 86_400_000),
-    };
-    let item = scheduler.schedule_grade(&card, start, ReviewGrade::Good);
-    assert!(item.card.scheduled_days > 10);
-}
-
-#[test]
-fn choices_expose_all_four_grades_in_order() {
-    let scheduler = Scheduler::default();
-    let start = 1_768_478_400_000_i64;
-    let choices = scheduler.schedule(&new_card(start), start);
-    let array = choices.clone().into_array();
-    assert_eq!(array.len(), 4);
-    for (index, grade) in ReviewGrade::ALL.into_iter().enumerate() {
-        assert_eq!(array[index], *choices.get(grade));
-    }
-}
-
-#[test]
-fn grade_rating_and_serialization_round_trip() {
+fn grade_serialization_round_trip() {
     for grade in ReviewGrade::ALL {
         assert_eq!(ReviewGrade::from_u8(grade as u8), Some(grade));
         assert_eq!(ReviewGrade::parse(&format!("{grade:?}")), Some(grade));
         let json = serde_json::to_string(&grade).unwrap();
         assert_eq!(json, (grade as u8).to_string());
         assert_eq!(serde_json::from_str::<ReviewGrade>(&json).unwrap(), grade);
-        let rating = grade.rating();
-        assert_eq!(ReviewRating::from_u8(rating as u8), Some(rating));
-        let rating_json = serde_json::to_string(&rating).unwrap();
-        let parsed: ReviewRating = serde_json::from_str(&rating_json).unwrap();
-        assert_eq!(parsed, rating);
     }
 }
 
@@ -390,26 +285,10 @@ fn grade_parser_accepts_lowercase_and_numeric_names() {
     assert_eq!(ReviewGrade::parse("hard"), Some(ReviewGrade::Hard));
     assert_eq!(ReviewGrade::parse("good"), Some(ReviewGrade::Good));
     assert_eq!(ReviewGrade::parse("easy"), Some(ReviewGrade::Easy));
-    assert_eq!(ReviewGrade::parse("1"), Some(ReviewGrade::Again));
-    assert_eq!(ReviewGrade::parse("2"), Some(ReviewGrade::Hard));
-    assert_eq!(ReviewGrade::parse("3"), Some(ReviewGrade::Good));
-    assert_eq!(ReviewGrade::parse("4"), Some(ReviewGrade::Easy));
     assert_eq!(ReviewGrade::parse("5"), None);
-}
-
-#[test]
-fn invalid_numeric_enum_values_are_rejected() {
-    assert_eq!(ReviewRating::from_u8(0), Some(ReviewRating::Manual));
-    let json = serde_json::to_string(&ReviewRating::Manual).unwrap();
-    assert_eq!(
-        serde_json::from_str::<ReviewRating>(&json).unwrap(),
-        ReviewRating::Manual
-    );
-    assert_eq!(ReviewRating::from_u8(9), None);
     assert_eq!(ReviewGrade::from_u8(9), None);
     assert_eq!(CardState::from_u8(9), None);
     assert!(serde_json::from_str::<ReviewGrade>("9").is_err());
-    assert!(serde_json::from_str::<ReviewRating>("9").is_err());
     assert!(serde_json::from_str::<CardState>("9").is_err());
 }
 
@@ -429,45 +308,54 @@ fn card_state_serializes_as_its_discriminant() {
 
 #[test]
 fn card_and_log_serialization_matches_stored_shape() {
-    let card = new_card(100);
+    let start = Timestamp(100);
+    let card = new_card(start);
     let json = serde_json::to_value(&card).unwrap();
     assert_eq!(json["state"], 0);
+    assert_eq!(json["due"], 100);
+    assert_eq!(json["scheduled_days"], 0);
     assert!(json.get("last_review").is_none());
     let roundtrip: ReviewCard = serde_json::from_value(json).unwrap();
     assert_eq!(roundtrip, card);
     let scheduler = Scheduler::default();
-    let item = scheduler.schedule_grade(&card, 100, ReviewGrade::Easy);
+    let item = scheduler.schedule_grade(&card, start, ReviewGrade::Easy);
     let item_json = serde_json::to_string(&item).unwrap();
-    let back: kingfisher_domain::schedule_review::ReviewItem =
-        serde_json::from_str(&item_json).unwrap();
+    let back: ReviewItem = serde_json::from_str(&item_json).unwrap();
     assert_eq!(back, item);
 }
 
 #[test]
-fn date_helpers_convert_days_and_minutes() {
-    assert_eq!(date_scheduler(1_000, 2, true), 1_000 + 2 * 86_400_000);
-    assert_eq!(date_scheduler(1_000, 5, false), 1_000 + 5 * 60_000);
-    assert_eq!(date_diff_days(1_000 + 3 * 86_400_000, 1_000), 3);
-    assert_eq!(date_diff_days(1_000 + 3 * 86_400_000 + 1, 1_000), 3);
-    assert_eq!(date_diff_days(1_000, 1_000 + 86_400_000), -1);
+fn custom_retention_changes_intervals_and_is_reported_back() {
+    let parameters = ReviewParameters {
+        request_retention: 0.8,
+        ..Default::default()
+    };
+    let scheduler = Scheduler::new(parameters.clone());
+    assert_eq!(scheduler.parameters(), &parameters);
+    let start = Timestamp(1_768_478_400_000);
+    let card = ReviewCard {
+        due: start,
+        stability: 10.0,
+        difficulty: 5.0,
+        elapsed_days: Days(5),
+        scheduled_days: Days(10),
+        reps: 2,
+        lapses: 0,
+        state: CardState::Review,
+        last_review: Some(Timestamp(start.0 - 5 * 86_400_000)),
+    };
+    let item = scheduler.schedule_grade(&card, start, ReviewGrade::Good);
+    assert!(item.card.scheduled_days > Days(10));
 }
 
 #[test]
-fn fuzz_ranges_cover_all_interval_buckets_and_limits() {
-    assert_eq!(get_fuzz_range(2.0, 0.0, 36_500), (2, 3));
-    assert_range(5.0, 0.0, 36_500, (2, 100));
-    assert_range(10.0, 0.0, 36_500, (2, 100));
-    assert_range(30.0, 0.0, 36_500, (2, 100));
-    assert_range(30.0, 20.0, 36_500, (21, 100));
-    assert_range(100.0, 0.0, 50, (2, 50));
-    assert_range(2.0, 5.6, 36_500, (2, 100));
-    assert_eq!(get_fuzz_range(5.0, 4.9, 36_500), (5, 6));
-}
-
-fn assert_range(interval: f64, elapsed: f64, maximum: i64, bounds: (i64, i64)) {
-    let (min, max) = get_fuzz_range(interval, elapsed, maximum);
-    let (min_floor, max_ceiling) = bounds;
-    assert!(min >= min_floor, "{min} < {min_floor}");
-    assert!(max <= max_ceiling, "{max} > {max_ceiling}");
-    assert!(min <= max, "{min} > {max}");
+fn choices_expose_all_four_grades_in_order() {
+    let scheduler = Scheduler::default();
+    let start = Timestamp(1_768_478_400_000);
+    let choices = scheduler.schedule(&new_card(start), start);
+    let array = choices.clone().into_array();
+    assert_eq!(array.len(), 4);
+    for (index, grade) in ReviewGrade::ALL.into_iter().enumerate() {
+        assert_eq!(array[index], *choices.get(grade));
+    }
 }

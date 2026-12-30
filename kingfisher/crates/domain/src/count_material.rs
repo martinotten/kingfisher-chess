@@ -1,9 +1,6 @@
 //! Material balance, captured pieces and material bar selection.
 
-use std::fmt;
-use std::str::FromStr;
-
-use shakmaty::{CastlingMode, Chess, fen::Fen};
+use shakmaty::{Board, Chess, Color, Position};
 
 /// Starting material for each side.
 const STARTING: PieceCounts = PieceCounts {
@@ -61,30 +58,6 @@ pub struct MaterialBalance {
     pub advantage: MaterialPoints,
 }
 
-/// Why material could not be counted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MaterialError {
-    /// The input is not a legal FEN position.
-    InvalidFen,
-}
-
-impl fmt::Display for MaterialError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("invalid FEN position")
-    }
-}
-
-impl std::error::Error for MaterialError {}
-
-/// Which side's bar is shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Player {
-    /// The white player's bar.
-    White,
-    /// The black player's bar.
-    Black,
-}
-
 /// Whether the bar shows current pieces or captured pieces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaterialView {
@@ -111,14 +84,11 @@ pub struct MaterialDisplay {
     pub label: Option<MaterialPoints>,
 }
 
-/// Counts material and captures for the given FEN.
-///
-/// # Errors
-///
-/// Returns [`MaterialError::InvalidFen`] when `fen` is not a legal position.
-pub fn count_material(fen: &str) -> Result<MaterialBalance, MaterialError> {
-    validate_fen(fen)?;
-    let (white, black) = scan_placement(fen);
+/// Counts material and captures for the given position.
+pub fn count_material(position: &Chess) -> MaterialBalance {
+    let board = position.board();
+    let white = counts(board, Color::White);
+    let black = counts(board, Color::Black);
     let difference = PieceDifference {
         pawns: signed(white.pawns, black.pawns),
         knights: signed(white.knights, black.knights),
@@ -133,43 +103,23 @@ pub fn count_material(fen: &str) -> Result<MaterialBalance, MaterialError> {
             + difference.rooks * 5
             + difference.queens * 9,
     );
-    Ok(MaterialBalance {
+    MaterialBalance {
         difference,
         captured_by_white: captured(&black),
         captured_by_black: captured(&white),
         advantage,
-    })
-}
-
-fn validate_fen(fen: &str) -> Result<(), MaterialError> {
-    let parsed = Fen::from_str(fen.trim()).map_err(|_| MaterialError::InvalidFen)?;
-    let mode = CastlingMode::detect(parsed.as_setup());
-    parsed
-        .into_position::<Chess>(mode)
-        .map_err(|_| MaterialError::InvalidFen)?;
-    Ok(())
-}
-
-fn scan_placement(fen: &str) -> (PieceCounts, PieceCounts) {
-    let mut white = PieceCounts::default();
-    let mut black = PieceCounts::default();
-    let placement = fen.split_whitespace().next().unwrap_or("");
-    for symbol in placement.chars() {
-        match symbol {
-            'P' => white.pawns += 1,
-            'N' => white.knights += 1,
-            'B' => white.bishops += 1,
-            'R' => white.rooks += 1,
-            'Q' => white.queens += 1,
-            'p' => black.pawns += 1,
-            'n' => black.knights += 1,
-            'b' => black.bishops += 1,
-            'r' => black.rooks += 1,
-            'q' => black.queens += 1,
-            _ => {}
-        }
     }
-    (white, black)
+}
+
+fn counts(board: &Board, color: Color) -> PieceCounts {
+    let side = board.by_color(color);
+    PieceCounts {
+        pawns: board.pawns().intersect(side).count() as u32,
+        knights: board.knights().intersect(side).count() as u32,
+        bishops: board.bishops().intersect(side).count() as u32,
+        rooks: board.rooks().intersect(side).count() as u32,
+        queens: board.queens().intersect(side).count() as u32,
+    }
 }
 
 fn signed(white: u32, black: u32) -> i32 {
@@ -189,15 +139,15 @@ fn captured(remaining: &PieceCounts) -> PieceCounts {
 /// Selects the piece counts shown in one player's material bar.
 pub fn select_material_display(
     balance: &MaterialBalance,
-    player: Player,
+    player: Color,
     view: MaterialView,
 ) -> MaterialDisplay {
     let label = ahead(balance.advantage, player).then_some(balance.advantage);
     match view {
         MaterialView::Captured => {
             let source = match player {
-                Player::White => balance.captured_by_white,
-                Player::Black => balance.captured_by_black,
+                Color::White => balance.captured_by_white,
+                Color::Black => balance.captured_by_black,
             };
             MaterialDisplay {
                 pawns: source.pawns,
@@ -222,16 +172,16 @@ pub fn select_material_display(
     }
 }
 
-fn ahead(advantage: MaterialPoints, player: Player) -> bool {
+fn ahead(advantage: MaterialPoints, player: Color) -> bool {
     match player {
-        Player::White => advantage.0 > 0,
-        Player::Black => advantage.0 < 0,
+        Color::White => advantage.0 > 0,
+        Color::Black => advantage.0 < 0,
     }
 }
 
-fn shown_difference(value: i32, player: Player) -> u32 {
+fn shown_difference(value: i32, player: Color) -> u32 {
     match player {
-        Player::White => value.max(0) as u32,
-        Player::Black => value.min(0).unsigned_abs(),
+        Color::White => value.max(0) as u32,
+        Color::Black => value.min(0).unsigned_abs(),
     }
 }

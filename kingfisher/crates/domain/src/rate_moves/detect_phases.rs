@@ -2,11 +2,6 @@
 
 use shakmaty::{Bitboard, Chess, Position, Rank, Square};
 
-/// Translation key for the middlegame divider.
-pub const MIDDLEGAME_LABEL_KEY: &str = "Board.Analysis.Middlegame";
-/// Translation key for the endgame divider.
-pub const ENDGAME_LABEL_KEY: &str = "Board.Analysis.Endgame";
-
 /// Phase of a game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GamePhase {
@@ -16,17 +11,6 @@ pub enum GamePhase {
     Middlegame,
     /// Endgame.
     Endgame,
-}
-
-impl GamePhase {
-    /// Reference-line translation key; the opening has no divider.
-    pub fn label_key(self) -> Option<&'static str> {
-        match self {
-            Self::Opening => None,
-            Self::Middlegame => Some(MIDDLEGAME_LABEL_KEY),
-            Self::Endgame => Some(ENDGAME_LABEL_KEY),
-        }
-    }
 }
 
 /// Zero-based move indices where the middlegame and endgame start.
@@ -57,14 +41,12 @@ impl GamePhases {
             markers.push(PhaseMarker {
                 phase: GamePhase::Middlegame,
                 ply,
-                label_key: MIDDLEGAME_LABEL_KEY,
             });
         }
         if let Some(ply) = self.endgame_ply {
             markers.push(PhaseMarker {
                 phase: GamePhase::Endgame,
                 ply,
-                label_key: ENDGAME_LABEL_KEY,
             });
         }
         markers
@@ -78,8 +60,6 @@ pub struct PhaseMarker {
     pub phase: GamePhase,
     /// Zero-based chart index.
     pub ply: usize,
-    /// Translation key for the divider label.
-    pub label_key: &'static str,
 }
 
 /// Number of pieces that are neither pawns nor kings.
