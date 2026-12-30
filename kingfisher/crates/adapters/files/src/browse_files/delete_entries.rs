@@ -7,12 +7,12 @@ use kingfisher_app::browse_files::{BrowseError, EntryPath};
 
 use super::DiskShelf;
 use super::resolve_entry::{
-    clear_cache, resolve_entry, sidecar_absolute, sidecar_path, sidecar_present,
+    clear_cache, locate_entry, sidecar_absolute, sidecar_path, sidecar_present,
 };
 
 /// Adds the sidecar to the file's trash targets when it exists.
 pub(super) fn delete(shelf: &DiskShelf, path: &EntryPath) -> Result<(), BrowseError> {
-    let (absolute, metadata) = resolve_entry(shelf, path)?;
+    let (absolute, metadata) = locate_entry(shelf, path)?;
     let mut targets = vec![(path.clone(), absolute.clone())];
     if metadata.is_file() {
         let info_abs = sidecar_absolute(&absolute);

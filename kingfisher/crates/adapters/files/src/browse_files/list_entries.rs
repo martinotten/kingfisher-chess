@@ -1,127 +1,117 @@
-//! Recursive listing with lazy, stamp-keyed game counts.
+//! Metadata-only directory listing with hidden, link and error handling.
 
-use std::ffi::OsStr;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::fs::{self, DirEntry, ReadDir};
+use std::path::Path;
 
-use crate::write_atomically::read_with_stamp;
-use kingfisher_app::browse_files::{BrowseError, EntryPath, FileEntry, FileKind, sort_entries};
+use kingfisher_app::browse_files::{BrowseError, EntryPath, EntryStatus, FileEntry, FileKind};
 
 use super::DiskShelf;
 use super::edit_info::read_sidecar;
-use super::resolve_entry::{cached_count, child_path, ensure_root, map_io_error, store_count};
+use super::resolve_entry::{child_path, ensure_root, map_io_error};
 
-struct ListContext<'a> {
-    shelf: &'a DiskShelf,
-    count_games: fn(&str) -> usize,
+pub(super) enum FolderListing {
+    Children(Vec<FileEntry>),
+    Unreadable,
+    Missing,
 }
 
-struct ListedItem {
-    name: String,
-    path: PathBuf,
-}
-
-/// Lists the tree below the shelf root, skipping symbolic links.
-pub(super) fn list(
-    shelf: &DiskShelf,
-    count_games: fn(&str) -> usize,
-) -> Result<Vec<FileEntry>, BrowseError> {
+/// Lists entries below the root without opening any PGN file.
+pub(super) fn list(shelf: &DiskShelf) -> Result<Vec<FileEntry>, BrowseError> {
     ensure_root(shelf)?;
-    let context = ListContext { shelf, count_games };
-    let mut entries = list_folder(&context, &shelf.root, &EntryPath::root())?;
-    sort_entries(&mut entries);
-    Ok(entries)
+    let read_dir = fs::read_dir(&shelf.root).map_err(map_io_error)?;
+    Ok(list_read_dir(shelf, read_dir, &EntryPath::root()))
 }
 
-fn list_folder(
-    context: &ListContext<'_>,
-    dir: &Path,
-    relative: &EntryPath,
-) -> Result<Vec<FileEntry>, BrowseError> {
-    let read_dir = fs::read_dir(dir).map_err(map_io_error)?;
+fn list_read_dir(shelf: &DiskShelf, read_dir: ReadDir, parent: &EntryPath) -> Vec<FileEntry> {
     let mut entries = Vec::new();
-    for item in read_dir {
-        let item = item.map_err(map_io_error)?;
-        let file_type = item.file_type().map_err(map_io_error)?;
-        if file_type.is_symlink() {
-            continue;
-        }
-        let Some(name) = item.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        let path = item.path();
-        if file_type.is_dir() {
-            push_folder(context, relative, &ListedItem { name, path }, &mut entries)?;
-        } else if file_type.is_file() && is_pgn(&path) {
-            push_file(context, relative, &ListedItem { name, path }, &mut entries)?;
+    for item in read_dir.flatten() {
+        if let Some(entry) = listed_entry(shelf, &item, parent) {
+            entries.push(entry);
         }
     }
-    Ok(entries)
+    entries
 }
 
-fn push_folder(
-    context: &ListContext<'_>,
+fn listed_entry(shelf: &DiskShelf, item: &DirEntry, parent: &EntryPath) -> Option<FileEntry> {
+    let name = item.file_name().to_str().map(str::to_owned)?;
+    if name.starts_with('.') {
+        return None;
+    }
+    let file_type = item.file_type().ok()?;
+    let path = item.path();
+    if file_type.is_symlink() {
+        let target = fs::metadata(&path).ok()?;
+        if target.is_file() && is_pgn(&path) {
+            return listed_file(parent, &name, &path);
+        }
+        return None;
+    }
+    if file_type.is_dir() {
+        return listed_folder(shelf, parent, name, &path);
+    }
+    if file_type.is_file() {
+        return is_pgn(&path)
+            .then(|| listed_file(parent, &name, &path))
+            .flatten();
+    }
+    None
+}
+
+pub(super) fn listed_folder(
+    shelf: &DiskShelf,
     parent: &EntryPath,
-    item: &ListedItem,
-    entries: &mut Vec<FileEntry>,
-) -> Result<(), BrowseError> {
-    let relative = child_path(parent, &item.name)?;
-    let children = list_folder(context, &item.path, &relative)?;
-    entries.push(FileEntry {
+    name: String,
+    path: &Path,
+) -> Option<FileEntry> {
+    let relative = child_path(parent, &name).ok()?;
+    let (children, status) = match folder_listing(shelf, path, &relative) {
+        FolderListing::Missing => return None,
+        FolderListing::Unreadable => (Vec::new(), EntryStatus::Unreadable),
+        FolderListing::Children(children) => (children, EntryStatus::Readable),
+    };
+    Some(FileEntry {
         path: relative,
-        name: item.name.clone(),
+        name,
         kind: FileKind::Folder,
         tags: Vec::new(),
-        game_count: 0,
+        game_count: None,
+        status,
         children,
-    });
-    Ok(())
+    })
 }
 
-fn push_file(
-    context: &ListContext<'_>,
-    parent: &EntryPath,
-    item: &ListedItem,
-    entries: &mut Vec<FileEntry>,
-) -> Result<(), BrowseError> {
-    let stem = Path::new(&item.name)
-        .file_stem()
-        .and_then(OsStr::to_str)
-        .unwrap_or(item.name.as_str())
-        .to_owned();
-    let relative = child_path(parent, &item.name)?;
-    let (kind, tags) = read_sidecar(&item.path);
-    let game_count = count_games_at(context.shelf, &item.path, context.count_games);
-    entries.push(FileEntry {
+fn folder_listing(shelf: &DiskShelf, path: &Path, relative: &EntryPath) -> FolderListing {
+    match fs::read_dir(path) {
+        Ok(read_dir) => FolderListing::Children(list_read_dir(shelf, read_dir, relative)),
+        Err(error) => classify_read_error(error.kind()),
+    }
+}
+
+pub(super) fn classify_read_error(kind: std::io::ErrorKind) -> FolderListing {
+    if kind == std::io::ErrorKind::NotFound {
+        FolderListing::Missing
+    } else {
+        FolderListing::Unreadable
+    }
+}
+
+fn listed_file(parent: &EntryPath, name: &str, path: &Path) -> Option<FileEntry> {
+    let stem = Path::new(name).file_stem()?.to_str()?.to_owned();
+    let relative = child_path(parent, name).ok()?;
+    let (kind, tags) = read_sidecar(path);
+    Some(FileEntry {
         path: relative,
         name: stem,
         kind,
         tags,
-        game_count,
+        game_count: None,
+        status: EntryStatus::Readable,
         children: Vec::new(),
-    });
-    Ok(())
+    })
 }
 
 fn is_pgn(path: &Path) -> bool {
     path.extension()
-        .and_then(OsStr::to_str)
+        .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("pgn"))
-}
-
-pub(super) fn count_games_at(
-    shelf: &DiskShelf,
-    path: &Path,
-    count_games: fn(&str) -> usize,
-) -> usize {
-    let Ok((bytes, stamp)) = read_with_stamp(path) else {
-        return 0;
-    };
-    if let Some(count) = cached_count(shelf, path, &stamp) {
-        return count;
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    let count = count_games(&text);
-    store_count(shelf, path, stamp, count);
-    count
 }

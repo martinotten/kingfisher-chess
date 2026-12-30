@@ -3220,6 +3220,7 @@ version = "0.1.0"
 dependencies = [
  "kingfisher-app",
  "kingfisher-domain",
+ "same-file",
  "serde",
  "serde_json",
  "sha2 0.10.9",

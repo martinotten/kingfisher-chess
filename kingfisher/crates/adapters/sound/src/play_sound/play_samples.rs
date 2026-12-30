@@ -2,17 +2,13 @@
 
 use std::sync::Arc;
 
+use rodio::MixerDeviceSink;
 use rodio::buffer::SamplesBuffer;
 use rodio::mixer::Mixer;
 use rodio::source::Source;
-use rodio::{DeviceSinkBuilder, MixerDeviceSink};
 
-use super::decode_audio::DecodedAudio;
+use super::DecodedAudio;
 use kingfisher_app::play_sound::Sound;
-
-/// The default output device could not be opened; playback stays silent.
-#[derive(Debug)]
-pub(super) struct AudioUnavailable;
 
 /// Destination that renders one decoded clip without blocking the caller.
 pub(super) trait AudioSink: Send {
@@ -48,10 +44,4 @@ impl AudioSink for MixerOutput {
             .amplify(volume);
         self.mixer.add(source);
     }
-}
-
-/// Opens the default audio device; failure is reported only to the worker.
-pub(super) fn open_output() -> Result<Box<dyn AudioSink>, AudioUnavailable> {
-    let device = DeviceSinkBuilder::open_default_sink().map_err(|_| AudioUnavailable)?;
-    Ok(MixerOutput::boxed(device.mixer().clone(), Some(device)))
 }

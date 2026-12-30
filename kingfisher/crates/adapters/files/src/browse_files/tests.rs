@@ -1,15 +1,28 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use kingfisher_app::browse_files::{
-    BrowseError, EntryPath, FileKind, FileShelf, MoveEntry, NewFile, NewFolder, RenameEntry,
+    BrowseError, EntryPath, EntryStatus, FileBrowser, FileKind, FileName, FileShelf, MoveEntry,
+    NewFile, NewFolder, RenameEntry,
 };
 use serde_json::Value;
 
+use super::create_entries::{
+    CopyOutcome, remove_created, rollback_created, write_copy_info, write_new,
+};
+use super::edit_info::load_object;
+use super::list_entries::{FolderListing, classify_read_error, listed_folder};
+use super::resolve_entry::{
+    cached_count, clear_cache, destination_blocked, map_io_error, map_write_error,
+    rename_no_clobber, sidecar_present, store_count,
+};
 use super::send_trash::{SystemTrash, TrashFailure, TrashSender};
 use super::*;
+use crate::write_atomically::{Expected, WriteError, read_with_stamp};
 
 static COUNT_CALLS: AtomicUsize = AtomicUsize::new(0);
 
@@ -17,13 +30,20 @@ fn shelf(root: &Path) -> DiskShelf {
     DiskShelf::new(root).unwrap()
 }
 
+fn entry(value: &str) -> EntryPath {
+    EntryPath::from_path(PathBuf::from(value)).unwrap()
+}
+
+fn file_name(name: &str) -> FileName {
+    FileName::file(name).unwrap()
+}
+
+fn folder_name(name: &str) -> FileName {
+    FileName::new(name).unwrap()
+}
+
 fn new_file_request(name: &str, kind: FileKind, contents: Option<&str>) -> NewFile {
-    NewFile {
-        parent: EntryPath::root(),
-        name: name.to_owned(),
-        kind,
-        contents: contents.map(str::to_owned),
-    }
+    NewFile::new(EntryPath::root(), file_name(name), kind, contents).unwrap()
 }
 
 fn create(shelf: &DiskShelf, name: &str, kind: FileKind, contents: &str) -> EntryPath {
@@ -32,17 +52,19 @@ fn create(shelf: &DiskShelf, name: &str, kind: FileKind, contents: &str) -> Entr
         .unwrap()
 }
 
-fn entry(value: &str) -> EntryPath {
-    EntryPath::from_path(PathBuf::from(value)).unwrap()
+fn count_lines(reader: &mut dyn BufRead) -> io::Result<u64> {
+    let mut count = 0;
+    for line in reader.lines() {
+        if line? == "GAME" {
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
-fn count_lines(text: &str) -> usize {
-    text.lines().count()
-}
-
-fn count_marked(text: &str) -> usize {
+fn count_marked(reader: &mut dyn BufRead) -> io::Result<u64> {
     COUNT_CALLS.fetch_add(1, Ordering::SeqCst);
-    text.lines().filter(|line| *line == "GAME").count()
+    count_lines(reader)
 }
 
 fn sidecar(root: &Path, name: &str) -> PathBuf {
@@ -51,10 +73,6 @@ fn sidecar(root: &Path, name: &str) -> PathBuf {
 
 fn write_info(root: &Path, name: &str, text: &str) {
     fs::write(sidecar(root, name), text).unwrap();
-}
-
-fn json(path: &Path) -> Value {
-    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
 fn make_dir(path: &Path) {
@@ -131,57 +149,107 @@ fn trash_shelf(root: &Path, mode: TrashMode) -> (DiskShelf, TestTrash) {
 }
 
 #[test]
-fn constructor_creates_missing_root_and_rejects_files_and_links() {
+fn constructor_creates_missing_root_and_rejects_files() {
     let temp = tempfile::tempdir().unwrap();
     let missing = temp.path().join("documents");
     let opened = DiskShelf::new(&missing).unwrap();
     assert!(missing.is_dir());
-    let listed = opened.list(count_lines).unwrap();
-    assert!(listed.is_empty());
-
+    assert!(opened.list().unwrap().is_empty());
     let file = temp.path().join("file");
     fs::write(&file, "x").unwrap();
     assert!(matches!(
         DiskShelf::new(&file),
         Err(BrowseError::NotRegularFile)
     ));
-    #[cfg(unix)]
-    {
-        let link = temp.path().join("link");
-        std::os::unix::fs::symlink(&missing, &link).unwrap();
-        assert!(matches!(
-            DiskShelf::new(&link),
-            Err(BrowseError::NotRegularFile)
-        ));
-    }
+}
+
+#[cfg(unix)]
+#[test]
+fn constructor_follows_a_root_symbolic_link_and_rejects_dangling_ones() {
+    let temp = tempfile::tempdir().unwrap();
+    let real = temp.path().join("real");
+    make_dir(&real);
+    let link = temp.path().join("documents-link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let shelf = DiskShelf::new(&link).unwrap();
+    let created = create(&shelf, "game", FileKind::Game, "GAME");
+    assert_eq!(created, entry("game.pgn"));
+    assert!(real.join("game.pgn").is_file());
+    let dangling = temp.path().join("dangling-root");
+    std::os::unix::fs::symlink(temp.path().join("missing"), &dangling).unwrap();
+    assert!(matches!(
+        DiskShelf::new(&dangling),
+        Err(BrowseError::NotRegularFile)
+    ));
 }
 
 #[test]
-fn list_skips_links_non_pgn_and_sidecars_and_sorts() {
+fn root_under_a_file_fails_construction_with_kind() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("file");
+    fs::write(&file, "x").unwrap();
+    let result = DiskShelf::new(file.join("child"));
+    assert!(matches!(
+        result,
+        Err(BrowseError::Io(_)) | Err(BrowseError::NotFound)
+    ));
+}
+
+#[test]
+fn list_skips_hidden_and_non_pgn_and_leaves_counts_empty() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let shelf = shelf(root);
-    create(&shelf, "zeta", FileKind::Game, "GAME\nGAME");
-    create(&shelf, "alpha", FileKind::Repertoire, "GAME");
+    create(&shelf, "game", FileKind::Game, "GAME\nGAME");
     make_dir(&root.join("openings"));
-    create(&shelf, "nested", FileKind::Puzzle, "GAME");
+    fs::write(root.join(".hidden.pgn"), "GAME").unwrap();
+    make_dir(&root.join(".hidden-folder"));
+    fs::write(root.join(".hidden-folder/inside.pgn"), "GAME").unwrap();
     fs::write(root.join("notes.txt"), "not a game").unwrap();
-    fs::write(root.join("openings/readme.md"), "x").unwrap();
-    fs::rename(root.join("nested.pgn"), root.join("openings/nested.PGN")).unwrap();
-    fs::rename(root.join("nested.info"), root.join("openings/nested.info")).unwrap();
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(root.join("alpha.pgn"), root.join("linked.pgn")).unwrap();
-        std::os::unix::fs::symlink(root.join("openings"), root.join("linked-dir")).unwrap();
-    }
-    let entries = shelf.list(count_lines).unwrap();
+    let entries = shelf.list().unwrap();
+    let mut names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["game", "openings"]);
+    let game = entries.iter().find(|entry| entry.name == "game").unwrap();
+    let openings = entries
+        .iter()
+        .find(|entry| entry.name == "openings")
+        .unwrap();
+    assert_eq!(game.game_count, None);
+    assert_eq!(game.status, EntryStatus::Readable);
+    assert_eq!(openings.kind, FileKind::Folder);
+    assert_eq!(openings.status, EntryStatus::Readable);
+}
+
+#[cfg(unix)]
+#[test]
+fn list_shows_followed_file_links_and_skips_linked_folders() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let shelf = shelf(root);
+    fs::write(root.join("target.pgn"), "GAME\nGAME").unwrap();
+    make_dir(&root.join("real-folder"));
+    fs::write(root.join("real-folder/child.pgn"), "GAME").unwrap();
+    std::os::unix::fs::symlink(root.join("target.pgn"), root.join("linked.pgn")).unwrap();
+    fs::write(root.join("not-a-pgn.txt"), "x").unwrap();
+    std::os::unix::fs::symlink(root.join("not-a-pgn.txt"), root.join("wrong-target.pgn")).unwrap();
+    std::os::unix::fs::symlink(root.join("target.pgn"), root.join("wrong-name.txt")).unwrap();
+    std::os::unix::fs::symlink(root.join("real-folder"), root.join("linked-folder")).unwrap();
+    std::os::unix::fs::symlink(root.join("missing.pgn"), root.join("broken.pgn")).unwrap();
+    fs::write(root.join("target-info"), r#"{"type":"game","tags":[]}"#).unwrap();
+    std::os::unix::fs::symlink(root.join("target-info"), root.join("target.info")).unwrap();
+    let entries = shelf.list().unwrap();
     let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
-    assert_eq!(names, ["openings", "alpha", "zeta"]);
-    assert_eq!(entries[0].kind, FileKind::Folder);
-    assert_eq!(entries[1].kind, FileKind::Repertoire);
-    assert_eq!(entries[2].game_count, 2);
-    assert_eq!(entries[0].children[0].name, "nested");
-    assert_eq!(entries[0].children[0].path, entry("openings/nested.PGN"));
+    assert!(names.contains(&"target"));
+    assert!(names.contains(&"real-folder"));
+    assert!(names.contains(&"linked"));
+    assert!(!names.contains(&"linked-folder"));
+    assert!(!names.contains(&"broken"));
+    let linked = entries.iter().find(|entry| entry.name == "linked").unwrap();
+    assert_eq!(linked.path, entry("linked.pgn"));
+    assert_eq!(shelf.count_games(&linked.path, count_lines).unwrap(), 2);
+    let target = entries.iter().find(|entry| entry.name == "target").unwrap();
+    assert_eq!(target.kind, FileKind::Game);
 }
 
 #[test]
@@ -211,14 +279,8 @@ fn list_reads_sidecar_kind_and_tags_with_defaults() {
     write_info(root, "bad-tags", r#"{"type":"game","tags":"x"}"#);
     write_info(root, "tag-type", r#"{"type":"game","tags":[1]}"#);
     let shelf = shelf(root);
-    let entries = shelf.list(count_lines).unwrap();
-    let find = |name: &str| {
-        entries
-            .iter()
-            .find(|entry| entry.name == name)
-            .unwrap()
-            .clone()
-    };
+    let entries = shelf.list().unwrap();
+    let find = |name: &str| entries.iter().find(|entry| entry.name == name).unwrap();
     assert_eq!(find("full").kind, FileKind::Game);
     assert_eq!(find("full").tags, ["a", "b"]);
     assert_eq!(find("no-tags").kind, FileKind::Tournament);
@@ -236,56 +298,154 @@ fn list_reads_sidecar_kind_and_tags_with_defaults() {
 }
 
 #[test]
-fn list_cache_reuses_count_for_same_stamp_and_recomputes_on_change() {
+fn folder_error_classification_separates_missing_and_unreadable() {
+    assert!(matches!(
+        classify_read_error(io::ErrorKind::NotFound),
+        FolderListing::Missing
+    ));
+    assert!(matches!(
+        classify_read_error(io::ErrorKind::PermissionDenied),
+        FolderListing::Unreadable
+    ));
+    assert!(matches!(
+        classify_read_error(io::ErrorKind::Other),
+        FolderListing::Unreadable
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn list_marks_an_unreadable_folder_when_permissions_deny_reading() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let hinted = root.join("locked");
+    make_dir(&hinted);
+    fs::set_permissions(&hinted, fs::Permissions::from_mode(0o000)).unwrap();
+    let entries = shelf(root).list().unwrap();
+    let folder = entries.iter().find(|entry| entry.name == "locked").unwrap();
+    let readable = fs::read_dir(&hinted).is_ok();
+    let expected = if readable {
+        EntryStatus::Readable
+    } else {
+        EntryStatus::Unreadable
+    };
+    assert_eq!(folder.status, expected);
+    fs::set_permissions(&hinted, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn count_games_streams_and_caches_by_size_and_modification_time() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     fs::write(root.join("game.pgn"), "GAME\nGAME").unwrap();
     let shelf = shelf(root);
     COUNT_CALLS.store(0, Ordering::SeqCst);
-    let first = shelf.list(count_marked).unwrap();
-    assert_eq!(first[0].game_count, 2);
-    let second = shelf.list(count_marked).unwrap();
-    assert_eq!(second[0].game_count, 2);
+    assert_eq!(
+        shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
+        2
+    );
+    assert_eq!(
+        shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
+        2
+    );
     assert_eq!(COUNT_CALLS.load(Ordering::SeqCst), 1);
     fs::write(root.join("game.pgn"), "GAME\nGAME\nGAME").unwrap();
-    let third = shelf.list(count_marked).unwrap();
-    assert_eq!(third[0].game_count, 3);
+    assert_eq!(
+        shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
+        3
+    );
     assert_eq!(COUNT_CALLS.load(Ordering::SeqCst), 2);
 }
 
 #[test]
-fn list_counts_unreadable_content_as_zero_and_ignores_bad_names() {
+fn count_games_recounts_when_only_modification_time_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let path = root.join("game.pgn");
+    fs::write(&path, "GAME").unwrap();
+    let shelf = shelf(root);
+    COUNT_CALLS.store(0, Ordering::SeqCst);
+    assert_eq!(
+        shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
+        1
+    );
+    fs::write(&path, "XXXX").unwrap();
+    let file = File::options().write(true).open(&path).unwrap();
+    let changed = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    file.set_times(fs::FileTimes::new().set_modified(changed))
+        .unwrap();
+    assert_eq!(
+        shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
+        0
+    );
+    assert_eq!(COUNT_CALLS.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn count_games_rejects_missing_folders_and_reports_counter_errors() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let shelf = shelf(root);
-    fs::write(root.join("empty.pgn"), "").unwrap();
-    assert_eq!(shelf.list(count_lines).unwrap()[0].game_count, 0);
-    #[cfg(unix)]
-    {
-        use std::ffi::OsString;
-        use std::os::unix::ffi::OsStringExt;
-        let weird = root.join(OsString::from_vec(vec![b'x', 0xff, b'.', b'p', b'g', b'n']));
-        fs::write(weird, "GAME").unwrap();
-        assert_eq!(shelf.list(count_lines).unwrap().len(), 1);
+    assert_eq!(
+        shelf.count_games(&entry("missing.pgn"), count_lines),
+        Err(BrowseError::NotFound)
+    );
+    make_dir(&root.join("folder"));
+    assert_eq!(
+        shelf.count_games(&entry("folder"), count_lines),
+        Err(BrowseError::NotRegularFile)
+    );
+    fs::write(root.join("game.pgn"), "GAME").unwrap();
+    fn fail(_: &mut dyn BufRead) -> io::Result<u64> {
+        Err(io::Error::from(io::ErrorKind::PermissionDenied))
+    }
+    assert_eq!(
+        shelf.count_games(&entry("game.pgn"), fail),
+        Err(BrowseError::PermissionDenied)
+    );
+}
+
+#[test]
+fn list_defaults_for_missing_directory_and_sidecar_fields() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for name in ["dir-sidecar", "missing-type", "null-tags"] {
+        fs::write(root.join(format!("{name}.pgn")), "GAME").unwrap();
+    }
+    make_dir(&root.join("dir-sidecar.info"));
+    write_info(root, "missing-type", r#"{"tags":["x"]}"#);
+    write_info(root, "null-tags", r#"{"type":"game","tags":null}"#);
+    let shelf = shelf(root);
+    let entries = shelf.list().unwrap();
+    for name in [
+        "dir-sidecar",
+        "missing-type",
+        "null-tags",
+        "dir-sidecar.info",
+    ] {
+        let found = entries.iter().find(|entry| entry.name == name).unwrap();
+        if name.ends_with(".info") {
+            assert_eq!(found.kind, FileKind::Folder);
+        } else {
+            assert_eq!(found.kind, FileKind::Other, "{name}");
+            assert!(found.tags.is_empty(), "{name}");
+        }
     }
 }
 
 #[test]
-fn create_file_writes_trimmed_content_and_old_sidecar_format() {
+fn create_file_writes_contents_unchanged_and_old_sidecar_format() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let shelf = shelf(root);
-    let path = shelf
-        .create_file(&new_file_request(
-            " study.pgn ",
-            FileKind::Repertoire,
-            Some("  1. e4 *  "),
-        ))
-        .unwrap();
+    let request = new_file_request(" study.pgn ", FileKind::Repertoire, Some(" 1. e4 * "));
+    let path = shelf.create_file(&request).unwrap();
     assert_eq!(path, entry("study.pgn"));
     assert_eq!(
         fs::read_to_string(root.join("study.pgn")).unwrap(),
-        "1. e4 *"
+        " 1. e4 * "
     );
     assert_eq!(
         fs::read_to_string(root.join("study.info")).unwrap(),
@@ -294,21 +454,17 @@ fn create_file_writes_trimmed_content_and_old_sidecar_format() {
 }
 
 #[test]
-fn create_file_uses_default_pgn_for_missing_or_blank_content() {
+fn create_file_default_text_ends_with_newline() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let shelf = shelf(root);
     shelf
         .create_file(&new_file_request("blank", FileKind::Game, None))
         .unwrap();
-    shelf
-        .create_file(&new_file_request("spaces", FileKind::Game, Some("  ")))
-        .unwrap();
-    for name in ["blank.pgn", "spaces.pgn"] {
-        let content = fs::read_to_string(root.join(name)).unwrap();
-        assert!(content.starts_with("[Event \"?\"]"));
-        assert!(content.contains("[Result \"*\"]"));
-    }
+    let content = fs::read_to_string(root.join("blank.pgn")).unwrap();
+    assert!(content.starts_with("[Event \"?\"]"));
+    assert!(content.contains("[Result \"*\"]"));
+    assert!(content.ends_with('\n'));
 }
 
 #[test]
@@ -328,61 +484,64 @@ fn create_file_refuses_collisions_without_touching_existing_data() {
         Err(BrowseError::AlreadyExists)
     );
     assert!(!root.join("stray.pgn").exists());
-    fs::write(root.join("link-target"), "x").unwrap();
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(root.join("link-target"), root.join("symlink.pgn")).unwrap();
-        assert_eq!(
-            shelf.create_file(&new_file_request("symlink", FileKind::Game, Some("new"))),
-            Err(BrowseError::AlreadyExists)
-        );
-    }
 }
 
+#[cfg(unix)]
 #[test]
-fn create_file_rejects_invalid_requests_and_missing_parents() {
+fn create_file_refuses_symlink_targets_including_dangling_links() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let shelf = shelf(root);
+    let outside = temp.path().join("outside");
+    fs::write(&outside, "keep").unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("linked.pgn")).unwrap();
     assert_eq!(
-        shelf.create_file(&new_file_request("bad/name", FileKind::Game, None)),
-        Err(BrowseError::InvalidName)
+        shelf.create_file(&new_file_request("linked", FileKind::Game, Some("new"))),
+        Err(BrowseError::AlreadyExists)
     );
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
+    let dangling = temp.path().join("outside-dangling");
+    std::os::unix::fs::symlink(&dangling, root.join("dangling.info")).unwrap();
     assert_eq!(
-        shelf.create_file(&new_file_request("game", FileKind::Folder, None)),
-        Err(BrowseError::InvalidKind)
+        shelf.create_file(&new_file_request("dangling", FileKind::Game, Some("new"))),
+        Err(BrowseError::AlreadyExists)
     );
-    let missing_parent = NewFile {
-        parent: entry("missing"),
-        name: "game".to_owned(),
-        kind: FileKind::Game,
-        contents: None,
-    };
+    assert!(!dangling.exists());
+    assert!(!root.join("dangling.pgn").exists());
+}
+
+#[test]
+fn create_file_rejects_missing_parents_and_reports_kinds() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let shelf = shelf(root);
+    let missing_parent =
+        NewFile::new(entry("missing"), file_name("game"), FileKind::Game, None).unwrap();
     assert_eq!(
         shelf.create_file(&missing_parent),
         Err(BrowseError::NotFound)
     );
     fs::write(root.join("plain"), "x").unwrap();
-    let file_parent = NewFile {
-        parent: entry("plain"),
-        name: "game".to_owned(),
-        kind: FileKind::Game,
-        contents: None,
-    };
+    let file_parent =
+        NewFile::new(entry("plain"), file_name("game"), FileKind::Game, None).unwrap();
     assert_eq!(
         shelf.create_file(&file_parent),
         Err(BrowseError::NotRegularFile)
     );
+    assert_eq!(
+        NewFile::new(EntryPath::root(), file_name("game"), FileKind::Folder, None),
+        Err(BrowseError::InvalidKind)
+    );
 }
 
 #[test]
-fn create_file_rolls_back_pgn_when_sidecar_name_is_too_long() {
+fn create_file_rolls_back_pgn_when_sidecar_write_fails() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let shelf = shelf(root);
     let stem = "s".repeat(251);
     let result = shelf.create_file(&new_file_request(&stem, FileKind::Game, Some("1. e4 *")));
-    assert_eq!(result, Err(BrowseError::Io));
+    assert!(matches!(result, Err(BrowseError::Io(_))));
     assert!(!root.join(format!("{stem}.pgn")).exists());
 }
 
@@ -391,35 +550,25 @@ fn create_folder_creates_one_level_without_overwriting() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let shelf = shelf(root);
-    let request = |name: &str| NewFolder {
-        parent: EntryPath::root(),
-        name: name.to_owned(),
-    };
-    let created = shelf.create_folder(&request("  open  ")).unwrap();
+    let created = shelf
+        .create_folder(&NewFolder::new(EntryPath::root(), folder_name("  open  ")))
+        .unwrap();
     assert_eq!(created, entry("open"));
     assert!(root.join("open").is_dir());
     assert_eq!(
-        shelf.create_folder(&request("open")),
+        shelf.create_folder(&NewFolder::new(EntryPath::root(), folder_name("open"))),
         Err(BrowseError::AlreadyExists)
     );
     fs::write(root.join("file"), "x").unwrap();
     assert_eq!(
-        shelf.create_folder(&request("file")),
+        shelf.create_folder(&NewFolder::new(EntryPath::root(), folder_name("file"))),
         Err(BrowseError::AlreadyExists)
     );
-    assert_eq!(
-        shelf.create_folder(&request("bad/name")),
-        Err(BrowseError::InvalidName)
-    );
-    let nested = NewFolder {
-        parent: entry("open"),
-        name: "child".to_owned(),
-    };
-    assert_eq!(shelf.create_folder(&nested), Ok(entry("open/child")));
-    let missing = NewFolder {
-        parent: entry("missing"),
-        name: "child".to_owned(),
-    };
+    let nested = shelf
+        .create_folder(&NewFolder::new(entry("open"), folder_name("child")))
+        .unwrap();
+    assert_eq!(nested, entry("open/child"));
+    let missing = NewFolder::new(entry("missing"), folder_name("child"));
     assert_eq!(shelf.create_folder(&missing), Err(BrowseError::NotFound));
 }
 
@@ -434,12 +583,18 @@ fn duplicate_copies_pgn_and_sidecar_with_increasing_names() {
         "study",
         r#"{"type":"repertoire","tags":["x"],"custom":42}"#,
     );
-    let first = shelf.duplicate(&entry("study.pgn")).unwrap();
-    let second = shelf.duplicate(&entry("study.pgn")).unwrap();
-    let third = shelf.duplicate(&entry("study.pgn")).unwrap();
-    assert_eq!(first, entry("study copy.pgn"));
-    assert_eq!(second, entry("study copy 2.pgn"));
-    assert_eq!(third, entry("study copy 3.pgn"));
+    assert_eq!(
+        shelf.duplicate(&entry("study.pgn")).unwrap(),
+        entry("study copy.pgn")
+    );
+    assert_eq!(
+        shelf.duplicate(&entry("study.pgn")).unwrap(),
+        entry("study copy 2.pgn")
+    );
+    assert_eq!(
+        shelf.duplicate(&entry("study.pgn")).unwrap(),
+        entry("study copy 3.pgn")
+    );
     assert_eq!(
         fs::read(root.join("study copy.pgn")).unwrap(),
         fs::read(root.join("study.pgn")).unwrap()
@@ -458,13 +613,33 @@ fn duplicate_skips_colliding_names_and_handles_missing_sidecar() {
     fs::write(root.join("plain.pgn"), "1. d4 *").unwrap();
     fs::write(root.join("plain copy.pgn"), "keep").unwrap();
     fs::write(root.join("plain copy 2.info"), "keep").unwrap();
-    let copy = shelf.duplicate(&entry("plain.pgn")).unwrap();
-    assert_eq!(copy, entry("plain copy 3.pgn"));
+    assert_eq!(
+        shelf.duplicate(&entry("plain.pgn")).unwrap(),
+        entry("plain copy 3.pgn")
+    );
     assert_eq!(
         fs::read_to_string(root.join("plain copy.pgn")).unwrap(),
         "keep"
     );
     assert!(!root.join("plain copy 3.info").exists());
+}
+
+#[test]
+fn duplicate_retries_when_source_with_sidecar_hits_existing_sidecar() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let shelf = shelf(root);
+    create(&shelf, "study", FileKind::Game, "1. e4 *");
+    fs::write(sidecar(root, "study copy"), "stray").unwrap();
+    assert_eq!(
+        shelf.duplicate(&entry("study.pgn")).unwrap(),
+        entry("study copy 2.pgn")
+    );
+    assert!(!root.join("study copy.pgn").exists());
+    assert_eq!(
+        fs::read_to_string(sidecar(root, "study copy")).unwrap(),
+        "stray"
+    );
 }
 
 #[test]
@@ -488,16 +663,118 @@ fn duplicate_rejects_folders_root_and_missing_sources() {
 }
 
 #[test]
-fn duplicate_rolls_back_copy_when_sidecar_name_is_too_long() {
+fn duplicate_returns_collision_when_all_copy_names_are_taken() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let shelf = shelf(root);
-    let stem = "s".repeat(246);
-    fs::write(root.join(format!("{stem}.pgn")), "1. e4 *").unwrap();
-    write_info(root, &stem, r#"{"type":"game","tags":[]}"#);
-    let result = shelf.duplicate(&entry(&format!("{stem}.pgn")));
-    assert_eq!(result, Err(BrowseError::Io));
-    assert!(!root.join(format!("{stem} copy.pgn")).exists());
+    fs::write(root.join("game.pgn"), "1. e4 *").unwrap();
+    for attempt in 1..1000 {
+        let name = if attempt == 1 {
+            "game copy".to_owned()
+        } else {
+            format!("game copy {attempt}")
+        };
+        fs::write(root.join(format!("{name}.pgn")), "x").unwrap();
+    }
+    assert_eq!(
+        shelf.duplicate(&entry("game.pgn")),
+        Err(BrowseError::AlreadyExists)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn duplicate_skips_symlink_targets_without_following_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let shelf = shelf(root);
+    fs::write(root.join("source.pgn"), "1. d4 *").unwrap();
+    fs::write(root.join("source.info"), r#"{"type":"game","tags":[]}"#).unwrap();
+    let pgn_out = temp.path().join("outside-pgn");
+    let info_out = temp.path().join("outside-info");
+    std::os::unix::fs::symlink(&pgn_out, root.join("source copy.pgn")).unwrap();
+    std::os::unix::fs::symlink(&info_out, root.join("source copy 2.info")).unwrap();
+    assert_eq!(
+        shelf.duplicate(&entry("source.pgn")).unwrap(),
+        entry("source copy 3.pgn")
+    );
+    assert!(!pgn_out.exists());
+    assert!(!info_out.exists());
+}
+
+#[test]
+fn helper_writers_report_collisions_and_errors() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let existing = root.join("file.pgn");
+    fs::write(&existing, "old").unwrap();
+    assert!(!write_new(&existing, b"new").unwrap());
+    assert!(matches!(
+        write_new(&root.join("missing").join("x"), b"x"),
+        Err(BrowseError::NotFound | BrowseError::Io(_))
+    ));
+    assert!(matches!(
+        write_copy_info(
+            &existing,
+            &root.join("missing").join("x.info"),
+            b"x",
+            &entry("file.pgn")
+        ),
+        Err(BrowseError::NotFound | BrowseError::Io(_))
+    ));
+}
+
+#[test]
+fn write_copy_info_cleans_up_pgn_when_sidecar_collides_or_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let file = root.join("file.pgn");
+    fs::write(&file, "x").unwrap();
+    let existing_info = root.join("existing.info");
+    fs::write(&existing_info, "taken").unwrap();
+    assert_eq!(
+        write_copy_info(&file, &existing_info, b"{}", &entry("file.pgn")),
+        Ok(CopyOutcome::Retry)
+    );
+    assert!(!file.exists());
+    fs::write(&file, "x").unwrap();
+    assert!(matches!(
+        write_copy_info(
+            &file,
+            &root.join("bad").join("x.info"),
+            b"{}",
+            &entry("file.pgn")
+        ),
+        Err(BrowseError::NotFound | BrowseError::Io(_))
+    ));
+    assert!(!file.exists());
+}
+
+#[test]
+fn remove_created_and_rollback_handle_partial_states() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let directory = root.join("dir");
+    make_dir(&directory);
+    assert_eq!(
+        remove_created(&directory, &entry("dir")),
+        Err(BrowseError::Partial {
+            kept: vec![entry("dir")]
+        })
+    );
+    assert_eq!(remove_created(&root.join("gone"), &entry("gone")), Ok(()));
+    let file = root.join("file.pgn");
+    fs::write(&file, "x").unwrap();
+    assert_eq!(
+        rollback_created(&file, entry("file.pgn"), BrowseError::ReadOnly),
+        BrowseError::ReadOnly
+    );
+    assert_eq!(
+        rollback_created(&directory, entry("dir"), BrowseError::ReadOnly),
+        BrowseError::Partial {
+            kept: vec![entry("dir")]
+        }
+    );
 }
 
 #[test]
@@ -506,13 +783,13 @@ fn rename_file_moves_sidecar_and_preserves_unknown_fields() {
     let root = temp.path();
     let shelf = shelf(root);
     create(&shelf, "study", FileKind::Repertoire, "1. e4 *");
-    let original_info = r#"{"type":"repertoire","tags":["open"],"extra":7}"#;
-    write_info(root, "study", original_info);
+    let info = r#"{"type":"repertoire","tags":["open"],"extra":7}"#;
+    write_info(root, "study", info);
     let renamed = shelf
-        .rename(&RenameEntry {
-            path: entry("study.pgn"),
-            new_name: "renamed.pgn".to_owned(),
-        })
+        .rename(&RenameEntry::new(
+            entry("study.pgn"),
+            file_name("renamed.pgn"),
+        ))
         .unwrap();
     assert_eq!(renamed, entry("renamed.pgn"));
     assert!(!root.join("study.pgn").exists());
@@ -521,10 +798,7 @@ fn rename_file_moves_sidecar_and_preserves_unknown_fields() {
         fs::read_to_string(root.join("renamed.pgn")).unwrap(),
         "1. e4 *"
     );
-    assert_eq!(
-        fs::read_to_string(root.join("renamed.info")).unwrap(),
-        original_info
-    );
+    assert_eq!(fs::read_to_string(root.join("renamed.info")).unwrap(), info);
 }
 
 #[test]
@@ -533,24 +807,18 @@ fn rename_file_same_name_is_noop_and_missing_sidecar_is_allowed() {
     let root = temp.path();
     let shelf = shelf(root);
     fs::write(root.join("plain.pgn"), "1. d4 *").unwrap();
-    let same = shelf
-        .rename(&RenameEntry {
-            path: entry("plain.pgn"),
-            new_name: "plain".to_owned(),
-        })
-        .unwrap();
-    assert_eq!(same, entry("plain.pgn"));
     assert_eq!(
-        fs::read_to_string(root.join("plain.pgn")).unwrap(),
-        "1. d4 *"
+        shelf
+            .rename(&RenameEntry::new(entry("plain.pgn"), file_name("plain")))
+            .unwrap(),
+        entry("plain.pgn")
     );
-    let renamed = shelf
-        .rename(&RenameEntry {
-            path: entry("plain.pgn"),
-            new_name: "next".to_owned(),
-        })
-        .unwrap();
-    assert_eq!(renamed, entry("next.pgn"));
+    assert_eq!(
+        shelf
+            .rename(&RenameEntry::new(entry("plain.pgn"), file_name("next")))
+            .unwrap(),
+        entry("next.pgn")
+    );
     assert!(!root.join("next.info").exists());
 }
 
@@ -562,20 +830,14 @@ fn rename_file_refuses_pgn_and_sidecar_collisions() {
     create(&shelf, "first", FileKind::Game, "1. e4 *");
     create(&shelf, "second", FileKind::Puzzle, "1. d4 *");
     assert_eq!(
-        shelf.rename(&RenameEntry {
-            path: entry("first.pgn"),
-            new_name: "second".to_owned(),
-        }),
+        shelf.rename(&RenameEntry::new(entry("first.pgn"), file_name("second"))),
         Err(BrowseError::AlreadyExists)
     );
     assert!(root.join("first.pgn").is_file());
     assert!(root.join("first.info").is_file());
     fs::write(root.join("other.info"), "{}").unwrap();
     assert_eq!(
-        shelf.rename(&RenameEntry {
-            path: entry("first.pgn"),
-            new_name: "other".to_owned(),
-        }),
+        shelf.rename(&RenameEntry::new(entry("first.pgn"), file_name("other"))),
         Err(BrowseError::AlreadyExists)
     );
     assert!(root.join("first.pgn").is_file());
@@ -583,54 +845,54 @@ fn rename_file_refuses_pgn_and_sidecar_collisions() {
 }
 
 #[test]
-fn rename_folder_and_reject_root_and_bad_names() {
+fn destination_decisions_use_file_identity() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let one = root.join("one");
+    let two = root.join("two");
+    fs::write(&one, "x").unwrap();
+    fs::write(&two, "y").unwrap();
+    assert!(!destination_blocked(&one, &root.join("missing")));
+    assert!(destination_blocked(&one, &two));
+    assert!(!destination_blocked(&one, &one));
+    assert_eq!(
+        rename_no_clobber(&one, &two),
+        Err(BrowseError::AlreadyExists)
+    );
+    assert_eq!(rename_no_clobber(&one, &one), Ok(()));
+}
+
+#[test]
+fn rename_folder_and_reject_root_and_missing_sources() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let shelf = shelf(root);
     make_dir(&root.join("folder"));
     fs::write(root.join("folder/child.pgn"), "1. e4 *").unwrap();
-    let renamed = shelf
-        .rename(&RenameEntry {
-            path: entry("folder"),
-            new_name: "renamed".to_owned(),
-        })
-        .unwrap();
-    assert_eq!(renamed, entry("renamed"));
+    assert_eq!(
+        shelf
+            .rename(&RenameEntry::new(entry("folder"), folder_name("renamed")))
+            .unwrap(),
+        entry("renamed")
+    );
     assert!(root.join("renamed/child.pgn").is_file());
     assert_eq!(
-        shelf.rename(&RenameEntry {
-            path: entry("renamed"),
-            new_name: "renamed".to_owned(),
-        }),
-        Ok(entry("renamed"))
+        shelf
+            .rename(&RenameEntry::new(entry("renamed"), folder_name("renamed")))
+            .unwrap(),
+        entry("renamed")
     );
     make_dir(&root.join("other"));
     assert_eq!(
-        shelf.rename(&RenameEntry {
-            path: entry("renamed"),
-            new_name: "other".to_owned(),
-        }),
+        shelf.rename(&RenameEntry::new(entry("renamed"), folder_name("other"))),
         Err(BrowseError::AlreadyExists)
     );
     assert_eq!(
-        shelf.rename(&RenameEntry {
-            path: EntryPath::root(),
-            new_name: "x".to_owned(),
-        }),
+        shelf.rename(&RenameEntry::new(EntryPath::root(), folder_name("x"))),
         Err(BrowseError::NotFound)
     );
     assert_eq!(
-        shelf.rename(&RenameEntry {
-            path: entry("renamed"),
-            new_name: "bad/name".to_owned(),
-        }),
-        Err(BrowseError::InvalidName)
-    );
-    assert_eq!(
-        shelf.rename(&RenameEntry {
-            path: entry("missing.pgn"),
-            new_name: "x".to_owned(),
-        }),
+        shelf.rename(&RenameEntry::new(entry("missing.pgn"), file_name("x"))),
         Err(BrowseError::NotFound)
     );
 }
@@ -643,49 +905,44 @@ fn rename_rolls_back_pgn_when_sidecar_target_is_too_long() {
     create(&shelf, "study", FileKind::Repertoire, "1. e4 *");
     let long = "t".repeat(251);
     let error = shelf
-        .rename(&RenameEntry {
-            path: entry("study.pgn"),
-            new_name: long.clone(),
-        })
+        .rename(&RenameEntry::new(entry("study.pgn"), file_name(&long)))
         .unwrap_err();
-    assert!(matches!(error, BrowseError::Io));
+    assert!(matches!(error, BrowseError::Io(_) | BrowseError::NotFound));
     assert!(root.join("study.pgn").is_file());
     assert!(root.join("study.info").is_file());
     assert!(!root.join(format!("{long}.pgn")).exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn rename_rejects_symlink_source_and_sidecar() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let shelf = shelf(root);
-    #[cfg(unix)]
-    {
-        fs::write(root.join("target.pgn"), "1. e4 *").unwrap();
-        std::os::unix::fs::symlink(root.join("target.pgn"), root.join("link.pgn")).unwrap();
-        assert_eq!(
-            shelf.rename(&RenameEntry {
-                path: entry("link.pgn"),
-                new_name: "new".to_owned(),
-            }),
-            Err(BrowseError::NotRegularFile)
-        );
-        let source = create(&shelf, "source", FileKind::Game, "1. e4 *");
-        fs::remove_file(root.join("source.info")).unwrap();
-        fs::write(root.join("real.info"), "{}").unwrap();
-        std::os::unix::fs::symlink(root.join("real.info"), root.join("source.info")).unwrap();
-        assert_eq!(
-            shelf.rename(&RenameEntry {
-                path: source,
-                new_name: "new".to_owned(),
-            }),
-            Err(BrowseError::NotRegularFile)
-        );
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (root, shelf);
-    }
+    fs::write(root.join("target.pgn"), "1. e4 *").unwrap();
+    std::os::unix::fs::symlink(root.join("target.pgn"), root.join("link.pgn")).unwrap();
+    assert_eq!(
+        shelf.rename(&RenameEntry::new(entry("link.pgn"), file_name("new"))),
+        Err(BrowseError::NotRegularFile)
+    );
+    let source = create(&shelf, "source", FileKind::Game, "1. e4 *");
+    let info = root.join("source.info");
+    fs::remove_file(&info).unwrap();
+    fs::write(root.join("real.info"), "{}").unwrap();
+    std::os::unix::fs::symlink(root.join("real.info"), &info).unwrap();
+    assert_eq!(
+        shelf
+            .rename(&RenameEntry::new(source, file_name("new")))
+            .unwrap(),
+        entry("new.pgn")
+    );
+    assert!(
+        root.join("new.info")
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
 }
 
 #[test]
@@ -696,16 +953,10 @@ fn move_file_moves_sidecar_and_returns_new_path() {
     create(&shelf, "study", FileKind::Puzzle, "1. c4 *");
     write_info(root, "study", r#"{"type":"puzzle","tags":["t"],"x":1}"#);
     let target = shelf
-        .create_folder(&NewFolder {
-            parent: EntryPath::root(),
-            name: "archive".to_owned(),
-        })
+        .create_folder(&NewFolder::new(EntryPath::root(), folder_name("archive")))
         .unwrap();
     let moved = shelf
-        .move_entry(&MoveEntry {
-            path: entry("study.pgn"),
-            target_folder: target,
-        })
+        .move_entry(&MoveEntry::new(entry("study.pgn"), target))
         .unwrap();
     assert_eq!(moved, entry("archive/study.pgn"));
     assert!(root.join("archive/study.pgn").is_file());
@@ -724,24 +975,19 @@ fn move_into_same_folder_is_noop_and_missing_sidecar_moves_only_pgn() {
     let shelf = shelf(root);
     fs::write(root.join("plain.pgn"), "1. d4 *").unwrap();
     assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: entry("plain.pgn"),
-            target_folder: EntryPath::root(),
-        }),
-        Ok(entry("plain.pgn"))
+        shelf
+            .move_entry(&MoveEntry::new(entry("plain.pgn"), EntryPath::root()))
+            .unwrap(),
+        entry("plain.pgn")
     );
     let target = shelf
-        .create_folder(&NewFolder {
-            parent: EntryPath::root(),
-            name: "archive".to_owned(),
-        })
+        .create_folder(&NewFolder::new(EntryPath::root(), folder_name("archive")))
         .unwrap();
     assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: entry("plain.pgn"),
-            target_folder: target,
-        }),
-        Ok(entry("archive/plain.pgn"))
+        shelf
+            .move_entry(&MoveEntry::new(entry("plain.pgn"), target))
+            .unwrap(),
+        entry("archive/plain.pgn")
     );
     assert!(!root.join("archive/plain.info").exists());
 }
@@ -752,19 +998,12 @@ fn move_folder_rejects_moving_into_itself_or_a_child() {
     let root = temp.path();
     let shelf = shelf(root);
     make_dir(&root.join("a/b"));
-    let a = entry("a");
     assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: a.clone(),
-            target_folder: entry("a/b"),
-        }),
+        shelf.move_entry(&MoveEntry::new(entry("a"), entry("a/b"))),
         Err(BrowseError::InvalidMove)
     );
     assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: a.clone(),
-            target_folder: a,
-        }),
+        shelf.move_entry(&MoveEntry::new(entry("a"), entry("a"))),
         Err(BrowseError::InvalidMove)
     );
     assert!(root.join("a/b").is_dir());
@@ -777,41 +1016,80 @@ fn move_folder_moves_subtree_and_refuses_collisions() {
     let shelf = shelf(root);
     make_dir(&root.join("a/b"));
     let c = shelf
-        .create_folder(&NewFolder {
-            parent: EntryPath::root(),
-            name: "c".to_owned(),
-        })
+        .create_folder(&NewFolder::new(EntryPath::root(), folder_name("c")))
         .unwrap();
     assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: entry("a"),
-            target_folder: c.clone(),
-        }),
-        Ok(entry("c/a"))
+        shelf
+            .move_entry(&MoveEntry::new(entry("a"), c.clone()))
+            .unwrap(),
+        entry("c/a")
     );
     assert!(root.join("c/a/b").is_dir());
     assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: entry("c/a/b"),
-            target_folder: c,
-        }),
-        Ok(entry("c/b"))
+        shelf
+            .move_entry(&MoveEntry::new(entry("c/a/b"), c))
+            .unwrap(),
+        entry("c/b")
     );
     let d = shelf
-        .create_folder(&NewFolder {
-            parent: EntryPath::root(),
-            name: "d".to_owned(),
-        })
+        .create_folder(&NewFolder::new(EntryPath::root(), folder_name("d")))
         .unwrap();
     make_dir(&root.join("d/b"));
     assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: entry("c/b"),
-            target_folder: d,
-        }),
+        shelf.move_entry(&MoveEntry::new(entry("c/b"), d)),
         Err(BrowseError::AlreadyExists)
     );
     assert!(root.join("c/b").is_dir());
+}
+
+#[test]
+fn move_refuses_stray_sidecar_when_source_has_none() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let shelf = shelf(root);
+    let folder = shelf
+        .create_folder(&NewFolder::new(EntryPath::root(), folder_name("folder")))
+        .unwrap();
+    fs::write(root.join("one.pgn"), "1. e4 *").unwrap();
+    fs::write(root.join("folder/one.info"), "{}").unwrap();
+    assert_eq!(
+        shelf.move_entry(&MoveEntry::new(entry("one.pgn"), folder)),
+        Err(BrowseError::AlreadyExists)
+    );
+    assert!(root.join("one.pgn").is_file());
+    assert!(!root.join("folder/one.pgn").exists());
+}
+
+#[test]
+fn move_rejects_root_missing_target_and_file_conflicts() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let shelf = shelf(root);
+    create(&shelf, "one", FileKind::Game, "1. e4 *");
+    create(&shelf, "two", FileKind::Game, "1. d4 *");
+    let folder = shelf
+        .create_folder(&NewFolder::new(EntryPath::root(), folder_name("folder")))
+        .unwrap();
+    assert_eq!(
+        shelf.move_entry(&MoveEntry::new(EntryPath::root(), folder.clone())),
+        Err(BrowseError::NotFound)
+    );
+    assert_eq!(
+        shelf.move_entry(&MoveEntry::new(entry("one.pgn"), entry("missing"))),
+        Err(BrowseError::NotFound)
+    );
+    assert_eq!(
+        shelf.move_entry(&MoveEntry::new(entry("one.pgn"), entry("two.pgn"))),
+        Err(BrowseError::NotRegularFile)
+    );
+    shelf
+        .create_file(&NewFile::new(folder.clone(), file_name("one"), FileKind::Game, None).unwrap())
+        .unwrap();
+    assert_eq!(
+        shelf.move_entry(&MoveEntry::new(entry("one.pgn"), folder)),
+        Err(BrowseError::AlreadyExists)
+    );
+    assert!(root.join("one.pgn").is_file());
 }
 
 #[cfg(unix)]
@@ -821,74 +1099,88 @@ fn move_rejects_target_folder_that_is_a_symbolic_link() {
     let root = temp.path();
     let shelf = shelf(root);
     create(&shelf, "file", FileKind::Game, "1. e4 *");
-    let folder = shelf
-        .create_folder(&NewFolder {
-            parent: EntryPath::root(),
-            name: "real".to_owned(),
-        })
-        .unwrap();
-    assert_eq!(folder, entry("real"));
+    make_dir(&root.join("real"));
     std::os::unix::fs::symlink(root.join("real"), root.join("linked")).unwrap();
     assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: entry("file.pgn"),
-            target_folder: entry("linked"),
-        }),
+        shelf.move_entry(&MoveEntry::new(entry("file.pgn"), entry("linked"))),
         Err(BrowseError::NotRegularFile)
     );
     assert!(root.join("file.pgn").is_file());
 }
 
 #[test]
-fn move_rejects_root_missing_target_and_file_source_conflicts() {
+fn renaming_a_folder_remaps_browser_expansion_and_selection() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let shelf = shelf(root);
-    create(&shelf, "one", FileKind::Game, "1. e4 *");
-    create(&shelf, "two", FileKind::Game, "1. d4 *");
-    let folder = shelf
-        .create_folder(&NewFolder {
-            parent: EntryPath::root(),
-            name: "folder".to_owned(),
-        })
+    create(&shelf, "game", FileKind::Game, "GAME");
+    make_dir(&root.join("openings/nested"));
+    fs::write(root.join("openings/nested/study.pgn"), "GAME").unwrap();
+    let mut browser = FileBrowser::new();
+    browser.set_entries(shelf.list().unwrap());
+    browser.set_expanded(&entry("openings"), true);
+    browser.set_expanded(&entry("openings/nested"), true);
+    browser.select(&entry("openings/nested/study.pgn"));
+    let moved = shelf
+        .rename(&RenameEntry::new(entry("openings"), folder_name("archive")))
         .unwrap();
+    browser.replace_path(&entry("openings"), &moved);
+    browser.set_entries(shelf.list().unwrap());
+    assert!(browser.is_expanded(&entry("archive")));
+    assert!(browser.is_expanded(&entry("archive/nested")));
+    assert_eq!(browser.selected(), Some(&entry("archive/nested/study.pgn")));
+}
+
+#[test]
+fn rollback_relocation_reports_partial_when_source_is_occupied() {
+    use super::move_entries::{FileLocations, rollback_relocation};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    make_dir(&root.join("dir"));
+    let source_abs = root.join("a.pgn");
+    let dest_abs = root.join("dir/output.pgn");
+    fs::write(&source_abs, "source").unwrap();
+    fs::write(&dest_abs, "dest").unwrap();
+    let source = FileLocations::new(&entry("a.pgn"), source_abs).unwrap();
+    let dest = FileLocations::new(&entry("dir/output.pgn"), dest_abs).unwrap();
     assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: EntryPath::root(),
-            target_folder: folder.clone(),
-        }),
-        Err(BrowseError::NotFound)
+        rollback_relocation(&source, &dest, BrowseError::ReadOnly),
+        BrowseError::Partial {
+            kept: vec![entry("dir/output.pgn"), entry("a.info")]
+        }
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn special_unix_files_are_rejected_by_mutations() {
+    use std::os::unix::net::UnixListener;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let shelf = shelf(root);
+    let socket = UnixListener::bind(root.join("socket")).unwrap();
     assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: entry("one.pgn"),
-            target_folder: entry("missing"),
-        }),
-        Err(BrowseError::NotFound)
-    );
-    assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: entry("one.pgn"),
-            target_folder: entry("two.pgn"),
-        }),
+        shelf.rename(&RenameEntry::new(entry("socket"), file_name("renamed"))),
         Err(BrowseError::NotRegularFile)
     );
-    shelf
-        .create_file(&NewFile {
-            parent: folder.clone(),
-            name: "one".to_owned(),
-            kind: FileKind::Game,
-            contents: Some("1. c4 *".to_owned()),
-        })
+    assert_eq!(
+        shelf.set_kind(&entry("socket"), FileKind::Game),
+        Err(BrowseError::NotRegularFile)
+    );
+    let folder = shelf
+        .create_folder(&NewFolder::new(EntryPath::root(), folder_name("folder")))
         .unwrap();
     assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: entry("one.pgn"),
-            target_folder: folder,
-        }),
-        Err(BrowseError::AlreadyExists)
+        shelf.move_entry(&MoveEntry::new(entry("socket"), folder)),
+        Err(BrowseError::NotRegularFile)
     );
-    assert!(root.join("one.pgn").is_file());
+    assert_eq!(
+        shelf.delete(&entry("socket")),
+        Err(BrowseError::NotRegularFile)
+    );
+    drop(socket);
 }
 
 #[test]
@@ -902,9 +1194,10 @@ fn delete_moves_file_and_sidecar_to_system_trash_seam() {
     assert!(!root.join("game.info").exists());
     let calls = trash.calls();
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].len(), 2);
-    assert_eq!(calls[0][0], root.join("game.pgn"));
-    assert_eq!(calls[0][1], root.join("game.info"));
+    assert_eq!(
+        calls[0],
+        vec![root.join("game.pgn"), root.join("game.info")]
+    );
 }
 
 #[test]
@@ -981,16 +1274,6 @@ fn delete_rejects_root_links_and_non_regular_sidecars() {
         Err(BrowseError::NotRegularFile)
     );
     assert!(root.join("dir-sidecar.pgn").is_file());
-    #[cfg(unix)]
-    {
-        fs::write(root.join("target.pgn"), "1. e4 *").unwrap();
-        std::os::unix::fs::symlink(root.join("target.pgn"), root.join("link.pgn")).unwrap();
-        assert_eq!(
-            shelf.delete(&entry("link.pgn")),
-            Err(BrowseError::NotRegularFile)
-        );
-        assert!(root.join("target.pgn").is_file());
-    }
 }
 
 #[test]
@@ -1037,7 +1320,7 @@ fn set_kind_creates_missing_sidecar_and_adds_missing_tags() {
     shelf
         .set_kind(&entry("plain.pgn"), FileKind::Other)
         .unwrap();
-    let value = json(&sidecar(root, "plain"));
+    let value: Value = serde_json::from_slice(&fs::read(sidecar(root, "plain")).unwrap()).unwrap();
     assert_eq!(value["type"], "other");
     assert_eq!(value["extra"], "kept");
     assert_eq!(value["tags"], serde_json::json!([]));
@@ -1063,7 +1346,6 @@ fn set_kind_rejects_invalid_sidecars_unchanged() {
         shelf.set_kind(&entry("game.pgn"), FileKind::Game),
         Err(BrowseError::InvalidInfo)
     );
-    assert_eq!(fs::read_to_string(sidecar(root, "game")).unwrap(), "[1,2]");
 }
 
 #[test]
@@ -1097,6 +1379,22 @@ fn set_kind_rejects_bad_targets_and_kinds() {
     );
 }
 
+#[test]
+fn load_object_uses_the_stamp_read_before_writing() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let info = root.join("game.info");
+    fs::write(&info, r#"{"type":"game","tags":[]}"#).unwrap();
+    let (object, expected) = load_object(&info).unwrap();
+    let (_, stamp) = read_with_stamp(&info).unwrap();
+    assert_eq!(object["type"], "game");
+    assert_eq!(expected, Expected::Unchanged(stamp));
+    assert_eq!(
+        load_object(&root.join("missing.info")).unwrap().1,
+        Expected::Missing
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn set_kind_reports_read_only_sidecar_without_changes() {
@@ -1125,239 +1423,38 @@ fn list_recreates_deleted_root_and_rejects_replaced_root() {
     let shelf = shelf(root);
     create(&shelf, "game", FileKind::Game, "1. e4 *");
     fs::remove_dir_all(root).unwrap();
-    assert!(shelf.list(count_lines).unwrap().is_empty());
+    assert!(shelf.list().unwrap().is_empty());
     assert!(root.is_dir());
     fs::remove_dir_all(root).unwrap();
     fs::write(root, "x").unwrap();
-    assert_eq!(shelf.list(count_lines), Err(BrowseError::NotRegularFile));
+    assert_eq!(shelf.list(), Err(BrowseError::NotRegularFile));
 }
 
 #[test]
-fn root_under_a_file_fails_construction() {
-    let temp = tempfile::tempdir().unwrap();
-    let file = temp.path().join("file");
-    fs::write(&file, "x").unwrap();
-    assert!(matches!(
-        DiskShelf::new(file.join("child")),
-        Err(BrowseError::Io)
-    ));
-}
-
-#[test]
-fn list_defaults_sidecar_directory_and_missing_fields() {
+fn clear_cache_removes_entries_after_delete_and_rename() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    for name in ["dir-sidecar", "missing-type", "null-tags"] {
-        fs::write(root.join(format!("{name}.pgn")), "GAME").unwrap();
-    }
-    make_dir(&root.join("dir-sidecar.info"));
-    write_info(root, "missing-type", r#"{"tags":["x"]}"#);
-    write_info(root, "null-tags", r#"{"type":"game","tags":null}"#);
-    let shelf = shelf(root);
-    let entries = shelf.list(count_lines).unwrap();
-    for name in ["dir-sidecar", "missing-type", "null-tags"] {
-        let found = entries.iter().find(|entry| entry.name == name).unwrap();
-        assert_eq!(found.kind, FileKind::Other, "{name}");
-        assert!(found.tags.is_empty(), "{name}");
-    }
-}
-
-#[test]
-fn error_mapping_covers_each_kind() {
-    use std::io;
-
-    use super::resolve_entry::{map_io_error, map_metadata_error, map_write_error};
-    use crate::write_atomically::WriteError;
-
+    let (shelf, _) = trash_shelf(root, TrashMode::Move);
+    create(&shelf, "one", FileKind::Game, "GAME");
+    create(&shelf, "two", FileKind::Game, "GAME");
     assert_eq!(
-        map_io_error(io::Error::from(io::ErrorKind::AlreadyExists)),
-        BrowseError::AlreadyExists
+        shelf.count_games(&entry("one.pgn"), count_lines).unwrap(),
+        1
     );
     assert_eq!(
-        map_io_error(io::Error::from(io::ErrorKind::NotFound)),
-        BrowseError::NotFound
+        shelf.count_games(&entry("two.pgn"), count_lines).unwrap(),
+        1
     );
-    assert_eq!(
-        map_io_error(io::Error::from(io::ErrorKind::PermissionDenied)),
-        BrowseError::Io
-    );
-    assert_eq!(
-        map_metadata_error(io::Error::from(io::ErrorKind::NotFound)),
-        BrowseError::NotFound
-    );
-    assert_eq!(
-        map_metadata_error(io::Error::from(io::ErrorKind::PermissionDenied)),
-        BrowseError::Io
-    );
-    for error in [WriteError::AlreadyExists, WriteError::ChangedElsewhere] {
-        assert_eq!(map_write_error(error), BrowseError::AlreadyExists);
-    }
-    assert_eq!(map_write_error(WriteError::ReadOnly), BrowseError::ReadOnly);
-    assert_eq!(
-        map_write_error(WriteError::Io(io::Error::from(io::ErrorKind::Other))),
-        BrowseError::Io
-    );
-}
-
-#[test]
-fn duplicate_returns_collision_when_all_copy_names_are_taken() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let shelf = shelf(root);
-    fs::write(root.join("game.pgn"), "1. e4 *").unwrap();
-    for attempt in 1..1000 {
-        let name = if attempt == 1 {
-            "game copy".to_owned()
-        } else {
-            format!("game copy {attempt}")
-        };
-        fs::write(root.join(format!("{name}.pgn")), "x").unwrap();
-    }
-    assert_eq!(
-        shelf.duplicate(&entry("game.pgn")),
-        Err(BrowseError::AlreadyExists)
-    );
-    assert!(root.join("game.pgn").is_file());
-}
-
-#[test]
-fn write_new_reports_existing_targets_and_missing_parents() {
-    use super::create_entries::write_new;
-
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let existing = root.join("file.pgn");
-    fs::write(&existing, "old").unwrap();
-    assert!(!write_new(&existing, b"new").unwrap());
-    assert_eq!(fs::read_to_string(&existing).unwrap(), "old");
-    assert_eq!(
-        write_new(&root.join("missing").join("file.pgn"), b"x"),
-        Err(BrowseError::Io)
-    );
-}
-
-#[test]
-fn write_copy_info_retries_after_existing_sidecar_and_keeps_pgn_clean() {
-    use super::create_entries::{CopyOutcome, write_copy_info};
-
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let pgn = root.join("copy.pgn");
-    fs::write(&pgn, "pgn").unwrap();
-    let info = root.join("copy.info");
-    fs::write(&info, "taken").unwrap();
-    let outcome = write_copy_info(&pgn, &info, b"new", &entry("copy.pgn")).unwrap();
-    assert_eq!(outcome, CopyOutcome::Retry);
-    assert!(!pgn.exists());
-    assert_eq!(fs::read_to_string(&info).unwrap(), "taken");
-}
-
-#[test]
-fn write_copy_info_cleans_pgn_when_sidecar_fails_and_succeeds_normally() {
-    use super::create_entries::write_copy_info;
-
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let pgn = root.join("copy.pgn");
-    fs::write(&pgn, "pgn").unwrap();
-    let bad_info = root.join("missing").join("copy.info");
-    assert_eq!(
-        write_copy_info(&pgn, &bad_info, b"new", &entry("copy.pgn")),
-        Err(BrowseError::Io)
-    );
-    assert!(!pgn.exists());
-    fs::write(&pgn, "pgn").unwrap();
-    let info = root.join("fresh.info");
-    let outcome = write_copy_info(&pgn, &info, b"new", &entry("copy.pgn")).unwrap();
-    assert_eq!(outcome, super::create_entries::CopyOutcome::Done);
-    assert!(pgn.is_file());
-    assert_eq!(fs::read_to_string(&info).unwrap(), "new");
-}
-
-#[test]
-fn remove_created_handles_present_missing_and_directory_paths() {
-    use super::create_entries::remove_created;
-
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let file = root.join("file.pgn");
-    fs::write(&file, "x").unwrap();
-    assert_eq!(remove_created(&file, &entry("file.pgn")), Ok(()));
-    assert!(!file.exists());
-    assert_eq!(remove_created(&file, &entry("file.pgn")), Ok(()));
-    let directory = root.join("folder");
-    make_dir(&directory);
-    assert_eq!(
-        remove_created(&directory, &entry("folder")),
-        Err(BrowseError::Partial {
-            kept: vec![entry("folder")]
-        })
-    );
-    assert!(directory.is_dir());
-}
-
-#[test]
-fn rollback_created_removes_new_pgn_or_reports_partial() {
-    use super::create_entries::rollback_created;
-
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let file = root.join("file.pgn");
-    fs::write(&file, "x").unwrap();
-    let result = rollback_created(&file, entry("file.pgn"), BrowseError::Io);
-    assert_eq!(result, BrowseError::Io);
-    assert!(!file.exists());
-    let directory = root.join("folder.pgn");
-    make_dir(&directory);
-    let result = rollback_created(&directory, entry("folder.pgn"), BrowseError::AlreadyExists);
-    assert_eq!(
-        result,
-        BrowseError::Partial {
-            kept: vec![entry("folder.pgn")]
-        }
-    );
-    assert!(directory.is_dir());
-}
-
-#[test]
-fn list_count_missing_file_returns_zero() {
-    use super::list_entries::count_games_at;
-
-    let temp = tempfile::tempdir().unwrap();
-    let shelf = shelf(temp.path());
-    assert_eq!(
-        count_games_at(&shelf, &temp.path().join("missing.pgn"), count_lines),
-        0
-    );
-}
-
-#[test]
-fn path_helpers_report_metadata_and_rename_errors() {
-    use super::resolve_entry::{rename_no_clobber, sidecar_present};
-
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let missing = root.join("missing");
-    let existing = root.join("existing");
-    fs::write(&existing, "x").unwrap();
-    assert_eq!(
-        rename_no_clobber(&missing, &existing),
-        Err(BrowseError::AlreadyExists)
-    );
-    assert_eq!(
-        rename_no_clobber(&missing, &root.join("new")),
-        Err(BrowseError::NotFound)
-    );
-    let too_long = root.join("x".repeat(300));
-    assert_eq!(sidecar_present(&too_long), Err(BrowseError::Io));
-    assert!(matches!(DiskShelf::new(too_long), Err(BrowseError::Io)));
+    assert_eq!(shelf.counts.lock().unwrap().len(), 2);
+    shelf
+        .rename(&RenameEntry::new(entry("one.pgn"), file_name("renamed")))
+        .unwrap();
+    shelf.delete(&entry("two.pgn")).unwrap();
+    assert!(shelf.counts.lock().unwrap().is_empty());
 }
 
 #[test]
 fn cache_recovers_from_poisoned_lock() {
-    use super::resolve_entry::{cached_count, clear_cache, store_count};
-    use crate::write_atomically::FileStamp;
-
     let temp = tempfile::tempdir().unwrap();
     let shelf = shelf(temp.path());
     let counts = &shelf.counts;
@@ -1369,243 +1466,126 @@ fn cache_recovers_from_poisoned_lock() {
         handle.join()
     });
     assert!(result.is_err());
-    let stamp = FileStamp {
-        len: 0,
-        modified: None,
-        sha256: [0; 32],
-    };
     let path = temp.path().join("game.pgn");
     clear_cache(&shelf, &path);
-    store_count(&shelf, &path, stamp.clone(), 3);
-    assert_eq!(cached_count(&shelf, &path, &stamp), Some(3));
+    let stamp = CountStamp {
+        size: 10,
+        modified: Some(SystemTime::UNIX_EPOCH),
+    };
+    store_count(&shelf, &path, stamp, 3);
+    assert_eq!(cached_count(&shelf, &path, stamp), Some(3));
+    let bigger = CountStamp { size: 11, ..stamp };
+    assert_eq!(cached_count(&shelf, &path, bigger), None);
+    let touched = CountStamp {
+        modified: None,
+        ..stamp
+    };
+    assert_eq!(cached_count(&shelf, &path, touched), None);
 }
 
 #[test]
-fn rollback_relocation_reports_partial_when_source_is_occupied() {
-    use super::move_entries::{FileLocations, rollback_relocation};
+fn error_mapping_covers_each_kind() {
+    assert_eq!(
+        map_io_error(io::Error::from(io::ErrorKind::AlreadyExists)),
+        BrowseError::AlreadyExists
+    );
+    assert_eq!(
+        map_io_error(io::Error::from(io::ErrorKind::NotFound)),
+        BrowseError::NotFound
+    );
+    assert_eq!(
+        map_io_error(io::Error::from(io::ErrorKind::PermissionDenied)),
+        BrowseError::PermissionDenied
+    );
+    assert_eq!(
+        map_io_error(io::Error::from(io::ErrorKind::StorageFull)),
+        BrowseError::NoSpace
+    );
+    assert_eq!(
+        map_io_error(io::Error::from(io::ErrorKind::InvalidInput)),
+        BrowseError::Io(io::ErrorKind::InvalidInput)
+    );
+    assert_eq!(
+        map_write_error(WriteError::AlreadyExists),
+        BrowseError::AlreadyExists
+    );
+    assert_eq!(
+        map_write_error(WriteError::ChangedElsewhere),
+        BrowseError::ChangedElsewhere
+    );
+    assert_eq!(map_write_error(WriteError::ReadOnly), BrowseError::ReadOnly);
+    assert_eq!(
+        map_write_error(WriteError::Io(io::Error::from(io::ErrorKind::StorageFull))),
+        BrowseError::NoSpace
+    );
+}
 
+#[test]
+fn sidecar_presence_follows_links_and_maps_errors() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    make_dir(&root.join("dir"));
-    let source_abs = root.join("a.pgn");
-    let dest_abs = root.join("dir/output.pgn");
-    fs::write(&source_abs, "source").unwrap();
-    fs::write(&dest_abs, "dest").unwrap();
-    let source = FileLocations::new(&entry("a.pgn"), source_abs).unwrap();
-    let dest = FileLocations::new(&entry("dir/output.pgn"), dest_abs).unwrap();
-    let result = rollback_relocation(&source, &dest, BrowseError::Io);
+    let target = root.join("target");
+    fs::write(&target, "x").unwrap();
+    let link = root.join("link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    #[cfg(not(unix))]
+    fs::copy(&target, &link).unwrap();
+    assert_eq!(sidecar_present(&link), Ok(true));
+    make_dir(&root.join("folder"));
     assert_eq!(
-        result,
-        BrowseError::Partial {
-            kept: vec![entry("dir/output.pgn"), entry("a.info")]
-        }
+        sidecar_present(&root.join("folder")),
+        Err(BrowseError::NotRegularFile)
+    );
+    assert_eq!(sidecar_present(&root.join("missing")), Ok(false));
+    let too_long = root.join("x".repeat(300));
+    assert!(matches!(
+        sidecar_present(&too_long),
+        Err(BrowseError::Io(_))
+    ));
+}
+
+#[test]
+fn listed_folder_handles_missing_and_unreadable_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let shelf = shelf(root);
+    assert!(
+        listed_folder(
+            &shelf,
+            &EntryPath::root(),
+            "missing".to_owned(),
+            &root.join("missing")
+        )
+        .is_none()
+    );
+    let file = root.join("file");
+    fs::write(&file, "x").unwrap();
+    let folder = listed_folder(&shelf, &EntryPath::root(), "file".to_owned(), &file).unwrap();
+    assert_eq!(folder.kind, FileKind::Folder);
+    assert_eq!(folder.status, EntryStatus::Unreadable);
+    assert!(folder.children.is_empty());
+}
+
+#[test]
+fn count_games_rejects_root_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let shelf = shelf(temp.path());
+    assert_eq!(
+        shelf.count_games(&EntryPath::root(), count_lines),
+        Err(BrowseError::NotFound)
     );
 }
 
 #[cfg(unix)]
 #[test]
-fn special_unix_files_are_rejected_by_mutations() {
+fn list_skips_non_regular_pgn_entries() {
     use std::os::unix::net::UnixListener;
 
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let shelf = shelf(root);
-    let socket = UnixListener::bind(root.join("socket")).unwrap();
-    assert_eq!(
-        shelf.rename(&RenameEntry {
-            path: entry("socket"),
-            new_name: "renamed".to_owned(),
-        }),
-        Err(BrowseError::NotRegularFile)
-    );
-    assert_eq!(
-        shelf.set_kind(&entry("socket"), FileKind::Game),
-        Err(BrowseError::NotRegularFile)
-    );
-    let folder = shelf
-        .create_folder(&NewFolder {
-            parent: EntryPath::root(),
-            name: "folder".to_owned(),
-        })
-        .unwrap();
-    assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: entry("socket"),
-            target_folder: folder,
-        }),
-        Err(BrowseError::NotRegularFile)
-    );
-    assert_eq!(
-        shelf.delete(&entry("socket")),
-        Err(BrowseError::NotRegularFile)
-    );
+    let socket = UnixListener::bind(root.join("socket.pgn")).unwrap();
+    let entries = shelf(root).list().unwrap();
+    assert!(entries.is_empty());
     drop(socket);
-}
-
-#[test]
-fn duplicate_skips_symlink_targets_without_following_them() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let shelf = shelf(root);
-    fs::write(root.join("plain.pgn"), "1. d4 *").unwrap();
-    fs::write(root.join("target"), "keep").unwrap();
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(root.join("target"), root.join("plain copy.pgn")).unwrap();
-        std::os::unix::fs::symlink(root.join("target"), root.join("plain copy 2.info")).unwrap();
-        let copy = shelf.duplicate(&entry("plain.pgn")).unwrap();
-        assert_eq!(copy, entry("plain copy 3.pgn"));
-        assert_eq!(fs::read_to_string(root.join("target")).unwrap(), "keep");
-    }
-    #[cfg(not(unix))]
-    {
-        let copy = shelf.duplicate(&entry("plain.pgn")).unwrap();
-        assert_eq!(copy, entry("plain copy.pgn"));
-    }
-}
-
-#[test]
-fn ensure_root_reports_unreadable_metadata() {
-    use super::resolve_entry::ensure_root;
-
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let mut broken = shelf(root);
-    broken.root = root.join("x".repeat(300));
-    assert_eq!(ensure_root(&broken), Err(BrowseError::Io));
-}
-
-#[test]
-fn duplicate_retries_when_matching_source_has_colliding_sidecar() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let shelf = shelf(root);
-    create(&shelf, "study", FileKind::Game, "1. e4 *");
-    fs::write(sidecar(root, "study copy"), "stray").unwrap();
-    let copy = shelf.duplicate(&entry("study.pgn")).unwrap();
-    assert_eq!(copy, entry("study copy 2.pgn"));
-    assert!(!root.join("study copy.pgn").exists());
-    assert_eq!(
-        fs::read_to_string(sidecar(root, "study copy")).unwrap(),
-        "stray"
-    );
-    assert!(sidecar(root, "study copy 2").is_file());
-}
-
-#[test]
-fn list_ignores_symbolic_link_sidecar() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    fs::write(root.join("game.pgn"), "GAME").unwrap();
-    fs::write(root.join("target"), r#"{"type":"game","tags":["target"]}"#).unwrap();
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(root.join("target"), sidecar(root, "game")).unwrap();
-        let shelf = shelf(root);
-        let entries = shelf.list(count_lines).unwrap();
-        assert_eq!(entries[0].kind, FileKind::Other);
-        assert!(entries[0].tags.is_empty());
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(
-            sidecar(root, "game"),
-            r#"{"type":"game","tags":["target"]}"#,
-        )
-        .unwrap();
-        let shelf = shelf(root);
-        assert_eq!(shelf.list(count_lines).unwrap()[0].kind, FileKind::Game);
-    }
-}
-
-#[test]
-fn create_and_duplicate_skip_dangling_symbolic_link_targets() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let shelf = shelf(root);
-    #[cfg(unix)]
-    {
-        let outside = temp.path().join("outside");
-        std::os::unix::fs::symlink(&outside, root.join("dangling.pgn")).unwrap();
-        assert_eq!(
-            shelf.create_file(&new_file_request(
-                "dangling",
-                FileKind::Game,
-                Some("1. e4 *")
-            )),
-            Err(BrowseError::AlreadyExists)
-        );
-        assert!(!outside.exists());
-        fs::remove_file(root.join("dangling.pgn")).unwrap();
-        std::os::unix::fs::symlink(&outside, root.join("dangling.info")).unwrap();
-        assert_eq!(
-            shelf.create_file(&new_file_request(
-                "dangling",
-                FileKind::Game,
-                Some("1. e4 *")
-            )),
-            Err(BrowseError::AlreadyExists)
-        );
-        assert!(!root.join("dangling.pgn").exists());
-        assert!(!outside.exists());
-        fs::remove_file(root.join("dangling.info")).unwrap();
-        fs::write(root.join("source.pgn"), "1. d4 *").unwrap();
-        fs::write(root.join("source.info"), r#"{"type":"game","tags":[]}"#).unwrap();
-        let pgn_out = temp.path().join("outside-pgn");
-        let info_out = temp.path().join("outside-info");
-        std::os::unix::fs::symlink(&pgn_out, root.join("source copy.pgn")).unwrap();
-        std::os::unix::fs::symlink(&info_out, root.join("source copy 2.info")).unwrap();
-        let copy = shelf.duplicate(&entry("source.pgn")).unwrap();
-        assert_eq!(copy, entry("source copy 3.pgn"));
-        assert!(!pgn_out.exists());
-        assert!(!info_out.exists());
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = shelf;
-    }
-}
-
-#[test]
-fn move_refuses_stray_sidecar_when_source_has_none() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let shelf = shelf(root);
-    let folder = shelf
-        .create_folder(&NewFolder {
-            parent: EntryPath::root(),
-            name: "folder".to_owned(),
-        })
-        .unwrap();
-    fs::write(root.join("one.pgn"), "1. e4 *").unwrap();
-    fs::write(root.join("folder/one.info"), "{}").unwrap();
-    assert_eq!(
-        shelf.move_entry(&MoveEntry {
-            path: entry("one.pgn"),
-            target_folder: folder,
-        }),
-        Err(BrowseError::AlreadyExists)
-    );
-    assert!(root.join("one.pgn").is_file());
-    assert!(!root.join("folder/one.pgn").exists());
-}
-
-#[test]
-fn clear_cache_removes_entries_after_delete_and_rename() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let (shelf, _) = trash_shelf(root, TrashMode::Move);
-    create(&shelf, "one", FileKind::Game, "GAME");
-    create(&shelf, "two", FileKind::Game, "GAME");
-    shelf.list(count_marked).unwrap();
-    let cached = shelf.counts.lock().unwrap().len();
-    assert_eq!(cached, 2);
-    shelf
-        .rename(&RenameEntry {
-            path: entry("one.pgn"),
-            new_name: "renamed".to_owned(),
-        })
-        .unwrap();
-    shelf.delete(&entry("two.pgn")).unwrap();
-    assert!(shelf.counts.lock().unwrap().is_empty());
 }

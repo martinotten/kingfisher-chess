@@ -2,21 +2,20 @@
 
 use std::collections::BTreeSet;
 
-use super::error::BrowseError;
-use super::filter_entries;
-use super::port::FileShelf;
+use super::filter_entries::Filter;
+use super::sort_entries;
 use super::{EntryPath, FileEntry, FileKind};
 
 /// One visible row of the browser tree.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FileRow {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileRow<'a> {
     /// Nesting depth below the root; zero for top-level entries.
     pub depth: usize,
     /// Entry shown in the row.
-    pub entry: FileEntry,
+    pub entry: &'a FileEntry,
 }
 
-/// State of the file browser across reloads.
+/// State of the file browser across entry updates.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileBrowser {
     entries: Vec<FileEntry>,
@@ -32,14 +31,9 @@ impl FileBrowser {
         Self::default()
     }
 
-    /// Reloads the folder tree, keeping expanded folders and a surviving selection.
-    pub fn reload(
-        &mut self,
-        shelf: &dyn FileShelf,
-        count_games: fn(&str) -> usize,
-    ) -> Result<(), BrowseError> {
-        let mut entries = shelf.list(count_games)?;
-        super::sort_entries::sort(&mut entries);
+    /// Replaces the tree with finished entries, sorting once and keeping state.
+    pub fn set_entries(&mut self, mut entries: Vec<FileEntry>) {
+        sort_entries::sort(&mut entries);
         self.entries = entries;
         let selection_survives = self
             .selected
@@ -48,7 +42,6 @@ impl FileBrowser {
         if !selection_survives {
             self.selected = None;
         }
-        Ok(())
     }
 
     /// All entries below the root.
@@ -61,21 +54,54 @@ impl FileBrowser {
         self.entries.iter().find_map(|entry| entry.find(path))
     }
 
-    /// Entries after applying the current search text and kind filter.
-    pub fn visible_entries(&self) -> Vec<FileEntry> {
-        filter_entries::filter(&self.entries, &self.search, self.filter)
+    /// Flattened rows of the visible tree; filtered trees expand all folders.
+    pub fn visible_rows(&self) -> Vec<FileRow<'_>> {
+        let filter = Filter::new(&self.search, self.filter);
+        let expand_all = filter.active();
+        let mut walker = RowWalker {
+            rows: Vec::new(),
+            expanded: &self.expanded,
+            expand_all,
+            filter,
+        };
+        walker.walk(&self.entries, 0);
+        walker.rows
     }
 
-    /// Flattened rows of the visible tree, expanding all rows while filtering.
-    pub fn visible_rows(&self) -> Vec<FileRow> {
-        let entries = self.visible_entries();
-        let context = RowContext {
-            expanded: &self.expanded,
-            expand_all: !self.search.trim().is_empty() || self.filter.is_some(),
-        };
-        let mut rows = Vec::new();
-        push_rows(&mut rows, entries, 0, &context);
-        rows
+    /// Visible files that still need a game count.
+    pub fn pending_game_counts(&self) -> Vec<EntryPath> {
+        self.visible_rows()
+            .into_iter()
+            .filter(|row| row.entry.kind != FileKind::Folder && row.entry.game_count.is_none())
+            .map(|row| row.entry.path.clone())
+            .collect()
+    }
+
+    /// Stores a finished game count on one entry.
+    pub fn set_game_count(&mut self, path: &EntryPath, count: u64) {
+        let found = self
+            .entries
+            .iter_mut()
+            .find_map(|entry| entry.find_mut(path));
+        if let Some(entry) = found {
+            entry.game_count = Some(count);
+        }
+    }
+
+    /// Remaps expansion and selection below a renamed or moved folder.
+    pub fn replace_path(&mut self, from: &EntryPath, to: &EntryPath) {
+        if from == to {
+            return;
+        }
+        let remapped: BTreeSet<EntryPath> = self
+            .expanded
+            .iter()
+            .map(|path| path.replace_prefix(from, to))
+            .collect();
+        self.expanded = remapped;
+        if let Some(selected) = &self.selected {
+            self.selected = Some(selected.replace_prefix(from, to));
+        }
     }
 
     /// Current search text.
@@ -140,24 +166,25 @@ impl FileBrowser {
     }
 }
 
-struct RowContext<'a> {
+struct RowWalker<'a> {
+    rows: Vec<FileRow<'a>>,
     expanded: &'a BTreeSet<EntryPath>,
     expand_all: bool,
+    filter: Filter,
 }
 
-fn push_rows(
-    rows: &mut Vec<FileRow>,
-    entries: Vec<FileEntry>,
-    depth: usize,
-    context: &RowContext<'_>,
-) {
-    for mut entry in entries {
-        let is_folder = entry.kind == FileKind::Folder;
-        let open = is_folder && (context.expand_all || context.expanded.contains(&entry.path));
-        let children = std::mem::take(&mut entry.children);
-        rows.push(FileRow { depth, entry });
-        if open {
-            push_rows(rows, children, depth + 1, context);
+impl<'a> RowWalker<'a> {
+    fn walk(&mut self, entries: &'a [FileEntry], depth: usize) {
+        for entry in entries {
+            if !self.filter.entry_visible(entry) {
+                continue;
+            }
+            self.rows.push(FileRow { depth, entry });
+            if entry.kind == FileKind::Folder
+                && (self.expand_all || self.expanded.contains(&entry.path))
+            {
+                self.walk(&entry.children, depth + 1);
+            }
         }
     }
 }

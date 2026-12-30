@@ -1,6 +1,5 @@
-//! Name and content rules that hold on every supported platform.
+//! Name rules that hold on every supported platform.
 
-use super::FileKind;
 use super::error::BrowseError;
 
 const RESERVED: [&str; 22] = [
@@ -8,8 +7,6 @@ const RESERVED: [&str; 22] = [
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 const INVALID_CHARS: [char; 9] = ['<', '>', ':', '"', '|', '?', '*', '/', '\\'];
-
-const DEFAULT_PGN: &str = "[Event \"?\"]\n[Site \"?\"]\n[Date \"????.??.??\"]\n[Round \"?\"]\n[White \"?\"]\n[Black \"?\"]\n[Result \"*\"]\n\n*";
 
 pub(super) fn validate(name: &str) -> Result<String, BrowseError> {
     let trimmed = name.trim();
@@ -46,20 +43,4 @@ pub(super) fn stem(name: &str) -> Result<String, BrowseError> {
         _ => trimmed,
     };
     validate(without_suffix.trim())
-}
-
-pub(super) fn kind(kind: FileKind) -> Result<(), BrowseError> {
-    if kind == FileKind::Folder {
-        Err(BrowseError::InvalidKind)
-    } else {
-        Ok(())
-    }
-}
-
-pub(super) fn contents(requested: Option<&str>) -> String {
-    requested
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .unwrap_or(DEFAULT_PGN)
-        .to_owned()
 }

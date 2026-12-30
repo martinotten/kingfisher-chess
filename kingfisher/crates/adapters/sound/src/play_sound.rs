@@ -1,6 +1,5 @@
 //! Audio output on a dedicated worker thread with newest-sound-wins delivery.
 
-mod decode_audio;
 mod play_samples;
 mod select_sound;
 #[cfg(test)]
@@ -12,9 +11,43 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use kingfisher_app::play_sound::Sound;
 use kingfisher_app::play_sound::port::{PlayRequest, SoundPlayer};
 
-use decode_audio::{DecodedAudio, decode_mp3};
-use play_samples::{AudioSink, AudioUnavailable, open_output};
+use play_samples::{AudioSink, MixerOutput};
+use rodio::DeviceSinkBuilder;
+use rodio::source::Source;
+use rodio::{ChannelCount, Decoder, SampleRate};
 use select_sound::playable;
+use std::io::Cursor;
+
+/// The default output device could not be opened; playback stays silent.
+#[derive(Debug)]
+pub(super) struct AudioUnavailable;
+
+/// Opens the default audio device; failure is reported only to the worker.
+fn open_output() -> Result<Box<dyn AudioSink>, AudioUnavailable> {
+    let device = DeviceSinkBuilder::open_default_sink().map_err(|_| AudioUnavailable)?;
+    Ok(MixerOutput::boxed(device.mixer().clone(), Some(device)))
+}
+
+/// Decoded PCM samples ready for a rodio source.
+#[derive(Debug)]
+pub(super) struct DecodedAudio {
+    pub(super) samples: std::sync::Arc<[f32]>,
+    pub(super) channels: ChannelCount,
+    pub(super) sample_rate: SampleRate,
+}
+
+/// Decodes a complete MP3 byte slice without opening an audio device.
+pub(super) fn decode_mp3(bytes: &'static [u8]) -> Option<DecodedAudio> {
+    let decoder = Decoder::new_mp3(Cursor::new(bytes)).ok()?;
+    let channels = decoder.channels();
+    let sample_rate = decoder.sample_rate();
+    let samples: std::sync::Arc<[f32]> = decoder.collect::<Vec<_>>().into();
+    (!samples.is_empty()).then_some(DecodedAudio {
+        samples,
+        channels,
+        sample_rate,
+    })
+}
 
 fn recover_poison<T>(poisoned: PoisonError<T>) -> T {
     poisoned.into_inner()

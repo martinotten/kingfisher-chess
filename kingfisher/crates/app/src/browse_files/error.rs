@@ -1,5 +1,7 @@
 //! Errors of the file browser flow.
 
+use std::io;
+
 use super::EntryPath;
 
 /// Why a file browser operation did not complete.
@@ -35,13 +37,22 @@ pub enum BrowseError {
     /// The operating system did not move the entry to the trash.
     #[error("the entry could not be moved to the trash")]
     TrashFailed,
+    /// Another process changed the file while this operation was in progress.
+    #[error("the file changed elsewhere")]
+    ChangedElsewhere,
+    /// The operating system refused access.
+    #[error("permission denied")]
+    PermissionDenied,
+    /// The storage medium is full.
+    #[error("no space left on the device")]
+    NoSpace,
+    /// A filesystem error with its kind preserved.
+    #[error("the filesystem operation failed: {0:?}")]
+    Io(io::ErrorKind),
     /// The operation stopped after changing some files; these paths remain.
     #[error("the operation stopped partway; nothing was lost")]
     Partial {
         /// Relative paths of entries that remain after the partial change.
         kept: Vec<EntryPath>,
     },
-    /// The filesystem rejected an operation.
-    #[error("the filesystem operation failed")]
-    Io,
 }

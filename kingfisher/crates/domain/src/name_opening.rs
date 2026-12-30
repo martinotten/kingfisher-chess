@@ -1,11 +1,15 @@
 //! ECO code and name for chess positions, plus opening-name search.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use shakmaty::fen::Fen;
 use shakmaty::san::San;
-use shakmaty::{Chess, EnPassantMode, Move, Position, Setup};
+use shakmaty::{
+    Bitboard, Board, CastlingMode, Chess, Color, EnPassantMode, FromSetup, Move, Position, Setup,
+    Square,
+};
 
 const ECO_DATA: [&str; 5] = [
     include_str!("name_opening/data/a.tsv"),
@@ -19,6 +23,7 @@ const FRC_DATA: &str = include_str!("name_opening/data/frc.tsv");
 const EXTRA_ECO: &str = "Extra";
 const FRC_ECO: &str = "FRC";
 const SEARCH_THRESHOLD: f64 = 0.8;
+const FUZZY_RANK: u8 = 3;
 const SEARCH_LIMIT: usize = 15;
 
 /// The ECO code and name matching a known opening position.
@@ -30,27 +35,61 @@ pub struct OpeningName {
     pub name: &'static str,
 }
 
-/// A fuzzy name-search result with the position to load when chosen.
+/// A name-search result with the position to load when chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpeningSuggestion {
     /// Opening name.
-    pub name: String,
-    /// FEN of the opening position.
-    pub fen: String,
+    pub name: &'static str,
+    /// Opening position to show when chosen.
+    pub position: Setup,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct PositionKey {
+    board: Board,
+    turn: Color,
+    castling_rights: Bitboard,
+    ep_square: Option<Square>,
+}
+
+impl PositionKey {
+    fn from_position(position: &Chess) -> Self {
+        Self {
+            board: position.board().clone(),
+            turn: position.turn(),
+            castling_rights: position.castles().castling_rights(),
+            ep_square: position.legal_ep_square(),
+        }
+    }
+
+    fn from_setup(setup: &Setup) -> Self {
+        let ep_square = legal_ep_square(setup);
+        Self {
+            board: setup.board.clone(),
+            turn: setup.turn,
+            castling_rights: setup.castling_rights,
+            ep_square,
+        }
+    }
+}
+
+fn legal_ep_square(setup: &Setup) -> Option<Square> {
+    setup.ep_square?;
+    let position = Chess::from_setup(setup.clone(), CastlingMode::Chess960).ok()?;
+    position.legal_ep_square()
 }
 
 struct Record {
     eco: &'static str,
     name: &'static str,
     setup: Setup,
-    fen: String,
     moves: Vec<Move>,
 }
 
 #[derive(Default)]
 struct Table {
     records: Vec<Record>,
-    by_position: HashMap<Setup, usize>,
+    by_position: HashMap<PositionKey, usize>,
     by_name: HashMap<&'static str, usize>,
 }
 
@@ -62,12 +101,16 @@ fn table() -> &'static Table {
 
 /// Finds the opening for a position, including transpositions.
 pub fn find_opening(position: &Chess) -> Option<OpeningName> {
-    find_opening_for_setup(&position.to_setup(EnPassantMode::Legal))
+    find_by_key(&PositionKey::from_position(position))
 }
 
 /// Finds the opening for a raw setup, including synthetic positions.
 pub fn find_opening_for_setup(setup: &Setup) -> Option<OpeningName> {
-    let index = *table().by_position.get(setup)?;
+    find_by_key(&PositionKey::from_setup(setup))
+}
+
+fn find_by_key(key: &PositionKey) -> Option<OpeningName> {
+    let index = *table().by_position.get(key)?;
     let record = table().records.get(index)?;
     Some(OpeningName {
         eco: record.eco,
@@ -90,32 +133,52 @@ pub fn opening_line(name: &str) -> Option<Vec<Move>> {
 
 /// Finds opening names similar to `query`, best match first.
 pub fn search_by_name(query: &str) -> Vec<OpeningSuggestion> {
-    let query = query.to_lowercase();
-    let mut scored: Vec<(&Record, f64)> = table()
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut ranked: Vec<(u8, f64, &Record)> = table()
         .records
         .iter()
-        .filter_map(|record| {
-            let score = similarity(&query, &record.name.to_lowercase());
-            passes_threshold(score).then_some((record, score))
-        })
+        .filter_map(|record| rank_record(record, &query).map(|(rank, score)| (rank, score, record)))
         .collect();
-    scored.sort_by(|left, right| right.1.total_cmp(&left.1));
-    scored
+    ranked.sort_by(|left, right| {
+        left.0.cmp(&right.0).then_with(|| {
+            Reverse(left.1)
+                .partial_cmp(&Reverse(right.1))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    });
+    ranked
         .into_iter()
         .take(SEARCH_LIMIT)
-        .map(|(record, _)| OpeningSuggestion {
-            name: record.name.to_owned(),
-            fen: record.fen.clone(),
+        .map(|(_, _, record)| OpeningSuggestion {
+            name: record.name,
+            position: record.setup.clone(),
         })
         .collect()
 }
 
-fn similarity(left: &str, right: &str) -> f64 {
-    sorensen_dice(left, right).max(jaro_winkler(left, right))
+fn rank_record(record: &Record, query: &str) -> Option<(u8, f64)> {
+    let name = record.name.to_lowercase();
+    if let Some(rank) = text_rank(&name, query) {
+        return Some((rank, -(name.chars().count() as f64)));
+    }
+    let score = jaro_winkler(query, &name);
+    (score > SEARCH_THRESHOLD).then_some((FUZZY_RANK, score))
 }
 
-fn passes_threshold(score: f64) -> bool {
-    score > SEARCH_THRESHOLD
+fn text_rank(name: &str, query: &str) -> Option<u8> {
+    if name.starts_with(query) {
+        return Some(0);
+    }
+    if name
+        .split(|character: char| !character.is_alphanumeric())
+        .any(|word| word.starts_with(query))
+    {
+        return Some(1);
+    }
+    name.contains(query).then_some(2)
 }
 
 fn build_table() -> Table {
@@ -126,7 +189,6 @@ fn build_table() -> Table {
             eco: EXTRA_ECO,
             name: "Starting Position",
             setup: Setup::default(),
-            fen: default_fen(),
             moves: Vec::new(),
         },
     );
@@ -136,7 +198,6 @@ fn build_table() -> Table {
             eco: EXTRA_ECO,
             name: "Empty Board",
             setup: Setup::empty(),
-            fen: empty_fen(),
             moves: Vec::new(),
         },
     );
@@ -155,24 +216,10 @@ fn build_table() -> Table {
     table
 }
 
-fn default_fen() -> String {
-    Fen::try_from_setup(Setup::default())
-        .map(|fen| fen.to_string())
-        .unwrap_or_default()
-}
-
-fn empty_fen() -> String {
-    Fen::try_from_setup(Setup::empty())
-        .map(|fen| fen.to_string())
-        .unwrap_or_default()
-}
-
 fn push_record(table: &mut Table, record: Record) {
     let index = table.records.len();
-    table
-        .by_position
-        .entry(record.setup.clone())
-        .or_insert(index);
+    let key = PositionKey::from_setup(&record.setup);
+    table.by_position.entry(key).or_insert(index);
     table.by_name.entry(record.name).or_insert(index);
     table.records.push(record);
 }
@@ -184,12 +231,10 @@ fn parse_eco_row(line: &'static str) -> Option<Record> {
     let pgn = parts.next()?;
     let (position, moves) = replay_pgn(pgn)?;
     let setup = position.to_setup(EnPassantMode::Legal);
-    let fen = Fen::try_from_setup(setup.clone()).ok()?.to_string();
     Some(Record {
         eco,
         name,
         setup,
-        fen,
         moves,
     })
 }
@@ -198,13 +243,13 @@ fn parse_frc_row(line: &'static str) -> Option<Record> {
     let mut parts = line.splitn(2, '\t');
     let name = parts.next()?;
     let parsed: Fen = parts.next()?.parse().ok()?;
-    let setup = parsed.into_setup();
-    let fen = Fen::try_from_setup(setup.clone()).ok()?.to_string();
+    let position = parsed
+        .into_position::<Chess>(shakmaty::CastlingMode::Chess960)
+        .ok()?;
     Some(Record {
         eco: FRC_ECO,
         name,
-        setup,
-        fen,
+        setup: position.to_setup(EnPassantMode::Legal),
         moves: Vec::new(),
     })
 }
@@ -316,37 +361,6 @@ fn transpositions(left: &[char], right: &[char], flags: &MatchFlags) -> usize {
     count
 }
 
-fn sorensen_dice(left: &str, right: &str) -> f64 {
-    let left: String = left
-        .chars()
-        .filter(|character| !character.is_whitespace())
-        .collect();
-    let right: String = right
-        .chars()
-        .filter(|character| !character.is_whitespace())
-        .collect();
-    if left == right {
-        return 1.0;
-    }
-    if left.len() < 2 || right.len() < 2 {
-        return 0.0;
-    }
-    let mut counts: HashMap<(char, char), usize> = HashMap::new();
-    for bigram in left.chars().zip(left.chars().skip(1)) {
-        *counts.entry(bigram).or_insert(0) += 1;
-    }
-    let mut intersection = 0;
-    for bigram in right.chars().zip(right.chars().skip(1)) {
-        if let Some(count) = counts.get_mut(&bigram)
-            && *count > 0
-        {
-            *count -= 1;
-            intersection += 1;
-        }
-    }
-    (2 * intersection) as f64 / (left.len() + right.len() - 2) as f64
-}
-
 #[cfg(test)]
 mod tests {
     use shakmaty::{CastlingMode, fen::Fen, san::San};
@@ -370,7 +384,6 @@ mod tests {
             for line in data.lines().skip(1) {
                 let record = parse_eco_row(line).unwrap_or_else(|| panic!("{line}"));
                 assert!(!record.moves.is_empty());
-                assert!(!record.fen.is_empty());
                 rows += 1;
             }
         }
@@ -382,8 +395,7 @@ mod tests {
         for line in FRC_DATA.lines().skip(1) {
             let record = parse_frc_row(line).unwrap_or_else(|| panic!("{line}"));
             assert_eq!(record.eco, FRC_ECO);
-            assert!(!record.fen.is_empty());
-            let fen: Fen = record.fen.parse().unwrap();
+            let fen = Fen::try_from_setup(record.setup).unwrap();
             assert!(fen.into_position::<Chess>(CastlingMode::Chess960).is_ok());
             rows += 1;
         }
@@ -429,22 +441,45 @@ mod tests {
     }
 
     #[test]
-    fn transpositions_reach_the_same_named_opening() {
-        let direct = position(&["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5"]);
-        let reordered = position(&["e4", "e5", "Bc4", "Bc5", "Nf3", "Nc6"]);
-        assert_eq!(direct, reordered);
+    fn transpositions_match_even_with_different_move_numbers() {
+        let direct = position(&["e4", "e5", "Nf3", "Nc6", "Bb5"]);
+        let roundtrip = position(&["Nf3", "Nf6", "Ng1", "Ng8", "e4", "e5", "Nf3", "Nc6", "Bb5"]);
         let found = find_opening(&direct).unwrap();
-        assert_eq!(find_opening(&reordered), Some(found));
-        assert!(found.name.contains("Italian Game"));
-        let fen = Fen::try_from_setup(direct.to_setup(EnPassantMode::Legal))
-            .unwrap()
-            .to_string();
-        let parsed: Chess = fen
-            .parse::<Fen>()
-            .unwrap()
-            .into_position(CastlingMode::Standard)
-            .unwrap();
-        assert_eq!(find_opening(&parsed), Some(found));
+        assert!(found.name.contains("Ruy Lopez"), "{found:?}");
+        assert_eq!(find_opening(&roundtrip), Some(found));
+    }
+
+    #[test]
+    fn key_ignores_move_counters_and_pseudo_legal_en_passant() {
+        let position = position(&["e4"]);
+        let base = position.to_setup(EnPassantMode::Legal);
+        let mut changed = base.clone();
+        changed.halfmoves = 99;
+        changed.fullmoves = std::num::NonZeroU32::new(42).unwrap();
+        assert_eq!(
+            find_opening_for_setup(&base),
+            find_opening_for_setup(&changed)
+        );
+        let setup_with_ep = Setup {
+            ep_square: Some(Square::E3),
+            ..Setup::default()
+        };
+        assert_eq!(
+            find_opening_for_setup(&setup_with_ep),
+            find_opening_for_setup(&Setup::default())
+        );
+    }
+
+    #[test]
+    fn uncheckable_en_passant_on_empty_board_is_ignored() {
+        let setup = Setup {
+            ep_square: Some(Square::E3),
+            ..Setup::empty()
+        };
+        assert_eq!(
+            find_opening_for_setup(&setup).map(|opening| opening.name),
+            Some("Empty Board")
+        );
     }
 
     #[test]
@@ -496,24 +531,44 @@ mod tests {
     }
 
     #[test]
+    fn legal_en_passant_is_part_of_the_position_key() {
+        let position = position(&["e4", "a6", "e5", "d5"]);
+        let key = PositionKey::from_position(&position);
+        assert_eq!(key.ep_square, Some(Square::D6));
+        let setup = position.to_setup(EnPassantMode::Legal);
+        let from_setup = PositionKey::from_setup(&setup);
+        assert_eq!(from_setup.ep_square, Some(Square::D6));
+        let no_ep = Setup {
+            ep_square: None,
+            ..setup
+        };
+        assert_ne!(PositionKey::from_setup(&no_ep), from_setup);
+    }
+
+    #[test]
+    fn similarity_threshold_is_strict() {
+        let record = Record {
+            eco: "A00",
+            name: "aababb",
+            setup: Setup::default(),
+            moves: Vec::new(),
+        };
+        assert_eq!(jaro_winkler("aaaa", "aababb"), SEARCH_THRESHOLD);
+        assert_eq!(rank_record(&record, "aaaa"), None);
+    }
+
+    #[test]
     fn search_finds_best_matches_sorted_and_limited() {
         let results = search_by_name("bongcloud");
         assert_eq!(results[0].name, "Bongcloud Attack");
-        assert!(results[0].fen.starts_with("rnbqkbnr/pppp1ppp/"));
+        assert!(results[0].position.board.piece_at(Square::E4).is_some());
         assert_eq!(search_by_name("BONgCloud attack").len(), 1);
         let sicilian = search_by_name("sicilian defense");
         assert!(sicilian.len() <= SEARCH_LIMIT);
         assert!(sicilian.len() > 1);
-        assert!(
-            sicilian
-                .iter()
-                .all(|item| !item.name.is_empty() && item.fen.contains(' '))
-        );
-        assert!(sicilian.windows(2).all(|pair| {
-            similarity("sicilian defense", &pair[0].name.to_lowercase())
-                >= similarity("sicilian defense", &pair[1].name.to_lowercase())
-        }));
+        assert!(sicilian.iter().all(|item| !item.name.is_empty()));
         assert!(search_by_name("").is_empty());
+        assert!(search_by_name("   ").is_empty());
         assert!(search_by_name("zzzzzzzzzzzzzzzzzzzz").is_empty());
     }
 
@@ -521,14 +576,32 @@ mod tests {
     fn search_matches_duplicate_and_frc_names() {
         let results = search_by_name("fischer random 0");
         assert_eq!(
-            results.first().map(|item| item.name.as_str()),
+            results.first().map(|item| item.name),
             Some("Fischer Random 0")
         );
         assert!(results.len() <= SEARCH_LIMIT);
         assert!(results.len() > 1);
         let exact = search_by_name("starting position");
         assert_eq!(exact[0].name, "Starting Position");
-        assert!(exact[0].fen.starts_with("rnbqkbnr/pppppppp/"));
+        assert!(exact[0].position.board.piece_at(Square::E1).is_some());
+    }
+
+    #[test]
+    fn search_ranks_start_prefix_word_prefix_contains_and_typos() {
+        let start = search_by_name("bongcloud");
+        assert_eq!(
+            start.first().map(|item| item.name),
+            Some("Bongcloud Attack")
+        );
+        let word = search_by_name("najdorf");
+        assert!(
+            word.iter()
+                .any(|item| item.name == "Sicilian Defense: Najdorf Variation")
+        );
+        let contains = search_by_name("attack");
+        assert!(!contains.is_empty());
+        let typo = search_by_name("bongclod");
+        assert!(typo.iter().any(|item| item.name == "Bongcloud Attack"));
     }
 
     #[test]
@@ -557,39 +630,28 @@ mod tests {
     }
 
     #[test]
-    fn sorensen_dice_handles_empty_and_equal_strings() {
-        assert_eq!(sorensen_dice("", ""), 1.0);
-        assert_eq!(sorensen_dice("", "a"), 0.0);
-        assert_eq!(sorensen_dice("a", ""), 0.0);
-        assert_eq!(sorensen_dice("", "ab"), 0.0);
-        assert_eq!(sorensen_dice("ab", ""), 0.0);
-        assert_eq!(sorensen_dice("ferris", "ferris"), 1.0);
-        assert_eq!(sorensen_dice("ferris", "ferr is"), 1.0);
+    fn jaro_winkler_values_and_fuzzy_rank() {
+        assert_eq!(jaro_winkler("", ""), 1.0);
+        assert_eq!(jaro_winkler("abc", "abc"), 1.0);
+        assert!(jaro_winkler("bongcloud", "bongcloud attack") > 0.8);
+        assert_eq!(jaro_winkler("zzz", "qqq"), 0.0);
+        assert_eq!(text_rank("abc", "zzz"), None);
+        assert_eq!(
+            rank_record(&table().records[0], "starting").map(|pair| pair.0),
+            Some(0)
+        );
     }
 
     #[test]
-    fn sorensen_dice_matches_reference_strings() {
-        assert_eq!(sorensen_dice("french", "quebec"), 0.0);
-        assert!((sorensen_dice("feris", "ferris") - 0.8888888888888888).abs() < 1e-12);
-        assert_eq!(sorensen_dice("ab", "ac"), 0.0);
-        assert_eq!(sorensen_dice("ab", "abc"), 2.0 / 3.0);
-        assert_eq!(sorensen_dice("abab", "ab"), 0.5);
-        assert_eq!(sorensen_dice("ab", "abab"), 0.5);
-    }
-
-    #[test]
-    fn similarity_takes_the_better_metric() {
-        assert_eq!(similarity("", ""), 1.0);
-        assert_eq!(similarity("abc", "abc"), 1.0);
-        assert!(similarity("bongcloud", "bongcloud attack") > 0.8);
-        assert_eq!(similarity("zzz", "qqq"), 0.0);
-    }
-
-    #[test]
-    fn threshold_is_strict() {
-        assert!(!passes_threshold(SEARCH_THRESHOLD));
-        assert!(!passes_threshold(SEARCH_THRESHOLD - 0.001));
-        assert!(passes_threshold(SEARCH_THRESHOLD + 0.001));
+    fn text_rank_orders_prefix_word_and_contains() {
+        assert_eq!(text_rank("bongcloud attack", "bong"), Some(0));
+        assert_eq!(
+            text_rank("sicilian defense: najdorf variation", "najdorf"),
+            Some(1)
+        );
+        assert_eq!(text_rank("defense najdorf", "najdorf"), Some(1));
+        assert_eq!(text_rank("sicilian defense", "defense"), Some(1));
+        assert_eq!(text_rank("the najdorf defense", "dorf"), Some(2));
     }
 
     #[test]
@@ -617,10 +679,5 @@ mod tests {
         assert_eq!(replay_pgn("1. e4 e5").unwrap().1.len(), 2);
         let missing = parse_eco_row("A00\tname\t1.").unwrap();
         assert!(missing.moves.is_empty());
-        assert_eq!(
-            default_fen().split(' ').next(),
-            Some("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR")
-        );
-        assert_eq!(empty_fen().split(' ').next(), Some("8/8/8/8/8/8/8/8"));
     }
 }

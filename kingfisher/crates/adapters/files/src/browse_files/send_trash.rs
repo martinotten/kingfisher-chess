@@ -20,11 +20,6 @@ impl TrashSender for SystemTrash {
     }
 }
 
-/// Whether a path exists, including a dangling symbolic link.
-pub(super) fn path_exists(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok()
-}
-
 /// Whether a path is a symbolic link, including a dangling one.
 pub(super) fn is_symlink(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())

@@ -1,50 +1,58 @@
-//! Text and kind filtering for the file tree.
+//! Text and kind filtering decisions for visible rows.
 
 use super::{FileEntry, FileKind};
 
-pub(super) fn filter(
-    entries: &[FileEntry],
-    search: &str,
+pub(super) struct Filter {
+    query: String,
     kind: Option<FileKind>,
-) -> Vec<FileEntry> {
-    let query = search.trim().to_lowercase();
-    let active = !query.is_empty() || kind.is_some();
-    let mut result = if active {
-        filter_inner(entries, &query, kind)
-    } else {
-        entries.to_vec()
-    };
-    super::sort_entries::sort(&mut result);
-    result
 }
 
-fn filter_inner(entries: &[FileEntry], query: &str, kind: Option<FileKind>) -> Vec<FileEntry> {
-    entries
-        .iter()
-        .filter_map(|entry| filter_entry(entry, query, kind))
-        .collect()
-}
-
-fn filter_entry(entry: &FileEntry, query: &str, kind: Option<FileKind>) -> Option<FileEntry> {
-    if entry.kind != FileKind::Folder {
-        return matches_file(entry, query, kind).then(|| entry.clone());
+impl Filter {
+    pub(super) fn new(search: &str, kind: Option<FileKind>) -> Self {
+        Self {
+            query: search.trim().to_lowercase(),
+            kind,
+        }
     }
-    let children = filter_inner(&entry.children, query, kind);
-    if kind == Some(FileKind::Folder) {
-        let name_matches = query.is_empty() || entry.name.to_lowercase().contains(query);
-        return (name_matches || !children.is_empty()).then(|| with_children(entry, children));
+
+    pub(super) fn active(&self) -> bool {
+        !self.query.is_empty() || self.kind.is_some()
     }
-    (!children.is_empty()).then(|| with_children(entry, children))
-}
 
-fn matches_file(entry: &FileEntry, query: &str, kind: Option<FileKind>) -> bool {
-    let kind_matches = kind.is_none_or(|wanted| wanted == entry.kind);
-    let text_matches = query.is_empty() || entry.name.to_lowercase().contains(query);
-    kind_matches && text_matches
-}
+    pub(super) fn entry_visible(&self, entry: &FileEntry) -> bool {
+        if entry.kind == FileKind::Folder {
+            self.folder_visible(entry)
+        } else {
+            self.file_visible(entry)
+        }
+    }
 
-fn with_children(entry: &FileEntry, children: Vec<FileEntry>) -> FileEntry {
-    let mut clone = entry.clone();
-    clone.children = children;
-    clone
+    fn folder_visible(&self, entry: &FileEntry) -> bool {
+        if !self.active() {
+            return true;
+        }
+        if self.kind == Some(FileKind::Folder) && self.text_matches(&entry.name) {
+            return true;
+        }
+        entry.children.iter().any(|child| self.entry_visible(child))
+    }
+
+    fn file_visible(&self, entry: &FileEntry) -> bool {
+        let kind_matches = self.kind.is_none_or(|wanted| wanted == entry.kind);
+        kind_matches && self.text_matches(&entry.name)
+    }
+
+    fn text_matches(&self, name: &str) -> bool {
+        if self.query.is_empty() {
+            return true;
+        }
+        if self.query.is_ascii() {
+            let needle = self.query.as_bytes();
+            return name
+                .as_bytes()
+                .windows(needle.len())
+                .any(|window| window.eq_ignore_ascii_case(needle));
+        }
+        name.to_lowercase().contains(&self.query)
+    }
 }

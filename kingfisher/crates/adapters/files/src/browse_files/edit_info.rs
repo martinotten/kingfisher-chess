@@ -3,22 +3,18 @@
 use std::fs;
 use std::path::Path;
 
-use crate::write_atomically::{Expected, write_atomically};
+use crate::write_atomically::{Expected, read_with_stamp, write_atomically};
 use kingfisher_app::browse_files::{BrowseError, EntryPath, FileKind};
 use serde_json::{Map, Value};
 
 use super::DiskShelf;
 use super::resolve_entry::{
-    map_io_error, map_write_error, resolve_entry, sidecar_absolute, sidecar_present,
+    locate_entry, map_io_error, map_write_error, sidecar_absolute, sidecar_present,
 };
 
 /// Reads the file kind and tags, defaulting malformed sidecars to unknown.
 pub(super) fn read_sidecar(pgn: &Path) -> (FileKind, Vec<String>) {
     let sidecar = sidecar_absolute(pgn);
-    match fs::symlink_metadata(&sidecar) {
-        Ok(metadata) if metadata.file_type().is_file() => {}
-        _ => return (FileKind::Other, Vec::new()),
-    }
     fs::read(&sidecar)
         .ok()
         .and_then(|bytes| parse(&bytes).ok())
@@ -56,14 +52,16 @@ pub(super) fn encode_new(kind: FileKind) -> Result<Vec<u8>, BrowseError> {
     serde_json::to_vec(&Value::Object(object)).map_err(|_| BrowseError::InvalidInfo)
 }
 
-/// Updates the file kind while preserving tags and unknown OBJECT fields.
+/// Updates the file kind while preserving tags and unknown object fields.
 pub(super) fn set_kind(
     shelf: &DiskShelf,
     path: &EntryPath,
     kind: FileKind,
 ) -> Result<(), BrowseError> {
-    kingfisher_app::browse_files::validate_file_kind(kind)?;
-    let (pgn_abs, metadata) = resolve_entry(shelf, path)?;
+    if kind == FileKind::Folder {
+        return Err(BrowseError::InvalidKind);
+    }
+    let (pgn_abs, metadata) = locate_entry(shelf, path)?;
     if !metadata.is_file() {
         return Err(BrowseError::NotRegularFile);
     }
@@ -79,14 +77,14 @@ pub(super) fn set_kind(
         .map_err(map_write_error)
 }
 
-fn load_object(sidecar: &Path) -> Result<(Map<String, Value>, Expected), BrowseError> {
+pub(super) fn load_object(sidecar: &Path) -> Result<(Map<String, Value>, Expected), BrowseError> {
     if !sidecar_present(sidecar)? {
         return Ok((Map::new(), Expected::Missing));
     }
-    let bytes = fs::read(sidecar).map_err(map_io_error)?;
+    let (bytes, stamp) = read_with_stamp(sidecar).map_err(map_io_error)?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| BrowseError::InvalidInfo)?;
     let Value::Object(object) = value else {
         return Err(BrowseError::InvalidInfo);
     };
-    Ok((object, Expected::Any))
+    Ok((object, Expected::Unchanged(stamp)))
 }

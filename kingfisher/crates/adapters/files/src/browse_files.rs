@@ -1,5 +1,6 @@
 //! PGN folder tree on disk with sidecar metadata and system trash deletion.
 
+mod count_entries;
 mod create_entries;
 mod delete_entries;
 mod edit_info;
@@ -7,22 +8,31 @@ mod list_entries;
 mod move_entries;
 mod resolve_entry;
 mod send_trash;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::SystemTime;
 
-use crate::write_atomically::FileStamp;
 use kingfisher_app::browse_files::{
-    BrowseError, EntryPath, FileEntry, FileKind, FileShelf, MoveEntry, NewFile, NewFolder,
-    RenameEntry,
+    BrowseError, EntryPath, FileEntry, FileKind, FileShelf, GameCounter, MoveEntry, NewFile,
+    NewFolder, RenameEntry,
 };
 use send_trash::{SystemTrash, TrashSender};
 
-/// Cached game count for one file stamp.
+/// File identity used to validate a cached game count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CountStamp {
+    pub(super) size: u64,
+    pub(super) modified: Option<SystemTime>,
+}
+
+/// Cached game count keyed by file size and modification time.
 struct CachedCount {
-    stamp: FileStamp,
-    count: usize,
+    stamp: CountStamp,
+    count: u64,
 }
 
 /// A folder tree of PGN files below one root directory.
@@ -33,7 +43,7 @@ pub struct DiskShelf {
 }
 
 impl DiskShelf {
-    /// Opens or creates the shelf root and rejects a root that is not a folder.
+    /// Opens or creates the shelf root, following a symbolic-link root.
     pub fn new(root: impl Into<PathBuf>) -> Result<Self, BrowseError> {
         let resolved = resolve_entry::prepare_root(&root.into())?;
         Ok(Self {
@@ -58,8 +68,12 @@ impl DiskShelf {
 }
 
 impl FileShelf for DiskShelf {
-    fn list(&self, count_games: fn(&str) -> usize) -> Result<Vec<FileEntry>, BrowseError> {
-        list_entries::list(self, count_games)
+    fn list(&self) -> Result<Vec<FileEntry>, BrowseError> {
+        list_entries::list(self)
+    }
+
+    fn count_games(&self, path: &EntryPath, count: GameCounter) -> Result<u64, BrowseError> {
+        count_entries::count_games(self, path, count)
     }
 
     fn create_file(&self, request: &NewFile) -> Result<EntryPath, BrowseError> {
@@ -90,6 +104,3 @@ impl FileShelf for DiskShelf {
         edit_info::set_kind(self, path, kind)
     }
 }
-
-#[cfg(test)]
-mod tests;
