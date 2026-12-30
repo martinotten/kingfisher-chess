@@ -89,7 +89,6 @@ pub struct EditGameView {
     comment: Option<CommentEdit>,
     comment_blur_pending: bool,
     event_handler: Option<EditEventHandler>,
-    can_redo: bool,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     analysis_panel: Option<AnyView>,
     eval_bar: Option<AnyView>,
@@ -127,7 +126,6 @@ impl EditGameView {
             comment: None,
             comment_blur_pending: false,
             event_handler: None,
-            can_redo: false,
             bounds: Rc::new(RefCell::new(None)),
             analysis_panel: None,
             eval_bar: None,
@@ -172,7 +170,7 @@ impl EditGameView {
 
     /// The command table with names, keys and enabled states.
     pub fn commands(&self, language: Language) -> Vec<Command> {
-        resolve_command::build_commands(self.snapshot.as_ref(), self.can_redo, language)
+        resolve_command::build_commands(self.snapshot.as_ref(), language)
     }
 
     pub(crate) fn command_entry(&self, id: CommandId, language: Language) -> Command {
@@ -180,7 +178,7 @@ impl EditGameView {
             id,
             name: command_name(id, language),
             key: command_key(id),
-            enabled: resolve_command::command_enabled(id, self.snapshot.as_ref(), self.can_redo),
+            enabled: resolve_command::command_enabled(id, self.snapshot.as_ref()),
         }
     }
 

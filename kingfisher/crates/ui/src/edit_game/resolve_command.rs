@@ -206,11 +206,7 @@ fn can_make_main(tree: &GameTree, snapshot: &GameSnapshot) -> bool {
 }
 
 /// Whether a command applies to the current snapshot.
-pub(crate) fn command_enabled(
-    id: CommandId,
-    snapshot: Option<&GameSnapshot>,
-    can_redo: bool,
-) -> bool {
+pub(crate) fn command_enabled(id: CommandId, snapshot: Option<&GameSnapshot>) -> bool {
     let Some(snapshot) = snapshot else {
         return false;
     };
@@ -228,8 +224,9 @@ pub(crate) fn command_enabled(
         }
         CommandId::Start => has_previous,
         CommandId::End => has_children,
-        CommandId::Flip | CommandId::Undo => true,
-        CommandId::Redo => can_redo,
+        CommandId::Flip => true,
+        CommandId::Undo => snapshot.can_undo,
+        CommandId::Redo => snapshot.can_redo,
         CommandId::Delete
         | CommandId::Comment
         | CommandId::Glyph1
@@ -245,11 +242,7 @@ pub(crate) fn command_enabled(
 }
 
 /// Builds the command table for the current snapshot.
-pub(super) fn build_commands(
-    snapshot: Option<&GameSnapshot>,
-    can_redo: bool,
-    language: Language,
-) -> Vec<Command> {
+pub(super) fn build_commands(snapshot: Option<&GameSnapshot>, language: Language) -> Vec<Command> {
     COMMANDS
         .iter()
         .copied()
@@ -257,7 +250,7 @@ pub(super) fn build_commands(
             id,
             name: command_name(id, language),
             key: command_key(id),
-            enabled: command_enabled(id, snapshot, can_redo),
+            enabled: command_enabled(id, snapshot),
         })
         .collect()
 }

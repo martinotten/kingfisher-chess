@@ -333,6 +333,16 @@ impl EditedGame {
         navigate_node::previous_variation(&mut self.editor)
     }
 
+    /// Whether there is a step to undo.
+    pub fn can_undo(&self) -> bool {
+        self.editor.can_undo()
+    }
+
+    /// Whether there is an undone step to redo.
+    pub fn can_redo(&self) -> bool {
+        self.editor.can_redo()
+    }
+
     /// Undoes one undo step. Returns false when there is none.
     pub fn undo(&mut self) -> bool {
         self.editor.undo()

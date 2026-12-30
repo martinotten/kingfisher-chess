@@ -5,7 +5,8 @@ use gpui::{
     Entity, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
 };
 use kingfisher_app::edit_game::{EditedGame, Orientation};
-use kingfisher_domain::game_tree::{NodeId, Step};
+use kingfisher_domain::edit_tree::Edit;
+use kingfisher_domain::game_tree::{Glyph, NodeId, Step};
 use kingfisher_domain::parse_pgn::parse_game;
 use shakmaty::Square;
 use shakmaty::san::SanPlus;
@@ -655,6 +656,93 @@ async fn outside_cursor_letters_are_ignored_and_commands_run(cx: &mut TestAppCon
     visual.simulate_keystrokes("escape");
     visual.simulate_keystrokes("f");
     assert_eq!(fixture.game.borrow().orientation(), Orientation::Black);
+}
+
+fn command_enabled(fixture: &Fixture, visual: &mut VisualTestContext, id: CommandId) -> bool {
+    fixture
+        .view
+        .read_with(visual, |view, _| view.commands(Language::English))
+        .into_iter()
+        .find(|command| command.id == id)
+        .is_some_and(|command| command.enabled)
+}
+
+fn a11y_tree(visual: &mut VisualTestContext) -> serde_json::Value {
+    visual.update(|window, _| window.refresh());
+    let text = visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("a11y tree");
+    serde_json::from_str(&text).expect("json tree")
+}
+
+fn button_aria(visual: &mut VisualTestContext, label: &str) -> Option<(String, Option<String>)> {
+    let tree = a11y_tree(visual);
+    let nodes = tree.get("nodes").and_then(|value| value.as_object())?;
+    for node in nodes.values() {
+        let aria = node.get("aria")?;
+        if aria.get("label").and_then(|value| value.as_str()) == Some(label) {
+            let role = aria
+                .get("role")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_owned();
+            let description = aria
+                .get("description")
+                .and_then(|value| value.as_str())
+                .map(str::to_owned);
+            return Some((role, description));
+        }
+    }
+    None
+}
+
+fn click_toolbar(visual: &mut VisualTestContext, id: &'static str) {
+    let button = visual.debug_bounds(id).expect("toolbar button");
+    visual.simulate_click(button.center(), Modifiers::none());
+}
+
+fn assert_history_state(fixture: &Fixture, visual: &mut VisualTestContext, undo: bool, redo: bool) {
+    assert_eq!(command_enabled(fixture, visual, CommandId::Undo), undo);
+    assert_eq!(command_enabled(fixture, visual, CommandId::Redo), redo);
+}
+
+fn assert_undo_disabled(visual: &mut VisualTestContext, disabled: bool) {
+    let expected = if disabled {
+        Some(("Button".to_owned(), Some("Disabled".to_owned())))
+    } else {
+        Some(("Button".to_owned(), None))
+    };
+    assert_eq!(button_aria(visual, "Undo"), expected);
+}
+
+#[gpui::test]
+async fn undo_redo_commands_and_disabled_toolbar_buttons_follow_history(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    assert_history_state(&fixture, visual, false, false);
+    assert_undo_disabled(visual, true);
+    click_toolbar(visual, "edit-toolbar-undo");
+    assert_eq!(select_path(&fixture), Vec::<usize>::new());
+    visual.simulate_keystrokes("right");
+    let selected = fixture.game.borrow().selected();
+    visual.simulate_keystrokes("1");
+    assert_history_state(&fixture, visual, true, false);
+    click_toolbar(visual, "edit-toolbar-undo");
+    assert!(!glyph_present(&fixture, selected, 3));
+    assert_history_state(&fixture, visual, false, true);
+    assert_undo_disabled(visual, true);
+    click_toolbar(visual, "edit-toolbar-redo");
+    assert!(glyph_present(&fixture, selected, 3));
+    fixture.game.borrow_mut().undo();
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    visual.run_until_parked();
+    assert_history_state(&fixture, visual, false, true);
+    drop(fixture.game.borrow_mut().apply(Edit::ToggleGlyph {
+        node: selected,
+        glyph: Glyph(1),
+    }));
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    visual.run_until_parked();
+    assert_history_state(&fixture, visual, true, false);
 }
 
 #[gpui::test]

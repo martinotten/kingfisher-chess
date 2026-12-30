@@ -132,5 +132,6 @@
   "analysis.state.off": "Off",
   "analysis.state.thinking": "Thinking",
   "analysis.view.label": "Analysis",
-  "analysis.problem.aria": "{message} {action}"
+  "analysis.problem.aria": "{message} {action}",
+  "common.disabled": "Disabled"
 }

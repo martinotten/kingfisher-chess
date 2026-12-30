@@ -193,7 +193,6 @@ impl EditGameView {
             return;
         };
         let mut edit = Some(edit(node));
-        self.can_redo = false;
         self.update_game(cx, |game| {
             if let Some(edit) = edit.take() {
                 drop(game.apply(edit));
@@ -213,20 +212,19 @@ impl EditGameView {
         let Some(glyph) = super::resolve_command::glyph_for_command(id) else {
             return;
         };
-        self.can_redo = false;
         self.update_game(cx, |game| {
             drop(game.apply(Edit::ToggleGlyph { node, glyph }));
         });
     }
 
     fn execute_undo(&mut self, redo: bool, cx: &mut Context<Self>) {
-        let mut acted = false;
         self.update_game(cx, |game| {
-            acted = if redo { game.redo() } else { game.undo() };
+            if redo {
+                let _ = game.redo();
+            } else {
+                let _ = game.undo();
+            }
         });
-        if acted {
-            self.can_redo = !redo;
-        }
     }
 
     fn execute_navigation(&mut self, id: CommandId, cx: &mut Context<Self>) {

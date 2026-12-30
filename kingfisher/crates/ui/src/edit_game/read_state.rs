@@ -24,6 +24,10 @@ pub struct GameSnapshot {
     pub revision: Revision,
     /// Revision that was last saved.
     pub saved_revision: Option<Revision>,
+    /// Whether an undo step is available.
+    pub can_undo: bool,
+    /// Whether a redo step is available.
+    pub can_redo: bool,
 }
 
 impl GameSnapshot {
@@ -36,6 +40,8 @@ impl GameSnapshot {
             orientation: game.orientation(),
             revision: game.revision(),
             saved_revision: game.saved_revision(),
+            can_undo: game.can_undo(),
+            can_redo: game.can_redo(),
         }
     }
 

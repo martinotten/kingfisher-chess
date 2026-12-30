@@ -845,3 +845,27 @@ fn pgn_is_cached_per_revision_and_survives_a_poisoned_lock() {
     assert!(poisoned.is_err());
     assert!(game.cached_pgn().contains("note"));
 }
+
+#[test]
+fn can_undo_and_can_redo_follow_the_editor_and_noop_edits() {
+    let mut game = game_of("1. e4 *");
+    assert!(!game.can_undo());
+    assert!(!game.can_redo());
+    let root = game.tree().root();
+    let edit = Edit::SetComment {
+        node: root,
+        text: "first".to_owned(),
+    };
+    assert!(game.apply(edit.clone()).unwrap().changed);
+    assert!(game.can_undo());
+    assert!(!game.can_redo());
+    let revision = game.revision();
+    assert!(!game.apply(edit).unwrap().changed);
+    assert_eq!(game.revision(), revision);
+    assert!(game.undo());
+    assert!(!game.can_undo());
+    assert!(game.can_redo());
+    assert!(game.redo());
+    assert!(game.can_undo());
+    assert!(!game.can_redo());
+}

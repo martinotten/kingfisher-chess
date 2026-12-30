@@ -76,7 +76,6 @@ impl EditGameView {
         };
         let text = edit.input.read(cx).text();
         let node = edit.node;
-        self.can_redo = false;
         self.update_game(cx, |game| {
             drop(game.apply(Edit::SetComment {
                 node,

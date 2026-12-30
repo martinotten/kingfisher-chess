@@ -4,6 +4,8 @@ use std::rc::Rc;
 
 use gpui::{App, ClickEvent, Div, Rgba, Role, SharedString, Stateful, Window, div, prelude::*, px};
 
+use crate::translate_text::{Language, tr};
+
 use super::Theme;
 use super::render_control::{MIN_HIT_SIZE, focus_ring, is_activation};
 
@@ -29,6 +31,7 @@ pub struct Button {
     kind: ButtonKind,
     icon: Option<SharedString>,
     on_click: Option<ClickHandler>,
+    disabled: bool,
 }
 
 struct ButtonColors {
@@ -43,6 +46,7 @@ struct ButtonShape {
     label: SharedString,
     body: SharedString,
     is_icon: bool,
+    disabled: bool,
     colors: ButtonColors,
     theme: Theme,
 }
@@ -77,9 +81,11 @@ fn colours(theme: &Theme, kind: ButtonKind) -> ButtonColors {
     }
 }
 
-fn style_button(shape: ButtonShape) -> Stateful<Div> {
+fn style_button(shape: ButtonShape, disabled_label: &'static str) -> Stateful<Div> {
     let theme = shape.theme;
     let colors = shape.colors;
+    let disabled = shape.disabled;
+    let hover = colors.hover;
     let debug_id = shape.id.to_string();
     let width = if shape.is_icon {
         32.0_f32.max(MIN_HIT_SIZE)
@@ -110,7 +116,18 @@ fn style_button(shape: ButtonShape) -> Stateful<Div> {
         .text_size(px(theme.text.md))
         .tab_index(0)
         .focus(focus_ring(theme))
-        .hover(move |style| style.bg(colors.hover).border_color(colors.hover))
+        .when(disabled, |button| {
+            button
+                .bg(theme.palette.panel)
+                .border_color(theme.palette.panel)
+                .text_color(theme.palette.muted_text)
+                .aria_description(disabled_label)
+        })
+        .when(!disabled, |button| {
+            button
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover).border_color(hover))
+        })
         .child(shape.body)
 }
 
@@ -146,6 +163,7 @@ impl Button {
             kind,
             icon: None,
             on_click: None,
+            disabled: false,
         }
     }
 
@@ -161,6 +179,7 @@ impl Button {
             kind: ButtonKind::Quiet,
             icon: Some(symbol.into()),
             on_click: None,
+            disabled: false,
         }
     }
 
@@ -173,21 +192,35 @@ impl Button {
         self
     }
 
+    /// Makes the button visibly and functionally disabled.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     /// Renders the button using the current global theme.
     pub fn render(self, cx: &App) -> Stateful<Div> {
         let theme = Theme::current(cx);
+        let language = Language::current(cx);
         let colors = colours(&theme, self.kind);
         let is_icon = self.icon.is_some();
         let body = self.icon.unwrap_or_else(|| self.label.clone());
+        let disabled = self.disabled;
         let shape = ButtonShape {
             id: self.id,
             label: self.label,
             body,
             is_icon,
+            disabled,
             colors,
             theme,
         };
-        attach_handler(style_button(shape), self.on_click)
+        let element = style_button(shape, tr!(language, "common.disabled"));
+        if disabled {
+            element
+        } else {
+            attach_handler(element, self.on_click)
+        }
     }
 }
 

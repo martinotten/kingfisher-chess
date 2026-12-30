@@ -85,7 +85,6 @@ impl EditGameView {
             PlayChoice::NewMainLine
         };
         self.context_menu = None;
-        self.can_redo = false;
         self.update_game(cx, |game| {
             drop(game.play_move(mv, choice));
         });
@@ -104,7 +103,6 @@ impl EditGameView {
         };
         let mut shapes = node_shape_list(node);
         toggle_shape(&mut shapes, shape);
-        self.can_redo = false;
         self.update_game(cx, |game| {
             drop(game.apply(Edit::SetShapes {
                 node: node_id,

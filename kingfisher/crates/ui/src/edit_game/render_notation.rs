@@ -102,6 +102,7 @@ impl EditGameView {
                 entry.name,
                 ButtonKind::Quiet,
             )
+            .disabled(!entry.enabled)
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.execute_command(id, window, cx);
             }))

@@ -269,6 +269,16 @@ impl Editor {
         self.selected = before_selection;
     }
 
+    /// Whether there is a step to undo.
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    /// Whether there is an undone step to redo.
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
     /// Undoes the last undo step. Returns false when there is none.
     pub fn undo(&mut self) -> bool {
         let Some(entry) = self.undo_stack.pop_back() else {
