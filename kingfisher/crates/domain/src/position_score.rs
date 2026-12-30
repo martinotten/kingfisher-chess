@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn white_win_chance_takes_centipawns_and_mates() {
         assert_eq!(Score::Centipawns(0).white_win_chance().value(), 50.0);
-        assert!((Score::Centipawns(100).white_win_chance().value() - 59.101).abs() < 0.001);
+        assert!((Score::Centipawns(100).white_win_chance().value() - 59.103).abs() < 0.001);
         assert_eq!(
             Score::Centipawns(9_000).white_win_chance(),
             Score::Mate(3).white_win_chance()

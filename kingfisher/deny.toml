@@ -30,6 +30,9 @@ allow = [
     "Unlicense",
     "Zlib",
 ]
+# The Mozilla root certificates are data under a permissive data licence without
+# conditions on the program that uses them.
+exceptions = [{ allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" }]
 
 [bans]
 multiple-versions = "allow"
