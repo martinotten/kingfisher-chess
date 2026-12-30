@@ -16,9 +16,9 @@ mod edit_details {
 
     use super::super::apply_change::{Change, apply_change};
     use super::super::build_plan::{SelectionPlan, build_plan};
-    use super::super::format_shapes::{extract_markups, replace_shapes};
     use super::super::run_editor::MAX_HISTORY_BYTES;
     use super::super::{Edit, EditError, Editor, Revision, Shape, ShapeBrush};
+    use crate::read_comment::{extract_markups, replace_shapes};
 
     fn same<A: PartialEq<B> + std::fmt::Debug, B: std::fmt::Debug>(actual: A, expected: B) {
         let equal = actual == expected;
@@ -476,6 +476,33 @@ mod edit_details {
             editor.tree().node(root).unwrap().comments()[0].len(),
             over_len,
         );
+    }
+
+    #[test]
+    fn push_undo_keeps_two_entries_at_the_exact_byte_limit() {
+        let mut editor = Editor::new(standard());
+        let root = editor.tree().root();
+        let first_len = MAX_HISTORY_BYTES - 128;
+        let first = "x".repeat(first_len);
+        editor
+            .apply(Edit::SetComment {
+                node: root,
+                text: first,
+            })
+            .unwrap();
+        editor
+            .apply(Edit::SetComment {
+                node: root,
+                text: "small".into(),
+            })
+            .unwrap();
+        truth(editor.undo());
+        same(
+            editor.tree().node(root).unwrap().comments()[0].len(),
+            first_len,
+        );
+        truth(editor.undo());
+        same(editor.tree().node(root).unwrap().comments().len(), 0);
     }
 
     #[test]

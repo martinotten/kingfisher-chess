@@ -2,8 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 /// How to start an engine binary.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EngineBinary {
     /// The path of the executable.
     pub path: PathBuf,
@@ -97,7 +99,7 @@ impl EngineOption {
 }
 
 /// A typed option value the caller wants to send to the engine.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum OptionValue {
     /// A boolean option value.
     Check {

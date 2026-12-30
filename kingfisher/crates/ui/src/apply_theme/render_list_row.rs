@@ -1,0 +1,127 @@
+//! List row.
+
+use std::rc::Rc;
+
+use gpui::{App, ClickEvent, Div, Role, SharedString, Stateful, Window, div, prelude::*, px};
+
+use super::Theme;
+use super::render_control::{MIN_HIT_SIZE, focus_ring, is_activation};
+
+type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// A keyboard-accessible selectable list row.
+pub struct ListRow {
+    id: SharedString,
+    label: SharedString,
+    selected: bool,
+    on_click: Option<ClickHandler>,
+}
+
+struct RowShape {
+    id: SharedString,
+    label: SharedString,
+    selected: bool,
+    theme: Theme,
+}
+
+fn style_row(shape: RowShape) -> Stateful<Div> {
+    let theme = shape.theme;
+    let debug_id = shape.id.to_string();
+    let background = if shape.selected {
+        theme.palette.panel_hover
+    } else {
+        theme.palette.panel
+    };
+    let border = if shape.selected {
+        theme.palette.accent
+    } else {
+        background
+    };
+    div()
+        .id(shape.id)
+        .debug_selector(move || debug_id)
+        .role(Role::ListItem)
+        .aria_label(shape.label.clone())
+        .aria_selected(shape.selected)
+        .flex()
+        .items_center()
+        .w_full()
+        .min_h(px(32.0_f32.max(MIN_HIT_SIZE)))
+        .px(px(theme.spacing.md))
+        .rounded(px(theme.radius.sm))
+        .border_1()
+        .border_color(border)
+        .bg(background)
+        .text_color(theme.palette.text)
+        .text_size(px(theme.text.md))
+        .tab_index(0)
+        .focus(focus_ring(theme))
+        .cursor_pointer()
+        .hover(move |style| style.bg(theme.palette.panel_hover))
+        .child(shape.label)
+}
+
+fn attach_row_click(element: Stateful<Div>, handler: Option<ClickHandler>) -> Stateful<Div> {
+    let key_handler = handler.clone();
+    element
+        .on_key_down(move |event, window, cx| {
+            if !is_activation(event) {
+                return;
+            }
+            window.prevent_default();
+            if let Some(handler) = &key_handler {
+                handler(&ClickEvent::default(), window, cx);
+            }
+        })
+        .on_click(move |event, window, cx| {
+            if let Some(handler) = &handler {
+                handler(event, window, cx);
+            }
+        })
+}
+
+impl ListRow {
+    /// Creates a list row.
+    pub fn new(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        selected: bool,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            selected,
+            on_click: None,
+        }
+    }
+
+    /// Sets the activation handler.
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+
+    /// Renders the row using the current global theme.
+    pub fn render(self, cx: &App) -> Stateful<Div> {
+        let shape = RowShape {
+            id: self.id,
+            label: self.label,
+            selected: self.selected,
+            theme: Theme::current(cx),
+        };
+        attach_row_click(style_row(shape), self.on_click)
+    }
+}
+
+/// Creates a list row builder.
+pub fn list_row(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> ListRow {
+    ListRow::new(id, label, selected).on_click(on_click)
+}

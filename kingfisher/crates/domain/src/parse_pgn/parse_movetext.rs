@@ -56,10 +56,7 @@ impl<'a> MovetextParser<'a> {
     }
 
     pub(super) fn run(mut self) -> ParsedGame {
-        while self.index < self.tokens.len() {
-            let Some(token) = self.tokens.get(self.index).copied() else {
-                break;
-            };
+        while let Some(token) = self.tokens.get(self.index).copied() {
             self.index += 1;
             self.visit(token);
         }
@@ -272,7 +269,7 @@ impl<'a> MovetextParser<'a> {
     fn fail_line(&mut self, token: Token<'a>, kind: ParseNoteKind) {
         let variation = self.stack.len() > 1;
         let close_index = if variation {
-            self.find_variation_close(self.index - 1)
+            self.find_variation_close(self.index)
         } else {
             None
         };
@@ -293,11 +290,11 @@ impl<'a> MovetextParser<'a> {
             offset: self.base_offset + token.start,
             kind,
         });
-        if variation && close_index.is_some() {
+        if let Some(close_index) = close_index {
             self.stack.pop();
-            self.index = close_index.unwrap_or(self.tokens.len()).saturating_add(1);
+            self.index = close_index.saturating_add(1);
         } else if let Some((_, result_index)) = result {
-            self.index = result_index + 1;
+            self.index = result_index.saturating_add(1);
         } else {
             self.index = self.tokens.len();
         }
@@ -319,7 +316,7 @@ impl<'a> MovetextParser<'a> {
     fn find_result_before(&self, raw_end: usize) -> (usize, Option<(Outcome, usize)>) {
         let mut depth = 0usize;
         let mut found: Option<(usize, Outcome, usize)> = None;
-        for (index, token) in self.tokens.iter().enumerate().skip(self.index - 1) {
+        for (index, token) in self.tokens.iter().enumerate().skip(self.index) {
             if token.start >= raw_end {
                 break;
             }

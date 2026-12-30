@@ -4,10 +4,13 @@ use std::fmt;
 use std::num::NonZeroU16;
 use std::time::Duration;
 
+use kingfisher_domain::position_score::{Score, Wdl};
+use serde::{Deserialize, Serialize};
 use shakmaty::{Chess, Move};
 
 /// A positive number of principal variations requested from an engine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct MultiPv(NonZeroU16);
 
 impl MultiPv {
@@ -35,7 +38,7 @@ impl fmt::Display for MultiPv {
 }
 
 /// Time left on each clock for a timed search.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Clock {
     /// Time left for White.
     pub white: Duration,
@@ -50,7 +53,7 @@ pub struct Clock {
 }
 
 /// How long or how deeply an engine should search.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SearchLimit {
     /// Search until the caller sends stop.
     Infinite,
@@ -77,15 +80,6 @@ pub struct SearchRequest {
     pub limit: SearchLimit,
 }
 
-/// An engine evaluation from White's point of view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Score {
-    /// A score in centipawns from White's point of view.
-    Centipawns(i32),
-    /// A forced mate in this many moves from White's point of view; negative means White is mated.
-    Mate(i32),
-}
-
 /// Whether a score is exact or only a bound.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScoreBound {
@@ -96,17 +90,6 @@ pub enum ScoreBound {
     Lower,
     /// The real score is at most this value.
     Upper,
-}
-
-/// An engine's win, draw and loss expectation in permille.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Wdl {
-    /// White's side to move win chance in permille.
-    pub win: u16,
-    /// Draw chance in permille.
-    pub draw: u16,
-    /// Loss chance in permille.
-    pub loss: u16,
 }
 
 /// One principal variation reported by the engine.

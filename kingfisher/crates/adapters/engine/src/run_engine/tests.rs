@@ -14,9 +14,10 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use kingfisher_app::run_engine::{
-    Clock, EngineDescription, EngineError, MultiPv, OptionRejection, OptionValue, Score,
-    ScoreBound, SearchLimit, SearchLine, SearchRequest, Wdl,
+    Clock, EngineDescription, EngineError, MultiPv, OptionRejection, OptionValue, ScoreBound,
+    SearchLimit, SearchLine, SearchRequest,
 };
+use kingfisher_domain::position_score::{Score, Wdl};
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Move, Position, Square};

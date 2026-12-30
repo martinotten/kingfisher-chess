@@ -126,3 +126,28 @@ fn next_is_checks_crlf() {
     };
     truth(!tokenizer.next_is('\n'));
 }
+
+#[test]
+fn find_brace_end_handles_boundaries_and_crlf() {
+    let crlf = "abc\r\n\r\n[Event \"B\"]";
+    same(find_brace_end(crlf, 0), (3, false));
+    let no_blank = "abc\n[Event \"B\"]";
+    same(find_brace_end(no_blank, 0), (no_blank.len(), false));
+    let spaces = "abc\n   \n[Event \"B\"]";
+    same(find_brace_end(spaces, 0), (3, false));
+    let non_tag = "abc\n\nnot a tag\nmore";
+    same(find_brace_end(non_tag, 0), (non_tag.len(), false));
+    let blank_eof = "abc\n   ";
+    same(find_brace_end(blank_eof, 0), (blank_eof.len(), false));
+    let leading = "\n\n[Event \"B\"]";
+    same(find_brace_end(leading, 0), (0, false));
+    let indented = "abc\n\n  [Event \"B\"]";
+    same(find_brace_end(indented, 0), (3, false));
+    let invalid_tag = "abc\n\n[\"x\"]";
+    same(find_brace_end(invalid_tag, 0), (invalid_tag.len(), false));
+    same(find_brace_end("abc}", 0), (3, true));
+    let tokens = tokenize("{\r\n\r\n[Event \"B\"]", 0, true);
+    same(tokens[0].kind, TokenKind::Brace(""));
+    same(tokens[0].end, 1);
+    truth(tokens[0].unterminated);
+}

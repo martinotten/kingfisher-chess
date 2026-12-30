@@ -1,0 +1,17 @@
+Standard move sound collection
+==============================
+
+Files:
+- standard/Move.mp3
+- standard/Capture.mp3
+
+Source: copied unmodified from the old repository's sound/standard/ directory.
+
+Embedded ID3 metadata in both files:
+- Title: Wooden piece - sharp hit
+- Copyright: Copyright 2000, Sounddogs.com
+- Software: AwC++ v2.1
+
+The old repository contained no separate licence file for these sounds. This
+note records the copyright notice embedded in the audio files and must be
+kept with the collection when redistributing it.

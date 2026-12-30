@@ -10,5 +10,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rodio.workspace = true
 kingfisher-app.workspace = true
 kingfisher-domain.workspace = true

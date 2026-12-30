@@ -157,9 +157,158 @@ roles = ["port", "error", "tests"]
 [[shared]]
 module = "domain::game_tree"
 rule = "Every node is reachable from its parent and holds the position after its move."
-users = ["domain::edit_tree", "domain::parse_pgn", "domain::write_pgn"]
+users = [
+    "app::edit_game",
+    "app::open_game",
+    "domain::edit_tree",
+    "domain::parse_pgn",
+    "domain::rate_moves",
+    "domain::write_pgn",
+]
+
+[[shared]]
+module = "domain::position_score"
+rule = "A score is always meant from White's point of view."
+users = [
+    "app::analyse_position",
+    "app::run_engine",
+    "domain::rate_moves",
+    "domain::read_comment",
+    "engine::run_engine",
+]
+
+[[shared]]
+module = "domain::read_comment"
+rule = "Text, arrows, clocks and evaluations of a comment survive reading and writing."
+users = ["domain::edit_tree", "domain::write_pgn"]
 
 [[shared]]
 module = "app::run_jobs"
 rule = "A result counts only for the run that asked for it."
-users = ["app::run_engine", "engine::run_engine"]
+users = [
+    "app::analyse_position",
+    "app::check_update",
+    "app::connect_account",
+    "app::explore_online",
+    "app::install_engine",
+    "app::probe_tablebase",
+    "app::run_engine",
+    "engine::run_engine",
+    "network::allow_network",
+    "network::check_update",
+    "network::connect_account",
+    "network::explore_online",
+    "network::install_engine",
+    "network::probe_tablebase",
+]
+
+[[shared]]
+module = "ui::apply_theme"
+rule = "The same meaning looks the same everywhere and stays readable in every theme."
+users = ["ui::draw_board", "ui::enter_move", "ui::enter_text"]
+
+[[shared]]
+module = "ui::translate_text"
+rule = "Every visible text has a translation or the English fallback."
+users = ["ui::apply_theme", "ui::draw_board", "ui::enter_move"]
+
+[[shared]]
+module = "domain::edit_tree"
+rule = "Every edit is one undo step and leaves a valid tree."
+users = [
+    "app::edit_game",
+    "app::save_game",
+]
+
+[[shared]]
+module = "domain::parse_pgn"
+rule = "Reading never drops text: what is not understood is kept and reported."
+users = [
+    "app::open_game",
+    "app::restore_session",
+    "app::save_game",
+]
+
+[[shared]]
+module = "app::remember_choice"
+rule = "A stored choice is validated when read and falls back to its default."
+users = [
+    "app::allow_network",
+    "app::open_game",
+    "app::play_sound",
+    "app::save_game",
+    "files::remember_choice",
+]
+
+[[shared]]
+module = "app::allow_network"
+rule = "No request leaves the computer without the user's permission."
+users = [
+    "app::check_update",
+    "app::connect_account",
+    "app::explore_online",
+    "app::install_engine",
+    "app::probe_tablebase",
+    "network::allow_network",
+    "network::connect_account",
+    "network::install_engine",
+]
+
+[[shared]]
+module = "app::run_engine"
+rule = "A search belongs to one engine session and ends with it."
+users = [
+    "app::analyse_position",
+    "engine::run_engine",
+]
+
+[[shared]]
+module = "app::edit_game"
+rule = "A game knows its origin and whether it holds unsaved work."
+users = [
+    "app::arrange_tabs",
+    "app::restore_session",
+]
+
+[[shared]]
+module = "app::open_game"
+rule = "A game in a file is found again by its content, not only by its number."
+users = [
+    "app::arrange_tabs",
+    "app::edit_game",
+    "app::restore_session",
+    "app::save_game",
+    "files::open_game",
+    "files::restore_session",
+    "files::save_game",
+    "files::write_atomically",
+]
+
+[[shared]]
+module = "app::arrange_tabs"
+rule = "Closing never discards unsaved work without a decision."
+users = [
+    "app::restore_session",
+]
+
+[[shared]]
+module = "network::allow_network"
+rule = "Every request passes the permission check, limits and redirect rules."
+users = [
+    "network::check_update",
+    "network::connect_account",
+    "network::explore_online",
+    "network::install_engine",
+    "network::probe_tablebase",
+]
+
+[[shared]]
+module = "files::write_atomically"
+rule = "A file holds either the old or the new content, never a part."
+users = [
+    "files::browse_files",
+    "files::open_game",
+    "files::remember_choice",
+    "files::restore_session",
+    "files::save_game",
+]

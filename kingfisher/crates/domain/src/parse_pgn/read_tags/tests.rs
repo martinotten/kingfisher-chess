@@ -172,3 +172,17 @@ fn small_text_helpers_handle_boundaries() {
     same(update_blank(false, ' '), false);
     same(update_blank(false, '\n'), true);
 }
+
+#[test]
+fn read_tags_matches_parsed_game_tags_including_start_tags_and_bom() {
+    for pgn in [
+        "[Event \"A\"]\n[White \"B\"]\n\n1. e4 *",
+        "[SetUp \"1\"]\n[FEN \"4k3/8/8/8/8/8/8/4K3 w - - 0 1\"]\n\n1. Kf2 *",
+        "\u{feff}[Event \"BOM\"]\n\n1. d4 *",
+        "1. e4 *",
+    ] {
+        let parsed = crate::parse_pgn::parse_game(pgn);
+        let tags = crate::parse_pgn::read_tags(pgn);
+        assert_eq!(tags, parsed.tree.tags(), "{pgn}");
+    }
+}

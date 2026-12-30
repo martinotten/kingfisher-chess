@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use shakmaty::san::SanPlus;
 use shakmaty::uci::UciMove;
-use shakmaty::{Chess, Move, Position, Role};
+use shakmaty::{Chess, Move, Role};
 
 use crate::game_tree::{Glyph, Step};
 
@@ -12,17 +12,23 @@ pub(super) fn strip_move_number(word: &str) -> &str {
         .char_indices()
         .find(|(_, ch)| !ch.is_ascii_digit())
         .map_or(word.len(), |(index, _)| index);
+    if digits_end == 0 {
+        return strip_leading_dots(word);
+    }
     let after_digits = word.get(digits_end..).unwrap_or("");
-    if digits_end > 0 {
-        if after_digits.starts_with(['.', '…']) {
-            return after_digits.trim_start_matches(['.', '…']);
-        }
-        return word;
+    if after_digits.starts_with(['.', '…']) {
+        after_digits.trim_start_matches(['.', '…'])
+    } else {
+        word
     }
+}
+
+fn strip_leading_dots(word: &str) -> &str {
     if word.starts_with(['.', '…']) {
-        return word.trim_start_matches(['.', '…']);
+        word.trim_start_matches(['.', '…'])
+    } else {
+        word
     }
-    word
 }
 
 /// Splits annotation glyphs glued to the end of a move token.
@@ -37,16 +43,18 @@ pub(super) fn strip_glyphs(mut word: &str) -> (&str, Vec<Glyph>) {
 }
 
 fn cut_one_glyph(word: &str) -> Option<(&str, Glyph)> {
-    for (suffix, number) in [
-        ("!!", 3),
-        ("??", 4),
-        ("!?", 5),
-        ("?!", 6),
-        ("!", 1),
-        ("?", 2),
-    ] {
-        if let Some(rest) = word.strip_suffix(suffix) {
-            return Some((rest, Glyph(number)));
+    for length in [2usize, 1] {
+        let Some(start) = word.len().checked_sub(length) else {
+            continue;
+        };
+        let Some(suffix) = word.get(start..) else {
+            continue;
+        };
+        let Some(glyph) = Glyph::from_symbol(suffix) else {
+            continue;
+        };
+        if matches!(glyph.0, 1..=6) {
+            return Some((word.get(..start)?, glyph));
         }
     }
     None
@@ -54,39 +62,7 @@ fn cut_one_glyph(word: &str) -> Option<(&str, Glyph)> {
 
 /// Parses a standalone glyph token such as `!`, `?!` or `±`.
 pub(super) fn parse_glyph(word: &str) -> Option<Glyph> {
-    let number = match word {
-        "!" => 1,
-        "?" => 2,
-        "!!" => 3,
-        "??" => 4,
-        "!?" => 5,
-        "?!" => 6,
-        "□" => 7,
-        "⊗" => 9,
-        "=" => 10,
-        "∞" => 13,
-        "⩲" => 14,
-        "⩱" => 15,
-        "±" => 16,
-        "∓" => 17,
-        "+-" => 18,
-        "-+" => 19,
-        "⨀" => 22,
-        "↑↑" => 32,
-        "↑" => 36,
-        "→" => 40,
-        "=∞" => 44,
-        "⇆" => 132,
-        "⊕" => 138,
-        "∆" => 140,
-        "N" => 146,
-        "+/-" => 16,
-        "+/=" => 14,
-        "=/+" => 15,
-        "-/+" => 17,
-        _ => return None,
-    };
-    Some(Glyph(number))
+    Glyph::from_symbol(word)
 }
 
 /// Parses a PGN numeric glyph token beginning with `$`.
@@ -229,8 +205,8 @@ fn try_san(pos: &Chess, candidate: &str) -> SanAttempt {
         return SanAttempt::NotSan;
     };
     match san.san.to_move(pos) {
-        Ok(mv) if pos.is_legal(mv) => SanAttempt::Move(mv),
-        _ => SanAttempt::Illegal,
+        Ok(mv) => SanAttempt::Move(mv),
+        Err(_) => SanAttempt::Illegal,
     }
 }
 
