@@ -161,5 +161,9 @@
   "edit.error.action.setup": "Verwende stattdessen den Aufbau-Editor.",
   "edit.error.action.check_fen": "Prüfe den FEN-Text.",
   "edit.error.action.check_position": "Prüfe die Figuren und die Seite am Zug.",
-  "edit.error.action.check_fullmove": "Verwende eine Zahl von mindestens 1."
+  "edit.error.action.check_fullmove": "Verwende eine Zahl von mindestens 1.",
+  "edit.command.variation_start": "Anfang der Variante",
+  "edit.command.variation_end": "Ende der Variante",
+  "edit.command.previous_branching": "Vorheriger Verzweigungspunkt",
+  "edit.command.next_branching": "Nächster Verzweigungspunkt"
 }

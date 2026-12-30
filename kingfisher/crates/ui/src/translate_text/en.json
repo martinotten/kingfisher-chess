@@ -161,5 +161,9 @@
   "edit.error.action.setup": "Use the setup editor instead.",
   "edit.error.action.check_fen": "Check the FEN text.",
   "edit.error.action.check_position": "Check the pieces and side to move.",
-  "edit.error.action.check_fullmove": "Use a number of at least 1."
+  "edit.error.action.check_fullmove": "Use a number of at least 1.",
+  "edit.command.variation_start": "Start of variation",
+  "edit.command.variation_end": "End of variation",
+  "edit.command.previous_branching": "Previous branching point",
+  "edit.command.next_branching": "Next branching point"
 }

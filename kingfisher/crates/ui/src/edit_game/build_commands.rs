@@ -20,6 +20,14 @@ pub enum CommandId {
     Start,
     /// Go to the end of the main line below the selection.
     End,
+    /// Go to the start of the current variation.
+    VariationStart,
+    /// Go to the end of the current variation.
+    VariationEnd,
+    /// Go to the previous branching point.
+    PreviousBranchingPoint,
+    /// Go to the next branching point.
+    NextBranchingPoint,
     /// Flip the board.
     Flip,
     /// Undo the last edit.
@@ -72,7 +80,7 @@ struct CommandSpec {
 }
 
 /// The one table of editor commands: name, default key, slug and glyph.
-const COMMAND_TABLE: [CommandSpec; 20] = [
+const COMMAND_TABLE: [CommandSpec; 24] = [
     CommandSpec {
         id: CommandId::Previous,
         slug: "previous",
@@ -90,30 +98,58 @@ const COMMAND_TABLE: [CommandSpec; 20] = [
     CommandSpec {
         id: CommandId::PreviousVariation,
         slug: "previous-variation",
-        key: "Up",
+        key: "X",
         glyph: None,
         name: |language| tr!(language, "edit.command.previous_variation"),
     },
     CommandSpec {
         id: CommandId::NextVariation,
         slug: "next-variation",
-        key: "Down",
+        key: "C",
         glyph: None,
         name: |language| tr!(language, "edit.command.next_variation"),
     },
     CommandSpec {
         id: CommandId::Start,
         slug: "start",
-        key: "Home",
+        key: "Home, Shift+Up",
         glyph: None,
         name: |language| tr!(language, "edit.command.start"),
     },
     CommandSpec {
         id: CommandId::End,
         slug: "end",
-        key: "End",
+        key: "End, Shift+Down",
         glyph: None,
         name: |language| tr!(language, "edit.command.end"),
+    },
+    CommandSpec {
+        id: CommandId::VariationStart,
+        slug: "variation-start",
+        key: "Up",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.variation_start"),
+    },
+    CommandSpec {
+        id: CommandId::VariationEnd,
+        slug: "variation-end",
+        key: "Down",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.variation_end"),
+    },
+    CommandSpec {
+        id: CommandId::PreviousBranchingPoint,
+        slug: "previous-branching",
+        key: "Shift+Left",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.previous_branching"),
+    },
+    CommandSpec {
+        id: CommandId::NextBranchingPoint,
+        slug: "next-branching",
+        key: "Shift+Right",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.next_branching"),
     },
     CommandSpec {
         id: CommandId::Flip,
@@ -146,7 +182,7 @@ const COMMAND_TABLE: [CommandSpec; 20] = [
     CommandSpec {
         id: CommandId::Comment,
         slug: "comment",
-        key: "C",
+        key: "D",
         glyph: None,
         name: |language| tr!(language, "edit.command.comment"),
     },
@@ -309,8 +345,10 @@ pub(crate) fn command_enabled(id: CommandId, snapshot: Option<&GameSnapshot>) ->
         CommandId::PreviousVariation | CommandId::NextVariation => {
             has_sibling_variation(tree, snapshot)
         }
-        CommandId::Start => has_previous,
-        CommandId::End => has_children,
+        CommandId::Start | CommandId::VariationStart => has_previous,
+        CommandId::End | CommandId::VariationEnd => has_children,
+        CommandId::PreviousBranchingPoint => has_previous,
+        CommandId::NextBranchingPoint => has_children,
         CommandId::Flip => true,
         CommandId::Undo => snapshot.can_undo,
         CommandId::Redo => snapshot.can_redo,

@@ -13,7 +13,9 @@ use shakmaty::Square;
 use shakmaty::san::SanPlus;
 
 use super::build_notation_rows::RowKind;
-use super::{CommandId, EditGameEvent, EditGameView, GameAccess, GameSnapshot, board_orientation};
+use super::{
+    Command, CommandId, EditGameEvent, EditGameView, GameAccess, GameSnapshot, board_orientation,
+};
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::draw_board::{BoardGeometry, Orientation as BoardOrientation};
 use crate::translate_text::Language;
@@ -209,6 +211,13 @@ fn assert_opening_a11y(visual: &mut VisualTestContext) {
     }
 }
 
+fn command_key(commands: &[Command], id: CommandId) -> Option<&'static str> {
+    commands
+        .iter()
+        .find(|command| command.id == id)
+        .map(|command| command.key)
+}
+
 fn assert_command_table(fixture: &Fixture, visual: &mut VisualTestContext) {
     let commands = fixture
         .view
@@ -219,6 +228,19 @@ fn assert_command_table(fixture: &Fixture, visual: &mut VisualTestContext) {
         .expect("flip command");
     assert_eq!(flip.key, "F");
     assert!(flip.enabled);
+    for (id, expected) in [
+        (CommandId::PreviousVariation, "X"),
+        (CommandId::NextVariation, "C"),
+        (CommandId::Comment, "D"),
+        (CommandId::VariationStart, "Up"),
+        (CommandId::VariationEnd, "Down"),
+        (CommandId::PreviousBranchingPoint, "Shift+Left"),
+        (CommandId::NextBranchingPoint, "Shift+Right"),
+        (CommandId::Start, "Home, Shift+Up"),
+        (CommandId::End, "End, Shift+Down"),
+    ] {
+        assert_eq!(command_key(&commands, id), Some(expected), "{id:?}");
+    }
     let names = commands.iter().map(|c| c.name).collect::<Vec<_>>();
     assert!(names.contains(&"Delete from here"));
     assert_eq!(fixture.game.borrow().selected_path(), Vec::<usize>::new());
@@ -243,9 +265,9 @@ fn navigate_with_list_keys(fixture: &Fixture, visual: &mut VisualTestContext) {
     assert_eq!(select_path(fixture), vec![0]);
     visual.simulate_keystrokes("right");
     assert_eq!(select_path(fixture), vec![0, 0]);
-    visual.simulate_keystrokes("down");
+    visual.simulate_keystrokes("c");
     assert_eq!(select_path(fixture), vec![0, 1]);
-    visual.simulate_keystrokes("up");
+    visual.simulate_keystrokes("x");
     assert_eq!(select_path(fixture), vec![0, 0]);
     visual.simulate_keystrokes("left");
     assert_eq!(select_path(fixture), vec![0]);
@@ -572,7 +594,7 @@ async fn selected_row_stays_fully_visible_when_comment_editor_opens(cx: &mut Tes
     let row_id = leak_id(format!("edit-notation-row-{row}"));
     scroll_row_near_list_bottom(&fixture, visual, row);
     assert_row_inside_list(visual, row_id, "before comment editor");
-    visual.simulate_keystrokes("c");
+    visual.simulate_keystrokes("d");
     for _ in 0..4 {
         visual.run_until_parked();
         draw(visual);
@@ -638,7 +660,7 @@ fn selected_comments(fixture: &Fixture, node: NodeId) -> Vec<String> {
 }
 
 fn open_comment_with_text(visual: &mut VisualTestContext, text: &str) {
-    visual.simulate_keystrokes("c");
+    visual.simulate_keystrokes("d");
     visual.simulate_input(text);
 }
 
@@ -988,6 +1010,63 @@ async fn rejected_edit_shows_message_and_can_be_dismissed(cx: &mut TestAppContex
     assert!(visual.debug_bounds("edit-error").is_none());
 }
 
+fn reload_path(fixture: &Fixture, visual: &mut VisualTestContext, path: &[usize]) {
+    fixture.game.borrow_mut().go_to_path(path);
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+async fn default_keys_match_the_old_app_for_branch_navigation(cx: &mut TestAppContext) {
+    let pgn = "1. e4 e5 (1... c5 2. Nf3) 2. Nf3 Nc6 (2... d6) *";
+    let (fixture, visual) = open(cx, pgn);
+    visual.simulate_keystrokes("shift-right");
+    assert_eq!(select_path(&fixture), vec![0]);
+    visual.simulate_keystrokes("shift-right");
+    assert_eq!(select_path(&fixture), vec![0, 0, 0]);
+    visual.simulate_keystrokes("shift-right");
+    assert_eq!(select_path(&fixture), vec![0, 0, 0, 0]);
+    reload_path(&fixture, visual, &[0, 0, 0]);
+    visual.simulate_keystrokes("shift-left");
+    assert_eq!(select_path(&fixture), vec![0]);
+    visual.simulate_keystrokes("shift-left");
+    assert_eq!(select_path(&fixture), Vec::<usize>::new());
+}
+
+#[gpui::test]
+async fn default_keys_start_and_end_the_game_and_variation(cx: &mut TestAppContext) {
+    let pgn = "1. e4 e5 (1... c5 2. Nf3) 2. Nf3 Nc6 (2... d6) *";
+    let (fixture, visual) = open(cx, pgn);
+    visual.simulate_keystrokes("shift-down");
+    assert_eq!(select_path(&fixture), vec![0, 0, 0, 0]);
+    visual.simulate_keystrokes("shift-up");
+    assert_eq!(select_path(&fixture), Vec::<usize>::new());
+    visual.simulate_keystrokes("end");
+    assert_eq!(select_path(&fixture), vec![0, 0, 0, 0]);
+    visual.simulate_keystrokes("home");
+    assert_eq!(select_path(&fixture), Vec::<usize>::new());
+    reload_path(&fixture, visual, &[0, 1, 0]);
+    visual.simulate_keystrokes("up");
+    assert_eq!(select_path(&fixture), vec![0, 1]);
+    visual.simulate_keystrokes("down");
+    assert_eq!(select_path(&fixture), vec![0, 1, 0]);
+}
+
+#[gpui::test]
+async fn default_keys_cycle_variations_with_c_and_x(cx: &mut TestAppContext) {
+    let pgn = "1. e4 e5 (1... c5 2. Nf3) 2. Nf3 Nc6 (2... d6) *";
+    let (fixture, visual) = open(cx, pgn);
+    reload_path(&fixture, visual, &[0, 0]);
+    visual.simulate_keystrokes("c");
+    assert_eq!(select_path(&fixture), vec![0, 1]);
+    visual.simulate_keystrokes("x");
+    assert_eq!(select_path(&fixture), vec![0, 0]);
+    visual.simulate_keystrokes("x");
+    assert_eq!(select_path(&fixture), vec![0, 1]);
+    visual.simulate_keystrokes("c");
+    assert_eq!(select_path(&fixture), vec![0, 0]);
+}
+
 fn variation_toggle_point(
     visual: &mut VisualTestContext,
     fixture: &Fixture,
@@ -1040,7 +1119,7 @@ async fn collapsing_a_variation_hides_children_and_navigation_expands_it(cx: &mu
     let e4_row = row_of_node(&fixture, visual, e4);
     click_row(visual, e4_row);
     visual.simulate_keystrokes("right");
-    visual.simulate_keystrokes("down");
+    visual.simulate_keystrokes("c");
     assert_eq!(fixture.game.borrow().selected(), c5);
     let rows = row_nodes(&fixture, visual);
     assert!(rows.contains(&Some(c5)));
@@ -1098,7 +1177,7 @@ async fn outside_cursor_letters_are_ignored_and_commands_run(cx: &mut TestAppCon
     assert!(!board_cursor_mode(&fixture, visual));
     visual.simulate_keystrokes("6");
     assert!(glyph_present(&fixture, selected, 4));
-    visual.simulate_keystrokes("c");
+    visual.simulate_keystrokes("d");
     assert!(visual.debug_bounds("edit-comment-editor").is_some());
     visual.simulate_keystrokes("escape");
     visual.simulate_keystrokes("f");

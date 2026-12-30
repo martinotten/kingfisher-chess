@@ -18,31 +18,37 @@ fn secondary_command(key: &str, shift: bool) -> Option<CommandId> {
 }
 
 fn plain_command(key: &str, shift: bool) -> Option<CommandId> {
-    if shift {
-        return None;
-    }
-    match key {
-        "left" => Some(CommandId::Previous),
-        "right" => Some(CommandId::Next),
-        "up" => Some(CommandId::PreviousVariation),
-        "down" => Some(CommandId::NextVariation),
-        "home" => Some(CommandId::Start),
-        "end" => Some(CommandId::End),
-        "delete" => Some(CommandId::Delete),
-        "1" => Some(CommandId::Glyph1),
-        "2" => Some(CommandId::Glyph2),
-        "3" => Some(CommandId::Glyph3),
-        "4" => Some(CommandId::Glyph4),
-        "5" => Some(CommandId::Glyph5),
-        "6" => Some(CommandId::Glyph6),
+    match (key, shift) {
+        ("left", false) => Some(CommandId::Previous),
+        ("right", false) => Some(CommandId::Next),
+        ("up", false) => Some(CommandId::VariationStart),
+        ("down", false) => Some(CommandId::VariationEnd),
+        ("left", true) => Some(CommandId::PreviousBranchingPoint),
+        ("right", true) => Some(CommandId::NextBranchingPoint),
+        ("up", true) | ("home", _) => Some(CommandId::Start),
+        ("down", true) | ("end", _) => Some(CommandId::End),
+        ("delete", false) => Some(CommandId::Delete),
+        ("1", false) => Some(CommandId::Glyph1),
+        ("2", false) => Some(CommandId::Glyph2),
+        ("3", false) => Some(CommandId::Glyph3),
+        ("4", false) => Some(CommandId::Glyph4),
+        ("5", false) => Some(CommandId::Glyph5),
+        ("6", false) => Some(CommandId::Glyph6),
         _ => None,
     }
 }
 
-fn letter_command(key: &str) -> Option<CommandId> {
+fn letter_command(key: &str, shift: bool) -> Option<CommandId> {
+    if shift {
+        return None;
+    }
     if key.eq_ignore_ascii_case("f") {
         Some(CommandId::Flip)
     } else if key.eq_ignore_ascii_case("c") {
+        Some(CommandId::NextVariation)
+    } else if key.eq_ignore_ascii_case("x") {
+        Some(CommandId::PreviousVariation)
+    } else if key.eq_ignore_ascii_case("d") {
         Some(CommandId::Comment)
     } else {
         None
@@ -65,7 +71,7 @@ pub(crate) fn command_for_event(event: &KeyDownEvent) -> Option<CommandId> {
     if key.eq_ignore_ascii_case("contextmenu") {
         return Some(CommandId::OpenMenu);
     }
-    plain_command(key, modifiers.shift).or_else(|| letter_command(key))
+    plain_command(key, modifiers.shift).or_else(|| letter_command(key, modifiers.shift))
 }
 
 fn plain_key(event: &KeyDownEvent) -> bool {
@@ -252,6 +258,18 @@ impl EditGameView {
             }
             CommandId::End => {
                 let _ = game.go_to_end();
+            }
+            CommandId::VariationStart => {
+                let _ = game.go_to_variation_start();
+            }
+            CommandId::VariationEnd => {
+                let _ = game.go_to_variation_end();
+            }
+            CommandId::PreviousBranchingPoint => {
+                let _ = game.previous_branching_point();
+            }
+            CommandId::NextBranchingPoint => {
+                let _ = game.next_branching_point();
             }
             _ => {}
         });
