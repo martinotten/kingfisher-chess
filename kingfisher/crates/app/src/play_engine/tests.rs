@@ -528,14 +528,18 @@ fn setting_validators_reject_broken_values() {
 #[test]
 fn settings_names_must_be_short_nonempty_and_printable() {
     for bad in ["  ".to_string(), "a".repeat(257), "bad\nname".to_string()] {
-        let mut side = SideSettings::default();
-        side.name = bad;
+        let side = SideSettings {
+            name: bad,
+            ..SideSettings::default()
+        };
         let loaded = PlaySettings::load(&stored_with(FIRST_PLAYER_KEY, &side));
         assert_eq!(loaded.replaced, vec![SettingName::FirstPlayer]);
         assert_eq!(loaded.settings.first.name, "Player");
     }
-    let mut side = SideSettings::default();
-    side.name = "a".repeat(256);
+    let side = SideSettings {
+        name: "a".repeat(256),
+        ..SideSettings::default()
+    };
     assert!(
         PlaySettings::load(&stored_with(FIRST_PLAYER_KEY, &side))
             .replaced
@@ -544,13 +548,14 @@ fn settings_names_must_be_short_nonempty_and_printable() {
 }
 
 fn engine_side_with(strength: StrengthSetting) -> SideSettings {
-    let mut side = SideSettings::default();
-    side.player = PlayerSetting::Engine {
-        binary: EngineBinary::new("/engine"),
-        options: Vec::new(),
-        strength,
-    };
-    side
+    SideSettings {
+        player: PlayerSetting::Engine {
+            binary: EngineBinary::new("/engine"),
+            options: Vec::new(),
+            strength,
+        },
+        ..SideSettings::default()
+    }
 }
 
 #[test]
