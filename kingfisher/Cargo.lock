@@ -3592,7 +3592,6 @@ name = "kingfisher-app"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "flate2",
  "futures-util",
  "jiff 0.2.46",
  "kingfisher-domain",
@@ -3602,13 +3601,11 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "shakmaty",
- "tar",
  "tempfile",
  "thiserror 2.0.27",
  "tokio",
  "tokio-util",
  "url",
- "zip",
 ]
 
 [[package]]
@@ -3628,6 +3625,7 @@ dependencies = [
 name = "kingfisher-desktop"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "futures-util",
  "gpui",
  "gpui_platform",
@@ -3640,6 +3638,7 @@ dependencies = [
  "kingfisher-sound",
  "kingfisher-ui",
  "shakmaty",
+ "tar",
  "tempfile",
  "tokio",
 ]
@@ -3693,15 +3692,18 @@ dependencies = [
 name = "kingfisher-files"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "kingfisher-app",
  "kingfisher-domain",
  "same-file",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tar",
  "tempfile",
  "thiserror 2.0.27",
  "trash",
+ "zip",
 ]
 
 [[package]]

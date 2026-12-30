@@ -73,6 +73,7 @@ mod tests {
     #[test]
     fn pages_switch_and_sidebar_toggles() {
         let mut pages = Pages::new();
+        assert_eq!(Pages::default(), pages);
         assert_eq!(pages.page(), Page::Board);
         assert!(pages.sidebar_visible());
         assert!(!pages.show(Page::Board));

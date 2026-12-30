@@ -3,8 +3,9 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use super::super::error::EngineError;
-use super::limit_unpacking::{Budget, MAX_ENTRIES, copy_limited, prepare_file};
+use kingfisher_app::install_engine::{EngineEntry, EngineError};
+
+use super::check_archive::{Budget, copy_limited, prepare_file};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ArchiveKind {
@@ -14,20 +15,67 @@ pub(super) enum ArchiveKind {
     Plain,
 }
 
-pub(super) fn archive_kind(url: &str) -> ArchiveKind {
-    let path = url
-        .split(['?', '#'])
-        .next()
-        .unwrap_or(url)
-        .to_ascii_lowercase();
-    if path.ends_with(".tar.gz") {
-        ArchiveKind::TarGz
-    } else if path.ends_with(".tar") {
-        ArchiveKind::Tar
-    } else if path.ends_with(".zip") {
-        ArchiveKind::Zip
-    } else {
-        ArchiveKind::Plain
+pub(crate) struct ArchiveSource {
+    kind: ArchiveKind,
+    path: PathBuf,
+}
+
+impl ArchiveSource {
+    pub(crate) fn new(path: &Path, entry: &EngineEntry) -> Self {
+        Self {
+            kind: Self::kind_for_url(&entry.download_url),
+            path: path.to_path_buf(),
+        }
+    }
+
+    pub(super) fn kind(&self) -> ArchiveKind {
+        self.kind
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(super) fn kind_for_url(url: &str) -> ArchiveKind {
+        let path = url
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(url)
+            .to_ascii_lowercase();
+        if path.ends_with(".tar.gz") {
+            ArchiveKind::TarGz
+        } else if path.ends_with(".tar") {
+            ArchiveKind::Tar
+        } else if path.ends_with(".zip") {
+            ArchiveKind::Zip
+        } else {
+            ArchiveKind::Plain
+        }
+    }
+
+    pub(crate) fn unpack(
+        &self,
+        staging: &Path,
+        strip_top: Option<&str>,
+        budget: &mut Budget,
+    ) -> Result<(), EngineError> {
+        match self.kind {
+            ArchiveKind::Zip => unpack_zip(&self.path, staging, strip_top, budget),
+            ArchiveKind::Tar => {
+                let file = File::open(&self.path).map_err(|_| EngineError::Storage)?;
+                unpack_tar(file, staging, strip_top, budget)
+            }
+            ArchiveKind::TarGz => {
+                let file = File::open(&self.path).map_err(|_| EngineError::Storage)?;
+                unpack_tar(
+                    flate2::read::GzDecoder::new(file),
+                    staging,
+                    strip_top,
+                    budget,
+                )
+            }
+            ArchiveKind::Plain => Ok(()),
+        }
     }
 }
 
@@ -41,9 +89,6 @@ fn valid_components(raw: &str) -> Option<Vec<&str>> {
         return None;
     }
     let trimmed = raw.trim_end_matches('/');
-    if trimmed.is_empty() {
-        return None;
-    }
     let parts: Vec<&str> = trimmed.split('/').collect();
     if parts
         .iter()
@@ -68,7 +113,7 @@ fn map_archive_path(raw: &str, strip_top: Option<&str>) -> Result<Option<PathBuf
             if parts.first().copied() != Some(top) {
                 return Err(EngineError::UnsafeArchive);
             }
-            &parts[1..]
+            parts.get(1..).unwrap_or_default()
         }
         None => &parts[..],
     };
@@ -90,9 +135,6 @@ pub(super) fn unpack_zip(
 ) -> Result<(), EngineError> {
     let file = File::open(archive).map_err(|_| EngineError::Storage)?;
     let mut zip = zip::ZipArchive::new(file).map_err(|_| EngineError::UnsafeArchive)?;
-    if zip.len() > MAX_ENTRIES {
-        return Err(EngineError::ArchiveTooLarge);
-    }
     for index in 0..zip.len() {
         budget.add_entry()?;
         let mut entry = zip

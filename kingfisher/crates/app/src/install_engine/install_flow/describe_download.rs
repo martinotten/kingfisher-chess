@@ -164,16 +164,18 @@ pub enum DownloadStep {
     /// The binary exists and must now be probed.
     Probe {
         /// Job number and cancellation token.
-        job: DownloadJob,
+        job: Box<DownloadJob>,
         /// Installed binary path.
         binary: PathBuf,
         /// Installed files to clean when probing fails.
-        downloaded: DownloadedEngine,
+        downloaded: Box<DownloadedEngine>,
     },
     /// Downloading or unpacking failed before probing.
     Failed(InstallFailure),
     /// The download was cancelled.
     Cancelled,
+    /// A late result arrived after cancellation or a newer download and must be removed.
+    Discard(DownloadedEngine),
 }
 
 /// Result of probing an installed engine.
@@ -198,23 +200,4 @@ pub struct InstallEngineFlow {
     pub(super) report: Option<DownloadReport>,
     pub(super) next_job: u64,
     pub(super) save: SaveInOrder<InstalledEngines>,
-}
-
-/// Removes installed files after a failed probe or discarded download.
-///
-/// # Errors
-///
-/// Returns a storage error when the files cannot be removed.
-pub fn discard_download(download: &DownloadedEngine) -> Result<(), EngineError> {
-    let path: &Path = &download.cleanup;
-    let result = if download.cleanup_dir {
-        std::fs::remove_dir_all(path)
-    } else {
-        std::fs::remove_file(path)
-    };
-    match result {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err(EngineError::Storage),
-    }
 }

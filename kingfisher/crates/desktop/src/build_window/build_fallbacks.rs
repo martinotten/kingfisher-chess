@@ -82,6 +82,10 @@ impl DownloadEngines for UnavailableDownloads {
     ) -> Result<DownloadedEngine, EngineError> {
         Err(EngineError::Storage)
     }
+
+    fn discard_download(&self, _download: &DownloadedEngine) -> Result<(), EngineError> {
+        Err(EngineError::Storage)
+    }
 }
 
 #[cfg(test)]
@@ -160,6 +164,10 @@ mod tests {
         };
         assert_eq!(
             downloads.download_engine(&entry, Arc::new(|_| {}), Cancel::new()),
+            Err(EngineError::Storage)
+        );
+        assert_eq!(
+            downloads.discard_download(&DownloadedEngine::new(std::path::PathBuf::from("/x"), 0)),
             Err(EngineError::Storage)
         );
     }

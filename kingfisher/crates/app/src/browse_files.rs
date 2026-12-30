@@ -1,12 +1,12 @@
 //! Folder tree of PGN files and the decisions and state around it.
 
 mod apply_operations;
+mod browse_state;
 mod edit_browser;
 mod error;
 mod filter_entries;
 mod port;
 mod sort_entries;
-mod state;
 mod validate_name;
 
 use crate::remember_choice::{Choice, ChoiceStore, StoreError};
@@ -83,9 +83,9 @@ impl ModifiedTime {
         self.day
     }
 }
+pub use browse_state::{FileChange, FilesSession};
 pub use error::BrowseError;
 pub use port::{FileShelf, GameCounter, MoveEntry, NewFile, NewFolder, RenameEntry};
-pub use state::FilesSession;
 
 /// Kind of an entry in the file tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

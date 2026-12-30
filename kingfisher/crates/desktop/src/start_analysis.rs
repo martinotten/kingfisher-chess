@@ -7,10 +7,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use kingfisher_app::analyse_position::{AnalyseError, Analysis, EngineConfig, PositionPath};
 use kingfisher_app::install_engine::{
     ArchiveSink, DownloadedEngine, EngineCatalogue, EngineEntry, EngineError as CatalogueError,
-    EngineTarget, install_archive, installed_cleanup,
+    EngineTarget,
 };
 use kingfisher_app::run_engine::{EngineBinary, EngineError, EngineLauncher};
 use kingfisher_app::run_jobs::Cancel;
+use kingfisher_files::install_engine::{
+    install_archive, installed_cleanup, prepare_archive_path, remove_archive,
+};
 use kingfisher_network::install_engine::ArchiveFileSink;
 use kingfisher_ui::open_window::{AnalysisControl, DownloadEngines, ProbeEngine, StartAnalysis};
 use tokio::runtime::Handle;
@@ -107,34 +110,6 @@ impl LocalDownloads {
             directory,
         }
     }
-
-    fn archive_path(&self, entry: &EngineEntry) -> PathBuf {
-        let download_dir = self.directory.join("downloads");
-        let name = entry
-            .name
-            .chars()
-            .map(|character| {
-                if character.is_ascii_alphanumeric() {
-                    character
-                } else {
-                    '_'
-                }
-            })
-            .collect::<String>();
-        let version = entry
-            .version
-            .chars()
-            .filter(|character| {
-                character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
-            })
-            .collect::<String>();
-        let file = if version.is_empty() {
-            format!("{name}.archive")
-        } else {
-            format!("{name}-{version}.archive")
-        };
-        download_dir.join(file)
-    }
 }
 
 struct ProgressSink {
@@ -170,10 +145,7 @@ impl DownloadEngines for LocalDownloads {
         progress: Arc<dyn Fn(u64) + Send + Sync>,
         cancel: Cancel,
     ) -> Result<DownloadedEngine, CatalogueError> {
-        let archive = self.archive_path(entry);
-        if let Some(parent) = archive.parent() {
-            std::fs::create_dir_all(parent).map_err(|_| CatalogueError::Storage)?;
-        }
+        let archive = prepare_archive_path(&self.directory, entry)?;
         let file = ArchiveFileSink::create(&archive)?;
         let sink = Arc::new(ProgressSink {
             inner: Arc::new(file),
@@ -186,14 +158,14 @@ impl DownloadEngines for LocalDownloads {
         {
             Ok(receipt) => receipt,
             Err(error) => {
-                let _ = std::fs::remove_file(&archive);
+                remove_archive(&archive);
                 return Err(error);
             }
         };
         let binary = match install_archive(&archive, entry, &self.directory, cancel) {
             Ok(binary) => binary,
             Err(error) => {
-                let _ = std::fs::remove_file(&archive);
+                remove_archive(&archive);
                 return Err(error);
             }
         };
@@ -204,6 +176,10 @@ impl DownloadEngines for LocalDownloads {
             cleanup,
             cleanup_dir,
         ))
+    }
+
+    fn discard_download(&self, download: &DownloadedEngine) -> Result<(), CatalogueError> {
+        kingfisher_files::install_engine::discard_download(download)
     }
 }
 
@@ -469,6 +445,10 @@ mod tests {
                 .join("engines/downloads/Stock_fish_1-17.0.archive")
                 .exists()
         );
+        downloads
+            .discard_download(&downloaded)
+            .expect("discard installed engine");
+        assert!(!downloaded.binary.exists());
         let no_version =
             downloads.download_engine(&entry("Bare", ""), Arc::new(|_| {}), Cancel::new());
         assert_eq!(no_version, Err(CatalogueError::UnsafeArchive));

@@ -8,7 +8,7 @@ mod tests;
 
 pub use describe_download::{
     DownloadJob, DownloadOutcome, DownloadPhase, DownloadReport, DownloadStartError, DownloadStep,
-    DownloadedEngine, InstallEngineFlow, InstallFailure, ProbeResult, discard_download,
+    DownloadedEngine, InstallEngineFlow, InstallFailure, ProbeResult,
 };
 
 use super::error::EngineError;

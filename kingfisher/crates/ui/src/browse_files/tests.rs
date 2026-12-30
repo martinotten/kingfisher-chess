@@ -491,3 +491,25 @@ async fn tournament_other_folder_rename_and_parent_folders_work(cx: &mut TestApp
         Some(BrowseFilesEvent::CreateFolder { parent, .. }) if parent.is_root()
     ));
 }
+
+#[gpui::test]
+async fn rows_show_kind_and_date_and_selection_buttons_explain_themselves(cx: &mut TestAppContext) {
+    let (view, visual, _) = open_view(cx);
+    let mut dated = entry("dated.pgn", "dated", FileKind::Game, Vec::new());
+    dated.modified = kingfisher_app::browse_files::ModifiedTime::from_system_time(
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400),
+    );
+    let undated = entry("undated.pgn", "undated", FileKind::Puzzle, Vec::new());
+    view.update(visual, |view, cx| {
+        view.set_entries(vec![dated, undated], cx)
+    });
+    draw(visual);
+    let tree = a11y(visual);
+    assert!(tree.contains("Game"), "{tree}");
+    assert!(tree.contains("January 2, 1970"), "{tree}");
+    assert!(tree.contains("No date"), "{tree}");
+    assert!(tree.contains("Select a file or folder first."), "{tree}");
+    click(visual, "file-row-0");
+    let tree = a11y(visual);
+    assert!(!tree.contains("Select a file or folder first."), "{tree}");
+}

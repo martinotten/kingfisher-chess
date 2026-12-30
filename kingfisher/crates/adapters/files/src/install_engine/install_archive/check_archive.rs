@@ -6,15 +6,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::allow_network::RequestError;
-use crate::run_jobs::Cancel;
-
-use super::super::error::EngineError;
+use kingfisher_app::allow_network::RequestError;
+use kingfisher_app::install_engine::EngineError;
+use kingfisher_app::run_jobs::Cancel;
 
 /// Maximum number of entries accepted from one archive.
-pub(super) const MAX_ENTRIES: usize = 4096;
+pub(crate) const MAX_ENTRIES: usize = 4096;
 /// Maximum total bytes accepted after unpacking one archive.
-pub(super) const MAX_UNPACKED_BYTES: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_UNPACKED_BYTES: u64 = 512 * 1024 * 1024;
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -24,7 +23,7 @@ pub(super) struct InstallGuard {
 }
 
 impl InstallGuard {
-    pub(super) fn new(archive: PathBuf) -> Self {
+    pub(crate) fn new(archive: PathBuf) -> Self {
         Self {
             archive,
             staging: None,
@@ -37,9 +36,9 @@ impl InstallGuard {
                 .map(|meta| meta.is_dir())
                 .unwrap_or(false);
             if is_dir {
-                let _ = fs::remove_dir_all(path);
+                drop(fs::remove_dir_all(path));
             } else {
-                let _ = fs::remove_file(path);
+                drop(fs::remove_file(path));
             }
         }
     }
@@ -48,7 +47,7 @@ impl InstallGuard {
 impl Drop for InstallGuard {
     fn drop(&mut self) {
         self.cleanup_staging();
-        let _ = fs::remove_file(&self.archive);
+        drop(fs::remove_file(&self.archive));
     }
 }
 
@@ -67,14 +66,14 @@ pub(super) fn unique_temp(root: &Path, prefix: &str) -> PathBuf {
     }
 }
 
-pub(super) struct Budget {
+pub(crate) struct Budget {
     entries: usize,
     bytes: u64,
     cancel: Cancel,
 }
 
 impl Budget {
-    pub(super) fn new(cancel: Cancel) -> Self {
+    pub(crate) fn new(cancel: Cancel) -> Self {
         Self {
             entries: 0,
             bytes: 0,
@@ -82,7 +81,7 @@ impl Budget {
         }
     }
 
-    pub(super) fn add_entry(&mut self) -> Result<(), EngineError> {
+    pub(crate) fn add_entry(&mut self) -> Result<(), EngineError> {
         self.check_cancel()?;
         self.entries = self.entries.saturating_add(1);
         if self.entries > MAX_ENTRIES {
@@ -91,7 +90,7 @@ impl Budget {
         Ok(())
     }
 
-    pub(super) fn add_size(&mut self, size: u64) -> Result<(), EngineError> {
+    pub(crate) fn add_size(&mut self, size: u64) -> Result<(), EngineError> {
         self.bytes = self.bytes.saturating_add(size);
         if self.bytes > MAX_UNPACKED_BYTES {
             return Err(EngineError::ArchiveTooLarge);
@@ -99,14 +98,14 @@ impl Budget {
         Ok(())
     }
 
-    pub(super) fn check_declared(&self, size: u64) -> Result<(), EngineError> {
+    pub(crate) fn check_declared(&self, size: u64) -> Result<(), EngineError> {
         if size > MAX_UNPACKED_BYTES {
             return Err(EngineError::ArchiveTooLarge);
         }
         Ok(())
     }
 
-    pub(super) fn check_cancel(&self) -> Result<(), EngineError> {
+    pub(crate) fn check_cancel(&self) -> Result<(), EngineError> {
         if self.cancel.is_cancelled() {
             return Err(EngineError::Request(RequestError::Cancelled));
         }
@@ -121,7 +120,7 @@ pub(super) fn ensure_fresh_target(target: &Path) -> Result<(), EngineError> {
     Ok(())
 }
 
-pub(super) fn copy_limited<R: Read>(
+pub(crate) fn copy_limited<R: Read>(
     mut reader: R,
     mut writer: impl Write,
     budget: &mut Budget,
@@ -140,9 +139,8 @@ pub(super) fn copy_limited<R: Read>(
         }
         written = written.saturating_add(read as u64);
         budget.add_size(read as u64)?;
-        writer
-            .write_all(&buffer[..read])
-            .map_err(|_| EngineError::Storage)?;
+        let chunk = buffer.get(..read).ok_or(EngineError::Storage)?;
+        writer.write_all(chunk).map_err(|_| EngineError::Storage)?;
     }
     Ok(written)
 }

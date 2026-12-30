@@ -1,6 +1,11 @@
 use std::path::PathBuf;
 
 use super::*;
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::browse_files::{FileChange, FilesSession, ROOT_KEY, load_root, save_root};
+use crate::remember_choice::{ChoiceStore, Next};
 
 fn path(value: &str) -> EntryPath {
     EntryPath::from_path(PathBuf::from(value)).unwrap()
@@ -675,4 +680,217 @@ fn list_create_rename_and_remove_validate_before_calling_the_shelf() {
         remove_entry(&shelf, &path("gone.pgn")),
         Err(BrowseError::NotFound)
     );
+}
+
+#[test]
+fn modified_times_format_utc_dates_and_reject_times_before_the_epoch() {
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400);
+    let modified = ModifiedTime::from_system_time(time).expect("valid date");
+    assert_eq!(
+        (modified.year(), modified.month(), modified.day()),
+        (1970, 1, 2)
+    );
+    let before = std::time::UNIX_EPOCH - std::time::Duration::from_secs(1);
+    assert_eq!(ModifiedTime::from_system_time(before), None);
+}
+
+#[derive(Default)]
+struct StateStubShelf;
+
+impl FileShelf for StateStubShelf {
+    fn list(&self) -> Result<Vec<FileEntry>, BrowseError> {
+        Ok(Vec::new())
+    }
+
+    fn count_games(&self, _p: &EntryPath, _c: GameCounter) -> Result<u64, BrowseError> {
+        Ok(0)
+    }
+
+    fn create_file(&self, _r: &NewFile) -> Result<EntryPath, BrowseError> {
+        Ok(EntryPath::root())
+    }
+
+    fn create_folder(&self, _r: &NewFolder) -> Result<EntryPath, BrowseError> {
+        Ok(EntryPath::root())
+    }
+
+    fn rename(&self, _r: &RenameEntry) -> Result<EntryPath, BrowseError> {
+        Ok(EntryPath::root())
+    }
+
+    fn move_entry(&self, _r: &MoveEntry) -> Result<EntryPath, BrowseError> {
+        Ok(EntryPath::root())
+    }
+
+    fn duplicate(&self, p: &EntryPath) -> Result<EntryPath, BrowseError> {
+        Ok(p.clone())
+    }
+
+    fn delete(&self, _p: &EntryPath) -> Result<(), BrowseError> {
+        Ok(())
+    }
+
+    fn set_kind(&self, _p: &EntryPath, _k: FileKind) -> Result<(), BrowseError> {
+        Ok(())
+    }
+}
+
+fn state_shelf() -> Arc<dyn FileShelf> {
+    Arc::new(StateStubShelf)
+}
+
+#[test]
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "one test checks listing and folder jobs becoming stale together"
+)]
+fn newer_listing_and_folder_choice_drop_late_results() {
+    let mut files = FilesSession::new(
+        state_shelf(),
+        PathBuf::from("/remembered"),
+        PathBuf::from("/default"),
+    );
+    assert_eq!(files.root(), Path::new("/remembered"));
+    assert_eq!(files.default_root(), Path::new("/default"));
+    let first = files.begin_list();
+    let second = files.begin_list();
+    assert!(files.finish_list::<()>(first, Ok(Ok(Vec::new()))).is_none());
+    assert!(
+        files
+            .finish_list::<()>(second, Ok(Ok(Vec::new())))
+            .is_some()
+    );
+    let old = files.begin_folder();
+    let new = files.begin_folder();
+    assert!(!files.cancel_folder(old));
+    assert!(!files.is_current_folder(old));
+    assert!(files.is_current_folder(new));
+    let switched = files
+        .finish_folder::<()>(new, Ok(Ok((PathBuf::from("/new"), state_shelf()))))
+        .expect("current")
+        .expect("ok")
+        .expect("path");
+    assert_eq!(switched, PathBuf::from("/new"));
+    assert_eq!(files.root(), Path::new("/new"));
+    assert!(!files.is_current_folder(new));
+    assert!(
+        files
+            .finish_folder::<()>(new, Ok(Ok((PathBuf::from("/late"), state_shelf()))))
+            .is_none()
+    );
+    assert_eq!(files.root(), Path::new("/new"));
+}
+
+#[test]
+fn current_folder_errors_and_cancels_are_reported_once() {
+    let mut files = FilesSession::new(
+        state_shelf(),
+        PathBuf::from("/old"),
+        PathBuf::from("/default"),
+    );
+    let job = files.begin_folder();
+    let error = files
+        .finish_folder::<()>(job, Ok(Err(BrowseError::PermissionDenied)))
+        .expect("current")
+        .expect("outer ok")
+        .expect_err("inner error");
+    assert_eq!(error, BrowseError::PermissionDenied);
+    assert_eq!(files.root(), Path::new("/old"));
+    let job = files.begin_folder();
+    assert!(files.cancel_folder(job));
+    assert!(!files.cancel_folder(job));
+}
+
+#[test]
+fn chosen_root_round_trips_and_invalid_values_fall_back() {
+    let store = crate::remember_choice::MemoryStore::new();
+    let (root, replaced) = load_root(&store);
+    assert_eq!(root, None);
+    assert!(!replaced);
+    save_root(&store, Path::new("/games/chosen")).unwrap();
+    let (root, replaced) = load_root(&store);
+    assert_eq!(root, Some(PathBuf::from("/games/chosen")));
+    assert!(!replaced);
+    assert!(matches!(
+        save_root(&store, Path::new("")),
+        Err(crate::remember_choice::StoreError::Invalid)
+    ));
+    store.write(ROOT_KEY, r#""""#).unwrap();
+    let (root, replaced) = load_root(&store);
+    assert_eq!(root, None);
+    assert!(replaced);
+}
+#[test]
+fn file_changes_run_one_at_a_time_in_request_order() {
+    let mut files = FilesSession::new(
+        state_shelf(),
+        PathBuf::from("/games"),
+        PathBuf::from("/games"),
+    );
+    let rename = FileChange::Rename {
+        root: PathBuf::from("/games"),
+        path: EntryPath::from_path(PathBuf::from("a.pgn")).expect("path"),
+        name: "b".to_owned(),
+        folder: false,
+    };
+    let remove = FileChange::Remove {
+        root: PathBuf::from("/games"),
+        path: EntryPath::from_path(PathBuf::from("c.pgn")).expect("path"),
+    };
+    assert_eq!(rename.root(), Path::new("/games"));
+    assert_eq!(remove.path().as_path(), Path::new("c.pgn"));
+    assert!(!files.change_running());
+    assert!(files.next_change().is_none());
+    files.queue_change(rename.clone());
+    files.queue_change(remove.clone());
+    assert_eq!(files.next_change(), Some(&rename));
+    assert_eq!(files.start_change(), Some(rename));
+    assert!(files.start_change().is_none());
+    files.finish_change();
+    assert_eq!(files.start_change(), Some(remove));
+    files.finish_change();
+    assert!(files.start_change().is_none());
+}
+#[test]
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "one test verifies failed, retried and waiting root saves together"
+)]
+fn root_save_retries_only_a_newer_failed_value() {
+    let mut files = FilesSession::new(
+        state_shelf(),
+        PathBuf::from("/old"),
+        PathBuf::from("/default"),
+    );
+    let first = files.request_root_save().expect("first");
+    assert_eq!(first.value(), &PathBuf::from("/old"));
+    let job = files.begin_folder();
+    files
+        .finish_folder::<()>(job, Ok(Ok((PathBuf::from("/new"), state_shelf()))))
+        .expect("current")
+        .expect("ok")
+        .expect("root");
+    assert!(files.request_root_save().is_none());
+    let retried = files
+        .finish_save(false, first.value())
+        .expect("newer failed value retried");
+    assert_eq!(retried.value(), &PathBuf::from("/new"));
+    assert!(files.finish_save(false, retried.value()).is_none());
+    let again = files.retry_save().expect("kept failed value retried again");
+    assert_eq!(again.value(), &PathBuf::from("/new"));
+    assert!(files.finish_save(true, again.value()).is_none());
+    assert!(files.save_settled());
+    let first = files.request_root_save().expect("first again");
+    let job = files.begin_folder();
+    files
+        .finish_folder::<()>(job, Ok(Ok((PathBuf::from("/third"), state_shelf()))))
+        .expect("current")
+        .expect("ok")
+        .expect("root");
+    assert!(files.request_root_save().is_none());
+    let next = files
+        .finish_save(true, first.value())
+        .expect("waiting value written next");
+    assert_eq!(next.value(), &PathBuf::from("/third"));
+    assert!(matches!(files.save_finished(true), Next::Done));
 }

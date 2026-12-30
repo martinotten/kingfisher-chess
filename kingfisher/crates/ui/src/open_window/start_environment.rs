@@ -185,6 +185,9 @@ pub trait DownloadEngines: Send + Sync {
         progress: Arc<dyn Fn(u64) + Send + Sync>,
         cancel: Cancel,
     ) -> Result<DownloadedEngine, CatalogueError>;
+
+    /// Removes an installed engine after a failed probe or a discarded download.
+    fn discard_download(&self, download: &DownloadedEngine) -> Result<(), CatalogueError>;
 }
 
 /// Opens another root folder for the Files page.

@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use kingfisher_app::allow_network::RequestError;
 use kingfisher_app::analyse_position::AnalyseError;
 use kingfisher_app::browse_files::BrowseError;
 use kingfisher_app::install_engine::EngineError as CatalogueError;
@@ -269,37 +270,28 @@ pub(super) fn browse_problem(language: Language, error: &BrowseError) -> Problem
     Problem::new(message, tr!(language, "files.error.action"))
 }
 
-pub(super) fn catalogue_problem(language: Language, error: &CatalogueError) -> Problem {
-    use kingfisher_app::allow_network::RequestError;
-    let message = match error {
-        CatalogueError::InvalidTarget => tr!(language, "engines.error.target").to_owned(),
-        CatalogueError::InvalidDownloadUrl => tr!(language, "engines.error.url").to_owned(),
-        CatalogueError::Request(RequestError::NotAllowed) => {
-            tr!(language, "engines.network.disabled").to_owned()
-        }
-        CatalogueError::Request(RequestError::Offline) => {
-            tr!(language, "engines.error.offline").to_owned()
-        }
-        CatalogueError::Request(RequestError::TimedOut) => {
-            tr!(language, "engines.error.timeout").to_owned()
-        }
-        CatalogueError::Request(RequestError::RateLimited { .. }) => {
-            tr!(language, "engines.error.rate_limited").to_owned()
-        }
-        CatalogueError::Request(RequestError::Status(code)) => tr_args!(
+fn catalogue_request_problem(language: Language, error: &RequestError) -> String {
+    match error {
+        RequestError::NotAllowed => tr!(language, "engines.network.disabled").to_owned(),
+        RequestError::Offline => tr!(language, "engines.error.offline").to_owned(),
+        RequestError::TimedOut => tr!(language, "engines.error.timeout").to_owned(),
+        RequestError::RateLimited { .. } => tr!(language, "engines.error.rate_limited").to_owned(),
+        RequestError::Status(code) => tr_args!(
             language,
             "engines.error.status",
             "code" => code.to_string()
         ),
-        CatalogueError::Request(RequestError::TooLarge) => {
-            tr!(language, "engines.error.too_large").to_owned()
-        }
-        CatalogueError::Request(RequestError::Cancelled) => {
-            tr!(language, "engines.error.cancelled").to_owned()
-        }
-        CatalogueError::Request(RequestError::Malformed) => {
-            tr!(language, "engines.error.malformed").to_owned()
-        }
+        RequestError::TooLarge => tr!(language, "engines.error.too_large").to_owned(),
+        RequestError::Cancelled => tr!(language, "engines.error.cancelled").to_owned(),
+        RequestError::Malformed => tr!(language, "engines.error.malformed").to_owned(),
+    }
+}
+
+pub(super) fn catalogue_problem(language: Language, error: &CatalogueError) -> Problem {
+    let message = match error {
+        CatalogueError::InvalidTarget => tr!(language, "engines.error.target").to_owned(),
+        CatalogueError::InvalidDownloadUrl => tr!(language, "engines.error.url").to_owned(),
+        CatalogueError::Request(error) => catalogue_request_problem(language, error),
         CatalogueError::InvalidResponse { message } => tr_args!(
             language,
             "engines.error.response",
@@ -358,7 +350,6 @@ mod tests {
     )]
 
     use super::*;
-    use kingfisher_app::allow_network::RequestError;
     use kingfisher_app::browse_files::EntryPath;
     use kingfisher_app::install_engine::Checksum;
 
@@ -468,6 +459,12 @@ mod tests {
                 .expect("checksum"),
             },
             Error::Storage,
+            Error::InvalidInstallPath("../x".to_owned()),
+            Error::UnsafeArchive,
+            Error::ArchiveTooLarge,
+            Error::AlreadyInstalled(std::path::PathBuf::from("/engines/x")),
+            Error::MissingEngineBinary("x".to_owned()),
+            Error::Interrupted,
         ];
         for error in &cases {
             let problem = catalogue_problem(Language::English, error);
@@ -477,5 +474,20 @@ mod tests {
             catalogue_problem(Language::German, &Error::InvalidTarget),
             "Betriebssystem",
         );
+    }
+
+    #[test]
+    fn installation_failures_map_every_stage_to_a_problem() {
+        use kingfisher_app::install_engine::{InstallFailure, InstalledEngineError};
+        use kingfisher_app::run_engine::EngineError as ProbeError;
+        let failures = [
+            InstallFailure::Download(CatalogueError::UnsafeArchive),
+            InstallFailure::Probe(ProbeError::NotAnEngine),
+            InstallFailure::Install(InstalledEngineError::DuplicatePath),
+            InstallFailure::Interrupted,
+        ];
+        for failure in &failures {
+            assert_problem(install_failure_problem(Language::English, failure), "");
+        }
     }
 }

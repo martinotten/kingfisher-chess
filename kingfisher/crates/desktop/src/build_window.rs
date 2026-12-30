@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_files::{self, FileShelf};
-use kingfisher_app::install_engine::{EngineCatalogue, EngineTarget};
+use kingfisher_app::install_engine::{EngineCatalogue, EngineHttp, EngineTarget};
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore};
 use kingfisher_app::run_engine::EngineLauncher;
 use kingfisher_app::save_game::SaveService;
@@ -34,6 +34,25 @@ use crate::start_analysis::{LocalAnalysis, LocalDownloads, LocalEngineProbe};
 
 /// Creates services with the real adapters for `data_dir`.
 pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Services {
+    build_services_with_downloads(data_dir, launch, runtime, None)
+}
+
+/// Creates services whose engine catalogue reads through `http` without network access.
+pub fn build_services_with_engine_http(
+    data_dir: PathBuf,
+    launch: Launch,
+    runtime: Handle,
+    http: Arc<dyn EngineHttp>,
+) -> Services {
+    build_services_with_downloads(data_dir, launch, runtime, Some(http))
+}
+
+fn build_services_with_downloads(
+    data_dir: PathBuf,
+    launch: Launch,
+    runtime: Handle,
+    engine_http: Option<Arc<dyn EngineHttp>>,
+) -> Services {
     let mut problems = Vec::new();
     if create_profile_dir(&data_dir).is_err() {
         problems.push(StartupProblem::DataFolderUnavailable(data_dir.clone()));
@@ -45,7 +64,7 @@ pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Ser
     let start = Instant::now();
     let default_root = data_dir.join("games");
     let (file_root, shelf) = open_files_root(&default_root, choices.as_ref(), &mut problems);
-    let downloads = downloads_port(&data_dir, &runtime, &permission);
+    let downloads = downloads_port(&data_dir, &runtime, &permission, engine_http);
     let target = EngineTarget::current();
     Services {
         game: GamePorts {
@@ -91,6 +110,7 @@ fn open_files_root(
     let (remembered, _) = browse_files::load_root(choices);
     if let Some(root) = remembered {
         if root.is_dir()
+            && std::fs::read_dir(&root).is_ok()
             && let Ok(shelf) = DiskShelf::new(&root)
         {
             return (root, Arc::new(shelf));
@@ -108,18 +128,21 @@ fn downloads_port(
     data_dir: &Path,
     runtime: &Handle,
     permission: &NetworkPermission,
+    engine_http: Option<Arc<dyn EngineHttp>>,
 ) -> Arc<dyn DownloadEngines> {
-    match HttpClient::new(permission.clone()) {
-        Ok(http) => {
-            let catalogue = EngineCatalogue::new(Arc::new(EngineClient::new(http)));
-            Arc::new(LocalDownloads::new(
-                runtime.clone(),
-                catalogue,
-                data_dir.join("engines"),
-            ))
-        }
-        Err(_) => Arc::new(UnavailableDownloads),
-    }
+    let source: Arc<dyn EngineHttp> = match engine_http {
+        Some(http) => http,
+        None => match HttpClient::new(permission.clone()) {
+            Ok(http) => Arc::new(EngineClient::new(http)),
+            Err(_) => return Arc::new(UnavailableDownloads),
+        },
+    };
+    let catalogue = EngineCatalogue::new(source);
+    Arc::new(LocalDownloads::new(
+        runtime.clone(),
+        catalogue,
+        data_dir.join("engines"),
+    ))
 }
 
 fn open_choices(data_dir: &Path, problems: &mut Vec<StartupProblem>) -> Arc<dyn ChoiceStore> {

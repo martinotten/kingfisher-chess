@@ -12,13 +12,13 @@ mod install_engine;
 mod navigate_tabs;
 mod navigate_window;
 mod open_files;
-mod ordered_saves;
 mod press_shortcuts;
 mod render_workspace;
 mod report_problems;
 mod resolve_window;
 mod restore_session;
 mod save_auto;
+mod save_ordered;
 mod save_tab;
 mod show_page;
 mod start_environment;
@@ -47,7 +47,7 @@ use kingfisher_app::restore_session::WriteSession;
 use kingfisher_app::save_game::SaveRequest;
 
 use self::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
-use self::ordered_saves::OrderedSaves;
+use self::save_ordered::OrderedSaves;
 pub use self::start_environment::{
     AnalysisControl, AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
     NewPathPrompt, OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs,

@@ -14,9 +14,17 @@ impl InstallEngineFlow {
         job: u64,
         result: Result<DownloadedEngine, EngineError>,
     ) -> Option<DownloadStep> {
-        let current = self.download.as_ref()?.clone();
+        let Some(current) = self.download.as_ref().cloned() else {
+            return match result {
+                Ok(downloaded) => Some(DownloadStep::Discard(downloaded)),
+                Err(_) => None,
+            };
+        };
         if current.id != job || current.phase != DownloadPhase::Downloading {
-            return None;
+            return match result {
+                Ok(downloaded) => Some(DownloadStep::Discard(downloaded)),
+                Err(_) => None,
+            };
         }
         match result {
             Ok(downloaded) => {
@@ -24,9 +32,9 @@ impl InstallEngineFlow {
                 let active = self.download.as_mut()?;
                 active.set_downloaded(downloaded);
                 Some(DownloadStep::Probe {
-                    job: active.clone(),
+                    job: Box::new(active.clone()),
                     binary,
-                    downloaded: active.downloaded()?,
+                    downloaded: Box::new(active.downloaded()?),
                 })
             }
             Err(error) => {
@@ -53,23 +61,19 @@ impl InstallEngineFlow {
 
     /// Ends a download job whose background job failed.
     pub fn interrupt_download(&mut self, job: u64) -> bool {
-        let Some(current) = self.download.as_ref() else {
+        let Some(current) = self.download.take() else {
             return false;
         };
-        if current.id != job {
+        if current.id != job || current.phase != DownloadPhase::Downloading {
+            self.download = Some(current);
             return false;
         }
-        let current = self.download.take();
-        if let Some(current) = current {
-            self.report = Some(DownloadReport {
-                entry: current.entry,
-                bytes: current.received,
-                outcome: DownloadOutcome::Failed(InstallFailure::Interrupted),
-            });
-            true
-        } else {
-            false
-        }
+        self.report = Some(DownloadReport {
+            entry: current.entry,
+            bytes: current.received,
+            outcome: DownloadOutcome::Failed(InstallFailure::Interrupted),
+        });
+        true
     }
 
     /// Ends a probe job whose background job failed and returns files to clean.

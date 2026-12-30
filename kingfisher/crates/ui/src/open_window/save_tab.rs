@@ -123,6 +123,7 @@ impl Workspace {
         let language = Language::current(cx);
         self.emit_problem(job_failure_problem(language, failure), cx);
         self.abort_continuation(failed.continuation, cx);
+        self.continue_file_changes(cx);
         self.drain_pending_closes(cx);
     }
 
@@ -153,9 +154,10 @@ impl Workspace {
                 let language = Language::current(cx);
                 self.emit_problem(save_io_problem(language, &error), cx);
                 self.abort_continuation(continuation, cx);
-                self.drain_pending_closes(cx);
             }
         }
+        self.continue_file_changes(cx);
+        self.drain_pending_closes(cx);
     }
 
     pub(super) fn apply_saved(

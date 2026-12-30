@@ -1,3 +1,10 @@
+#![allow(
+    clippy::cognitive_complexity,
+    clippy::disallowed_methods,
+    clippy::too_many_lines,
+    reason = "tests script hostile archives and assert many flow results in one place"
+)]
+
 //! Archive install behaviour against real zip, tar, gzip and hostile inputs.
 
 use std::fs;
@@ -7,13 +14,12 @@ use std::path::Path;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
-use crate::allow_network::RequestError;
-use crate::install_engine::error::EngineError;
-use crate::install_engine::parse_catalog::EngineEntry;
-use crate::run_jobs::Cancel;
+use kingfisher_app::allow_network::RequestError;
+use kingfisher_app::install_engine::{DownloadedEngine, EngineEntry, EngineError};
+use kingfisher_app::run_jobs::Cancel;
 
-use super::install_archive;
-use super::limit_unpacking::{Budget, MAX_UNPACKED_BYTES, copy_limited};
+use super::install_archive::check_archive::{Budget, MAX_UNPACKED_BYTES, copy_limited};
+use super::install_archive::{install_archive, installed_cleanup};
 
 fn entry(path: &str, url: &str) -> EngineEntry {
     EngineEntry {
@@ -166,7 +172,12 @@ fn zip_tar_and_tar_gz_install_the_catalogue_binary_and_remove_archives() {
     ];
     for (name, bytes) in cases {
         let archive = write_archive(&archives, name, &bytes);
-        let url = format!("https://example.test/{name}?download=1#frag");
+        let suffix = if name.ends_with(".zip") {
+            "ENGINE.ZIP"
+        } else {
+            name
+        };
+        let url = format!("https://example.test/{suffix}?download=1#frag");
         let binary = install_archive(
             &archive,
             &entry("top/bin/engine", &url),
@@ -264,6 +275,30 @@ fn unsafe_paths_absolute_links_and_wrong_top_folders_are_rejected_cleanly() {
             kind: b'0',
             link: "",
         }]),
+        raw_tar(&[RawTar {
+            name: "top\\engine",
+            data: b"x",
+            kind: b'0',
+            link: "",
+        }]),
+        raw_tar(&[RawTar {
+            name: "C:/engine",
+            data: b"x",
+            kind: b'0',
+            link: "",
+        }]),
+        raw_tar(&[RawTar {
+            name: "top/./engine",
+            data: b"x",
+            kind: b'0',
+            link: "",
+        }]),
+        raw_tar(&[RawTar {
+            name: "top//engine",
+            data: b"x",
+            kind: b'0',
+            link: "",
+        }]),
     ];
     for (index, bytes) in unsafe_tars.into_iter().enumerate() {
         let archive = write_archive(work.path(), &format!("unsafe-{index}.tar"), &bytes);
@@ -312,7 +347,7 @@ fn too_many_entries_and_oversized_entries_are_rejected_cleanly() {
     let work = tempfile::tempdir().expect("tempdir");
     let engines = work.path().join("engines");
     let mut many = Vec::new();
-    for index in 0..=super::limit_unpacking::MAX_ENTRIES {
+    for index in 0..=super::install_archive::check_archive::MAX_ENTRIES {
         let name = format!("many/{index}");
         many.extend_from_slice(&raw_tar_header(
             &RawTar {
@@ -443,10 +478,259 @@ fn a_reader_cancelled_mid_copy_stops_and_keeps_the_byte_budget() {
     );
     assert_eq!(result, Err(EngineError::Request(RequestError::Cancelled)));
     assert_eq!(output.len(), 4);
-    let mut budget = Budget::new(Cancel::new());
+    let budget = Budget::new(Cancel::new());
     assert!(budget.check_declared(MAX_UNPACKED_BYTES).is_ok());
     assert_eq!(
         budget.check_declared(MAX_UNPACKED_BYTES + 1),
         Err(EngineError::ArchiveTooLarge)
+    );
+}
+
+#[test]
+fn installed_cleanup_removes_the_archive_folder_but_only_the_plain_file() {
+    let engines = Path::new("/data/engines");
+    let binary = engines.join("top/bin/engine");
+    assert_eq!(
+        installed_cleanup(
+            &entry("top/bin/engine", "https://example.test/e.tar.gz"),
+            &binary,
+            engines,
+        ),
+        (engines.join("top"), true)
+    );
+    assert_eq!(
+        installed_cleanup(
+            &entry("engine", "https://example.test/e.zip"),
+            &engines.join("engine"),
+            engines,
+        ),
+        (engines.join("engine"), false)
+    );
+    assert_eq!(
+        installed_cleanup(
+            &entry("engine", "https://example.test/e.zip"),
+            &engines.join("engine"),
+            engines,
+        ),
+        (engines.join("engine"), false)
+    );
+    assert_eq!(
+        installed_cleanup(
+            &entry("top/engine", "https://example.test/e.bin"),
+            &binary,
+            engines,
+        ),
+        (binary.clone(), false)
+    );
+    assert_eq!(
+        installed_cleanup(
+            &entry("../engine", "https://example.test/e.tar"),
+            &binary,
+            engines,
+        ),
+        (binary, false)
+    );
+}
+
+#[test]
+fn installed_files_are_removed_or_reported_when_cleanup_fails() {
+    let work = tempfile::tempdir().expect("tempdir");
+    let file = work.path().join("binary");
+    std::fs::write(&file, b"x").expect("write");
+    let download = DownloadedEngine::new(file, 1);
+    assert_eq!(super::discard_download(&download), Ok(()));
+    assert_eq!(super::discard_download(&download), Ok(()));
+    let folder = work.path().join("folder");
+    std::fs::create_dir_all(&folder).expect("folder");
+    std::fs::write(folder.join("file"), b"x").expect("write inner");
+    let download = DownloadedEngine::with_cleanup(folder.join("file"), 1, folder.clone(), true);
+    assert!(download.cleanup_is_dir());
+    assert_eq!(super::discard_download(&download), Ok(()));
+    assert!(!folder.exists());
+    std::fs::create_dir_all(&folder).expect("folder again");
+    let directory_as_file = DownloadedEngine::new(folder, 1);
+    assert_eq!(
+        super::discard_download(&directory_as_file),
+        Err(EngineError::Storage)
+    );
+}
+
+#[test]
+fn archive_paths_are_sanitised_and_removed_without_failing_when_missing() {
+    let work = tempfile::tempdir().expect("tempdir");
+    let mut listed = entry("engine", "https://example.test/e.tar");
+    listed.name = "Stock fish/1".to_owned();
+    listed.version = "17.0".to_owned();
+    let path = super::prepare_archive_path(work.path(), &listed).expect("archive path");
+    assert_eq!(
+        path,
+        work.path()
+            .join("downloads")
+            .join("Stock_fish_1-17.0.archive")
+    );
+    std::fs::write(&path, b"archive").expect("write");
+    super::remove_archive(&path);
+    assert!(!path.exists());
+    super::remove_archive(&path);
+    listed.version = "a-b_c!d".to_owned();
+    let filtered = super::prepare_archive_path(work.path(), &listed).expect("filtered path");
+    assert!(filtered.ends_with("Stock_fish_1-a-b_cd.archive"));
+    listed.version = String::new();
+    let bare = super::prepare_archive_path(work.path(), &listed).expect("bare path");
+    assert!(bare.ends_with("Stock_fish_1.archive"));
+    let blocker = work.path().join("blocker");
+    std::fs::write(&blocker, b"x").expect("blocker");
+    assert_eq!(
+        super::prepare_archive_path(&blocker, &listed),
+        Err(EngineError::Storage)
+    );
+}
+
+#[test]
+fn archives_with_a_directory_at_the_binary_path_are_rejected() {
+    let work = tempfile::tempdir().expect("tempdir");
+    let engines = work.path().join("engines");
+    let archive = write_archive(
+        work.path(),
+        "folder.tar",
+        &tar_bytes(&[("engine/nested.txt", b"x")]),
+    );
+    let result = install_archive(
+        &archive,
+        &entry("engine", "https://example.test/folder.tar"),
+        &engines,
+        Cancel::new(),
+    );
+    assert_eq!(
+        result.unwrap_err(),
+        EngineError::MissingEngineBinary("engine".to_owned())
+    );
+    assert!(!archive.exists());
+    assert_no_leftovers(&engines);
+}
+
+#[test]
+fn tar_directory_entries_are_created_and_special_files_are_rejected() {
+    let work = tempfile::tempdir().expect("tempdir");
+    let engines = work.path().join("engines");
+    let directory_tar = raw_tar(&[
+        RawTar {
+            name: "top/",
+            data: b"",
+            kind: b'5',
+            link: "",
+        },
+        RawTar {
+            name: "top/bin/",
+            data: b"",
+            kind: b'5',
+            link: "",
+        },
+        RawTar {
+            name: "top/bin/engine",
+            data: b"binary",
+            kind: b'0',
+            link: "",
+        },
+    ]);
+    let archive = write_archive(work.path(), "dirs.tar", &directory_tar);
+    let binary = install_archive(
+        &archive,
+        &entry("top/bin/engine", "https://example.test/dirs.tar"),
+        &engines,
+        Cancel::new(),
+    )
+    .expect("directories in tar");
+    assert_eq!(fs::read(&binary).expect("binary"), b"binary");
+    fs::remove_dir_all(&engines).expect("reset");
+    let special = raw_tar(&[RawTar {
+        name: "top/pipe",
+        data: b"",
+        kind: b'6',
+        link: "",
+    }]);
+    let archive = write_archive(work.path(), "fifo.tar", &special);
+    assert_eq!(
+        install_archive(
+            &archive,
+            &entry("top/engine", "https://example.test/fifo.tar"),
+            &engines,
+            Cancel::new(),
+        )
+        .unwrap_err(),
+        EngineError::UnsafeArchive
+    );
+    assert_no_leftovers(&engines);
+}
+
+#[test]
+fn budgets_and_plain_sources_cover_their_boundaries() {
+    let budget = Budget::new(Cancel::new());
+    assert!(budget.check_declared(MAX_UNPACKED_BYTES).is_ok());
+    assert_eq!(
+        budget.check_declared(MAX_UNPACKED_BYTES + 1),
+        Err(EngineError::ArchiveTooLarge)
+    );
+    let mut budget = Budget::new(Cancel::new());
+    assert!(budget.add_size(MAX_UNPACKED_BYTES).is_ok());
+    assert_eq!(budget.add_size(1), Err(EngineError::ArchiveTooLarge));
+    let source = super::install_archive::read_archive::ArchiveSource::new(
+        Path::new("/plain"),
+        &entry("engine", "https://example.test/engine"),
+    );
+    let temp = tempfile::tempdir().expect("tempdir");
+    assert_eq!(
+        source.unpack(temp.path(), None, &mut Budget::new(Cancel::new())),
+        Ok(())
+    );
+}
+
+#[test]
+fn plain_installs_reject_existing_targets_and_missing_sources() {
+    let work = tempfile::tempdir().expect("tempdir");
+    let engines = work.path().join("engines");
+    std::fs::create_dir_all(&engines).expect("engines");
+    std::fs::write(engines.join("engine"), b"old").expect("existing");
+    let archive = write_archive(work.path(), "engine", b"new");
+    assert_eq!(
+        install_archive(
+            &archive,
+            &entry("engine", "https://example.test/engine"),
+            &engines,
+            Cancel::new(),
+        ),
+        Err(EngineError::AlreadyInstalled(engines.join("engine")))
+    );
+    assert_eq!(std::fs::read(engines.join("engine")).expect("kept"), b"old");
+    assert!(!archive.exists());
+    let missing = work.path().join("missing-source");
+    assert_eq!(
+        install_archive(
+            &missing,
+            &entry("engine", "https://example.test/engine"),
+            &engines,
+            Cancel::new(),
+        ),
+        Err(EngineError::AlreadyInstalled(engines.join("engine")))
+    );
+    assert_eq!(
+        install_archive(
+            &missing,
+            &entry("other", "https://example.test/other"),
+            &engines,
+            Cancel::new(),
+        ),
+        Err(EngineError::Storage)
+    );
+    let blocker = work.path().join("blocker");
+    std::fs::write(&blocker, b"x").expect("blocker");
+    assert_eq!(
+        install_archive(
+            &missing,
+            &entry("engine", "https://example.test/engine"),
+            &blocker,
+            Cancel::new(),
+        ),
+        Err(EngineError::Storage)
     );
 }

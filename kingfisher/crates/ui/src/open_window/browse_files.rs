@@ -1,5 +1,7 @@
 //! Connecting the Files page view to the browse_files flow and its jobs.
 
+mod browse_changes;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,12 +16,6 @@ struct NewFileRequest {
     parent: kingfisher_app::browse_files::EntryPath,
     name: String,
     kind: kingfisher_app::browse_files::FileKind,
-}
-
-struct RenameRequest {
-    path: kingfisher_app::browse_files::EntryPath,
-    name: String,
-    folder: bool,
 }
 
 impl Workspace {
@@ -92,10 +88,21 @@ impl Workspace {
                 self.spawn_create_folder(parent, name, cx);
             }
             BrowseFilesEvent::Rename { path, name, folder } => {
-                let request = RenameRequest { path, name, folder };
-                self.spawn_rename(request, cx);
+                let change = kingfisher_app::browse_files::FileChange::Rename {
+                    root: self.files.root().to_path_buf(),
+                    path,
+                    name,
+                    folder,
+                };
+                self.queue_file_change(change, cx);
             }
-            BrowseFilesEvent::Remove { path } => self.spawn_remove(path, cx),
+            BrowseFilesEvent::Remove { path } => {
+                let change = kingfisher_app::browse_files::FileChange::Remove {
+                    root: self.files.root().to_path_buf(),
+                    path,
+                };
+                self.queue_file_change(change, cx);
+            }
             BrowseFilesEvent::OpenFile { path } => {
                 let absolute = self.files.root().join(path.as_path());
                 self.show_page(Page::Board, cx);
@@ -134,40 +141,6 @@ impl Workspace {
         );
     }
 
-    fn spawn_rename(&mut self, request: RenameRequest, cx: &mut Context<Self>) {
-        let shelf = self.files.shelf();
-        let root = self.files.root().to_path_buf();
-        let from = request.path.clone();
-        self.spawn_job(
-            cx,
-            move || {
-                kingfisher_app::browse_files::rename_entry(
-                    shelf.as_ref(),
-                    request.path,
-                    &request.name,
-                    request.folder,
-                )
-                .map(|to| (from, to))
-            },
-            move |workspace, result, cx| workspace.files_renamed(&root, result, cx),
-        );
-    }
-
-    fn spawn_remove(
-        &mut self,
-        path: kingfisher_app::browse_files::EntryPath,
-        cx: &mut Context<Self>,
-    ) {
-        let shelf = self.files.shelf();
-        let root = self.files.root().to_path_buf();
-        let removed = root.join(path.as_path());
-        self.spawn_job(
-            cx,
-            move || kingfisher_app::browse_files::remove_entry(shelf.as_ref(), &path),
-            move |workspace, result, cx| workspace.files_removed(&removed, result, cx),
-        );
-    }
-
     fn files_changed<T>(
         &mut self,
         result: Result<Result<T, kingfisher_app::browse_files::BrowseError>, JobFailure>,
@@ -185,101 +158,6 @@ impl Workspace {
                 self.emit_problem(job_failure_problem(language, failure), cx);
             }
         }
-    }
-
-    fn files_renamed(
-        &mut self,
-        root: &std::path::Path,
-        result: Result<
-            Result<
-                (
-                    kingfisher_app::browse_files::EntryPath,
-                    kingfisher_app::browse_files::EntryPath,
-                ),
-                kingfisher_app::browse_files::BrowseError,
-            >,
-            JobFailure,
-        >,
-        cx: &mut Context<Self>,
-    ) {
-        match result {
-            Ok(Ok((from, to))) => {
-                let from_abs = root.join(from.as_path());
-                let to_abs = root.join(to.as_path());
-                self.tabs.rename_path(&from_abs, &to_abs);
-                self.recent.rename_path(&from_abs, &to_abs);
-                self.browse_view.update(cx, |view, cx| {
-                    view.replace_path(&from, &to, cx);
-                    view.close_dialog(cx);
-                });
-                self.sync_tabs(cx);
-                self.sync_start_page(cx);
-                self.schedule_session(cx);
-                self.persist_recent_snapshot(cx);
-                self.refresh_files(cx);
-            }
-            Ok(Err(error)) => self.file_operation_failed(&error, cx),
-            Err(failure) => {
-                let language = Language::current(cx);
-                self.emit_problem(job_failure_problem(language, failure), cx);
-            }
-        }
-    }
-
-    fn files_removed(
-        &mut self,
-        removed: &std::path::Path,
-        result: Result<Result<(), kingfisher_app::browse_files::BrowseError>, JobFailure>,
-        cx: &mut Context<Self>,
-    ) {
-        match result {
-            Ok(Ok(())) => {
-                self.tabs.remove_path(removed);
-                self.recent.mark_removed(removed);
-                self.sync_tabs(cx);
-                self.sync_start_page(cx);
-                self.schedule_session(cx);
-                self.browse_view
-                    .update(cx, |view, cx| view.close_dialog(cx));
-                self.refresh_files(cx);
-            }
-            Ok(Err(error)) => self.file_operation_failed(&error, cx),
-            Err(failure) => {
-                let language = Language::current(cx);
-                self.emit_problem(job_failure_problem(language, failure), cx);
-            }
-        }
-    }
-
-    fn persist_recent_snapshot(&mut self, cx: &mut Context<Self>) {
-        let recent = self.recent.recent.clone();
-        let choices = Arc::clone(&self.services.workspace.choices);
-        self.spawn_job(
-            cx,
-            move || recent.save(choices.as_ref()),
-            |workspace, result, cx| {
-                let failure = match result {
-                    Ok(Ok(())) => None,
-                    Ok(Err(error)) => Some(super::report_problems::store_write_problem(
-                        Language::current(cx),
-                        &error,
-                    )),
-                    Err(failure) => Some(job_failure_problem(Language::current(cx), failure)),
-                };
-                if let Some(problem) = failure {
-                    workspace.emit_problem(problem, cx);
-                }
-            },
-        );
-    }
-
-    fn file_operation_failed(
-        &mut self,
-        error: &kingfisher_app::browse_files::BrowseError,
-        cx: &mut Context<Self>,
-    ) {
-        let language = Language::current(cx);
-        self.emit_problem(browse_problem(language, error), cx);
     }
 
     fn choose_files_folder(&mut self, cx: &mut Context<Self>) {
@@ -325,24 +203,15 @@ impl Workspace {
 
     fn open_file_root(&mut self, job: u64, root: PathBuf, cx: &mut Context<Self>) {
         let opener = Arc::clone(&self.services.files.opener);
-        let opened_root = root.clone();
         self.spawn_job(
             cx,
-            move || opener.open(&opened_root).map(|shelf| (opened_root, shelf)),
+            move || opener.open(&root).map(|shelf| (root, shelf)),
             move |workspace, result, cx| {
                 let Some(result) = workspace.files.finish_folder(job, result) else {
                     return;
                 };
                 match result {
-                    Ok(Ok(_root)) => {
-                        workspace
-                            .browse_view
-                            .update(cx, |view, cx| view.close_dialog(cx));
-                        workspace.refresh_files(cx);
-                        if let Some(write) = workspace.files.request_root_save() {
-                            workspace.start_root_write(write, cx);
-                        }
-                    }
+                    Ok(Ok(_root)) => workspace.files_folder_opened(cx),
                     Ok(Err(error)) => workspace.file_operation_failed(&error, cx),
                     Err(failure) => {
                         let language = Language::current(cx);
@@ -353,27 +222,36 @@ impl Workspace {
         );
     }
 
+    pub(in crate::open_window) fn files_folder_opened(&mut self, cx: &mut Context<Self>) {
+        self.browse_view
+            .update(cx, |view, cx| view.close_dialog(cx));
+        self.refresh_files(cx);
+        if let Some(write) = self.files.request_root_save() {
+            self.start_root_write(write, cx);
+        }
+    }
+
     fn start_root_write(
         &mut self,
         write: kingfisher_app::remember_choice::Write<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let attempted = write.value().clone();
+        let attempted = write.into_value();
         let value = attempted.clone();
         let choices = Arc::clone(&self.services.workspace.choices);
         self.spawn_job(
             cx,
             move || kingfisher_app::browse_files::save_root(choices.as_ref(), &value),
             move |workspace, result, cx| {
-                workspace.finish_root_write(result, attempted, cx);
+                workspace.finish_root_write(result, &attempted, cx);
             },
         );
     }
 
-    fn finish_root_write(
+    pub(in crate::open_window) fn finish_root_write(
         &mut self,
         result: Result<Result<(), kingfisher_app::remember_choice::StoreError>, JobFailure>,
-        attempted: PathBuf,
+        attempted: &std::path::Path,
         cx: &mut Context<Self>,
     ) {
         let succeeded = match result {
@@ -392,14 +270,7 @@ impl Workspace {
                 false
             }
         };
-        let next = match self.files.save_finished(succeeded) {
-            kingfisher_app::remember_choice::Next::Write(write) => Some(write),
-            kingfisher_app::remember_choice::Next::Failed(kept) if kept != attempted => {
-                self.files.retry_save()
-            }
-            kingfisher_app::remember_choice::Next::Done
-            | kingfisher_app::remember_choice::Next::Failed(_) => None,
-        };
+        let next = self.files.finish_save(succeeded, attempted);
         if let Some(write) = next {
             self.start_root_write(write, cx);
         }

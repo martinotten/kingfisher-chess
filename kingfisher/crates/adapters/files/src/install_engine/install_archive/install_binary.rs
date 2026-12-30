@@ -1,34 +1,30 @@
 //! Installing a plain engine binary without an archive.
 
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use super::super::error::EngineError;
-use super::limit_unpacking::{
+use kingfisher_app::install_engine::EngineError;
+
+use super::EngineLayout;
+use super::check_archive::{
     Budget, InstallGuard, copy_limited, ensure_fresh_target, prepare_file, unique_temp,
 };
-use super::unpack_archive::set_executable;
+use super::read_archive::{ArchiveSource, set_executable};
 
 pub(super) fn install_plain(
-    archive: &Path,
-    engines_root: &Path,
-    parts: &[String],
+    source: &ArchiveSource,
+    layout: &EngineLayout,
     budget: &mut Budget,
     guard: &mut InstallGuard,
 ) -> Result<PathBuf, EngineError> {
-    let mut target = engines_root.to_path_buf();
-    for part in parts {
-        target.push(part);
-    }
+    let target = layout.joined();
     ensure_fresh_target(&target)?;
-    let Some(parent) = target.parent() else {
-        return Err(EngineError::Storage);
-    };
+    let parent = target.parent().unwrap_or_else(|| std::path::Path::new("."));
     fs::create_dir_all(parent).map_err(|_| EngineError::Storage)?;
     let temp = unique_temp(parent, "engine-file");
     let mut out = prepare_file(&temp)?;
     guard.staging = Some(temp.clone());
-    let file = File::open(archive).map_err(|_| EngineError::Storage)?;
+    let file = File::open(source.path()).map_err(|_| EngineError::Storage)?;
     copy_limited(file, &mut out, budget, None)?;
     budget.check_cancel()?;
     set_executable(&temp)?;

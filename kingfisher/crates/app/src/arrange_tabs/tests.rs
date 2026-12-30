@@ -1,3 +1,8 @@
+#![allow(
+    clippy::too_many_lines,
+    reason = "tests assert all open, pending and closed tab details in one scenario"
+)]
+
 use std::path::PathBuf;
 
 use kingfisher_domain::edit_tree::Revision;
@@ -864,5 +869,29 @@ fn late_saves_after_rename_follow_the_new_path_and_removed_paths_are_ignored() {
     ));
     assert!(
         matches!(game.origin(), GameOrigin::File(place) if place.path == std::path::Path::new("library/a.pgn"))
+    );
+}
+
+#[test]
+fn renamed_orders_keep_the_newest_write_order_when_paths_collide() {
+    let mut fixture = fixture();
+    fixture
+        .tabs
+        .file_orders
+        .insert(PathBuf::from("books/a.pgn"), WriteOrder::new(5));
+    fixture
+        .tabs
+        .file_orders
+        .insert(PathBuf::from("library/a.pgn"), WriteOrder::new(2));
+    fixture.tabs.rename_path(
+        std::path::Path::new("books"),
+        std::path::Path::new("library"),
+    );
+    assert_eq!(
+        fixture
+            .tabs
+            .file_orders
+            .get(std::path::Path::new("library/a.pgn")),
+        Some(&WriteOrder::new(5))
     );
 }

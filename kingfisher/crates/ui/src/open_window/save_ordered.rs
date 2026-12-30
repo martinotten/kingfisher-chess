@@ -98,7 +98,7 @@ impl Workspace {
             cx,
             move || value.save(choices.as_ref()),
             move |workspace, result, cx| {
-                workspace.finish_engine_write(result, attempted, cx);
+                workspace.finish_engine_write(result, &attempted, cx);
             },
         );
     }
@@ -106,15 +106,11 @@ impl Workspace {
     fn finish_engine_write(
         &mut self,
         result: Result<Result<(), StoreError>, JobFailure>,
-        attempted: kingfisher_app::install_engine::InstalledEngines,
+        attempted: &kingfisher_app::install_engine::InstalledEngines,
         cx: &mut Context<Self>,
     ) {
         let succeeded = self.report_save_result(result, cx);
-        let next = match self.install_flow.save_finished(succeeded) {
-            Next::Write(write) => Some(write),
-            Next::Failed(kept) if kept != attempted => self.install_flow.retry_save(),
-            Next::Done | Next::Failed(_) => None,
-        };
+        let next = self.install_flow.finish_save(succeeded, attempted);
         if let Some(write) = next {
             self.start_engine_write(write, cx);
         }
@@ -148,13 +144,7 @@ impl Workspace {
             cx,
             move || save_enabled(choices.as_ref(), value),
             move |workspace, result, cx| {
-                workspace.finish_ordered_save(
-                    result,
-                    attempted,
-                    OrderedSaves::permission,
-                    Workspace::start_permission_write,
-                    cx,
-                );
+                workspace.finish_permission_write(result, attempted, cx);
             },
         );
     }
@@ -166,13 +156,7 @@ impl Workspace {
             cx,
             move || value.save(choices.as_ref()),
             move |workspace, result, cx| {
-                workspace.finish_ordered_save(
-                    result,
-                    attempted,
-                    OrderedSaves::auto_save,
-                    Workspace::start_auto_save_write,
-                    cx,
-                );
+                workspace.finish_auto_save_write(result, attempted, cx);
             },
         );
     }
@@ -184,13 +168,7 @@ impl Workspace {
             cx,
             move || save_window_placement(choices.as_ref(), value),
             move |workspace, result, cx| {
-                workspace.finish_ordered_save(
-                    result,
-                    attempted,
-                    OrderedSaves::placement,
-                    Workspace::start_placement_write,
-                    cx,
-                );
+                workspace.finish_placement_write(result, attempted, cx);
             },
         );
     }
@@ -202,33 +180,63 @@ impl Workspace {
             cx,
             move || kingfisher_app::remember_window::save_sidebar_visible(choices.as_ref(), value),
             move |workspace, result, cx| {
-                workspace.finish_ordered_save(
-                    result,
-                    attempted,
-                    OrderedSaves::sidebar,
-                    Workspace::start_sidebar_write,
-                    cx,
-                );
+                workspace.finish_sidebar_write(result, attempted, cx);
             },
         );
     }
 
-    fn finish_ordered_save<T: Clone + PartialEq>(
+    fn finish_permission_write(
         &mut self,
         result: Result<Result<(), StoreError>, JobFailure>,
-        attempted: T,
-        slot: fn(&mut OrderedSaves) -> &mut SaveInOrder<T>,
-        start: fn(&mut Workspace, Write<T>, &mut Context<Workspace>),
+        attempted: bool,
         cx: &mut Context<Self>,
     ) {
         let succeeded = self.report_save_result(result, cx);
-        let next = match slot(&mut self.saves).finished(succeeded) {
-            Next::Write(write) => Some(write),
-            Next::Failed(kept) if kept != attempted => slot(&mut self.saves).retry(),
-            Next::Done | Next::Failed(_) => None,
-        };
+        let next = finish_slot(self.saves.permission(), succeeded, &attempted);
         if let Some(write) = next {
-            start(self, write, cx);
+            self.start_permission_write(write, cx);
+        }
+        self.drain_pending_closes(cx);
+    }
+
+    fn finish_auto_save_write(
+        &mut self,
+        result: Result<Result<(), StoreError>, JobFailure>,
+        attempted: AutoSaveSetting,
+        cx: &mut Context<Self>,
+    ) {
+        let succeeded = self.report_save_result(result, cx);
+        let next = finish_slot(self.saves.auto_save(), succeeded, &attempted);
+        if let Some(write) = next {
+            self.start_auto_save_write(write, cx);
+        }
+        self.drain_pending_closes(cx);
+    }
+
+    fn finish_placement_write(
+        &mut self,
+        result: Result<Result<(), StoreError>, JobFailure>,
+        attempted: WindowPlacement,
+        cx: &mut Context<Self>,
+    ) {
+        let succeeded = self.report_save_result(result, cx);
+        let next = finish_slot(self.saves.placement(), succeeded, &attempted);
+        if let Some(write) = next {
+            self.start_placement_write(write, cx);
+        }
+        self.drain_pending_closes(cx);
+    }
+
+    fn finish_sidebar_write(
+        &mut self,
+        result: Result<Result<(), StoreError>, JobFailure>,
+        attempted: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let succeeded = self.report_save_result(result, cx);
+        let next = finish_slot(self.saves.sidebar(), succeeded, &attempted);
+        if let Some(write) = next {
+            self.start_sidebar_write(write, cx);
         }
         self.drain_pending_closes(cx);
     }
@@ -241,4 +249,36 @@ impl Workspace {
 fn split_attempted<T: Clone>(write: Write<T>) -> (T, T) {
     let value = write.into_value();
     (value.clone(), value)
+}
+
+fn finish_slot<T: Clone + PartialEq>(
+    slot: &mut SaveInOrder<T>,
+    succeeded: bool,
+    attempted: &T,
+) -> Option<Write<T>> {
+    match slot.finished(succeeded) {
+        Next::Write(write) => Some(write),
+        Next::Failed(kept) if &kept != attempted => slot.retry(),
+        Next::Done | Next::Failed(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordered_save_completion_retries_newer_failed_values_only() {
+        let mut slot: SaveInOrder<u8> = SaveInOrder::new();
+        let first = slot.save(1).expect("first");
+        assert!(slot.save(2).is_none());
+        let retried = finish_slot(&mut slot, false, first.value()).expect("retry newer");
+        assert_eq!(retried.value(), &2);
+        assert!(finish_slot(&mut slot, false, retried.value()).is_none());
+        assert_eq!(slot.retry().expect("kept retry").value(), &2);
+        assert!(finish_slot(&mut slot, true, &2).is_none());
+        assert!(slot.is_settled());
+        assert!(slot.save(3).is_some());
+        assert!(finish_slot(&mut slot, true, &3).is_none());
+    }
 }

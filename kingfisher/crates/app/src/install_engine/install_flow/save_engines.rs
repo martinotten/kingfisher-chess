@@ -16,6 +16,19 @@ impl InstallEngineFlow {
         self.save.finished(succeeded)
     }
 
+    /// Ends one write, retrying the newest value when it differs from the failed one.
+    pub fn finish_save(
+        &mut self,
+        succeeded: bool,
+        attempted: &InstalledEngines,
+    ) -> Option<Write<InstalledEngines>> {
+        match self.save.finished(succeeded) {
+            Next::Write(write) => Some(write),
+            Next::Failed(kept) if &kept != attempted => self.save.retry(),
+            Next::Done | Next::Failed(_) => None,
+        }
+    }
+
     /// Retries a failed engine list write.
     pub fn retry_save(&mut self) -> Option<Write<InstalledEngines>> {
         self.save.retry()

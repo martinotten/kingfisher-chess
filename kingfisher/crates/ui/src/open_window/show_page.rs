@@ -31,6 +31,22 @@ fn page_key(page: Page) -> &'static str {
     }
 }
 
+fn sidebar_colour(theme: Theme, active: bool, border: bool) -> gpui::Rgba {
+    match (active, border) {
+        (true, true) => theme.palette.accent,
+        (true, false) => theme.palette.panel_hover,
+        (false, _) => theme.palette.background,
+    }
+}
+
+fn sidebar_text_colour(theme: Theme, active: bool) -> gpui::Rgba {
+    if active {
+        theme.palette.text
+    } else {
+        theme.palette.muted_text
+    }
+}
+
 fn page_debug_id(page: Page) -> &'static str {
     match page {
         Page::Board => "sidebar-board",
@@ -143,21 +159,9 @@ impl Workspace {
             .py(px(theme.spacing.xs))
             .rounded(px(theme.radius.sm))
             .border_1()
-            .border_color(if active {
-                theme.palette.accent
-            } else {
-                theme.palette.background
-            })
-            .bg(if active {
-                theme.palette.panel_hover
-            } else {
-                theme.palette.background
-            })
-            .text_color(if active {
-                theme.palette.text
-            } else {
-                theme.palette.muted_text
-            })
+            .border_color(sidebar_colour(theme, active, true))
+            .bg(sidebar_colour(theme, active, false))
+            .text_color(sidebar_text_colour(theme, active))
             .cursor_pointer()
             .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
             .hover(move |style| style.bg(theme.palette.panel_hover))
@@ -203,5 +207,27 @@ impl Workspace {
             bar = bar.child(self.sidebar_item(page, theme, cx));
         }
         bar
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_colours_distinguish_active_items_from_inactive_ones() {
+        let theme = Theme::default();
+        assert_eq!(sidebar_colour(theme, true, true), theme.palette.accent);
+        assert_eq!(
+            sidebar_colour(theme, true, false),
+            theme.palette.panel_hover
+        );
+        assert_eq!(sidebar_colour(theme, false, true), theme.palette.background);
+        assert_eq!(
+            sidebar_colour(theme, false, false),
+            theme.palette.background
+        );
+        assert_eq!(sidebar_text_colour(theme, true), theme.palette.text);
+        assert_eq!(sidebar_text_colour(theme, false), theme.palette.muted_text);
     }
 }

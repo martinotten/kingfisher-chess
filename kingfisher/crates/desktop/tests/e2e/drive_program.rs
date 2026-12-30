@@ -1,11 +1,12 @@
 //! Starts the program on a profile and drives it like a person: keys, clicks, looking, quitting.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
-use kingfisher_app::install_engine::InstalledEngines;
-use kingfisher_desktop::build_window::build_services;
+use kingfisher_app::install_engine::{EngineHttp, InstalledEngines};
+use kingfisher_desktop::build_window::{build_services, build_services_with_engine_http};
 use kingfisher_desktop::start_runtime::{start_runtime, stop_runtime};
 use kingfisher_ui::open_window::{Launch, Workspace, open_window};
 use tokio::runtime::Runtime;
@@ -44,13 +45,40 @@ impl<'a> Program<'a> {
         profile: &Path,
         paths: &[PathBuf],
     ) -> Self {
+        Self::start_with(cx, profile, paths, None).await
+    }
+
+    /// Starts the program with a local engine catalogue source instead of HTTP.
+    pub(crate) async fn start_with_engine_http(
+        cx: &'a mut TestAppContext,
+        profile: &Path,
+        paths: &[PathBuf],
+        engine_http: Arc<dyn EngineHttp>,
+    ) -> Self {
+        Self::start_with(cx, profile, paths, Some(engine_http)).await
+    }
+
+    async fn start_with(
+        cx: &'a mut TestAppContext,
+        profile: &Path,
+        paths: &[PathBuf],
+        engine_http: Option<Arc<dyn EngineHttp>>,
+    ) -> Self {
         cx.executor().allow_parking();
         let runtime = start_runtime().expect("runtime starts");
         let launch = Launch {
             paths: paths.to_vec(),
             errors: Vec::new(),
         };
-        let services = build_services(profile.to_path_buf(), launch, runtime.handle().clone());
+        let services = match engine_http {
+            Some(http) => build_services_with_engine_http(
+                profile.to_path_buf(),
+                launch,
+                runtime.handle().clone(),
+                http,
+            ),
+            None => build_services(profile.to_path_buf(), launch, runtime.handle().clone()),
+        };
         let window = open_window(&cx.to_async(), services)
             .await
             .expect("the window opens");
@@ -110,6 +138,12 @@ impl<'a> Program<'a> {
     /// Presses keys, separated by spaces.
     pub(crate) fn press(&mut self, keys: &str) {
         self.visual.simulate_keystrokes(keys);
+        self.go_on();
+    }
+
+    /// Types text into the focused control.
+    pub(crate) fn type_text(&mut self, text: &str) {
+        self.visual.simulate_input(text);
         self.go_on();
     }
 

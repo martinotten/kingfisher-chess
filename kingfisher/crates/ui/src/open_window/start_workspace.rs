@@ -92,7 +92,7 @@ impl Workspace {
             active: ActivePanel::new(),
             activating: HashSet::new(),
             saving: SaveState::new(),
-            saves: super::ordered_saves::OrderedSaves::new(),
+            saves: super::save_ordered::OrderedSaves::new(),
             recent: RecentState::new(),
             init_done: false,
             launch_paths,

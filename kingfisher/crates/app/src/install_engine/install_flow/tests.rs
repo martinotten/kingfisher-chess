@@ -1,3 +1,11 @@
+#![allow(
+    clippy::cognitive_complexity,
+    clippy::disallowed_methods,
+    clippy::redundant_clone,
+    clippy::too_many_lines,
+    reason = "tests script hostile archives and assert many flow results in one place"
+)]
+
 //! Flow tests for catalogue jobs, downloads, probing and ordered saves.
 
 use super::super::error::EngineError;
@@ -7,7 +15,7 @@ use std::path::PathBuf;
 
 use super::describe_download::{
     DownloadOutcome, DownloadPhase, DownloadStartError, DownloadStep, DownloadedEngine,
-    InstallEngineFlow, InstallFailure, discard_download,
+    InstallEngineFlow, InstallFailure,
 };
 use crate::allow_network::RequestError;
 use crate::remember_choice::Next;
@@ -150,10 +158,10 @@ fn a_finished_download_is_probed_and_added_to_the_engine_list() {
     assert_eq!(probed_binary, binary);
     assert_eq!(downloaded.binary, binary);
     assert_eq!(downloaded.bytes, 5);
-    assert!(
-        flow.finish_download(job.id, Ok(DownloadedEngine::new(binary.clone(), 5)))
-            .is_none()
-    );
+    assert!(matches!(
+        flow.finish_download(job.id, Ok(DownloadedEngine::new(binary.clone(), 5))),
+        Some(DownloadStep::Discard(downloaded)) if downloaded.binary == binary
+    ));
     assert!(!flow.report_progress(job.id, 99));
     let outcome = flow
         .finish_probe(job.id, Ok(description("Stockfish")))
@@ -195,6 +203,7 @@ fn failed_downloads_probes_and_interrupted_jobs_report_and_clean_up() {
     assert!(matches!(step, Some(DownloadStep::Cancelled)));
     let job = flow.start_download(true, 0).expect("start interrupt");
     assert!(!flow.interrupt_download(job.id + 1));
+    assert!(flow.download().is_some());
     assert!(flow.interrupt_download(job.id));
     assert!(matches!(
         flow.report().map(|report| &report.outcome),
@@ -213,7 +222,6 @@ fn failed_downloads_probes_and_interrupted_jobs_report_and_clean_up() {
     let cleanup = outcome.cleanup.expect("cleanup");
     assert_eq!(cleanup.cleanup_path(), PathBuf::from("/engines/probe"));
     assert!(!cleanup.cleanup_is_dir());
-    assert_eq!(discard_download(&cleanup), Ok(()));
     let job = flow.start_download(true, 0).expect("start probe interrupt");
     flow.finish_download(
         job.id,
@@ -237,29 +245,6 @@ fn failed_downloads_probes_and_interrupted_jobs_report_and_clean_up() {
 }
 
 #[test]
-fn downloaded_files_and_folders_are_removed_or_reported_when_cleanup_fails() {
-    let work = tempfile::tempdir().expect("tempdir");
-    let file = work.path().join("binary");
-    std::fs::write(&file, b"x").expect("write");
-    let download = DownloadedEngine::new(file.clone(), 1);
-    assert_eq!(discard_download(&download), Ok(()));
-    assert_eq!(discard_download(&download), Ok(()));
-    let folder = work.path().join("folder");
-    std::fs::create_dir_all(&folder).expect("folder");
-    std::fs::write(folder.join("file"), b"x").expect("write inner");
-    let download = DownloadedEngine::with_cleanup(folder.join("file"), 1, folder.clone(), true);
-    assert!(download.cleanup_is_dir());
-    assert_eq!(discard_download(&download), Ok(()));
-    assert!(!folder.exists());
-    let directory_as_file = DownloadedEngine::new(folder.clone(), 1);
-    std::fs::create_dir_all(&folder).expect("folder again");
-    assert_eq!(
-        discard_download(&directory_as_file),
-        Err(EngineError::Storage)
-    );
-}
-
-#[test]
 fn engine_saves_are_ordered_and_keep_the_newest_failed_value() {
     let mut flow = InstallEngineFlow::new(InstalledEngines::default());
     let first = flow.request_save().expect("first write");
@@ -279,4 +264,66 @@ fn engine_saves_are_ordered_and_keep_the_newest_failed_value() {
     assert!(matches!(failed, Next::Failed(value) if value.entries().len() == 1));
     assert!(flow.save_settled());
     assert!(flow.retry_save().is_some());
+}
+
+#[test]
+fn stale_download_and_probe_results_are_dropped_after_cancel_and_restart() {
+    let mut flow = loaded_flow(vec![entry("Engine", "engine")]);
+    let first = flow.start_download(true, 0).expect("first");
+    assert!(!flow.interrupt_download(first.id + 50));
+    let cleanup = flow.cancel_download();
+    assert!(cleanup.is_none());
+    assert!(!flow.interrupt_download(first.id));
+    let second = flow.start_download(true, 0).expect("second");
+    assert_ne!(first.id, second.id);
+    assert!(!flow.report_progress(first.id, 10));
+    assert!(flow.report_progress(second.id, 20));
+    let binary = PathBuf::from("/engines/second");
+    let step = flow.finish_download(
+        first.id,
+        Ok(DownloadedEngine::new(PathBuf::from("/engines/first"), 1)),
+    );
+    assert!(matches!(
+        step,
+        Some(DownloadStep::Discard(downloaded))
+            if downloaded.binary.as_path() == std::path::Path::new("/engines/first")
+    ));
+    assert!(
+        flow.finish_download(first.id, Err(EngineError::Storage))
+            .is_none()
+    );
+    let step = flow
+        .finish_download(second.id, Ok(DownloadedEngine::new(binary.clone(), 2)))
+        .expect("second finishes");
+    assert!(matches!(step, DownloadStep::Probe { job, .. } if job.id == second.id));
+    assert!(
+        flow.finish_probe(first.id, Ok(description("Stale")))
+            .is_none()
+    );
+    let outcome = flow
+        .finish_probe(second.id, Ok(description("Current")))
+        .expect("current probe");
+    assert!(outcome.result.is_ok());
+    assert_eq!(flow.engines().entries().len(), 1);
+    let blocked = flow.cancel_for_permission();
+    assert!(blocked.is_none());
+}
+
+#[test]
+fn finished_engine_saves_retry_only_when_a_newer_value_was_waiting() {
+    let mut flow = InstallEngineFlow::new(InstalledEngines::default());
+    let first = flow.request_save().expect("first");
+    flow.engines_mut()
+        .add(EngineBinary::new("/engines/a"), "A")
+        .expect("add");
+    assert!(flow.request_save().is_none());
+    let retried = flow
+        .finish_save(false, first.value())
+        .expect("newer value retried");
+    assert_eq!(retried.value().entries().len(), 1);
+    assert!(flow.finish_save(false, retried.value()).is_none());
+    let kept = flow.retry_save().expect("kept value retried");
+    assert_eq!(kept.value().entries().len(), 1);
+    assert!(flow.finish_save(true, kept.value()).is_none());
+    assert!(flow.save_settled());
 }

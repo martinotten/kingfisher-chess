@@ -100,6 +100,7 @@ impl Workspace {
         }
         let language = Language::current(cx);
         self.emit_problem(job_failure_problem(language, failure), cx);
+        self.continue_file_changes(cx);
         self.drain_pending_closes(cx);
         self.arm_timer(cx);
         cx.notify();
@@ -119,6 +120,7 @@ impl Workspace {
             .get_mut(&tab_id)
             .map(|auto| auto.take_result(result))
         else {
+            self.continue_file_changes(cx);
             self.drain_pending_closes(cx);
             self.arm_timer(cx);
             return;
@@ -152,6 +154,7 @@ impl Workspace {
                 self.drain_pending_closes(cx);
             }
         }
+        self.continue_file_changes(cx);
         self.arm_timer(cx);
         cx.notify();
     }

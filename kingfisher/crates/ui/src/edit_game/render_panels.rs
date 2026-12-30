@@ -46,6 +46,14 @@ impl GamePanel {
     }
 }
 
+fn panel_key_color(theme: Theme, active: bool) -> gpui::Rgba {
+    if active {
+        theme.palette.selection_text
+    } else {
+        theme.palette.muted_text
+    }
+}
+
 impl EditGameView {
     fn activate_panel_tab(&mut self, panel: GamePanel, cx: &mut Context<Self>) {
         self.show_panel(panel, cx);
@@ -116,11 +124,7 @@ impl EditGameView {
             .child(
                 div()
                     .text_size(px(theme.text.xs))
-                    .text_color(if active {
-                        theme.palette.selection_text
-                    } else {
-                        theme.palette.muted_text
-                    })
+                    .text_color(panel_key_color(theme, active))
                     .child(key),
             )
     }
@@ -189,5 +193,18 @@ impl EditGameView {
     ) {
         self.analysis_arrows = arrows;
         self.sync_board(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_panel_key_uses_the_readable_selection_colour() {
+        let theme = Theme::default();
+        assert_eq!(panel_key_color(theme, true), theme.palette.selection_text);
+        assert_eq!(panel_key_color(theme, false), theme.palette.muted_text);
+        assert_ne!(theme.palette.selection_text, theme.palette.muted_text);
     }
 }

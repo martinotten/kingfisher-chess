@@ -51,6 +51,7 @@ impl Workspace {
         self.schedule_session(cx);
         self.refresh_active_view(cx);
         self.focus_active(cx);
+        self.continue_file_changes(cx);
         cx.notify();
     }
 
@@ -291,6 +292,7 @@ impl Workspace {
     }
 
     pub(super) fn drain_pending_closes(&mut self, cx: &mut Context<Self>) {
+        self.continue_file_changes(cx);
         if !self.dialogs.can_drain(
             self.saving.any_saving()
                 || !self.saves.is_settled()

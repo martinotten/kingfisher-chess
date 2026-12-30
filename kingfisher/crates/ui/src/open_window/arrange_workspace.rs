@@ -140,6 +140,10 @@ impl Dialogs {
         self.waiting.pop_front()
     }
 
+    pub(super) fn has_questions(&self) -> bool {
+        self.dialog.is_some() || !self.waiting.is_empty()
+    }
+
     pub(super) fn push_pending_close(&mut self, pending: PendingClose) {
         let duplicate = self.pending_closes.contains(&pending)
             || (pending == PendingClose::Quit && self.pending_closes.contains(&PendingClose::Quit));
@@ -270,6 +274,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::cognitive_complexity,
+        reason = "one test verifies dialog queues, clamps and open questions together"
+    )]
     fn dialogs_deduplicate_pending_closes_and_compare_cleanups() {
         let id = tab_id();
         let mut dialogs = Dialogs::new();
@@ -280,10 +288,13 @@ mod tests {
         assert_eq!(dialogs.pending_closes.len(), 2);
         assert!(!dialogs.can_drain(true, false));
         assert!(!dialogs.can_drain(false, true));
+        assert!(!dialogs.has_questions());
         dialogs.dialog = Some(super::super::DialogState::CloseTab(id));
         assert!(!dialogs.can_drain(false, false));
+        assert!(dialogs.has_questions());
         dialogs.dialog = None;
         assert!(dialogs.can_drain(false, false));
+        assert!(!dialogs.has_questions());
         dialogs.quit_queue.push_back(id);
         dialogs.quit_running = true;
         dialogs.stop_quit_saves();

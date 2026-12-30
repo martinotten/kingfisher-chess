@@ -4,19 +4,29 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use gpui::Context;
+use gpui::{AsyncApp, Context, WeakEntity};
 use kingfisher_app::allow_network::RequestError;
 use kingfisher_app::install_engine::{
     DownloadStartError, DownloadStep, DownloadedEngine, EngineEntry, EngineError as CatalogueError,
-    discard_download,
 };
-use kingfisher_app::run_jobs::Cancel;
 
 use super::super::report_problems::{
     catalogue_problem, install_failure_problem, job_failure_problem,
 };
 use super::super::{JobFailure, Workspace};
 use crate::translate_text::Language;
+
+async fn forward_download_progress(
+    weak: WeakEntity<Workspace>,
+    mut receiver: futures_channel::mpsc::UnboundedReceiver<(u64, u64)>,
+    cx: &mut AsyncApp,
+) {
+    while let Some((job_id, bytes)) = receiver.next().await {
+        drop(weak.update(cx, |workspace, cx| {
+            workspace.report_download_progress(job_id, bytes, cx);
+        }));
+    }
+}
 
 impl Workspace {
     pub(super) fn cancel_download(&mut self, cx: &mut Context<Self>) {
@@ -81,20 +91,19 @@ impl Workspace {
         let job = match self.install_flow.start_download(allowed, index) {
             Ok(job) => job,
             Err(DownloadStartError::Busy | DownloadStartError::MissingEntry) => return,
-            Err(error) => {
+            Err(DownloadStartError::NotAllowed) => {
                 let language = Language::current(cx);
-                let catalogue = CatalogueError::Request(RequestError::NotAllowed);
-                let _ = error;
-                self.emit_problem(catalogue_problem(language, &catalogue), cx);
+                let error = CatalogueError::Request(RequestError::NotAllowed);
+                self.emit_problem(catalogue_problem(language, &error), cx);
                 return;
             }
         };
-        self.spawn_engine_download(job, cx);
+        self.spawn_engine_download(&job, cx);
     }
 
     pub(super) fn spawn_engine_download(
         &mut self,
-        job: kingfisher_app::install_engine::DownloadJob,
+        job: &kingfisher_app::install_engine::DownloadJob,
         cx: &mut Context<Self>,
     ) {
         self.sync_install_engine(cx);
@@ -103,37 +112,21 @@ impl Workspace {
         let cancel = job.cancel.clone();
         let id = job.id;
         let (sender, receiver) = futures_channel::mpsc::unbounded();
-        let last = Arc::new(Mutex::new(Instant::now()));
+        let last: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
         let progress = Arc::new(move |bytes: u64| {
-            let mut last_sent = match last.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            if last_sent.elapsed() < Duration::from_millis(100) {
+            let mut last_sent = last
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let now = Instant::now();
+            if last_sent.is_some_and(|last| now.duration_since(last) < Duration::from_millis(100)) {
                 return;
             }
-            *last_sent = Instant::now();
-            let _ = sender.unbounded_send((id, bytes));
+            *last_sent = Some(now);
+            drop(sender.unbounded_send((id, bytes)));
         });
         let weak = cx.weak_entity();
-        cx.spawn(async move |_, cx| {
-            let mut receiver = receiver;
-            while let Some((job_id, bytes)) = receiver.next().await {
-                let changed = weak
-                    .update(cx, |workspace, cx| {
-                        let changed = workspace.install_flow.report_progress(job_id, bytes);
-                        if changed {
-                            workspace.sync_install_engine(cx);
-                        }
-                        changed
-                    })
-                    .unwrap_or(false);
-                if !changed && weak.update(cx, |_, _| ()).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        cx.spawn(async move |_, cx| forward_download_progress(weak, receiver, cx).await)
+            .detach();
         self.spawn_job(
             cx,
             move || downloads.download_engine(&entry, progress, cancel),
@@ -158,11 +151,12 @@ impl Workspace {
             }
         };
         match step {
-            Some(DownloadStep::Probe {
-                job,
-                binary,
-                downloaded,
-            }) => self.start_installed_probe(job.id, binary, downloaded, job.cancel, cx),
+            Some(DownloadStep::Probe { job, binary, .. }) => {
+                self.start_installed_probe(*job, binary, cx);
+            }
+            Some(DownloadStep::Discard(downloaded)) => {
+                self.discard_engine_files(downloaded, cx);
+            }
             Some(DownloadStep::Failed(_)) | Some(DownloadStep::Cancelled) | None => {}
         }
         self.sync_install_engine(cx);
@@ -170,22 +164,18 @@ impl Workspace {
 
     pub(super) fn start_installed_probe(
         &mut self,
-        id: u64,
+        job: kingfisher_app::install_engine::DownloadJob,
         binary: std::path::PathBuf,
-        downloaded: DownloadedEngine,
-        cancel: Cancel,
         cx: &mut Context<Self>,
     ) {
         let probe = Arc::clone(&self.services.engines.probe);
+        let id = job.id;
+        let cancel = job.cancel;
         self.spawn_job(
             cx,
             move || {
                 let binary = kingfisher_app::run_engine::EngineBinary::new(binary);
-                let result = probe.describe(&binary, cancel);
-                if result.is_err() {
-                    let _ = discard_download(&downloaded);
-                }
-                result
+                probe.describe(&binary, cancel)
             },
             move |workspace, result, cx| workspace.probe_finished(id, result, cx),
         );
@@ -206,9 +196,11 @@ impl Workspace {
         let outcome = match result {
             Ok(inner) => self.install_flow.finish_probe(id, inner),
             Err(failure) => {
-                if let Some(download) = self.install_flow.interrupt_probe(id) {
-                    self.discard_engine_files(download, cx);
-                }
+                let Some(download) = self.install_flow.interrupt_probe(id) else {
+                    self.sync_install_engine(cx);
+                    return;
+                };
+                self.discard_engine_files(download, cx);
                 let language = Language::current(cx);
                 self.emit_problem(job_failure_problem(language, failure), cx);
                 None
@@ -232,14 +224,21 @@ impl Workspace {
         self.sync_install_engine(cx);
     }
 
+    fn report_download_progress(&mut self, job_id: u64, bytes: u64, cx: &mut Context<Self>) {
+        if self.install_flow.report_progress(job_id, bytes) {
+            self.sync_install_engine(cx);
+        }
+    }
+
     pub(super) fn discard_engine_files(
         &mut self,
         download: DownloadedEngine,
         cx: &mut Context<Self>,
     ) {
+        let downloads = Arc::clone(&self.services.engines.downloads);
         self.spawn_job(
             cx,
-            move || discard_download(&download),
+            move || downloads.discard_download(&download),
             |workspace, result, cx| match result {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
