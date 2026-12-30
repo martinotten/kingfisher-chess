@@ -103,6 +103,14 @@ pub fn calculate_win_chance(centipawns: Centipawns) -> WinChance {
     WinChance(raw.clamp(0.0, 100.0))
 }
 
+/// White's win chance for an evaluation from White's point of view.
+///
+/// Engines report mate zero only for the side that is already mated and to
+/// move, which the caller cannot tell from the score: it counts as balanced.
+pub fn white_win_chance(score: Score) -> WinChance {
+    normalize_score(score, Color::White).map_or(WinChance(50.0), calculate_win_chance)
+}
+
 /// Accuracy of a move from the evaluation before and after it.
 pub fn calculate_accuracy(previous: Score, next: Score, mover: Color) -> Option<Accuracy> {
     let (prev_cp, next_cp) = normalized_pair(previous, next, mover)?;

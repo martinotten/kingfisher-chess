@@ -157,12 +157,22 @@ roles = ["port", "error", "tests"]
 [[shared]]
 module = "domain::game_tree"
 rule = "Every node is reachable from its parent and holds the position after its move."
-users = ["domain::edit_tree", "domain::parse_pgn", "domain::write_pgn"]
+users = ["domain::edit_tree", "domain::parse_pgn", "domain::rate_moves", "domain::write_pgn"]
+
+[[shared]]
+module = "domain::position_score"
+rule = "A score is always meant from White's point of view."
+users = ["domain::rate_moves", "domain::read_comment"]
+
+[[shared]]
+module = "domain::read_comment"
+rule = "Text, arrows, clocks and evaluations of a comment survive reading and writing."
+users = ["domain::edit_tree", "domain::write_pgn"]
 
 [[shared]]
 module = "app::run_jobs"
 rule = "A result counts only for the run that asked for it."
-users = ["app::run_engine", "engine::run_engine"]
+users = ["app::analyse_position", "app::run_engine", "engine::run_engine"]
 
 [[shared]]
 module = "ui::apply_theme"

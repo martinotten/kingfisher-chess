@@ -5,10 +5,12 @@ use std::num::NonZeroU16;
 use std::time::Duration;
 
 use kingfisher_domain::position_score::{Score, Wdl};
+use serde::{Deserialize, Serialize};
 use shakmaty::{Chess, Move};
 
 /// A positive number of principal variations requested from an engine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct MultiPv(NonZeroU16);
 
 impl MultiPv {
@@ -36,7 +38,7 @@ impl fmt::Display for MultiPv {
 }
 
 /// Time left on each clock for a timed search.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Clock {
     /// Time left for White.
     pub white: Duration,
@@ -51,7 +53,7 @@ pub struct Clock {
 }
 
 /// How long or how deeply an engine should search.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SearchLimit {
     /// Search until the caller sends stop.
     Infinite,

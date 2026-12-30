@@ -18,7 +18,7 @@ pub use build_series::{
 pub use calculate_scores::{
     Accuracy, Centipawns, INITIAL_EVAL, MoveRating, WinChance, calculate_accuracy,
     calculate_centipawn_loss, calculate_win_chance, harmonic_mean, mean, normalize_score,
-    rate_move,
+    rate_move, white_win_chance,
 };
 pub use detect_phases::{
     GamePhase, GamePhases, PhaseMarker, count_majors_and_minors, detect_game_phases,
