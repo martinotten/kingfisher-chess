@@ -79,7 +79,7 @@ impl EditGameView {
             .first()
             .and_then(|child| snapshot.tree.node(*child))
             .and_then(|node| node.step());
-        let choice = if next_step.is_some() && next_step != Some(Step::Move(mv)) {
+        let choice = if next_step.is_some_and(|step| step != Step::Move(mv)) {
             PlayChoice::NewVariation
         } else {
             PlayChoice::NewMainLine
