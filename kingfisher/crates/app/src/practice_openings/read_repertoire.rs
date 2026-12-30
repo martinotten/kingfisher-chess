@@ -6,7 +6,7 @@ pub(super) use kingfisher_domain::compare_position::PositionKey;
 use kingfisher_domain::game_tree::{GameTree, NodeId, Step};
 use kingfisher_domain::parse_pgn::parse_pgn;
 use shakmaty::san::SanPlus;
-use shakmaty::{Chess, Color, Move, Position};
+use shakmaty::{Chess, Color, Move, Position, Square};
 
 /// One move expected from a card position.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +107,23 @@ impl Repertoire {
                 san: edge.san.clone(),
             })
             .collect()
+    }
+
+    /// The SAN line from a repertoire root to `key` and the last move's squares.
+    pub(crate) fn line_to(&self, key: &PositionKey) -> (Vec<String>, Option<(Square, Square)>) {
+        let mut targets = BTreeSet::new();
+        targets.insert(key.clone());
+        let mut search = LineSearch::new(&self.roots, &targets);
+        while let Some(current) = search.queue.pop_front() {
+            if search.visit(self, &current) {
+                break;
+            }
+        }
+        let last_move = search
+            .previous
+            .get(key)
+            .and_then(|(_, _, played)| played.from().map(|from| (from, played.to())));
+        (search.path_to(key), last_move)
     }
 
     pub(super) fn edges_at(&self, key: &PositionKey) -> &[Edge] {
@@ -224,7 +241,7 @@ fn game_edge(tree: &GameTree, id: NodeId, root_key: &PositionKey) -> Option<Game
 }
 
 struct LineSearch {
-    previous: HashMap<PositionKey, (PositionKey, String)>,
+    previous: HashMap<PositionKey, (PositionKey, String, Move)>,
     seen: HashSet<PositionKey>,
     queue: VecDeque<PositionKey>,
     remaining: BTreeSet<PositionKey>,
@@ -277,15 +294,17 @@ impl LineSearch {
         if !self.seen.insert(edge.child.clone()) {
             return;
         }
-        self.previous
-            .insert(edge.child.clone(), (key.clone(), edge.san.clone()));
+        self.previous.insert(
+            edge.child.clone(),
+            (key.clone(), edge.san.clone(), edge.chess_move),
+        );
         self.queue.push_back(edge.child.clone());
     }
 
     fn path_to(&self, target: &PositionKey) -> Vec<String> {
         let mut line = Vec::new();
         let mut current = target;
-        while let Some((parent, san)) = self.previous.get(current) {
+        while let Some((parent, san, _)) = self.previous.get(current) {
             line.push(san.clone());
             current = parent;
         }

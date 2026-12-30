@@ -45,6 +45,12 @@ impl GameCore {
         Ok(out)
     }
 
+    /// Whether taking back the last move is available right now.
+    pub(super) fn can_take_back(&self) -> bool {
+        !matches!(self.state, GameState::SettingUp | GameState::Over(_))
+            && self.removed_plies(Takeback::Last).is_ok()
+    }
+
     fn removed_plies(&self, amount: Takeback) -> Result<usize, PlayError> {
         let total = self.moves.len();
         if total <= self.prefix_plies {

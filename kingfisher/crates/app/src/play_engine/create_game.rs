@@ -59,12 +59,22 @@ impl WorkerSpawn<'_> {
     }
 }
 
-pub(super) async fn prepare_start(
-    resolved: &ResolvedSetup,
-    runtime: &Handle,
-    books: Arc<dyn OpeningBookFiles>,
-    random: &mut RandomSource,
-) -> Result<StartContent, PlayError> {
+pub(super) struct PrepareStart<'a> {
+    pub(super) resolved: &'a ResolvedSetup,
+    pub(super) runtime: &'a Handle,
+    pub(super) books: Arc<dyn OpeningBookFiles>,
+    pub(super) random: &'a mut RandomSource,
+    pub(super) cancel: &'a Cancel,
+}
+
+pub(super) async fn prepare_start(plan: PrepareStart<'_>) -> Result<StartContent, PlayError> {
+    let PrepareStart {
+        resolved,
+        runtime,
+        books,
+        random,
+        cancel,
+    } = plan;
     if !matches!(resolved.start, StartChoice::OpeningBook) {
         return Ok(create_start::build_start(&resolved.start)?);
     }
@@ -74,13 +84,16 @@ pub(super) async fn prepare_start(
         );
     };
     let path = book.path.clone();
-    let starts = runtime
-        .spawn_blocking(move || list_book_starts(&book, &*books))
-        .await
-        .map_err(|_| BookError::Io {
-            path: path.clone(),
-            source: io::Error::other("opening book job failed"),
-        })??;
+    let reading = runtime.spawn_blocking(move || list_book_starts(&book, &*books));
+    let starts = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(PlayError::StartCancelled),
+        result = reading => result
+            .map_err(|_| BookError::Io {
+                path: path.clone(),
+                source: io::Error::other("opening book job failed"),
+            })??,
+    };
     let index = random.below(starts.len() as u64);
     let selected = usize::try_from(index)
         .ok()
@@ -95,9 +108,10 @@ pub(super) async fn prepare_start(
 pub(super) async fn launch_sessions(
     core: &GameCore,
     launcher: &Arc<dyn EngineLauncher>,
+    cancel: &Cancel,
 ) -> Result<Launched, PlayError> {
-    let white = launch_side(core, launcher, Color::White).await?;
-    let black = match launch_side(core, launcher, Color::Black).await {
+    let white = launch_side(core, launcher, Color::White, cancel).await?;
+    let black = match launch_side(core, launcher, Color::Black, cancel).await {
         Ok(session) => session,
         Err(error) => {
             if let Some(session) = white {
@@ -113,13 +127,23 @@ async fn launch_side(
     core: &GameCore,
     launcher: &Arc<dyn EngineLauncher>,
     side: Color,
+    cancel: &Cancel,
 ) -> Result<Option<Box<dyn EngineSession>>, PlayError> {
     let SidePlayer::Engine(engine) = core.side_player(side) else {
         return Ok(None);
     };
-    let cancel = Cancel::new();
-    let session = launch_configured(launcher.as_ref(), &engine.binary, &engine.options, &cancel)
-        .await
-        .map_err(|source| PlayError::EngineStart { side, source })?;
+    let launched =
+        launch_configured(launcher.as_ref(), &engine.binary, &engine.options, cancel).await;
+    let session = match launched {
+        Ok(session) if cancel.is_cancelled() => {
+            close_session_bounded(session).await;
+            return Err(PlayError::StartCancelled);
+        }
+        Ok(session) => session,
+        Err(_) if cancel.is_cancelled() => return Err(PlayError::StartCancelled),
+        Err(source) => {
+            return Err(PlayError::EngineStart { side, source });
+        }
+    };
     Ok(Some(session))
 }

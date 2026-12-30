@@ -183,7 +183,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::schedule_review::{CardState, Days, new_card};
+    use crate::practice_openings::schedule_review::{CardState, Days, new_card};
 
     #[test]
     fn fuzz_fraction_is_a_stable_hash_of_card_and_review_count() {
