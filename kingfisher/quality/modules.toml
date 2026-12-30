@@ -218,11 +218,13 @@ users = [
     "app::export_games",
     "app::find_games",
     "app::import_games",
+    "app::import_puzzles",
     "app::install_engine",
     "app::play_engine",
     "app::probe_tablebase",
     "app::review_game",
     "app::run_engine",
+    "app::solve_puzzles",
     "desktop::start_analysis",
     "duckdb::create_database",
     "duckdb::explore_position",
@@ -230,6 +232,8 @@ users = [
     "duckdb::filter_games",
     "duckdb::find_games",
     "duckdb::import_games",
+    "duckdb::import_puzzles",
+    "duckdb::solve_puzzles",
     "engine::run_engine",
     "network::allow_network",
     "network::check_update",
@@ -312,6 +316,7 @@ users = [
     "app::remember_window",
     "app::review_game",
     "app::save_game",
+    "app::solve_puzzles",
     "desktop::build_window",
     "files::remember_choice",
     "ui::open_window",
@@ -403,6 +408,7 @@ users = [
     "files::remember_choice",
     "files::restore_session",
     "files::save_game",
+    "files::solve_puzzles",
 ]
 
 [[shared]]
@@ -433,6 +439,8 @@ users = [
     "duckdb::export_games",
     "duckdb::find_games",
     "duckdb::import_games",
+    "duckdb::import_puzzles",
+    "duckdb::solve_puzzles",
 ]
 
 [[shared]]

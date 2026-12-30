@@ -1,17 +1,27 @@
 use super::check_hidden_state::check_hidden_state;
+use super::check_limits::check_limits;
 use super::read_sources::SourceFile;
+use crate::report_finding::Finding;
 
 fn rules(source: &str) -> Vec<(&'static str, usize)> {
-    let file = SourceFile {
+    let file = parse(source);
+    places(check_hidden_state(&file))
+}
+
+fn places(findings: Vec<Finding>) -> Vec<(&'static str, usize)> {
+    findings
+        .into_iter()
+        .map(|finding| (finding.rule, finding.line.unwrap()))
+        .collect()
+}
+
+fn parse(source: &str) -> SourceFile {
+    SourceFile {
         path: "crates/app/src/lib.rs".into(),
         relative: "crates/app/src/lib.rs".into(),
         source: source.to_owned(),
         syntax: syn::parse_file(source).unwrap(),
-    };
-    check_hidden_state(&file)
-        .into_iter()
-        .map(|finding| (finding.rule, finding.line.unwrap()))
-        .collect()
+    }
 }
 
 #[test]
@@ -73,4 +83,22 @@ other_macro! { x }\n\
 #[cfg(test)]\nstatic E: Mutex<u8> = Mutex::new(0);\n\
 #[cfg(test)]\nmod tests { static F: Mutex<u8> = Mutex::new(0); pub use tokio::X; }\n";
     assert_eq!(rules(source), []);
+}
+
+#[test]
+fn switching_a_limit_off_is_reported_in_every_form() {
+    let source = "#![allow(\n    clippy::too_many_lines,\n    clippy::cognitive_complexity,\n    reason = \"long enough\"\n)]\n\
+#[expect(clippy::excessive_nesting)]\nfn a() {}\n\
+#[cfg_attr(not(test), allow(clippy::too_many_arguments))]\nfn b() {}\n\
+mod inner { #[allow(clippy::type_complexity)] fn c() {} }\n";
+    let expected = [2, 3, 6, 8, 10].map(|line| ("limit-switched-off", line));
+    assert_eq!(places(check_limits(&parse(source))), expected);
+}
+
+#[test]
+fn other_suppressions_and_tests_keep_their_freedom() {
+    let source = "#[allow(clippy::disallowed_methods, reason = \"long enough\")]\nfn a() {}\n\
+#[doc = \"x\"]\n#[inline]\n#[derive(too_many_lines)]\nstruct S;\n\
+#[cfg(test)]\n#[allow(clippy::too_many_lines)]\nmod tests { #![allow(clippy::too_many_lines)] }\n";
+    assert_eq!(places(check_limits(&parse(source))), []);
 }

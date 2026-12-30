@@ -76,7 +76,7 @@ composer.
 
 - No `unwrap`, `expect`, `panic!`, `todo!`, `dbg!` or unchecked indexing outside tests. **[check]**
 - At most 50 lines and 4 arguments per function, cognitive complexity 10, nesting 4. The UI has no
-  exception. **[check]**
+  exception, and only tests may switch a limit off. **[check]**
 - At most 400 lines per file, not counting `#[cfg(test)]` modules. **[check]**
 - Public functions return typed errors, never `Result<_, String>`. **[check]**
 - `#[allow]` and `#[expect]` need a `reason`. **[check]**
