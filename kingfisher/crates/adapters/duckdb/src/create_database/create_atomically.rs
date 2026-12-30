@@ -60,9 +60,6 @@ fn check_target(target: &Path) -> Result<PathBuf, CreateDatabaseError> {
     if !metadata.is_dir() {
         return Err(CreateDatabaseError::MissingFolder(parent));
     }
-    if metadata.permissions().readonly() {
-        return Err(CreateDatabaseError::ReadOnlyFolder(parent));
-    }
     match fs::symlink_metadata(target) {
         Ok(_) => return Err(CreateDatabaseError::AlreadyExists(target.to_path_buf())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}

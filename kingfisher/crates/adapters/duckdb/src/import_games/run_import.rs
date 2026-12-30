@@ -46,6 +46,11 @@ fn run_import(job: ImportJob<'_>) -> Result<ImportSummary, ImportGamesError> {
                 version: newer.version(),
             });
         }
+        OpenOutcome::ReadOnlyPlace(_) => {
+            return Err(ImportGamesError::ReadOnlyFolder(
+                database_path.to_path_buf(),
+            ));
+        }
     };
     let session = database
         .write_session()

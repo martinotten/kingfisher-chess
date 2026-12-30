@@ -135,21 +135,26 @@ fn a_cancelled_create_leaves_no_file() {
 
 #[cfg(unix)]
 #[test]
-fn a_read_only_folder_is_reported() {
+fn a_read_only_folder_is_handled_by_trying_the_write() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempdir().unwrap();
     let path = dir.path().join("games.duckdb");
+    let probe = dir.path().join(".probe");
     let original = fs::metadata(dir.path()).unwrap().permissions();
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+    let enforced = fs::write(&probe, b"x").is_err();
+    let _removed = fs::remove_file(&probe);
     let result = DuckDbCreator::new().create_database(&request(&path), &Cancel::new());
     fs::set_permissions(dir.path(), original).unwrap();
-    assert_eq!(
-        result,
-        Err(CreateDatabaseError::ReadOnlyFolder(
-            dir.path().to_path_buf()
-        ))
-    );
-    assert!(!path.exists());
+    if enforced {
+        assert!(matches!(
+            result,
+            Err(CreateDatabaseError::ReadOnlyFolder(_))
+        ));
+        assert!(!path.exists());
+    } else {
+        assert!(result.is_ok());
+    }
 }
 
 #[test]

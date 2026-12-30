@@ -100,9 +100,14 @@ fn check_newer_initial(outcome: &OpenOutcome, path: &Path) {
             assert_eq!(newer.version(), 2);
             assert!(newer.database().is_read_only());
             assert_eq!(newer.database().path(), fs::canonicalize(path).unwrap());
-            assert!(newer.database().write_session().is_err());
+            assert!(matches!(
+                newer.database().write_session().err(),
+                Some(OpenError::ReadOnlyFolder(_))
+            ));
         }
-        OpenOutcome::Writable(_) => panic!("newer format opened writable"),
+        OpenOutcome::Writable(_) | OpenOutcome::ReadOnlyPlace(_) => {
+            panic!("newer format opened writable")
+        }
     }
 }
 
@@ -113,7 +118,9 @@ fn check_newer_again(again: OpenOutcome) {
             assert!(newer.database().is_read_only());
             assert!(newer.into_database().is_read_only());
         }
-        OpenOutcome::Writable(_) => panic!("newer format opened writable"),
+        OpenOutcome::Writable(_) | OpenOutcome::ReadOnlyPlace(_) => {
+            panic!("newer format opened writable")
+        }
     }
 }
 
@@ -274,16 +281,32 @@ fn a_locked_database_is_reported_as_locked() {
 
 #[cfg(unix)]
 #[test]
-fn a_read_only_folder_is_reported_for_writable_open() {
+fn a_read_only_folder_opens_read_only_when_writes_are_refused() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempdir().unwrap();
     let path = dir.path().join("readonly-folder.duckdb");
     make_database(&path, "", "");
+    let probe = dir.path().join(".probe");
     let original = fs::metadata(dir.path()).unwrap().permissions();
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+    let enforced = fs::write(&probe, b"x").is_err();
+    let _removed = fs::remove_file(&probe);
     let result = open_database(&path);
     fs::set_permissions(dir.path(), original).unwrap();
-    assert_eq!(result.err(), Some(OpenError::ReadOnlyFolder(path)));
+    if enforced {
+        match result {
+            Ok(OpenOutcome::ReadOnlyPlace(database)) => {
+                assert!(database.is_read_only());
+                assert!(matches!(
+                    database.write_session().err(),
+                    Some(OpenError::ReadOnlyFolder(_))
+                ));
+            }
+            other => panic!("unexpected outcome: {:?}", other.err()),
+        }
+    } else {
+        assert!(result.is_ok());
+    }
 }
 
 #[cfg(unix)]

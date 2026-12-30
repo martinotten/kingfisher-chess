@@ -132,9 +132,6 @@ fn check_parent(parent: &Path, target: &Path) -> Result<(), ExportGamesError> {
     if !metadata.is_dir() {
         return Err(ExportGamesError::Failed);
     }
-    if metadata.permissions().readonly() {
-        return Err(ExportGamesError::ReadOnlyFolder(target.to_path_buf()));
-    }
     Ok(())
 }
 

@@ -318,18 +318,14 @@ fn a_read_only_target_or_folder_is_refused() {
     }
     assert_eq!(fs::read(&target).unwrap(), b"old");
 
-    let folder = dir.path().join("sub");
-    fs::create_dir(&folder).unwrap();
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let original = fs::metadata(&folder).unwrap().permissions();
-        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
-        let result = port.open_writer(&folder.join("out.pgn"));
-        fs::set_permissions(&folder, original).unwrap();
+        let readonly_target =
+            std::path::PathBuf::from(format!("/sys/kf-export-{}.pgn", std::process::id()));
+        let result = port.open_writer(&readonly_target);
         assert!(matches!(result, Err(ExportGamesError::ReadOnlyFolder(_))));
+        assert!(!readonly_target.exists());
     }
-    assert!(!folder.join("out.pgn").exists());
 }
 
 #[test]
@@ -567,7 +563,7 @@ fn more_open_errors_map_to_export_errors() {
 
 #[cfg(unix)]
 #[test]
-fn a_read_only_database_folder_is_reported_by_export() {
+fn a_read_only_database_folder_is_handled_by_export() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempdir().unwrap();
     let folder = dir.path().join("db");
@@ -575,10 +571,17 @@ fn a_read_only_database_folder_is_reported_by_export() {
     let database = imported(&folder, "readonly.duckdb", "1. e4 *");
     let target = dir.path().join("target.pgn");
     fs::write(&target, b"old").unwrap();
+    let probe = folder.join(".probe");
     let original = fs::metadata(&folder).unwrap().permissions();
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let enforced = fs::write(&probe, b"x").is_err();
+    let _removed = fs::remove_file(&probe);
     let result = export_to(&database, &target, ExportSelection::All);
     fs::set_permissions(&folder, original).unwrap();
-    assert_eq!(result, Err(ExportGamesError::ReadOnlyFolder(database)));
-    assert_eq!(fs::read(&target).unwrap(), b"old");
+    if enforced {
+        assert_eq!(result, Err(ExportGamesError::ReadOnlyFolder(database)));
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+    } else {
+        assert!(result.is_ok());
+    }
 }

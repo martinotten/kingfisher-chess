@@ -17,10 +17,17 @@ struct PathSlot {
     current: Mutex<Weak<OpenDb>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AccessKind {
+    Writable,
+    NewerFormat,
+    ReadOnlyPlace,
+}
+
 struct OpenDb {
     path: PathBuf,
     version: u32,
-    read_only: bool,
+    access: AccessKind,
     identity: FileIdentity,
     prototype: Mutex<Connection>,
     write_lock: Mutex<()>,
@@ -33,20 +40,26 @@ pub enum OpenOutcome {
     Writable(Database),
     /// A newer-format database that is open read-only and was not modified.
     NewerFormat(NewerFormat),
+    /// A current-format database opened read-only because its folder or media is read-only.
+    ReadOnlyPlace(Database),
 }
 
 impl OpenOutcome {
     /// Borrows the open database handle.
     pub fn database(&self) -> &Database {
         match self {
-            Self::Writable(database) | Self::NewerFormat(NewerFormat { database, .. }) => database,
+            Self::Writable(database)
+            | Self::NewerFormat(NewerFormat { database, .. })
+            | Self::ReadOnlyPlace(database) => database,
         }
     }
 
     /// Takes the open database handle out of the answer.
     pub fn into_database(self) -> Database {
         match self {
-            Self::Writable(database) | Self::NewerFormat(NewerFormat { database, .. }) => database,
+            Self::Writable(database)
+            | Self::NewerFormat(NewerFormat { database, .. })
+            | Self::ReadOnlyPlace(database) => database,
         }
     }
 }
@@ -93,7 +106,7 @@ impl Database {
 
     /// Whether the handle was opened read-only.
     pub fn is_read_only(&self) -> bool {
-        self.inner.read_only
+        self.inner.access != AccessKind::Writable
     }
 
     pub(crate) fn connection(&self) -> Result<Connection, OpenError> {
@@ -104,8 +117,8 @@ impl Database {
     }
 
     pub(crate) fn write_session(&self) -> Result<WriteSession<'_>, OpenError> {
-        if self.inner.read_only {
-            return Err(OpenError::ReadOnly(self.inner.path.clone()));
+        if self.inner.access != AccessKind::Writable {
+            return Err(OpenError::ReadOnlyFolder(self.inner.path.clone()));
         }
         let guard = lock(&self.inner.write_lock);
         let prototype = lock(&self.inner.prototype);
@@ -177,14 +190,16 @@ fn registry() -> &'static Registry {
 }
 
 fn outcome_for(inner: Arc<OpenDb>) -> OpenOutcome {
-    if inner.read_only {
-        let version = inner.version;
-        OpenOutcome::NewerFormat(NewerFormat {
-            version,
-            database: Database { inner },
-        })
-    } else {
-        OpenOutcome::Writable(Database { inner })
+    match inner.access {
+        AccessKind::Writable => OpenOutcome::Writable(Database { inner }),
+        AccessKind::NewerFormat => {
+            let version = inner.version;
+            OpenOutcome::NewerFormat(NewerFormat {
+                version,
+                database: Database { inner },
+            })
+        }
+        AccessKind::ReadOnlyPlace => OpenOutcome::ReadOnlyPlace(Database { inner }),
     }
 }
 
@@ -249,17 +264,40 @@ fn open_fresh(
             },
             version,
             probe,
+            AccessKind::NewerFormat,
         ));
     }
     if version < CURRENT_FORMAT_VERSION {
         return Err(OpenError::OlderFormat(path.to_path_buf()));
     }
     drop(probe);
-    if folder_is_read_only(path) {
-        return Err(OpenError::ReadOnlyFolder(path.to_path_buf()));
-    }
     let write_config = config_for(path, AccessMode::ReadWrite, true)?;
-    let connection = Connection::open_with_flags(path, write_config)
+    match Connection::open_with_flags(path, write_config) {
+        Ok(connection) => Ok(finish_open(
+            OpenTarget {
+                path,
+                identity,
+                slot,
+            },
+            version,
+            connection,
+            AccessKind::Writable,
+        )),
+        Err(error) => match store_schema::engine_error(path, &error) {
+            OpenError::ReadOnlyFolder(_) => open_read_only_place(path, identity, version, slot),
+            mapped => Err(mapped),
+        },
+    }
+}
+
+fn open_read_only_place(
+    path: &Path,
+    identity: FileIdentity,
+    version: u32,
+    slot: &Arc<PathSlot>,
+) -> Result<OpenOutcome, OpenError> {
+    let read_config = config_for(path, AccessMode::ReadOnly, false)?;
+    let connection = Connection::open_with_flags(path, read_config)
         .map_err(|error| store_schema::engine_error(path, &error))?;
     Ok(finish_open(
         OpenTarget {
@@ -269,6 +307,7 @@ fn open_fresh(
         },
         version,
         connection,
+        AccessKind::ReadOnlyPlace,
     ))
 }
 
@@ -279,13 +318,17 @@ struct OpenTarget<'a> {
     slot: &'a Arc<PathSlot>,
 }
 
-fn finish_open(target: OpenTarget<'_>, version: u32, connection: Connection) -> OpenOutcome {
+fn finish_open(
+    target: OpenTarget<'_>,
+    version: u32,
+    connection: Connection,
+    access: AccessKind,
+) -> OpenOutcome {
     let path = target.path;
-    let read_only = version > CURRENT_FORMAT_VERSION;
     let inner = Arc::new(OpenDb {
         path: path.to_path_buf(),
         version,
-        read_only,
+        access,
         identity: target.identity,
         prototype: Mutex::new(connection),
         write_lock: Mutex::new(()),
@@ -309,15 +352,6 @@ fn config_for(path: &Path, mode: AccessMode, writable: bool) -> Result<Config, O
     Ok(config)
 }
 
-fn folder_is_read_only(path: &Path) -> bool {
-    let Some(folder) = path.parent() else {
-        return false;
-    };
-    std::fs::metadata(folder)
-        .ok()
-        .is_some_and(|metadata| metadata.permissions().readonly())
-}
-
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -329,12 +363,6 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-
-    #[test]
-    fn paths_without_a_parent_are_not_read_only_folders() {
-        assert!(!folder_is_read_only(Path::new("/")));
-        assert!(!folder_is_read_only(Path::new("relative-file")));
-    }
 
     #[test]
     fn dead_registry_entries_are_dropped_on_the_next_open() {

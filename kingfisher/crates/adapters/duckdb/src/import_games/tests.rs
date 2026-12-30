@@ -590,18 +590,25 @@ fn newer_and_locked_databases_are_refused_for_import() {
 
 #[cfg(unix)]
 #[test]
-fn a_read_only_database_folder_is_reported() {
+fn a_read_only_database_folder_is_handled_by_trying_the_write() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempdir().unwrap();
     let db = dir.path().join("readonly.duckdb");
     create_database(&db);
     let pgn = source(dir.path(), "a.pgn", "1. e4 *");
+    let probe = dir.path().join(".probe");
     let original = fs::metadata(dir.path()).unwrap().permissions();
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+    let enforced = fs::write(&probe, b"x").is_err();
+    let _removed = fs::remove_file(&probe);
     let mut events = Vec::new();
     let result = import(&db, &[pgn], &Cancel::new(), &mut events);
     fs::set_permissions(dir.path(), original).unwrap();
-    assert_eq!(result, Err(ImportGamesError::ReadOnlyFolder(db)));
+    if enforced {
+        assert_eq!(result, Err(ImportGamesError::ReadOnlyFolder(db)));
+    } else {
+        assert!(result.is_ok());
+    }
 }
 
 #[test]
