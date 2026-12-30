@@ -402,6 +402,104 @@ fn atomic_writers_follow_symlinks_and_keep_permissions() {
 }
 
 #[test]
+fn malformed_games_table_and_corrupt_rows_fail_without_touching_the_target() {
+    let dir = tempdir().unwrap();
+    let target = dir.path().join("target.pgn");
+    fs::write(&target, b"old").unwrap();
+    let missing_table = imported(dir.path(), "missing-table.duckdb", "1. e4 *");
+    {
+        let connection = Connection::open(&missing_table).unwrap();
+        connection
+            .execute_batch("DROP TABLE games; CHECKPOINT;")
+            .unwrap();
+    }
+    assert_eq!(
+        export_to(&missing_table, &target, ExportSelection::All),
+        Err(ExportGamesError::Failed)
+    );
+    assert_eq!(
+        export_to(
+            &missing_table,
+            &target,
+            ExportSelection::Games(vec![GameId(1)])
+        ),
+        Err(ExportGamesError::Failed)
+    );
+    let bad_types = imported(dir.path(), "bad-types.duckdb", "1. e4 *");
+    {
+        let connection = Connection::open(&bad_types).unwrap();
+        connection
+            .execute_batch(
+                "DROP TABLE games;
+                 CREATE TABLE games (tags VARCHAR, moves VARCHAR, movetext VARCHAR, result VARCHAR);
+                 INSERT INTO games VALUES ('x', 'y', NULL, '1-0');
+                 CHECKPOINT;",
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        export_to(&bad_types, &target, ExportSelection::All),
+        Err(ExportGamesError::Failed)
+    );
+    assert_eq!(
+        export_to(&bad_types, &target, ExportSelection::Games(vec![GameId(1)])),
+        Err(ExportGamesError::Failed)
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+}
+
+#[test]
+fn a_corrupt_stored_move_fails_export_without_touching_the_target() {
+    let dir = tempdir().unwrap();
+    let target = dir.path().join("corrupt-target.pgn");
+    fs::write(&target, b"old").unwrap();
+    let corrupt = imported(dir.path(), "corrupt.duckdb", "1. e4 *");
+    {
+        let connection = Connection::open(&corrupt).unwrap();
+        connection
+            .execute("UPDATE games SET moves = ?;", [vec![250_u8]])
+            .unwrap();
+        connection.execute_batch("CHECKPOINT;").unwrap();
+    }
+    assert_eq!(
+        export_to(&corrupt, &target, ExportSelection::All),
+        Err(ExportGamesError::Failed)
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+}
+
+#[test]
+fn cancelling_between_selected_ids_aborts_export() {
+    let dir = tempdir().unwrap();
+    let pgn = "[White \"A\"]\n\n1. e4 *\n\n[White \"B\"]\n\n1. d4 *\n";
+    let database = imported(dir.path(), "cancel-ids.duckdb", pgn);
+    let target = dir.path().join("cancel-ids.pgn");
+    let port = DuckDbExporter::new();
+    let mut writer = port.open_writer(&target).unwrap();
+    let query = ExportQuery {
+        database,
+        selection: ExportSelection::Games(vec![GameId(2), GameId(1)]),
+    };
+    let cancel = Cancel::new();
+    let mut count = 0;
+    let mut write_game = |pgn: &str| {
+        count += 1;
+        writer.write_all(pgn.as_bytes())?;
+        cancel.cancel();
+        Ok(())
+    };
+    let result = port.export_games(ExportJob {
+        query: &query,
+        cancel: &cancel,
+        write_game: &mut write_game,
+    });
+    drop(write_game);
+    writer.abort();
+    assert_eq!(result, Err(ExportGamesError::Cancelled));
+    assert_eq!(count, 1);
+}
+
+#[test]
 fn open_errors_map_to_export_errors() {
     use crate::open_database::OpenError;
     let path = Path::new("/tmp/db.duckdb");

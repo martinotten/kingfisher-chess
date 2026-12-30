@@ -312,4 +312,49 @@ mod tests {
         writer.commit().unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"one two");
     }
+
+    #[test]
+    fn write_and_commit_report_errors_from_a_read_only_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("out.pgn");
+        fs::write(&target, b"old").unwrap();
+        let readonly = File::open(&target).unwrap();
+        let mut writer = Box::new(AtomicWriter {
+            target: target.clone(),
+            file: Some(BufWriter::with_capacity(0, readonly)),
+            temp: None,
+        });
+        assert_eq!(writer.write_all(b"x"), Err(ExportGamesError::Failed));
+        writer.file = Some(BufWriter::with_capacity(0, File::open(&target).unwrap()));
+        assert_eq!(writer.commit(), Err(ExportGamesError::Failed));
+    }
+
+    #[test]
+    fn a_parent_that_is_a_file_and_a_too_long_target_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("file");
+        fs::write(&parent, b"x").unwrap();
+        assert!(matches!(
+            open_writer(&parent.join("out.pgn")),
+            Err(ExportGamesError::Failed)
+        ));
+        let long = dir.path().join("a".repeat(300));
+        assert!(matches!(open_writer(&long), Err(ExportGamesError::Failed)));
+    }
+
+    #[test]
+    fn create_temp_retries_an_existing_name_and_reports_missing_parents() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("out.pgn");
+        let count = NEXT_TEMP.load(Ordering::Relaxed);
+        let name = format!(".out.pgn.{}.{count}.tmp", std::process::id());
+        fs::write(dir.path().join(name), b"x").unwrap();
+        let created = create_temp(dir.path(), &target, &target).unwrap();
+        assert!(created.0.exists());
+        let _removed = fs::remove_file(&created.0);
+        assert!(matches!(
+            create_temp(&dir.path().join("missing"), &target, &target),
+            Err(ExportGamesError::Failed)
+        ));
+    }
 }

@@ -83,7 +83,7 @@ fn run_sources(
         }
     }
     writer.finish(state.cancel)?;
-    finish_writes(connection, request, &state.stats, state.cancel)?;
+    finish_writes(connection, request)?;
     state.finish_progress();
     Ok(ImportSummary {
         bytes_read: state.stats.bytes_read,
@@ -170,15 +170,7 @@ fn cancelled(state: &mut RunState<'_>, stream: &GameStream) -> ImportGamesError 
     ImportGamesError::Cancelled
 }
 
-fn finish_writes(
-    connection: &Connection,
-    request: &ImportRequest,
-    _stats: &ImportStats,
-    cancel: &Cancel,
-) -> Result<(), ImportGamesError> {
-    if cancel.is_cancelled() {
-        return Err(ImportGamesError::Cancelled);
-    }
+fn finish_writes(connection: &Connection, request: &ImportRequest) -> Result<(), ImportGamesError> {
     write_batch::checkpoint(connection, &request.database)
 }
 

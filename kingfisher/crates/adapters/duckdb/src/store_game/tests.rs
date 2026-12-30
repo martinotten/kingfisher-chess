@@ -505,6 +505,22 @@ proptest! {
 }
 
 #[test]
+fn chess960_without_a_fen_uses_the_initial_position() {
+    let parsed = parse_game("[Variant \"Chess960\"]\n\n1. e4 *");
+    let stored = encode_parsed_tree(&parsed.tree).unwrap();
+    assert!(stored.start_fen.is_some());
+    assert_eq!(stored.to_tree().unwrap(), parsed.tree);
+}
+
+#[test]
+fn an_invalid_byte_after_a_valid_move_is_rejected() {
+    let parsed = parse_game("1. e4 *");
+    let mut stored = encode_parsed_tree(&parsed.tree).unwrap();
+    stored.moves = vec![13, 250];
+    assert_eq!(stored.to_pgn(), Err(StoreError::InvalidMove));
+}
+
+#[test]
 fn node_id_and_step_sentinels_are_usable_in_tests() {
     let id = NodeId::root();
     assert_eq!(id.to_string(), "0");

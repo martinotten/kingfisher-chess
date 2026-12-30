@@ -161,3 +161,41 @@ fn push_valid(data: &[u8], start: usize, end: usize, out: &mut String) {
         out.push_str(text);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn a_too_long_source_path_is_reported_as_unreadable() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("x".repeat(300));
+        assert!(matches!(
+            open_input(&path),
+            Err(ImportGamesError::SourceUnreadable(_))
+        ));
+    }
+
+    #[test]
+    fn text_decoder_decodes_windows_1252_high_bytes_and_multibyte_fallbacks() {
+        let mut decoder = TextDecoder::default();
+        let mut out = String::new();
+        decoder.push(&[0x80, 0x81, 0xE0], &mut out);
+        decoder.finish(&mut out);
+        assert_eq!(out, "€\u{81}à");
+        let mut invalid = String::new();
+        push_invalid(&[0xF0, 0x80], &mut invalid);
+        assert_eq!(invalid, "ð€");
+    }
+
+    #[test]
+    fn push_valid_ignores_an_empty_or_non_utf8_range() {
+        let mut out = String::new();
+        push_valid(b"abc", 0, 3, &mut out);
+        assert_eq!(out, "abc");
+        push_valid(b"\xff", 0, 1, &mut out);
+        assert_eq!(out, "abc");
+        assert!(slice_from(b"abc", 9).is_empty());
+    }
+}

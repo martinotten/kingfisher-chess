@@ -229,6 +229,38 @@ fn a_replaced_file_is_reopened_instead_of_using_the_old_connection() {
 }
 
 #[test]
+fn a_database_without_the_info_table_is_treated_as_older() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("no-info.duckdb");
+    {
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch("CREATE TABLE games (id INTEGER); CHECKPOINT;")
+            .unwrap();
+    }
+    assert_eq!(
+        open_database(&path).err(),
+        Some(OpenError::OlderFormat(path.clone()))
+    );
+}
+
+#[test]
+fn a_malformed_info_table_is_reported_as_a_failed_open() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("bad-info.duckdb");
+    {
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch("CREATE TABLE db_info (name VARCHAR); CHECKPOINT;")
+            .unwrap();
+    }
+    assert_eq!(
+        open_database(&path).err(),
+        Some(OpenError::Failed(path.clone()))
+    );
+}
+
+#[test]
 fn a_locked_database_is_reported_as_locked() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("locked.duckdb");

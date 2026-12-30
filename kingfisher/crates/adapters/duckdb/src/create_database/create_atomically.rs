@@ -244,4 +244,39 @@ mod tests {
         assert!(sync_directory(&dir.path().join("x.duckdb")).is_ok());
         assert!(sync_directory(&dir.path().join("missing").join("x.duckdb")).is_err());
     }
+
+    #[test]
+    fn parent_metadata_and_target_metadata_errors_are_mapped() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = dir.path().join("a".repeat(300));
+        assert!(matches!(
+            check_target(&long.join("games.duckdb")),
+            Err(CreateDatabaseError::Failed)
+        ));
+        assert!(matches!(
+            check_target(&long),
+            Err(CreateDatabaseError::Failed)
+        ));
+    }
+
+    #[test]
+    fn cross_device_publish_reports_a_failed_link() {
+        let Ok(shm) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let temp = shm.path().join("temp.duckdb");
+        fs::write(&temp, b"new").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.duckdb");
+        assert_eq!(publish(&temp, &target), Err(CreateDatabaseError::Failed));
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn temporary_file_creation_reports_a_missing_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.duckdb");
+        let result = TempFile::new(&dir.path().join("missing"), &target);
+        assert!(matches!(result, Err(CreateDatabaseError::MissingFolder(_))));
+    }
 }

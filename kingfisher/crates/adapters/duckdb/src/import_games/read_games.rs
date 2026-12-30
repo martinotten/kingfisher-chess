@@ -96,7 +96,7 @@ impl GameStream {
             let before = out.len();
             self.scan_into(limits, &mut out, &mut bytes)?;
             if self.eof && self.ready {
-                continue;
+                return Ok(out);
             }
             if out.len() >= limits.max_games || bytes >= limits.max_bytes {
                 return Ok(out);
@@ -124,9 +124,8 @@ impl GameStream {
             self.decoder.finish(&mut self.pending);
             return Ok(());
         }
-        if let Some(chunk) = buffer.get(..count) {
-            self.decoder.push(chunk, &mut self.pending);
-        }
+        self.decoder
+            .push(buffer.get(..count).unwrap_or_default(), &mut self.pending);
         Ok(())
     }
 
@@ -148,17 +147,15 @@ impl GameStream {
             ranges.len().saturating_sub(1)
         };
         let mut emitted = 0;
-        while emitted < available && out.len() < limits.max_games {
-            let Some(range) = ranges.get(emitted) else {
+        for range in ranges.iter().take(available) {
+            if out.len() >= limits.max_games {
                 break;
-            };
+            }
             let len = range.end.saturating_sub(range.start);
             if !(out.is_empty() && emitted == 0) && bytes.saturating_add(len) > limits.max_bytes {
                 break;
             }
-            let Some(text) = self.pending.get(range.clone()) else {
-                return Err(ImportGamesError::DatabaseFailed);
-            };
+            let text = self.pending.get(range.clone()).unwrap_or_default();
             out.push(RawGame {
                 text: text.to_owned(),
                 offset: self.pending_offset + range.start as u64,
@@ -563,5 +560,63 @@ mod tests {
         stream.consume_prefix(10);
         assert!(stream.pending.is_empty());
         assert_eq!(stream.pending_offset, 4);
+    }
+
+    #[test]
+    fn a_cancelled_batch_read_is_rejected() {
+        let mut stream = test_stream("", 0);
+        let cancel = Cancel::new();
+        cancel.cancel();
+        assert!(matches!(
+            stream.next_batch(
+                BatchLimits {
+                    max_games: 4,
+                    max_bytes: 64,
+                },
+                &cancel,
+            ),
+            Err(ImportGamesError::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn recovery_continues_into_scanning_the_recovered_game() {
+        let mut stream = test_stream("[Event \"Next\"]\n\n1. e4 *", 0);
+        stream.discarding = true;
+        stream.eof = true;
+        stream.ready = true;
+        let games = stream
+            .next_batch(
+                BatchLimits {
+                    max_games: 4,
+                    max_bytes: 1024,
+                },
+                &Cancel::new(),
+            )
+            .unwrap();
+        assert_eq!(games.len(), 1);
+        assert!(games[0].text.contains("Event"));
+    }
+
+    #[test]
+    fn batch_reads_continue_after_emitting_and_respect_the_byte_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("games.pgn");
+        let first = "[Event \"A\"]\n\n1. e4 *\n\n";
+        let second = "[Event \"B\"]\n\n1. d4 *\n\n";
+        std::fs::write(&path, format!("{first}{second}")).unwrap();
+        let cancel = Cancel::new();
+        let limits = BatchLimits {
+            max_games: 16,
+            max_bytes: first.len(),
+        };
+        let mut stream = GameStream::new(&path).unwrap();
+        let games = stream.next_batch(limits, &cancel).unwrap();
+        assert_eq!(games.len(), 1);
+        assert!(games[0].text.contains("Event \"A\""));
+        let rest = stream.next_batch(limits, &cancel).unwrap();
+        assert_eq!(rest.len(), 1);
+        assert!(rest[0].text.contains("Event \"B\""));
+        assert!(stream.next_batch(limits, &cancel).unwrap().is_empty());
     }
 }

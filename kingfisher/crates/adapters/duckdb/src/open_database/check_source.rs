@@ -117,3 +117,15 @@ pub(crate) fn map_engine_error(path: &Path, message: &str) -> OpenError {
     }
     OpenError::Failed(path.to_path_buf())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_magic_maps_a_read_error_without_a_database_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = check_magic(dir.path());
+        assert!(matches!(result, Err(OpenError::Failed(_))));
+    }
+}

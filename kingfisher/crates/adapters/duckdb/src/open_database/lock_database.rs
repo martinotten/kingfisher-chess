@@ -79,3 +79,22 @@ fn lock_holder_process() {
     let _read = std::io::stdin().read_line(&mut line);
     drop(connection);
 }
+
+#[test]
+fn an_empty_or_incomplete_holder_output_is_reported() {
+    let result = std::panic::catch_unwind(|| {
+        let reader = std::io::Cursor::new(Vec::<u8>::new());
+        let mut buffered = BufReader::new(reader);
+        wait_until_locked(&mut buffered);
+    });
+    assert!(result.is_err());
+}
+
+#[test]
+fn dropping_a_lock_holder_without_a_child_is_harmless() {
+    let holder = HeldLock {
+        child: None,
+        stdin: None,
+    };
+    drop(holder);
+}

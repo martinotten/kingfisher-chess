@@ -98,9 +98,8 @@ fn apply_byte(position: Chess, byte: u8) -> Result<(String, Chess), StoreError> 
     }
     let chess_move = sort_moves::decode_move(&position, byte)?;
     let san = SanPlus::from_move(position.clone(), chess_move).to_string();
-    let next = position
-        .play(chess_move)
-        .map_err(|_| StoreError::InvalidMove)?;
+    let mut next = position;
+    next.play_unchecked(chess_move);
     Ok((san, next))
 }
 

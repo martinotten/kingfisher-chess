@@ -51,12 +51,8 @@ fn parse_parallel(
     let chunk = raw.len().div_ceil(workers);
     thread::scope(|scope| {
         let mut results = Vec::new();
-        for start in (0..raw.len()).step_by(chunk) {
-            let end = start.saturating_add(chunk).min(raw.len());
-            let Some(slice) = raw.get(start..end) else {
-                continue;
-            };
-            let index = first_index.saturating_add(start as u64);
+        for (chunk_index, slice) in raw.chunks(chunk).enumerate() {
+            let index = first_index.saturating_add((chunk_index * chunk) as u64);
             results.push(scope.spawn(move || parse_chunk(slice, index, cancel)));
         }
         let mut out = Vec::with_capacity(raw.len());
@@ -115,5 +111,57 @@ fn damage_kind(kind: ParseNoteKind) -> DamageKind {
         ParseNoteKind::UnsupportedVariant => DamageKind::UnsupportedVariant,
         ParseNoteKind::IllegalMove => DamageKind::IllegalMove,
         ParseNoteKind::UnterminatedComment => DamageKind::UnterminatedComment,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::import_games::read_games::RawGame;
+
+    fn raw(text: &str) -> RawGame {
+        RawGame {
+            text: text.to_owned(),
+            offset: 0,
+            too_large: false,
+        }
+    }
+
+    #[test]
+    fn a_cancelled_batch_is_rejected_before_parsing() {
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let raw = [raw("1. e4 *")];
+        assert!(matches!(
+            parse_batch(&raw, 1, &cancel),
+            Err(ImportGamesError::Cancelled)
+        ));
+        assert!(matches!(
+            parse_chunk(&raw, 1, &cancel),
+            Err(ImportGamesError::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn a_parallel_worker_error_is_returned() {
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let raw = [raw("1. e4 *"), raw("1. d4 *")];
+        assert!(matches!(
+            parse_parallel(&raw, 1, 2, &cancel),
+            Err(ImportGamesError::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn oversized_raw_games_become_damage_only() {
+        let mut oversized = raw("");
+        oversized.too_large = true;
+        let cancel = Cancel::new();
+        let parsed = parse_batch(&[oversized], 7, &cancel).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert!(parsed[0].stored.is_none());
+        assert_eq!(parsed[0].index, 7);
+        assert_eq!(parsed[0].damage, Some(DamageKind::TooLarge));
     }
 }

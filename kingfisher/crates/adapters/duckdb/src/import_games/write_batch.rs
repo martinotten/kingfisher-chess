@@ -12,6 +12,12 @@ use super::parse_batch::PreparedGame;
 use super::read_games::BatchLimits;
 use super::run_import::map_database_error;
 use crate::open_database::store_schema;
+use crate::store_game::StoredGame;
+
+mod insert_positions;
+
+pub(crate) use insert_positions::sort_positions;
+use insert_positions::{append_position_rows, check_cancel};
 
 /// Counters of one import run.
 #[derive(Clone, Copy, Debug, Default)]
@@ -98,29 +104,42 @@ impl<'a> BatchWriter<'a> {
         self.connection
             .execute_batch("BEGIN TRANSACTION;")
             .map_err(|error| map_database_error(self.database, &error))?;
-        let result = self.append_transaction(&accepted, cancel);
-        match result {
-            Ok((next_id, added)) => {
-                let runs = self.position_runs.saturating_add(1);
-                let rows = self.position_rows.saturating_add(added);
-                self.update_stats(runs, rows)?;
-                self.commit()?;
-                self.next_id = next_id;
-                self.position_runs = runs;
-                self.position_rows = rows;
-                stats.games = stats.games.saturating_add(accepted.len() as u64);
-                Ok(())
-            }
-            Err(error) => match self.rollback() {
-                Ok(()) => Err(error),
-                Err(rollback_error) => Err(rollback_error),
-            },
+        match self.append_transaction(&accepted, cancel) {
+            Ok(outcome) => self.store_batch(accepted.len(), outcome, stats),
+            Err(error) => Err(self.abort(error)),
+        }
+    }
+
+    fn store_batch(
+        &mut self,
+        accepted: usize,
+        outcome: (u32, u64),
+        stats: &mut ImportStats,
+    ) -> Result<(), ImportGamesError> {
+        let (next_id, added) = outcome;
+        let runs = self.position_runs.saturating_add(1);
+        let rows = self.position_rows.saturating_add(added);
+        let stored = self.update_stats(runs, rows).and_then(|()| self.commit());
+        if let Err(error) = stored {
+            return Err(self.abort(error));
+        }
+        self.next_id = next_id;
+        self.position_runs = runs;
+        self.position_rows = rows;
+        stats.games = stats.games.saturating_add(accepted as u64);
+        Ok(())
+    }
+
+    fn abort(&mut self, error: ImportGamesError) -> ImportGamesError {
+        match self.rollback() {
+            Ok(()) => error,
+            Err(rollback_error) => rollback_error,
         }
     }
 
     fn append_transaction(
         &self,
-        accepted: &[&PreparedGame],
+        accepted: &[(&PreparedGame, &StoredGame)],
         cancel: &Cancel,
     ) -> Result<(u32, u64), ImportGamesError> {
         let (next_id, mut positions) = self.append_games(accepted, cancel)?;
@@ -149,7 +168,7 @@ impl<'a> BatchWriter<'a> {
         &self,
         games: &'b [PreparedGame],
         stats: &mut ImportStats,
-    ) -> Result<Vec<&'b PreparedGame>, ImportGamesError> {
+    ) -> Result<Vec<(&'b PreparedGame, &'b StoredGame)>, ImportGamesError> {
         let existing = self.existing_fingerprints(games)?;
         let mut batch_seen = HashSet::new();
         let mut accepted = Vec::new();
@@ -161,7 +180,7 @@ impl<'a> BatchWriter<'a> {
             if existing.contains(&fingerprint) || !batch_seen.insert(fingerprint) {
                 stats.skipped_games = stats.skipped_games.saturating_add(1);
             } else {
-                accepted.push(game);
+                accepted.push((game, stored));
             }
         }
         Ok(accepted)
@@ -198,7 +217,7 @@ impl<'a> BatchWriter<'a> {
 
     fn append_games(
         &self,
-        accepted: &[&PreparedGame],
+        accepted: &[(&PreparedGame, &StoredGame)],
         cancel: &Cancel,
     ) -> Result<(u32, Vec<PositionRow>), ImportGamesError> {
         let mut next_id = self.next_id;
@@ -206,25 +225,22 @@ impl<'a> BatchWriter<'a> {
         {
             let mut appender = store_schema::game_appender(self.connection)
                 .map_err(|error| map_database_error(self.database, &error))?;
-            for &game in accepted {
+            for &(game, stored) in accepted {
                 check_cancel(cancel)?;
                 let id = next_id;
                 next_id = next_id
                     .checked_add(1)
                     .ok_or(ImportGamesError::DatabaseFailed)?;
-                append_game(&mut appender, game, id)
+                append_game(&mut appender, stored, id)
                     .map_err(|error| map_database_error(self.database, &error))?;
-                assignments.push((id, game));
+                assignments.push((id, game, stored));
             }
             appender
                 .flush()
                 .map_err(|error| map_database_error(self.database, &error))?;
         }
         let mut positions = Vec::new();
-        for (id, game) in assignments {
-            let Some(stored) = &game.stored else {
-                continue;
-            };
+        for (id, _game, stored) in assignments {
             for position in &stored.positions {
                 positions.push((position.hash, id, position.next_move));
             }
@@ -286,7 +302,7 @@ fn load_position_stats(
     let existing: i64 = connection
         .query_row("SELECT COUNT(*) FROM positions;", [], |row| row.get(0))
         .map_err(|error| map_database_error(database, &error))?;
-    let rows = u64::try_from(existing).map_err(|_| ImportGamesError::DatabaseFailed)?;
+    let rows = u64::try_from(existing.max(0)).unwrap_or_default();
     Ok((u64::from(rows > 0), rows))
 }
 
@@ -296,41 +312,12 @@ fn needs_rewrite(runs: u64, total_rows: u64, added_rows: u64) -> bool {
             || u128::from(added_rows).saturating_mul(4) > u128::from(total_rows))
 }
 
-fn append_position_rows(
-    connection: &Connection,
-    database: &Path,
-    positions: &[PositionRow],
-    cancel: &Cancel,
-) -> Result<(), ImportGamesError> {
-    let mut appender = store_schema::position_appender(connection)
-        .map_err(|error| map_database_error(database, &error))?;
-    for &(hash, game_id, next_move) in positions {
-        check_cancel(cancel)?;
-        appender
-            .append_row((hash, game_id, next_move))
-            .map_err(|error| map_database_error(database, &error))?;
-    }
-    appender
-        .flush()
-        .map_err(|error| map_database_error(database, &error))
-}
-
-fn check_cancel(cancel: &Cancel) -> Result<(), ImportGamesError> {
-    if cancel.is_cancelled() {
-        Err(ImportGamesError::Cancelled)
-    } else {
-        Ok(())
-    }
-}
-
+/// Flushes the write-ahead log into the database file.
 fn append_game(
     appender: &mut duckdb::Appender<'_>,
-    game: &PreparedGame,
+    stored: &StoredGame,
     id: u32,
 ) -> duckdb::Result<()> {
-    let Some(stored) = &game.stored else {
-        return Ok(());
-    };
     let tags = stored.tags_blob();
     appender.append_row(params![
         id,
@@ -357,52 +344,12 @@ fn append_game(
 }
 
 fn next_game_id(max_id: i64) -> Result<u32, ImportGamesError> {
-    let max = u64::try_from(max_id).map_err(|_| ImportGamesError::DatabaseFailed)?;
+    let max = u64::try_from(max_id.max(0)).unwrap_or_default();
     max.checked_add(1)
         .and_then(|value| u32::try_from(value).ok())
         .ok_or(ImportGamesError::DatabaseFailed)
 }
 
-/// Rewrites the positions table in hash order after a completed import.
-pub(crate) fn sort_positions(
-    connection: &Connection,
-    database: &Path,
-    cancel: &Cancel,
-) -> Result<(), ImportGamesError> {
-    if cancel.is_cancelled() {
-        return Err(ImportGamesError::Cancelled);
-    }
-    connection
-        .execute_batch(
-            "BEGIN TRANSACTION;
-             DROP TABLE IF EXISTS positions_sorted;
-             CREATE TABLE positions_sorted AS
-                 SELECT hash, game_id, next_move FROM positions ORDER BY hash;
-             DROP TABLE positions;
-             ALTER TABLE positions_sorted RENAME TO positions;
-             DELETE FROM db_info WHERE name = 'position_runs';
-             INSERT INTO db_info (name, value) VALUES ('position_runs', '1');
-             COMMIT;",
-        )
-        .map_err(|error| rollback_after_error(connection, database, &error))?;
-    if cancel.is_cancelled() {
-        return Err(ImportGamesError::Cancelled);
-    }
-    Ok(())
-}
-
-fn rollback_after_error(
-    connection: &Connection,
-    database: &Path,
-    original: &duckdb::Error,
-) -> ImportGamesError {
-    match connection.execute_batch("ROLLBACK;") {
-        Ok(()) => map_database_error(database, original),
-        Err(rollback_error) => map_database_error(database, &rollback_error),
-    }
-}
-
-/// Flushes the write-ahead log into the database file.
 pub(crate) fn checkpoint(connection: &Connection, database: &Path) -> Result<(), ImportGamesError> {
     connection
         .execute_batch("CHECKPOINT;")
@@ -419,7 +366,146 @@ pub(crate) fn batch_limits() -> BatchLimits {
 
 #[cfg(test)]
 mod tests {
+    use kingfisher_domain::parse_pgn::parse_game;
+
     use super::*;
+    use crate::store_game;
+
+    fn setup(dir: &tempfile::TempDir) -> (std::path::PathBuf, Connection) {
+        let db = dir.path().join("batch.duckdb");
+        let connection = Connection::open(&db).unwrap();
+        store_schema::create_schema(&connection, "Batch", "").unwrap();
+        (db, connection)
+    }
+
+    fn prepared(pgn: &str) -> PreparedGame {
+        let parsed = parse_game(pgn);
+        PreparedGame {
+            stored: Some(store_game::encode_parsed_tree(&parsed.tree).unwrap()),
+            offset: 0,
+            index: 1,
+            damage: None,
+        }
+    }
+
+    fn damage_only() -> PreparedGame {
+        PreparedGame {
+            stored: None,
+            offset: 0,
+            index: 1,
+            damage: None,
+        }
+    }
+
+    #[test]
+    fn empty_cancelled_and_skipped_batches_leave_no_trace() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, connection) = setup(&dir);
+        let mut writer = BatchWriter::new(&connection, &db).unwrap();
+        let cancel = Cancel::new();
+        let mut stats = ImportStats::default();
+        assert_eq!(writer.write_batch(&[], &cancel, &mut stats), Ok(()));
+        let stopped = Cancel::new();
+        stopped.cancel();
+        assert_eq!(
+            writer.write_batch(&[damage_only()], &stopped, &mut stats),
+            Err(ImportGamesError::Cancelled)
+        );
+        assert_eq!(
+            writer.write_batch(&[damage_only()], &cancel, &mut stats),
+            Ok(())
+        );
+        assert_eq!(stats.games, 0);
+        assert_eq!(writer.finish(&stopped), Err(ImportGamesError::Cancelled));
+        connection.execute_batch("BEGIN TRANSACTION;").unwrap();
+        assert_eq!(writer.rollback(), Ok(()));
+    }
+
+    #[test]
+    fn writer_setup_and_stat_fallback_report_database_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("broken.duckdb");
+        let connection = Connection::open(&db).unwrap();
+        assert!(BatchWriter::new(&connection, &db).is_err());
+        connection
+            .execute_batch("CREATE TABLE games (id UINTEGER);")
+            .unwrap();
+        assert!(BatchWriter::new(&connection, &db).is_err());
+    }
+
+    #[test]
+    fn missing_position_stats_fall_back_to_counting_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, connection) = setup(&dir);
+        connection
+            .execute_batch(
+                "DELETE FROM db_info WHERE name IN ('position_runs', 'position_rows');
+                 INSERT INTO positions VALUES (1, 1, 2);",
+            )
+            .unwrap();
+        assert_eq!(load_position_stats(&connection, &db), Ok((1, 1)));
+        connection
+            .execute_batch("UPDATE db_info SET value = 'bad' WHERE name = 'position_runs';")
+            .unwrap();
+        assert_eq!(load_position_stats(&connection, &db), Ok((1, 1)));
+        connection.execute_batch("DELETE FROM positions;").unwrap();
+        assert_eq!(load_position_stats(&connection, &db), Ok((0, 0)));
+        connection.execute_batch("DROP TABLE positions;").unwrap();
+        assert!(load_position_stats(&connection, &db).is_err());
+    }
+
+    #[test]
+    fn a_duplicate_id_fails_append_and_rolls_back_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, connection) = setup(&dir);
+        let mut writer = BatchWriter::new(&connection, &db).unwrap();
+        let cancel = Cancel::new();
+        let mut stats = ImportStats::default();
+        writer
+            .write_batch(&[prepared("1. e4 *")], &cancel, &mut stats)
+            .unwrap();
+        writer.next_id = 1;
+        assert_eq!(
+            writer.write_batch(&[prepared("1. d4 *")], &cancel, &mut stats),
+            Err(ImportGamesError::DatabaseFailed)
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT COUNT(*) FROM games;", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn broken_tables_report_errors_from_each_write_stage() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, connection) = setup(&dir);
+        let mut writer = BatchWriter::new(&connection, &db).unwrap();
+        connection
+            .execute_batch(
+                "DROP INDEX games_fingerprint_index;
+                 ALTER TABLE games DROP COLUMN tags;",
+            )
+            .unwrap();
+        let cancel = Cancel::new();
+        let mut stats = ImportStats::default();
+        assert!(
+            writer
+                .write_batch(&[prepared("1. e4 *")], &cancel, &mut stats)
+                .is_err()
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let (db, connection) = setup(&dir);
+        let mut writer = BatchWriter::new(&connection, &db).unwrap();
+        connection.execute_batch("DROP TABLE db_info;").unwrap();
+        assert!(
+            writer
+                .write_batch(&[prepared("1. e4 *")], &cancel, &mut stats)
+                .is_err()
+        );
+    }
 
     #[test]
     fn a_failed_rollback_abandons_the_writer_before_any_more_use() {
