@@ -160,6 +160,8 @@ module = "domain::game_tree"
 rule = "Every node is reachable from its parent and holds the position after its move."
 users = [
     "app::edit_game",
+    "app::filter_games",
+    "app::find_games",
     "app::locate_game",
     "app::open_game",
     "app::restore_session",
@@ -167,7 +169,9 @@ users = [
     "domain::parse_pgn",
     "domain::rate_moves",
     "domain::write_pgn",
+    "duckdb::explore_position",
     "duckdb::export_games",
+    "duckdb::find_games",
     "duckdb::store_game",
     "ui::edit_game",
 ]
@@ -202,13 +206,17 @@ users = [
     "app::connect_account",
     "app::create_database",
     "app::explore_online",
+    "app::explore_position",
     "app::export_games",
+    "app::find_games",
     "app::import_games",
     "app::install_engine",
     "app::probe_tablebase",
     "app::run_engine",
     "duckdb::create_database",
+    "duckdb::explore_position",
     "duckdb::export_games",
+    "duckdb::find_games",
     "duckdb::import_games",
     "engine::run_engine",
     "network::allow_network",
@@ -375,7 +383,9 @@ module = "duckdb::open_database"
 rule = "A database is opened, locked and version-checked in one way."
 users = [
     "duckdb::create_database",
+    "duckdb::explore_position",
     "duckdb::export_games",
+    "duckdb::find_games",
     "duckdb::import_games",
 ]
 
@@ -383,7 +393,9 @@ users = [
 module = "duckdb::store_game"
 rule = "A game read back equals the game written."
 users = [
+    "duckdb::explore_position",
     "duckdb::export_games",
+    "duckdb::find_games",
     "duckdb::import_games",
 ]
 
@@ -393,4 +405,22 @@ rule = "One tree has exactly one PGN text."
 users = [
     "app::edit_game",
     "duckdb::store_game",
+]
+
+[[shared]]
+module = "app::filter_games"
+rule = "A typed game filter and board condition mean the same in every search."
+users = [
+    "app::explore_position",
+    "app::find_games",
+    "duckdb::filter_games",
+    "duckdb::find_games",
+]
+
+[[shared]]
+module = "duckdb::filter_games"
+rule = "Every database search binds game filters into one SQL predicate."
+users = [
+    "duckdb::explore_position",
+    "duckdb::find_games",
 ]

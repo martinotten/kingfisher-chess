@@ -1,0 +1,60 @@
+//! The find games port and job values.
+
+use kingfisher_domain::game_tree::GameTree;
+
+use crate::run_jobs::Cancel;
+
+use super::describe_game::{FindGamesEvent, FindGamesRequest, FindGamesResult};
+use super::describe_lists::{
+    ListPlayersRequest, ListTournamentsRequest, LoadGameRequest, PlayerPage, TournamentPage,
+};
+use super::error::FindGamesError;
+
+/// A find games job with its event listener.
+pub struct FindGamesJob<'a> {
+    /// What to search for.
+    pub request: &'a FindGamesRequest,
+    /// Cancellation signal.
+    pub cancel: &'a Cancel,
+    /// Receives page hit batches, progress and the total.
+    pub on_event: &'a mut dyn FnMut(FindGamesEvent),
+}
+
+/// A player list job.
+pub struct ListPlayersJob<'a> {
+    /// What to list.
+    pub request: &'a ListPlayersRequest,
+    /// Cancellation signal.
+    pub cancel: &'a Cancel,
+}
+
+/// A tournament list job.
+pub struct ListTournamentsJob<'a> {
+    /// What to list.
+    pub request: &'a ListTournamentsRequest,
+    /// Cancellation signal.
+    pub cancel: &'a Cancel,
+}
+
+/// A single game load job.
+pub struct LoadGameJob<'a> {
+    /// Which game to open.
+    pub request: &'a LoadGameRequest,
+    /// Cancellation signal.
+    pub cancel: &'a Cancel,
+}
+
+/// Storage port for database searches, lists and game loads.
+pub trait FindGamesPort: Send + Sync {
+    /// Searches one page of games and reports the total later.
+    fn find_games(&self, job: FindGamesJob<'_>) -> Result<FindGamesResult, FindGamesError>;
+    /// Lists players matching a text filter.
+    fn list_players(&self, job: ListPlayersJob<'_>) -> Result<PlayerPage, FindGamesError>;
+    /// Lists tournaments matching a text filter.
+    fn list_tournaments(
+        &self,
+        job: ListTournamentsJob<'_>,
+    ) -> Result<TournamentPage, FindGamesError>;
+    /// Loads one game as a game tree.
+    fn load_game(&self, job: LoadGameJob<'_>) -> Result<GameTree, FindGamesError>;
+}

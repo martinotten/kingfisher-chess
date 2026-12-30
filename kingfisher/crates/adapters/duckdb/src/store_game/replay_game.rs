@@ -1,6 +1,6 @@
 //! Replaying stored moves to produce the derived position index rows.
 
-use kingfisher_domain::game_tree::Tag;
+use kingfisher_domain::game_tree::{Step, Tag};
 use kingfisher_domain::parse_pgn::{fallback_start_from_tags, start_from_tags};
 use shakmaty::zobrist::Zobrist64;
 use shakmaty::{Chess, EnPassantMode, Position};
@@ -68,6 +68,65 @@ impl ReplayScratch {
 pub(crate) fn replay_stored(game: &StoredGame) -> Result<Vec<StoredPosition>, StoreError> {
     let tags = game.tags()?;
     replay_positions(&tags, &game.moves)
+}
+
+/// Walks one stored row position by position, stopping when `visit` says so.
+pub(crate) fn walk_stored_row(
+    row: &super::describe_game::StoredRow,
+    visit: impl FnMut(&Chess, Option<&Step>, u32) -> bool,
+) -> Result<Option<u32>, StoreError> {
+    walk_replay_fields(
+        ReplayFields {
+            start_fen: row.columns.start_fen.as_deref(),
+            moves: &row.moves,
+            tag_names: &row.tag_names,
+            tag_values: &row.tag_values,
+        },
+        visit,
+    )
+}
+
+/// Borrowed replay fields of one game.
+#[derive(Clone, Copy)]
+pub(crate) struct ReplayFields<'a> {
+    pub(crate) start_fen: Option<&'a str>,
+    pub(crate) moves: &'a [u8],
+    pub(crate) tag_names: &'a [u8],
+    pub(crate) tag_values: &'a [u8],
+}
+
+/// Walks replay fields position by position, stopping when `visit` says so.
+pub(crate) fn walk_replay_fields(
+    fields: ReplayFields<'_>,
+    mut visit: impl FnMut(&Chess, Option<&Step>, u32) -> bool,
+) -> Result<Option<u32>, StoreError> {
+    let variant =
+        encode_tags::read_stored_tag_value(fields.tag_names, fields.tag_values, "Variant")?;
+    let mut position = start_chess(fields.start_fen, variant.as_deref())?;
+    for (index, &byte) in fields.moves.iter().enumerate() {
+        let step = if byte == NO_MOVE_BYTE {
+            Step::Null
+        } else {
+            Step::Move(sort_moves::decode_move(&position, byte)?)
+        };
+        let ply = u32::try_from(index).map_err(|_| StoreError::Damaged)?;
+        if visit(&position, Some(&step), ply) {
+            return Ok(Some(ply));
+        }
+        position = match step {
+            Step::Move(chess_move) => {
+                position.play_unchecked(chess_move);
+                position
+            }
+            Step::Null => position.swap_turn().map_err(|_| StoreError::InvalidMove)?,
+        };
+    }
+    let ply = u32::try_from(fields.moves.len()).map_err(|_| StoreError::Damaged)?;
+    if visit(&position, None, ply) {
+        Ok(Some(ply))
+    } else {
+        Ok(None)
+    }
 }
 
 /// Replays moves from a tag list.

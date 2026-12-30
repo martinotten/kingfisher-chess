@@ -219,46 +219,36 @@ fn open_fresh(
     identity: FileIdentity,
     slot: &Arc<PathSlot>,
 ) -> Result<OpenOutcome, OpenError> {
-    let read_config = config_for(path, AccessMode::ReadOnly, false)?;
-    let probe = Connection::open_with_flags(path, read_config)
-        .map_err(|error| store_schema::engine_error(path, &error))?;
-    let version = store_schema::read_format_version(&probe, path)?;
-    if version > CURRENT_FORMAT_VERSION {
-        return Ok(finish_open(
-            OpenTarget {
-                path,
-                identity,
-                slot,
-            },
-            version,
-            probe,
-            AccessKind::NewerFormat,
-        ));
-    }
-    if version < CURRENT_FORMAT_VERSION {
-        return Err(OpenError::OlderFormat(path.to_path_buf()));
-    }
-    drop(probe);
     let write_config = config_for(path, AccessMode::ReadWrite, true)?;
     match Connection::open_with_flags(path, write_config) {
-        Ok(connection) => Ok(finish_open(
-            OpenTarget {
-                path,
-                identity,
-                slot,
-            },
-            version,
-            connection,
-            AccessKind::Writable,
-        )),
+        Ok(connection) => {
+            let version = store_schema::read_format_version(&connection, path)?;
+            if version > CURRENT_FORMAT_VERSION {
+                drop(connection);
+                return open_newer_read_only(path, identity, version, slot);
+            }
+            if version < CURRENT_FORMAT_VERSION {
+                return Err(OpenError::OlderFormat(path.to_path_buf()));
+            }
+            Ok(finish_open(
+                OpenTarget {
+                    path,
+                    identity,
+                    slot,
+                },
+                version,
+                connection,
+                AccessKind::Writable,
+            ))
+        }
         Err(error) => match store_schema::engine_error(path, &error) {
-            OpenError::ReadOnlyFolder(_) => open_read_only_place(path, identity, version, slot),
+            OpenError::ReadOnlyFolder(_) => open_read_only_place(path, identity, slot),
             mapped => Err(mapped),
         },
     }
 }
 
-fn open_read_only_place(
+fn open_newer_read_only(
     path: &Path,
     identity: FileIdentity,
     version: u32,
@@ -274,6 +264,42 @@ fn open_read_only_place(
             slot,
         },
         version,
+        connection,
+        AccessKind::NewerFormat,
+    ))
+}
+
+fn open_read_only_place(
+    path: &Path,
+    identity: FileIdentity,
+    slot: &Arc<PathSlot>,
+) -> Result<OpenOutcome, OpenError> {
+    let read_config = config_for(path, AccessMode::ReadOnly, false)?;
+    let connection = Connection::open_with_flags(path, read_config)
+        .map_err(|error| store_schema::engine_error(path, &error))?;
+    let stored = store_schema::read_format_version(&connection, path)?;
+    if stored > CURRENT_FORMAT_VERSION {
+        return Ok(finish_open(
+            OpenTarget {
+                path,
+                identity,
+                slot,
+            },
+            stored,
+            connection,
+            AccessKind::NewerFormat,
+        ));
+    }
+    if stored < CURRENT_FORMAT_VERSION {
+        return Err(OpenError::OlderFormat(path.to_path_buf()));
+    }
+    Ok(finish_open(
+        OpenTarget {
+            path,
+            identity,
+            slot,
+        },
+        stored,
         connection,
         AccessKind::ReadOnlyPlace,
     ))
@@ -423,7 +449,7 @@ mod tests {
         }
         let (canonical, identity) = check_source::preflight(&path).unwrap();
         let slot = slot_for(&canonical);
-        let outcome = open_read_only_place(&path, identity, CURRENT_FORMAT_VERSION, &slot).unwrap();
+        let outcome = open_read_only_place(&path, identity, &slot).unwrap();
         assert!(matches!(outcome, OpenOutcome::ReadOnlyPlace(_)));
         let database = outcome.database();
         assert!(database.is_read_only());
@@ -445,7 +471,35 @@ mod tests {
         let (canonical, identity) = check_source::preflight(&path).unwrap();
         let slot = slot_for(&canonical);
         let missing = dir.path().join("missing.duckdb");
-        assert!(open_read_only_place(&missing, identity, CURRENT_FORMAT_VERSION, &slot).is_err());
+        assert!(open_read_only_place(&missing, identity, &slot).is_err());
+    }
+
+    #[test]
+    fn read_only_place_classifies_newer_and_older_formats() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, version, newer) in [("newer.duckdb", "2", true), ("older.duckdb", "0", false)] {
+            let path = dir.path().join(name);
+            {
+                let connection = Connection::open(&path).unwrap();
+                store_schema::create_schema(&connection, "Version", "").unwrap();
+                connection
+                    .execute_batch(&format!(
+                        "UPDATE db_info SET value = '{version}' WHERE name = 'format_version'; CHECKPOINT;"
+                    ))
+                    .unwrap();
+            }
+            let (canonical, identity) = check_source::preflight(&path).unwrap();
+            let slot = slot_for(&canonical);
+            let outcome = open_read_only_place(&path, identity, &slot);
+            if newer {
+                let outcome = outcome.unwrap();
+                assert!(
+                    matches!(outcome, OpenOutcome::NewerFormat(ref format) if format.version() == 2)
+                );
+            } else {
+                assert_eq!(outcome.err(), Some(OpenError::OlderFormat(path)));
+            }
+        }
     }
 
     #[test]

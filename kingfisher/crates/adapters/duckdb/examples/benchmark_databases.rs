@@ -10,6 +10,9 @@ use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+#[path = "benchmark_databases/measure_search.rs"]
+mod measure_search;
+
 use duckdb::{Connection, params};
 use kingfisher_app::create_database::{CreateDatabasePort, CreateDatabaseRequest};
 use kingfisher_app::export_games::{
@@ -88,6 +91,7 @@ fn run(source: &Path, dir: &Path) -> Result<(), String> {
             lookup.cold_ms, lookup.warm_ms
         ),
     );
+    measure_search::run(&db)?;
     incremental(source, dir, &db, games)
 }
 
