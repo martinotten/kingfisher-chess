@@ -1,6 +1,7 @@
 //! Rules a single source file can break on its own.
 
 mod check_hidden_state;
+mod check_limits;
 mod check_returns;
 mod check_suppressions;
 mod count_lines;
@@ -32,6 +33,7 @@ pub fn check_sources(root: &Path) -> Result<Vec<Finding>, CheckError> {
         }
         if !test_only.contains(&file.path) {
             findings.extend(check_hidden_state::check_hidden_state(file));
+            findings.extend(check_limits::check_limits(file));
         }
         findings.extend(check_returns::check_returns(file));
         findings.extend(check_suppressions::check_suppressions(file));
