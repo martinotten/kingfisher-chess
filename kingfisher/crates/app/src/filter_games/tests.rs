@@ -57,6 +57,8 @@ fn fold_modes_classify_ascii_strip_and_full_text() {
     assert_eq!(fold_mode_for_text("Straße"), FoldMode::Full);
     assert_eq!(fold_mode_for_text("中文"), FoldMode::Full);
     assert_eq!(fold_mode_for_text("a\u{0301}"), FoldMode::Strip);
+    assert_eq!(fold_mode_for_text("\u{052F}"), FoldMode::Strip);
+    assert_eq!(fold_mode_for_text("\u{0530}"), FoldMode::Full);
     assert_eq!(normalize_search_text("a\u{0301}"), "a");
 }
 

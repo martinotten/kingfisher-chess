@@ -7,7 +7,8 @@
     reason = "tests build fixtures and assert many cases in one place"
 )]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use duckdb::{Connection, params};
 use kingfisher_app::filter_games::{
@@ -98,6 +99,24 @@ fn create_games(path: &Path, pgns: &[&str], with_index: bool) -> Vec<u32> {
     ids
 }
 
+// Read-only tests that use the same trivial database share one imported fixture per test binary.
+struct SharedFixture {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+}
+
+fn shared_simple_db() -> &'static Path {
+    static SHARED: OnceLock<SharedFixture> = OnceLock::new();
+    &SHARED
+        .get_or_init(|| {
+            let dir = tempdir().unwrap();
+            let path = dir.path().join("shared-simple.duckdb");
+            create_games(&path, &["[White \"A\"]\n\n1. e4 *"], false);
+            SharedFixture { _dir: dir, path }
+        })
+        .path
+}
+
 fn request(database: &Path) -> FindGamesRequest {
     FindGamesRequest {
         database: database.to_path_buf(),
@@ -141,6 +160,7 @@ fn filter_search_binds_names_dates_and_pages_by_cursor() {
         ],
         false,
     );
+    let search = super::search_database::open_search(&db).unwrap();
     let mut filter = GameFilter::default();
     filter.players.push(PlayerFilter {
         name: Some("magnus carlsen".into()),
@@ -149,7 +169,7 @@ fn filter_search_binds_names_dates_and_pages_by_cursor() {
     });
     let mut req = request(&db);
     req.filter = filter;
-    let (result, events) = run_find(&req, &Cancel::new()).unwrap();
+    let (result, events) = run_find_with_search(&search, &req, &Cancel::new()).unwrap();
     assert_eq!(result.total, Some(1));
     assert!(
         events
@@ -169,7 +189,13 @@ fn filter_search_binds_names_dates_and_pages_by_cursor() {
         }),
     });
     req.filter = filter;
-    assert_eq!(run_find(&req, &Cancel::new()).unwrap().0.total, Some(1));
+    assert_eq!(
+        run_find_with_search(&search, &req, &Cancel::new())
+            .unwrap()
+            .0
+            .total,
+        Some(1)
+    );
 
     let mut both = GameFilter::default();
     for (name, colour) in [
@@ -183,7 +209,13 @@ fn filter_search_binds_names_dates_and_pages_by_cursor() {
         });
     }
     req.filter = both;
-    assert_eq!(run_find(&req, &Cancel::new()).unwrap().0.total, Some(1));
+    assert_eq!(
+        run_find_with_search(&search, &req, &Cancel::new())
+            .unwrap()
+            .0
+            .total,
+        Some(1)
+    );
 
     for name in ["o'brien", "%_player", "100%_player"] {
         let mut filter = GameFilter::default();
@@ -194,7 +226,10 @@ fn filter_search_binds_names_dates_and_pages_by_cursor() {
         });
         req.filter = filter;
         assert_eq!(
-            run_find(&req, &Cancel::new()).unwrap().0.total,
+            run_find_with_search(&search, &req, &Cancel::new())
+                .unwrap()
+                .0
+                .total,
             Some(1),
             "{name}"
         );
@@ -206,13 +241,25 @@ fn filter_search_binds_names_dates_and_pages_by_cursor() {
         rating: None,
     });
     req.filter = filter;
-    assert_eq!(run_find(&req, &Cancel::new()).unwrap().0.total, Some(0));
+    assert_eq!(
+        run_find_with_search(&search, &req, &Cancel::new())
+            .unwrap()
+            .0
+            .total,
+        Some(0)
+    );
 
     let mut filter = GameFilter::default();
     filter.date_from = Some(PartialDate::parse("2024.06.01").unwrap());
     filter.date_to = Some(PartialDate::parse("2024.06.30").unwrap());
     req.filter = filter;
-    assert_eq!(run_find(&req, &Cancel::new()).unwrap().0.total, Some(2));
+    assert_eq!(
+        run_find_with_search(&search, &req, &Cancel::new())
+            .unwrap()
+            .0
+            .total,
+        Some(2)
+    );
 
     let mut filter = GameFilter::default();
     filter.result = Some(Outcome::BlackWins);
@@ -222,22 +269,46 @@ fn filter_search_binds_names_dates_and_pages_by_cursor() {
     filter.min_plies = Some(2);
     filter.max_plies = Some(2);
     req.filter = filter;
-    assert_eq!(run_find(&req, &Cancel::new()).unwrap().0.total, Some(1));
+    assert_eq!(
+        run_find_with_search(&search, &req, &Cancel::new())
+            .unwrap()
+            .0
+            .total,
+        Some(1)
+    );
 
     let mut filter = GameFilter::default();
     filter.text = Some("searchable".into());
     req.filter = filter;
-    assert_eq!(run_find(&req, &Cancel::new()).unwrap().0.total, Some(1));
+    assert_eq!(
+        run_find_with_search(&search, &req, &Cancel::new())
+            .unwrap()
+            .0
+            .total,
+        Some(1)
+    );
 
     let mut annotated_moves = GameFilter::default();
     annotated_moves.text = Some("c4 c5".into());
     req.filter = annotated_moves;
-    assert_eq!(run_find(&req, &Cancel::new()).unwrap().0.total, Some(1));
+    assert_eq!(
+        run_find_with_search(&search, &req, &Cancel::new())
+            .unwrap()
+            .0
+            .total,
+        Some(1)
+    );
 
     let mut plain_moves = GameFilter::default();
     plain_moves.text = Some("e4 e5".into());
     req.filter = plain_moves;
-    assert_eq!(run_find(&req, &Cancel::new()).unwrap().0.total, Some(0));
+    assert_eq!(
+        run_find_with_search(&search, &req, &Cancel::new())
+            .unwrap()
+            .0
+            .total,
+        Some(0)
+    );
 
     let mut req = request(&db);
     req.order = GameOrder {
@@ -245,13 +316,13 @@ fn filter_search_binds_names_dates_and_pages_by_cursor() {
         direction: SortDirection::Descending,
     };
     req.limit = 2;
-    let (first, events) = run_find(&req, &Cancel::new()).unwrap();
+    let (first, events) = run_find_with_search(&search, &req, &Cancel::new()).unwrap();
     assert_eq!(first.returned, 2);
     let first_hits = hits(&events);
     assert_eq!(first_hits[0].id, GameId(1));
     assert_eq!(first_hits[1].id, GameId(2));
     req.after = first.next;
-    let (second, events) = run_find(&req, &Cancel::new()).unwrap();
+    let (second, events) = run_find_with_search(&search, &req, &Cancel::new()).unwrap();
     assert_eq!(second.returned, 1);
     assert_eq!(hits(&events)[0].id, GameId(3));
     for sort in [
@@ -264,10 +335,34 @@ fn filter_search_binds_names_dates_and_pages_by_cursor() {
         for direction in [SortDirection::Ascending, SortDirection::Descending] {
             req.after = None;
             req.order = GameOrder { sort, direction };
-            let (result, events) = run_find(&req, &Cancel::new()).unwrap();
+            let (result, events) = run_find_with_search(&search, &req, &Cancel::new()).unwrap();
             assert_eq!(result.returned, hits(&events).len());
         }
     }
+}
+
+// Bulk page-walk matrices reuse one snapshot view; per-call open and handle release are covered separately.
+fn run_find_with_search(
+    search: &super::search_database::SearchDatabase,
+    request: &FindGamesRequest,
+    cancel: &Cancel,
+) -> Result<
+    (
+        kingfisher_app::find_games::FindGamesResult,
+        Vec<FindGamesEvent>,
+    ),
+    FindGamesError,
+> {
+    let mut events = Vec::new();
+    let result = super::find_games_with_search(
+        search,
+        FindGamesJob {
+            request,
+            cancel,
+            on_event: &mut |event| events.push(event),
+        },
+    )?;
+    Ok((result, events))
 }
 
 fn hits(events: &[FindGamesEvent]) -> Vec<kingfisher_app::find_games::GameRow> {
@@ -294,81 +389,53 @@ fn lists_players_and_tournaments_with_text_and_cursor_paging() {
         ],
         false,
     );
+    let search = super::search_database::open_search(&db).unwrap();
     let mut request = ListPlayersRequest::new(db.clone());
     request.sort = PlayerSort::Rating;
-    let page = DuckDbFinder::new()
-        .list_players(ListPlayersJob {
-            request: &request,
-            cancel: &Cancel::new(),
-        })
-        .unwrap();
+    let page =
+        super::list_players::run_players_with_search(&search, &request, &Cancel::new()).unwrap();
     assert_eq!(page.total, 4);
     assert_eq!(page.rows[0].name, "Carlsen, Magnus");
     assert_eq!(page.rows[0].highest_rating, Some(2860));
     assert_eq!(page.rows[0].games, 2);
     request.text = Some("magnus carlsen".into());
-    let page = DuckDbFinder::new()
-        .list_players(ListPlayersJob {
-            request: &request,
-            cancel: &Cancel::new(),
-        })
-        .unwrap();
+    let page =
+        super::list_players::run_players_with_search(&search, &request, &Cancel::new()).unwrap();
     assert_eq!(page.total, 1);
     request.text = Some("muller".into());
-    let page = DuckDbFinder::new()
-        .list_players(ListPlayersJob {
-            request: &request,
-            cancel: &Cancel::new(),
-        })
-        .unwrap();
+    let page =
+        super::list_players::run_players_with_search(&search, &request, &Cancel::new()).unwrap();
     assert_eq!(page.total, 1);
     assert_eq!(page.rows[0].name, "Müller");
     request.text = Some("o'brien".into());
-    let page = DuckDbFinder::new()
-        .list_players(ListPlayersJob {
-            request: &request,
-            cancel: &Cancel::new(),
-        })
-        .unwrap();
+    let page =
+        super::list_players::run_players_with_search(&search, &request, &Cancel::new()).unwrap();
     assert_eq!(page.total, 1);
     request.text = Some("%_".into());
-    let page = DuckDbFinder::new()
-        .list_players(ListPlayersJob {
-            request: &request,
-            cancel: &Cancel::new(),
-        })
-        .unwrap();
+    let page =
+        super::list_players::run_players_with_search(&search, &request, &Cancel::new()).unwrap();
     assert_eq!(page.total, 1);
 
     let mut request = ListTournamentsRequest::new(db.clone());
     request.sort = TournamentSort::Name;
     request.direction = SortDirection::Ascending;
     request.limit = 1;
-    let first = DuckDbFinder::new()
-        .list_tournaments(ListTournamentsJob {
-            request: &request,
-            cancel: &Cancel::new(),
-        })
-        .unwrap();
+    let first =
+        super::list_tournaments::run_tournaments_with_search(&search, &request, &Cancel::new())
+            .unwrap();
     assert_eq!(first.total, 2);
     assert_eq!(first.rows[0].name, "Open %_");
     request.after = first.next;
-    let second = DuckDbFinder::new()
-        .list_tournaments(ListTournamentsJob {
-            request: &request,
-            cancel: &Cancel::new(),
-        })
-        .unwrap();
+    let second =
+        super::list_tournaments::run_tournaments_with_search(&search, &request, &Cancel::new())
+            .unwrap();
     assert_eq!(second.rows.len(), 1);
     assert_eq!(second.rows[0].name, "Tata Steel");
     request.text = Some("tata".into());
     request.after = None;
-    let filtered = DuckDbFinder::new()
-        .list_tournaments(ListTournamentsJob {
-            request: &request,
-            cancel: &Cancel::new(),
-        })
-        .unwrap();
+    let filtered =
+        super::list_tournaments::run_tournaments_with_search(&search, &request, &Cancel::new())
+            .unwrap();
     assert_eq!(filtered.total, 1);
     assert_eq!(filtered.rows[0].games, 2);
     for (sort, direction) in [
@@ -382,12 +449,9 @@ fn lists_players_and_tournaments_with_text_and_cursor_paging() {
         paged.limit = 1;
         let mut seen = Vec::new();
         loop {
-            let page = DuckDbFinder::new()
-                .list_players(ListPlayersJob {
-                    request: &paged,
-                    cancel: &Cancel::new(),
-                })
-                .unwrap();
+            let page =
+                super::list_players::run_players_with_search(&search, &paged, &Cancel::new())
+                    .unwrap();
             assert_eq!(page.total, 4);
             if page.rows.is_empty() {
                 break;
@@ -405,19 +469,13 @@ fn lists_players_and_tournaments_with_text_and_cursor_paging() {
         paged.sort = TournamentSort::Games;
         paged.direction = direction;
         paged.limit = 1;
-        let first = DuckDbFinder::new()
-            .list_tournaments(ListTournamentsJob {
-                request: &paged,
-                cancel: &Cancel::new(),
-            })
-            .unwrap();
+        let first =
+            super::list_tournaments::run_tournaments_with_search(&search, &paged, &Cancel::new())
+                .unwrap();
         paged.after = first.next;
-        let second = DuckDbFinder::new()
-            .list_tournaments(ListTournamentsJob {
-                request: &paged,
-                cancel: &Cancel::new(),
-            })
-            .unwrap();
+        let second =
+            super::list_tournaments::run_tournaments_with_search(&search, &paged, &Cancel::new())
+                .unwrap();
         assert_eq!(second.rows.len(), 1);
     }
 }
@@ -543,13 +601,11 @@ fn condition_search_finds_start_never_and_every_game() {
 
 #[test]
 fn cancelling_after_the_page_rows_stops_before_the_count() {
-    let dir = tempdir().unwrap();
-    let db = dir.path().join("cancel-page.duckdb");
-    create_games(&db, &["[White \"A\"]\n\n1. e4 *"], false);
+    let db = shared_simple_db();
     let cancel = Cancel::new();
     let mut counted = false;
     let outcome = DuckDbFinder::new().find_games(FindGamesJob {
-        request: &request(&db),
+        request: &request(db),
         cancel: &cancel,
         on_event: &mut |event| {
             if matches!(event, FindGamesEvent::Hits(_)) {
@@ -624,6 +680,7 @@ fn equal_sort_keys_page_through_ten_thousand_games() {
     appender.flush().unwrap();
     drop(appender);
     connection.execute_batch("CHECKPOINT;").unwrap();
+    let search = super::search_database::open_search(&db).unwrap();
     let mut req = request(&db);
     req.order = GameOrder {
         sort: GameSort::WhiteElo,
@@ -632,7 +689,7 @@ fn equal_sort_keys_page_through_ten_thousand_games() {
     req.limit = 1_000;
     let mut seen = Vec::new();
     loop {
-        let (result, events) = run_find(&req, &Cancel::new()).unwrap();
+        let (result, events) = run_find_with_search(&search, &req, &Cancel::new()).unwrap();
         if req.after.is_none() {
             assert_eq!(result.total, Some(10_000));
         } else {
@@ -1112,9 +1169,7 @@ fn damaged_rows_and_overflow_ids_are_reported() {
 
 #[test]
 fn oversized_page_sizes_fail_at_query_time() {
-    let dir = tempdir().unwrap();
-    let db = dir.path().join("limits.duckdb");
-    create_games(&db, &["[White \"A\"]\n\n1. e4 *"], false);
+    let db = shared_simple_db().to_path_buf();
     let mut req = request(&db);
     req.limit = usize::MAX;
     assert!(matches!(
@@ -1351,6 +1406,7 @@ fn frequent_exact_position_pages_and_counts_every_game() {
         .collect();
     let refs: Vec<&str> = games.iter().map(String::as_str).collect();
     create_games(&db, &refs, true);
+    let search = super::search_database::open_search(&db).unwrap();
     let target = position_after("1. e4 *");
     for sort in [GameSort::Id, GameSort::WhiteElo] {
         let mut req = request(&db);
@@ -1359,7 +1415,7 @@ fn frequent_exact_position_pages_and_counts_every_game() {
             sort,
             direction: SortDirection::Descending,
         };
-        let (total, rows) = walk_all_pages(&req, 7);
+        let (total, rows) = walk_all_pages_with(&search, &req, 7);
         assert_eq!(total, Some(24));
         assert_eq!(rows.len(), 24);
         let unique: std::collections::HashSet<_> = rows.iter().map(|row| row.id).collect();
@@ -1466,9 +1522,7 @@ fn sorted_condition_grows_key_batches_and_counts_only_the_first_page() {
 
 #[test]
 fn id_condition_cursor_bounds_handle_beginning_end_and_large_ids() {
-    let dir = tempdir().unwrap();
-    let db = dir.path().join("id-bounds.duckdb");
-    create_games(&db, &["[White \"A\"]\n\n1. e4 *"], false);
+    let db = shared_simple_db().to_path_buf();
     let mut req = request(&db);
     req.condition = Some(BoardCondition::Pieces(Default::default()));
     req.order = GameOrder {
@@ -1616,6 +1670,49 @@ fn walk_all_pages(
     (first_total, rows)
 }
 
+fn walk_all_pages_with(
+    search: &super::search_database::SearchDatabase,
+    base: &FindGamesRequest,
+    limit: usize,
+) -> (Option<u64>, Vec<kingfisher_app::find_games::GameRow>) {
+    let mut rows = Vec::new();
+    let mut after = None;
+    let mut first_total = None;
+    let mut pages = 0usize;
+    loop {
+        let mut req = base.clone();
+        req.limit = limit;
+        req.after = after;
+        let (result, events) = run_find_with_search(search, &req, &Cancel::new()).unwrap();
+        if pages == 0 {
+            first_total = result.total;
+            assert!(result.total.is_some());
+            assert!(
+                events
+                    .iter()
+                    .any(|event| matches!(event, FindGamesEvent::Count(_)))
+            );
+        } else {
+            assert_eq!(result.total, None);
+            assert!(
+                !events
+                    .iter()
+                    .any(|event| matches!(event, FindGamesEvent::Count(_)))
+            );
+        }
+        let page = hits(&events);
+        assert_eq!(page.len(), result.returned);
+        rows.extend(page);
+        after = result.next;
+        pages += 1;
+        if after.is_none() {
+            break;
+        }
+        assert!(pages < 10_000);
+    }
+    (first_total, rows)
+}
+
 fn all_orders() -> Vec<GameOrder> {
     let sorts = [
         GameSort::Id,
@@ -1634,17 +1731,22 @@ fn all_orders() -> Vec<GameOrder> {
     orders
 }
 
-fn check_all_page_sizes(db: &Path, condition: Option<BoardCondition>, order: GameOrder) {
+fn check_all_page_sizes(
+    search: &super::search_database::SearchDatabase,
+    db: &Path,
+    condition: Option<BoardCondition>,
+    order: GameOrder,
+) {
     let mut base = request(db);
     base.condition = condition;
     base.order = order;
-    let (total, expected) = walk_all_pages(&base, 1_000);
+    let (total, expected) = walk_all_pages_with(search, &base, 1_000);
     assert_eq!(total, Some(32));
     assert_eq!(expected.len(), 32);
     let unique: std::collections::HashSet<_> = expected.iter().map(|row| row.id).collect();
     assert_eq!(unique.len(), 32);
     for limit in [1, 7, 100, 1_000] {
-        let (page_total, walked) = walk_all_pages(&base, limit);
+        let (page_total, walked) = walk_all_pages_with(search, &base, limit);
         assert_eq!(page_total, Some(32));
         assert_eq!(walked, expected, "limit {limit} order {:?}", order);
     }
@@ -1673,17 +1775,24 @@ fn walking_all_pages_matches_one_large_page_for_every_order() {
     std::thread::scope(|scope| {
         for (condition, order) in combos {
             let db = db.clone();
-            scope.spawn(move || check_all_page_sizes(&db, condition, order));
+            scope.spawn(move || {
+                let search = super::search_database::open_search(&db).unwrap();
+                check_all_page_sizes(&search, &db, condition, order);
+            });
         }
     });
 }
 
-fn check_page_hundred(db: &Path, order: GameOrder) {
+fn check_page_hundred(
+    search: &super::search_database::SearchDatabase,
+    db: &Path,
+    order: GameOrder,
+) {
     let mut base = request(db);
     base.order = order;
-    let (total, expected) = walk_all_pages(&base, 1_000);
+    let (total, expected) = walk_all_pages_with(search, &base, 1_000);
     assert_eq!(total, Some(105));
-    let (page_total, walked) = walk_all_pages(&base, 100);
+    let (page_total, walked) = walk_all_pages_with(search, &base, 100);
     assert_eq!(page_total, Some(105));
     assert_eq!(walked, expected, "order {order:?}");
 }
@@ -1704,12 +1813,16 @@ fn page_size_one_hundred_walks_more_than_one_page_for_every_order() {
     std::thread::scope(|scope| {
         for order in all_orders() {
             let db = db.clone();
-            scope.spawn(move || check_page_hundred(&db, order));
+            scope.spawn(move || {
+                let search = super::search_database::open_search(&db).unwrap();
+                check_page_hundred(&search, &db, order);
+            });
         }
     });
 }
 
 fn check_random_exact_case(
+    search: &super::search_database::SearchDatabase,
     db: &Path,
     trees: &[kingfisher_domain::game_tree::GameTree],
     target: &shakmaty::Chess,
@@ -1720,7 +1833,7 @@ fn check_random_exact_case(
         filter_req.filter = filter.clone();
         filter_req.order = order;
         filter_req.limit = 1_000;
-        let (_, all_events) = run_find(&filter_req, &Cancel::new()).unwrap();
+        let (_, all_events) = run_find_with_search(search, &filter_req, &Cancel::new()).unwrap();
         let mut expected = Vec::new();
         for mut row in hits(&all_events) {
             let tree = &trees[row.id.0 as usize - 1];
@@ -1736,7 +1849,7 @@ fn check_random_exact_case(
         req.filter = filter.clone();
         req.order = order;
         req.condition = Some(BoardCondition::Exact(target.clone()));
-        let (total, walked) = walk_all_pages(&req, 7);
+        let (total, walked) = walk_all_pages_with(search, &req, 7);
         assert_eq!(total, Some(expected.len() as u64));
         assert_eq!(walked, expected, "target {target:?} order {order:?}");
     }
@@ -1822,7 +1935,10 @@ fn exact_condition_matches_replay_for_random_games_filters_and_orders() {
         for (target, filter) in tasks {
             let db = db.clone();
             let trees = &trees;
-            scope.spawn(move || check_random_exact_case(&db, trees, target, filter));
+            scope.spawn(move || {
+                let search = super::search_database::open_search(&db).unwrap();
+                check_random_exact_case(&search, &db, trees, target, filter);
+            });
         }
     });
 }

@@ -23,7 +23,7 @@ impl SearchDatabase {
 }
 
 pub(crate) fn open_search(path: &Path) -> Result<SearchDatabase, FindGamesError> {
-    let (path, connection) = open_read_only_for_search(path).map_err(open_error(path))?;
+    let connection = open_read_only_for_search(path).map_err(open_error(path))?;
     connection
         .execute_batch("SET late_materialization_max_rows = 4096;")
         .map_err(|error| FindGamesError::DatabaseFailed(error.to_string()))?;
@@ -36,7 +36,7 @@ pub(crate) fn open_search(path: &Path) -> Result<SearchDatabase, FindGamesError>
         crate::open_database::store_schema::POSITIONS_THROUGH_KEY,
     )
     .map_err(|error| FindGamesError::DatabaseFailed(error.to_string()))?;
-    let fold = crate::filter_games::read_fold_mode(&connection, &path, cutoff)
+    let fold = crate::filter_games::read_fold_mode(&connection)
         .map_err(|error| FindGamesError::DatabaseFailed(error.to_string()))?;
     Ok(SearchDatabase {
         connection,

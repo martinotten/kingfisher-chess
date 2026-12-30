@@ -16,23 +16,33 @@ use super::{CANCEL_MS, CONDITION_SECONDS, FIRST_HIT_MS, condition_request, page_
 pub(super) fn measure(db: &Path) -> Result<(), String> {
     let request = condition_request(db, GameOrder::default(), None);
     let started = Instant::now();
-    let mut first_hit = None;
+    let mut full_page = None;
+    let mut rows_seen = 0_usize;
     let mut progress_seen = false;
     let result = DuckDbFinder::new()
         .find_games(FindGamesJob {
             request: &request,
             cancel: &Cancel::new(),
-            on_event: &mut |event| {
-                record_condition_event(&event, started, &mut first_hit, &mut progress_seen)
+            on_event: &mut |event| match event {
+                FindGamesEvent::Hits(rows) => {
+                    if !rows.is_empty() {
+                        rows_seen += rows.len();
+                        if rows_seen >= request.limit {
+                            full_page = Some(started.elapsed());
+                        }
+                    }
+                }
+                FindGamesEvent::Progress(_) => progress_seen = true,
+                _ => {}
             },
         })
         .map_err(|error| error.to_string())?;
     let elapsed = started.elapsed();
-    let first = first_hit.ok_or_else(|| "condition emitted no hits".to_owned())?;
+    let full_page = full_page.ok_or_else(|| "condition did not fill its page".to_owned())?;
     println!(
-        "condition over all games: {:.0} ms, first hits {:.1} ms, matched {:?}, progress {progress_seen}",
+        "condition over all games: {:.0} ms, page full {:.1} ms, matched {:?}, progress {progress_seen}",
         elapsed.as_secs_f64() * 1000.0,
-        first.as_secs_f64() * 1000.0,
+        full_page.as_secs_f64() * 1000.0,
         result.total
     );
     report_target(
@@ -41,9 +51,9 @@ pub(super) fn measure(db: &Path) -> Result<(), String> {
         &format!("{:.3} s", elapsed.as_secs_f64()),
     );
     report_target(
-        "condition first hits < 300 ms",
-        first.as_secs_f64() * 1000.0 < FIRST_HIT_MS,
-        &format!("{:.1} ms", first.as_secs_f64() * 1000.0),
+        "condition page full < 300 ms",
+        full_page.as_secs_f64() * 1000.0 < FIRST_HIT_MS,
+        &format!("{:.1} ms", full_page.as_secs_f64() * 1000.0),
     );
     report_target(
         "condition reports progress",
@@ -63,9 +73,9 @@ pub(super) fn measure_sorted_date_and_pages(db: &Path) -> Result<(), String> {
         let request = condition_request(db, order, after);
         let timing = run_page(&request)?;
         if page_number == 1 {
-            let first_hits = page_ms(&timing, "condition sorted by date")?;
+            let page_full = page_ms(&timing, "condition sorted by date")?;
             println!(
-                "condition sorted by date: first hits {first_hits:.1} ms, count_at {:.1} ms, elapsed {:.1} ms, rows {}, total {:?}, progress {}",
+                "condition sorted by date: page full {page_full:.1} ms, count_at {:.1} ms, elapsed {:.1} ms, rows {}, total {:?}, progress {}",
                 timing
                     .count
                     .map_or(0.0, |value| value.as_secs_f64() * 1000.0),
@@ -75,9 +85,9 @@ pub(super) fn measure_sorted_date_and_pages(db: &Path) -> Result<(), String> {
                 timing.progress
             );
             report_target(
-                "condition sorted by date first hits < 300 ms",
-                first_hits < FIRST_HIT_MS,
-                &format!("{first_hits:.1} ms"),
+                "condition sorted by date page full < 300 ms",
+                page_full < FIRST_HIT_MS,
+                &format!("{page_full:.1} ms"),
             );
             report_target(
                 "condition sorted by date over all games < 5 s",
@@ -87,7 +97,7 @@ pub(super) fn measure_sorted_date_and_pages(db: &Path) -> Result<(), String> {
         } else if page_number == 2 || page_number == 50 {
             let page_ms = page_ms(&timing, "condition page")?;
             println!(
-                "condition page {page_number}: page {page_ms:.1} ms, elapsed {:.1} ms, rows {}, total {:?}",
+                "condition page {page_number}: page full {page_ms:.1} ms, elapsed {:.1} ms, rows {}, total {:?}",
                 timing.elapsed.as_secs_f64() * 1000.0,
                 timing.rows,
                 timing.total
@@ -99,21 +109,6 @@ pub(super) fn measure_sorted_date_and_pages(db: &Path) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-fn record_condition_event(
-    event: &FindGamesEvent,
-    started: Instant,
-    first_hit: &mut Option<Duration>,
-    progress_seen: &mut bool,
-) {
-    match event {
-        FindGamesEvent::Hits(rows) if !rows.is_empty() && first_hit.is_none() => {
-            *first_hit = Some(started.elapsed());
-        }
-        FindGamesEvent::Progress(_) => *progress_seen = true,
-        _ => {}
-    }
 }
 
 pub(super) fn measure_cancel(db: &Path) -> Result<(), String> {

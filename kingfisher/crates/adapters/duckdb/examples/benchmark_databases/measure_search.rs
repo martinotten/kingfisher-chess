@@ -35,7 +35,7 @@ const FIRST_HIT_MS: f64 = 300.0;
 const CANCEL_MS: f64 = 100.0;
 
 pub(super) struct PageTiming {
-    pub(super) page: Option<Duration>,
+    pub(super) full_page: Option<Duration>,
     pub(super) count: Option<Duration>,
     pub(super) elapsed: Duration,
     pub(super) rows: usize,
@@ -75,7 +75,7 @@ pub(super) fn run_page(request: &FindGamesRequest) -> Result<PageTiming, String>
             cancel: &Cancel::new(),
             on_event: &mut |event| match event {
                 FindGamesEvent::Hits(hits) => {
-                    if page.is_none() && !hits.is_empty() {
+                    if !hits.is_empty() {
                         page = Some(started.elapsed());
                     }
                     rows += hits.len();
@@ -86,7 +86,7 @@ pub(super) fn run_page(request: &FindGamesRequest) -> Result<PageTiming, String>
         })
         .map_err(|error| error.to_string())?;
     Ok(PageTiming {
-        page,
+        full_page: page,
         count,
         elapsed: started.elapsed(),
         rows,
@@ -98,7 +98,7 @@ pub(super) fn run_page(request: &FindGamesRequest) -> Result<PageTiming, String>
 
 pub(super) fn page_ms(timing: &PageTiming, label: &str) -> Result<f64, String> {
     timing
-        .page
+        .full_page
         .map(|value| value.as_secs_f64() * 1000.0)
         .ok_or_else(|| format!("{label} emitted no hits"))
 }

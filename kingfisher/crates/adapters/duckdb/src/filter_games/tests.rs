@@ -8,7 +8,7 @@ use kingfisher_app::filter_games::{FoldMode, fold_mode_for_text, normalize_searc
 
 use std::time::{Duration, Instant};
 
-use super::cancel_running_sql::QueryInterrupt;
+use super::cancel_running_sql::{QueryInterrupt, should_interrupt};
 use super::{interruptible, normalized_sql, read_fold_mode};
 use kingfisher_app::run_jobs::Cancel;
 
@@ -162,6 +162,14 @@ fn a_slow_sql_query_is_interrupted_by_cancellation() {
     ));
 }
 
+#[test]
+fn an_interrupt_never_fires_after_its_guard_stopped() {
+    assert!(!should_interrupt(true, true));
+    assert!(!should_interrupt(true, false));
+    assert!(!should_interrupt(false, false));
+    assert!(should_interrupt(false, true));
+}
+
 fn fold_database(path: &std::path::Path, stored: Option<&str>, white: &str) {
     let connection = Connection::open(path).unwrap();
     connection
@@ -200,6 +208,6 @@ fn fold_modes_are_read_from_metadata_or_detected_for_older_databases() {
         let path = dir.path().join(format!("{name}.duckdb"));
         fold_database(&path, stored, white);
         let connection = Connection::open(&path).unwrap();
-        assert_eq!(read_fold_mode(&connection, &path, 1).unwrap(), expected);
+        assert_eq!(read_fold_mode(&connection).unwrap(), expected);
     }
 }

@@ -33,21 +33,27 @@ impl DuckDbFinder {
     }
 }
 
+/// Runs one search against an already opened snapshot view.
+fn find_games_with_search(
+    search: &search_database::SearchDatabase,
+    mut job: FindGamesJob<'_>,
+) -> Result<FindGamesResult, FindGamesError> {
+    crate::filter_games::interruptible(
+        &search.connection,
+        job.cancel,
+        || match &job.request.condition {
+            Some(BoardCondition::Exact(target)) => query_exact::run_exact(search, &mut job, target),
+            Some(condition) => query_condition::run_condition(search, &mut job, condition),
+            None => query_page::run_filter_page(search, job.request, job.cancel, job.on_event),
+        },
+        || FindGamesError::Cancelled,
+    )
+}
+
 impl FindGamesPort for DuckDbFinder {
-    fn find_games(&self, mut job: FindGamesJob<'_>) -> Result<FindGamesResult, FindGamesError> {
+    fn find_games(&self, job: FindGamesJob<'_>) -> Result<FindGamesResult, FindGamesError> {
         let search = search_database::open_search(&job.request.database)?;
-        crate::filter_games::interruptible(
-            &search.connection,
-            job.cancel,
-            || match &job.request.condition {
-                Some(BoardCondition::Exact(target)) => {
-                    query_exact::run_exact(&search, &mut job, target)
-                }
-                Some(condition) => query_condition::run_condition(&search, &mut job, condition),
-                None => query_page::run_filter_page(&search, job.request, job.cancel, job.on_event),
-            },
-            || FindGamesError::Cancelled,
-        )
+        find_games_with_search(&search, job)
     }
 
     fn list_players(&self, job: ListPlayersJob<'_>) -> Result<PlayerPage, FindGamesError> {

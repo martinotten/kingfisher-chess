@@ -9,6 +9,11 @@ use std::thread::{self, JoinHandle, Thread};
 use duckdb::Connection;
 use kingfisher_app::run_jobs::Cancel;
 
+/// Only a live interrupt guard whose own cancel token fired may interrupt SQL.
+pub(super) fn should_interrupt(stopped: bool, cancelled: bool) -> bool {
+    !stopped && cancelled
+}
+
 /// Keeps interrupting one connection's running SQL while `cancel` is set.
 pub(crate) struct QueryInterrupt {
     stop: Option<Arc<StopSignal>>,
@@ -35,7 +40,7 @@ impl QueryInterrupt {
                 left: Box::pin(cancel_future),
                 right: Box::pin(stop_future),
             });
-            if !worker_stop.is_stopped() && worker_cancel.is_cancelled() {
+            if should_interrupt(worker_stop.is_stopped(), worker_cancel.is_cancelled()) {
                 interrupt.interrupt();
             }
         });

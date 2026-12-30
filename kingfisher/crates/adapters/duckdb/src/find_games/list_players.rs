@@ -28,12 +28,21 @@ pub(crate) fn run_players(
 ) -> Result<PlayerPage, FindGamesError> {
     check_cancel(cancel)?;
     let search = open_search(&request.database)?;
+    run_players_with_search(&search, request, cancel)
+}
+
+pub(crate) fn run_players_with_search(
+    search: &super::search_database::SearchDatabase,
+    request: &ListPlayersRequest,
+    cancel: &Cancel,
+) -> Result<PlayerPage, FindGamesError> {
+    check_cancel(cancel)?;
     crate::filter_games::interruptible(
         &search.connection,
         cancel,
         || {
-            let total = count_players(&search, request, cancel)?;
-            let rows = query_players(&search, request, cancel)?;
+            let total = count_players(search, request, cancel)?;
+            let rows = query_players(search, request, cancel)?;
             let next = rows
                 .last()
                 .filter(|_| rows.len() == request.limit)
