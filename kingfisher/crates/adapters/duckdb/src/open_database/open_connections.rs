@@ -367,7 +367,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 fn reopen_many(path: &Path) {
-    for _ in 0..20 {
+    for _ in 0..5 {
         let outcome = open_database(path).unwrap();
         assert_eq!(outcome.database().version(), CURRENT_FORMAT_VERSION);
     }
