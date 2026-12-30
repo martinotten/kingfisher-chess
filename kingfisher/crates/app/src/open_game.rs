@@ -19,8 +19,7 @@ pub use error::OpenGameError;
 pub use open_file::open_file;
 pub use open_pasted::{PastedGame, open_pasted};
 pub use parse_launch::{
-    CommandLine, clean_canonical_path, filter_dropped, parse_command_line, parse_command_line_for,
-    parse_file_url_for,
+    CommandLine, filter_dropped, parse_command_line, parse_command_line_for, parse_file_url_for,
 };
 pub use port::{FileBytes, GameFileReader};
 pub use remember_recent::{RECENT_KEY, RECENT_LIMIT, RecentEntry, RecentFiles};

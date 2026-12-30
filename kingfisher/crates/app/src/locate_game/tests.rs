@@ -302,3 +302,20 @@ fn write_order_keeps_its_value_and_compares_in_rising_order() {
     assert_eq!(second.get(), 2);
     assert!(first < second);
 }
+
+#[test]
+fn canonical_windows_prefixes_are_removed_for_display_and_storage() {
+    let drive = Path::new(r"\\?\C:\games\a.pgn");
+    assert_eq!(
+        clean_canonical_path(drive, true),
+        PathBuf::from(r"C:\games\a.pgn")
+    );
+    let unc = Path::new(r"\\?\UNC\server\share\a.pgn");
+    assert_eq!(
+        clean_canonical_path(unc, true),
+        PathBuf::from(r"\\server\share\a.pgn")
+    );
+    assert_eq!(clean_canonical_path(drive, false), drive.to_path_buf());
+    let plain = Path::new(r"C:\games\a.pgn");
+    assert_eq!(clean_canonical_path(plain, true), plain.to_path_buf());
+}

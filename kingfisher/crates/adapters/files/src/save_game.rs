@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use kingfisher_app::open_game::clean_canonical_path;
+use kingfisher_app::locate_game::clean_canonical_path;
 use kingfisher_app::save_game::{
     PlanExpectation, ReadFile, SaveFilePort, SaveGameError, SavePlan, WrittenFile,
 };

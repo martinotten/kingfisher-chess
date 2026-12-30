@@ -5,6 +5,7 @@
 //! encoding, byte order mark and line endings so an in-place save can change
 //! only the bytes of the edited game.
 
+mod clean_path;
 mod error;
 mod find_place;
 mod list_games;
@@ -15,6 +16,7 @@ mod store_path;
 mod tests;
 mod write_order;
 
+pub use clean_path::clean_canonical_path;
 pub use error::LocateGameError;
 pub(crate) use find_place::{Located, locate_game, replacement_key};
 pub use list_games::{FilePlace, GameKey, GameSummary, OpenedFile, OpenedGame};
