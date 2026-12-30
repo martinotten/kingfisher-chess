@@ -67,11 +67,12 @@ impl GameStream {
         cancel: &Cancel,
     ) -> Result<Vec<RawGame>, ImportGamesError> {
         let mut out = Vec::new();
+        let mut bytes = 0_usize;
         loop {
             if cancel.is_cancelled() {
                 return Err(ImportGamesError::Cancelled);
             }
-            if out.len() >= limits.max_games || batch_bytes(&out) >= limits.max_bytes {
+            if out.len() >= limits.max_games || bytes >= limits.max_bytes {
                 return Ok(out);
             }
             if self.discarding && self.recover_from_discard() {
@@ -93,11 +94,11 @@ impl GameStream {
                 continue;
             }
             let before = out.len();
-            self.scan_into(limits, &mut out)?;
+            self.scan_into(limits, &mut out, &mut bytes)?;
             if self.eof && self.ready {
                 continue;
             }
-            if out.len() >= limits.max_games || batch_bytes(&out) >= limits.max_bytes {
+            if out.len() >= limits.max_games || bytes >= limits.max_bytes {
                 return Ok(out);
             }
             if self.eof {
@@ -133,6 +134,7 @@ impl GameStream {
         &mut self,
         limits: BatchLimits,
         out: &mut Vec<RawGame>,
+        bytes: &mut usize,
     ) -> Result<(), ImportGamesError> {
         let ranges = split_games(&self.pending);
         if ranges.is_empty() {
@@ -145,7 +147,6 @@ impl GameStream {
         } else {
             ranges.len().saturating_sub(1)
         };
-        let mut bytes = batch_bytes(out);
         let mut emitted = 0;
         while emitted < available && out.len() < limits.max_games {
             let Some(range) = ranges.get(emitted) else {
@@ -163,7 +164,7 @@ impl GameStream {
                 offset: self.pending_offset + range.start as u64,
                 too_large: false,
             });
-            bytes = bytes.saturating_add(len);
+            *bytes = bytes.saturating_add(len);
             emitted += 1;
         }
         self.consume_ranges(&ranges, emitted);
@@ -354,10 +355,6 @@ fn is_tag_prefix(line: &str) -> bool {
         Some(byte) => byte.is_ascii_alphabetic() || *byte == b'_',
         None => true,
     }
-}
-
-fn batch_bytes(games: &[RawGame]) -> usize {
-    games.iter().map(|game| game.text.len()).sum()
 }
 
 fn read_error(input: &InputStream) -> ImportGamesError {
