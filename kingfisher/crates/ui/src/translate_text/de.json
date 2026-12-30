@@ -343,7 +343,7 @@
   "find.filter.colour_either": "Beide",
   "find.filter.colour_white": "Weiß",
   "find.filter.condition": "Stellung (FEN)",
-  "find.filter.condition_placeholder": "Exakte Stellung als FEN",
+  "find.filter.condition_placeholder": "Stellung FEN",
   "find.filter.date_from": "Von",
   "find.filter.date_from_placeholder": "JJJJ.MM.TT",
   "find.filter.date_to": "Bis",
@@ -362,7 +362,7 @@
   "find.filter.result": "Ergebnis",
   "find.filter.result_any": "Beliebig",
   "find.filter.text": "ECO / Text",
-  "find.filter.text_placeholder": "ECO oder Kommentartext",
+  "find.filter.text_placeholder": "ECO / Kommentar",
   "find.games.count.one": "{count} Partie",
   "find.games.count.other": "{count} Partien",
   "find.games.label": "Gefundene Partien",
@@ -438,5 +438,7 @@
   "manage.size.mib": "{value} MiB",
   "manage.time.minutes": "{minutes} Min. {seconds} s",
   "manage.time.seconds": "{seconds} s",
-  "manage.title": "Datenbanken"
+  "manage.title": "Datenbanken",
+  "find.column.id": "Id",
+  "explore.games.empty": "Keine Partie erreichte diese Stellung."
 }

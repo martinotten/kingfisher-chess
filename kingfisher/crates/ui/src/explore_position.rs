@@ -586,6 +586,7 @@ impl ExplorePositionView {
             .as_ref()
             .map(|state| state.games().to_vec())
             .unwrap_or_default();
+        let empty = games.is_empty();
         let mut panel = div()
             .id("explore-games")
             .debug_selector(|| "explore-games".to_owned())
@@ -599,20 +600,27 @@ impl ExplorePositionView {
             .w_full()
             .min_w_0()
             .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
-            .on_key_down(cx.listener(Self::on_games_key));
+            .on_key_down(cx.listener(Self::on_games_key))
+            .child(
+                div()
+                    .id("explore-games-heading")
+                    .role(Role::Heading)
+                    .aria_level(3)
+                    .text_size(px(theme.text.sm))
+                    .text_color(theme.palette.muted_text)
+                    .child(tr!(language, "explore.games.heading")),
+            );
         for (index, row) in games.into_iter().enumerate() {
-            if index == 0 {
-                panel = panel.child(
-                    div()
-                        .id("explore-games-heading")
-                        .role(Role::Heading)
-                        .aria_level(3)
-                        .text_size(px(theme.text.sm))
-                        .text_color(theme.palette.muted_text)
-                        .child(tr!(language, "explore.games.heading")),
-                );
-            }
             panel = panel.child(self.render_game_row(index, &row, language, theme, cx));
+        }
+        if empty {
+            panel = panel.child(
+                div()
+                    .id("explore-games-empty")
+                    .text_size(px(theme.text.xs))
+                    .text_color(theme.palette.muted_text)
+                    .child(tr!(language, "explore.games.empty")),
+            );
         }
         panel
     }
@@ -738,6 +746,8 @@ impl Render for ExplorePositionView {
             .min_w_0()
             .h_full()
             .min_h_0()
+            .bg(theme.palette.background)
+            .p(px(theme.spacing.sm))
             .overflow_y_scroll()
             .child(
                 div()

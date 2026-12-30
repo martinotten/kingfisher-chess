@@ -1143,8 +1143,8 @@ impl FindGamesView {
             .flex()
             .flex_col()
             .gap(px(theme.spacing.xs))
-            .min_w(px(120.0))
-            .flex_1()
+            .w(px(124.0))
+            .flex_none()
             .child(
                 div()
                     .text_size(px(theme.text.xs))
@@ -1431,6 +1431,14 @@ impl FindGamesView {
             .w_full()
             .min_w_0()
             .px(px(theme.spacing.xs))
+            .child(div().w(px(56.0)).flex_none().child(self.sort_header(
+                language,
+                theme,
+                tr!(language, "find.column.id"),
+                GameSort::Id,
+                state,
+                cx,
+            )))
             .child(div().flex_1().min_w_0().child(self.sort_header(
                 language,
                 theme,
@@ -1447,14 +1455,22 @@ impl FindGamesView {
                 state,
                 cx,
             )))
-            .child(div().w(px(64.0)).flex_none().child(self.sort_header(
-                language,
-                theme,
-                tr!(language, "find.column.result"),
-                GameSort::Id,
-                state,
-                cx,
-            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(theme.text.xs))
+                    .text_color(theme.palette.muted_text)
+                    .child(tr!(language, "find.column.event")),
+            )
+            .child(
+                div()
+                    .w(px(64.0))
+                    .flex_none()
+                    .text_size(px(theme.text.xs))
+                    .text_color(theme.palette.muted_text)
+                    .child(tr!(language, "find.column.result")),
+            )
             .child(div().w(px(96.0)).flex_none().child(self.sort_header(
                 language,
                 theme,
@@ -1541,8 +1557,19 @@ impl FindGamesView {
                     view.emit(FindGamesEvent::OpenGame(id), cx);
                 }
             }))
+            .child(div().w(px(56.0)).flex_none().child(format_integer(
+                language,
+                row.id.0.min(i64::MAX as u64) as i64,
+            )))
             .child(div().flex_1().min_w_0().truncate().child(white))
             .child(div().flex_1().min_w_0().truncate().child(black))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(row.event.unwrap_or_default()),
+            )
             .child(div().w(px(64.0)).flex_none().child(result))
             .child(div().w(px(96.0)).flex_none().truncate().child(date))
             .child(div().w(px(56.0)).flex_none().child(plies))

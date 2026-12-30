@@ -343,7 +343,7 @@
   "find.filter.colour_either": "Either",
   "find.filter.colour_white": "White",
   "find.filter.condition": "Position FEN",
-  "find.filter.condition_placeholder": "Exact position FEN",
+  "find.filter.condition_placeholder": "Position FEN",
   "find.filter.date_from": "From",
   "find.filter.date_from_placeholder": "YYYY.MM.DD",
   "find.filter.date_to": "To",
@@ -362,7 +362,7 @@
   "find.filter.result": "Result",
   "find.filter.result_any": "Any",
   "find.filter.text": "ECO / text",
-  "find.filter.text_placeholder": "ECO or comment text",
+  "find.filter.text_placeholder": "ECO / comment",
   "find.games.count.one": "{count} game",
   "find.games.count.other": "{count} games",
   "find.games.label": "Matching games",
@@ -438,5 +438,7 @@
   "manage.size.mib": "{value} MiB",
   "manage.time.minutes": "{minutes} min {seconds} s",
   "manage.time.seconds": "{seconds} s",
-  "manage.title": "Databases"
+  "manage.title": "Databases",
+  "find.column.id": "Id",
+  "explore.games.empty": "No games reached this position."
 }

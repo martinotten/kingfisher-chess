@@ -83,7 +83,7 @@ impl FindGamesState {
             condition: None,
             order: GameOrder::default(),
             after: None,
-            limit: 100,
+            limit: super::MAX_PAGE_SIZE,
         };
         Self {
             database,

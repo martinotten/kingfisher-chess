@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Entity, ListOffset, Modifiers, TestAppContext, VisualTestContext, px};
 use kingfisher_app::filter_games::{GameFilter, PlayerColour, PlayerFilter, RatingRange};
 use kingfisher_app::find_games::{
     FindGamesRequest, FindGamesResult, FindGamesState, FindGamesTab, FindGamesUpdate, GameCursor,
@@ -378,4 +378,44 @@ async fn empty_filtered_view_names_the_filter_to_clear(cx: &mut TestAppContext) 
     );
     let (_fixture, visual) = open(cx, state);
     assert!(visual.debug_bounds("find-games-empty").is_some());
+}
+
+#[gpui::test]
+async fn evicting_old_rows_keeps_the_scroll_anchor(cx: &mut TestAppContext) {
+    let mut initial = FindGamesState::new(PathBuf::from("/tmp/games.duckdb"));
+    let (generation, _) = initial.begin_games(request());
+    let rows: Vec<GameRow> = (1..=kingfisher_app::find_games::MAX_LOADED_ROWS as u64)
+        .map(row)
+        .collect();
+    initial.apply_games_update(generation, FindGamesUpdate::Hits(rows));
+    initial.apply_games_update(
+        generation,
+        FindGamesUpdate::Finished(Ok(FindGamesResult {
+            total: Some(500_000),
+            returned: kingfisher_app::find_games::MAX_LOADED_ROWS,
+            next: Some(GameCursor {
+                sort_key: 1,
+                id: GameId(1),
+            }),
+        })),
+    );
+    let (fixture, visual) = open(cx, initial);
+    fixture.view.update(visual, |view, _| {
+        view.list_state.scroll_to(ListOffset {
+            item_ix: 2_000,
+            offset_in_item: px(4.0),
+        });
+    });
+    draw(visual);
+    fixture
+        .state
+        .borrow_mut()
+        .apply_games_update(generation, FindGamesUpdate::Hits(vec![row(500_000)]));
+    refresh(&fixture, visual);
+    let top = fixture
+        .view
+        .read_with(visual, |view, _| view.list_state.logical_scroll_top());
+    assert_eq!(top.item_ix, 1_999);
+    assert_eq!(top.offset_in_item, px(4.0));
+    assert_eq!(fixture.state.borrow().evicted_rows(), 1);
 }
