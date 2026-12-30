@@ -9,6 +9,7 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant is unmaintained with no fixed release; pulled in transitively by gpui" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained with no fixed release; pulled in transitively by gpui" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained with no fixed release; pulled in transitively by gpui" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no fixed release; pulled in transitively by duckdb through arrow" },
 ]
 
 [licenses]

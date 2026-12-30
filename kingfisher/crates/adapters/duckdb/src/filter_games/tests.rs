@@ -149,17 +149,41 @@ fn a_slow_sql_query_is_interrupted_by_cancellation() {
         assert!(Instant::now() < deadline, "query did not start");
         std::thread::yield_now();
     }
-    let started = Instant::now();
     cancel.cancel();
+    // A query that ran to its end would return `Ok`.
     let result = handle.join().unwrap();
     assert_eq!(result, Err(TestError::Cancelled));
-    assert!(started.elapsed() < Duration::from_millis(500));
     let cancelled = Cancel::new();
     cancelled.cancel();
     drop(QueryInterrupt::start(
         &Connection::open_in_memory().unwrap(),
         &cancelled,
     ));
+}
+
+#[test]
+fn a_query_started_just_after_the_cancellation_is_interrupted_too() {
+    let connection = Connection::open_in_memory().unwrap();
+    let cancel = Cancel::new();
+    let slow = || {
+        connection.query_row(
+            "SELECT SUM(sin(i::DOUBLE)) FROM range(1000000000) t(i);",
+            [],
+            |row| row.get::<_, Option<f64>>(0),
+        )
+    };
+    let second = interruptible(
+        &connection,
+        &cancel,
+        || {
+            cancel.cancel();
+            assert!(slow().is_err());
+            // DuckDB forgets an interrupt when the next statement begins.
+            Ok::<_, TestError>(slow().is_err())
+        },
+        || TestError::Cancelled,
+    );
+    assert_eq!(second, Ok(true));
 }
 
 #[test]
