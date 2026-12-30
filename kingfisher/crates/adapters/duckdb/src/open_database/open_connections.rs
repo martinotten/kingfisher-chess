@@ -1,0 +1,281 @@
+//! The connection registry and its read-only and writable handles.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+
+use duckdb::{AccessMode, Config, Connection};
+
+use super::error::OpenError;
+use super::store_schema::{self, CURRENT_FORMAT_VERSION};
+use super::check_source::{self, FileIdentity};
+
+type Registry = Mutex<HashMap<PathBuf, Weak<OpenDb>>>;
+
+struct OpenDb {
+    path: PathBuf,
+    version: u32,
+    read_only: bool,
+    identity: FileIdentity,
+    prototype: Mutex<Connection>,
+    write_lock: Mutex<()>,
+}
+
+/// The answer of opening an existing database file.
+pub enum OpenOutcome {
+    /// A current-format database opened read-write.
+    Writable(Database),
+    /// A newer-format database that is open read-only and was not modified.
+    NewerFormat(NewerFormat),
+}
+
+impl OpenOutcome {
+    /// Borrows the open database handle.
+    pub fn database(&self) -> &Database {
+        match self {
+            Self::Writable(database) | Self::NewerFormat(NewerFormat { database, .. }) => database,
+        }
+    }
+
+    /// Takes the open database handle out of the answer.
+    pub fn into_database(self) -> Database {
+        match self {
+            Self::Writable(database) | Self::NewerFormat(NewerFormat { database, .. }) => database,
+        }
+    }
+}
+
+/// A database written by a newer format, opened read-only.
+pub struct NewerFormat {
+    version: u32,
+    database: Database,
+}
+
+impl NewerFormat {
+    /// The format version found in the file.
+    pub fn version(&self) -> u32 {
+        self.version
+    }
+
+    /// The read-only database handle.
+    pub fn database(&self) -> &Database {
+        &self.database
+    }
+
+    /// Takes the read-only database handle.
+    pub fn into_database(self) -> Database {
+        self.database
+    }
+}
+
+/// A handle to one open database file.
+#[derive(Clone)]
+pub struct Database {
+    inner: Arc<OpenDb>,
+}
+
+impl Database {
+    /// The canonical path of the database file.
+    pub fn path(&self) -> &Path {
+        &self.inner.path
+    }
+
+    /// The format version stored in the file.
+    pub fn version(&self) -> u32 {
+        self.inner.version
+    }
+
+    /// Whether the handle was opened read-only.
+    pub fn is_read_only(&self) -> bool {
+        self.inner.read_only
+    }
+
+    pub(crate) fn connection(&self) -> Result<Connection, OpenError> {
+        let prototype = lock(&self.inner.prototype);
+        prototype
+            .try_clone()
+            .map_err(|_| OpenError::Failed(self.inner.path.clone()))
+    }
+
+    pub(crate) fn write_session(&self) -> Result<WriteSession<'_>, OpenError> {
+        if self.inner.read_only {
+            return Err(OpenError::ReadOnly(self.inner.path.clone()));
+        }
+        let guard = lock(&self.inner.write_lock);
+        let prototype = lock(&self.inner.prototype);
+        let connection = prototype
+            .try_clone()
+            .map_err(|_| OpenError::Failed(self.inner.path.clone()))?;
+        drop(prototype);
+        Ok(WriteSession {
+            _guard: guard,
+            connection,
+        })
+    }
+}
+
+/// A connection that holds the per-file write lock.
+pub(crate) struct WriteSession<'a> {
+    _guard: MutexGuard<'a, ()>,
+    connection: Connection,
+}
+
+impl WriteSession<'_> {
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.connection
+    }
+}
+
+/// Opens an existing database file, sharing one connection owner per path.
+///
+/// # Errors
+///
+/// Returns a typed error for a missing, empty, non-DuckDB, older, locked or
+/// read-only location. A newer format is not an error; it is returned as
+/// [`OpenOutcome::NewerFormat`] and stays read-only.
+pub fn open_database(path: &Path) -> Result<OpenOutcome, OpenError> {
+    let (canonical, identity) = check_source::preflight(path)?;
+    let mut registry = lock(registry());
+    registry.retain(|_, weak| weak.strong_count() > 0);
+    if let Some(existing) = registry.get(&canonical).and_then(Weak::upgrade)
+        && existing.identity == identity
+    {
+        return Ok(outcome_for(existing));
+    }
+    let outcome = open_fresh(&canonical, identity)?;
+    let inner = Arc::clone(&outcome.database().inner);
+    registry.insert(canonical, Arc::downgrade(&inner));
+    Ok(outcome)
+}
+
+fn registry() -> &'static Registry {
+    static REGISTRY: OnceLock<Registry> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn outcome_for(inner: Arc<OpenDb>) -> OpenOutcome {
+    if inner.read_only {
+        let version = inner.version;
+        OpenOutcome::NewerFormat(NewerFormat {
+            version,
+            database: Database { inner },
+        })
+    } else {
+        OpenOutcome::Writable(Database { inner })
+    }
+}
+
+fn open_fresh(path: &Path, identity: FileIdentity) -> Result<OpenOutcome, OpenError> {
+    let read_config = config_for(path, AccessMode::ReadOnly, false)?;
+    let probe = Connection::open_with_flags(path, read_config)
+        .map_err(|error| store_schema::engine_error(path, &error))?;
+    let version = store_schema::read_format_version(&probe, path)?;
+    if version > CURRENT_FORMAT_VERSION {
+        return Ok(finish_open(path, identity, version, probe));
+    }
+    if version < CURRENT_FORMAT_VERSION {
+        return Err(OpenError::OlderFormat(path.to_path_buf()));
+    }
+    drop(probe);
+    if folder_is_read_only(path) {
+        return Err(OpenError::ReadOnlyFolder(path.to_path_buf()));
+    }
+    let write_config = config_for(path, AccessMode::ReadWrite, true)?;
+    let connection = Connection::open_with_flags(path, write_config)
+        .map_err(|error| store_schema::engine_error(path, &error))?;
+    Ok(finish_open(path, identity, version, connection))
+}
+
+fn finish_open(
+    path: &Path,
+    identity: FileIdentity,
+    version: u32,
+    connection: Connection,
+) -> OpenOutcome {
+    let read_only = version > CURRENT_FORMAT_VERSION;
+    let inner = Arc::new(OpenDb {
+        path: path.to_path_buf(),
+        version,
+        read_only,
+        identity,
+        prototype: Mutex::new(connection),
+        write_lock: Mutex::new(()),
+    });
+    outcome_for(inner)
+}
+
+fn config_for(path: &Path, mode: AccessMode, writable: bool) -> Result<Config, OpenError> {
+    let mut config = Config::default()
+        .enable_autoload_extension(false)
+        .and_then(|config| config.access_mode(mode))
+        .map_err(|_| OpenError::Failed(path.to_path_buf()))?;
+    if writable && let Some(folder) = path.parent() {
+        let temp = folder.to_string_lossy().into_owned();
+        config = config
+            .with("temp_directory", temp)
+            .and_then(|config| config.with("memory_limit", "512MB"))
+            .map_err(|_| OpenError::Failed(path.to_path_buf()))?;
+    }
+    Ok(config)
+}
+
+fn folder_is_read_only(path: &Path) -> bool {
+    let Some(folder) = path.parent() else {
+        return false;
+    };
+    std::fs::metadata(folder)
+        .ok()
+        .is_some_and(|metadata| metadata.permissions().readonly())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    #[test]
+    fn paths_without_a_parent_are_not_read_only_folders() {
+        assert!(!folder_is_read_only(Path::new("/")));
+        assert!(!folder_is_read_only(Path::new("relative-file")));
+    }
+
+    #[test]
+    fn dead_registry_entries_are_dropped_on_the_next_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.duckdb");
+        let second = dir.path().join("second.duckdb");
+        for path in [&first, &second] {
+            let connection = Connection::open(path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE db_info (name VARCHAR, value VARCHAR);
+                     INSERT INTO db_info VALUES ('format_version', '1');
+                     CHECKPOINT;",
+                )
+                .unwrap();
+        }
+        let outcome = open_database(&first).unwrap();
+        let key = std::fs::canonicalize(&first).unwrap();
+        drop(outcome);
+        let _held = open_database(&second).unwrap();
+        let registry = lock(registry());
+        assert!(!registry.contains_key(&key));
+        assert!(registry.contains_key(&std::fs::canonicalize(&second).unwrap()));
+    }
+
+    #[test]
+    fn a_poisoned_lock_still_serialises_access() {
+        let mutex = Mutex::new(5_u32);
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = mutex.lock().unwrap();
+            panic!("poison");
+        }));
+        assert!(poisoned.is_err());
+        assert_eq!(*lock(&mutex), 5);
+    }
+}

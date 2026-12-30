@@ -1,0 +1,424 @@
+use kingfisher_domain::edit_tree::{Edit, Editor, Shape, ShapeBrush};
+use kingfisher_domain::game_tree::{
+    GameTree, Glyph, NodeId, Outcome, StartPosition, Step,
+};
+use kingfisher_domain::parse_pgn::parse_game;
+use kingfisher_domain::write_pgn::{PgnOptions, write_pgn};
+use proptest::prelude::*;
+use shakmaty::{Chess, Move, Position, Square};
+
+use super::{
+    StoreError, decode_stored_pgn, decode_tags, encode_parsed_tree, encode_pgn, encode_tree,
+    position_hash,
+};
+
+const CASES: &str = include_str!("../../../../domain/tests/fixtures/cases.json");
+const CORPUS: &str = include_str!("../../../../domain/tests/fixtures/corpus.jsonl");
+
+#[test]
+fn every_fixture_and_corpus_game_round_trips_through_storage() {
+    let root: serde_json::Value = serde_json::from_str(CASES).unwrap();
+    let fixtures = root["fixtures"].as_array().unwrap();
+    assert_eq!(fixtures.len(), 14);
+    for fixture in fixtures {
+        check_pgn_round_trip(fixture["input"]["pgn"].as_str().unwrap());
+    }
+    let mut lines = 0;
+    for line in CORPUS.lines() {
+        let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+        check_pgn_round_trip(entry[0].as_str().unwrap());
+        lines += 1;
+    }
+    assert_eq!(lines, 250);
+}
+
+fn check_pgn_round_trip(pgn: &str) {
+    let parsed = parse_game(pgn);
+    let stored = encode_parsed_tree(&parsed.tree).unwrap();
+    let written = stored.to_pgn().unwrap();
+    let reopened = parse_game(&written);
+    assert_eq!(reopened.tree, parsed.tree, "round trip changed {pgn}");
+    assert_eq!(stored.to_tree().unwrap(), parsed.tree);
+}
+
+#[test]
+fn a_plain_game_uses_one_move_byte_and_no_movetext() {
+    let pgn = "[Event \"E\"]\n[White \"A\"]\n[Black \"B\"]\n[WhiteElo \" 2100 \"]\n[BlackElo \"?\"]\n[Date \"2024.??.??\"]\n[TimeControl \"300+3\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Nf3 Nc6 1-0";
+    let parsed = parse_game(pgn);
+    let stored = encode_parsed_tree(&parsed.tree).unwrap();
+    assert!(stored.movetext.is_none());
+    assert_eq!(stored.moves.len(), 4);
+    assert_eq!(stored.ply_count, 4);
+    assert_eq!(stored.white.as_deref(), Some("A"));
+    assert_eq!(stored.white_rating, Some(2100));
+    assert_eq!(stored.black.as_deref(), Some("B"));
+    assert_eq!(stored.black_rating, None);
+    assert_eq!(stored.event.as_deref(), Some("E"));
+    assert_eq!(stored.time_control.as_deref(), Some("300+3"));
+    assert_eq!(stored.date.as_deref(), Some("2024.??.??"));
+    assert_eq!(stored.date_key, 2024_00_00);
+    assert_eq!(stored.start_fen, None);
+    assert_eq!(stored.outcome, Outcome::WhiteWins);
+    assert_eq!(stored.result(), "1-0");
+    assert_eq!(stored.positions.len(), 5);
+    assert_eq!(position_hash(&Chess::default()), 0x1691_fc9c);
+    assert_eq!(stored.positions[0].hash, position_hash(&Chess::default()));
+    assert_eq!(stored.positions[0].next_move, stored.moves[0]);
+    assert_eq!(stored.positions[4].next_move, super::NO_MOVE_BYTE);
+    assert_eq!(stored.to_tree().unwrap(), parsed.tree);
+    let pgn = stored.to_pgn().unwrap();
+    assert!(pgn.contains("[White \"A\"]"));
+    assert!(pgn.contains("1. e4 e5 2. Nf3 Nc6 1-0"));
+}
+
+#[test]
+fn a_game_starting_with_black_keeps_move_numbers_and_setup_position() {
+    let pgn = "[SetUp \"1\"]\n[FEN \"8/8/8/8/8/8/4K3/7k b - - 0 40\"]\n[Result \"*\"]\n\n40... Kg2 41. Ke3 *";
+    let parsed = parse_game(pgn);
+    let stored = encode_parsed_tree(&parsed.tree).unwrap();
+    assert!(stored.start_fen.is_some());
+    let written = stored.to_pgn().unwrap();
+    assert!(written.contains("40... Kg2 41. Ke3 *"));
+    assert_eq!(parse_game(&written).tree, parsed.tree);
+}
+
+#[test]
+fn filter_columns_use_the_first_tag_and_parse_dates() {
+    let pgn = "[Event \"Event\"]\n[Site \"Site\"]\n[Round \"3\"]\n[White \"First\"]\n[White \"Second\"]\n[WhiteTitle \"GM\"]\n[WhiteElo \"-5\"]\n[Black \"Other\"]\n[BlackTitle \"IM\"]\n[BlackElo \"2300\"]\n[Date \"2024.05\"]\n[TimeControl \"60+0\"]\n\n1. e4 *";
+    let stored = encode_pgn(pgn).unwrap();
+    assert_eq!(stored.white.as_deref(), Some("First"));
+    assert_eq!(stored.tags.len(), 12);
+    assert_eq!(stored.tags[3].value, "First");
+    assert_eq!(stored.tags[4].value, "Second");
+    assert_eq!(stored.white_title.as_deref(), Some("GM"));
+    assert_eq!(stored.white_rating, None);
+    assert_eq!(encode_pgn("[WhiteElo \"0\"]\n\n*").unwrap().white_rating, None);
+    assert_eq!(stored.black.as_deref(), Some("Other"));
+    assert_eq!(stored.black_title.as_deref(), Some("IM"));
+    assert_eq!(stored.black_rating, Some(2300));
+    assert_eq!(stored.event.as_deref(), Some("Event"));
+    assert_eq!(stored.site.as_deref(), Some("Site"));
+    assert_eq!(stored.round.as_deref(), Some("3"));
+    assert_eq!(stored.date.as_deref(), Some("2024.05"));
+    assert_eq!(stored.date_key, 2024_05_00);
+    assert_eq!(stored.time_control.as_deref(), Some("60+0"));
+    assert_eq!(stored.fingerprint, encode_pgn(pgn).unwrap().fingerprint);
+}
+
+#[test]
+fn date_keys_cover_partial_and_invalid_dates() {
+    let cases = [
+        ("2024.05.06", 2024_05_06),
+        ("2024-05-06", 2024_05_06),
+        ("2024", 2024_00_00),
+        ("2024.??", 2024_00_00),
+        ("????.??.??", 0),
+        ("", 0),
+        ("2024.05.06.07", 2024_05_06),
+        ("999999999999.01.02", 0),
+    ];
+    for (date, key) in cases {
+        let stored = encode_pgn(&format!("[Date \"{date}\"]\n\n*")).unwrap();
+        assert_eq!(stored.date_key, key, "date {date}");
+    }
+}
+
+#[test]
+fn non_plain_games_keep_comments_glyphs_variations_shapes_and_unread() {
+    let pgns = [
+        "1. e4 {a comment} e5 *",
+        "1. e4 (1. d4 d5) e5 *",
+        "1. e4 $1 $255 e5 *",
+        "1. e4 {[%cal Ge2e4] [%csl Re4]} e5 *",
+        "1. e4 Ke3 2. d4 *",
+        "[SetUp \"1\"]\n[FEN \"8/8/8/8/8/8/4K3/7k b - - 0 40\"]\n\n40... Kg2 *",
+        "{root only} *",
+        "*",
+    ];
+    for pgn in pgns {
+        let parsed = parse_game(pgn);
+        let stored = encode_parsed_tree(&parsed.tree).unwrap();
+        if pgn.contains('{') || pgn.contains('(') || pgn.contains('$') || pgn.contains("Ke3") {
+            assert!(stored.movetext.is_some(), "{pgn}");
+        }
+        assert_eq!(stored.to_tree().unwrap(), parsed.tree, "{pgn}");
+    }
+}
+
+#[test]
+fn null_moves_and_repeated_positions_are_stored() {
+    let parsed = parse_game("1. e4 -- 2. d4 *");
+    let stored = encode_parsed_tree(&parsed.tree).unwrap();
+    assert_eq!(stored.moves.len(), 3);
+    assert!(stored.moves.contains(&super::NO_MOVE_BYTE));
+    assert_eq!(stored.to_tree().unwrap(), parsed.tree);
+
+    let repeated = parse_game("1. Nf3 Nf6 2. Ng1 Ng8 *");
+    let stored = encode_parsed_tree(&repeated.tree).unwrap();
+    assert_eq!(stored.moves.len(), 4);
+    assert_eq!(stored.positions.len(), 4);
+    assert_eq!(stored.to_tree().unwrap(), repeated.tree);
+}
+
+#[test]
+fn chess960_and_setup_starts_keep_their_tags_and_position() {
+    let pgns = [
+        "[Variant \"Chess960\"]\n[SetUp \"1\"]\n[FEN \"bqnbrkrn/pppppppp/8/8/8/8/PPPPPPPP/BQNBRKRN w KQkq - 0 1\"]\n\n1. e4 *",
+        "[SetUp \"1\"]\n[FEN \"rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 3\"]\n\n3... Nc6 *",
+    ];
+    for pgn in pgns {
+        let parsed = parse_game(pgn);
+        let stored = encode_parsed_tree(&parsed.tree).unwrap();
+        assert!(stored.start_fen.is_some());
+        assert_eq!(stored.to_tree().unwrap(), parsed.tree);
+    }
+}
+
+#[test]
+fn an_arbitrary_tree_is_normalised_before_storage() {
+    let tree = GameTree::new(StartPosition::from_fen("8/8/8/8/8/8/4K3/7k w - - 0 1").unwrap());
+    let stored = encode_tree(&tree).unwrap();
+    let reopened = stored.to_tree().unwrap();
+    let expected = parse_game(&write_pgn(&tree, PgnOptions::default())).tree;
+    assert_eq!(reopened, expected);
+    assert!(reopened.tags().iter().any(|tag| tag.name == "FEN"));
+    let standard = GameTree::new(StartPosition::standard());
+    assert_eq!(encode_tree(&standard).unwrap().to_tree().unwrap(), standard);
+}
+
+#[test]
+fn fingerprints_cover_all_content() {
+    let base = "[Event \"E\"]\n[White \"A\"]\n[Black \"B\"]\n\n1. e4 *";
+    let tags = "[White \"A\"]\n[Event \"E\"]\n[Black \"B\"]\n\n1. e4 *";
+    let outcome = "[Event \"E\"]\n[White \"A\"]\n[Black \"B\"]\n\n1. e4 1-0";
+    let moves = "[Event \"E\"]\n[White \"A\"]\n[Black \"B\"]\n\n1. d4 *";
+    let comment = "[Event \"E\"]\n[White \"A\"]\n[Black \"B\"]\n\n1. e4 {x} *";
+    let hashes: Vec<u64> = [base, tags, outcome, moves, comment]
+        .into_iter()
+        .map(|pgn| encode_pgn(pgn).unwrap().fingerprint)
+        .collect();
+    for pair in hashes.windows(2) {
+        assert_ne!(pair[0], pair[1]);
+    }
+    let plain = encode_pgn(base).unwrap();
+    let blank = encode_pgn("[Event \"E\"]\n[White \"A\"]\n[Black \"B\"]\n\n1.  e4   *").unwrap();
+    assert_eq!(plain.fingerprint, blank.fingerprint);
+    assert_eq!(
+        encode_pgn("[Event \"E\"]\n\n*").unwrap().fingerprint,
+        7_507_742_096_942_641_812
+    );
+    assert_eq!(
+        encode_pgn("[White \"A\"]\n\n1. -- *").unwrap().fingerprint,
+        625_666_616_871_846_528
+    );
+}
+
+#[test]
+fn tags_blob_keeps_nul_emoji_newlines_and_duplicates() {
+    let pgn = format!(
+        "[Event \"A\\n\\\"B\\\"\\\\C\"]\n[White \"Zoe 😀\"]\n[White \"Zoe 😀\"]\n[X1 \"a{}b\"]\n\n1. e4 *",
+        '\0'
+    );
+    let stored = encode_pgn(&pgn).unwrap();
+    let blob = stored.tags_blob();
+    let decoded = decode_tags(&blob).unwrap();
+    assert_eq!(decoded, stored.tags);
+    assert!(decoded.iter().any(|tag| tag.value == "Zoe 😀"));
+    assert_eq!(stored.tags.len(), decoded.len());
+    let reopened = parse_game(&stored.to_pgn().unwrap());
+    assert_eq!(reopened.tree, parse_game(&pgn).tree);
+}
+
+#[test]
+fn damaged_tag_blobs_and_move_bytes_are_rejected() {
+    let mut single_empty = vec![1, 0, 0, 0];
+    single_empty.extend_from_slice(&[0; 8]);
+    assert_eq!(
+        decode_tags(&single_empty).unwrap(),
+        vec![kingfisher_domain::game_tree::Tag::new("", "")]
+    );
+    assert_eq!(decode_tags(&[]), Err(StoreError::Damaged));
+    assert_eq!(decode_tags(&[0, 0, 0]), Err(StoreError::Damaged));
+    assert_eq!(decode_tags(&[1, 0, 0, 0]), Err(StoreError::Damaged));
+    assert_eq!(decode_tags(&[0, 0, 0, 0, 1]), Err(StoreError::Damaged));
+    let too_many = [255, 255, 255, 255];
+    assert_eq!(decode_tags(&too_many), Err(StoreError::Damaged));
+    let mut bad_text = vec![1, 0, 0, 0, 1, 0, 0, 0];
+    bad_text.extend_from_slice(&[255, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(decode_tags(&bad_text), Err(StoreError::Damaged));
+    let mut truncated_value = vec![1, 0, 0, 0, 0, 0, 0, 0];
+    truncated_value.extend_from_slice(&[5, 0, 0, 0, b'a']);
+    assert_eq!(decode_tags(&truncated_value), Err(StoreError::Damaged));
+    let empty_tags = [0_u8; 4];
+    assert_eq!(
+        decode_stored_pgn(&empty_tags, &[250], None, Outcome::Unknown),
+        Err(StoreError::InvalidMove)
+    );
+    let mut stored = encode_pgn("1. e4 *").unwrap();
+    stored.moves = vec![250];
+    assert_eq!(stored.to_pgn(), Err(StoreError::InvalidMove));
+    assert_eq!(stored.to_tree(), Err(StoreError::InvalidMove));
+    let null = encode_pgn("1. -- *").unwrap();
+    assert!(null.to_pgn().unwrap().contains("--"));
+    assert!(matches!(
+        encode_parsed_tree(&GameTree::new(StartPosition::from_fen("not a fen").unwrap_or_default()))
+            .map(|game| game.to_tree()),
+        Ok(Ok(_))
+    ));
+}
+
+#[derive(Clone, Debug)]
+enum Op {
+    Select([u8; 4]),
+    Play(u16),
+    Null,
+    Comment(String),
+    Glyph(u8),
+    Tag(u8, String),
+    Start(u8),
+    Shape(u8),
+}
+
+fn text() -> impl Strategy<Value = String> {
+    prop::collection::vec(any::<char>(), 0..12).prop_map(|chars| chars.into_iter().collect())
+}
+
+fn op() -> impl Strategy<Value = Op> {
+    prop_oneof![
+        prop::array::uniform4(any::<u8>()).prop_map(Op::Select),
+        any::<u16>().prop_map(Op::Play),
+        Just(Op::Null),
+        text().prop_map(Op::Comment),
+        any::<u8>().prop_map(Op::Glyph),
+        (any::<u8>(), text()).prop_map(|(name, value)| Op::Tag(name, value)),
+        any::<u8>().prop_map(Op::Start),
+        any::<u8>().prop_map(Op::Shape),
+    ]
+}
+
+fn start_for(index: u8) -> StartPosition {
+    match index % 6 {
+        0 => StartPosition::standard(),
+        1 => StartPosition::from_fen("r3k2r/pppp1ppp/8/8/8/8/PPPP1PPP/R3K2R w KQkq - 0 1").unwrap(),
+        2 => StartPosition::from_fen("bqnbrkrn/pppppppp/8/8/8/8/PPPPPPPP/BQNBRKRN w KQkq - 0 1").unwrap(),
+        3 => StartPosition::from_fen("8/PP6/7k/8/8/8/6pp/4K3 w - - 0 1").unwrap(),
+        4 => StartPosition::from_fen_with_mode(
+            "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1",
+            shakmaty::CastlingMode::Chess960,
+        )
+        .unwrap(),
+        _ => StartPosition::from_fen("rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 3")
+            .unwrap(),
+    }
+}
+
+fn select(editor: &mut Editor, bytes: [u8; 4]) {
+    let mut id = editor.tree().root();
+    for byte in bytes {
+        let Some(children) = editor.tree().children(id) else {
+            break;
+        };
+        let Some(next) = children.get(usize::from(byte) % children.len().max(1)).copied() else {
+            break;
+        };
+        id = next;
+    }
+    editor.select(id);
+}
+
+fn apply(editor: &mut Editor, op: Op) {
+    match op {
+        Op::Select(bytes) => select(editor, bytes),
+        Op::Play(index) => apply_play(editor, index),
+        Op::Null => apply_null(editor),
+        Op::Comment(text) => {
+            let node = editor.selected();
+            drop(editor.apply(Edit::SetComment { node, text }));
+        }
+        Op::Glyph(number) => {
+            let node = editor.selected();
+            drop(editor.apply(Edit::ToggleGlyph {
+                node,
+                glyph: Glyph(number),
+            }));
+        }
+        Op::Tag(kind, value) => apply_tag(editor, kind, value),
+        Op::Start(index) => {
+            drop(editor.apply(Edit::ReplaceStart(start_for(index))));
+        }
+        Op::Shape(index) => apply_shape(editor, index),
+    }
+}
+
+fn apply_play(editor: &mut Editor, index: u16) {
+    let selected = editor.selected();
+    let Some(node) = editor.tree().node(selected) else {
+        return;
+    };
+    let moves: Vec<Move> = node.position().legal_moves().iter().copied().collect();
+    if let Some(mv) = moves.get(usize::from(index) % moves.len().max(1)).copied() {
+        drop(editor.apply(Edit::Play(Step::Move(mv))));
+    }
+}
+
+fn apply_null(editor: &mut Editor) {
+    let selected = editor.selected();
+    let checked = editor
+        .tree()
+        .node(selected)
+        .is_some_and(|node| node.position().is_check());
+    if !checked {
+        drop(editor.apply(Edit::Play(Step::Null)));
+    }
+}
+
+fn apply_tag(editor: &mut Editor, kind: u8, value: String) {
+    let name = ["Event", "White", "Custom", "X1", "Black"][usize::from(kind) % 5];
+    drop(editor.apply(Edit::SetTag {
+        name: name.to_owned(),
+        value,
+    }));
+}
+
+fn apply_shape(editor: &mut Editor, index: u8) {
+    let node = editor.selected();
+    let from = Square::B2;
+    let to = (index % 2 == 0).then_some(Square::C3);
+    let brush = [
+        ShapeBrush::Green,
+        ShapeBrush::Red,
+        ShapeBrush::Yellow,
+        ShapeBrush::Blue,
+    ][usize::from(index) % 4];
+    drop(editor.apply(Edit::SetShapes {
+        node,
+        shapes: vec![Shape { from, to, brush }],
+    }));
+}
+
+fn build_tree(ops: &[Op]) -> GameTree {
+    let mut editor = Editor::new(GameTree::new(StartPosition::standard()));
+    for op in ops {
+        apply(&mut editor, op.clone());
+    }
+    editor.into_tree()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    #[test]
+    fn random_trees_round_trip_through_storage(ops in prop::collection::vec(op(), 0..20)) {
+        let tree = build_tree(&ops);
+        let stored = encode_tree(&tree).unwrap();
+        prop_assert_eq!(stored.to_tree().unwrap(), tree.clone());
+        let pgn = stored.to_pgn().unwrap();
+        prop_assert_eq!(parse_game(&pgn).tree, tree);
+    }
+}
+
+#[test]
+fn node_id_and_step_sentinels_are_usable_in_tests() {
+    let id = NodeId::root();
+    assert_eq!(id.to_string(), "0");
+}
