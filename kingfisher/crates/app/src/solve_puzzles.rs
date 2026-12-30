@@ -1,9 +1,13 @@
 //! Puzzle databases and solving sessions.
 
+mod apply_action;
 mod calculate_range;
 mod describe_filter;
+mod describe_progress;
 mod describe_puzzle;
 mod describe_session;
+mod describe_snapshot;
+mod describe_tab;
 mod error;
 mod open_session;
 mod port;
@@ -15,6 +19,7 @@ mod show_hint;
 mod store_session;
 mod store_settings;
 mod submit_move;
+mod write_puzzle_pgn;
 mod write_session;
 
 #[cfg(test)]
@@ -25,10 +30,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::remember_choice::ChoiceStore;
+
 pub use describe_filter::{PuzzleFilter, RatingRange};
+pub use describe_progress::{HISTORY_LIMIT, PuzzleProgress, PuzzleResultRecord};
 pub use describe_puzzle::{Puzzle, PuzzleDatabaseInfo, PuzzleId, Rating, ThemeCount};
 pub use describe_session::{
     Attempt, EndReason, HintStep, MoveResult, PlayedMove, PuzzleOutcome, PuzzleSession, PuzzleState,
+};
+pub use describe_tab::{
+    PuzzleAction, PuzzleBoardSnapshot, PuzzleEffect, PuzzleSnapshot, PuzzleTabPhase,
 };
 pub use error::SolvePuzzlesError;
 pub use open_session::{OpenPuzzleRequest, OpenPuzzleResult};
@@ -98,6 +109,22 @@ pub struct SolvePuzzles {
     pub(super) delete_job: u64,
     pub(super) database_epoch: u64,
     pub(super) filter_epoch: u64,
+    pub(super) store: Option<Arc<dyn ChoiceStore>>,
+    pub(super) tab_error: Option<SolvePuzzlesError>,
+    pub(super) save_error: Option<SolvePuzzlesError>,
+    pub(super) loading_open: bool,
+    pub(super) loading_next: bool,
+    pub(super) loading_delete: bool,
+    pub(super) started_at: Option<Duration>,
+    pub(super) last_now: Duration,
+    pub(super) last_attempt: Option<Attempt>,
+    pub(super) solution_cursor: Option<usize>,
+    pub(super) opponent_moving: bool,
+    pub(super) queued_move: Option<String>,
+    pub(super) last_elapsed_ms: u64,
+    pub(super) save_retry_at: Option<Duration>,
+    pub(super) next_seed: u64,
+    pub(super) wrong_move_at: Option<Duration>,
 }
 
 impl SolvePuzzles {
@@ -119,6 +146,22 @@ impl SolvePuzzles {
             delete_job: 0,
             database_epoch: 0,
             filter_epoch: 0,
+            store: None,
+            tab_error: None,
+            save_error: None,
+            loading_open: false,
+            loading_next: false,
+            loading_delete: false,
+            started_at: None,
+            last_now: Duration::ZERO,
+            last_attempt: None,
+            solution_cursor: None,
+            opponent_moving: false,
+            queued_move: None,
+            last_elapsed_ms: 0,
+            save_retry_at: None,
+            next_seed: 1,
+            wrong_move_at: None,
         }
     }
 

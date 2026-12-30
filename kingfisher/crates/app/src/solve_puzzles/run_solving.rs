@@ -148,6 +148,12 @@ impl SolvePuzzles {
         }
         self.settings.range = filter.range;
         self.writer.changed(Some(now));
+        self.started_at = Some(now);
+        self.last_elapsed_ms = 0;
+        self.last_attempt = self
+            .open
+            .as_ref()
+            .and_then(|open| open.session.state().attempt().cloned());
         Ok(())
     }
 
@@ -176,13 +182,18 @@ impl SolvePuzzles {
         uci: &str,
         now: Duration,
     ) -> Result<MoveResult, SolvePuzzlesError> {
+        let elapsed = self.elapsed_at(now);
         let open = self.open.as_mut().ok_or(SolvePuzzlesError::NoDatabase)?;
-        let result = submit_move::submit_move(&mut open.session, uci)?;
+        let result = submit_move::submit_move(&mut open.session, uci, elapsed)?;
         let ends = matches!(
             result,
             MoveResult::Wrong | MoveResult::Correct { finished: true }
         );
         self.writer.changed(ends.then_some(now));
+        if ends {
+            self.last_elapsed_ms = super::describe_tab::duration_ms(elapsed);
+        }
+        self.last_attempt = open.session.state().attempt().cloned();
         Ok(result)
     }
 
@@ -193,10 +204,15 @@ impl SolvePuzzles {
     ///
     /// Returns a typed error when no puzzle is waiting.
     pub fn hint(&mut self, now: Duration) -> Result<HintStep, SolvePuzzlesError> {
+        let elapsed = self.elapsed_at(now);
         let open = self.open.as_mut().ok_or(SolvePuzzlesError::NoDatabase)?;
-        let step = show_hint::use_hint(&mut open.session)?;
+        let step = show_hint::use_hint(&mut open.session, elapsed)?;
         self.writer
             .changed((step == HintStep::Solution).then_some(now));
+        if step == HintStep::Solution {
+            self.last_elapsed_ms = super::describe_tab::duration_ms(elapsed);
+        }
+        self.last_attempt = open.session.state().attempt().cloned();
         Ok(step)
     }
 
@@ -206,9 +222,12 @@ impl SolvePuzzles {
     ///
     /// Returns a typed error when no attempt is open.
     pub fn reveal_solution(&mut self, now: Duration) -> Result<(), SolvePuzzlesError> {
+        let elapsed = self.elapsed_at(now);
         let open = self.open.as_mut().ok_or(SolvePuzzlesError::NoDatabase)?;
-        show_hint::reveal_solution(&mut open.session)?;
+        show_hint::reveal_solution(&mut open.session, elapsed)?;
         self.writer.changed(Some(now));
+        self.last_elapsed_ms = super::describe_tab::duration_ms(elapsed);
+        self.last_attempt = open.session.state().attempt().cloned();
         Ok(())
     }
 
@@ -221,7 +240,14 @@ impl SolvePuzzles {
         let open = self.open.as_mut().ok_or(SolvePuzzlesError::NoDatabase)?;
         show_hint::replay(&mut open.session)?;
         self.writer.changed(None);
+        self.last_attempt = open.session.state().attempt().cloned();
         Ok(())
+    }
+
+    pub(super) fn elapsed_at(&self, now: Duration) -> Duration {
+        self.started_at
+            .map(|started| now.saturating_sub(started))
+            .unwrap_or_default()
     }
 
     /// Starts the whole session over with a new seed and no recorded results.
@@ -233,6 +259,11 @@ impl SolvePuzzles {
         let open = self.open.as_mut().ok_or(SolvePuzzlesError::NoDatabase)?;
         open.session.start_over(seed);
         self.writer.changed(Some(now));
+        self.last_attempt = None;
+        self.started_at = None;
+        self.last_elapsed_ms = 0;
+        self.solution_cursor = None;
+        self.tab_error = None;
         Ok(())
     }
 }

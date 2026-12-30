@@ -1,0 +1,198 @@
+//! The tab value, actions, effects and immutable snapshots for the puzzle view.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use shakmaty::{Chess, Color, Square};
+
+use super::SessionNotice;
+use super::describe_filter::PuzzleFilter;
+use super::describe_progress::{PuzzleProgress, PuzzleResultRecord};
+use super::describe_puzzle::{PuzzleDatabaseInfo, PuzzleId, Rating};
+use super::describe_session::{EndReason, HintStep, PlayedMove, PuzzleOutcome};
+use super::error::SolvePuzzlesError;
+use super::open_session::{OpenPuzzleRequest, OpenPuzzleResult};
+use super::request_delete::{DeletePuzzleRequest, DeletePuzzleResult};
+use super::request_next::{NextPuzzleRequest, NextPuzzleResult};
+use super::store_settings::PuzzleSettings;
+use super::write_session::{SessionWriteRequest, SessionWriteResult};
+
+/// One user or job action applied to a puzzle tab.
+pub enum PuzzleAction {
+    /// Start opening a database from this path.
+    OpenDatabase(PathBuf),
+    /// Feed back a finished open job.
+    OpenResult(OpenPuzzleResult),
+    /// Finish the opponent's first-move animation.
+    FinishOpponentMove,
+    /// Ask for the next puzzle.
+    Next,
+    /// Feed back a finished next-puzzle job.
+    NextResult(NextPuzzleResult),
+    /// Submit a move in UCI or SAN notation.
+    SubmitMove(String),
+    /// Advance the hint one step.
+    Hint,
+    /// Show the whole solution.
+    RevealSolution,
+    /// Restart the current puzzle.
+    Replay,
+    /// Step one move back in the solved line.
+    ReplayBack,
+    /// Step one move forward in the solved line.
+    ReplayForward,
+    /// Go to the start position of the solved line.
+    ReplayStart,
+    /// Go to the end of the solved line.
+    ReplayEnd,
+    /// Clear every result and start a fresh order.
+    StartOver,
+    /// Open a puzzle from the result history.
+    OpenHistory(usize),
+    /// Apply a new rating and theme filter.
+    SetFilter(PuzzleFilter),
+    /// Replace the stored settings.
+    SetSettings(PuzzleSettings),
+    /// Build a game from the current puzzle for analysis.
+    Analyse,
+    /// Delete the open database and its session.
+    DeleteDatabase,
+    /// Feed back a finished delete job.
+    DeleteResult(DeletePuzzleResult),
+    /// Flush pending session bytes immediately.
+    SaveNow,
+    /// Advance timers: debounced writes and closed-session retries.
+    Timer,
+    /// Close the open database and hand out its last write.
+    Close,
+    /// Feed back a finished session write.
+    WriteResult(SessionWriteResult),
+    /// Clear the visible action error.
+    DismissError,
+    /// Clear the current session notice.
+    DismissNotice,
+    /// Retry a failed session save now.
+    RetrySave,
+}
+
+/// Work the owner must run outside the UI thread.
+pub enum PuzzleEffect {
+    /// Open a database and read its session.
+    Open(OpenPuzzleRequest),
+    /// Fetch the next puzzle.
+    Next(NextPuzzleRequest),
+    /// Delete the database and its session.
+    Delete(DeletePuzzleRequest),
+    /// Store the session bytes.
+    Write(SessionWriteRequest),
+    /// Open a game built from the current puzzle.
+    OpenGame {
+        /// PGN text with the puzzle position and main line.
+        pgn: String,
+    },
+}
+
+/// Where the visible puzzle currently is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PuzzleTabPhase {
+    /// No database is open.
+    NoDatabase,
+    /// A database is being opened.
+    Opening,
+    /// A database is open and a puzzle is shown or loading.
+    Solving,
+    /// The database is being deleted.
+    Deleting,
+    /// No puzzle is active because the session ended for this reason.
+    Ended(EndReason),
+}
+
+/// What the board currently shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PuzzleBoardSnapshot {
+    /// Puzzle identifier.
+    pub id: PuzzleId,
+    /// Position on the board.
+    pub position: Chess,
+    /// Squares of the last move, when one is shown.
+    pub last_move: Option<(Square, Square)>,
+    /// Side to move in the shown position.
+    pub turn: Color,
+    /// Side the solver plays.
+    pub solver: Color,
+    /// Moves played so far.
+    pub played: Vec<PlayedMove>,
+    /// Hint step currently shown.
+    pub hint: HintStep,
+    /// Piece-hint square, for the source of the expected move.
+    pub hint_piece: Option<Square>,
+    /// Target square of the expected move.
+    pub hint_target: Option<Square>,
+    /// Recorded result of the current puzzle, if finished.
+    pub outcome: Option<PuzzleOutcome>,
+    /// Rating to show, hidden until the result when requested.
+    pub rating: Option<Rating>,
+    /// Themes to show, hidden until the result when requested.
+    pub themes: Vec<String>,
+    /// Full solution moves in UCI notation.
+    pub solution: Arc<Vec<String>>,
+    /// Position in the solution line during replay.
+    pub replaying: Option<usize>,
+}
+
+/// Immutable view state shared as one `Arc` per render.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PuzzleSnapshot {
+    /// Open database, if any.
+    pub database: Option<PathBuf>,
+    /// Summary of the open database.
+    pub info: Option<PuzzleDatabaseInfo>,
+    /// Remembered settings.
+    pub settings: PuzzleSettings,
+    /// Active filter.
+    pub filter: PuzzleFilter,
+    /// Current tab phase.
+    pub phase: PuzzleTabPhase,
+    /// Board content, when a puzzle is shown.
+    pub board: Option<PuzzleBoardSnapshot>,
+    /// Aggregate numbers.
+    pub progress: PuzzleProgress,
+    /// Recent results, newest first.
+    pub history: Arc<Vec<PuzzleResultRecord>>,
+    /// Action error currently shown.
+    pub error: Option<SolvePuzzlesError>,
+    /// Session save error currently shown.
+    pub save_error: Option<SolvePuzzlesError>,
+    /// File or damaged-puzzle notice.
+    pub notice: Option<SessionNotice>,
+    /// Whether an open job is running.
+    pub loading_open: bool,
+    /// Whether a next-puzzle job is running.
+    pub loading_next: bool,
+    /// Whether a delete job is running.
+    pub loading_delete: bool,
+    /// Whether the opponent's first move is still being animated.
+    pub opponent_moving: bool,
+    /// A move received during the opponent animation and queued for later.
+    pub queued_move: Option<String>,
+    /// Whether a wrong move is still waiting to be taken back.
+    pub wrong_move_pending: bool,
+    /// When a wrong move will be taken back, if one is waiting.
+    pub takeback_at_ms: Option<u64>,
+    /// Whether the session has unsaved changes.
+    pub save_pending: bool,
+    /// Whether a failed save can be retried now.
+    pub can_retry_save: bool,
+    /// Time spent on the current attempt at the last apply.
+    pub elapsed_ms: u64,
+    /// Last applied timestamp.
+    pub now_ms: u64,
+    /// Next scheduled save timer, if any.
+    pub save_deadline_ms: Option<u64>,
+}
+
+/// Milliseconds in a duration, saturating at `u64::MAX`.
+pub(super) fn duration_ms(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}

@@ -1,5 +1,7 @@
 //! Judges and applies the player's move in a waiting puzzle.
 
+use std::time::Duration;
+
 use kingfisher_domain::solve_puzzles::{MoveJudgement, judge_move, parse_move};
 use shakmaty::Position;
 
@@ -17,6 +19,7 @@ use super::error::SolvePuzzlesError;
 pub(super) fn submit_move(
     session: &mut PuzzleSession,
     uci: &str,
+    elapsed: Duration,
 ) -> Result<MoveResult, SolvePuzzlesError> {
     let PuzzleState::Waiting(attempt) = &session.state else {
         return Err(SolvePuzzlesError::NotWaiting);
@@ -37,11 +40,11 @@ pub(super) fn submit_move(
     next.hint = super::describe_session::HintStep::None;
     match judgement {
         MoveJudgement::Wrong => {
-            session.record(next.puzzle.id.clone(), PuzzleOutcome::Failed);
+            session.record_result(next.puzzle.clone(), PuzzleOutcome::Failed, elapsed);
             session.state = PuzzleState::Failed(next);
             Ok(MoveResult::Wrong)
         }
-        MoveJudgement::Correct { checkmate } => finish_correct(session, next, checkmate),
+        MoveJudgement::Correct { checkmate } => finish_correct(session, next, checkmate, elapsed),
     }
 }
 
@@ -49,10 +52,11 @@ fn finish_correct(
     session: &mut PuzzleSession,
     mut attempt: Attempt,
     checkmate: bool,
+    elapsed: Duration,
 ) -> Result<MoveResult, SolvePuzzlesError> {
     let finished = checkmate || attempt.played.len() >= attempt.line.len();
     if finished {
-        finish_solved(session, attempt);
+        finish_solved(session, attempt, elapsed);
         return Ok(MoveResult::Correct { finished: true });
     }
     let reply_index = attempt.played.len();
@@ -70,15 +74,15 @@ fn finish_correct(
         uci: canonical_uci(reply),
     });
     if attempt.played.len() >= attempt.line.len() {
-        finish_solved(session, attempt);
+        finish_solved(session, attempt, elapsed);
         return Ok(MoveResult::Correct { finished: true });
     }
     session.state = PuzzleState::Waiting(attempt);
     Ok(MoveResult::Correct { finished: false })
 }
 
-fn finish_solved(session: &mut PuzzleSession, attempt: Attempt) {
+fn finish_solved(session: &mut PuzzleSession, attempt: Attempt, elapsed: Duration) {
     let outcome = solved_outcome(&attempt);
-    session.record(attempt.puzzle.id.clone(), outcome);
+    session.record_result(attempt.puzzle.clone(), outcome, elapsed);
     session.state = PuzzleState::Solved(attempt);
 }

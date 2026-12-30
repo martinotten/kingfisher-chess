@@ -201,3 +201,132 @@ fn error_messages_name_the_failure() {
             .contains("detail")
     );
 }
+
+fn tab_flow() -> ImportPuzzlesFlow {
+    ImportPuzzlesFlow::new(Arc::new(FakeImporter {
+        result: Ok(ImportSummary::default()),
+        events: Vec::new(),
+        seen: Arc::new(Mutex::new(Vec::new())),
+    }))
+}
+
+#[test]
+fn acceptance_import_reports_progress_cancel_and_opens_the_finished_database() {
+    let mut flow = tab_flow();
+    assert_eq!(flow.snapshot().phase, super::ImportTabPhase::Idle);
+    let effects = flow.apply(super::ImportAction::Start(request()), Duration::ZERO);
+    assert!(matches!(
+        effects.as_slice(),
+        [super::ImportEffect::Start { job: 1, .. }]
+    ));
+    let started = flow.snapshot();
+    assert_eq!(started.phase, super::ImportTabPhase::Importing);
+    assert_eq!(started.source, Some(PathBuf::from("/tmp/puzzles.csv")));
+    assert_eq!(started.target, Some(PathBuf::from("/tmp/puzzles.duckdb")));
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::Progress(ImportProgress {
+                bytes_read: 2 * 1024 * 1024,
+                puzzles: 12,
+                invalid_lines: 1,
+            }),
+        },
+        Duration::from_millis(10),
+    );
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::InvalidLine(invalid()),
+        },
+        Duration::from_millis(20),
+    );
+    // Updates of older or newer jobs are dropped.
+    flow.apply(
+        super::ImportAction::Update {
+            job: 9,
+            update: ImportUpdate::Progress(ImportProgress::default()),
+        },
+        Duration::from_millis(30),
+    );
+    let running = flow.snapshot();
+    assert_eq!(running.progress.bytes_read, 2 * 1024 * 1024);
+    assert_eq!(running.progress.puzzles, 12);
+    assert_eq!(running.invalid_lines.as_slice(), &[invalid()]);
+
+    let summary = ImportSummary {
+        bytes_read: 3 * 1024 * 1024,
+        puzzles: 20,
+        invalid_lines: 2,
+    };
+    let effects = flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::Finished(Ok(summary)),
+        },
+        Duration::from_millis(40),
+    );
+    assert_eq!(
+        effects,
+        vec![super::ImportEffect::OpenDatabase(PathBuf::from(
+            "/tmp/puzzles.duckdb"
+        ))]
+    );
+    let done = flow.snapshot();
+    assert_eq!(done.phase, super::ImportTabPhase::Succeeded(summary));
+    assert_eq!(done.progress.puzzles, 20);
+    assert_eq!(done.progress.bytes_read, 3 * 1024 * 1024);
+
+    // Cancelling is visible immediately and stale results cannot resurrect the job.
+    let effects = flow.apply(
+        super::ImportAction::Start(request()),
+        Duration::from_millis(50),
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [super::ImportEffect::Start { job: 2, .. }]
+    ));
+    flow.apply(super::ImportAction::Cancel, Duration::from_millis(60));
+    assert_eq!(flow.snapshot().phase, super::ImportTabPhase::Cancelled);
+    flow.apply(
+        super::ImportAction::Update {
+            job: 2,
+            update: ImportUpdate::Finished(Ok(summary)),
+        },
+        Duration::from_millis(70),
+    );
+    assert_eq!(flow.snapshot().phase, super::ImportTabPhase::Cancelled);
+
+    let effects = flow.apply(
+        super::ImportAction::Start(request()),
+        Duration::from_millis(80),
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [super::ImportEffect::Start { job: 3, .. }]
+    ));
+    flow.apply(
+        super::ImportAction::Update {
+            job: 3,
+            update: ImportUpdate::Finished(Err(ImportPuzzlesError::DiskFull(PathBuf::from(
+                "/tmp/puzzles.duckdb",
+            )))),
+        },
+        Duration::from_millis(90),
+    );
+    assert!(matches!(
+        flow.snapshot().phase,
+        super::ImportTabPhase::Failed(ImportPuzzlesError::DiskFull(_))
+    ));
+    let bad = request();
+    let bad = ImportRequest {
+        source: PathBuf::new(),
+        ..bad
+    };
+    let effects = flow.apply(super::ImportAction::Start(bad), Duration::from_millis(100));
+    assert!(effects.is_empty());
+    assert!(matches!(
+        flow.snapshot().phase,
+        super::ImportTabPhase::Failed(ImportPuzzlesError::InvalidTarget)
+    ));
+}

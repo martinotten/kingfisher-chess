@@ -20,8 +20,15 @@ pub struct PuzzleSettings {
     pub themes: Vec<String>,
     /// Adjust the rating range after every result.
     pub progressive: bool,
-    /// Hide the rating until a puzzle ends.
+    /// Hide the rating and themes until a puzzle ends.
     pub hide_rating: bool,
+    /// Jump to the next puzzle as soon as one is solved.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto_next: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl PuzzleSettings {
@@ -69,6 +76,17 @@ fn settings_choice() -> Choice<PuzzleSettings> {
 }
 
 impl SolvePuzzles {
+    /// Attaches the choice store used to persist settings from tab actions.
+    pub fn with_store(mut self, store: std::sync::Arc<dyn ChoiceStore>) -> Self {
+        self.store = Some(store);
+        self
+    }
+
+    /// Attaches the choice store used to persist settings from tab actions.
+    pub fn attach_store(&mut self, store: std::sync::Arc<dyn ChoiceStore>) {
+        self.store = Some(store);
+    }
+
     /// Reads remembered settings into the flow without touching the session.
     pub fn load_settings(&mut self, store: &dyn ChoiceStore) -> SettingsLoad {
         let loaded = PuzzleSettings::load(store);
