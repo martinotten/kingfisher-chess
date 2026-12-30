@@ -2,42 +2,12 @@
 
 use super::describe_request::{ExplorePositionRequest, PositionStats};
 use super::error::ExplorePositionError;
-use kingfisher_domain::game_tree::Outcome;
-
-/// Stable id of a database game shown by the explorer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ExploreGameId(pub u64);
-
-/// One game below the explored position.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ExploreGame {
-    /// Game id.
-    pub id: ExploreGameId,
-    /// White player.
-    pub white: Option<String>,
-    /// White Elo.
-    pub white_rating: Option<i32>,
-    /// Black player.
-    pub black: Option<String>,
-    /// Black Elo.
-    pub black_rating: Option<i32>,
-    /// Date text.
-    pub date: Option<String>,
-    /// Result.
-    pub result: Outcome,
-    /// Plies of the game.
-    pub ply_count: u32,
-    /// First ply where the position appeared.
-    pub matched_ply: Option<u32>,
-}
-
 /// Everything the position explorer shows for one board position.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExplorePositionState {
     request: Option<ExplorePositionRequest>,
     stats: Option<PositionStats>,
     previous: Option<PositionStats>,
-    games: Vec<ExploreGame>,
     error: Option<ExplorePositionError>,
     running: bool,
     stale: bool,
@@ -94,16 +64,6 @@ impl ExplorePositionState {
         self.generation
     }
 
-    /// Games reaching the shown position, as listed below the move statistics.
-    pub fn games(&self) -> &[ExploreGame] {
-        &self.games
-    }
-
-    /// Replaces the game list for the current request.
-    pub fn set_games(&mut self, games: Vec<ExploreGame>) {
-        self.games = games;
-    }
-
     /// Begins a new exploration, keeping old numbers for the dimmed transition.
     pub fn begin(&mut self, request: ExplorePositionRequest) -> (u64, ExplorePositionRequest) {
         self.generation = self.generation.wrapping_add(1);
@@ -111,7 +71,6 @@ impl ExplorePositionState {
             self.previous = Some(stats);
         }
         self.request = Some(request.clone());
-        self.games.clear();
         self.error = None;
         self.running = true;
         self.stale = true;

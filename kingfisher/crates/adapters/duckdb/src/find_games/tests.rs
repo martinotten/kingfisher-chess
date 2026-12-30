@@ -1273,6 +1273,7 @@ fn internal_queries_convert_engine_errors_and_cancellation() {
         .execute_batch("DROP TABLE games; CHECKPOINT;")
         .unwrap();
     let bad_search = SearchDatabase {
+        _lease: None,
         connection: Connection::open(&db).unwrap(),
         cutoff: 1,
         boundary: 0,

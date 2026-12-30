@@ -1,5 +1,6 @@
 #![allow(
     clippy::cognitive_complexity,
+    clippy::excessive_nesting,
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "each test drives several real key and mouse interactions in sequence"
@@ -14,28 +15,35 @@ use gpui::{
     Modifiers, TestAppContext, VisualTestContext,
 };
 use kingfisher_app::browse_databases::{
-    DatabaseCreateForm, DatabaseCreated, DatabaseDamage, DatabaseDamageKind, DatabaseEntry,
-    DatabaseExportProgress, DatabaseExportRequest, DatabaseExportSummary, DatabaseImportPhase,
-    DatabaseImportProgress, DatabaseImportRequest, DatabaseImportSummary, ManageDatabasesError,
-    ManageDatabasesState,
+    DatabaseFile, DatabaseInfo, ManageDatabasesError, ManageDatabasesState,
 };
+use kingfisher_app::create_database::CreateDatabaseRequest;
+use kingfisher_app::export_games::{ExportGamesState, ExportProgress};
+use kingfisher_app::import_games::{Damage, DamageKind, ImportPhase, ImportProgress};
 
-use super::{ManageDatabasesAccess, ManageDatabasesEvent, ManageDatabasesView};
+use super::{
+    BrowseDatabasesState, ManageDatabasesAccess, ManageDatabasesEvent, ManageDatabasesView,
+};
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::translate_text::Language;
 
 struct Fixture {
     view: Entity<ManageDatabasesView>,
-    state: Rc<RefCell<ManageDatabasesState>>,
+    state: Rc<RefCell<BrowseDatabasesState>>,
     events: Rc<RefCell<Vec<ManageDatabasesEvent>>>,
 }
 
-fn entry(name: &str, title: &str, games: u64) -> DatabaseEntry {
-    DatabaseEntry {
-        path: PathBuf::from(format!("/tmp/db/{name}.duckdb")),
+fn file(path: &str) -> DatabaseFile {
+    DatabaseFile {
+        path: PathBuf::from(path),
+        bytes: 2 * 1024 * 1024,
+    }
+}
+
+fn info(title: &str, games: u64) -> DatabaseInfo {
+    DatabaseInfo {
         title: title.into(),
         description: "Test".into(),
-        bytes: 2 * 1024 * 1024,
         games,
         players: 42,
         first_year: Some(2023),
@@ -43,19 +51,28 @@ fn entry(name: &str, title: &str, games: u64) -> DatabaseEntry {
     }
 }
 
-fn ready_state() -> ManageDatabasesState {
-    let mut state = ManageDatabasesState::new(PathBuf::from("/tmp/db"));
-    let generation = state.begin_list();
-    assert!(state.finish_list(
+fn ready_state() -> BrowseDatabasesState {
+    let mut catalog = ManageDatabasesState::new(PathBuf::from("/tmp/db"));
+    let generation = catalog.begin_list();
+    assert!(catalog.finish_list(
         generation,
-        Ok(vec![entry("a", "Alpha", 10), entry("b", "Beta", 20),])
+        Ok(vec![file("/tmp/db/a.duckdb"), file("/tmp/db/b.duckdb")])
     ));
-    state
+    let first = catalog.next_inspection().expect("inspect a");
+    catalog.finish_inspection(&first, Ok(info("Alpha", 10)));
+    let second = catalog.next_inspection().expect("inspect b");
+    catalog.finish_inspection(&second, Ok(info("Beta", 20)));
+    BrowseDatabasesState {
+        catalog,
+        create: Default::default(),
+        import: Default::default(),
+        export: Default::default(),
+    }
 }
 
 fn open(
     cx: &mut TestAppContext,
-    initial: ManageDatabasesState,
+    initial: BrowseDatabasesState,
 ) -> (Fixture, &mut VisualTestContext) {
     cx.update(|cx| {
         apply_theme(cx, ThemeSettings::default(), false);
@@ -101,8 +118,29 @@ fn refresh(fixture: &Fixture, visual: &mut VisualTestContext) {
     draw(visual);
 }
 
+fn key_event(key: &str) -> KeyDownEvent {
+    KeyDownEvent {
+        keystroke: Keystroke {
+            modifiers: Modifiers::none(),
+            key: key.to_owned(),
+            key_char: None,
+        },
+        is_held: false,
+        prefer_character_input: false,
+    }
+}
+
+fn press_key(fixture: &Fixture, visual: &mut VisualTestContext, key: &str) {
+    let event = key_event(key);
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.on_game_key(&event, window, cx);
+        });
+    });
+}
+
 #[gpui::test]
-async fn list_keys_and_mouse_select_open_and_start_operations(cx: &mut TestAppContext) {
+async fn list_keys_mouse_select_open_and_toolbar_actions_work(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, ready_state());
     let row = visual.debug_bounds("manage-row-1").expect("second row");
     visual.simulate_click(row.center(), Modifiers::none());
@@ -119,7 +157,7 @@ async fn list_keys_and_mouse_select_open_and_start_operations(cx: &mut TestAppCo
             .view
             .update(cx, |view, cx| view.focus_list(window, cx));
     });
-    visual.simulate_keystrokes("home end enter");
+    visual.simulate_keystrokes("down up other home end enter");
     assert_eq!(
         fixture.events.borrow().last(),
         Some(&ManageDatabasesEvent::OpenDatabase(PathBuf::from(
@@ -130,62 +168,46 @@ async fn list_keys_and_mouse_select_open_and_start_operations(cx: &mut TestAppCo
     fixture
         .state
         .borrow_mut()
+        .catalog
         .select(std::path::Path::new("/tmp/db/a.duckdb"));
     refresh(&fixture, visual);
-    let open = visual.debug_bounds("manage-open").expect("open button");
-    visual.simulate_click(open.center(), Modifiers::none());
-    assert_eq!(
-        fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::OpenDatabase(PathBuf::from(
-            "/tmp/db/a.duckdb"
-        )))
-    );
-    let import = visual.debug_bounds("manage-import").expect("import button");
-    visual.simulate_click(import.center(), Modifiers::none());
-    assert_eq!(
-        fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::Import(PathBuf::from(
-            "/tmp/db/a.duckdb"
-        )))
-    );
-    let export = visual.debug_bounds("manage-export").expect("export button");
-    visual.simulate_click(export.center(), Modifiers::none());
-    assert_eq!(
-        fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::Export(PathBuf::from(
-            "/tmp/db/a.duckdb"
-        )))
-    );
-
-    let rename = visual.debug_bounds("manage-rename").expect("rename button");
-    visual.simulate_click(rename.center(), Modifiers::none());
-    assert_eq!(
-        fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::AskRename(PathBuf::from(
-            "/tmp/db/a.duckdb"
-        )))
-    );
-    let remove_button = visual.debug_bounds("manage-remove").expect("remove button");
-    visual.simulate_click(remove_button.center(), Modifiers::none());
-    assert_eq!(
-        fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::AskRemove(PathBuf::from(
-            "/tmp/db/a.duckdb"
-        )))
-    );
-    let refresh_button = visual
-        .debug_bounds("manage-refresh")
-        .expect("refresh button");
+    for (id, expected) in [
+        (
+            "manage-open",
+            ManageDatabasesEvent::OpenDatabase(PathBuf::from("/tmp/db/a.duckdb")),
+        ),
+        (
+            "manage-import",
+            ManageDatabasesEvent::Import(PathBuf::from("/tmp/db/a.duckdb")),
+        ),
+        (
+            "manage-export",
+            ManageDatabasesEvent::Export(PathBuf::from("/tmp/db/a.duckdb")),
+        ),
+        (
+            "manage-rename",
+            ManageDatabasesEvent::AskRename(PathBuf::from("/tmp/db/a.duckdb")),
+        ),
+        (
+            "manage-remove",
+            ManageDatabasesEvent::AskRemove(PathBuf::from("/tmp/db/a.duckdb")),
+        ),
+    ] {
+        let button = visual.debug_bounds(id).expect("toolbar action");
+        visual.simulate_click(button.center(), Modifiers::none());
+        assert_eq!(fixture.events.borrow().last(), Some(&expected));
+    }
+    let refresh_button = visual.debug_bounds("manage-refresh").expect("refresh");
     visual.simulate_click(refresh_button.center(), Modifiers::none());
     assert_eq!(
         fixture.events.borrow().last(),
         Some(&ManageDatabasesEvent::Refresh)
     );
+
     let events = fixture.events.borrow().len();
     visual.update(|_, cx| {
-        fixture.view.update(cx, |view, cx| {
-            view.state.as_mut().expect("state").clear_selection();
-            view.emit(ManageDatabasesEvent::Refresh, cx);
+        fixture.view.update(cx, |view, _| {
+            view.state.as_mut().expect("catalog").clear_selection();
         });
     });
     for id in [
@@ -195,10 +217,10 @@ async fn list_keys_and_mouse_select_open_and_start_operations(cx: &mut TestAppCo
         "manage-rename",
         "manage-remove",
     ] {
-        let button = visual.debug_bounds(id).expect("toolbar button");
+        let button = visual.debug_bounds(id).expect("disabled action");
         visual.simulate_click(button.center(), Modifiers::none());
     }
-    assert_eq!(fixture.events.borrow().len(), events + 1);
+    assert_eq!(fixture.events.borrow().len(), events);
 }
 
 #[gpui::test]
@@ -207,22 +229,13 @@ async fn remove_question_and_rename_form_require_confirmation(cx: &mut TestAppCo
     fixture
         .state
         .borrow_mut()
+        .catalog
         .select(std::path::Path::new("/tmp/db/a.duckdb"));
-    refresh(&fixture, visual);
-    let remove = visual.debug_bounds("manage-remove").expect("remove button");
-    visual.simulate_click(remove.center(), Modifiers::none());
-    assert_eq!(
-        fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::AskRemove(PathBuf::from(
-            "/tmp/db/a.duckdb"
-        )))
-    );
-    assert!(
-        fixture
-            .state
-            .borrow_mut()
-            .ask_remove(std::path::Path::new("/tmp/db/a.duckdb"))
-    );
+    fixture
+        .state
+        .borrow_mut()
+        .catalog
+        .ask_remove(std::path::Path::new("/tmp/db/a.duckdb"));
     refresh(&fixture, visual);
     let confirm = visual
         .debug_bounds("manage-remove-confirm")
@@ -232,13 +245,26 @@ async fn remove_question_and_rename_form_require_confirmation(cx: &mut TestAppCo
         fixture.events.borrow().last(),
         Some(&ManageDatabasesEvent::ConfirmRemove)
     );
-
-    assert!(
-        fixture
-            .state
-            .borrow_mut()
-            .ask_rename(std::path::Path::new("/tmp/db/a.duckdb"))
+    fixture
+        .state
+        .borrow_mut()
+        .catalog
+        .ask_remove(std::path::Path::new("/tmp/db/a.duckdb"));
+    refresh(&fixture, visual);
+    let cancel = visual
+        .debug_bounds("manage-remove-cancel")
+        .expect("cancel remove");
+    visual.simulate_click(cancel.center(), Modifiers::none());
+    assert_eq!(
+        fixture.events.borrow().last(),
+        Some(&ManageDatabasesEvent::CancelRemove)
     );
+
+    fixture
+        .state
+        .borrow_mut()
+        .catalog
+        .ask_rename(std::path::Path::new("/tmp/db/a.duckdb"));
     refresh(&fixture, visual);
     visual.update(|window, cx| {
         fixture.view.update(cx, |view, cx| {
@@ -250,12 +276,24 @@ async fn remove_question_and_rename_form_require_confirmation(cx: &mut TestAppCo
     visual.simulate_keystrokes("x");
     assert_eq!(
         fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::RenameEdited("a.duckdbx".into()))
+        Some(&ManageDatabasesEvent::RenameEdited("ax".into()))
     );
+    fixture.state.borrow_mut().catalog.edit_rename("CON".into());
+    assert!(
+        fixture
+            .state
+            .borrow_mut()
+            .catalog
+            .confirm_rename()
+            .is_none()
+    );
+    refresh(&fixture, visual);
+    assert!(visual.debug_bounds("manage-rename-problem").is_some());
     fixture
         .state
         .borrow_mut()
-        .edit_rename("renamed.duckdb".into());
+        .catalog
+        .edit_rename("renamed".into());
     refresh(&fixture, visual);
     let save = visual
         .debug_bounds("manage-rename-save")
@@ -265,6 +303,25 @@ async fn remove_question_and_rename_form_require_confirmation(cx: &mut TestAppCo
         fixture.events.borrow().last(),
         Some(&ManageDatabasesEvent::ConfirmRename)
     );
+    let job = fixture
+        .state
+        .borrow_mut()
+        .catalog
+        .confirm_rename()
+        .expect("rename job");
+    assert_eq!(job.rename.to, PathBuf::from("/tmp/db/renamed.duckdb"));
+    fixture
+        .state
+        .borrow_mut()
+        .catalog
+        .finish_rename(&job, Ok(()));
+    refresh(&fixture, visual);
+    fixture
+        .state
+        .borrow_mut()
+        .catalog
+        .ask_rename(std::path::Path::new("/tmp/db/renamed.duckdb"));
+    refresh(&fixture, visual);
     let cancel = visual
         .debug_bounds("manage-rename-cancel")
         .expect("rename cancel");
@@ -276,151 +333,155 @@ async fn remove_question_and_rename_form_require_confirmation(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-async fn create_form_typing_and_import_progress_and_summary_render(cx: &mut TestAppContext) {
+async fn create_form_edit_submit_progress_result_and_error_render(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, ready_state());
-    visual.update(|window, cx| {
-        fixture.view.update(cx, |view, cx| {
-            view.create_title.update(cx, |input, cx| {
-                input.focus(window, cx);
-            });
-        });
-    });
+    let title = visual
+        .debug_bounds("manage-create-title-field")
+        .expect("title field");
+    visual.simulate_click(title.center(), Modifiers::none());
     visual.simulate_input("My games");
+    visual.run_until_parked();
     assert!(matches!(
         fixture.events.borrow().last(),
-        Some(ManageDatabasesEvent::EditCreate(DatabaseCreateForm { title, .. })) if title == "My games"
-    ));
-    visual.update(|window, cx| {
-        fixture.view.update(cx, |view, cx| {
-            view.create_path.update(cx, |input, cx| {
-                input.focus(window, cx);
-            });
-        });
-    });
-    visual.simulate_input("/tmp/new.duckdb");
-    assert!(matches!(
-        fixture.events.borrow().last(),
-        Some(ManageDatabasesEvent::EditCreate(DatabaseCreateForm { target, .. })) if target.ends_with("new.duckdb")
-    ));
-    visual.update(|window, cx| {
-        fixture.view.update(cx, |view, cx| {
-            view.create_description.update(cx, |input, cx| {
-                input.focus(window, cx);
-            });
-        });
-    });
-    visual.simulate_input("Description");
-    assert!(matches!(
-        fixture.events.borrow().last(),
-        Some(ManageDatabasesEvent::EditCreate(DatabaseCreateForm { description, .. })) if description == "Description"
+        Some(ManageDatabasesEvent::EditCreate(CreateDatabaseRequest { title, .. }))
+            if title == "My games"
     ));
     let create = visual
         .debug_bounds("manage-create-submit")
         .expect("create button");
     visual.simulate_click(create.center(), Modifiers::none());
-    assert_eq!(
+    visual.run_until_parked();
+    assert!(matches!(
         fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::Create)
-    );
-    let (create_generation, _) = fixture.state.borrow_mut().create_mut().begin();
+        Some(ManageDatabasesEvent::Create(CreateDatabaseRequest { title, .. }))
+            if title == "My games"
+    ));
+
+    let mut create_state = fixture.state.borrow().create.clone();
+    create_state.edit(CreateDatabaseRequest {
+        target: PathBuf::from("/tmp/db/new.duckdb"),
+        title: "New".into(),
+        description: String::new(),
+    });
+    let (generation, _) = create_state.begin();
+    fixture.state.borrow_mut().create = create_state;
     refresh(&fixture, visual);
     assert!(visual.debug_bounds("manage-create-progress").is_some());
-    let cancel_create = visual
+    let cancel = visual
         .debug_bounds("manage-cancel-create")
         .expect("cancel create");
-    visual.simulate_click(cancel_create.center(), Modifiers::none());
+    visual.simulate_click(cancel.center(), Modifiers::none());
     assert_eq!(
         fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::CancelRunning)
+        Some(&ManageDatabasesEvent::CancelCreate)
     );
-    assert!(fixture.state.borrow_mut().create_mut().finish(
-        create_generation,
-        Ok(DatabaseCreated {
+    fixture.state.borrow_mut().create.finish(
+        generation,
+        Ok(kingfisher_app::create_database::CreatedDatabase {
             path: PathBuf::from("/tmp/db/new.duckdb"),
             title: "New".into(),
             description: String::new(),
-        })
-    ));
-    refresh(&fixture, visual);
-    assert!(visual.debug_bounds("manage-create-result").is_some());
-
-    let request = DatabaseImportRequest {
-        database: PathBuf::from("/tmp/db/a.duckdb"),
-        sources: vec![PathBuf::from("/tmp/a.pgn")],
-    };
-    let (generation, _) = fixture.state.borrow_mut().import_mut().begin(request);
-    refresh(&fixture, visual);
-    assert!(visual.debug_bounds("manage-import-progress").is_some());
-    let progress = DatabaseImportProgress {
-        bytes_read: 100,
-        games: 10,
-        damaged_games: 1,
-        phase: DatabaseImportPhase::Sorting,
-    };
-    assert!(
-        fixture
-            .state
-            .borrow_mut()
-            .import_mut()
-            .apply_progress(generation, progress)
+        }),
     );
     refresh(&fixture, visual);
+    assert!(visual.debug_bounds("manage-create-result").is_some());
+    let mut failed = fixture.state.borrow().create.clone();
+    let (generation, _) = failed.begin();
+    failed.finish(
+        generation,
+        Err(kingfisher_app::create_database::CreateDatabaseError::Failed),
+    );
+    fixture.state.borrow_mut().create = failed;
+    refresh(&fixture, visual);
+    assert!(visual.debug_bounds("manage-create-error").is_some());
+}
+
+#[gpui::test]
+async fn import_progress_cancel_damage_summary_and_error_render(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, ready_state());
+    let request = kingfisher_app::import_games::ImportRequest {
+        database: PathBuf::from("/tmp/db/a.duckdb"),
+        sources: Vec::new(),
+    };
+    let (generation, _) = fixture.state.borrow_mut().import.begin(request);
+    fixture.state.borrow_mut().import.apply_update(
+        generation,
+        kingfisher_app::import_games::ImportUpdate::Progress(ImportProgress {
+            bytes_read: 100,
+            games: 10,
+            damaged_games: 1,
+            phase: ImportPhase::Reading,
+        }),
+    );
+    refresh(&fixture, visual);
+    assert!(visual.debug_bounds("manage-import-progress").is_some());
     let cancel = visual
         .debug_bounds("manage-cancel-import")
         .expect("cancel import");
     visual.simulate_click(cancel.center(), Modifiers::none());
     assert_eq!(
         fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::CancelRunning)
+        Some(&ManageDatabasesEvent::CancelImport)
     );
     for (game, kind) in [
-        DatabaseDamageKind::InvalidFen,
-        DatabaseDamageKind::UnsupportedVariant,
-        DatabaseDamageKind::IllegalMove,
-        DatabaseDamageKind::UnterminatedComment,
-        DatabaseDamageKind::TooLarge,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        assert!(fixture.state.borrow_mut().import_mut().apply_damage(
+        (1, DamageKind::InvalidFen),
+        (2, DamageKind::UnsupportedVariant),
+        (3, DamageKind::IllegalMove),
+        (4, DamageKind::UnterminatedComment),
+        (5, DamageKind::TooLarge),
+    ] {
+        fixture.state.borrow_mut().import.apply_update(
             generation,
-            DatabaseDamage {
+            kingfisher_app::import_games::ImportUpdate::Damaged(Damage {
                 source: PathBuf::from("/tmp/a.pgn"),
-                game: game as u64 + 1,
+                game,
                 byte_offset: 10,
                 kind,
-            }
-        ));
+            }),
+        );
     }
-    assert!(fixture.state.borrow_mut().import_mut().finish(
+    fixture.state.borrow_mut().import.apply_update(
         generation,
-        Ok(DatabaseImportSummary {
-            bytes_read: 100,
-            games: 10,
-            skipped_games: 1,
-            damaged_games: 5,
-        })
-    ));
+        kingfisher_app::import_games::ImportUpdate::Finished(Ok(
+            kingfisher_app::import_games::ImportSummary {
+                bytes_read: 100,
+                games: 10,
+                skipped_games: 1,
+                damaged_games: 5,
+            },
+        )),
+    );
     refresh(&fixture, visual);
     assert!(visual.debug_bounds("manage-import-summary").is_some());
+    let mut failed = fixture.state.borrow().import.clone();
+    let (generation, _) = failed.begin(kingfisher_app::import_games::ImportRequest {
+        database: PathBuf::from("/tmp/db/a.duckdb"),
+        sources: Vec::new(),
+    });
+    failed.apply_update(
+        generation,
+        kingfisher_app::import_games::ImportUpdate::Finished(Err(
+            kingfisher_app::import_games::ImportGamesError::Cancelled,
+        )),
+    );
 }
 
 #[gpui::test]
-async fn export_progress_done_and_errors_offer_actions(cx: &mut TestAppContext) {
+async fn export_progress_cancel_done_and_error_render(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, ready_state());
-    let request = DatabaseExportRequest {
+    let request = kingfisher_app::export_games::ExportRequest {
         database: PathBuf::from("/tmp/db/a.duckdb"),
         target: PathBuf::from("/tmp/games.pgn"),
+        selection: kingfisher_app::export_games::ExportSelection::All,
     };
-    let (generation, _) = fixture.state.borrow_mut().export_mut().begin(request);
-    assert!(fixture.state.borrow_mut().export_mut().apply_progress(
+    let (generation, _) = fixture.state.borrow_mut().export.begin(request);
+    fixture.state.borrow_mut().export.apply_update(
         generation,
-        DatabaseExportProgress {
+        kingfisher_app::export_games::ExportUpdate::Progress(ExportProgress {
             games: 4,
             bytes: 4096,
-        }
-    ));
+        }),
+    );
     refresh(&fixture, visual);
     assert!(visual.debug_bounds("manage-export-progress").is_some());
     let cancel = visual
@@ -429,160 +490,128 @@ async fn export_progress_done_and_errors_offer_actions(cx: &mut TestAppContext) 
     visual.simulate_click(cancel.center(), Modifiers::none());
     assert_eq!(
         fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::CancelRunning)
+        Some(&ManageDatabasesEvent::CancelExport)
     );
-    assert!(fixture.state.borrow_mut().export_mut().finish(
+    fixture.state.borrow_mut().export.apply_update(
         generation,
-        Ok(DatabaseExportSummary {
-            games: 4,
-            bytes: 4096,
-        })
-    ));
+        kingfisher_app::export_games::ExportUpdate::Finished(Ok(
+            kingfisher_app::export_games::ExportSummary {
+                games: 4,
+                bytes: 4096,
+            },
+        )),
+    );
     refresh(&fixture, visual);
     assert!(visual.debug_bounds("manage-export-done").is_some());
-
-    fixture
-        .state
-        .borrow_mut()
-        .finish_operation(Err(ManageDatabasesError::File("disk full".into())));
-    refresh(&fixture, visual);
-    let dismiss = visual
-        .debug_bounds("manage-error-dismiss")
-        .expect("dismiss error");
-    visual.simulate_click(dismiss.center(), Modifiers::none());
-    assert_eq!(
-        fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::DismissError)
+    let mut failed: ExportGamesState = fixture.state.borrow().export.clone();
+    let (generation, _) = failed.begin(kingfisher_app::export_games::ExportRequest {
+        database: PathBuf::from("/tmp/db/a.duckdb"),
+        target: PathBuf::from("/tmp/games.pgn"),
+        selection: kingfisher_app::export_games::ExportSelection::All,
+    });
+    failed.apply_update(
+        generation,
+        kingfisher_app::export_games::ExportUpdate::Finished(Err(
+            kingfisher_app::export_games::ExportGamesError::Cancelled,
+        )),
     );
 }
 
 #[gpui::test]
-async fn empty_list_remove_cancel_and_entry_variants_render(cx: &mut TestAppContext) {
-    let mut state = ManageDatabasesState::new(PathBuf::from("/tmp/db"));
-    let generation = state.begin_list();
-    assert!(state.finish_list(generation, Ok(vec![])));
-    let (fixture, visual) = open(cx, state);
+async fn empty_list_keys_variants_problems_and_catalogue_error_render(cx: &mut TestAppContext) {
+    let mut empty = BrowseDatabasesState {
+        catalog: ManageDatabasesState::new(PathBuf::from("/tmp/db")),
+        create: Default::default(),
+        import: Default::default(),
+        export: Default::default(),
+    };
+    let generation = empty.catalog.begin_list();
+    empty.catalog.finish_list(generation, Ok(vec![]));
+    let (fixture, visual) = open(cx, empty);
     assert!(visual.debug_bounds("manage-empty").is_some());
+    press_key(&fixture, visual, "down");
+    press_key(&fixture, visual, "enter");
 
-    let mut listed = ready_state();
-    listed.select(std::path::Path::new("/tmp/db/a.duckdb"));
-    assert!(listed.ask_remove(std::path::Path::new("/tmp/db/a.duckdb")));
-    *fixture.state.borrow_mut() = listed;
-    refresh(&fixture, visual);
-    let cancel = visual
-        .debug_bounds("manage-remove-cancel")
-        .expect("cancel remove");
-    visual.simulate_click(cancel.center(), Modifiers::none());
-    assert_eq!(
-        fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::CancelRemove)
+    let mut varied = ready_state();
+    let generation = varied.catalog.begin_list();
+    varied.catalog.finish_list(
+        generation,
+        Ok(vec![
+            DatabaseFile {
+                path: PathBuf::from("/tmp/db/same.duckdb"),
+                bytes: 512,
+            },
+            DatabaseFile {
+                path: PathBuf::from("/tmp/db/first.duckdb"),
+                bytes: 2048,
+            },
+            DatabaseFile {
+                path: PathBuf::from("/tmp/db/none.duckdb"),
+                bytes: 2048,
+            },
+            DatabaseFile {
+                path: PathBuf::from("/tmp/db/bad.duckdb"),
+                bytes: 10,
+            },
+            DatabaseFile {
+                path: PathBuf::from("/tmp/db/pending.duckdb"),
+                bytes: 10,
+            },
+        ]),
     );
-
-    let mut varied = ManageDatabasesState::new(PathBuf::from("/tmp/db"));
-    let generation = varied.begin_list();
-    let mut same_year = entry("same", "", 1);
-    same_year.first_year = Some(2024);
-    same_year.last_year = Some(2024);
-    let mut first_only = entry("first", "First", 2);
-    first_only.first_year = Some(2023);
-    first_only.last_year = None;
-    let mut no_dates = entry("none", "None", 3);
-    no_dates.first_year = None;
-    no_dates.last_year = None;
-    no_dates.bytes = 512;
-    assert!(varied.finish_list(generation, Ok(vec![same_year, first_only, no_dates])));
+    varied
+        .catalog
+        .select(std::path::Path::new("/tmp/db/bad.duckdb"));
+    let same = varied.catalog.next_inspection().expect("same");
+    varied.catalog.finish_inspection(
+        &same,
+        Ok(DatabaseInfo {
+            title: String::new(),
+            description: String::new(),
+            games: 1,
+            players: 1,
+            first_year: Some(2024),
+            last_year: Some(2024),
+        }),
+    );
+    let first = varied.catalog.next_inspection().expect("first");
+    varied.catalog.finish_inspection(
+        &first,
+        Ok(DatabaseInfo {
+            title: "First".into(),
+            description: String::new(),
+            games: 2,
+            players: 2,
+            first_year: Some(2023),
+            last_year: None,
+        }),
+    );
+    let none = varied.catalog.next_inspection().expect("none");
+    varied.catalog.finish_inspection(
+        &none,
+        Ok(DatabaseInfo {
+            title: "None".into(),
+            description: String::new(),
+            games: 3,
+            players: 3,
+            first_year: None,
+            last_year: None,
+        }),
+    );
+    let bad = varied.catalog.next_inspection().expect("bad");
+    varied.catalog.finish_inspection(
+        &bad,
+        Err(ManageDatabasesError::DatabaseUnreadable {
+            path: PathBuf::from("/tmp/db/bad.duckdb"),
+            reason: "older".into(),
+        }),
+    );
     *fixture.state.borrow_mut() = varied;
     refresh(&fixture, visual);
-    assert!(visual.debug_bounds("manage-row-2").is_some());
-}
-
-#[gpui::test]
-async fn dropped_pgn_files_emit_import_event(cx: &mut TestAppContext) {
-    let (fixture, visual) = open(cx, ready_state());
-    assert!(visual.debug_bounds("manage-drop-hint").is_some());
-    let mut paths = ExternalPaths(Default::default());
-    paths.0.push(PathBuf::from("/tmp/dropped.pgn"));
-    let page = visual
-        .debug_bounds("manage-databases-view")
-        .expect("page bounds");
-    let position = page.center();
-    visual.update(|window, cx| {
-        window.dispatch_event(
-            FileDropEvent::Entered {
-                position,
-                paths: paths.clone(),
-            }
-            .to_platform_input(),
-            cx,
-        );
-        window.dispatch_event(FileDropEvent::Submit { position }.to_platform_input(), cx);
-    });
-    visual.run_until_parked();
-    assert!(
-        fixture
-            .events
-            .borrow()
-            .contains(&ManageDatabasesEvent::DropImport(vec![PathBuf::from(
-                "/tmp/dropped.pgn"
-            )]))
-    );
-}
-
-fn key_event(key: &str) -> KeyDownEvent {
-    KeyDownEvent {
-        keystroke: Keystroke {
-            modifiers: Modifiers::none(),
-            key: key.to_owned(),
-            key_char: None,
-        },
-        is_held: false,
-        prefer_character_input: false,
-    }
-}
-
-fn press_database_key(fixture: &Fixture, visual: &mut VisualTestContext, key: &str) {
-    let event = key_event(key);
-    visual.update(|window, cx| {
-        fixture
-            .view
-            .update(cx, |view, cx| view.on_game_key(&event, window, cx));
-    });
-}
-
-#[gpui::test]
-async fn databases_keys_stale_entries_double_click_and_missing_state(cx: &mut TestAppContext) {
-    let (fixture, visual) = open(cx, ready_state());
-    for key in ["down", "up", "home", "end", "other", "enter"] {
-        press_database_key(&fixture, visual, key);
-    }
-    assert!(
-        fixture
-            .events
-            .borrow()
-            .iter()
-            .any(|event| matches!(event, ManageDatabasesEvent::OpenDatabase(_)))
-    );
-
-    fixture
-        .state
-        .borrow_mut()
-        .select(std::path::Path::new("/tmp/db/a.duckdb"));
-    refresh(&fixture, visual);
-    visual.update(|_, cx| {
-        fixture
-            .view
-            .update(cx, |view, _| view.selected_index = Some(99));
-    });
-    press_database_key(&fixture, visual, "enter");
-    press_database_key(&fixture, visual, "other");
-    visual.update(|_, cx| {
-        fixture
-            .view
-            .update(cx, |view, _| view.selected_index = None);
-    });
-    press_database_key(&fixture, visual, "down");
-    fixture.state.borrow_mut().mark_stale();
-    refresh(&fixture, visual);
+    assert!(visual.debug_bounds("manage-row-3").is_some());
+    assert!(visual.debug_bounds("manage-row-4").is_some());
+    assert!(visual.debug_bounds("manage-create-error").is_none());
+    press_key(&fixture, visual, "enter");
     let row = visual.debug_bounds("manage-row-0").expect("row");
     visual.update(|window, cx| {
         window.dispatch_event(
@@ -608,17 +637,59 @@ async fn databases_keys_stale_entries_double_click_and_missing_state(cx: &mut Te
         );
     });
     visual.run_until_parked();
-    assert!(fixture.events.borrow().iter().any(|event| matches!(
-        event,
-        ManageDatabasesEvent::OpenDatabase(path) if path.ends_with("b.duckdb") || path.ends_with("a.duckdb")
-    )));
 
-    let mut empty = ManageDatabasesState::new(PathBuf::from("/tmp/db"));
-    let generation = empty.begin_list();
-    assert!(empty.finish_list(generation, Ok(vec![])));
-    let (empty_fixture, visual) = open(cx, empty);
-    press_database_key(&empty_fixture, visual, "down");
-    press_database_key(&empty_fixture, visual, "enter");
+    let mut errored = ready_state();
+    let generation = errored.catalog.begin_list();
+    errored.catalog.finish_list(
+        generation,
+        Err(ManageDatabasesError::FolderUnreadable(PathBuf::from(
+            "/tmp/db",
+        ))),
+    );
+    *fixture.state.borrow_mut() = errored;
+    refresh(&fixture, visual);
+    let dismiss = visual
+        .debug_bounds("manage-error-dismiss")
+        .expect("dismiss error");
+    visual.simulate_click(dismiss.center(), Modifiers::none());
+    assert_eq!(
+        fixture.events.borrow().last(),
+        Some(&ManageDatabasesEvent::DismissError)
+    );
+}
+
+#[gpui::test]
+async fn dropped_files_and_missing_state_are_handled(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, ready_state());
+    let mut paths = ExternalPaths(Default::default());
+    paths.0.push(PathBuf::from("/tmp/dropped.pgn"));
+    let page = visual.debug_bounds("manage-databases-view").expect("page");
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            FileDropEvent::Entered {
+                position: page.center(),
+                paths,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            FileDropEvent::Submit {
+                position: page.center(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    visual.run_until_parked();
+    assert!(
+        fixture
+            .events
+            .borrow()
+            .contains(&ManageDatabasesEvent::DropImport(vec![PathBuf::from(
+                "/tmp/dropped.pgn"
+            )]))
+    );
 
     let (view, visual) = cx.add_window_view(|_, cx| {
         ManageDatabasesView::new(ManageDatabasesAccess::new(|_| None), cx)
@@ -636,70 +707,4 @@ async fn databases_keys_stale_entries_double_click_and_missing_state(cx: &mut Te
         window.draw(cx).clear(cx);
     });
     visual.run_until_parked();
-}
-
-#[gpui::test]
-async fn databases_import_elapsed_and_formatting_helpers_cover_branches(cx: &mut TestAppContext) {
-    let (fixture, visual) = open(cx, ready_state());
-    let request = DatabaseImportRequest {
-        database: PathBuf::from("/tmp/db/a.duckdb"),
-        sources: Vec::new(),
-    };
-    let (generation, _) = fixture.state.borrow_mut().import_mut().begin(request);
-    refresh(&fixture, visual);
-    visual.update(|_, cx| {
-        fixture.view.update(cx, |view, _| {
-            view.import_started = None;
-        });
-    });
-    draw(visual);
-    assert!(visual.debug_bounds("manage-import-progress").is_some());
-    fixture.state.borrow_mut().import_mut().apply_progress(
-        generation,
-        DatabaseImportProgress {
-            bytes_read: 100,
-            games: 10,
-            damaged_games: 0,
-            phase: DatabaseImportPhase::Reading,
-        },
-    );
-    refresh(&fixture, visual);
-    visual.update(|_, cx| {
-        fixture.view.update(cx, |view, _| {
-            view.import_started = Some((
-                generation,
-                std::time::Instant::now() - std::time::Duration::from_secs(5),
-            ));
-            view.import_total_bytes = Some(10_000);
-        });
-    });
-    draw(visual);
-    fixture.state.borrow_mut().import_mut().finish(
-        generation,
-        Ok(DatabaseImportSummary {
-            bytes_read: 100,
-            games: 10,
-            skipped_games: 0,
-            damaged_games: 0,
-        }),
-    );
-    refresh(&fixture, visual);
-    assert!(visual.debug_bounds("manage-import-summary").is_some());
-
-    let language = Language::English;
-    let kib = super::format_database_labels::format_bytes(language, 512);
-    assert!(kib.contains("0,5") || kib.contains("0.5"));
-    let mib = super::format_database_labels::format_bytes(language, 2 * 1024 * 1024);
-    assert!(mib.contains("2"));
-    let seconds = super::format_database_labels::format_duration(
-        language,
-        std::time::Duration::from_secs(45),
-    );
-    assert!(seconds.contains("45"));
-    let minutes = super::format_database_labels::format_duration(
-        language,
-        std::time::Duration::from_secs(125),
-    );
-    assert!(minutes.contains("2"));
-    assert!(minutes.contains("5"));
 }

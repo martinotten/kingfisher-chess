@@ -15,7 +15,7 @@ use crate::run_jobs::Cancel;
 
 pub use describe_request::{ExplorePositionRequest, MoveStats, PositionStats};
 pub use error::ExplorePositionError;
-pub use explore_state::{ExploreGame, ExploreGameId, ExplorePositionState};
+pub use explore_state::ExplorePositionState;
 pub use port::{ExplorePositionJob, ExplorePositionPort};
 
 /// Explores positions in a database.

@@ -1,83 +1,43 @@
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Instant;
 
-use gpui::{App, AppContext as _, Context, ListAlignment, ListState, Window, px};
-use kingfisher_app::browse_databases::{DatabaseCreateForm, ManageDatabasesState};
+use gpui::{App, AppContext as _, Context, Entity, ListAlignment, ListState, Window, px};
+use kingfisher_app::browse_databases::ManageDatabasesState;
 
+use super::{
+    BrowseDatabasesState, ManageDatabasesAccess, ManageDatabasesEvent, ManageDatabasesView,
+    ROW_HEIGHT,
+};
+use crate::create_database::{CreateDatabaseEvent, CreateDatabaseView};
 use crate::enter_text::TextInputView;
+use crate::export_games::{ExportGamesEvent, ExportGamesView};
+use crate::import_games::{ImportGamesEvent, ImportGamesView};
 use crate::translate_text::{Language, tr};
-
-use super::format_database_labels::set_text;
-use super::{ManageDatabasesAccess, ManageDatabasesEvent, ManageDatabasesView, ROW_HEIGHT};
 
 impl ManageDatabasesView {
     /// Creates the page from its access.
     pub fn new(access: ManageDatabasesAccess, cx: &mut Context<Self>) -> Self {
-        let weak_weak = cx.weak_entity();
-        let weak = weak_weak;
+        let weak = cx.weak_entity();
         let language = Language::current(cx);
-        let path_weak = weak.clone();
-        let create_path = cx.new(move |cx| {
-            let placeholder = tr!(language, "manage.create.path_placeholder");
-            let label = tr!(language, "manage.create.path");
-            TextInputView::new(cx, placeholder, label, false).on_change(move |_, cx| {
-                let weak = path_weak.clone();
-                cx.defer(move |cx| {
-                    drop(weak.update(cx, |view, cx| view.emit_create(cx)));
-                });
-            })
-        });
-        let title_weak = weak.clone();
-        let create_title = cx.new(move |cx| {
-            let placeholder = tr!(language, "manage.create.title_placeholder");
-            let label = tr!(language, "manage.create.title");
-            TextInputView::new(cx, placeholder, label, false).on_change(move |_, cx| {
-                let weak = title_weak.clone();
-                cx.defer(move |cx| {
-                    drop(weak.update(cx, |view, cx| view.emit_create(cx)));
-                });
-            })
-        });
-        let description_weak = weak.clone();
-        let create_description = cx.new(move |cx| {
-            let placeholder = tr!(language, "manage.create.description_placeholder");
-            let label = tr!(language, "manage.create.description");
-            TextInputView::new(cx, placeholder, label, false).on_change(move |_, cx| {
-                let weak = description_weak.clone();
-                cx.defer(move |cx| {
-                    drop(weak.update(cx, |view, cx| view.emit_create(cx)));
-                });
-            })
-        });
-        let rename_weak = weak;
-        let rename_input = cx.new(move |cx| {
-            let placeholder = tr!(language, "manage.rename.placeholder");
-            let label = tr!(language, "manage.rename.label");
-            TextInputView::new(cx, placeholder, label, false).on_change(move |text, cx| {
-                drop(rename_weak.update(cx, |view, cx| {
-                    view.emit(ManageDatabasesEvent::RenameEdited(text), cx);
-                }));
-            })
-        });
+        let create = make_create(cx, weak.clone());
+        let import = make_import(cx, weak.clone());
+        let export = make_export(cx, weak.clone());
+        let rename_input = make_rename_input(cx, weak, language);
         let initial = access.read(cx);
         let mut view = Self {
             access,
             state: None,
             handler: None,
-            create_path,
-            create_title,
-            create_description,
+            create,
+            import,
+            export,
             rename_input,
             list_state: ListState::new(0, ListAlignment::Top, px(ROW_HEIGHT)),
             focus_handle: cx.focus_handle().tab_stop(true),
             rows_len: 0,
             selected_index: None,
-            import_started: None,
-            import_total_bytes: None,
         };
-        if let Some(state) = initial {
-            view.install_state(state, cx);
+        if let Some(snapshot) = initial {
+            view.install_snapshot(snapshot, cx);
         }
         view
     }
@@ -90,12 +50,12 @@ impl ManageDatabasesView {
         self.handler = Some(Rc::new(handler));
     }
 
-    /// Reads the state again and updates the view.
+    /// Reads all flow states again and updates the page.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let next = self.access.read(cx);
         match next {
-            Some(state) => {
-                self.install_state(state, cx);
+            Some(snapshot) => {
+                self.install_snapshot(snapshot, cx);
                 cx.notify();
             }
             None => {
@@ -105,7 +65,7 @@ impl ManageDatabasesView {
         }
     }
 
-    /// The currently shown state.
+    /// The catalogue state currently shown.
     pub fn state(&self) -> Option<&ManageDatabasesState> {
         self.state.as_ref()
     }
@@ -114,30 +74,34 @@ impl ManageDatabasesView {
     pub fn focus_list(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus_handle, cx);
     }
-}
 
-impl ManageDatabasesView {
     pub(super) fn emit(&self, event: ManageDatabasesEvent, cx: &mut App) {
         if let Some(handler) = &self.handler {
             handler(event, cx);
         }
     }
 
-    pub(super) fn emit_create(&mut self, cx: &mut Context<Self>) {
-        let target = PathBuf::from(self.create_path.read(cx).text());
-        let title = self.create_title.read(cx).text();
-        let description = self.create_description.read(cx).text();
-        self.emit(
-            ManageDatabasesEvent::EditCreate(DatabaseCreateForm {
-                target,
-                title,
-                description,
-            }),
-            cx,
-        );
+    pub(super) fn install_snapshot(
+        &mut self,
+        snapshot: BrowseDatabasesState,
+        cx: &mut Context<Self>,
+    ) {
+        let BrowseDatabasesState {
+            catalog,
+            create,
+            import,
+            export,
+        } = snapshot;
+        self.create
+            .update(cx, |view, cx| view.set_state(create, cx));
+        self.import
+            .update(cx, |view, cx| view.set_state(import, cx));
+        self.export
+            .update(cx, |view, cx| view.set_state(export, cx));
+        self.install_catalog(catalog, cx);
     }
 
-    pub(super) fn install_state(&mut self, state: ManageDatabasesState, cx: &mut Context<Self>) {
+    fn install_catalog(&mut self, state: ManageDatabasesState, cx: &mut Context<Self>) {
         if self.rows_len != state.entries().len() {
             self.list_state
                 .splice(0..self.rows_len, state.entries().len());
@@ -149,35 +113,105 @@ impl ManageDatabasesView {
                 .iter()
                 .position(|entry| entry.path == selected)
         });
-        let request = state.create().request();
-        set_text(&self.create_path, &request.target.to_string_lossy(), cx);
-        set_text(&self.create_title, &request.title, cx);
-        set_text(&self.create_description, &request.description, cx);
         if let Some(question) = state.rename_question() {
             set_text(&self.rename_input, &question.name, cx);
         }
-        let import = state.import();
-        let generation = import.generation();
-        if import.is_running() {
-            if self.import_started.is_none_or(|(old, _)| old != generation) {
-                self.import_started = Some((generation, Instant::now()));
-                self.import_total_bytes = import.request().map(|request| {
-                    request
-                        .sources
-                        .iter()
-                        .filter_map(|path| std::fs::metadata(path).ok().map(|meta| meta.len()))
-                        .sum()
-                });
-            }
-        } else if self
-            .import_started
-            .is_some_and(|(old, _)| old == generation)
-        {
-            self.import_started = None;
-            if self.import_total_bytes == Some(0) {
-                self.import_total_bytes = None;
-            }
-        }
         self.state = Some(state);
     }
+
+    fn on_create_event(&mut self, event: CreateDatabaseEvent, cx: &mut Context<Self>) {
+        match event {
+            CreateDatabaseEvent::Edited(request) => {
+                self.emit(ManageDatabasesEvent::EditCreate(request), cx);
+            }
+            CreateDatabaseEvent::Submit(request) => {
+                self.emit(ManageDatabasesEvent::Create(request), cx);
+            }
+            CreateDatabaseEvent::Cancel => self.emit(ManageDatabasesEvent::CancelCreate, cx),
+        }
+    }
+
+    fn on_import_event(&mut self, event: ImportGamesEvent, cx: &mut Context<Self>) {
+        if event == ImportGamesEvent::Cancel {
+            self.emit(ManageDatabasesEvent::CancelImport, cx);
+        }
+    }
+
+    fn on_export_event(&mut self, event: ExportGamesEvent, cx: &mut Context<Self>) {
+        if event == ExportGamesEvent::Cancel {
+            self.emit(ManageDatabasesEvent::CancelExport, cx);
+        }
+    }
+}
+
+fn make_create(
+    cx: &mut Context<ManageDatabasesView>,
+    weak: gpui::WeakEntity<ManageDatabasesView>,
+) -> Entity<CreateDatabaseView> {
+    cx.new(move |cx| {
+        let mut view = CreateDatabaseView::new(cx);
+        let handler_weak = weak;
+        view.set_event_handler(move |event, cx| {
+            drop(handler_weak.update(cx, |parent, cx| parent.on_create_event(event, cx)));
+        });
+        view
+    })
+}
+
+fn make_import(
+    cx: &mut Context<ManageDatabasesView>,
+    weak: gpui::WeakEntity<ManageDatabasesView>,
+) -> Entity<ImportGamesView> {
+    cx.new(move |_| {
+        let mut view = ImportGamesView::new();
+        let handler_weak = weak;
+        view.set_event_handler(move |event, cx| {
+            drop(handler_weak.update(cx, |parent, cx| parent.on_import_event(event, cx)));
+        });
+        view
+    })
+}
+
+fn make_export(
+    cx: &mut Context<ManageDatabasesView>,
+    weak: gpui::WeakEntity<ManageDatabasesView>,
+) -> Entity<ExportGamesView> {
+    cx.new(move |_| {
+        let mut view = ExportGamesView::new();
+        let handler_weak = weak;
+        view.set_event_handler(move |event, cx| {
+            drop(handler_weak.update(cx, |parent, cx| parent.on_export_event(event, cx)));
+        });
+        view
+    })
+}
+
+fn set_text(entity: &Entity<TextInputView>, text: &str, cx: &mut Context<ManageDatabasesView>) {
+    entity.update(cx, |input, cx| {
+        if input.text() != text {
+            input.set_text(text, cx);
+        }
+    });
+}
+
+fn make_rename_input(
+    cx: &mut Context<ManageDatabasesView>,
+    weak: gpui::WeakEntity<ManageDatabasesView>,
+    language: Language,
+) -> Entity<TextInputView> {
+    cx.new(move |cx| {
+        TextInputView::new(
+            cx,
+            tr!(language, "manage.rename.placeholder"),
+            tr!(language, "manage.rename.label"),
+            false,
+        )
+        .on_change(move |text, cx| emit_rename(&weak, text, cx))
+    })
+}
+
+fn emit_rename(weak: &gpui::WeakEntity<ManageDatabasesView>, text: String, cx: &mut App) {
+    drop(weak.update(cx, |view, cx| {
+        view.emit(ManageDatabasesEvent::RenameEdited(text), cx);
+    }));
 }

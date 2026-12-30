@@ -16,9 +16,7 @@ impl ExplorePositionView {
             cooldown: false,
             cooldown_task: None,
             moves_focus: cx.focus_handle().tab_stop(true),
-            games_focus: cx.focus_handle().tab_stop(true),
             active_move: 0,
-            active_game: 0,
             handler: None,
         }
     }

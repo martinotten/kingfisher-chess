@@ -1,14 +1,17 @@
 use gpui::Context;
-use kingfisher_app::filter_games::{
-    BoardCondition, GameFilter, PartialDate, PlayerColour, PlayerFilter, RatingRange,
-};
-use shakmaty::fen::Fen;
-use shakmaty::{CastlingMode, Chess};
+use kingfisher_app::filter_games::{BoardCondition, GameFilter, PartialDate};
+use kingfisher_app::find_games::PositionMatch;
 
+use self::parse_filter_parts::{
+    Draft, FilterValues, apply_validation, build_filter, clear_chip_filter, next_colour,
+    parse_condition, parse_date, parse_position, parse_rating, search_value,
+};
 use super::describe_chips::ChipAction;
+
+mod parse_filter_parts;
+pub(super) use self::parse_filter_parts::format_date;
 use super::{FilterField, FindGamesEvent, FindGamesView};
 use crate::translate_text::{Language, tr};
-use kingfisher_domain::game_tree::Outcome;
 
 impl FindGamesView {
     pub(super) fn on_input_changed(
@@ -18,202 +21,176 @@ impl FindGamesView {
         cx: &mut Context<Self>,
     ) {
         if field == FilterField::Condition {
-            let input = self.condition_input.read(cx).text();
-            if !input.trim().is_empty() {
-                let ok = parse_condition(input.trim()).is_ok();
-                self.condition_input.update(cx, |input, cx| {
-                    input.set_validation(
-                        (!ok).then(|| {
-                            gpui::SharedString::from(tr!(
-                                Language::current(cx),
-                                "find.filter.invalid_condition"
-                            ))
-                        }),
-                        cx,
-                    );
-                });
-            } else {
-                self.condition_input.update(cx, |input, cx| {
-                    input.set_validation(None, cx);
-                });
-            }
+            self.validate_condition_input(cx);
         }
-        self.emit_inputs(cx);
+        self.emit_filter(cx, false);
+    }
+
+    pub(super) fn submit_inputs(&mut self, cx: &mut Context<Self>) {
+        self.emit_filter(cx, true);
+    }
+
+    pub(super) fn note_search_event(&mut self, event: FindGamesEvent, cx: &mut Context<Self>) {
+        match &event {
+            FindGamesEvent::PlayerSearch(text) => {
+                self.pending_player_echo = Some(search_value(text));
+            }
+            FindGamesEvent::TournamentSearch(text) => {
+                self.pending_tournament_echo = Some(search_value(text));
+            }
+            _ => {}
+        }
+        self.emit(event, cx);
+    }
+
+    fn validate_condition_input(&self, cx: &mut Context<Self>) {
+        let text = self.condition_input.read(cx).text();
+        let language = Language::current(cx);
+        let validation = if text.trim().is_empty() {
+            None
+        } else if parse_position(text.trim()).is_err() {
+            Some(tr!(language, "find.filter.invalid_condition").to_owned())
+        } else {
+            None
+        };
+        apply_validation(&self.condition_input, validation, cx);
+    }
+
+    fn read_draft(&self, cx: &Context<Self>) -> Draft {
+        Draft {
+            player: self.player_input.read(cx).text().trim().to_owned(),
+            min: self.min_elo_input.read(cx).text().trim().to_owned(),
+            max: self.max_elo_input.read(cx).text().trim().to_owned(),
+            from: self.date_from_input.read(cx).text().trim().to_owned(),
+            to: self.date_to_input.read(cx).text().trim().to_owned(),
+            event: self.event_input.read(cx).text().trim().to_owned(),
+            text: self.text_input.read(cx).text().trim().to_owned(),
+            condition: self.condition_input.read(cx).text().trim().to_owned(),
+        }
     }
 
     fn parse_and_clear(
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<(GameFilter, Option<BoardCondition>)> {
+        let draft = self.read_draft(cx);
         let language = Language::current(cx);
-        let player = self.player_input.read(cx).text().trim().to_owned();
-        let min_text = self.min_elo_input.read(cx).text().trim().to_owned();
-        let max_text = self.max_elo_input.read(cx).text().trim().to_owned();
-        let from_text = self.date_from_input.read(cx).text().trim().to_owned();
-        let to_text = self.date_to_input.read(cx).text().trim().to_owned();
-        let event = self.event_input.read(cx).text().trim().to_owned();
-        let text = self.text_input.read(cx).text().trim().to_owned();
-        let condition_text = self.condition_input.read(cx).text().trim().to_owned();
-        let state = self.state.as_ref()?;
-        let base = state.request().clone();
-        let colour = base
-            .filter
-            .players
-            .first()
-            .map_or(PlayerColour::Either, |item| item.colour);
-        let result = base.filter.result;
-
-        let parse_rating = |value: &str| -> Result<Option<u16>, ()> {
-            if value.is_empty() {
-                Ok(None)
-            } else {
-                value.parse::<u16>().map(Some).map_err(|_| ())
-            }
+        let base = self.state.as_ref()?.request().clone();
+        let (min, max) = self.parse_ratings(&draft, language, cx)?;
+        let (date_from, date_to) = self.parse_dates(&draft, language, cx)?;
+        let condition = self.parse_condition_field(&draft, language, cx)?;
+        let values = FilterValues {
+            min,
+            max,
+            date_from,
+            date_to,
         };
-        let min = match parse_rating(&min_text) {
+        Some((build_filter(&base.filter, &draft, values), condition))
+    }
+
+    fn parse_ratings(
+        &self,
+        draft: &Draft,
+        language: Language,
+        cx: &mut Context<Self>,
+    ) -> Option<(Option<u16>, Option<u16>)> {
+        let min = match parse_rating(&draft.min) {
             Ok(value) => value,
             Err(()) => {
-                self.max_elo_input.update(cx, |_, cx| cx.notify());
-                self.min_elo_input.update(cx, |input, cx| {
-                    input.set_validation(
-                        Some(gpui::SharedString::from(tr!(
-                            language,
-                            "find.filter.invalid_rating"
-                        ))),
-                        cx,
-                    );
-                });
+                apply_validation(
+                    &self.min_elo_input,
+                    Some(tr!(language, "find.filter.invalid_rating").to_owned()),
+                    cx,
+                );
                 return None;
             }
         };
-        let max = match parse_rating(&max_text) {
+        let max = match parse_rating(&draft.max) {
             Ok(value) => value,
             Err(()) => {
-                self.max_elo_input.update(cx, |input, cx| {
-                    input.set_validation(
-                        Some(gpui::SharedString::from(tr!(
-                            language,
-                            "find.filter.invalid_rating"
-                        ))),
-                        cx,
-                    );
-                });
+                apply_validation(
+                    &self.max_elo_input,
+                    Some(tr!(language, "find.filter.invalid_rating").to_owned()),
+                    cx,
+                );
                 return None;
             }
         };
         if let (Some(low), Some(high)) = (min, max)
             && low > high
         {
-            self.max_elo_input.update(cx, |input, cx| {
-                input.set_validation(
-                    Some(gpui::SharedString::from(tr!(
-                        language,
-                        "find.filter.invalid_rating"
-                    ))),
-                    cx,
-                );
-            });
+            apply_validation(
+                &self.max_elo_input,
+                Some(tr!(language, "find.filter.invalid_rating").to_owned()),
+                cx,
+            );
             return None;
         }
-        self.min_elo_input
-            .update(cx, |input, cx| input.set_validation(None, cx));
-        self.max_elo_input
-            .update(cx, |input, cx| input.set_validation(None, cx));
-
-        let parse_date = |value: &str| -> Result<Option<PartialDate>, ()> {
-            if value.is_empty() {
-                Ok(None)
-            } else {
-                PartialDate::parse(value).map(Some).map_err(|_| ())
-            }
-        };
-        let date_from = match parse_date(&from_text) {
-            Ok(value) => value,
-            Err(()) => {
-                self.date_from_input.update(cx, |input, cx| {
-                    input.set_validation(
-                        Some(gpui::SharedString::from(tr!(
-                            language,
-                            "find.filter.invalid_date"
-                        ))),
-                        cx,
-                    );
-                });
-                return None;
-            }
-        };
-        let date_to = match parse_date(&to_text) {
-            Ok(value) => value,
-            Err(()) => {
-                self.date_to_input.update(cx, |input, cx| {
-                    input.set_validation(
-                        Some(gpui::SharedString::from(tr!(
-                            language,
-                            "find.filter.invalid_date"
-                        ))),
-                        cx,
-                    );
-                });
-                return None;
-            }
-        };
-        self.date_from_input
-            .update(cx, |input, cx| input.set_validation(None, cx));
-        self.date_to_input
-            .update(cx, |input, cx| input.set_validation(None, cx));
-
-        let condition = if condition_text.is_empty() {
-            self.condition_input
-                .update(cx, |input, cx| input.set_validation(None, cx));
-            None
-        } else {
-            match parse_condition(&condition_text) {
-                Ok(condition) => {
-                    self.condition_input
-                        .update(cx, |input, cx| input.set_validation(None, cx));
-                    condition
-                }
-                Err(()) => {
-                    self.condition_input.update(cx, |input, cx| {
-                        input.set_validation(
-                            Some(gpui::SharedString::from(tr!(
-                                language,
-                                "find.filter.invalid_condition"
-                            ))),
-                            cx,
-                        );
-                    });
-                    return None;
-                }
-            }
-        };
-
-        let mut filter = GameFilter {
-            result,
-            date_from,
-            date_to,
-            event: (!event.is_empty()).then_some(event),
-            text: (!text.is_empty()).then_some(text),
-            ..GameFilter::default()
-        };
-        let rating = match (min, max) {
-            (None, None) => None,
-            (low, high) => Some(RatingRange {
-                min: low.unwrap_or(0),
-                max: high.unwrap_or(u16::MAX),
-            }),
-        };
-        if !player.is_empty() || rating.is_some() {
-            filter.players.push(PlayerFilter {
-                name: (!player.is_empty()).then_some(player),
-                colour,
-                rating,
-            });
-        }
-        Some((filter, condition))
+        apply_validation(&self.min_elo_input, None, cx);
+        apply_validation(&self.max_elo_input, None, cx);
+        Some((min, max))
     }
 
-    pub(super) fn emit_inputs(&mut self, cx: &mut Context<Self>) {
+    fn parse_dates(
+        &self,
+        draft: &Draft,
+        language: Language,
+        cx: &mut Context<Self>,
+    ) -> Option<(Option<PartialDate>, Option<PartialDate>)> {
+        let from = match parse_date(&draft.from) {
+            Ok(value) => value,
+            Err(()) => {
+                apply_validation(
+                    &self.date_from_input,
+                    Some(tr!(language, "find.filter.invalid_date").to_owned()),
+                    cx,
+                );
+                return None;
+            }
+        };
+        let to = match parse_date(&draft.to) {
+            Ok(value) => value,
+            Err(()) => {
+                apply_validation(
+                    &self.date_to_input,
+                    Some(tr!(language, "find.filter.invalid_date").to_owned()),
+                    cx,
+                );
+                return None;
+            }
+        };
+        apply_validation(&self.date_from_input, None, cx);
+        apply_validation(&self.date_to_input, None, cx);
+        Some((from, to))
+    }
+
+    fn parse_condition_field(
+        &self,
+        draft: &Draft,
+        language: Language,
+        cx: &mut Context<Self>,
+    ) -> Option<Option<BoardCondition>> {
+        if draft.condition.is_empty() {
+            apply_validation(&self.condition_input, None, cx);
+            return Some(None);
+        }
+        match parse_condition(&draft.condition, self.position_match) {
+            Ok(condition) => {
+                apply_validation(&self.condition_input, None, cx);
+                Some(condition)
+            }
+            Err(()) => {
+                apply_validation(
+                    &self.condition_input,
+                    Some(tr!(language, "find.filter.invalid_condition").to_owned()),
+                    cx,
+                );
+                None
+            }
+        }
+    }
+
+    pub(super) fn emit_filter(&mut self, cx: &mut Context<Self>, immediate: bool) {
         let Some((filter, condition)) = self.parse_and_clear(cx) else {
             return;
         };
@@ -224,7 +201,39 @@ impl FindGamesView {
         request.filter = filter;
         request.condition = condition;
         request.after = None;
+        if immediate {
+            self.pending_filter_echo = None;
+            self.emit(FindGamesEvent::Query(request), cx);
+        } else {
+            let key = super::FilterKey::new(state.database(), &request);
+            self.pending_filter_echo = Some(key);
+            self.emit(FindGamesEvent::FilterEdited(request), cx);
+        }
+    }
+
+    pub(super) fn choose_result(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some((mut filter, condition)) = self.parse_and_clear(cx) else {
+            return;
+        };
+        filter.result = super::create_view::choice_for_result(index);
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let mut request = state.request().clone();
+        request.filter = filter;
+        request.condition = condition;
+        request.after = None;
+        self.pending_filter_echo = None;
         self.emit(FindGamesEvent::Query(request), cx);
+    }
+
+    pub(super) fn choose_position(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.position_match = if index == 1 {
+            PositionMatch::Contained
+        } else {
+            PositionMatch::Exact
+        };
+        self.emit_filter(cx, true);
     }
 
     pub(super) fn cycle_colour(&mut self, cx: &mut Context<Self>) {
@@ -234,11 +243,7 @@ impl FindGamesView {
         let Some(first) = filter.players.first_mut() else {
             return;
         };
-        first.colour = match first.colour {
-            PlayerColour::Either => PlayerColour::White,
-            PlayerColour::White => PlayerColour::Black,
-            PlayerColour::Black => PlayerColour::Either,
-        };
+        first.colour = next_colour(first.colour);
         let Some(state) = self.state.as_ref() else {
             return;
         };
@@ -246,27 +251,7 @@ impl FindGamesView {
         request.filter = filter;
         request.condition = condition;
         request.after = None;
-        self.emit(FindGamesEvent::Query(request), cx);
-    }
-
-    pub(super) fn cycle_result(&mut self, cx: &mut Context<Self>) {
-        let Some((mut filter, condition)) = self.parse_and_clear(cx) else {
-            return;
-        };
-        filter.result = match filter.result {
-            None => Some(Outcome::WhiteWins),
-            Some(Outcome::WhiteWins) => Some(Outcome::BlackWins),
-            Some(Outcome::BlackWins) => Some(Outcome::Draw),
-            Some(Outcome::Draw) => Some(Outcome::Unknown),
-            Some(Outcome::Unknown) => None,
-        };
-        let Some(state) = self.state.as_ref() else {
-            return;
-        };
-        let mut request = state.request().clone();
-        request.filter = filter;
-        request.condition = condition;
-        request.after = None;
+        self.pending_filter_echo = None;
         self.emit(FindGamesEvent::Query(request), cx);
     }
 
@@ -278,6 +263,7 @@ impl FindGamesView {
         request.filter = GameFilter::default();
         request.condition = None;
         request.after = None;
+        self.pending_filter_echo = None;
         self.condition_input
             .update(cx, |input, cx| input.set_text("", cx));
         self.emit(FindGamesEvent::Query(request), cx);
@@ -288,58 +274,13 @@ impl FindGamesView {
             return;
         };
         let mut request = state.request().clone();
-        match action {
-            ChipAction::Player(index) => {
-                if index < request.filter.players.len() {
-                    request.filter.players.remove(index);
-                }
-            }
-            ChipAction::Colour(index) => {
-                if let Some(player) = request.filter.players.get_mut(index) {
-                    player.colour = PlayerColour::Either;
-                }
-            }
-            ChipAction::Rating(index) => {
-                if let Some(player) = request.filter.players.get_mut(index) {
-                    player.rating = None;
-                    if player.name.is_none() {
-                        request.filter.players.remove(index);
-                    }
-                }
-            }
-            ChipAction::DateFrom => request.filter.date_from = None,
-            ChipAction::DateTo => request.filter.date_to = None,
-            ChipAction::Result => request.filter.result = None,
-            ChipAction::Event => request.filter.event = None,
-            ChipAction::Text => request.filter.text = None,
-            ChipAction::Condition => {
-                request.condition = None;
-                self.condition_input
-                    .update(cx, |input, cx| input.set_text("", cx));
-            }
+        clear_chip_filter(&mut request, action);
+        if action == ChipAction::Condition {
+            self.condition_input
+                .update(cx, |input, cx| input.set_text("", cx));
         }
         request.after = None;
+        self.pending_filter_echo = None;
         self.emit(FindGamesEvent::Query(request), cx);
     }
-}
-
-pub(super) fn format_date(date: PartialDate) -> String {
-    let year = date
-        .year
-        .map_or_else(|| "????".to_owned(), |value| format!("{value:04}"));
-    let month = date
-        .month
-        .map_or_else(|| "??".to_owned(), |value| format!("{value:02}"));
-    let day = date
-        .day
-        .map_or_else(|| "??".to_owned(), |value| format!("{value:02}"));
-    format!("{year}.{month}.{day}")
-}
-
-fn parse_condition(text: &str) -> Result<Option<BoardCondition>, ()> {
-    let fen = Fen::from_ascii(text.as_bytes()).map_err(|_| ())?;
-    let position = fen
-        .into_position::<Chess>(CastlingMode::Standard)
-        .map_err(|_| ())?;
-    Ok(Some(BoardCondition::Exact(position)))
 }

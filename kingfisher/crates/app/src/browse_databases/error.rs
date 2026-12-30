@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-/// A database management operation failed.
+/// A database catalogue operation failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ManageDatabasesError {
     /// The folder does not exist or cannot be read.
@@ -25,10 +25,16 @@ pub enum ManageDatabasesError {
     /// The database file is missing or vanished.
     #[error("database not found: {}", .0.display())]
     NotFound(PathBuf),
+    /// The database is open in a search, import or export.
+    #[error("database is in use: {}", .0.display())]
+    InUse(PathBuf),
+    /// Moving the database or its WAL file to the trash failed.
+    #[error("database could not be moved to the trash: {0}")]
+    TrashFailed(String),
     /// Rename or removal failed in the filesystem.
     #[error("database operation failed: {0}")]
     File(String),
     /// The operation was cancelled.
-    #[error("cancelled")]
+    #[error("the operation was cancelled")]
     Cancelled,
 }

@@ -1,15 +1,8 @@
-#![allow(
-    clippy::excessive_nesting,
-    clippy::too_many_lines,
-    reason = "the databases page shows its list, forms, progress and dialogs in one view"
-)]
-
-//! The databases page: list, create, import, export, rename and remove.
+//! The databases page: catalogue, create, import, export, rename and remove.
 
 #[cfg(test)]
 mod tests;
 
-mod create_database_form;
 mod create_databases_view;
 mod edit_database_dialogs;
 mod format_database_labels;
@@ -17,54 +10,72 @@ mod press_database_keys;
 mod render_database_entries;
 mod render_database_toolbar;
 mod render_databases_page;
-mod render_export_progress;
-mod render_import_progress;
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui::{App, Entity, FocusHandle, ListState};
 use kingfisher_app::browse_databases::ManageDatabasesState;
+use kingfisher_app::create_database::{CreateDatabaseRequest, CreateDatabaseState};
+use kingfisher_app::export_games::ExportGamesState;
+use kingfisher_app::import_games::ImportGamesState;
 
+use crate::create_database::CreateDatabaseView;
 use crate::enter_text::TextInputView;
+use crate::export_games::ExportGamesView;
+use crate::import_games::ImportGamesView;
 
 const ROW_HEIGHT: f32 = 52.0;
 
-/// Closure that reads the database page state from its owner.
-pub(crate) type ManageReader = Rc<dyn Fn(&App) -> Option<ManageDatabasesState>>;
+/// State of the composed databases page from each owning flow.
+#[derive(Clone, Debug)]
+pub struct BrowseDatabasesState {
+    /// Catalogue flow state.
+    pub catalog: ManageDatabasesState,
+    /// Create-database flow state.
+    pub create: CreateDatabaseState,
+    /// Import-games flow state.
+    pub import: ImportGamesState,
+    /// Export-games flow state.
+    pub export: ExportGamesState,
+}
 
-/// Read access from the view to the app flow's database state.
+/// Closure that reads the composed state from its owner.
+pub(crate) type ManageReader = Rc<dyn Fn(&App) -> Option<BrowseDatabasesState>>;
+
+/// Read access from the view to the flows' database states.
 pub struct ManageDatabasesAccess {
     read: ManageReader,
 }
 
 impl ManageDatabasesAccess {
     /// Creates an access from a reader closure.
-    pub fn new(read: impl Fn(&App) -> Option<ManageDatabasesState> + 'static) -> Self {
+    pub fn new(read: impl Fn(&App) -> Option<BrowseDatabasesState> + 'static) -> Self {
         Self {
             read: Rc::new(read),
         }
     }
 
-    fn read(&self, cx: &App) -> Option<ManageDatabasesState> {
+    fn read(&self, cx: &App) -> Option<BrowseDatabasesState> {
         (self.read)(cx)
     }
 }
 
-/// Events the database page reports to its owner.
+/// Events the composed database page reports to its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManageDatabasesEvent {
-    /// Refresh the database list.
+    /// Refresh the catalogue.
     Refresh,
     /// Select one database.
     Select(PathBuf),
     /// Open the selected database's games page.
     OpenDatabase(PathBuf),
     /// The create form changed.
-    EditCreate(kingfisher_app::browse_databases::DatabaseCreateForm),
+    EditCreate(CreateDatabaseRequest),
     /// Create the database described by the form.
-    Create,
+    Create(CreateDatabaseRequest),
+    /// Cancel running database creation.
+    CancelCreate,
     /// Ask for PGN files and import them into this database.
     Import(PathBuf),
     /// PGN files were dropped on the window.
@@ -78,8 +89,10 @@ pub enum ManageDatabasesEvent {
         /// Export file.
         target: PathBuf,
     },
-    /// Cancel the running import or export.
-    CancelRunning,
+    /// Cancel the running import.
+    CancelImport,
+    /// Cancel the running export.
+    CancelExport,
     /// Ask for confirmation before removing a database.
     AskRemove(PathBuf),
     /// Confirm the pending removal.
@@ -94,27 +107,23 @@ pub enum ManageDatabasesEvent {
     ConfirmRename,
     /// Cancel the rename.
     CancelRename,
-    /// Cancel the running or finished operation.
-    CloseProgress,
-    /// Dismiss the error notice.
+    /// Dismiss the catalogue error notice.
     DismissError,
 }
 
 type EventHandler = Rc<dyn Fn(ManageDatabasesEvent, &mut App)>;
 
-/// The database management page.
+/// The composed database management page.
 pub struct ManageDatabasesView {
     access: ManageDatabasesAccess,
     state: Option<ManageDatabasesState>,
     handler: Option<EventHandler>,
-    create_path: Entity<TextInputView>,
-    create_title: Entity<TextInputView>,
-    create_description: Entity<TextInputView>,
+    create: Entity<CreateDatabaseView>,
+    import: Entity<ImportGamesView>,
+    export: Entity<ExportGamesView>,
     rename_input: Entity<TextInputView>,
     list_state: ListState,
     focus_handle: FocusHandle,
     rows_len: usize,
     selected_index: Option<usize>,
-    import_started: Option<(u64, Instant)>,
-    import_total_bytes: Option<u64>,
 }

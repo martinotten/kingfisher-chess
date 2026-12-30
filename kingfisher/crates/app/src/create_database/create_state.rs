@@ -105,7 +105,7 @@ mod tests {
     }
 
     #[test]
-    fn create_form_owns_values_result_and_stale_finish() {
+    fn create_databases_form_owns_values_result_and_stale_finish() {
         let mut state = CreateDatabaseState::new();
         state.edit(request());
         let (old, sent) = state.begin();

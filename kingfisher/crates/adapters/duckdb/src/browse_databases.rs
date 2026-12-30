@@ -1,19 +1,19 @@
-//! DuckDB file catalog behind the database management page.
+//! DuckDB file catalogue behind the databases page.
 
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use kingfisher_app::browse_databases::{
-    DatabaseCatalogPort, DatabaseEntry, DatabaseRename, ManageDatabasesError,
+    DatabaseCatalogPort, DatabaseFile, DatabaseInfo, DatabaseRename, ManageDatabasesError,
 };
 use kingfisher_app::run_jobs::Cancel;
 
 use crate::filter_games::interruptible;
+use crate::open_database::is_database_in_use;
 use crate::open_database::open_read_only_for_search;
 use crate::open_database::store_schema::{self, HIGHEST_GAME_ID_KEY};
 
-/// Lists and edits database files on disk.
+/// Lists, inspects, renames and trashes database files on disk.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DuckDbCatalog;
 
@@ -22,89 +22,130 @@ impl DatabaseCatalogPort for DuckDbCatalog {
         &self,
         folder: &Path,
         cancel: &Cancel,
-    ) -> Result<Vec<DatabaseEntry>, ManageDatabasesError> {
+    ) -> Result<Vec<DatabaseFile>, ManageDatabasesError> {
         if cancel.is_cancelled() {
             return Err(ManageDatabasesError::Cancelled);
         }
         let entries = fs::read_dir(folder)
             .map_err(|_| ManageDatabasesError::FolderUnreadable(folder.to_path_buf()))?;
-        let mut paths = Vec::new();
-        for entry in entries {
-            let entry = entry.map_err(|error| ManageDatabasesError::File(error.to_string()))?;
+        let mut files = Vec::new();
+        for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "duckdb") && path.is_file() {
-                paths.push(path);
+            if path.extension().is_none_or(|ext| ext != "duckdb") {
+                continue;
+            }
+            match entry.metadata() {
+                Ok(metadata) if metadata.is_file() => files.push(DatabaseFile {
+                    path,
+                    bytes: metadata.len(),
+                }),
+                Ok(_) => {}
+                Err(_) => files.push(DatabaseFile { path, bytes: 0 }),
             }
         }
-        paths.sort();
-        let mut databases = Vec::with_capacity(paths.len());
-        for path in paths {
-            databases.push(read_entry(&path, cancel)?);
+        files.sort_by(|left, right| left.path.cmp(&right.path));
+        Ok(files)
+    }
+
+    fn inspect(&self, path: &Path, cancel: &Cancel) -> Result<DatabaseInfo, ManageDatabasesError> {
+        if cancel.is_cancelled() {
+            return Err(ManageDatabasesError::Cancelled);
         }
-        databases.sort_by(|left, right| {
-            left.title
-                .to_ascii_lowercase()
-                .cmp(&right.title.to_ascii_lowercase())
-                .then_with(|| left.path.cmp(&right.path))
-        });
-        Ok(databases)
+        if is_database_in_use(path) {
+            return Err(ManageDatabasesError::InUse(path.to_path_buf()));
+        }
+        let (connection, _lease) = open_read_only_for_search(path)
+            .map_err(|error| unreadable(path, &error.to_string()))?;
+        interruptible(
+            &connection,
+            cancel,
+            || read_metadata(path, &connection),
+            || ManageDatabasesError::Cancelled,
+        )
     }
 
     fn rename(&self, rename: &DatabaseRename) -> Result<(), ManageDatabasesError> {
-        if rename.to.file_name().is_none_or(|name| name.is_empty()) {
-            return Err(ManageDatabasesError::InvalidName);
+        validate_rename(rename)?;
+        let wal_from = wal_path(&rename.from);
+        let wal_to = wal_path(&rename.to);
+        fs::rename(&rename.from, &rename.to).map_err(|error| rename_error(&rename.from, &error))?;
+        if wal_from.exists()
+            && let Err(error) = fs::rename(&wal_from, &wal_to)
+        {
+            drop(fs::rename(&rename.to, &rename.from));
+            return Err(rename_error(&rename.from, &error));
         }
-        if !rename.from.is_file() {
-            return Err(ManageDatabasesError::NotFound(rename.from.clone()));
-        }
-        if rename.to.exists() {
-            return Err(ManageDatabasesError::AlreadyExists(rename.to.clone()));
-        }
-        fs::rename(&rename.from, &rename.to).map_err(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                ManageDatabasesError::NotFound(rename.from.clone())
-            } else {
-                ManageDatabasesError::File(error.to_string())
-            }
-        })
+        Ok(())
     }
 
     fn remove(&self, path: &Path) -> Result<(), ManageDatabasesError> {
-        match fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                Err(ManageDatabasesError::NotFound(path.to_path_buf()))
-            }
-            Err(error) => Err(ManageDatabasesError::File(error.to_string())),
+        if is_database_in_use(path) {
+            return Err(ManageDatabasesError::InUse(path.to_path_buf()));
         }
+        if !path.exists() {
+            return Err(ManageDatabasesError::NotFound(path.to_path_buf()));
+        }
+        if !path.is_file() {
+            return Err(ManageDatabasesError::File("not a database file".into()));
+        }
+        let mut targets = vec![path.to_path_buf()];
+        let wal = wal_path(path);
+        if wal.exists() {
+            targets.push(wal);
+        }
+        trash::delete_all(&targets)
+            .map_err(|error| ManageDatabasesError::TrashFailed(error.to_string()))
     }
 }
 
-fn read_entry(path: &Path, cancel: &Cancel) -> Result<DatabaseEntry, ManageDatabasesError> {
-    let bytes = fs::metadata(path).map(|data| data.len()).unwrap_or(0);
-    let connection = open_read_only_for_search(path).map_err(|error| {
-        ManageDatabasesError::DatabaseUnreadable {
-            path: path.to_path_buf(),
-            reason: error.to_string(),
-        }
-    })?;
-    interruptible(
-        &connection,
-        cancel,
-        || read_metadata(path, bytes, &connection),
-        || ManageDatabasesError::Cancelled,
-    )
+fn validate_rename(rename: &DatabaseRename) -> Result<(), ManageDatabasesError> {
+    if rename.to.file_name().is_none_or(|name| name.is_empty()) {
+        return Err(ManageDatabasesError::InvalidName);
+    }
+    if !rename.from.is_file() {
+        return Err(ManageDatabasesError::NotFound(rename.from.clone()));
+    }
+    if is_database_in_use(&rename.from) {
+        return Err(ManageDatabasesError::InUse(rename.from.clone()));
+    }
+    if rename.to.exists() || wal_path(&rename.to).exists() {
+        return Err(ManageDatabasesError::AlreadyExists(rename.to.clone()));
+    }
+    if let Some(parent) = rename.to.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.is_dir()
+    {
+        return Err(ManageDatabasesError::NotFound(rename.to.clone()));
+    }
+    Ok(())
+}
+
+fn rename_error(from: &Path, error: &std::io::Error) -> ManageDatabasesError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        ManageDatabasesError::NotFound(from.to_path_buf())
+    } else {
+        ManageDatabasesError::File(error.to_string())
+    }
+}
+
+fn wal_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".wal");
+    PathBuf::from(name)
+}
+
+fn unreadable(path: &Path, reason: &str) -> ManageDatabasesError {
+    ManageDatabasesError::DatabaseUnreadable {
+        path: path.to_path_buf(),
+        reason: reason.to_owned(),
+    }
 }
 
 fn read_metadata(
     path: &Path,
-    bytes: u64,
     connection: &duckdb::Connection,
-) -> Result<DatabaseEntry, ManageDatabasesError> {
-    let failed = |error: duckdb::Error| ManageDatabasesError::DatabaseUnreadable {
-        path: path.to_path_buf(),
-        reason: error.to_string(),
-    };
+) -> Result<DatabaseInfo, ManageDatabasesError> {
+    let failed = |error: duckdb::Error| unreadable(path, &error.to_string());
     let title = store_schema::read_info(connection, "title")
         .map_err(failed)?
         .unwrap_or_default();
@@ -139,11 +180,9 @@ fn read_metadata(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(failed)?;
-    Ok(DatabaseEntry {
-        path: PathBuf::from(path),
+    Ok(DatabaseInfo {
         title,
         description,
-        bytes,
         games,
         players: u64::try_from(players).unwrap_or(0),
         first_year: first_key.and_then(year_from_key),
@@ -160,7 +199,7 @@ fn year_from_key(key: i32) -> Option<u16> {
 #[allow(
     clippy::cognitive_complexity,
     clippy::too_many_lines,
-    reason = "one catalog test follows the metadata, rename and removal lifecycle"
+    reason = "catalogue tests walk file errors and cleanup in sequence"
 )]
 mod tests {
     use std::fs;
@@ -168,11 +207,12 @@ mod tests {
 
     use duckdb::{Connection, params};
     use kingfisher_app::browse_databases::{
-        DatabaseCatalogPort, DatabaseEntry, DatabaseRename, ManageDatabasesError,
+        DatabaseCatalogPort, DatabaseRename, ManageDatabasesError,
     };
     use kingfisher_app::run_jobs::Cancel;
 
     use super::DuckDbCatalog;
+    use crate::open_database::open_database;
     use crate::open_database::store_schema;
     use crate::store_game;
 
@@ -180,10 +220,6 @@ mod tests {
         let connection = Connection::open(path).unwrap();
         store_schema::create_schema(&connection, title, "Test database").unwrap();
         connection.execute_batch("CHECKPOINT;").unwrap();
-    }
-
-    fn create_database(path: &Path) {
-        create_database_with(path, "My Games");
     }
 
     fn append(connection: &Connection, pgn: &str, id: u32) {
@@ -234,132 +270,186 @@ mod tests {
     }
 
     #[test]
-    fn catalog_reads_metadata_renames_and_removes() {
+    fn list_shows_files_and_inspect_reads_metadata() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("games.duckdb");
-        create_database(&path);
+        create_database_with(&path, "My Games");
         import_two(&path);
         fs::write(dir.path().join("notes.txt"), "ignored").unwrap();
         let catalog = DuckDbCatalog;
-        let entries = catalog.list(dir.path(), &Cancel::new()).unwrap();
-        assert_eq!(entries.len(), 1);
-        let entry: &DatabaseEntry = &entries[0];
-        assert_eq!(entry.path, path);
-        assert_eq!(entry.title, "My Games");
-        assert_eq!(entry.description, "Test database");
-        assert_eq!(entry.games, 2);
-        assert_eq!(entry.players, 3);
-        assert_eq!(entry.first_year, Some(2023));
-        assert_eq!(entry.last_year, Some(2024));
-        assert!(entry.bytes > 0);
-
-        let renamed = dir.path().join("renamed.duckdb");
-        catalog
-            .rename(&DatabaseRename {
-                from: path.clone(),
-                to: renamed.clone(),
-            })
-            .unwrap();
-        assert!(!path.exists());
-        assert!(renamed.exists());
-        assert!(matches!(
-            catalog.rename(&DatabaseRename {
-                from: renamed.clone(),
-                to: renamed.clone(),
-            }),
-            Err(ManageDatabasesError::AlreadyExists(_))
-        ));
-        assert!(matches!(
-            catalog.rename(&DatabaseRename {
-                from: path,
-                to: renamed.clone(),
-            }),
-            Err(ManageDatabasesError::NotFound(_))
-        ));
-        assert!(matches!(
-            catalog.rename(&DatabaseRename {
-                from: renamed.clone(),
-                to: std::path::PathBuf::new(),
-            }),
-            Err(ManageDatabasesError::InvalidName)
-        ));
-        catalog.remove(&renamed).unwrap();
-        assert!(!renamed.exists());
-        assert!(matches!(
-            catalog.remove(&renamed),
-            Err(ManageDatabasesError::NotFound(_))
-        ));
+        let files = catalog.list(dir.path(), &Cancel::new()).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, path);
+        assert!(files[0].bytes > 0);
+        let info = catalog.inspect(&path, &Cancel::new()).unwrap();
+        assert_eq!(info.title, "My Games");
+        assert_eq!(info.description, "Test database");
+        assert_eq!(info.games, 2);
+        assert_eq!(info.players, 3);
+        assert_eq!(info.first_year, Some(2023));
+        assert_eq!(info.last_year, Some(2024));
     }
 
     #[test]
-    fn catalog_reports_unreadable_folder_and_cancelled_list() {
+    fn inspect_reports_broken_older_and_cancelled_files_without_hiding_others() {
         let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("a.duckdb");
+        let broken = dir.path().join("b.duckdb");
+        let old = dir.path().join("c.duckdb");
+        create_database_with(&good, "Good");
+        create_database_with(&broken, "Broken");
+        let connection = Connection::open(&broken).unwrap();
+        connection
+            .execute_batch("ALTER TABLE games RENAME TO gone; CHECKPOINT;")
+            .unwrap();
+        drop(connection);
+        create_database_with(&old, "Old");
+        let connection = Connection::open(&old).unwrap();
+        connection
+            .execute_batch(
+                "UPDATE db_info SET value = '0' WHERE name = 'format_version'; CHECKPOINT;",
+            )
+            .unwrap();
+        drop(connection);
         let catalog = DuckDbCatalog;
-        let missing = dir.path().join("missing");
+        let files = catalog.list(dir.path(), &Cancel::new()).unwrap();
+        assert_eq!(files.len(), 3);
+        assert!(catalog.inspect(&good, &Cancel::new()).is_ok());
         assert!(matches!(
-            catalog.list(&missing, &Cancel::new()),
-            Err(ManageDatabasesError::FolderUnreadable(_))
+            catalog.inspect(&broken, &Cancel::new()),
+            Err(ManageDatabasesError::DatabaseUnreadable { .. })
+        ));
+        assert!(matches!(
+            catalog.inspect(&old, &Cancel::new()),
+            Err(ManageDatabasesError::DatabaseUnreadable { .. })
         ));
         let cancel = Cancel::new();
         cancel.cancel();
         assert_eq!(
+            catalog.inspect(&good, &cancel),
+            Err(ManageDatabasesError::Cancelled)
+        );
+        assert_eq!(
             catalog.list(dir.path(), &cancel),
             Err(ManageDatabasesError::Cancelled)
         );
-        let bad = dir.path().join("bad.duckdb");
-        fs::write(&bad, "not duckdb").unwrap();
         assert!(matches!(
-            catalog.list(dir.path(), &Cancel::new()),
-            Err(ManageDatabasesError::DatabaseUnreadable { .. })
+            catalog.list(&dir.path().join("missing"), &Cancel::new()),
+            Err(ManageDatabasesError::FolderUnreadable(_))
         ));
     }
 
     #[test]
-    fn catalog_sorts_entries_and_maps_rename_remove_and_schema_errors() {
+    fn rename_moves_database_and_wal_and_reports_errors() {
         let dir = tempfile::tempdir().unwrap();
-        create_database_with(&dir.path().join("b.duckdb"), "same");
-        create_database_with(&dir.path().join("a.duckdb"), "same");
-        create_database_with(&dir.path().join("c.duckdb"), "Alpha");
+        let path = dir.path().join("a.duckdb");
+        create_database_with(&path, "A");
+        let wal = dir.path().join("a.duckdb.wal");
+        fs::write(&wal, "wal").unwrap();
         let catalog = DuckDbCatalog;
-        let entries = catalog.list(dir.path(), &Cancel::new()).unwrap();
-        assert_eq!(entries.len(), 3);
-        assert_eq!(entries[0].title, "Alpha");
-        assert!(entries[1].path.ends_with("a.duckdb"));
-        assert!(entries[2].path.ends_with("b.duckdb"));
-
-        let rename = DatabaseRename {
-            from: dir.path().join("a.duckdb"),
-            to: dir.path().join("missing").join("a.duckdb"),
+        let missing = DatabaseRename {
+            from: dir.path().join("missing.duckdb"),
+            to: dir.path().join("gone.duckdb"),
         };
         assert!(matches!(
-            catalog.rename(&rename),
+            catalog.rename(&missing),
             Err(ManageDatabasesError::NotFound(_))
         ));
+        let invalid = DatabaseRename {
+            from: path.clone(),
+            to: Path::new("/").to_path_buf(),
+        };
+        assert_eq!(
+            catalog.rename(&invalid),
+            Err(ManageDatabasesError::InvalidName)
+        );
+        let target = dir.path().join("b.duckdb");
+        fs::write(&target, "exists").unwrap();
+        let exists = DatabaseRename {
+            from: path.clone(),
+            to: target.clone(),
+        };
+        assert!(matches!(
+            catalog.rename(&exists),
+            Err(ManageDatabasesError::AlreadyExists(_))
+        ));
         let too_long = DatabaseRename {
-            from: dir.path().join("a.duckdb"),
+            from: path.clone(),
             to: dir.path().join(format!("{}.duckdb", "x".repeat(300))),
         };
         assert!(matches!(
             catalog.rename(&too_long),
             Err(ManageDatabasesError::File(_))
         ));
-        let sub = dir.path().join("folder");
-        fs::create_dir(&sub).unwrap();
+        fs::remove_file(&target).unwrap();
+        let missing_parent = DatabaseRename {
+            from: path.clone(),
+            to: dir.path().join("missing").join("b.duckdb"),
+        };
         assert!(matches!(
-            catalog.remove(&sub),
-            Err(ManageDatabasesError::File(_))
+            catalog.rename(&missing_parent),
+            Err(ManageDatabasesError::NotFound(_))
         ));
+        let rename = DatabaseRename {
+            from: path.clone(),
+            to: target.clone(),
+        };
+        catalog.rename(&rename).unwrap();
+        assert!(!path.exists());
+        assert!(!wal.exists());
+        assert!(target.exists());
+        assert!(dir.path().join("b.duckdb.wal").exists());
+    }
 
-        let broken = dir.path().join("broken.duckdb");
-        create_database(&broken);
-        let connection = Connection::open(&broken).unwrap();
-        connection
-            .execute_batch("ALTER TABLE games RENAME TO gone; CHECKPOINT;")
-            .unwrap();
-        drop(connection);
+    #[test]
+    fn busy_files_refuse_rename_and_remove_and_remove_trashes_wal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.duckdb");
+        create_database_with(&path, "A");
+        let wal = dir.path().join("a.duckdb.wal");
+        fs::write(&wal, "wal").unwrap();
+        let catalog = DuckDbCatalog;
+        assert!(!crate::open_database::is_database_in_use(&path));
+        assert!(!crate::open_database::is_database_in_use(
+            &dir.path().join("missing.duckdb")
+        ));
+        let handle = open_database(&path).unwrap();
         assert!(matches!(
-            catalog.list(dir.path(), &Cancel::new()),
-            Err(ManageDatabasesError::DatabaseUnreadable { .. })
+            catalog.inspect(&path, &Cancel::new()),
+            Err(ManageDatabasesError::InUse(_))
+        ));
+        let rename = DatabaseRename {
+            from: path.clone(),
+            to: dir.path().join("b.duckdb"),
+        };
+        assert!(matches!(
+            catalog.rename(&rename),
+            Err(ManageDatabasesError::InUse(_))
+        ));
+        assert!(matches!(
+            catalog.remove(&path),
+            Err(ManageDatabasesError::InUse(_))
+        ));
+        drop(handle);
+        let (connection, lease) = crate::open_database::open_read_only_for_search(&path).unwrap();
+        assert!(matches!(
+            catalog.remove(&path),
+            Err(ManageDatabasesError::InUse(_))
+        ));
+        drop(lease);
+        drop(connection);
+        catalog.remove(&path).unwrap();
+        assert!(!path.exists());
+        assert!(!wal.exists());
+        assert!(matches!(
+            catalog.remove(&path),
+            Err(ManageDatabasesError::NotFound(_))
+        ));
+        let folder = dir.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        assert!(matches!(
+            catalog.remove(&folder),
+            Err(ManageDatabasesError::File(_))
         ));
     }
 }

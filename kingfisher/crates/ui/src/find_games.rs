@@ -1,14 +1,5 @@
 //! Search and browse games, players and tournaments in one database.
 
-#![allow(
-    clippy::cognitive_complexity,
-    clippy::excessive_nesting,
-    clippy::large_enum_variant,
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "the database page renders its filter bar, chips and virtual lists together"
-)]
-
 mod create_view;
 mod describe_chips;
 mod parse_filters;
@@ -24,14 +15,19 @@ mod render_progress;
 #[cfg(test)]
 mod tests;
 
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{App, Entity, FocusHandle, ListState};
+use kingfisher_app::filter_games::{BoardCondition, GameFilter};
 use kingfisher_app::find_games::{
-    FindGamesRequest, FindGamesState, FindGamesTab, GameId, GameSort, PlayerSort, SortDirection,
-    TournamentSort,
+    FindGamesRequest, FindGamesState, FindGamesTab, GameId, GameSort, PlayerSort, PositionMatch,
+    SortDirection, TournamentSort,
 };
+use kingfisher_domain::game_tree::Outcome;
 
+use crate::apply_theme::Select;
 use crate::enter_text::TextInputView;
 
 /// Closure that reads the search state from its owner.
@@ -60,8 +56,14 @@ impl FindGamesAccess {
 pub enum FindGamesEvent {
     /// Switch between Games, Players and Tournaments.
     Tab(FindGamesTab),
-    /// Start a fresh query, cancelling the running one.
+    /// A typed filter draft changed and waits for the flow's debounce.
+    FilterEdited(FindGamesRequest),
+    /// Run a filter immediately, for Enter and discrete choices.
     Query(FindGamesRequest),
+    /// Retry the failed search.
+    Retry,
+    /// Use the position currently shown on the board.
+    UseBoardPosition(PositionMatch),
     /// Ask for the next game page.
     LoadMore,
     /// Select a game row by its stable id.
@@ -114,10 +116,28 @@ pub(super) enum FilterField {
     Condition,
 }
 
+/// Filter values last synchronized between the flow and the text fields.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FilterKey {
+    database: PathBuf,
+    filter: GameFilter,
+    condition: Option<BoardCondition>,
+}
+
+impl FilterKey {
+    pub(super) fn new(database: &std::path::Path, request: &FindGamesRequest) -> Self {
+        Self {
+            database: database.to_path_buf(),
+            filter: request.filter.clone(),
+            condition: request.condition.clone(),
+        }
+    }
+}
+
 /// The page view for finding and browsing database games.
 pub struct FindGamesView {
     access: FindGamesAccess,
-    state: Option<FindGamesState>,
+    state: Option<Arc<FindGamesState>>,
     handler: Option<EventHandler>,
     player_input: Entity<TextInputView>,
     min_elo_input: Entity<TextInputView>,
@@ -129,15 +149,22 @@ pub struct FindGamesView {
     condition_input: Entity<TextInputView>,
     players_search: Entity<TextInputView>,
     tournaments_search: Entity<TextInputView>,
+    result_select: Entity<Select>,
+    position_select: Entity<Select>,
+    result_choice: Option<Outcome>,
+    position_match: PositionMatch,
+    synced_filter: Option<FilterKey>,
+    pending_filter_echo: Option<FilterKey>,
+    synced_player_search: Option<Option<String>>,
+    pending_player_echo: Option<Option<String>>,
+    synced_tournament_search: Option<Option<String>>,
+    pending_tournament_echo: Option<Option<String>>,
     list_state: ListState,
     players_list: ListState,
     tournaments_list: ListState,
     rows_len: usize,
     players_len: usize,
     tournaments_len: usize,
-    last_load_more: usize,
-    last_load_players: usize,
-    last_load_tournaments: usize,
     last_generation: u64,
     list_focus: FocusHandle,
     players_focus: FocusHandle,

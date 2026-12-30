@@ -60,34 +60,7 @@ impl FindGamesView {
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
-        let count = if state.tab() == FindGamesTab::Games {
-            state.total().map(|total| {
-                tr_plural!(
-                    language,
-                    "find.games.count.one",
-                    "find.games.count.other",
-                    total
-                )
-            })
-        } else if state.tab() == FindGamesTab::Players {
-            state.player_total().map(|total| {
-                tr_plural!(
-                    language,
-                    "find.players.count.one",
-                    "find.players.count.other",
-                    total
-                )
-            })
-        } else {
-            state.tournament_total().map(|total| {
-                tr_plural!(
-                    language,
-                    "find.tournaments.count.one",
-                    "find.tournaments.count.other",
-                    total
-                )
-            })
-        };
+        let count = tab_count(language, state);
         let mut head = div()
             .id("find-header")
             .flex()
@@ -119,5 +92,34 @@ impl FindGamesView {
             );
         }
         head
+    }
+}
+
+fn tab_count(language: Language, state: &FindGamesState) -> Option<String> {
+    match state.tab() {
+        FindGamesTab::Games => state.total().map(|total| {
+            tr_plural!(
+                language,
+                "find.games.count.one",
+                "find.games.count.other",
+                total
+            )
+        }),
+        FindGamesTab::Players => state.player_total().map(|total| {
+            tr_plural!(
+                language,
+                "find.players.count.one",
+                "find.players.count.other",
+                total
+            )
+        }),
+        FindGamesTab::Tournaments => state.tournament_total().map(|total| {
+            tr_plural!(
+                language,
+                "find.tournaments.count.one",
+                "find.tournaments.count.other",
+                total
+            )
+        }),
     }
 }

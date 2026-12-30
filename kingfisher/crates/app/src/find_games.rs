@@ -1,5 +1,6 @@
 //! Search and browse games in a database.
 
+mod build_position_condition;
 mod describe_game;
 mod describe_lists;
 mod error;
@@ -18,6 +19,7 @@ use tokio::runtime::Handle;
 
 use crate::run_jobs::{JobSlot, Reporter, Updates};
 
+pub use build_position_condition::PositionMatch;
 pub use describe_game::{
     FindGamesEvent, FindGamesProgress, FindGamesRequest, FindGamesResult, GameCursor, GameId,
     GameOrder, GameRow, GameSort, MAX_PAGE_SIZE, SortDirection,
@@ -27,7 +29,7 @@ pub use describe_lists::{
     PlayerRow, PlayerSort, TournamentCursor, TournamentPage, TournamentRow, TournamentSort,
 };
 pub use error::FindGamesError;
-pub use find_state::{FindGamesState, FindGamesTab, MAX_LOADED_ROWS};
+pub use find_state::{FILTER_DELAY, FindGamesState, FindGamesTab, MAX_LOADED_ROWS};
 pub use port::{FindGamesJob, FindGamesPort, ListPlayersJob, ListTournamentsJob, LoadGameJob};
 pub use report_update::FindGamesUpdate;
 

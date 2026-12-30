@@ -45,49 +45,6 @@ impl ExplorePositionView {
         self.emit(ExplorePositionEvent::PlayMove(mv), cx);
     }
 
-    pub(super) fn on_games_key(
-        &mut self,
-        event: &KeyDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let len = self
-            .displayed
-            .as_ref()
-            .map_or(0, |state| state.games().len());
-        match event.keystroke.key.as_str() {
-            "down" => self.set_active_game((self.active_game + 1).min(len.saturating_sub(1)), cx),
-            "up" => self.set_active_game(self.active_game.saturating_sub(1), cx),
-            "home" => self.set_active_game(0, cx),
-            "end" => self.set_active_game(len.saturating_sub(1), cx),
-            "enter" => self.open_active_game(cx),
-            _ => {}
-        }
-    }
-
-    fn set_active_game(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.active_game = index;
-        cx.notify();
-    }
-
-    fn open_active_game(&mut self, cx: &mut Context<Self>) {
-        let Some(row) = self
-            .displayed
-            .as_ref()
-            .and_then(|state| state.games().get(self.active_game))
-            .cloned()
-        else {
-            return;
-        };
-        self.emit(
-            ExplorePositionEvent::OpenGame {
-                id: row.id,
-                matched_ply: Some(0),
-            },
-            cx,
-        );
-    }
-
     pub(super) fn error_problem(
         language: Language,
         state: &ExplorePositionState,

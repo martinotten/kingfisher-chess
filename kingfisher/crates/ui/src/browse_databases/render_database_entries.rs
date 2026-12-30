@@ -1,11 +1,20 @@
 use gpui::{AnyElement, ClickEvent, Context, Role, div, list, prelude::*, px};
-use kingfisher_app::browse_databases::ManageDatabasesState;
+use kingfisher_app::browse_databases::{DatabaseEntry, ManageDatabasesState};
 
 use crate::apply_theme::{EmptyState, Theme};
 use crate::translate_text::{Language, format_integer, tr, tr_args};
 
 use super::format_database_labels::format_bytes;
 use super::{ManageDatabasesEvent, ManageDatabasesView, ROW_HEIGHT};
+
+struct EntryCells {
+    title: String,
+    path: String,
+    size: String,
+    games: String,
+    players: String,
+    dates: String,
+}
 
 impl ManageDatabasesView {
     pub(super) fn render_entries(
@@ -15,46 +24,20 @@ impl ManageDatabasesView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = Theme::current(cx);
-        let header = div()
-            .id("manage-list-header")
-            .flex()
-            .flex_row()
-            .gap(px(theme.spacing.sm))
-            .w_full()
-            .min_w_0()
-            .px(px(theme.spacing.sm))
-            .text_size(px(theme.text.xs))
-            .text_color(theme.palette.muted_text)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(tr!(language, "manage.column.database")),
-            )
-            .child(
-                div()
-                    .w(px(88.0))
-                    .flex_none()
-                    .child(tr!(language, "manage.column.size")),
-            )
-            .child(
-                div()
-                    .w(px(88.0))
-                    .flex_none()
-                    .child(tr!(language, "manage.column.games")),
-            )
-            .child(
-                div()
-                    .w(px(88.0))
-                    .flex_none()
-                    .child(tr!(language, "manage.column.players")),
-            )
-            .child(
-                div()
-                    .w(px(96.0))
-                    .flex_none()
-                    .child(tr!(language, "manage.column.dates")),
-            );
+        if state.entries().is_empty() && !state.loading() {
+            return div()
+                .id("manage-empty-wrap")
+                .debug_selector(|| "manage-empty".to_owned())
+                .child(
+                    EmptyState::new(
+                        "manage-empty",
+                        tr!(language, "manage.empty.title"),
+                        tr!(language, "manage.empty.description"),
+                    )
+                    .render(cx),
+                )
+                .into_any_element();
+        }
         let rows = cx.processor(|view, index: usize, _, cx| view.render_entry_item(index, cx));
         let list_box = div()
             .id("manage-list-box")
@@ -72,20 +55,6 @@ impl ManageDatabasesView {
             .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
             .on_key_down(cx.listener(Self::on_game_key))
             .child(list(self.list_state.clone(), rows).size_full());
-        if state.entries().is_empty() && !state.loading() {
-            return div()
-                .id("manage-empty-wrap")
-                .debug_selector(|| "manage-empty".to_owned())
-                .child(
-                    EmptyState::new(
-                        "manage-empty",
-                        tr!(language, "manage.empty.title"),
-                        tr!(language, "manage.empty.description"),
-                    )
-                    .render(cx),
-                )
-                .into_any_element();
-        }
         div()
             .id("manage-list")
             .flex()
@@ -97,7 +66,7 @@ impl ManageDatabasesView {
             .when(state.is_stale() && !state.entries().is_empty(), |list| {
                 list.opacity(0.7)
             })
-            .child(header)
+            .child(header_row(language, theme))
             .child(list_box)
             .into_any_element()
     }
@@ -114,109 +83,199 @@ impl ManageDatabasesView {
         let selected = state
             .selected()
             .is_some_and(|selected| selected == entry.path.as_path());
-        let title = if entry.title.trim().is_empty() {
+        let cells = entry_cells(language, &entry);
+        let aria = tr_args!(
+            language, "manage.row.aria",
+            "title" => cells.title.clone(), "games" => cells.games.clone(),
+            "players" => cells.players.clone(), "size" => cells.size
+        );
+        let path = entry.path.clone();
+        let path_for_open = path.clone();
+        let usable = entry.is_usable();
+        let debug_id = format!("manage-row-{index}");
+        entry_row_box(EntryRowSpec {
+            debug_id,
+            aria,
+            selected,
+            usable,
+            theme,
+        })
+        .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
+            view.selected_index = Some(index);
+            view.emit(ManageDatabasesEvent::Select(path.clone()), cx);
+            if event.click_count() >= 2 && usable {
+                view.emit(
+                    ManageDatabasesEvent::OpenDatabase(path_for_open.clone()),
+                    cx,
+                );
+            }
+        }))
+        .children(row_cells(language, theme, &entry, cells))
+        .into_any_element()
+    }
+}
+
+fn header_row(language: Language, theme: Theme) -> gpui::Stateful<gpui::Div> {
+    let headers = [
+        (tr!(language, "manage.column.database"), px(0.0)),
+        (tr!(language, "manage.column.size"), px(88.0)),
+        (tr!(language, "manage.column.games"), px(88.0)),
+        (tr!(language, "manage.column.players"), px(88.0)),
+        (tr!(language, "manage.column.dates"), px(96.0)),
+    ];
+    let mut row = div()
+        .id("manage-list-header")
+        .flex()
+        .flex_row()
+        .gap(px(theme.spacing.sm))
+        .w_full()
+        .min_w_0()
+        .px(px(theme.spacing.sm))
+        .text_size(px(theme.text.xs))
+        .text_color(theme.palette.muted_text);
+    for (label, width) in headers {
+        let mut cell = div();
+        cell = if width > px(0.0) {
+            cell.w(width).flex_none()
+        } else {
+            cell.flex_1().min_w_0()
+        };
+        row = row.child(cell.child(label));
+    }
+    row
+}
+
+fn entry_cells(language: Language, entry: &DatabaseEntry) -> EntryCells {
+    let title = entry
+        .info
+        .as_ref()
+        .map(|info| info.title.trim().to_owned())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| {
             entry
                 .path
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_default()
-        } else {
-            entry.title.clone()
-        };
-        let path_text = entry.path.to_string_lossy().to_string();
-        let date_text = match (entry.first_year, entry.last_year) {
-            (Some(first), Some(last)) if first == last => {
-                format_integer(language, i64::from(first))
-            }
-            (Some(first), Some(last)) => format!(
-                "{}–{}",
-                format_integer(language, i64::from(first)),
-                format_integer(language, i64::from(last))
-            ),
-            (Some(first), None) | (None, Some(first)) => format_integer(language, i64::from(first)),
-            (None, None) => tr!(language, "explore.unknown").to_owned(),
-        };
-        let aria = tr_args!(
-            language,
-            "manage.row.aria",
-            "title" => title,
-            "games" => format_integer(language, entry.games.min(i64::MAX as u64) as i64),
-            "players" => format_integer(language, entry.players.min(i64::MAX as u64) as i64),
-            "size" => format_bytes(language, entry.bytes)
-        );
-        let path = entry.path.clone();
-        let path_for_open = path.clone();
-        let debug_id = format!("manage-row-{index}");
-        div()
-            .id(debug_id.clone())
-            .debug_selector(move || debug_id)
-            .role(Role::ListItem)
-            .aria_label(aria)
-            .aria_selected(selected)
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(theme.spacing.sm))
-            .w_full()
-            .h(px(ROW_HEIGHT))
-            .px(px(theme.spacing.sm))
-            .rounded(px(theme.radius.xs))
-            .border_1()
-            .border_color(if selected {
-                theme.palette.accent
+        });
+    let path = entry.path.to_string_lossy().to_string();
+    let size = format_bytes(language, entry.bytes);
+    match &entry.info {
+        Some(info) => EntryCells {
+            title,
+            path,
+            size,
+            games: format_integer(language, info.games.min(i64::MAX as u64) as i64),
+            players: format_integer(language, info.players.min(i64::MAX as u64) as i64),
+            dates: date_text(language, info.first_year, info.last_year),
+        },
+        None => EntryCells {
+            title,
+            path,
+            size,
+            games: if entry.problem.is_some() {
+                "—".into()
             } else {
-                theme.palette.panel
-            })
-            .bg(if selected {
-                theme.palette.panel_hover
-            } else {
-                theme.palette.panel
-            })
-            .text_size(px(theme.text.sm))
-            .text_color(theme.palette.text)
-            .cursor_pointer()
-            .hover(move |style| style.bg(theme.palette.panel_hover))
-            .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
-                view.selected_index = Some(index);
-                view.emit(ManageDatabasesEvent::Select(path.clone()), cx);
-                if event.click_count() >= 2 {
-                    view.emit(
-                        ManageDatabasesEvent::OpenDatabase(path_for_open.clone()),
-                        cx,
-                    );
-                }
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.0))
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().child(title))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(theme.text.xs))
-                            .text_color(theme.palette.muted_text)
-                            .child(path_text),
-                    ),
-            )
-            .child(
-                div()
-                    .w(px(88.0))
-                    .flex_none()
-                    .child(format_bytes(language, entry.bytes)),
-            )
-            .child(div().w(px(88.0)).flex_none().child(format_integer(
-                language,
-                entry.games.min(i64::MAX as u64) as i64,
-            )))
-            .child(div().w(px(88.0)).flex_none().child(format_integer(
-                language,
-                entry.players.min(i64::MAX as u64) as i64,
-            )))
-            .child(div().w(px(96.0)).flex_none().child(date_text))
-            .into_any_element()
+                tr!(language, "manage.row.loading").to_owned()
+            },
+            players: String::new(),
+            dates: String::new(),
+        },
     }
+}
+
+fn date_text(language: Language, first: Option<u16>, last: Option<u16>) -> String {
+    match (first, last) {
+        (Some(first), Some(last)) if first == last => format_integer(language, i64::from(first)),
+        (Some(first), Some(last)) => format!(
+            "{}–{}",
+            format_integer(language, i64::from(first)),
+            format_integer(language, i64::from(last))
+        ),
+        (Some(year), None) | (None, Some(year)) => format_integer(language, i64::from(year)),
+        (None, None) => tr!(language, "explore.unknown").to_owned(),
+    }
+}
+
+struct EntryRowSpec {
+    debug_id: String,
+    aria: String,
+    selected: bool,
+    usable: bool,
+    theme: Theme,
+}
+
+fn entry_row_box(spec: EntryRowSpec) -> gpui::Stateful<gpui::Div> {
+    let theme = spec.theme;
+    div()
+        .id(spec.debug_id.clone())
+        .debug_selector(move || spec.debug_id)
+        .role(Role::ListItem)
+        .aria_label(spec.aria)
+        .aria_selected(spec.selected)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(theme.spacing.sm))
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .px(px(theme.spacing.sm))
+        .rounded(px(theme.radius.xs))
+        .border_1()
+        .border_color(if spec.selected {
+            theme.palette.accent
+        } else {
+            theme.palette.panel
+        })
+        .bg(if spec.selected {
+            theme.palette.panel_hover
+        } else {
+            theme.palette.panel
+        })
+        .text_size(px(theme.text.sm))
+        .text_color(if spec.usable {
+            theme.palette.text
+        } else {
+            theme.palette.muted_text
+        })
+        .cursor_pointer()
+        .hover(move |style| style.bg(theme.palette.panel_hover))
+}
+
+fn row_cells(
+    language: Language,
+    theme: Theme,
+    entry: &DatabaseEntry,
+    cells: EntryCells,
+) -> Vec<gpui::Div> {
+    let detail = if let Some(problem) = &entry.problem {
+        tr_args!(language, "manage.row.problem", "detail" => problem.to_string())
+    } else {
+        cells.path.clone()
+    };
+    let detail_color = if entry.problem.is_some() {
+        theme.palette.danger
+    } else {
+        theme.palette.muted_text
+    };
+    vec![
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(1.0))
+            .flex_1()
+            .min_w_0()
+            .child(div().truncate().child(cells.title))
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(theme.text.xs))
+                    .text_color(detail_color)
+                    .child(detail),
+            ),
+        div().w(px(88.0)).flex_none().child(cells.size),
+        div().w(px(88.0)).flex_none().child(cells.games),
+        div().w(px(88.0)).flex_none().child(cells.players),
+        div().w(px(96.0)).flex_none().child(cells.dates),
+    ]
 }

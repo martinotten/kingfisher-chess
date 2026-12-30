@@ -1,6 +1,7 @@
 //! Window-independent state of the database search views.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::filter_games::GameFilter;
 
@@ -29,6 +30,9 @@ pub enum FindGamesTab {
 /// Largest number of game rows kept in memory; the list footer explains the limit.
 pub const MAX_LOADED_ROWS: usize = 50_000;
 
+/// How long typing a filter waits before a new search starts.
+pub const FILTER_DELAY: Duration = Duration::from_millis(200);
+
 /// Everything the find-games view displays, owned by the app flow.
 #[derive(Clone, Debug)]
 pub struct FindGamesState {
@@ -45,6 +49,7 @@ pub struct FindGamesState {
     awaiting_replacement: bool,
     limit_reached: bool,
     generation: u64,
+    filter_due: Option<Instant>,
     selected: Option<GameId>,
     players: PageList<ListPlayersRequest, PlayerRow>,
     tournaments: PageList<ListTournamentsRequest, TournamentRow>,
@@ -75,6 +80,7 @@ impl FindGamesState {
             awaiting_replacement: false,
             limit_reached: false,
             generation: 0,
+            filter_due: None,
             selected: None,
             players: PageList::default(),
             tournaments: PageList::default(),
@@ -124,6 +130,11 @@ impl FindGamesState {
     /// Loaded game rows.
     pub fn rows(&self) -> std::slice::Iter<'_, GameRow> {
         self.rows.iter()
+    }
+
+    /// One loaded row without copying the whole row list.
+    pub fn row(&self, index: usize) -> Option<&GameRow> {
+        self.rows.get(index)
     }
 
     /// Number of loaded rows.
@@ -206,11 +217,56 @@ impl FindGamesState {
         self.selected = None;
     }
 
+    fn prepare_filter_request(&self, request: &mut FindGamesRequest) {
+        request.database = self.database.clone();
+        request.after = None;
+    }
+
+    /// Records a typed filter draft and schedules it for [`FILTER_DELAY`].
+    pub fn schedule_filter(
+        &mut self,
+        mut request: FindGamesRequest,
+        now: Instant,
+    ) -> FindGamesRequest {
+        self.prepare_filter_request(&mut request);
+        self.request = request.clone();
+        self.filter_due = Some(now + FILTER_DELAY);
+        request
+    }
+
+    /// Applies a filter immediately, for Enter and discrete filter choices.
+    pub fn submit_filter(&mut self, mut request: FindGamesRequest) -> FindGamesRequest {
+        self.prepare_filter_request(&mut request);
+        self.request = request.clone();
+        self.filter_due = None;
+        request
+    }
+
+    /// When the pending typed filter becomes due.
+    pub fn next_filter_deadline(&self) -> Option<Instant> {
+        self.filter_due
+    }
+
+    /// Returns the pending filter once its deadline has passed.
+    pub fn take_due_filter(&mut self, now: Instant) -> Option<FindGamesRequest> {
+        let due = self.filter_due?;
+        if now < due {
+            return None;
+        }
+        self.filter_due = None;
+        Some(self.request.clone())
+    }
+
+    /// Drops a pending typed filter without starting a search.
+    pub fn cancel_pending_filter(&mut self) {
+        self.filter_due = None;
+    }
+
     /// Starts a fresh first-page query, keeping old rows visible as stale until
     /// the first hits or the end of the new search arrive.
     pub fn begin_games(&mut self, mut request: FindGamesRequest) -> (u64, FindGamesRequest) {
-        request.database = self.database.clone();
-        request.after = None;
+        self.prepare_filter_request(&mut request);
+        self.filter_due = None;
         self.request = request;
         self.generation = self.generation.wrapping_add(1);
         self.loading = true;
@@ -313,8 +369,9 @@ impl FindGamesState {
 #[cfg(test)]
 #[allow(
     clippy::cognitive_complexity,
+    clippy::disallowed_methods,
     clippy::too_many_lines,
-    reason = "state tests exercise several transitions in sequence"
+    reason = "state tests exercise several transitions with explicit clock values"
 )]
 mod tests {
     use super::*;
@@ -622,5 +679,43 @@ mod tests {
         assert!(!state.is_stale());
         state.dismiss_error();
         assert!(state.begin_next_games_page().is_none());
+    }
+
+    #[test]
+    fn typed_filters_wait_two_hundred_milliseconds_and_submit_at_once() {
+        let mut state = FindGamesState::new(PathBuf::from("/tmp/a.duckdb"));
+        let start = Instant::now();
+        let mut typed = request();
+        typed.filter.event = Some("Magnus".into());
+        state.schedule_filter(typed.clone(), start);
+        assert_eq!(state.next_filter_deadline(), Some(start + FILTER_DELAY));
+        assert_eq!(state.filter().event.as_deref(), Some("Magnus"));
+        assert_eq!(
+            state.take_due_filter(start + Duration::from_millis(199)),
+            None
+        );
+        let mut next = typed.clone();
+        next.filter.event = Some("Magnus C".into());
+        state.schedule_filter(next, start + Duration::from_millis(100));
+        assert_eq!(
+            state.take_due_filter(start + FILTER_DELAY),
+            None,
+            "a newer key restarts the wait"
+        );
+        let due = state.take_due_filter(start + FILTER_DELAY + Duration::from_millis(100));
+        assert_eq!(
+            due.map(|item| item.filter.event),
+            Some(Some("Magnus C".into()))
+        );
+        assert_eq!(state.next_filter_deadline(), None);
+
+        state.schedule_filter(typed.clone(), start);
+        state.cancel_pending_filter();
+        assert_eq!(state.next_filter_deadline(), None);
+        let mut submitted = typed;
+        submitted.filter.event = Some("Magnus Carlsen".into());
+        let request = state.submit_filter(submitted);
+        assert_eq!(request.filter.event.as_deref(), Some("Magnus Carlsen"));
+        assert_eq!(state.take_due_filter(start + Duration::from_secs(10)), None);
     }
 }

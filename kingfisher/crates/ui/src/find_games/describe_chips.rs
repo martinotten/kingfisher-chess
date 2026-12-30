@@ -1,4 +1,4 @@
-use kingfisher_app::filter_games::PlayerColour;
+use kingfisher_app::filter_games::{GameFilter, PlayerColour, PlayerFilter};
 use kingfisher_app::find_games::FindGamesState;
 use kingfisher_domain::game_tree::Outcome;
 
@@ -26,37 +26,56 @@ pub(super) struct Chip {
 
 pub(super) fn chips(state: &FindGamesState, language: Language) -> Vec<Chip> {
     let mut out = Vec::new();
-    let filter = state.filter();
-    for (index, player) in filter.players.iter().enumerate() {
-        if let Some(name) = &player.name {
-            out.push(Chip {
-                id: format!("find-chip-player-{index}"),
-                label: tr_args!(language, "find.chip.player", "value" => name.clone()),
-                action: ChipAction::Player(index),
-            });
-        }
-        if player.colour != PlayerColour::Either {
-            let colour = if player.colour == PlayerColour::Black {
-                tr!(language, "find.filter.colour_black")
-            } else {
-                tr!(language, "find.filter.colour_white")
-            };
-            out.push(Chip {
-                id: format!("find-chip-colour-{index}"),
-                label: tr_args!(language, "find.chip.colour", "value" => colour),
-                action: ChipAction::Colour(index),
-            });
-        }
-        if let Some(range) = player.rating {
-            let min = format_integer(language, i64::from(range.min));
-            let max = format_integer(language, i64::from(range.max));
-            out.push(Chip {
-                id: format!("find-chip-rating-{index}"),
-                label: tr_args!(language, "find.chip.rating", "min" => min, "max" => max),
-                action: ChipAction::Rating(index),
-            });
-        }
+    for (index, player) in state.filter().players.iter().enumerate() {
+        push_player_chips(player, index, language, &mut out);
     }
+    push_filter_chips(state.filter(), language, &mut out);
+    if state.request().condition.is_some() {
+        out.push(Chip {
+            id: "find-chip-condition".into(),
+            label: tr!(language, "find.chip.condition").to_owned(),
+            action: ChipAction::Condition,
+        });
+    }
+    out
+}
+
+fn push_player_chips(player: &PlayerFilter, index: usize, language: Language, out: &mut Vec<Chip>) {
+    if let Some(name) = &player.name {
+        out.push(Chip {
+            id: format!("find-chip-player-{index}"),
+            label: tr_args!(language, "find.chip.player", "value" => name.clone()),
+            action: ChipAction::Player(index),
+        });
+    }
+    if player.colour != PlayerColour::Either {
+        let colour = if player.colour == PlayerColour::Black {
+            tr!(language, "find.filter.colour_black")
+        } else {
+            tr!(language, "find.filter.colour_white")
+        };
+        out.push(Chip {
+            id: format!("find-chip-colour-{index}"),
+            label: tr_args!(language, "find.chip.colour", "value" => colour),
+            action: ChipAction::Colour(index),
+        });
+    }
+    if let Some(range) = player.rating {
+        out.push(Chip {
+            id: format!("find-chip-rating-{index}"),
+            label: rating_label(language, range.min, range.max),
+            action: ChipAction::Rating(index),
+        });
+    }
+}
+
+fn rating_label(language: Language, min: u16, max: u16) -> String {
+    let min = format_integer(language, i64::from(min));
+    let max = format_integer(language, i64::from(max));
+    tr_args!(language, "find.chip.rating", "min" => min, "max" => max)
+}
+
+fn push_filter_chips(filter: &GameFilter, language: Language, out: &mut Vec<Chip>) {
     if let Some(date) = filter.date_from {
         out.push(Chip {
             id: "find-chip-date-from".into(),
@@ -96,14 +115,6 @@ pub(super) fn chips(state: &FindGamesState, language: Language) -> Vec<Chip> {
             action: ChipAction::Text,
         });
     }
-    if state.request().condition.is_some() {
-        out.push(Chip {
-            id: "find-chip-condition".into(),
-            label: tr!(language, "find.chip.condition").to_owned(),
-            action: ChipAction::Condition,
-        });
-    }
-    out
 }
 
 pub(super) fn outcome_label(outcome: Outcome, language: Language) -> &'static str {

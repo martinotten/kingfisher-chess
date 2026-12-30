@@ -3660,6 +3660,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.27",
  "tokio",
+ "trash",
  "zstd",
 ]
 

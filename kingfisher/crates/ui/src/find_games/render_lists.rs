@@ -50,13 +50,6 @@ impl FindGamesView {
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let sort = state
-            .player_request()
-            .map_or(PlayerSort::Rating, |request| request.sort);
-        let direction = state
-            .player_request()
-            .map_or(SortDirection::Descending, |request| request.direction);
         let mut row = div()
             .id("find-players-header")
             .flex()
@@ -65,42 +58,43 @@ impl FindGamesView {
             .w_full()
             .min_w_0()
             .px(px(theme.spacing.xs));
-        for (field, label) in [
-            (PlayerSort::Name, tr!(language, "find.column.player")),
-            (PlayerSort::Rating, tr!(language, "find.column.rating")),
-            (PlayerSort::Games, tr!(language, "find.column.games")),
-        ] {
-            let active = sort == field;
-            let marker = if active {
-                match direction {
-                    SortDirection::Ascending => "↑",
-                    SortDirection::Descending => "↓",
-                }
-            } else {
-                ""
-            };
-            let next = if active {
-                match direction {
-                    SortDirection::Ascending => SortDirection::Descending,
-                    SortDirection::Descending => SortDirection::Ascending,
-                }
-            } else {
-                SortDirection::Descending
-            };
-            let id = format!("find-sort-player-{field:?}");
-            let button = Button::new(
-                id,
-                format!("{label} {marker}").trim().to_owned(),
-                ButtonKind::Quiet,
-            )
-            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                view.emit(FindGamesEvent::SortPlayers(field, next), cx);
-            }))
-            .render(cx)
-            .text_size(px(theme.text.xs));
-            row = row.child(button);
+        for field in [PlayerSort::Name, PlayerSort::Rating, PlayerSort::Games] {
+            row = row.child(self.player_sort_button(field, state, cx));
         }
         row
+    }
+
+    fn player_sort_button(
+        &self,
+        field: PlayerSort,
+        state: &FindGamesState,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let theme = Theme::current(cx);
+        let language = Language::current(cx);
+        let sort = state
+            .player_request()
+            .map_or(PlayerSort::Rating, |request| request.sort);
+        let direction = state
+            .player_request()
+            .map_or(SortDirection::Descending, |request| request.direction);
+        let (marker, next) = sort_header_parts(sort == field, direction);
+        let label = match field {
+            PlayerSort::Name => tr!(language, "find.column.player"),
+            PlayerSort::Rating => tr!(language, "find.column.rating"),
+            PlayerSort::Games => tr!(language, "find.column.games"),
+        };
+        let id = format!("find-sort-player-{field:?}");
+        Button::new(
+            id,
+            format!("{label} {marker}").trim().to_owned(),
+            ButtonKind::Quiet,
+        )
+        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+            view.emit(FindGamesEvent::SortPlayers(field, next), cx);
+        }))
+        .render(cx)
+        .text_size(px(theme.text.xs))
     }
 
     fn render_player_item(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -117,9 +111,7 @@ impl FindGamesView {
                 .player_total()
                 .is_some_and(|total| total > state.players().len() as u64)
             && !state.players_loading()
-            && self.last_load_players != state.players().len()
         {
-            self.last_load_players = state.players().len();
             self.emit(FindGamesEvent::LoadMorePlayers, cx);
         }
         let selected = state
@@ -132,35 +124,7 @@ impl FindGamesView {
         let games = format_integer(language, row.games.min(i64::MAX as u64) as i64);
         let debug_id = format!("find-player-row-{index}");
         let name = row.name.clone();
-        div()
-            .id(debug_id.clone())
-            .debug_selector(move || debug_id)
-            .role(Role::ListItem)
-            .aria_label(name.clone())
-            .aria_selected(selected)
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(theme.spacing.xs))
-            .w_full()
-            .h(px(ROW_HEIGHT))
-            .px(px(theme.spacing.xs))
-            .rounded(px(theme.radius.xs))
-            .border_1()
-            .border_color(if selected {
-                theme.palette.accent
-            } else {
-                theme.palette.panel
-            })
-            .bg(if selected {
-                theme.palette.panel_hover
-            } else {
-                theme.palette.panel
-            })
-            .text_size(px(theme.text.sm))
-            .text_color(theme.palette.text)
-            .cursor_pointer()
-            .hover(move |style| style.bg(theme.palette.panel_hover))
+        list_row_box(debug_id, name.clone(), selected, theme)
             .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                 view.selected_player = Some(index);
                 view.emit(FindGamesEvent::SelectPlayer(index), cx);
@@ -216,13 +180,6 @@ impl FindGamesView {
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let sort = state
-            .tournament_request()
-            .map_or(TournamentSort::Games, |request| request.sort);
-        let direction = state
-            .tournament_request()
-            .map_or(SortDirection::Descending, |request| request.direction);
         let mut row = div()
             .id("find-tournaments-header")
             .flex()
@@ -231,41 +188,42 @@ impl FindGamesView {
             .w_full()
             .min_w_0()
             .px(px(theme.spacing.xs));
-        for (field, label) in [
-            (TournamentSort::Name, tr!(language, "find.column.event")),
-            (TournamentSort::Games, tr!(language, "find.column.games")),
-        ] {
-            let active = sort == field;
-            let marker = if active {
-                match direction {
-                    SortDirection::Ascending => "↑",
-                    SortDirection::Descending => "↓",
-                }
-            } else {
-                ""
-            };
-            let next = if active {
-                match direction {
-                    SortDirection::Ascending => SortDirection::Descending,
-                    SortDirection::Descending => SortDirection::Ascending,
-                }
-            } else {
-                SortDirection::Descending
-            };
-            let id = format!("find-sort-tournament-{field:?}");
-            let button = Button::new(
-                id,
-                format!("{label} {marker}").trim().to_owned(),
-                ButtonKind::Quiet,
-            )
-            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                view.emit(FindGamesEvent::SortTournaments(field, next), cx);
-            }))
-            .render(cx)
-            .text_size(px(theme.text.xs));
-            row = row.child(button);
+        for field in [TournamentSort::Name, TournamentSort::Games] {
+            row = row.child(self.tournament_sort_button(field, state, cx));
         }
         row
+    }
+
+    fn tournament_sort_button(
+        &self,
+        field: TournamentSort,
+        state: &FindGamesState,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let theme = Theme::current(cx);
+        let language = Language::current(cx);
+        let sort = state
+            .tournament_request()
+            .map_or(TournamentSort::Games, |request| request.sort);
+        let direction = state
+            .tournament_request()
+            .map_or(SortDirection::Descending, |request| request.direction);
+        let (marker, next) = sort_header_parts(sort == field, direction);
+        let label = match field {
+            TournamentSort::Name => tr!(language, "find.column.event"),
+            TournamentSort::Games => tr!(language, "find.column.games"),
+        };
+        let id = format!("find-sort-tournament-{field:?}");
+        Button::new(
+            id,
+            format!("{label} {marker}").trim().to_owned(),
+            ButtonKind::Quiet,
+        )
+        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+            view.emit(FindGamesEvent::SortTournaments(field, next), cx);
+        }))
+        .render(cx)
+        .text_size(px(theme.text.xs))
     }
 
     fn render_tournament_item(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -282,9 +240,7 @@ impl FindGamesView {
                 .tournament_total()
                 .is_some_and(|total| total > state.tournaments().len() as u64)
             && !state.tournaments_loading()
-            && self.last_load_tournaments != state.tournaments().len()
         {
-            self.last_load_tournaments = state.tournaments().len();
             self.emit(FindGamesEvent::LoadMoreTournaments, cx);
         }
         let selected = state
@@ -293,35 +249,7 @@ impl FindGamesView {
         let games = format_integer(language, row.games.min(i64::MAX as u64) as i64);
         let debug_id = format!("find-tournament-row-{index}");
         let name = row.name.clone();
-        div()
-            .id(debug_id.clone())
-            .debug_selector(move || debug_id)
-            .role(Role::ListItem)
-            .aria_label(name.clone())
-            .aria_selected(selected)
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(theme.spacing.xs))
-            .w_full()
-            .h(px(ROW_HEIGHT))
-            .px(px(theme.spacing.xs))
-            .rounded(px(theme.radius.xs))
-            .border_1()
-            .border_color(if selected {
-                theme.palette.accent
-            } else {
-                theme.palette.panel
-            })
-            .bg(if selected {
-                theme.palette.panel_hover
-            } else {
-                theme.palette.panel
-            })
-            .text_size(px(theme.text.sm))
-            .text_color(theme.palette.text)
-            .cursor_pointer()
-            .hover(move |style| style.bg(theme.palette.panel_hover))
+        list_row_box(debug_id, name.clone(), selected, theme)
             .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                 view.selected_tournament = Some(index);
                 view.emit(FindGamesEvent::SelectTournament(index), cx);
@@ -331,4 +259,51 @@ impl FindGamesView {
             .child(div().w(px(80.0)).flex_none().child(games))
             .into_any_element()
     }
+}
+
+fn sort_header_parts(active: bool, direction: SortDirection) -> (&'static str, SortDirection) {
+    if !active {
+        return ("", SortDirection::Descending);
+    }
+    match direction {
+        SortDirection::Ascending => ("↑", SortDirection::Descending),
+        SortDirection::Descending => ("↓", SortDirection::Ascending),
+    }
+}
+
+fn list_row_box(
+    debug_id: String,
+    aria: String,
+    selected: bool,
+    theme: Theme,
+) -> Stateful<gpui::Div> {
+    div()
+        .id(debug_id.clone())
+        .debug_selector(move || debug_id)
+        .role(Role::ListItem)
+        .aria_label(aria)
+        .aria_selected(selected)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(theme.spacing.xs))
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .px(px(theme.spacing.xs))
+        .rounded(px(theme.radius.xs))
+        .border_1()
+        .border_color(if selected {
+            theme.palette.accent
+        } else {
+            theme.palette.panel
+        })
+        .bg(if selected {
+            theme.palette.panel_hover
+        } else {
+            theme.palette.panel
+        })
+        .text_size(px(theme.text.sm))
+        .text_color(theme.palette.text)
+        .cursor_pointer()
+        .hover(move |style| style.bg(theme.palette.panel_hover))
 }

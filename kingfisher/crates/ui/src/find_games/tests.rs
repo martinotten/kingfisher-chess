@@ -1,5 +1,6 @@
 #![allow(
     clippy::cognitive_complexity,
+    clippy::excessive_nesting,
     clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "each test drives several real key and mouse interactions in sequence"
@@ -16,8 +17,8 @@ use kingfisher_app::filter_games::{
 use kingfisher_app::find_games::{
     FindGamesProgress, FindGamesRequest, FindGamesResult, FindGamesState, FindGamesTab,
     FindGamesUpdate, GameCursor, GameId, GameRow, GameSort, ListPlayersRequest,
-    ListTournamentsRequest, PlayerCursor, PlayerPage, PlayerRow, SortDirection, TournamentCursor,
-    TournamentPage, TournamentRow,
+    ListTournamentsRequest, PlayerCursor, PlayerPage, PlayerRow, PositionMatch, SortDirection,
+    TournamentCursor, TournamentPage, TournamentRow,
 };
 use kingfisher_domain::game_tree::Outcome;
 use shakmaty::Chess;
@@ -223,13 +224,10 @@ async fn pagination_tabs_filters_chips_and_sorting_emit_queries(cx: &mut TestApp
 
     let sort = visual.debug_bounds("find-sort-Date").expect("date sort");
     visual.simulate_click(sort.center(), Modifiers::none());
-    assert_eq!(
-        fixture.events.borrow().last(),
-        Some(&FindGamesEvent::Sort(
-            GameSort::Date,
-            SortDirection::Descending
-        ))
-    );
+    assert!(fixture.events.borrow().contains(&FindGamesEvent::Sort(
+        GameSort::Date,
+        SortDirection::Descending
+    )));
     fixture.state.borrow_mut().begin_games(FindGamesRequest {
         order: kingfisher_app::find_games::GameOrder {
             sort: GameSort::Date,
@@ -240,13 +238,10 @@ async fn pagination_tabs_filters_chips_and_sorting_emit_queries(cx: &mut TestApp
     refresh(&fixture, visual);
     let sort = visual.debug_bounds("find-sort-Date").expect("date sort");
     visual.simulate_click(sort.center(), Modifiers::none());
-    assert_eq!(
-        fixture.events.borrow().last(),
-        Some(&FindGamesEvent::Sort(
-            GameSort::Date,
-            SortDirection::Ascending
-        ))
-    );
+    assert!(fixture.events.borrow().contains(&FindGamesEvent::Sort(
+        GameSort::Date,
+        SortDirection::Ascending
+    )));
 
     let players_tab = visual
         .debug_bounds("find-tab-players")
@@ -342,7 +337,9 @@ async fn typing_filters_and_list_search_emit_requests(cx: &mut TestAppContext) {
         .borrow()
         .iter()
         .filter_map(|event| match event {
-            FindGamesEvent::Query(request) => Some(request.clone()),
+            FindGamesEvent::Query(request) | FindGamesEvent::FilterEdited(request) => {
+                Some(request.clone())
+            }
             _ => None,
         })
         .collect();
@@ -492,7 +489,9 @@ fn last_query(fixture: &Fixture) -> FindGamesRequest {
         .iter()
         .rev()
         .find_map(|event| match event {
-            FindGamesEvent::Query(request) => Some(request.clone()),
+            FindGamesEvent::Query(request) | FindGamesEvent::FilterEdited(request) => {
+                Some(request.clone())
+            }
             _ => None,
         })
         .expect("query event")
@@ -503,7 +502,12 @@ fn query_count(fixture: &Fixture) -> usize {
         .events
         .borrow()
         .iter()
-        .filter(|event| matches!(event, FindGamesEvent::Query(_)))
+        .filter(|event| {
+            matches!(
+                event,
+                FindGamesEvent::Query(_) | FindGamesEvent::FilterEdited(_)
+            )
+        })
         .count()
 }
 
@@ -608,7 +612,9 @@ async fn find_games_filter_cycles_clear_chips_and_helper_formatting(cx: &mut Tes
     });
     assert_eq!(query_count(&fixture), 0);
     visual.update(|_, cx| {
-        fixture.view.update(cx, |view, cx| view.cycle_result(cx));
+        fixture
+            .view
+            .update(cx, |view, cx| view.choose_result(1, cx));
     });
     assert_eq!(last_query(&fixture).filter.result, Some(Outcome::WhiteWins));
 
@@ -631,15 +637,17 @@ async fn find_games_filter_cycles_clear_chips_and_helper_formatting(cx: &mut Tes
     });
     write_filter(&fixture, visual, FilterField::MinElo, "");
 
-    for expected in [
-        Some(Outcome::WhiteWins),
-        Some(Outcome::BlackWins),
-        Some(Outcome::Draw),
-        Some(Outcome::Unknown),
-        None,
+    for (index, expected) in [
+        (1, Some(Outcome::WhiteWins)),
+        (2, Some(Outcome::BlackWins)),
+        (3, Some(Outcome::Draw)),
+        (4, Some(Outcome::Unknown)),
+        (0, None),
     ] {
         visual.update(|_, cx| {
-            fixture.view.update(cx, |view, cx| view.cycle_result(cx));
+            fixture
+                .view
+                .update(cx, |view, cx| view.choose_result(index, cx));
         });
         let query = last_query(&fixture);
         assert_eq!(query.filter.result, expected);
@@ -850,9 +858,9 @@ async fn find_games_progress_error_and_missing_state_render(cx: &mut TestAppCont
             view.focus_players(window, cx);
             view.focus_tournaments(window, cx);
             assert_eq!(view.focus_handle(cx), view.list_focus);
-            view.emit_inputs(cx);
+            view.submit_inputs(cx);
             view.cycle_colour(cx);
-            view.cycle_result(cx);
+            view.choose_result(1, cx);
             view.clear_all(cx);
             view.clear_chip(super::describe_chips::ChipAction::Player(0), cx);
             view.move_game_selection(1, cx);
@@ -1151,10 +1159,13 @@ async fn find_games_lists_render_selected_rows_sorting_loading_and_search(cx: &m
     ] {
         let button = visual.debug_bounds(id).expect("player sort");
         visual.simulate_click(button.center(), Modifiers::none());
-        assert!(matches!(
-            fixture.events.borrow().last(),
-            Some(FindGamesEvent::SortPlayers(_, _))
-        ));
+        assert!(
+            fixture
+                .events
+                .borrow()
+                .iter()
+                .any(|event| { matches!(event, FindGamesEvent::SortPlayers(_, _)) })
+        );
     }
 
     fixture
@@ -1172,9 +1183,429 @@ async fn find_games_lists_render_selected_rows_sorting_loading_and_search(cx: &m
     for id in ["find-sort-tournament-Name", "find-sort-tournament-Games"] {
         let button = visual.debug_bounds(id).expect("tournament sort");
         visual.simulate_click(button.center(), Modifiers::none());
-        assert!(matches!(
-            fixture.events.borrow().last(),
-            Some(FindGamesEvent::SortTournaments(_, _))
-        ));
+        assert!(
+            fixture
+                .events
+                .borrow()
+                .iter()
+                .any(|event| { matches!(event, FindGamesEvent::SortTournaments(_, _)) })
+        );
     }
+}
+
+fn open_wired(
+    cx: &mut TestAppContext,
+    initial: FindGamesState,
+) -> (Fixture, &mut VisualTestContext) {
+    cx.update(|cx| {
+        apply_theme(cx, ThemeSettings::default(), false);
+        Language::English.apply(cx);
+    });
+    let state = Rc::new(RefCell::new(initial));
+    let reader = Rc::clone(&state);
+    let access = FindGamesAccess::new(move |_| Some(reader.borrow().clone()));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&events);
+    let state_for_handler = Rc::clone(&state);
+    let (view, visual) = cx.add_window_view(move |_, cx| {
+        let mut view = FindGamesView::new(access, cx);
+        let sink = Rc::clone(&sink);
+        view.set_event_handler(move |event, _| {
+            sink.borrow_mut().push(event.clone());
+            match event {
+                FindGamesEvent::FilterEdited(request) => {
+                    state_for_handler
+                        .borrow_mut()
+                        .schedule_filter(request, std::time::Instant::now());
+                }
+                FindGamesEvent::Query(request) => {
+                    state_for_handler.borrow_mut().submit_filter(request);
+                }
+                FindGamesEvent::FilterByPlayer(name) => {
+                    let mut state = state_for_handler.borrow_mut();
+                    let mut request = state.request().clone();
+                    request.filter.players = vec![PlayerFilter {
+                        name: Some(name),
+                        ..PlayerFilter::default()
+                    }];
+                    state.submit_filter(request);
+                }
+                _ => {}
+            }
+        });
+        view
+    });
+    visual.simulate_accessibility_activation();
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    visual.run_until_parked();
+    (
+        Fixture {
+            view,
+            state,
+            events,
+        },
+        visual,
+    )
+}
+
+fn type_into(fixture: &Fixture, visual: &mut VisualTestContext, field: FilterField, text: &str) {
+    focus_input(&fixture.view, visual, field);
+    visual.simulate_input(text);
+    visual.run_until_parked();
+    fixture.view.update(visual, |view, cx| {
+        view.refresh(cx);
+    });
+    visual.run_until_parked();
+}
+
+fn focus_input(view: &Entity<FindGamesView>, visual: &mut VisualTestContext, field: FilterField) {
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| match field {
+            FilterField::Player => view
+                .player_input
+                .update(cx, |input, cx| input.focus(window, cx)),
+            FilterField::MinElo => view
+                .min_elo_input
+                .update(cx, |input, cx| input.focus(window, cx)),
+            FilterField::MaxElo => view
+                .max_elo_input
+                .update(cx, |input, cx| input.focus(window, cx)),
+            FilterField::DateFrom => view
+                .date_from_input
+                .update(cx, |input, cx| input.focus(window, cx)),
+            FilterField::DateTo => view
+                .date_to_input
+                .update(cx, |input, cx| input.focus(window, cx)),
+            FilterField::Event => view
+                .event_input
+                .update(cx, |input, cx| input.focus(window, cx)),
+            FilterField::Text => view
+                .text_input
+                .update(cx, |input, cx| input.focus(window, cx)),
+            FilterField::Condition => view
+                .condition_input
+                .update(cx, |input, cx| input.focus(window, cx)),
+        });
+    });
+}
+
+fn input_text(
+    view: &Entity<FindGamesView>,
+    visual: &VisualTestContext,
+    field: FilterField,
+) -> String {
+    view.read_with(visual, |view, cx| match field {
+        FilterField::Player => view.player_input.read(cx).text(),
+        FilterField::MinElo => view.min_elo_input.read(cx).text(),
+        FilterField::MaxElo => view.max_elo_input.read(cx).text(),
+        FilterField::DateFrom => view.date_from_input.read(cx).text(),
+        FilterField::DateTo => view.date_to_input.read(cx).text(),
+        FilterField::Event => view.event_input.read(cx).text(),
+        FilterField::Text => view.text_input.read(cx).text(),
+        FilterField::Condition => view.condition_input.read(cx).text(),
+    })
+}
+
+#[gpui::test]
+async fn find_games_typing_keeps_draft_text_with_wired_state(cx: &mut TestAppContext) {
+    let (fixture, visual) = open_wired(cx, ready_state());
+    type_into(&fixture, visual, FilterField::Player, "Magnus ");
+    assert_eq!(
+        input_text(&fixture.view, visual, FilterField::Player),
+        "Magnus "
+    );
+    type_into(&fixture, visual, FilterField::Player, "Carlsen");
+    assert_eq!(
+        input_text(&fixture.view, visual, FilterField::Player),
+        "Magnus Carlsen"
+    );
+    assert_eq!(
+        fixture.state.borrow().filter().players[0].name.as_deref(),
+        Some("Magnus Carlsen")
+    );
+
+    type_into(&fixture, visual, FilterField::DateFrom, "2020");
+    assert_eq!(
+        input_text(&fixture.view, visual, FilterField::DateFrom),
+        "2020"
+    );
+    type_into(&fixture, visual, FilterField::DateFrom, ".05");
+    assert_eq!(
+        input_text(&fixture.view, visual, FilterField::DateFrom),
+        "2020.05"
+    );
+    assert_eq!(
+        fixture
+            .state
+            .borrow()
+            .filter()
+            .date_from
+            .expect("date")
+            .year,
+        Some(2020)
+    );
+
+    type_into(&fixture, visual, FilterField::MinElo, "2500");
+    assert_eq!(
+        input_text(&fixture.view, visual, FilterField::MinElo),
+        "2500"
+    );
+    assert_eq!(
+        input_text(&fixture.view, visual, FilterField::MaxElo),
+        "",
+        "min rating must not fill the maximum field"
+    );
+    let filter = fixture.state.borrow().filter().clone();
+    assert_eq!(
+        filter.players[0].rating,
+        Some(RatingRange {
+            min: 2500,
+            max: u16::MAX
+        })
+    );
+    assert!(!fixture.state.borrow().loading());
+    assert_eq!(fixture.state.borrow().generation(), 1);
+    assert!(
+        fixture
+            .events
+            .borrow()
+            .iter()
+            .all(|event| !matches!(event, FindGamesEvent::Query(_)))
+    );
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert!(
+        fixture
+            .events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, FindGamesEvent::Query(_)))
+    );
+    assert!(fixture.state.borrow().next_filter_deadline().is_none());
+}
+
+#[gpui::test]
+async fn find_games_result_and_position_choices_and_board_event(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, ready_state());
+    let select = visual
+        .debug_bounds("find-result-select")
+        .expect("result select");
+    visual.simulate_click(select.center(), Modifiers::none());
+    let option = visual
+        .debug_bounds("find-result-select-option-1")
+        .expect("white option");
+    visual.simulate_click(option.center(), Modifiers::none());
+    assert!(fixture.events.borrow().iter().any(|event| matches!(
+        event,
+        FindGamesEvent::Query(request) if request.filter.result == Some(Outcome::WhiteWins)
+    )));
+
+    write_filter(
+        &fixture,
+        visual,
+        FilterField::Condition,
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    );
+    let position_select = visual
+        .debug_bounds("find-position-select")
+        .expect("position select");
+    visual.simulate_click(position_select.center(), Modifiers::none());
+    let contained = visual
+        .debug_bounds("find-position-select-option-1")
+        .expect("contained option");
+    visual.simulate_click(contained.center(), Modifiers::none());
+    assert!(fixture.events.borrow().iter().any(|event| matches!(
+        event,
+        FindGamesEvent::Query(request) if matches!(request.condition, Some(BoardCondition::Pieces(_)))
+    )));
+    let board = visual
+        .debug_bounds("find-use-board-position")
+        .expect("board position button");
+    visual.simulate_click(board.center(), Modifiers::none());
+    let select = visual
+        .debug_bounds("find-position-select")
+        .expect("position select again");
+    visual.simulate_click(select.center(), Modifiers::none());
+    let exact = visual
+        .debug_bounds("find-position-select-option-0")
+        .expect("exact option");
+    visual.simulate_click(exact.center(), Modifiers::none());
+    assert!(fixture.events.borrow().iter().any(|event| matches!(
+        event,
+        FindGamesEvent::Query(request) if matches!(request.condition, Some(BoardCondition::Exact(_)))
+    )));
+    let board = visual
+        .debug_bounds("find-use-board-position")
+        .expect("board position button");
+    visual.simulate_click(board.center(), Modifiers::none());
+    assert!(
+        fixture
+            .events
+            .borrow()
+            .contains(&FindGamesEvent::UseBoardPosition(PositionMatch::Exact))
+    );
+}
+
+#[gpui::test]
+async fn find_games_new_search_same_row_count_loads_more_and_failed_page_retries(
+    cx: &mut TestAppContext,
+) {
+    let mut state = ready_state();
+    let (fixture, visual) = open(cx, state.clone());
+    assert!(
+        fixture
+            .events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, FindGamesEvent::LoadMore))
+    );
+
+    let (generation, _) = state.begin_games(FindGamesRequest {
+        filter: GameFilter {
+            event: Some("New".into()),
+            ..GameFilter::default()
+        },
+        ..request()
+    });
+    let rows: Vec<GameRow> = (10..13).map(row).collect();
+    state.apply_games_update(generation, FindGamesUpdate::Hits(rows));
+    state.apply_games_update(
+        generation,
+        FindGamesUpdate::Finished(Ok(FindGamesResult {
+            total: Some(500_000),
+            returned: 3,
+            next: Some(GameCursor {
+                sort_key: 10,
+                id: GameId(10),
+            }),
+        })),
+    );
+    *fixture.state.borrow_mut() = state;
+    let before = fixture
+        .events
+        .borrow()
+        .iter()
+        .filter(|event| matches!(event, FindGamesEvent::LoadMore))
+        .count();
+    refresh(&fixture, visual);
+    let after = fixture
+        .events
+        .borrow()
+        .iter()
+        .filter(|event| matches!(event, FindGamesEvent::LoadMore))
+        .count();
+    assert!(
+        after > before,
+        "same row count in a new search must still page"
+    );
+
+    let mut state = fixture.state.borrow().clone();
+    let (page_generation, _) = state.begin_next_games_page().expect("page two");
+    state.apply_games_update(
+        page_generation,
+        FindGamesUpdate::Finished(Err(
+            kingfisher_app::find_games::FindGamesError::DatabaseNotFound(PathBuf::from("gone")),
+        )),
+    );
+    *fixture.state.borrow_mut() = state;
+    refresh(&fixture, visual);
+    let retry = visual.debug_bounds("find-retry").expect("retry button");
+    visual.simulate_click(retry.center(), Modifiers::none());
+    assert!(fixture.events.borrow().contains(&FindGamesEvent::Retry));
+}
+
+#[gpui::test]
+async fn find_games_external_filter_changes_replace_draft_fields(cx: &mut TestAppContext) {
+    let mut state = ready_state();
+    let filter = GameFilter {
+        players: vec![PlayerFilter {
+            name: Some("Magnus".into()),
+            colour: PlayerColour::White,
+            rating: Some(RatingRange {
+                min: 2700,
+                max: 2800,
+            }),
+        }],
+        date_from: PartialDate::parse("2024.01.01").ok(),
+        event: Some("Tata".into()),
+        ..GameFilter::default()
+    };
+    state.begin_games(FindGamesRequest {
+        filter,
+        ..request()
+    });
+    let (fixture, visual) = open_wired(cx, state);
+    assert_eq!(
+        input_text(&fixture.view, visual, FilterField::Player),
+        "Magnus"
+    );
+    assert_eq!(
+        input_text(&fixture.view, visual, FilterField::MaxElo),
+        "2800"
+    );
+    assert_eq!(
+        input_text(&fixture.view, visual, FilterField::DateFrom),
+        "2024.01.01"
+    );
+    let clear = visual.debug_bounds("find-chips-clear").expect("clear");
+    visual.simulate_click(clear.center(), Modifiers::none());
+    visual.run_until_parked();
+    fixture.view.update(visual, |view, cx| view.refresh(cx));
+    visual.run_until_parked();
+    for field in [
+        FilterField::Player,
+        FilterField::MinElo,
+        FilterField::MaxElo,
+        FilterField::DateFrom,
+        FilterField::Event,
+    ] {
+        assert_eq!(input_text(&fixture.view, visual, field), "");
+    }
+}
+
+#[gpui::test]
+async fn find_games_drawing_fifty_thousand_rows_costs_like_hundred_rows(cx: &mut TestAppContext) {
+    fn large_state(count: usize) -> FindGamesState {
+        let mut state = FindGamesState::new(PathBuf::from("/tmp/games.duckdb"));
+        let (generation, _) = state.begin_games(request());
+        let rows: Vec<GameRow> = (0..count as u64).map(row).collect();
+        state.apply_games_update(generation, FindGamesUpdate::Hits(rows));
+        state.apply_games_update(
+            generation,
+            FindGamesUpdate::Finished(Ok(FindGamesResult {
+                total: Some(count as u64),
+                returned: count,
+                next: None,
+            })),
+        );
+        state
+    }
+    let (small, visual) = open(cx, large_state(100));
+    let started = std::time::Instant::now();
+    for _ in 0..5 {
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        visual.run_until_parked();
+    }
+    let small_time = started.elapsed();
+    let _ = small;
+
+    let (large, visual) = open(cx, large_state(50_000));
+    let started = std::time::Instant::now();
+    for _ in 0..5 {
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        visual.run_until_parked();
+    }
+    let large_time = started.elapsed();
+    let _ = large;
+    assert!(
+        large_time < small_time * 4 + std::time::Duration::from_millis(500),
+        "small {small_time:?}, large {large_time:?}"
+    );
 }

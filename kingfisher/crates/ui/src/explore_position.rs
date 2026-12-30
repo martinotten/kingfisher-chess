@@ -1,14 +1,7 @@
 //! The opening-explorer side panel for the position shown on the board.
 
-#![allow(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "the side panel composes its compact statistics rows in one view"
-)]
-
 mod press_keys;
 mod refresh_view;
-mod render_games;
 mod render_moves;
 mod render_panel;
 
@@ -19,7 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{App, FocusHandle, Task};
-use kingfisher_app::explore_position::{ExploreGameId, ExplorePositionState};
+use kingfisher_app::explore_position::ExplorePositionState;
 use shakmaty::Move;
 
 /// Delay between two visible explorer updates.
@@ -51,13 +44,6 @@ impl ExploreAccess {
 pub enum ExplorePositionEvent {
     /// The user chose a move from the list.
     PlayMove(Move),
-    /// The user opened one of the games below.
-    OpenGame {
-        /// Database game id.
-        id: ExploreGameId,
-        /// First ply where the explored position appeared.
-        matched_ply: Option<u32>,
-    },
     /// The user cancelled the running search.
     Cancel,
     /// The user dismissed the error notice.
@@ -74,8 +60,6 @@ pub struct ExplorePositionView {
     cooldown: bool,
     cooldown_task: Option<Task<()>>,
     moves_focus: FocusHandle,
-    games_focus: FocusHandle,
     active_move: usize,
-    active_game: usize,
     handler: Option<EventHandler>,
 }

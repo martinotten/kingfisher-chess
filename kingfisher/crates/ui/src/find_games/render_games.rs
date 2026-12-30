@@ -1,56 +1,72 @@
-use gpui::{AnyElement, ClickEvent, Context, Role, Stateful, div, list, prelude::*, px};
-use kingfisher_app::find_games::{FindGamesState, GameSort, SortDirection};
+use std::sync::Arc;
 
+use gpui::{
+    AnyElement, ClickEvent, Context, Pixels, Role, Stateful, Window, div, list, prelude::*, px,
+};
+use kingfisher_app::find_games::{FindGamesState, GameRow, GameSort};
+
+mod format_game_labels;
+
+use self::format_game_labels::{append_footer, column_label, sort_column, sort_direction};
 use super::describe_chips::{chips, outcome_label, player_text};
 use super::{FindGamesEvent, FindGamesView, ROW_HEIGHT};
 use crate::apply_theme::{Button, ButtonKind, EmptyState, Theme};
 use crate::translate_text::{Language, format_integer, tr, tr_args};
 
+struct GameItem<'a> {
+    state: &'a FindGamesState,
+    row: &'a GameRow,
+    index: usize,
+    selected: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ColumnSpec {
+    id: &'static str,
+    width: Pixels,
+    sort: Option<GameSort>,
+}
+
+struct GameRowBox {
+    debug_id: String,
+    aria: String,
+    selected: bool,
+    theme: Theme,
+}
+
 impl FindGamesView {
     fn sort_header(
         &self,
-        _language: Language,
-        theme: Theme,
-        label: &str,
         sort: GameSort,
         state: &FindGamesState,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
+        let language = Language::current(cx);
+        let theme = Theme::current(cx);
         let active = state.order().sort == sort;
-        let direction = if active {
-            match state.order().direction {
-                SortDirection::Ascending => "↑",
-                SortDirection::Descending => "↓",
-            }
-        } else {
-            ""
-        };
-        let text = format!("{label} {direction}").trim().to_owned();
-        let next = if active {
-            match state.order().direction {
-                SortDirection::Ascending => SortDirection::Descending,
-                SortDirection::Descending => SortDirection::Ascending,
-            }
-        } else {
-            SortDirection::Descending
-        };
-        let id = format!("find-sort-{:?}", sort);
-        Button::new(id, text, ButtonKind::Quiet)
-            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                view.emit(FindGamesEvent::Sort(sort, next), cx);
-            }))
-            .render(cx)
-            .text_size(px(theme.text.xs))
+        let (marker, next) = sort_direction(active, state.order().direction);
+        let label = column_label(language, sort_column(sort));
+        let id = format!("find-sort-{sort:?}");
+        Button::new(
+            id,
+            format!("{label} {marker}").trim().to_owned(),
+            ButtonKind::Quiet,
+        )
+        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+            view.emit(FindGamesEvent::Sort(sort, next), cx);
+        }))
+        .render(cx)
+        .text_size(px(theme.text.xs))
     }
 
     fn render_games_table_header(
         &self,
-        language: Language,
         state: &FindGamesState,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
-        div()
+        let columns = column_specs();
+        let mut header = div()
             .id("find-games-header")
             .flex()
             .flex_row()
@@ -58,160 +74,163 @@ impl FindGamesView {
             .gap(px(theme.spacing.xs))
             .w_full()
             .min_w_0()
-            .px(px(theme.spacing.xs))
-            .child(div().w(px(56.0)).flex_none().child(self.sort_header(
-                language,
-                theme,
-                tr!(language, "find.column.id"),
-                GameSort::Id,
-                state,
-                cx,
-            )))
-            .child(div().flex_1().min_w_0().child(self.sort_header(
-                language,
-                theme,
-                tr!(language, "find.column.white"),
-                GameSort::WhiteElo,
-                state,
-                cx,
-            )))
-            .child(div().flex_1().min_w_0().child(self.sort_header(
-                language,
-                theme,
-                tr!(language, "find.column.black"),
-                GameSort::BlackElo,
-                state,
-                cx,
-            )))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.muted_text)
-                    .child(tr!(language, "find.column.event")),
-            )
-            .child(
-                div()
-                    .w(px(64.0))
-                    .flex_none()
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.muted_text)
-                    .child(tr!(language, "find.column.result")),
-            )
-            .child(div().w(px(96.0)).flex_none().child(self.sort_header(
-                language,
-                theme,
-                tr!(language, "find.column.date"),
-                GameSort::Date,
-                state,
-                cx,
-            )))
-            .child(div().w(px(56.0)).flex_none().child(self.sort_header(
-                language,
-                theme,
-                tr!(language, "find.column.plies"),
-                GameSort::PlyCount,
-                state,
-                cx,
-            )))
+            .px(px(theme.spacing.xs));
+        for spec in columns {
+            header = header.child(self.header_cell(state, spec, cx));
+        }
+        header
     }
 
-    fn render_game_item(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn header_cell(
+        &self,
+        state: &FindGamesState,
+        spec: ColumnSpec,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let Some(state) = self.state.clone() else {
-            return div().id("find-row-missing").into_any_element();
+        let cell = if spec.width > px(0.0) {
+            div().w(spec.width).flex_none()
+        } else {
+            div().flex_1().min_w_0()
         };
-        let Some(row) = state.rows().nth(index).cloned() else {
-            return div().id("find-row-missing").into_any_element();
-        };
-        if index + 3 >= state.rows().len()
-            && state.has_more_games()
-            && !state.loading()
-            && self.last_load_more != state.rows().len()
+        if let Some(sort) = spec.sort {
+            cell.child(self.sort_header(sort, state, cx))
+        } else {
+            cell.text_size(px(theme.text.xs))
+                .text_color(theme.palette.muted_text)
+                .child(column_label(language, spec.id))
+        }
+    }
+
+    fn game_rows(
+        &mut self,
+        state: Arc<FindGamesState>,
+        selected: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(usize, &mut Window, &mut gpui::App) -> AnyElement + 'static {
+        cx.processor(move |view, index: usize, _, cx| {
+            let Some(row) = state.row(index) else {
+                return div().id("find-row-missing").into_any_element();
+            };
+            view.render_game_item(
+                &GameItem {
+                    state: &state,
+                    row,
+                    index,
+                    selected: selected == Some(index),
+                },
+                cx,
+            )
+        })
+    }
+
+    fn render_game_item(&mut self, item: &GameItem<'_>, cx: &mut Context<Self>) -> AnyElement {
+        let language = Language::current(cx);
+        if item.index + 3 >= item.state.rows().len()
+            && item.state.has_more_games()
+            && !item.state.loading()
         {
-            self.last_load_more = state.rows().len();
             self.emit(FindGamesEvent::LoadMore, cx);
         }
-        let selected = state.selected() == Some(index);
+        let row = item.row;
         let white = player_text(&row.white, &row.white_title, &row.white_rating);
         let black = player_text(&row.black, &row.black_title, &row.black_rating);
         let date = row.date.clone().unwrap_or_default();
         let result = outcome_label(row.result, language);
         let plies = format_integer(language, i64::from(row.ply_count));
         let aria = tr_args!(
-            language,
-            "find.row.games_aria",
-            "white" => white,
-            "black" => black,
-            "result" => result,
-            "date" => date
+            language, "find.row.games_aria",
+            "white" => white, "black" => black,
+            "result" => result, "date" => date
         );
         let id = row.id;
-        let debug_id = format!("find-game-row-{index}");
-        div()
-            .id(debug_id.clone())
-            .debug_selector(move || debug_id)
-            .role(Role::ListItem)
-            .aria_label(aria)
-            .aria_selected(selected)
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(theme.spacing.xs))
-            .w_full()
-            .h(px(ROW_HEIGHT))
-            .px(px(theme.spacing.xs))
-            .rounded(px(theme.radius.xs))
-            .border_1()
-            .border_color(if selected {
-                theme.palette.accent
-            } else {
-                theme.palette.panel
-            })
-            .bg(if selected {
-                theme.palette.panel_hover
-            } else {
-                theme.palette.panel
-            })
-            .text_size(px(theme.text.sm))
-            .text_color(theme.palette.text)
-            .cursor_pointer()
-            .hover(move |style| style.bg(theme.palette.panel_hover))
+        let debug_id = format!("find-game-row-{}", item.index);
+        let row_box = game_row_box(GameRowBox {
+            debug_id,
+            aria,
+            selected: item.selected,
+            theme: Theme::current(cx),
+        });
+        row_box
             .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
                 view.emit(FindGamesEvent::Select(id), cx);
                 if event.click_count() >= 2 {
                     view.emit(FindGamesEvent::OpenGame(id), cx);
                 }
             }))
-            .child(div().w(px(56.0)).flex_none().child(format_integer(
+            .children(game_cells(GameCellText {
                 language,
-                row.id.0.min(i64::MAX as u64) as i64,
-            )))
-            .child(div().flex_1().min_w_0().truncate().child(white))
-            .child(div().flex_1().min_w_0().truncate().child(black))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(row.event.unwrap_or_default()),
-            )
-            .child(div().w(px(64.0)).flex_none().child(result))
-            .child(div().w(px(96.0)).flex_none().truncate().child(date))
-            .child(div().w(px(56.0)).flex_none().child(plies))
+                row,
+                white,
+                black,
+                result: result.to_owned(),
+                date,
+                plies,
+            }))
             .into_any_element()
     }
 
     pub(super) fn render_games(
         &mut self,
         language: Language,
-        state: &FindGamesState,
+        state: &Arc<FindGamesState>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = Theme::current(cx);
-        let rows = cx.processor(|view, index: usize, _, cx| view.render_game_item(index, cx));
+        let selected = state.selected();
+        let rows = self.game_rows(Arc::clone(state), selected, cx);
+        let mut body = div()
+            .id("find-games-page")
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing.xs))
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(self.render_games_table_header(state, cx));
+        if state.rows().len() == 0 && !state.loading() {
+            body = body.child(self.empty_games(language, state, cx));
+        } else {
+            body = body.child(self.games_list(state, rows, cx));
+        }
+        append_footer(language, state, theme, body).into_any_element()
+    }
+
+    fn empty_games(
+        &self,
+        language: Language,
+        state: &FindGamesState,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let active = chips(state, language);
+        let (title, description) = if let Some(chip) = active.first() {
+            (
+                tr!(language, "find.empty.filtered.title"),
+                tr_args!(
+                    language, "find.empty.filtered.description", "filter" => chip.label.clone()
+                ),
+            )
+        } else {
+            (
+                tr!(language, "find.empty.title"),
+                tr!(language, "find.empty.description").to_owned(),
+            )
+        };
+        div()
+            .id("find-games-empty-wrap")
+            .debug_selector(|| "find-games-empty".to_owned())
+            .child(EmptyState::new("find-games-empty", title, description).render(cx))
+    }
+
+    fn games_list(
+        &self,
+        state: &FindGamesState,
+        rows: impl Fn(usize, &mut Window, &mut gpui::App) -> AnyElement + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let language = Language::current(cx);
+        let theme = Theme::current(cx);
         let list_box = div()
             .id("find-games-list-box")
             .debug_selector(|| "find-games-list-box".to_owned())
@@ -228,78 +247,121 @@ impl FindGamesView {
             .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
             .on_key_down(cx.listener(Self::game_key))
             .child(list(self.list_state.clone(), rows).size_full());
-        let list_box = if state.is_stale() {
+        if state.is_stale() {
             list_box.opacity(0.65)
         } else {
             list_box
-        };
-        let mut body = div()
-            .id("find-games-page")
-            .flex()
-            .flex_col()
-            .gap(px(theme.spacing.xs))
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(self.render_games_table_header(language, state, cx));
-        if state.rows().len() == 0 && !state.loading() {
-            let has_filter = !chips(state, language).is_empty();
-            let (title, description) = if has_filter {
-                let chip = chips(state, language)
-                    .first()
-                    .map(|chip| chip.label.clone())
-                    .unwrap_or_default();
-                (
-                    tr!(language, "find.empty.filtered.title"),
-                    tr_args!(language, "find.empty.filtered.description", "filter" => chip),
-                )
-            } else {
-                (
-                    tr!(language, "find.empty.title"),
-                    tr!(language, "find.empty.description").to_owned(),
-                )
-            };
-            body = body.child(
-                div()
-                    .id("find-games-empty-wrap")
-                    .debug_selector(|| "find-games-empty".to_owned())
-                    .child(EmptyState::new("find-games-empty", title, description).render(cx)),
-            );
-        } else {
-            body = body.child(list_box);
         }
-        if state.is_stale() {
-            body = body.child(
-                div()
-                    .id("find-stale")
-                    .debug_selector(|| "find-stale".to_owned())
-                    .role(Role::Status)
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.muted_text)
-                    .child(tr!(language, "find.stale")),
-            );
-        }
-        if state.is_limited() {
-            let shown = format_integer(language, state.loaded_rows().min(i64::MAX as usize) as i64);
-            let total = format_integer(
-                language,
-                state.total().unwrap_or(0).min(i64::MAX as u64) as i64,
-            );
-            body = body.child(
-                div()
-                    .id("find-limit-footer")
-                    .debug_selector(|| "find-limit-footer".to_owned())
-                    .role(Role::Status)
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.muted_text)
-                    .child(tr_args!(
-                        language,
-                        "find.limit.footer",
-                        "shown" => shown,
-                        "total" => total
-                    )),
-            );
-        }
-        body.into_any_element()
     }
+}
+
+fn column_specs() -> [ColumnSpec; 7] {
+    [
+        ColumnSpec {
+            id: "id",
+            width: px(56.0),
+            sort: Some(GameSort::Id),
+        },
+        ColumnSpec {
+            id: "white",
+            width: px(0.0),
+            sort: Some(GameSort::WhiteElo),
+        },
+        ColumnSpec {
+            id: "black",
+            width: px(0.0),
+            sort: Some(GameSort::BlackElo),
+        },
+        ColumnSpec {
+            id: "event",
+            width: px(0.0),
+            sort: None,
+        },
+        ColumnSpec {
+            id: "result",
+            width: px(64.0),
+            sort: None,
+        },
+        ColumnSpec {
+            id: "date",
+            width: px(96.0),
+            sort: Some(GameSort::Date),
+        },
+        ColumnSpec {
+            id: "plies",
+            width: px(56.0),
+            sort: Some(GameSort::PlyCount),
+        },
+    ]
+}
+
+fn game_row_box(spec: GameRowBox) -> Stateful<gpui::Div> {
+    let theme = spec.theme;
+    div()
+        .id(spec.debug_id.clone())
+        .debug_selector(move || spec.debug_id)
+        .role(Role::ListItem)
+        .aria_label(spec.aria)
+        .aria_selected(spec.selected)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(theme.spacing.xs))
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .px(px(theme.spacing.xs))
+        .rounded(px(theme.radius.xs))
+        .border_1()
+        .border_color(if spec.selected {
+            theme.palette.accent
+        } else {
+            theme.palette.panel
+        })
+        .bg(if spec.selected {
+            theme.palette.panel_hover
+        } else {
+            theme.palette.panel
+        })
+        .text_size(px(theme.text.sm))
+        .text_color(theme.palette.text)
+        .cursor_pointer()
+        .hover(move |style| style.bg(theme.palette.panel_hover))
+}
+
+struct GameCellText<'a> {
+    language: Language,
+    row: &'a GameRow,
+    white: String,
+    black: String,
+    result: String,
+    date: String,
+    plies: String,
+}
+
+fn game_cells(parts: GameCellText<'_>) -> Vec<gpui::Div> {
+    let GameCellText {
+        language,
+        row,
+        white,
+        black,
+        result,
+        date,
+        plies,
+    } = parts;
+    vec![
+        div().w(px(56.0)).flex_none().child(format_integer(
+            language,
+            row.id.0.min(i64::MAX as u64) as i64,
+        )),
+        div().flex_1().min_w_0().truncate().child(white),
+        div().flex_1().min_w_0().truncate().child(black),
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .child(row.event.clone().unwrap_or_default()),
+        div().w(px(64.0)).flex_none().child(result),
+        div().w(px(96.0)).flex_none().truncate().child(date),
+        div().w(px(56.0)).flex_none().child(plies),
+    ]
 }

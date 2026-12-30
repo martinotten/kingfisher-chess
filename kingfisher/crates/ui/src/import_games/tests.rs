@@ -1,0 +1,149 @@
+#![allow(
+    clippy::cognitive_complexity,
+    clippy::excessive_nesting,
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "tests walk user scenarios and assert several results in sequence"
+)]
+
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use kingfisher_app::import_games::{
+    Damage, DamageKind, ImportGamesError, ImportGamesState, ImportPhase, ImportProgress,
+    ImportRequest, ImportSummary, ImportUpdate,
+};
+
+use super::{ImportGamesEvent, ImportGamesView, format_duration, remaining_time};
+use crate::apply_theme::{ThemeSettings, apply_theme};
+use crate::translate_text::Language;
+
+fn request() -> ImportRequest {
+    ImportRequest {
+        database: PathBuf::from("/tmp/db/a.duckdb"),
+        sources: Vec::new(),
+    }
+}
+
+fn open(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<ImportGamesView>,
+    Rc<std::cell::RefCell<Vec<ImportGamesEvent>>>,
+    &mut VisualTestContext,
+) {
+    cx.update(|cx| {
+        apply_theme(cx, ThemeSettings::default(), false);
+        Language::English.apply(cx);
+    });
+    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = Rc::clone(&events);
+    let (view, visual) = cx.add_window_view(move |_, _cx| {
+        let mut view = ImportGamesView::new();
+        view.set_event_handler(move |event, _| sink.borrow_mut().push(event));
+        view
+    });
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    visual.run_until_parked();
+    (view, events, visual)
+}
+
+fn draw(visual: &mut VisualTestContext) {
+    visual.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.refresh();
+    });
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+async fn import_view_renders_running_summary_damage_cancel_and_error(cx: &mut TestAppContext) {
+    let (view, events, visual) = open(cx);
+    assert!(view.read_with(visual, |view, _| !view.is_running()));
+    let mut state = ImportGamesState::default();
+    let (generation, _) = state.begin(request());
+    state.apply_update(
+        generation,
+        ImportUpdate::Progress(ImportProgress {
+            bytes_read: 100,
+            games: 10,
+            damaged_games: 1,
+            phase: ImportPhase::Reading,
+        }),
+    );
+    view.update(visual, |view, cx| {
+        view.set_state(state.clone(), cx);
+        view.started = None;
+    });
+    draw(visual);
+    assert!(visual.debug_bounds("manage-import-progress").is_some());
+    view.update(visual, |view, cx| {
+        view.started = Some((generation, Instant::now() - Duration::from_secs(5)));
+        view.total_bytes = Some(10_000);
+        view.set_state(state.clone(), cx);
+    });
+    draw(visual);
+    let cancel = visual.debug_bounds("manage-cancel-import").expect("cancel");
+    visual.simulate_click(cancel.center(), Modifiers::none());
+    assert_eq!(events.borrow().last(), Some(&ImportGamesEvent::Cancel));
+    for (game, kind) in [
+        (1, DamageKind::InvalidFen),
+        (2, DamageKind::UnsupportedVariant),
+        (3, DamageKind::IllegalMove),
+        (4, DamageKind::UnterminatedComment),
+        (5, DamageKind::TooLarge),
+    ] {
+        state.apply_update(
+            generation,
+            ImportUpdate::Damaged(Damage {
+                source: PathBuf::from("/tmp/a.pgn"),
+                game,
+                byte_offset: 10,
+                kind,
+            }),
+        );
+    }
+    state.apply_update(
+        generation,
+        ImportUpdate::Finished(Ok(ImportSummary {
+            bytes_read: 100,
+            games: 10,
+            skipped_games: 1,
+            damaged_games: 5,
+        })),
+    );
+    view.update(visual, |view, cx| view.set_state(state.clone(), cx));
+    draw(visual);
+    assert!(visual.debug_bounds("manage-import-summary").is_some());
+    let mut failed = ImportGamesState::default();
+    let (generation, _) = failed.begin(request());
+    failed.apply_update(
+        generation,
+        ImportUpdate::Finished(Err(ImportGamesError::Cancelled)),
+    );
+    view.update(visual, |view, cx| view.set_state(failed, cx));
+    draw(visual);
+    assert!(visual.debug_bounds("manage-import-error").is_some());
+    assert!(!view.read_with(visual, |view, _| view.state().is_running()));
+}
+
+#[test]
+fn import_remaining_time_and_duration_cover_branches() {
+    let progress = ImportProgress {
+        bytes_read: 100,
+        games: 2,
+        damaged_games: 0,
+        phase: ImportPhase::Sorting,
+    };
+    assert!(remaining_time(None, progress, 1.0, 2.0).is_none());
+    assert!(remaining_time(Some(100), progress, 1.0, 2.0).is_none());
+    assert!(remaining_time(Some(200), progress, 1.0, 0.0).is_none());
+    assert!(remaining_time(Some(200), progress, 1.0, 2.0).is_some());
+    assert!(format_duration(Language::English, Duration::from_secs(45)).contains("45"));
+    assert!(format_duration(Language::English, Duration::from_secs(125)).contains("2"));
+}
