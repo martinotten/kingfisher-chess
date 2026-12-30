@@ -1,7 +1,8 @@
 //! One engine card: name, switch, state, fixed stats and reserved line slots.
 
 use gpui::{
-    Context, Div, KeyDownEvent, Rgba, Role, SharedString, Stateful, Toggled, div, prelude::*, px,
+    Context, Div, KeyDownEvent, Rgba, Role, SharedString, Stateful, Toggled, Window, div,
+    prelude::*, px,
 };
 use kingfisher_app::analyse_position::{EngineAnalysis, EngineStatus, ShownLines};
 
@@ -133,6 +134,7 @@ impl AnalysisView {
     pub(crate) fn render_engine_card(
         &mut self,
         engine: &EngineAnalysis,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
@@ -179,7 +181,7 @@ impl AnalysisView {
                     .child(self.render_state_badge(state, cx)),
             )
             .child(self.render_stats(engine, cx))
-            .child(self.render_lines(engine, cx))
+            .child(self.render_lines(engine, window, cx))
     }
 
     fn render_switch(&self, engine: &EngineAnalysis, cx: &mut Context<Self>) -> Stateful<Div> {

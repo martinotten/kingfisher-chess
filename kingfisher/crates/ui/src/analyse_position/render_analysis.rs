@@ -1,6 +1,6 @@
 //! Root panel, empty states and action errors of the analysis view.
 
-use gpui::{AnyElement, Context, IntoElement, Role, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, Context, IntoElement, Role, Stateful, Window, div, prelude::*, px};
 use kingfisher_app::analyse_position::AnalysisSnapshot;
 
 use super::translate_errors::{Problem, analyse_error_problem, problem_aria};
@@ -9,7 +9,11 @@ use crate::apply_theme::{Button, ButtonKind, EmptyState, Theme, panel_header};
 use crate::translate_text::{Language, tr};
 
 impl AnalysisView {
-    pub(crate) fn render_analysis(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_analysis(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let Some(snapshot) = self.displayed.clone() else {
@@ -18,7 +22,8 @@ impl AnalysisView {
         let body: AnyElement = if snapshot.engines.is_empty() {
             self.render_no_engines(language, cx).into_any_element()
         } else {
-            self.render_engines(&snapshot, cx).into_any_element()
+            self.render_engines(&snapshot, window, cx)
+                .into_any_element()
         };
         div()
             .id("analysis-view")
@@ -93,6 +98,7 @@ impl AnalysisView {
     fn render_engines(
         &mut self,
         snapshot: &AnalysisSnapshot,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
@@ -106,7 +112,7 @@ impl AnalysisView {
             .w_full()
             .min_w_0();
         for engine in &snapshot.engines {
-            cards = cards.child(self.render_engine_card(engine, cx));
+            cards = cards.child(self.render_engine_card(engine, window, cx));
         }
         cards
             .role(Role::List)

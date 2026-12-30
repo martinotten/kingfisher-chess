@@ -1,7 +1,8 @@
 //! Reserved line slots, principal variations and failure text of an engine card.
 
 use gpui::{
-    Context, Div, FocusHandle, KeyDownEvent, Role, SharedString, Stateful, div, prelude::*, px,
+    Context, Div, FocusHandle, KeyDownEvent, Role, SharedString, Stateful, Window, div, prelude::*,
+    px,
 };
 use kingfisher_app::analyse_position::{EngineAnalysis, EngineStatus, ShownLines};
 use kingfisher_app::run_engine::{EngineError, SearchLine};
@@ -20,6 +21,14 @@ struct LineRowRef<'a> {
     engine: &'a EngineAnalysis,
     index: usize,
     line: &'a SearchLine,
+    window: &'a Window,
+}
+
+#[derive(Clone, Copy)]
+struct LineSlotRef<'a> {
+    engine: &'a EngineAnalysis,
+    index: usize,
+    window: &'a Window,
 }
 
 #[derive(Clone, Copy)]
@@ -36,6 +45,7 @@ struct TokenLineRef<'a> {
     key: &'a LineKey,
     tokens: &'a [LineToken],
     cursor: usize,
+    focused: bool,
     focus: &'a FocusHandle,
 }
 
@@ -43,6 +53,7 @@ impl AnalysisView {
     pub(super) fn render_lines(
         &mut self,
         engine: &EngineAnalysis,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
@@ -63,32 +74,36 @@ impl AnalysisView {
         }
         let mut area = area.h(px(height));
         for index in 0..slots {
-            area = area.child(self.line_slot(engine, index, cx));
+            area = area.child(self.line_slot(
+                LineSlotRef {
+                    engine,
+                    index,
+                    window,
+                },
+                cx,
+            ));
         }
         area
     }
 
-    fn line_slot(
-        &mut self,
-        engine: &EngineAnalysis,
-        index: usize,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn line_slot(&mut self, slot: LineSlotRef<'_>, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
-        if let Some(line) = engine.lines.lines().get(index) {
+        if let Some(line) = slot.engine.lines.lines().get(slot.index) {
             return self.render_line_row(
                 LineRowRef {
-                    engine,
-                    index,
+                    engine: slot.engine,
+                    index: slot.index,
                     line,
+                    window: slot.window,
                 },
                 cx,
             );
         }
         div()
             .id(SharedString::from(format!(
-                "analysis-line-placeholder-{}-{index}",
-                engine.id.as_str()
+                "analysis-line-placeholder-{}-{}",
+                slot.engine.id.as_str(),
+                slot.index
             )))
             .flex_none()
             .h(px(LINE_HEIGHT))
@@ -136,11 +151,10 @@ impl AnalysisView {
             index: item.index,
         };
         let focus = self.ensure_line_focus(&key, cx);
+        let focused_cursor = self.line_cursor(&key, item.window, cx);
+        let focused = focused_cursor.is_some();
         let tokens = build_line_tokens(item.engine.lines.position(), &item.line.pv);
-        let cursor = self
-            .line_cursors
-            .get(&key)
-            .copied()
+        let cursor = focused_cursor
             .unwrap_or(0)
             .min(tokens.len().saturating_sub(1));
         let key_for_handler = key.clone();
@@ -172,6 +186,7 @@ impl AnalysisView {
             key: &key,
             tokens: &tokens,
             cursor,
+            focused,
             focus: &focus,
         };
         line.child(self.token_row(line_ref, cx))
@@ -194,7 +209,7 @@ impl AnalysisView {
                     key: line.key,
                     index,
                     token,
-                    selected: index == line.cursor,
+                    selected: index == line.cursor && line.focused,
                     focus: line.focus,
                 },
                 cx,

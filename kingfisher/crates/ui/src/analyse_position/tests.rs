@@ -17,7 +17,7 @@ use shakmaty::{Chess, Color, Move, Position, Square};
 
 use super::format_score::{format_score, score_aria};
 use super::{
-    AnalysisAccess, AnalysisAction, AnalysisEvent, AnalysisView, CommandId, EvalBar,
+    AnalysisAccess, AnalysisAction, AnalysisEvent, AnalysisView, CommandId, EvalBar, LineKey,
     UPDATE_INTERVAL, arrow_width, build_board_arrows, top_score,
 };
 use crate::apply_theme::{ThemeSettings, apply_theme};
@@ -490,6 +490,125 @@ fn focused_line(fixture: &Fixture, visual: &mut VisualTestContext) -> Option<(St
                 .then(|| (key.engine.as_str().to_owned(), key.index))
         })
     })
+}
+
+fn line_cursor(
+    fixture: &Fixture,
+    visual: &mut VisualTestContext,
+    engine: &str,
+    index: usize,
+) -> Option<usize> {
+    let key = LineKey {
+        engine: EngineId::new(engine),
+        index,
+    };
+    visual.update(|window, cx| fixture.view.read(cx).line_cursor(&key, window, cx))
+}
+
+#[gpui::test]
+async fn token_choice_is_only_visible_on_the_focused_line(cx: &mut TestAppContext) {
+    let start = start();
+    let snapshot = AnalysisSnapshot {
+        position: start.clone(),
+        allowed: true,
+        engines: vec![ready_engine(&start)],
+    };
+    let (fixture, visual) = open(cx, snapshot);
+    assert_eq!(line_cursor(&fixture, visual, "Stockfish 17.1", 0), None);
+    let token = visual
+        .debug_bounds("analysis-token-Stockfish 17.1-0-1")
+        .expect("second token");
+    visual.simulate_click(token.center(), Modifiers::none());
+    assert_eq!(line_cursor(&fixture, visual, "Stockfish 17.1", 0), Some(1));
+    let other = visual
+        .debug_bounds("analysis-token-Stockfish 17.1-1-0")
+        .expect("other line token");
+    visual.simulate_click(other.center(), Modifiers::none());
+    assert_eq!(line_cursor(&fixture, visual, "Stockfish 17.1", 0), None);
+    assert_eq!(line_cursor(&fixture, visual, "Stockfish 17.1", 1), Some(0));
+}
+
+fn position_after(start: &Chess, uci: &str) -> Chess {
+    let moves = pv(start, &[uci]);
+    let mut position = start.clone();
+    for mv in moves {
+        position = position.play(mv).expect("legal");
+    }
+    position
+}
+
+#[gpui::test]
+async fn position_change_resets_the_cursor(cx: &mut TestAppContext) {
+    let start = start();
+    let snapshot = AnalysisSnapshot {
+        position: start.clone(),
+        allowed: true,
+        engines: vec![ready_engine(&start)],
+    };
+    let (fixture, visual) = open(cx, snapshot);
+    let token = visual
+        .debug_bounds("analysis-token-Stockfish 17.1-0-1")
+        .expect("second token");
+    visual.simulate_click(token.center(), Modifiers::none());
+    assert_eq!(line_cursor(&fixture, visual, "Stockfish 17.1", 0), Some(1));
+    let mut moved = fixture.view.read_with(visual, |view, _| {
+        view.snapshot().cloned().expect("snapshot")
+    });
+    moved.position = position_after(&start, "e2e4");
+    fixture
+        .view
+        .update(visual, |view, cx| view.receive_snapshot(moved, cx));
+    visual.executor().advance_clock(UPDATE_INTERVAL);
+    visual.run_until_parked();
+    assert_eq!(line_cursor(&fixture, visual, "Stockfish 17.1", 0), Some(0));
+}
+
+#[gpui::test]
+async fn stale_line_focus_and_cursors_are_dropped(cx: &mut TestAppContext) {
+    let start = start();
+    let snapshot = AnalysisSnapshot {
+        position: start.clone(),
+        allowed: true,
+        engines: vec![ready_engine(&start)],
+    };
+    let (fixture, visual) = open(cx, snapshot);
+    let token = visual
+        .debug_bounds("analysis-token-Stockfish 17.1-0-1")
+        .expect("second token");
+    visual.simulate_click(token.center(), Modifiers::none());
+    let other = visual
+        .debug_bounds("analysis-token-Stockfish 17.1-1-0")
+        .expect("other line token");
+    visual.simulate_click(other.center(), Modifiers::none());
+    let mut one_line = fixture.view.read_with(visual, |view, _| {
+        view.snapshot().cloned().expect("snapshot")
+    });
+    if let Some(engine) = one_line.engines.first_mut() {
+        engine.settings.lines = MultiPv::new(1).unwrap_or_default();
+        if let ShownLines::Ready { lines, .. } = &mut engine.lines {
+            lines.truncate(1);
+        }
+    }
+    fixture
+        .view
+        .update(visual, |view, cx| view.receive_snapshot(one_line, cx));
+    visual.executor().advance_clock(UPDATE_INTERVAL);
+    visual.run_until_parked();
+    let stale = fixture.view.read_with(visual, |view, _| {
+        (
+            view.line_focus.len(),
+            view.line_focus.keys().any(|key| key.index == 1),
+            view.line_cursors.keys().any(|key| key.index == 1),
+            view.line_cursors
+                .get(&LineKey {
+                    engine: EngineId::new("Stockfish 17.1"),
+                    index: 0,
+                })
+                .copied(),
+        )
+    });
+    assert_eq!(stale, (1, false, false, Some(1)));
+    assert_eq!(line_cursor(&fixture, visual, "Stockfish 17.1", 0), None);
 }
 
 fn last_line_moves(fixture: &Fixture) -> Vec<Move> {

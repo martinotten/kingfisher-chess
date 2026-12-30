@@ -114,12 +114,7 @@ impl AnalysisView {
         let next = self.access.read(cx);
         match next {
             Some(next) => self.receive_snapshot(next, cx),
-            None => {
-                self.pending = None;
-                if self.displayed.take().is_some() {
-                    cx.notify();
-                }
-            }
+            None => self.clear_displayed(cx),
         }
     }
 
@@ -133,6 +128,14 @@ impl AnalysisView {
         self.line_focus
             .values()
             .any(|handle| handle.contains_focused(window, cx))
+    }
+
+    fn line_cursor(&self, key: &LineKey, window: &Window, cx: &App) -> Option<usize> {
+        let focused = self
+            .line_focus
+            .get(key)
+            .is_some_and(|handle| handle.contains_focused(window, cx));
+        focused.then(|| self.line_cursors.get(key).copied().unwrap_or(0))
     }
 
     /// The command table with names, keys and enabled states.
@@ -179,10 +182,38 @@ impl AnalysisView {
     }
 
     fn show_snapshot(&mut self, next: AnalysisSnapshot, cx: &mut Context<Self>) {
+        self.apply_displayed(next, cx);
+        self.start_cooldown(cx);
+    }
+
+    fn apply_displayed(&mut self, next: AnalysisSnapshot, cx: &mut Context<Self>) {
+        let position_changed = self
+            .displayed
+            .as_ref()
+            .is_some_and(|old| old.position != next.position);
+        if position_changed {
+            self.line_cursors.clear();
+        }
         self.displayed = Some(next);
+        self.drop_stale_lines();
         self.draws = self.draws.wrapping_add(1);
         cx.notify();
-        self.start_cooldown(cx);
+    }
+
+    fn drop_stale_lines(&mut self) {
+        let snapshot = self.displayed.as_ref();
+        self.line_focus.retain(|key, _| line_exists(snapshot, key));
+        self.line_cursors
+            .retain(|key, _| line_exists(snapshot, key));
+    }
+
+    fn clear_displayed(&mut self, cx: &mut Context<Self>) {
+        self.pending = None;
+        if self.displayed.take().is_some() {
+            self.line_focus.clear();
+            self.line_cursors.clear();
+            cx.notify();
+        }
     }
 
     fn start_cooldown(&mut self, cx: &mut Context<Self>) {
@@ -201,9 +232,7 @@ impl AnalysisView {
         self.cooldown_task = None;
         self.cooldown = false;
         if let Some(next) = self.pending.take() {
-            self.displayed = Some(next);
-            self.draws = self.draws.wrapping_add(1);
-            cx.notify();
+            self.apply_displayed(next, cx);
             self.start_cooldown(cx);
         }
     }
@@ -215,10 +244,7 @@ impl AnalysisView {
                 self.action_error = None;
                 self.receive_snapshot(next, cx);
             }
-            Ok(None) => {
-                self.displayed = None;
-                cx.notify();
-            }
+            Ok(None) => self.clear_displayed(cx),
             Err(error) => {
                 self.action_error = Some(error);
                 cx.notify();
@@ -228,7 +254,14 @@ impl AnalysisView {
 }
 
 impl Render for AnalysisView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
-        self.render_analysis(cx)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        self.render_analysis(window, cx)
     }
+}
+
+fn line_exists(snapshot: Option<&AnalysisSnapshot>, key: &LineKey) -> bool {
+    snapshot
+        .and_then(|snapshot| snapshot.engine(&key.engine))
+        .and_then(|engine| engine.lines.lines().get(key.index))
+        .is_some()
 }
