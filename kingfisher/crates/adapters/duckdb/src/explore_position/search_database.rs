@@ -6,7 +6,7 @@ use duckdb::Connection;
 use kingfisher_app::explore_position::ExplorePositionError;
 use kingfisher_app::filter_games::FoldMode;
 
-use crate::open_database::{Database, OpenError, open_database_for_search};
+use crate::open_database::{Database, OpenError, open_database};
 
 pub(crate) struct SearchDatabase {
     pub(crate) connection: Connection,
@@ -17,20 +17,16 @@ pub(crate) struct SearchDatabase {
 }
 
 pub(crate) fn open_search(path: &Path) -> Result<SearchDatabase, ExplorePositionError> {
-    let outcome = open_database_for_search(path).map_err(open_error(path))?;
+    let outcome = open_database(path).map_err(open_error(path))?;
     let database = outcome.into_database();
     let connection = database.connection().map_err(open_error(path))?;
     let boundary = database
         .position_index_boundary()
         .map_err(open_error(path))?;
-    let cutoff: i64 = connection
-        .query_row(
-            "SELECT COALESCE(MAX(CAST(id AS BIGINT)), 0) FROM games;",
-            [],
-            |row| row.get(0),
-        )
+    let cutoff: Option<u32> = connection
+        .query_row("SELECT MAX(id) FROM games;", [], |row| row.get(0))
         .map_err(|error| ExplorePositionError::DatabaseFailed(error.to_string()))?;
-    let cutoff = u32::try_from(cutoff.max(0)).unwrap_or(u32::MAX);
+    let cutoff = cutoff.unwrap_or(0);
     let fold = crate::filter_games::read_fold_mode(&connection, database.path(), cutoff)
         .map_err(|error| ExplorePositionError::DatabaseFailed(error.to_string()))?;
     Ok(SearchDatabase {

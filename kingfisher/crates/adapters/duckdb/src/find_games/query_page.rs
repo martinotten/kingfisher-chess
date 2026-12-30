@@ -10,6 +10,7 @@ use kingfisher_app::find_games::{
 };
 use kingfisher_app::run_jobs::Cancel;
 
+use super::fetch_game_ids::sql_values;
 use super::read_game_row::{GAME_ROW_COLUMNS, read_game_row};
 use super::search_database::SearchDatabase;
 use crate::filter_games::build_game_filter;
@@ -105,15 +106,16 @@ pub(super) fn fetch_rows(
     if keys.is_empty() {
         return Ok(HashMap::new());
     }
-    let placeholders = std::iter::repeat_n("?", keys.len())
-        .collect::<Vec<_>>()
-        .join(",");
-    let sql = format!("SELECT id, {GAME_ROW_COLUMNS} FROM games WHERE id IN ({placeholders});");
-    let params: Vec<Value> = keys.iter().map(|(id, _)| Value::UInt(*id)).collect();
+    let values = sql_values(keys.iter().map(|(id, _)| *id));
+    let sql = format!(
+        "WITH top(id) AS (VALUES {values}) \
+         SELECT games.id, {GAME_ROW_COLUMNS} FROM games \
+         WHERE games.id IN (SELECT id FROM top) \
+         ORDER BY games.rowid LIMIT {};",
+        keys.len()
+    );
     let mut statement = search.connection.prepare(&sql).map_err(database_error)?;
-    let mut rows = statement
-        .query(params_from_iter(params.iter()))
-        .map_err(database_error)?;
+    let mut rows = statement.query([]).map_err(database_error)?;
     let mut stored = HashMap::with_capacity(keys.len());
     while let Some(row) = rows.next().map_err(database_error)? {
         check_cancel(cancel)?;

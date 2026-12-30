@@ -10,17 +10,7 @@ use super::check_source::{self, FileIdentity};
 use super::error::OpenError;
 use super::store_schema::{self, CURRENT_FORMAT_VERSION};
 
-mod search_database_cache;
-
-pub(crate) use search_database_cache::open_database_for_search;
-
 type Registry = Mutex<HashMap<PathBuf, Weak<PathSlot>>>;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct FileStamp {
-    len: u64,
-    modified: u128,
-}
 
 struct PathSlot {
     open_lock: Mutex<()>,
@@ -189,6 +179,21 @@ pub fn open_database(path: &Path) -> Result<OpenOutcome, OpenError> {
     let inner = Arc::clone(&outcome.database().inner);
     *lock(&slot.current) = Arc::downgrade(&inner);
     Ok(outcome)
+}
+
+/// Opens a read-only connection for one search call without registering a handle.
+pub(crate) fn open_read_only_for_search(
+    path: &Path,
+) -> Result<(std::path::PathBuf, Connection), OpenError> {
+    let (canonical, _) = check_source::preflight(path)?;
+    let config = config_for(&canonical, AccessMode::ReadOnly, false)?;
+    let connection = Connection::open_with_flags(&canonical, config)
+        .map_err(|error| store_schema::engine_error(&canonical, &error))?;
+    let version = store_schema::read_format_version(&connection, &canonical)?;
+    if version < CURRENT_FORMAT_VERSION {
+        return Err(OpenError::OlderFormat(canonical));
+    }
+    Ok((canonical, connection))
 }
 
 fn slot_for(path: &Path) -> Arc<PathSlot> {

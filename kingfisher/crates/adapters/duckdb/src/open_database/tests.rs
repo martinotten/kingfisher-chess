@@ -6,9 +6,7 @@ use tempfile::tempdir;
 
 use super::check_source::{map_engine_error, map_io};
 use super::store_schema;
-use super::{
-    CURRENT_FORMAT_VERSION, OpenError, OpenOutcome, open_database, open_database_for_search,
-};
+use super::{CURRENT_FORMAT_VERSION, OpenError, OpenOutcome, open_database};
 
 fn make_database(path: &Path, title: &str, description: &str) {
     let connection = Connection::open(path).unwrap();
@@ -500,17 +498,4 @@ fn io_error_kinds_map_to_distinct_variants() {
         ),
         OpenError::ReadOnlyFolder(path.to_path_buf())
     );
-}
-
-#[test]
-fn search_opens_reuse_unchanged_handles_and_refresh_changed_files() {
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("search-cache.duckdb");
-    make_database(&path, "Cached", "");
-    let first = open_database_for_search(&path).unwrap();
-    assert!(matches!(first, OpenOutcome::Writable(_)));
-    let second = open_database_for_search(&path).unwrap();
-    assert!(matches!(second, OpenOutcome::Writable(_)));
-    let missing = open_database_for_search(&dir.path().join("missing.duckdb"));
-    assert!(matches!(missing, Err(OpenError::NotFound(_))));
 }

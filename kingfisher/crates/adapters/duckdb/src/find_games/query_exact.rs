@@ -1,6 +1,7 @@
 //! Exact-position search using the position index and replay confirmation.
 
 mod build_exact_candidates;
+mod count_exact_matches;
 mod replay_exact_row;
 mod run_general_exact;
 mod run_start_exact;
@@ -26,10 +27,12 @@ pub(super) struct Matched {
 }
 
 pub(super) struct GeneralState {
-    pub(super) hits: Vec<GameRow>,
+    pub(super) returned: usize,
     pub(super) next: Option<GameCursor>,
-    pub(super) total: u64,
     pub(super) limit: usize,
+    pub(super) scanned: u64,
+    pub(super) matched: u64,
+    pub(super) pending: Vec<GameRow>,
 }
 
 pub(crate) fn run_exact(

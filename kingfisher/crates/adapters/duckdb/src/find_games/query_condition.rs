@@ -11,11 +11,9 @@ use kingfisher_app::find_games::{
 };
 
 use super::search_database::SearchDatabase;
-use crate::store_game::ReplayFields;
 
 const SCAN_CHUNK: usize = 4_096;
 const ID_CHUNK_SPAN: u32 = 65_536;
-const KEY_BATCH: usize = 4_096;
 const FETCH_CHUNK: usize = 256;
 
 pub(super) struct SearchQuery {
@@ -29,23 +27,7 @@ pub(super) struct CandidateRow {
     pub(super) replay: ReplayFieldsOwned,
 }
 
-pub(super) struct ReplayFieldsOwned {
-    pub(super) start_fen: Option<String>,
-    pub(super) moves: Vec<u8>,
-    pub(super) tag_names: Vec<u8>,
-    pub(super) tag_values: Vec<u8>,
-}
-
-impl ReplayFieldsOwned {
-    pub(super) fn borrow(&self) -> ReplayFields<'_> {
-        ReplayFields {
-            start_fen: self.start_fen.as_deref(),
-            moves: &self.moves,
-            tag_names: &self.tag_names,
-            tag_values: &self.tag_values,
-        }
-    }
-}
+pub(super) use super::replay_fields::ReplayFieldsOwned;
 
 #[derive(Default)]
 pub(super) struct ScanState {

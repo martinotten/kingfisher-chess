@@ -1162,7 +1162,7 @@ fn internal_queries_convert_engine_errors_and_cancellation() {
         CandidateRow, ConditionSearch, ReplayFieldsOwned, ScanState, SearchQuery,
     };
     use super::query_page::query_count;
-    use super::search_database::open_search;
+    use super::search_database::{SearchDatabase, open_search};
 
     let dir = tempdir().unwrap();
     let db = dir.path().join("internal.duckdb");
@@ -1212,21 +1212,30 @@ fn internal_queries_convert_engine_errors_and_cancellation() {
         ));
     }
     assert!(events.is_empty());
-    search
-        .connection
-        .execute_batch("DROP TABLE games;")
+    drop(search);
+    let damaged = Connection::open(&db).unwrap();
+    damaged
+        .execute_batch("DROP TABLE games; CHECKPOINT;")
         .unwrap();
+    let bad_search = SearchDatabase {
+        connection: Connection::open(&db).unwrap(),
+        cutoff: 1,
+        boundary: 0,
+        fold: kingfisher_app::filter_games::FoldMode::Ascii,
+    };
     assert!(matches!(
-        query_count(&search, &req, &Cancel::new(), None),
+        query_count(&bad_search, &req, &Cancel::new(), None),
         Err(FindGamesError::DatabaseFailed(_))
     ));
     let bad_players_db = dir.path().join("bad-players.duckdb");
     create_games(&bad_players_db, &["[White \"A\"]\n\n1. e4 *"], false);
+    {
+        let connection = Connection::open(&bad_players_db).unwrap();
+        connection
+            .execute_batch("ALTER TABLE games DROP COLUMN white_rating; CHECKPOINT;")
+            .unwrap();
+    }
     let bad_players = open_search(&bad_players_db).unwrap();
-    bad_players
-        .connection
-        .execute_batch("ALTER TABLE games DROP COLUMN white_rating;")
-        .unwrap();
     let players = ListPlayersRequest::new(bad_players_db);
     assert!(matches!(
         super::list_players::query_players(&bad_players, &players, &Cancel::new()),
@@ -1234,16 +1243,179 @@ fn internal_queries_convert_engine_errors_and_cancellation() {
     ));
     let bad_tournaments_db = dir.path().join("bad-tournaments.duckdb");
     create_games(&bad_tournaments_db, &["[White \"A\"]\n\n1. e4 *"], false);
+    {
+        let connection = Connection::open(&bad_tournaments_db).unwrap();
+        connection
+            .execute_batch(
+                "UPDATE db_info SET value = 'ascii' WHERE name = 'search_fold'; \
+                 ALTER TABLE games DROP COLUMN event; CHECKPOINT;",
+            )
+            .unwrap();
+    }
     let bad_tournaments = open_search(&bad_tournaments_db).unwrap();
-    bad_tournaments
-        .connection
-        .execute_batch("ALTER TABLE games DROP COLUMN event;")
-        .unwrap();
     let tournaments = ListTournamentsRequest::new(bad_tournaments_db);
     assert!(matches!(
         super::list_tournaments::query_tournaments(&bad_tournaments, &tournaments, &Cancel::new()),
         Err(FindGamesError::DatabaseFailed(_))
     ));
+}
+
+#[test]
+fn exact_count_covers_games_before_and_behind_a_partial_index_boundary() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("partial-index-exact.duckdb");
+    create_games(
+        &db,
+        &[
+            "[White \"A\"]\n\n1. e4 *",
+            "[White \"B\"]\n\n1. e4 *",
+            "[White \"C\"]\n\n1. e4 *",
+        ],
+        true,
+    );
+    {
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute(
+                "UPDATE db_info SET value = '1' WHERE name = 'positions_through_game';",
+                [],
+            )
+            .unwrap();
+        connection.execute_batch("CHECKPOINT;").unwrap();
+    }
+    let mut req = request(&db);
+    req.condition = Some(BoardCondition::Exact(position_after("1. e4 *")));
+    let (result, events) = run_find(&req, &Cancel::new()).unwrap();
+    assert_eq!(result.total, Some(3));
+    assert_eq!(hits(&events).len(), 3);
+}
+
+#[test]
+fn exact_key_batches_continue_when_index_candidates_do_not_confirm() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("fake-exact-candidate.duckdb");
+    create_games(
+        &db,
+        &[
+            "[White \"A\"]\n\n1. e4 *",
+            "[White \"B\"]\n\n1. d4 *",
+            "[White \"C\"]\n\n1. e4 *",
+        ],
+        true,
+    );
+    let target = position_after("1. e4 *");
+    {
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute(
+                "INSERT INTO positions (hash, next_move, game_id) VALUES (?, 255, 2);",
+                params![store_game::position_hash(&target)],
+            )
+            .unwrap();
+        connection.execute_batch("CHECKPOINT;").unwrap();
+    }
+    let mut req = request(&db);
+    req.condition = Some(BoardCondition::Exact(target));
+    req.order = GameOrder {
+        sort: GameSort::Date,
+        direction: SortDirection::Descending,
+    };
+    req.limit = 1;
+    let (result, events) = run_find(&req, &Cancel::new()).unwrap();
+    assert_eq!(result.total, Some(2));
+    assert_eq!(hits(&events).len(), 1);
+}
+
+fn position_after(movetext: &str) -> shakmaty::Chess {
+    let tree = kingfisher_domain::parse_pgn::parse_game(movetext).tree;
+    let id = tree.main_line().last().unwrap();
+    tree.node(id).unwrap().position().clone()
+}
+
+#[test]
+fn frequent_exact_position_pages_and_counts_every_game() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("frequent-exact.duckdb");
+    let games: Vec<String> = (0..24)
+        .map(|index| {
+            let moves = if index % 3 == 0 {
+                "1. e4 *"
+            } else {
+                "1. e4 e5 *"
+            };
+            format!(
+                "[White \"P{index}\"]\n[WhiteElo \"{} \"]\n\n{moves}",
+                2000 + index
+            )
+        })
+        .collect();
+    let refs: Vec<&str> = games.iter().map(String::as_str).collect();
+    create_games(&db, &refs, true);
+    let target = position_after("1. e4 *");
+    for sort in [GameSort::Id, GameSort::WhiteElo] {
+        let mut req = request(&db);
+        req.condition = Some(BoardCondition::Exact(target.clone()));
+        req.order = GameOrder {
+            sort,
+            direction: SortDirection::Descending,
+        };
+        let (total, rows) = walk_all_pages(&req, 7);
+        assert_eq!(total, Some(24));
+        assert_eq!(rows.len(), 24);
+        let unique: std::collections::HashSet<_> = rows.iter().map(|row| row.id).collect();
+        assert_eq!(unique.len(), 24);
+        assert!(rows.iter().all(|row| row.matched_ply == Some(1)));
+    }
+}
+
+#[test]
+fn exact_frequent_hits_arrive_before_counting_and_progress_cancels() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("cancel-exact-count.duckdb");
+    let games: Vec<String> = (0..48)
+        .map(|index| format!("[White \"P{index}\"]\n\n1. e4 *"))
+        .collect();
+    let refs: Vec<&str> = games.iter().map(String::as_str).collect();
+    create_games(&db, &refs, true);
+    let mut req = request(&db);
+    req.condition = Some(BoardCondition::Exact(position_after("1. e4 *")));
+    req.limit = 1;
+    let cancel = Cancel::new();
+    let mut saw_hits = false;
+    let mut saw_progress = false;
+    let outcome = DuckDbFinder::new().find_games(FindGamesJob {
+        request: &req,
+        cancel: &cancel,
+        on_event: &mut |event| match event {
+            FindGamesEvent::Hits(_) => saw_hits = true,
+            FindGamesEvent::Progress(_) => {
+                saw_progress = true;
+                cancel.cancel();
+            }
+            FindGamesEvent::Count(_) => {}
+        },
+    });
+    assert!(saw_hits);
+    assert!(saw_progress);
+    assert_eq!(outcome, Err(FindGamesError::Cancelled));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn search_releases_database_file_handles() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("released.duckdb");
+    create_games(&db, &["[White \"A\"]\n\n1. e4 *"], false);
+    let req = request(&db);
+    run_find(&req, &Cancel::new()).unwrap();
+    let canonical = std::fs::canonicalize(&db).unwrap();
+    let prefix = canonical.as_os_str().as_encoded_bytes();
+    let open = std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+        .filter(|link| link.as_os_str().as_encoded_bytes().starts_with(prefix))
+        .count();
+    assert_eq!(open, 0);
 }
 
 #[test]

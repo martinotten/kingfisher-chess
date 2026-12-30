@@ -5,7 +5,8 @@ use std::path::Path;
 use duckdb::Connection;
 use kingfisher_app::filter_games::{BoardCondition, GameFilter};
 use kingfisher_app::find_games::{
-    FindGamesPort, FindGamesRequest, GameId, GameOrder, LoadGameJob, LoadGameRequest,
+    FindGamesPort, FindGamesRequest, GameId, GameOrder, GameSort, LoadGameJob, LoadGameRequest,
+    SortDirection,
 };
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_duckdb::find_games::DuckDbFinder;
@@ -17,6 +18,7 @@ use super::{EXACT_TEN_MS, START_MS, page_ms, run_page};
 pub(super) fn measure(db: &Path) -> Result<(), String> {
     let after_ten = super::explore::ten_move_position()?;
     let rare = rare_position(db)?;
+    measure_common(db)?;
     for (label, position, target_ms) in [
         ("exact start", Chess::new(), START_MS),
         ("exact after ten moves", after_ten, EXACT_TEN_MS),
@@ -41,6 +43,53 @@ pub(super) fn measure(db: &Path) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+fn measure_common(db: &Path) -> Result<(), String> {
+    let after_e4 = position_after("1. e4 *")?;
+    let after_e4_e5 = position_after("1. e4 e5 *")?;
+    for (label, position) in [("1. e4", after_e4), ("1. e4 e5", after_e4_e5)] {
+        for sort in [GameSort::Id, GameSort::WhiteElo] {
+            let mut request = exact_request(db, position.clone());
+            request.order = GameOrder {
+                sort,
+                direction: SortDirection::Descending,
+            };
+            let first = run_page(&request)?;
+            let first_ms = page_ms(&first, label)?;
+            request.after = first.next;
+            let second = run_page(&request)?;
+            let second_ms = page_ms(&second, label)?;
+            println!(
+                "exact {label} {sort:?}: page1 {first_ms:.1} ms, page2 {second_ms:.1} ms, page1 elapsed {:.1} ms, total {:?}, rows {}",
+                first.elapsed.as_secs_f64() * 1000.0,
+                first.total,
+                first.rows
+            );
+            report_target(
+                &format!("exact {label} {sort:?} page1 < 100 ms"),
+                first_ms < EXACT_TEN_MS,
+                &format!("{first_ms:.1} ms"),
+            );
+            report_target(
+                &format!("exact {label} {sort:?} page2 < 100 ms"),
+                second_ms < EXACT_TEN_MS,
+                &format!("{second_ms:.1} ms"),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn position_after(movetext: &str) -> Result<Chess, String> {
+    let tree = kingfisher_domain::parse_pgn::parse_game(movetext).tree;
+    let id = tree
+        .main_line()
+        .last()
+        .ok_or_else(|| "benchmark line has no moves".to_owned())?;
+    tree.node(id)
+        .map(|node| node.position().clone())
+        .ok_or_else(|| "benchmark position missing".to_owned())
 }
 
 fn exact_request(db: &Path, position: Chess) -> FindGamesRequest {

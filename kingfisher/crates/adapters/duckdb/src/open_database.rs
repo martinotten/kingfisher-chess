@@ -19,7 +19,7 @@ pub(crate) mod lock_database;
 mod tests;
 
 pub use error::OpenError;
-pub(crate) use open_connections::open_database_for_search;
+pub(crate) use open_connections::open_read_only_for_search;
 pub use open_connections::{
     Database, NewerFormat, OpenOutcome, open_database, position_index_boundary,
 };

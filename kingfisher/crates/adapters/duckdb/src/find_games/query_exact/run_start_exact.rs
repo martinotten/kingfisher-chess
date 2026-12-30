@@ -66,7 +66,7 @@ impl ExactContext<'_> {
         request: &FindGamesRequest,
         cancel: &Cancel,
     ) -> Result<Vec<Matched>, FindGamesError> {
-        let (sql, params) = self.candidate_sql(request, true, request.after);
+        let (sql, params) = self.candidate_sql(request, request.after);
         let mut statement = self
             .search
             .connection

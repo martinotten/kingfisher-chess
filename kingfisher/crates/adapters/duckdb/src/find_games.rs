@@ -1,12 +1,15 @@
 //! DuckDB-backed game search, list and load operations.
 
+mod fetch_game_ids;
 mod list_players;
 mod list_tournaments;
 mod load_game;
 mod query_condition;
 mod query_exact;
 mod query_page;
+mod read_candidate_keys;
 mod read_game_row;
+mod replay_fields;
 mod search_database;
 
 #[cfg(test)]

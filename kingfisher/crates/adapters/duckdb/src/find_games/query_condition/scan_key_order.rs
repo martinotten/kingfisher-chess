@@ -1,16 +1,13 @@
 //! Key-ordered condition scanning over minimal `(id, key)` batches.
 
-use duckdb::params_from_iter;
 use duckdb::types::Value;
 use kingfisher_app::find_games::{
     FindGamesError, FindGamesEvent, FindGamesJob, FindGamesProgress, FindGamesRequest, GameCursor,
-    GameId,
 };
 
-use super::super::query_page::{
-    append_cursor, check_cancel, database_error, order_clause, sort_expression,
-};
-use super::{ConditionSearch, FETCH_CHUNK, KEY_BATCH, ScanState};
+use super::super::query_page::{append_cursor, check_cancel, order_clause, sort_expression};
+use super::super::read_candidate_keys::{grow_key_batch, initial_key_batch, key_cursor, read_keys};
+use super::{ConditionSearch, FETCH_CHUNK, ScanState};
 use crate::filter_games::build_game_filter;
 
 impl ConditionSearch<'_> {
@@ -20,7 +17,7 @@ impl ConditionSearch<'_> {
         state: &mut ScanState,
     ) -> Result<Option<u64>, FindGamesError> {
         let mut cursor = job.request.after;
-        let mut batch = initial_key_batch(job.request);
+        let mut batch = initial_key_batch(job.request.limit);
         loop {
             check_cancel(job.cancel)?;
             let keys = self.sorted_keys(KeyBatch {
@@ -40,32 +37,14 @@ impl ConditionSearch<'_> {
             if exhausted {
                 return Ok(Some(state.total));
             }
-            cursor = keys.last().map(|(id, sort_key)| GameCursor {
-                sort_key: *sort_key,
-                id: GameId(u64::from(*id)),
-            });
-            batch = (batch.saturating_mul(2)).min(KEY_BATCH);
+            cursor = keys.last().map(|(id, sort_key)| key_cursor(*id, *sort_key));
+            batch = grow_key_batch(batch);
         }
     }
 
     fn sorted_keys(&self, batch: KeyBatch<'_>) -> Result<Vec<(u32, i64)>, FindGamesError> {
         let (sql, params) = key_query(self.search, batch);
-        let mut statement = self
-            .search
-            .connection
-            .prepare(&sql)
-            .map_err(database_error)?;
-        let mut rows = statement
-            .query(params_from_iter(params.iter()))
-            .map_err(database_error)?;
-        let mut keys = Vec::with_capacity(batch.limit.min(KEY_BATCH));
-        while let Some(row) = rows.next().map_err(database_error)? {
-            check_cancel(batch.cancel)?;
-            let id: u32 = row.get(0).map_err(database_error)?;
-            let sort_key: i64 = row.get(1).map_err(database_error)?;
-            keys.push((id, sort_key));
-        }
-        Ok(keys)
+        read_keys(&self.search.connection, &sql, &params, batch.cancel)
     }
 
     fn scan_key_batch(
@@ -106,10 +85,6 @@ struct KeyBatch<'a> {
     limit: usize,
 }
 
-fn initial_key_batch(request: &FindGamesRequest) -> usize {
-    request.limit.clamp(4, KEY_BATCH)
-}
-
 fn key_query(
     search: &super::super::search_database::SearchDatabase,
     batch: KeyBatch<'_>,
@@ -124,12 +99,17 @@ fn key_query(
     if let Some(cursor) = batch.cursor {
         append_cursor(&mut clauses, &mut params, request.order, cursor);
     }
-    let sql = format!(
-        "SELECT CAST(id AS BIGINT), {} AS sort_key FROM games WHERE {} {} LIMIT ?;",
+    let mut sql = format!(
+        "SELECT CAST(id AS BIGINT), {} AS sort_key FROM games WHERE {} {}",
         sort_expression(request.order.sort, ""),
         clauses.join(" AND "),
         order_clause(request.order, "")
     );
-    params.push(Value::BigInt(batch.limit as i64));
+    append_limit(&mut sql, batch.limit);
     (sql, params)
+}
+
+fn append_limit(sql: &mut String, limit: usize) {
+    let value = i64::try_from(limit).unwrap_or(-1);
+    sql.push_str(&format!(" LIMIT {value};"));
 }

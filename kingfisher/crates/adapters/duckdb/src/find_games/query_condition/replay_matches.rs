@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 
 use duckdb::params_from_iter;
-use duckdb::types::Value;
 use kingfisher_app::filter_games::{BoardCondition, ConditionMatcher};
 use kingfisher_app::find_games::{
     FindGamesError, FindGamesEvent, FindGamesJob, FindGamesProgress, FindGamesResult, GameCursor,
@@ -11,6 +10,7 @@ use kingfisher_app::find_games::{
 };
 use kingfisher_app::run_jobs::Cancel;
 
+use super::super::fetch_game_ids::sql_values;
 use super::super::query_page::{
     HIT_BATCH_SIZE, after_cursor, check_cancel, database_error, emit_pending, fetch_rows,
 };
@@ -70,21 +70,20 @@ impl ConditionSearch<'_> {
         keys: &[(u32, i64)],
         cancel: &Cancel,
     ) -> Result<Vec<CandidateRow>, FindGamesError> {
-        let placeholders = std::iter::repeat_n("?", keys.len())
-            .collect::<Vec<_>>()
-            .join(",");
+        let values = sql_values(keys.iter().map(|(id, _)| *id));
         let sql = format!(
-            "SELECT id, start_fen, moves, tag_names, tag_values FROM games WHERE id IN ({placeholders});"
+            "WITH top(id) AS (VALUES {values}) \
+             SELECT games.id, games.start_fen, games.moves, games.tag_names, games.tag_values \
+             FROM games WHERE games.id IN (SELECT id FROM top) \
+             ORDER BY games.rowid LIMIT {};",
+            keys.len()
         );
-        let params: Vec<Value> = keys.iter().map(|(id, _)| Value::UInt(*id)).collect();
         let mut statement = self
             .search
             .connection
             .prepare(&sql)
             .map_err(database_error)?;
-        let mut rows = statement
-            .query(params_from_iter(params.iter()))
-            .map_err(database_error)?;
+        let mut rows = statement.query([]).map_err(database_error)?;
         let mut found = HashMap::with_capacity(keys.len());
         while let Some(row) = rows.next().map_err(database_error)? {
             check_cancel(cancel)?;
