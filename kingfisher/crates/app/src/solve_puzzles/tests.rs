@@ -1040,3 +1040,34 @@ fn session_write_rules_and_restore_errors_are_checked() {
         Some(SessionNotice::UnreadableFile { .. })
     ));
 }
+
+#[test]
+fn filters_and_settings_can_be_updated_before_a_database_is_open() {
+    let db = FakeDatabase::new(Vec::new());
+    let sessions = Arc::new(FakeSessions::default());
+    let mut flow = SolvePuzzles::new(db, sessions);
+    let filter = PuzzleFilter::new(RatingRange {
+        min: Rating::new(1300),
+        max: Rating::new(1400),
+    })
+    .with_themes(vec!["mate".into()]);
+    flow.apply_filter(filter.clone()).unwrap();
+    assert_eq!(flow.settings().filter(), filter);
+    assert_eq!(flow.next_puzzle(), Err(SolvePuzzlesError::NoDatabase));
+    let mut settings = PuzzleSettings::default();
+    settings.progressive = true;
+    flow.set_settings(settings).unwrap();
+    assert!(flow.settings().progressive);
+    let invalid = PuzzleSettings {
+        themes: vec!["".into()],
+        ..PuzzleSettings::default()
+    };
+    assert_eq!(
+        flow.set_settings(invalid),
+        Err(SolvePuzzlesError::InvalidSettings)
+    );
+    let _ = flow.session().map(|session| session.results().len());
+    let id = PuzzleId::new("x");
+    assert!(id.as_str().contains('x'));
+    assert_eq!(id.to_string(), "x");
+}

@@ -102,7 +102,7 @@ fn reserve_temp(parent: &Path, target: &Path) -> Result<PathBuf, ImportPuzzlesEr
     ))
 }
 
-fn publish_by_copy(temp: &Path, target: &Path) -> Result<(), ImportPuzzlesError> {
+pub(super) fn publish_by_copy(temp: &Path, target: &Path) -> Result<(), ImportPuzzlesError> {
     let mut source = File::open(temp).map_err(|error| map_io_error(target, &error))?;
     let mut destination = match OpenOptions::new().write(true).create_new(true).open(target) {
         Ok(file) => file,
@@ -122,7 +122,7 @@ fn publish_by_copy(temp: &Path, target: &Path) -> Result<(), ImportPuzzlesError>
     Ok(())
 }
 
-fn copy_and_sync(source: &mut File, destination: &mut File) -> io::Result<()> {
+pub(super) fn copy_and_sync(source: &mut File, destination: &mut File) -> io::Result<()> {
     let mut buffer = [0_u8; 64 * 1024];
     loop {
         let count = source.read(&mut buffer)?;
@@ -133,7 +133,7 @@ fn copy_and_sync(source: &mut File, destination: &mut File) -> io::Result<()> {
     }
 }
 
-fn sync_directory(target: &Path) -> io::Result<()> {
+pub(super) fn sync_directory(target: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         let parent = target.parent().unwrap_or(Path::new("."));

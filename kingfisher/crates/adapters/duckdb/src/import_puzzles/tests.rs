@@ -540,3 +540,96 @@ fn a_large_quoted_field_across_chunks_is_read_completely() {
     assert_eq!(summary.puzzles, 1);
     assert_eq!(summary.invalid_lines, 0);
 }
+
+#[test]
+fn copy_fallback_and_sync_helpers_report_problems_and_clean_up() {
+    let dir = tempdir().unwrap();
+    let temp = dir.path().join("temp.duckdb");
+    fs::write(&temp, b"new").unwrap();
+    let target = dir.path().join("copy.duckdb");
+    super::create_target::publish_by_copy(&temp, &target).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    assert!(matches!(
+        super::create_target::publish_by_copy(&temp, &target),
+        Err(ImportPuzzlesError::AlreadyExists(_))
+    ));
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    let missing = dir.path().join("missing.duckdb");
+    assert!(super::create_target::publish_by_copy(&dir.path().join("nope"), &missing).is_err());
+    let failed = dir.path().join("failed.duckdb");
+    assert!(super::create_target::publish_by_copy(dir.path(), &failed).is_err());
+    assert!(!failed.exists());
+    assert!(super::create_target::sync_directory(dir.path()).is_ok());
+    assert!(
+        super::create_target::sync_directory(&dir.path().join("missing").join("file")).is_err()
+    );
+    let long_parent = dir.path().join("x".repeat(300));
+    assert!(super::create_target::publish_by_copy(&temp, &long_parent.join("t.duckdb")).is_err());
+    let file = dir.path().join("not_a_dir.duckdb");
+    fs::write(&file, b"x").unwrap();
+    assert!(super::create_target::publish_by_copy(&temp, &file.join("child.duckdb")).is_err());
+}
+
+#[test]
+fn a_vanished_temporary_file_reports_a_publish_failure() {
+    let dir = tempdir().unwrap();
+    let target = dir.path().join("vanished.duckdb");
+    let file = TargetFile::prepare(&target).unwrap();
+    fs::write(file.path(), b"data").unwrap();
+    fs::remove_file(file.path()).unwrap();
+    assert!(file.publish().is_err());
+    assert!(!target.exists());
+}
+
+#[test]
+fn schema_error_mapping_distinguishes_open_failures() {
+    let target = Path::new("/tmp/x.duckdb");
+    assert!(matches!(
+        describe_schema::map_open_error(target, &std::io::Error::from_raw_os_error(2)),
+        ImportPuzzlesError::MissingFolder(_)
+    ));
+    let error = duckdb::Error::InvalidPath(PathBuf::from("plain"));
+    assert!(matches!(
+        describe_schema::map_database(target, &error),
+        ImportPuzzlesError::DatabaseFailed(_)
+    ));
+}
+
+#[test]
+fn csv_stream_waits_for_a_quote_split_across_the_chunk_boundary() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("boundary.csv");
+    let mut bytes = Vec::new();
+    bytes.push(b'"');
+    bytes.extend(std::iter::repeat_n(b'a', 65534));
+    bytes.push(b'"');
+    bytes.extend_from_slice(b",tail,second\n");
+    fs::write(&path, &bytes).unwrap();
+    let mut stream = CsvStream::open(&path).unwrap();
+    let record = stream.next_record(&Cancel::new()).unwrap().unwrap();
+    assert_eq!(record.bytes.len(), 65548);
+    let fields = parse_fields(&record.bytes).unwrap();
+    assert_eq!(fields.len(), 3);
+    assert_eq!(fields[0].len(), 65534);
+    assert_eq!(fields[1], "tail");
+    assert_eq!(fields[2], "second");
+}
+
+#[test]
+fn csv_stream_reads_many_lines_across_chunks_and_compacts() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("many.csv");
+    let mut text = String::new();
+    for _ in 0..20_000 {
+        text.push_str("abcdefghij\n");
+    }
+    fs::write(&path, text).unwrap();
+    let mut stream = CsvStream::open(&path).unwrap();
+    let mut count = 0_u64;
+    while let Some(record) = stream.next_record(&Cancel::new()).unwrap() {
+        count += 1;
+        assert_eq!(record.line, count);
+        assert_eq!(record.bytes, b"abcdefghij");
+    }
+    assert_eq!(count, 20_000);
+}

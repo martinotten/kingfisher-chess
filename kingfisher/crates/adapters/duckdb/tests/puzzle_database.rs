@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use duckdb::Connection;
+use duckdb::{Connection, params};
 use kingfisher_app::import_puzzles::{ImportJob, ImportPuzzlesPort, ImportRequest};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::solve_puzzles::{
@@ -540,4 +540,183 @@ fn two_concurrent_readers_see_independent_seeded_orders() {
     assert_ne!(first, second);
     assert_eq!(first.iter().collect::<BTreeSet<_>>().len(), 10);
     assert_eq!(second.iter().collect::<BTreeSet<_>>().len(), 10);
+}
+
+#[test]
+fn malformed_format_marker_and_metadata_are_reported_cleanly() {
+    let dir = tempdir().unwrap();
+    let port = DuckDbPuzzleDatabase::new();
+    let invalid_version = dir.path().join("bad-version.duckdb");
+    {
+        let connection = Connection::open(&invalid_version).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE db_info (name VARCHAR PRIMARY KEY, value VARCHAR NOT NULL);
+                 INSERT INTO db_info VALUES ('format_version', 'not-a-number'), ('kind', 'puzzles');
+                 CREATE TABLE puzzles (id INTEGER);
+                 CHECKPOINT;",
+            )
+            .unwrap();
+    }
+    assert!(matches!(
+        port.info(&invalid_version),
+        Err(SolvePuzzlesError::NotADatabase(_))
+    ));
+
+    let missing_count = dir.path().join("missing-count.duckdb");
+    {
+        let connection = Connection::open(&missing_count).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE db_info (name VARCHAR PRIMARY KEY, value VARCHAR NOT NULL);
+                 INSERT INTO db_info VALUES ('format_version', '1'), ('kind', 'puzzles');
+                 CREATE TABLE puzzles (id INTEGER);
+                 CREATE TABLE themes (id UINTEGER, name VARCHAR, puzzle_count UINTEGER);
+                 CHECKPOINT;",
+            )
+            .unwrap();
+    }
+    assert!(matches!(
+        port.info(&missing_count),
+        Err(SolvePuzzlesError::DatabaseFailed(_))
+    ));
+    let any = filter(1000, 2000, &[]);
+    assert!(matches!(
+        port.next_puzzle(NextPuzzleQuery {
+            database: &missing_count,
+            filter: &any,
+            seed: 1,
+            cursor: 0,
+        }),
+        Err(SolvePuzzlesError::DatabaseFailed(_))
+    ));
+
+    let empty = dir.path().join("empty.duckdb");
+    fs::write(&empty, "").unwrap();
+    assert!(matches!(
+        port.info(&empty),
+        Err(SolvePuzzlesError::NotADatabase(_))
+    ));
+    let folder = dir.path().join("folder.duckdb");
+    fs::create_dir(&folder).unwrap();
+    assert!(matches!(
+        port.info(&folder),
+        Err(SolvePuzzlesError::NotADatabase(_))
+    ));
+}
+
+fn create_modern_database(path: &Path, rows: u32) {
+    let connection = Connection::open(path).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE db_info (name VARCHAR PRIMARY KEY, value VARCHAR NOT NULL);
+             INSERT INTO db_info VALUES
+                ('format_version', '1'), ('kind', 'puzzles'),
+                ('puzzle_count', '0'), ('min_rating', '0'), ('max_rating', '0');
+             CREATE TABLE puzzles (
+                id UINTEGER NOT NULL, puzzle_key VARCHAR NOT NULL, fen VARCHAR NOT NULL,
+                moves VARCHAR NOT NULL, rating USMALLINT NOT NULL,
+                rating_deviation USMALLINT NOT NULL, popularity INTEGER NOT NULL,
+                nb_plays UINTEGER NOT NULL, theme0 UBIGINT NOT NULL, theme1 UBIGINT NOT NULL,
+                theme2 UBIGINT NOT NULL, theme3 UBIGINT NOT NULL
+             );
+             CREATE TABLE themes (id UINTEGER NOT NULL, name VARCHAR NOT NULL, puzzle_count UINTEGER NOT NULL);",
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO puzzles
+             SELECT i::UINTEGER, 'p' || i, 'fen', 'moves',
+                    (CASE WHEN i % 2 <> 0 THEN 2000
+                          WHEN i % 4 = 0 THEN 1200
+                          ELSE 1210 END)::USMALLINT,
+                    50::USMALLINT, 80::INTEGER, 100::UINTEGER,
+                    1::UBIGINT, 0::UBIGINT, 0::UBIGINT, 0::UBIGINT
+             FROM range(?) t(i);",
+            params![rows],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE db_info SET value = ? WHERE name = 'puzzle_count';",
+            params![rows.to_string()],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO themes VALUES (0, 'mate', ?);",
+            params![rows / 2 + 1],
+        )
+        .unwrap();
+    connection.execute_batch("CHECKPOINT;").unwrap();
+}
+
+#[test]
+fn large_filters_switch_between_cached_matches_and_global_probes() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("large.duckdb");
+    create_modern_database(&db, 200_001);
+    let port = DuckDbPuzzleDatabase::new();
+    // 100_001 even rows match, above the match-list limit: global probing
+    // has to skip non-matching rows and still return distinct matching ones.
+    let broad = filter(1000, 1500, &[]);
+    let mut seen = BTreeSet::new();
+    let mut cursor = 0;
+    for _ in 0..5 {
+        let found = next(&port, &db, &broad, 17, cursor).unwrap();
+        assert!(seen.insert(found.0.clone()));
+        cursor = found.1;
+        assert!(cursor < 1 << 63);
+    }
+    assert!(
+        port.next_puzzle(NextPuzzleQuery {
+            database: &db,
+            filter: &broad,
+            seed: 17,
+            cursor: 200_001,
+        })
+        .unwrap()
+        .is_none()
+    );
+
+    // An unknown theme is rejected after the count query without probing.
+    assert!(next(&port, &db, &filter(1000, 1500, &["missing"]), 1, 0).is_none());
+    // A narrow matching set uses the match-list path and its cached cursor.
+    let narrow = filter(1200, 1200, &[]);
+    let first = next(&port, &db, &narrow, 3, 0).unwrap();
+    assert!(first.1 >= 1 << 63);
+    let second = next(&port, &db, &narrow, 3, first.1).unwrap();
+    assert_ne!(first.0, second.0);
+    // A flagged cursor without a cached list (as after a restart) rebuilds it.
+    let unique_filter = filter(1200, 1200, &["mate"]);
+    let restarted = port
+        .next_puzzle(NextPuzzleQuery {
+            database: &db,
+            filter: &unique_filter,
+            seed: 3,
+            cursor: 1 << 63,
+        })
+        .unwrap();
+    assert!(restarted.is_some());
+}
+
+#[test]
+fn match_cache_evicts_old_filters_without_changing_results() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("cache.duckdb");
+    let mut rows = Vec::new();
+    for index in 0..12_u16 {
+        rows.push(row(&format!("c{index}"), 1000 + index * 10, "mate"));
+    }
+    let source = write_csv(dir.path(), &rows);
+    import_csv(&source, &db);
+    let port = DuckDbPuzzleDatabase::new();
+    for index in 0..10_u16 {
+        let rating = 1000 + index * 10;
+        let exact = filter(rating, rating, &["mate"]);
+        assert_eq!(
+            next(&port, &db, &exact, index as u64, 0).unwrap().0,
+            PuzzleId::new(format!("c{index}"))
+        );
+    }
 }
