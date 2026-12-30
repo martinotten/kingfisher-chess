@@ -233,6 +233,29 @@ content hash) detects foreign changes before the rename.
 - A long list (moves of a long game, games of a database) builds elements only for visible rows.
 - Every command has a name, a default key and one `Command` entry in the module that runs it; menus,
   buttons, tooltips and the key list read the same entry.
+- Default keys are those of the old app, so nobody has to relearn: Left/Right move, Up/Down start/end of
+  the variation, Shift+Up/Down start/end of the game, Shift+Left/Right branching points, `c`/`x`
+  next/previous variation, `f` flip, `1`-`6` move marks, Delete, `z` evaluation bar, `d` comment,
+  Ctrl/Cmd+T/W/O/S tabs and files, Ctrl+Tab next tab, F12 report. Home/End work too.
+- While a text field has the focus or a move is being typed, plain keys belong to it alone.
+
+### The workspace
+
+`ui::open_window` composes; it holds no chess, file or engine logic of its own.
+
+- `Workspace` (one per window) owns `Tabs`, the per-tab jobs (`HashMap<TabId, TabJobs>`: analysis, save,
+  open) and `Services`. `Services` is a plain struct of `Arc<dyn Port>`s and the job runtime, built by
+  `desktop`; the workspace never names an adapter.
+- One file per route between flows below `open_window/`: open a file, save a tab, close a tab, restore
+  the session, run the analysis of the active tab, quit. Each route reads as *event -> request -> job ->
+  result* and is tested with in-memory ports and real key events.
+- Views are created when a tab becomes active and dropped with the tab. What must survive (selection,
+  orientation) lives in the tab, not in the view. Before save, switch, close and quit the workspace asks
+  the active view to finish a text that is being typed.
+- Only the active tab's engines run; a tab that is left stops its search, coming back starts it again.
+- Quit: finish typing, ask once for all tabs that need a decision, write the session, stop the engines.
+  Nothing is written after the window is gone and no engine process survives it.
+- A failed route shows a notice with what happened and what to do next; it never only logs.
 
 ### Layout of a game tab
 
