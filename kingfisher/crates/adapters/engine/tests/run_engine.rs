@@ -581,6 +581,37 @@ async fn cancel_waits_for_bestmove_after_stop_and_session_can_search_again() {
     session.close().await;
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn stop_reporting_a_closed_stdin_ends_as_silent() {
+    let shell = r#"while IFS= read -r line; do
+case "$line" in
+uci) printf 'id name Fake\nuciok\n' ;;
+isready) printf 'readyok\n' ;;
+go*) printf 'info depth 1 score cp 0 pv e2e4\n'; exec 0<&-; exec sleep 30 ;;
+quit) exit 0 ;;
+esac
+done"#;
+    let binary = EngineBinary {
+        path: PathBuf::from("/bin/sh"),
+        arguments: vec!["-c".into(), shell.into()],
+    };
+    let mut session = launcher()
+        .launch(binary, Cancel::new())
+        .await
+        .expect("launch");
+    let cancel = Cancel::new();
+    let (sink, mut receiver) = channel_sink();
+    let mut future = Box::pin(session.search(request(SearchLimit::Infinite), cancel.clone(), sink));
+    tokio::select! {
+        line = receiver.recv() => assert!(line.is_some()),
+        result = &mut future => panic!("finished early: {result:?}"),
+    }
+    cancel.cancel();
+    assert_eq!(future.await, Err(EngineError::Silent));
+    drop(session);
+}
+
 #[tokio::test]
 async fn lost_bestmove_after_stop_kills_the_whole_process_tree() {
     let script = "@startup=>raw:info string engine {pid}\\n|spawn_child|raw:info string child {child}\\n\nuci=>send:uciok\nisready=>send:readyok\ngo=>send:info depth 1 score cp 0 pv e2e4\nstop=>stderr:ignoring stop\nquit=>exit:0";

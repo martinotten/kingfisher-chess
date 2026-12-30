@@ -11,7 +11,7 @@ use crate::run_engine::{
     EngineBinary, EngineError, EngineLauncher, EngineSession, LineSink, OptionValue, SearchEnd,
     SearchRequest,
 };
-use crate::run_jobs::{Cancel, JobSlot, Reporter};
+use crate::run_jobs::{Cancel, JobSlot};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::describe_game::{EngineReply, SearchToken};
@@ -95,9 +95,7 @@ impl EngineWorker {
             closed: closed_tx,
         };
         let mut slot = JobSlot::new();
-        let _updates = slot.start(runtime, move |cancel, reporter| {
-            run_worker(job, reporter, cancel)
-        });
+        let _updates = slot.start(runtime, move |cancel, _reporter| run_worker(job, cancel));
         Self {
             commands,
             closed,
@@ -138,22 +136,20 @@ async fn wait_closed(closed: &mut watch::Receiver<bool>) {
     }
 }
 
-async fn run_worker(mut job: WorkerJob, reporter: Reporter<EngineReply>, cancel: Cancel) {
+async fn run_worker(mut job: WorkerJob, cancel: Cancel) {
     while let Some(command) = next_command(&mut job.commands, &cancel).await {
         let EngineCommand::Search(command) = command else {
             break;
         };
         let outcome = handle_search(&mut job, *command, &cancel).await;
-        if let Some(reply) = outcome.reply {
-            reporter.report(reply.clone());
-            if job
+        if let Some(reply) = outcome.reply
+            && job
                 .context
                 .events
                 .send(BackgroundEvent::Engine(reply))
                 .is_err()
-            {
-                break;
-            }
+        {
+            break;
         }
         if outcome.stop {
             break;
