@@ -1,6 +1,5 @@
 //! One atomically written session file per puzzle database in the profile.
 
-use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -37,7 +36,7 @@ impl PuzzleSessionFiles {
         let digest = Sha256::digest(identity.to_string_lossy().as_bytes());
         let mut name = String::with_capacity(40);
         for byte in digest.iter().take(16) {
-            let _ = write!(name, "{byte:02x}");
+            name.push_str(&format!("{byte:02x}"));
         }
         name.push_str(".json");
         self.directory.join(name)
@@ -98,15 +97,22 @@ impl PuzzleSessionPort for PuzzleSessionFiles {
 }
 
 fn identity_path(path: &Path) -> PathBuf {
-    if let Ok(canonical) = fs::canonicalize(path) {
-        return canonical;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let absolute_parent = if parent.is_absolute() {
+        parent.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|current| current.join(parent))
+            .unwrap_or_else(|_| parent.to_path_buf())
+    };
+    let stable_parent = fs::canonicalize(&absolute_parent).unwrap_or(absolute_parent);
+    match path.file_name() {
+        Some(name) => stable_parent.join(name),
+        None => stable_parent,
     }
-    if path.is_absolute() {
-        return path.to_path_buf();
-    }
-    std::env::current_dir()
-        .map(|current| current.join(path))
-        .unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[cfg(test)]

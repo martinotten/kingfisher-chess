@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::describe_puzzle::Rating;
 
 /// An inclusive range of puzzle ratings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RatingRange {
     /// Lowest accepted rating.
     pub min: Rating,
@@ -35,7 +35,7 @@ impl Default for RatingRange {
 }
 
 /// Which puzzles a session offers.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PuzzleFilter {
     /// Accepted rating range.
     pub range: RatingRange,

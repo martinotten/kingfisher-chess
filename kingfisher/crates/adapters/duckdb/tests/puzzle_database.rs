@@ -1,16 +1,29 @@
 //! Integration tests for the puzzle database reader and importer.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+#![allow(
+    clippy::cognitive_complexity,
+    clippy::too_many_arguments,
+    reason = "integration tests assert whole database flows"
+)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::too_many_lines,
+    reason = "integration tests build database fixtures and check whole flows"
+)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::Mutex;
 
 use duckdb::Connection;
 use kingfisher_app::import_puzzles::{ImportJob, ImportPuzzlesPort, ImportRequest};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::solve_puzzles::{
-    NextPuzzleQuery, PuzzleDatabasePort, PuzzleFilter, PuzzleId, Rating, RatingRange,
-    SolvePuzzlesError,
+    NextPuzzleQuery, PuzzleDatabasePort, PuzzleFilter, PuzzleId, PuzzleOutcome, PuzzleSessionPort,
+    PuzzleState, Rating, RatingRange, SolvePuzzles, SolvePuzzlesError,
 };
 use kingfisher_duckdb::import_puzzles::DuckDbPuzzleImporter;
 use kingfisher_duckdb::solve_puzzles::DuckDbPuzzleDatabase;
@@ -405,4 +418,126 @@ fn replacing_a_database_on_disk_is_seen_by_the_next_query() {
         next(&port, &db, &any, 1, 0).unwrap().0,
         PuzzleId::new("new")
     );
+}
+
+#[derive(Default)]
+struct MemorySession {
+    files: Mutex<BTreeMap<PathBuf, Vec<u8>>>,
+}
+
+impl PuzzleSessionPort for MemorySession {
+    fn read_session(&self, database: &Path) -> Result<Option<Vec<u8>>, SolvePuzzlesError> {
+        Ok(self.files.lock().unwrap().get(database).cloned())
+    }
+
+    fn quarantine_session(&self, database: &Path) -> Result<PathBuf, SolvePuzzlesError> {
+        self.files.lock().unwrap().remove(database);
+        Ok(PathBuf::from(format!("{}.backup", database.display())))
+    }
+
+    fn write_session(&self, database: &Path, bytes: &[u8]) -> Result<(), SolvePuzzlesError> {
+        self.files
+            .lock()
+            .unwrap()
+            .insert(database.to_path_buf(), bytes.to_vec());
+        Ok(())
+    }
+
+    fn delete_session(&self, database: &Path) -> Result<(), SolvePuzzlesError> {
+        self.files.lock().unwrap().remove(database);
+        Ok(())
+    }
+}
+
+#[test]
+fn flow_solves_survives_restart_and_handles_deleted_or_replaced_database() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("flow.duckdb");
+    let source = write_csv(
+        dir.path(),
+        &[row("p1", 1250, "mate"), row("p2", 1350, "endgame")],
+    );
+    import_csv(&source, &db);
+    let sessions = Arc::new(MemorySession::default());
+    let mut flow = SolvePuzzles::new(Arc::new(DuckDbPuzzleDatabase::new()), sessions.clone());
+    flow.open_database(&db, 42).unwrap();
+    let first = flow.next_puzzle().unwrap().unwrap().id.clone();
+    assert!(matches!(flow.state(), Some(PuzzleState::Waiting(_))));
+    assert_eq!(
+        flow.submit_move("e7e5").unwrap(),
+        kingfisher_app::solve_puzzles::MoveResult::Correct { finished: true }
+    );
+    assert_eq!(flow.outcome_for(&first), Some(PuzzleOutcome::Solved));
+    let saved = sessions.read_session(&db).unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&saved).contains("solved"));
+
+    let mut restored = SolvePuzzles::new(Arc::new(DuckDbPuzzleDatabase::new()), sessions.clone());
+    restored.open_database(&db, 99).unwrap();
+    assert_eq!(restored.current().unwrap().id, first);
+    assert_eq!(restored.outcome_for(&first), Some(PuzzleOutcome::Solved));
+    assert!(matches!(restored.state(), Some(PuzzleState::Solved(_))));
+
+    // Deleting the database under the open session reports a typed error.
+    fs::remove_file(&db).unwrap();
+    assert!(matches!(
+        restored.next_puzzle(),
+        Err(SolvePuzzlesError::DatabaseNotFound(_))
+    ));
+    assert!(matches!(restored.state(), Some(PuzzleState::Solved(_))));
+
+    // Replacing it on disk is seen by the next query after resetting the order.
+    let other_dir = tempdir().unwrap();
+    let replacement = write_csv(other_dir.path(), &[row("new", 1400, "endgame")]);
+    import_csv(&replacement, &db);
+    restored.apply_filter(PuzzleFilter::default()).unwrap();
+    assert_eq!(
+        restored.next_puzzle().unwrap().unwrap().id,
+        PuzzleId::new("new")
+    );
+    restored.delete_database().unwrap();
+    assert!(!db.exists());
+    assert!(sessions.read_session(&db).unwrap().is_none());
+}
+
+#[test]
+fn two_concurrent_readers_see_independent_seeded_orders() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("parallel.duckdb");
+    let mut rows = Vec::new();
+    for index in 0..40 {
+        rows.push(row(&format!("p{index}"), 1200 + index as u16 * 10, "mate"));
+    }
+    let source = write_csv(dir.path(), &rows);
+    import_csv(&source, &db);
+    let mut handles = Vec::new();
+    for seed in [1_u64, 2] {
+        let db = db.clone();
+        handles.push(std::thread::spawn(move || {
+            let port = DuckDbPuzzleDatabase::new();
+            let filter = filter(1100, 1600, &["mate"]);
+            let mut cursor = 0;
+            let mut ids = Vec::new();
+            for _ in 0..10 {
+                let result = port
+                    .next_puzzle(NextPuzzleQuery {
+                        database: &db,
+                        filter: &filter,
+                        seed,
+                        cursor,
+                    })
+                    .unwrap()
+                    .unwrap();
+                ids.push(result.puzzle.id);
+                cursor = result.next_cursor;
+            }
+            ids
+        }));
+    }
+    let first = handles.remove(0).join().unwrap();
+    let second = handles.remove(0).join().unwrap();
+    assert_eq!(first.len(), 10);
+    assert_eq!(second.len(), 10);
+    assert_ne!(first, second);
+    assert_eq!(first.iter().collect::<BTreeSet<_>>().len(), 10);
+    assert_eq!(second.iter().collect::<BTreeSet<_>>().len(), 10);
 }

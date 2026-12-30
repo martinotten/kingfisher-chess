@@ -1,6 +1,7 @@
 //! Parses batches of raw CSV lines in parallel into puzzle rows or errors.
 
 use std::num::NonZeroUsize;
+use std::str::FromStr;
 use std::thread;
 
 use kingfisher_app::import_puzzles::{ImportPuzzlesError, InvalidLineReason};
@@ -9,7 +10,7 @@ use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Position};
 
-use super::csv_stream::{RawCsvRecord, parse_fields};
+use super::read_csv::{RawCsvRecord, parse_fields};
 
 const PARALLEL_MIN_RECORDS: usize = 16;
 
@@ -133,7 +134,7 @@ pub(crate) fn parse_record(bytes: &[u8]) -> Result<PuzzleRow, InvalidLineReason>
     })
 }
 
-fn field<'a>(fields: &'a [String], index: usize) -> &'a str {
+fn field(fields: &[String], index: usize) -> &str {
     fields.get(index).map(String::as_str).unwrap_or_default()
 }
 
@@ -176,5 +177,3 @@ fn validate_line(fen: &str, moves: &str) -> Result<(), InvalidLineReason> {
     }
     Ok(())
 }
-
-use std::str::FromStr;

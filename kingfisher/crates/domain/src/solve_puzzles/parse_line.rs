@@ -47,17 +47,17 @@ impl PuzzleLine {
         positions.push(start.clone());
         let mut parsed_moves = Vec::with_capacity(tokens.len());
         let mut ucis = Vec::with_capacity(tokens.len());
+        let mut current = start.clone();
         for token in tokens {
-            let Some(position) = positions.last() else {
-                return Err(PuzzleLineError::InvalidFen);
-            };
-            let mv = parse_move_pair(position, token)?;
-            let Some(next) = position.clone().play(mv).ok() else {
-                return Err(PuzzleLineError::IllegalMove);
-            };
+            let mv = parse_move_pair(&current, token)?;
+            let next = current
+                .clone()
+                .play(mv)
+                .map_err(|_| PuzzleLineError::IllegalMove)?;
             parsed_moves.push(mv);
             ucis.push(token.to_ascii_lowercase());
-            positions.push(next);
+            positions.push(next.clone());
+            current = next;
         }
         Ok(Self {
             start,

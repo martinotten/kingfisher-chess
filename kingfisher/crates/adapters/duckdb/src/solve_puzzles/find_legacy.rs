@@ -21,24 +21,24 @@ pub(crate) fn next_puzzle(
     opened: &OpenedDatabase,
     query: &NextPuzzleQuery<'_>,
 ) -> Result<Option<NextPuzzle>, SolvePuzzlesError> {
-    let connection = &opened.connection;
-    let path = query.database;
-    let total = legacy_count(connection, path)?;
+    let reader = LegacyReader {
+        connection: &opened.connection,
+        path: query.database,
+        has_themes: table_exists(&opened.connection, query.database, "themes")?
+            && table_exists(&opened.connection, query.database, "puzzle_themes")?,
+    };
+    let total = legacy_count(reader.connection, reader.path)?;
     if total == 0 {
         return Ok(None);
     }
-    let has_themes = table_exists(connection, path, "themes")?
-        && table_exists(connection, path, "puzzle_themes")?;
     let mut cursor = query.cursor;
     while cursor < total {
         let index = shuffle_index(cursor, total, query.seed);
         cursor = cursor.saturating_add(1);
-        let Some(row) = fetch_row(connection, path, index)? else {
+        let Some(row) = fetch_row(reader.connection, reader.path, index)? else {
             continue;
         };
-        if rating_matches(&row.puzzle, query.filter)
-            && themes_match(connection, path, &row, query.filter, has_themes)?
-        {
+        if rating_matches(&row.puzzle, query.filter) && reader.themes_match(&row, query.filter)? {
             return Ok(Some(NextPuzzle {
                 puzzle: row.puzzle,
                 next_cursor: cursor,
@@ -46,6 +46,12 @@ pub(crate) fn next_puzzle(
         }
     }
     Ok(None)
+}
+
+struct LegacyReader<'a> {
+    connection: &'a Connection,
+    path: &'a Path,
+    has_themes: bool,
 }
 
 fn legacy_count(connection: &Connection, path: &Path) -> Result<u64, SolvePuzzlesError> {
@@ -111,24 +117,24 @@ fn rating_matches(puzzle: &Puzzle, filter: &PuzzleFilter) -> bool {
     rating >= filter.range.min.value() && rating <= filter.range.max.value()
 }
 
-fn themes_match(
-    connection: &Connection,
-    path: &Path,
-    row: &LegacyRow,
-    filter: &PuzzleFilter,
-    has_themes: bool,
-) -> Result<bool, SolvePuzzlesError> {
-    if filter.themes.is_empty() {
-        return Ok(true);
+impl LegacyReader<'_> {
+    fn themes_match(
+        &self,
+        row: &LegacyRow,
+        filter: &PuzzleFilter,
+    ) -> Result<bool, SolvePuzzlesError> {
+        if filter.themes.is_empty() {
+            return Ok(true);
+        }
+        if !self.has_themes {
+            return Ok(false);
+        }
+        let names = puzzle_themes(self.connection, self.path, row.numeric_id)?;
+        Ok(filter
+            .themes
+            .iter()
+            .all(|wanted| names.iter().any(|name| name == wanted)))
     }
-    if !has_themes {
-        return Ok(false);
-    }
-    let names = puzzle_themes(connection, path, row.numeric_id)?;
-    Ok(filter
-        .themes
-        .iter()
-        .all(|wanted| names.iter().any(|name| name == wanted)))
 }
 
 fn puzzle_themes(

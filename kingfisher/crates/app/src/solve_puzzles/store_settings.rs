@@ -10,7 +10,7 @@ use super::describe_filter::{PuzzleFilter, RatingRange};
 pub const SETTINGS_KEY: &str = "solve_puzzles.settings";
 
 /// Remembered puzzle settings; they belong only to solving puzzles.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PuzzleSettings {
     /// Rating range of offered puzzles.
@@ -21,17 +21,6 @@ pub struct PuzzleSettings {
     pub progressive: bool,
     /// Hide the rating until a puzzle ends.
     pub hide_rating: bool,
-}
-
-impl Default for PuzzleSettings {
-    fn default() -> Self {
-        Self {
-            range: RatingRange::default(),
-            themes: Vec::new(),
-            progressive: false,
-            hide_rating: false,
-        }
-    }
 }
 
 impl PuzzleSettings {

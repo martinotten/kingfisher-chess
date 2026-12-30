@@ -1,5 +1,15 @@
 //! Tests of the puzzle solving state machine and ports.
 
+#![allow(
+    clippy::cognitive_complexity,
+    clippy::field_reassign_with_default,
+    reason = "behaviour tests assert complete multi-step scenarios"
+)]
+#![allow(
+    clippy::too_many_lines,
+    reason = "behaviour tests follow whole multi-step flows"
+)]
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -329,7 +339,7 @@ fn hint_then_correct_move_is_solved_with_help() {
     let items = vec![(standard("p1", "e2e4 e7e5", 1200), vec![])];
     let (mut flow, _db, sessions) = setup(items);
     open(&mut flow, &sessions, "/tmp/puzzles.duckdb");
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     assert_eq!(flow.hint(), Ok(HintStep::Piece));
     assert_eq!(
         flow.submit_move("e7e5"),
@@ -361,7 +371,7 @@ fn multi_move_lines_play_the_opponent_reply_and_accept_mate_alternatives() {
     ];
     let (mut flow, db, sessions) = setup(items);
     open(&mut flow, &sessions, "/tmp/puzzles.duckdb");
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     assert_eq!(
         flow.submit_move("e7e5"),
         Ok(MoveResult::Correct { finished: false })
@@ -379,7 +389,7 @@ fn multi_move_lines_play_the_opponent_reply_and_accept_mate_alternatives() {
         Some(PuzzleOutcome::Solved)
     );
 
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     assert_eq!(
         flow.submit_move("c1c8"),
         Ok(MoveResult::Correct { finished: true })
@@ -428,25 +438,25 @@ fn black_puzzles_castling_promotion_and_en_passant_start_fens_work() {
     let (mut flow, _db, sessions) = setup(items);
     open(&mut flow, &sessions, "/tmp/puzzles.duckdb");
 
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     assert_eq!(
         flow.submit_move("g1f3"),
         Ok(MoveResult::Correct { finished: true })
     );
 
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     assert_eq!(
         flow.submit_move("e8e7"),
         Ok(MoveResult::Correct { finished: true })
     );
 
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     assert_eq!(
         flow.submit_move("a2a1n"),
         Ok(MoveResult::Correct { finished: true })
     );
 
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     let after_setup = flow.session().unwrap().state().attempt().unwrap();
     assert_eq!(after_setup.played()[0].uci, "d4e3");
     assert_eq!(
@@ -467,7 +477,7 @@ fn progressive_mode_raises_after_success_and_lowers_after_failure() {
     settings.progressive = true;
     flow.set_settings(settings).unwrap();
     open(&mut flow, &sessions, "/tmp/puzzles.duckdb");
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     flow.submit_move("e7e5").unwrap();
     // Next range comes from the solved 1500 puzzle: 1550..1600.
     assert!(flow.next_puzzle().unwrap().is_none());
@@ -484,7 +494,7 @@ fn progressive_mode_raises_after_success_and_lowers_after_failure() {
         themes: vec!["b".into()],
     })
     .unwrap();
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     flow.submit_move("c7c6").unwrap();
     assert!(flow.next_puzzle().unwrap().is_none());
     assert_eq!(flow.settings().range.min.value(), 1200);
@@ -515,13 +525,13 @@ fn filter_changes_mid_puzzle_reset_the_attempt_and_keep_results() {
     })
     .unwrap();
     open(&mut flow, &sessions, "/tmp/puzzles.duckdb");
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     flow.submit_move("e7e5").unwrap();
     assert_eq!(
         flow.outcome_for(&PuzzleId::new("p1")),
         Some(PuzzleOutcome::Solved)
     );
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     assert!(matches!(flow.state(), Some(PuzzleState::Waiting(_))));
 
     let new_filter = PuzzleFilter {
@@ -558,7 +568,7 @@ fn filter_changes_mid_puzzle_reset_the_attempt_and_keep_results() {
         max: Rating::new(1000),
     };
     assert_eq!(
-        flow.set_settings(invalid.clone()),
+        flow.set_settings(invalid),
         Err(SolvePuzzlesError::InvalidSettings)
     );
     assert_eq!(flow.settings().filter(), new_filter);
@@ -591,7 +601,7 @@ fn sessions_survive_restart_and_unreadable_or_newer_files_are_handled() {
     let sessions = Arc::new(FakeSessions::default());
     let mut flow = SolvePuzzles::new(db.clone(), sessions.clone());
     flow.open_database(database_path, 99).unwrap();
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     flow.submit_move("e7e5").unwrap();
     assert!(matches!(flow.state(), Some(PuzzleState::Waiting(_))));
 
@@ -643,6 +653,8 @@ fn sessions_survive_restart_and_unreadable_or_newer_files_are_handled() {
     newer_flow.submit_move("e7e5").unwrap();
     assert_eq!(sessions.get(database_path).unwrap(), newer);
     assert_eq!(sessions.backups.lock().unwrap().len(), 1);
+    newer_flow.delete_database().unwrap();
+    assert_eq!(sessions.get(database_path).unwrap(), newer);
 }
 
 #[test]
@@ -668,7 +680,7 @@ fn corrupt_session_contents_are_quarantined() {
     // A stored session with an illegal played move is unreadable too.
     let bad_moves = br#"{"version":1,"seed":1,"cursor":1,"filter":{"range":{"min":1000,"max":1500},"themes":[]},"results":{},"state":{"kind":"waiting","puzzle":{"id":"p1","fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","moves":"e2e4 e7e5","rating":1200,"rating_deviation":50,"popularity":80,"nb_plays":100},"played":["e2e4","z9z9"],"hint":"none","helped":false}}"#;
     sessions.put(path, bad_moves);
-    let mut flow = SolvePuzzles::new(db, sessions.clone());
+    let mut flow = SolvePuzzles::new(db, sessions);
     flow.open_database(path, 1).unwrap();
     assert!(matches!(
         flow.notice(),
@@ -682,7 +694,7 @@ fn deleting_while_open_clears_session_and_missing_or_replaced_databases_are_safe
     let (mut flow, db, sessions) = setup(items);
     let path = Path::new("/tmp/delete.duckdb");
     open(&mut flow, &sessions, "/tmp/delete.duckdb");
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     flow.delete_database().unwrap();
     assert_eq!(flow.database(), None);
     assert_eq!(flow.next_puzzle(), Err(SolvePuzzlesError::NoDatabase));
@@ -713,7 +725,7 @@ fn deleting_while_open_clears_session_and_missing_or_replaced_databases_are_safe
         .lock()
         .unwrap()
         .push((standard("p2", "d2d4 d7d5", 1300), vec![]));
-    flow2.next_puzzle().unwrap();
+    let _ = flow2.next_puzzle().unwrap();
     flow2.close_database();
     db2.puzzles.lock().unwrap().remove(0);
     flow2
@@ -758,7 +770,7 @@ fn zero_matches_one_puzzle_replay_errors_and_storage_failures() {
 
     // A failing session write leaves the runtime state unchanged.
     flow.apply_filter(PuzzleFilter::default()).unwrap();
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     *sessions.fail_write.lock().unwrap() = true;
     assert!(matches!(
         flow.submit_move("e7e5"),
@@ -830,7 +842,7 @@ fn session_round_trip_preserves_solved_failed_and_ended_states() {
     let (mut flow, db, sessions) = setup(items);
     let path = Path::new("/tmp/round.duckdb");
     open(&mut flow, &sessions, "/tmp/round.duckdb");
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     flow.submit_move("e7e6").unwrap();
     let failed = sessions.get(path).unwrap();
     let mut restored = SolvePuzzles::new(db.clone(), sessions.clone());
@@ -841,7 +853,7 @@ fn session_round_trip_preserves_solved_failed_and_ended_states() {
         flow.session().unwrap().filter()
     );
 
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     flow.submit_move("d7d5").unwrap();
     let solved = sessions.get(path).unwrap();
     assert_ne!(solved, failed);
@@ -849,7 +861,7 @@ fn session_round_trip_preserves_solved_failed_and_ended_states() {
     restored.open_database(path, 1).unwrap();
     assert!(matches!(restored.state(), Some(PuzzleState::Solved(_))));
 
-    flow.next_puzzle().unwrap();
+    let _ = flow.next_puzzle().unwrap();
     assert!(flow.next_puzzle().unwrap().is_none());
     let ended = sessions.get(path).unwrap();
     assert!(String::from_utf8_lossy(&ended).contains("all_shown"));
@@ -868,4 +880,163 @@ fn session_round_trip_preserves_solved_failed_and_ended_states() {
         Some(PuzzleOutcome::Solved)
     );
     assert_eq!(restored.current(), None);
+}
+
+#[test]
+fn two_sessions_on_one_database_keep_independent_state() {
+    let items = vec![
+        (standard("p1", "e2e4 e7e5", 1200), vec![]),
+        (standard("p2", "d2d4 d7d5", 1300), vec![]),
+    ];
+    let db = FakeDatabase::new(items);
+    let sessions_a = Arc::new(FakeSessions::default());
+    let sessions_b = Arc::new(FakeSessions::default());
+    let mut a = SolvePuzzles::new(db.clone(), sessions_a);
+    let mut b = SolvePuzzles::new(db, sessions_b);
+    a.open_database(Path::new("/tmp/shared.duckdb"), 1).unwrap();
+    b.open_database(Path::new("/tmp/shared.duckdb"), 2).unwrap();
+    let _ = a.next_puzzle().unwrap();
+    let _ = b.next_puzzle().unwrap();
+    a.submit_move("e7e5").unwrap();
+    assert_eq!(
+        a.outcome_for(&PuzzleId::new("p1")),
+        Some(PuzzleOutcome::Solved)
+    );
+    assert_eq!(b.outcome_for(&PuzzleId::new("p1")), None);
+    assert!(matches!(b.state(), Some(PuzzleState::Waiting(_))));
+    assert_eq!(
+        b.submit_move("e7e5"),
+        Ok(MoveResult::Correct { finished: true })
+    );
+}
+
+#[test]
+fn progressive_mode_raises_after_a_helped_solution_too() {
+    let items = vec![
+        (standard("p1", "e2e4 e7e5", 1500), vec![]),
+        (standard("p2", "d2d4 d7d5", 1500), vec![]),
+    ];
+    let (mut flow, _db, sessions) = setup(items);
+    let mut settings = PuzzleSettings::default();
+    settings.progressive = true;
+    flow.set_settings(settings).unwrap();
+    open(&mut flow, &sessions, "/tmp/help.duckdb");
+    let _ = flow.next_puzzle().unwrap();
+    flow.hint().unwrap();
+    flow.submit_move("e7e5").unwrap();
+    let _ = flow.next_puzzle().unwrap();
+    assert_eq!(flow.settings().range.min.value(), 1550);
+    assert_eq!(flow.settings().range.max.value(), 1600);
+}
+
+#[test]
+fn set_settings_resets_an_open_filter_and_reveal_after_failure_is_idempotent() {
+    let items = vec![
+        (standard("p1", "e2e4 e7e5", 1200), vec!["mate".into()]),
+        (standard("p2", "d2d4 d7d5", 1600), vec!["endgame".into()]),
+    ];
+    let (mut flow, db, sessions) = setup(items);
+    flow.set_settings(PuzzleSettings {
+        range: RatingRange {
+            min: Rating::new(1100),
+            max: Rating::new(1700),
+        },
+        ..PuzzleSettings::default()
+    })
+    .unwrap();
+    open(&mut flow, &sessions, "/tmp/settings.duckdb");
+    let _ = flow.next_puzzle().unwrap();
+    let changed = PuzzleSettings {
+        range: RatingRange {
+            min: Rating::new(1500),
+            max: Rating::new(1700),
+        },
+        themes: vec!["endgame".into()],
+        progressive: false,
+        hide_rating: false,
+    };
+    flow.set_settings(changed.clone()).unwrap();
+    assert_eq!(
+        flow.state(),
+        Some(&PuzzleState::Ended(EndReason::FilterChanged))
+    );
+    assert_eq!(flow.settings(), &changed);
+    let _ = flow.next_puzzle().unwrap();
+    assert_eq!(flow.current().unwrap().id, PuzzleId::new("p2"));
+    flow.submit_move("d7d6").unwrap();
+    assert!(matches!(flow.state(), Some(PuzzleState::Failed(_))));
+    flow.reveal_solution().unwrap();
+    let revealed = flow.session().unwrap().state().attempt().unwrap();
+    assert_eq!(revealed.hint(), HintStep::Solution);
+    assert_eq!(revealed.played().len(), 2);
+    assert_eq!(
+        flow.outcome_for(&PuzzleId::new("p2")),
+        Some(PuzzleOutcome::Failed)
+    );
+    let queries = db.queries();
+    assert_eq!(queries.last().unwrap().0, changed.filter());
+}
+
+#[test]
+fn odd_solution_lines_finish_after_the_last_automatic_reply() {
+    let items = vec![(standard("odd", "e2e4 e7e5 g1f3", 1200), vec![])];
+    let (mut flow, _db, sessions) = setup(items);
+    open(&mut flow, &sessions, "/tmp/odd.duckdb");
+    let _ = flow.next_puzzle().unwrap();
+    assert_eq!(
+        flow.submit_move("e7e5"),
+        Ok(MoveResult::Correct { finished: true })
+    );
+    let attempt = flow.session().unwrap().state().attempt().unwrap();
+    assert_eq!(attempt.played().len(), 3);
+    assert_eq!(
+        flow.outcome_for(&PuzzleId::new("odd")),
+        Some(PuzzleOutcome::Solved)
+    );
+}
+
+#[test]
+fn session_write_rules_and_restore_errors_are_checked() {
+    let db = FakeDatabase::new(vec![(standard("p1", "e2e4 e7e5", 1200), vec![])]);
+    let sessions = Arc::new(FakeSessions::default());
+    let path = Path::new("/tmp/write-fail.duckdb");
+    let mut flow = SolvePuzzles::new(db.clone(), sessions.clone());
+    assert_eq!(flow.delete_database(), Err(SolvePuzzlesError::NoDatabase));
+    open(&mut flow, &sessions, "/tmp/write-fail.duckdb");
+    let _ = flow.next_puzzle().unwrap();
+    *sessions.fail_write.lock().unwrap() = true;
+    assert!(matches!(
+        flow.hint(),
+        Err(SolvePuzzlesError::SessionStorage(_))
+    ));
+    assert!(matches!(
+        flow.reveal_solution(),
+        Err(SolvePuzzlesError::SessionStorage(_))
+    ));
+    assert!(matches!(
+        flow.replay(),
+        Err(SolvePuzzlesError::SessionStorage(_))
+    ));
+    *sessions.fail_write.lock().unwrap() = false;
+    let valid: serde_json::Value = serde_json::from_slice(&sessions.get(path).unwrap()).unwrap();
+    // A stored waiting state with an even number of played moves is corrupt.
+    let mut bad_waiting = valid.clone();
+    bad_waiting["state"]["played"] = serde_json::json!(["e2e4", "e7e5"]);
+    sessions.put(path, &serde_json::to_vec(&bad_waiting).unwrap());
+    let mut broken = SolvePuzzles::new(db.clone(), sessions.clone());
+    broken.open_database(path, 1).unwrap();
+    assert!(matches!(
+        broken.notice(),
+        Some(SessionNotice::UnreadableFile { .. })
+    ));
+    // A stored session whose first move differs from the puzzle line is corrupt.
+    let mut mismatch = valid;
+    mismatch["state"]["played"] = serde_json::json!(["d2d4"]);
+    sessions.put(path, &serde_json::to_vec(&mismatch).unwrap());
+    let mut broken_again = SolvePuzzles::new(db, sessions);
+    broken_again.open_database(path, 1).unwrap();
+    assert!(matches!(
+        broken_again.notice(),
+        Some(SessionNotice::UnreadableFile { .. })
+    ));
 }

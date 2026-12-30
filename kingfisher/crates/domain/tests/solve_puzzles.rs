@@ -1,5 +1,12 @@
 //! Puzzle line parsing, hints and move judgement tests.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::cognitive_complexity,
+    reason = "integration tests use fixtures and assert directly"
+)]
+
 use kingfisher_domain::solve_puzzles::{
     MoveHint, MoveJudgement, PuzzleLine, PuzzleLineError, judge_move, parse_move,
 };
@@ -26,7 +33,7 @@ fn parses_standard_lines_and_rejects_invalid_ones() {
     assert!(line.move_at(0).is_some());
     assert!(line.move_at(2).is_none());
     assert_eq!(line.moves().len(), 2);
-    assert_eq!(line.position_after(0), line.start_position().into());
+    assert_eq!(line.position_after(0), Some(line.start_position()));
     assert_eq!(line.position_after(2).unwrap().turn(), Color::White);
     assert_eq!(line.position_after(3), None);
     assert_eq!(PuzzleLine::validate(START_FEN, "e2e4 e7e5"), Ok(()));

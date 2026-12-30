@@ -2,8 +2,8 @@
 
 mod delete_file;
 mod detect_schema;
-mod next_legacy;
-mod next_modern;
+mod find_legacy;
+mod find_modern;
 mod open_database;
 mod query_info;
 mod shuffle_cursor;
@@ -39,8 +39,8 @@ impl PuzzleDatabasePort for DuckDbPuzzleDatabase {
     ) -> Result<Option<NextPuzzle>, SolvePuzzlesError> {
         let opened = open_database::open(query.database)?;
         match opened.schema {
-            detect_schema::Schema::Modern => next_modern::next_puzzle(&opened, &query),
-            detect_schema::Schema::Legacy => next_legacy::next_puzzle(&opened, &query),
+            detect_schema::Schema::Modern => find_modern::next_puzzle(&opened, &query),
+            detect_schema::Schema::Legacy => find_legacy::next_puzzle(&opened, &query),
         }
     }
 

@@ -1,7 +1,18 @@
+#![allow(
+    clippy::cognitive_complexity,
+    reason = "tests assemble CSV fixtures and assertions directly"
+)]
+#![allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "behaviour tests follow whole multi-step flows"
+)]
+
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use duckdb::Connection;
 use kingfisher_app::import_puzzles::{
     ImportEvent, ImportJob, ImportPuzzlesError, ImportPuzzlesPort, ImportRequest, ImportSummary,
     InvalidLineReason,
@@ -9,9 +20,11 @@ use kingfisher_app::import_puzzles::{
 use kingfisher_app::run_jobs::Cancel;
 use tempfile::tempdir;
 
-use super::csv_stream::{CsvStream, parse_fields};
+use super::DuckDbPuzzleImporter;
+use super::create_target::TargetFile;
+use super::describe_schema;
 use super::parse_batch::parse_record;
-use super::{DuckDbPuzzleImporter, schema};
+use super::read_csv::{CsvStream, parse_fields};
 
 const HEADER: &str =
     "PuzzleId,FEN,Moves,Rating,RatingDeviation,Popularity,NbPlays,Themes,GameUrl,OpeningTags";
@@ -64,27 +77,20 @@ fn imports_plain_csv_and_publishes_an_info_ready_database() {
         event,
         ImportEvent::Progress(progress) if progress.puzzles == 2
     )));
-    let info = kingfisher_app::solve_puzzles::PuzzleDatabasePort::info(
-        &kingfisher_duckdb_puzzle_port(),
-        &target,
-    )
-    .unwrap();
-    assert_eq!(info.puzzle_count, 2);
-    assert_eq!(info.rating_range.unwrap().min.value(), 1200);
-    assert_eq!(info.rating_range.unwrap().max.value(), 1600);
-    let names: Vec<_> = info
-        .themes
-        .iter()
-        .map(|theme| theme.name.as_str())
+    let connection = Connection::open(&target).unwrap();
+    let count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM puzzles;", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 2);
+    let names: Vec<String> = connection
+        .prepare("SELECT name FROM themes ORDER BY name;")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|row| row.unwrap())
         .collect();
     assert_eq!(names, vec!["endgame", "mate", "opening"]);
-    assert_eq!(info.themes[1].count, 1);
-    // Error text mapping is covered without a live filesystem failure.
-    let _ = schema::PUZZLE_FORMAT_VERSION;
-}
-
-fn kingfisher_duckdb_puzzle_port() -> crate::solve_puzzles::DuckDbPuzzleDatabase {
-    crate::solve_puzzles::DuckDbPuzzleDatabase::new()
+    assert_eq!(describe_schema::PUZZLE_FORMAT_VERSION, 1);
 }
 
 #[test]
@@ -178,14 +184,15 @@ fn empty_source_creates_an_empty_database() {
     let summary = import(&source, &target, &Cancel::new(), &mut events).unwrap();
     assert_eq!(summary.puzzles, 0);
     assert!(target.exists());
-    let info = kingfisher_app::solve_puzzles::PuzzleDatabasePort::info(
-        &kingfisher_duckdb_puzzle_port(),
-        &target,
-    )
-    .unwrap();
-    assert_eq!(info.puzzle_count, 0);
-    assert_eq!(info.rating_range, None);
-    assert!(info.themes.is_empty());
+    let connection = Connection::open(&target).unwrap();
+    let count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM puzzles;", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    let themes: i64 = connection
+        .query_row("SELECT COUNT(*) FROM themes;", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(themes, 0);
 }
 
 #[test]
@@ -219,7 +226,7 @@ fn cancelling_at_each_stage_leaves_no_target_or_temporary_file() {
         }
     };
     let request = ImportRequest {
-        source: source.clone(),
+        source,
         target: target.clone(),
     };
     let result = DuckDbPuzzleImporter::new().import_puzzles(ImportJob {
@@ -353,11 +360,183 @@ fn stream_reports_missing_source_and_handles_truncated_quote() {
 fn open_error_mapping_names_read_only_and_disk_full() {
     let target = Path::new("/tmp/x.duckdb");
     assert!(matches!(
-        schema::map_open_error(target, &std::io::Error::from_raw_os_error(28)),
+        describe_schema::map_open_error(target, &std::io::Error::from_raw_os_error(28)),
         ImportPuzzlesError::DiskFull(_)
     ));
     assert!(matches!(
-        schema::map_open_error(target, &std::io::Error::from_raw_os_error(13)),
+        describe_schema::map_open_error(target, &std::io::Error::from_raw_os_error(13)),
         ImportPuzzlesError::ReadOnlyFolder(_)
     ));
+}
+
+#[test]
+fn cancelling_after_the_last_batch_still_leaves_no_target() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("last.csv");
+    let target = dir.path().join("last.duckdb");
+    fs::write(&source, sample_csv()).unwrap();
+    let cancel = Cancel::new();
+    let mut on_event = |event: ImportEvent| {
+        if let ImportEvent::Progress(progress) = event
+            && progress.puzzles == 2
+        {
+            cancel.cancel();
+        }
+    };
+    let request = ImportRequest {
+        source,
+        target: target.clone(),
+    };
+    let result = DuckDbPuzzleImporter::new().import_puzzles(ImportJob {
+        request: &request,
+        cancel: &cancel,
+        on_event: &mut on_event,
+    });
+    assert!(matches!(result, Err(ImportPuzzlesError::Cancelled)));
+    assert!(!target.exists());
+}
+
+#[test]
+fn only_the_first_thousand_invalid_lines_are_reported_but_all_are_counted() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("many-invalid.csv");
+    let target = dir.path().join("many-invalid.duckdb");
+    let mut text = format!("{HEADER}\n");
+    for _ in 0..1005 {
+        text.push_str("bad,line\n");
+    }
+    fs::write(&source, text).unwrap();
+    let mut events = Vec::new();
+    let summary = import(&source, &target, &Cancel::new(), &mut events).unwrap();
+    assert_eq!(summary.puzzles, 0);
+    assert_eq!(summary.invalid_lines, 1005);
+    let invalid: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ImportEvent::InvalidLine(line) => Some(line.line),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(invalid.len(), 1000);
+    assert_eq!(invalid.first().copied(), Some(2));
+    assert_eq!(invalid.last().copied(), Some(1001));
+}
+
+#[test]
+fn a_truncated_zstd_stream_is_a_damaged_source_without_a_target() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("cut.csv.zst");
+    let target = dir.path().join("cut.duckdb");
+    let mut text = format!("{HEADER}\n");
+    for index in 0..200 {
+        text.push_str(&line(&format!("p{index}"), START, "e2e4 e7e5", 1200, ""));
+        text.push('\n');
+    }
+    let full = zstd::encode_all(text.as_bytes(), 3).unwrap();
+    let cut = &full[..full.len() / 2];
+    fs::write(&source, cut).unwrap();
+    let mut events = Vec::new();
+    let result = import(&source, &target, &Cancel::new(), &mut events);
+    assert!(matches!(result, Err(ImportPuzzlesError::DamagedSource(_))));
+    assert!(!target.exists());
+}
+
+#[test]
+fn target_file_publishes_atomically_and_never_replaces() {
+    let dir = tempdir().unwrap();
+    let target = dir.path().join("fresh.duckdb");
+    let file = TargetFile::prepare(&target).unwrap();
+    fs::write(file.path(), b"database").unwrap();
+    let temp_path = file.path().to_path_buf();
+    file.publish().unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"database");
+    assert!(!temp_path.exists());
+
+    let existing = dir.path().join("existing.duckdb");
+    let file = TargetFile::prepare(&existing).unwrap();
+    fs::write(file.path(), b"new").unwrap();
+    fs::write(&existing, b"old").unwrap();
+    assert!(matches!(
+        file.publish(),
+        Err(ImportPuzzlesError::AlreadyExists(_))
+    ));
+    assert_eq!(fs::read(&existing).unwrap(), b"old");
+
+    let dropped_target = dir.path().join("dropped.duckdb");
+    {
+        let file = TargetFile::prepare(&dropped_target).unwrap();
+        fs::write(file.path(), b"partial").unwrap();
+    }
+    assert!(!dropped_target.exists());
+    assert_eq!(
+        fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn target_checks_name_parent_and_existing_paths() {
+    let dir = tempdir().unwrap();
+    assert!(matches!(
+        TargetFile::prepare(Path::new("/")),
+        Err(ImportPuzzlesError::InvalidTarget)
+    ));
+    let blocker = dir.path().join("file");
+    fs::write(&blocker, b"x").unwrap();
+    assert!(matches!(
+        TargetFile::prepare(&blocker.join("inside.duckdb")),
+        Err(ImportPuzzlesError::MissingFolder(_))
+    ));
+    let existing = dir.path().join("exists.duckdb");
+    fs::write(&existing, b"x").unwrap();
+    assert!(matches!(
+        TargetFile::prepare(&existing),
+        Err(ImportPuzzlesError::AlreadyExists(_))
+    ));
+    let invalid = dir.path().join("bad\0name.duckdb");
+    assert!(matches!(
+        TargetFile::prepare(&invalid),
+        Err(ImportPuzzlesError::DatabaseFailed(_))
+    ));
+}
+
+#[test]
+fn more_than_256_distinct_themes_fail_without_publishing() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("themes.csv");
+    let target = dir.path().join("themes.duckdb");
+    let themes: Vec<String> = (0..257).map(|index| format!("t{index}")).collect();
+    let text = format!(
+        "{HEADER}\n{}\n",
+        line("many", START, "e2e4 e7e5", 1200, &themes.join(" "))
+    );
+    fs::write(&source, text).unwrap();
+    let mut events = Vec::new();
+    assert!(matches!(
+        import(&source, &target, &Cancel::new(), &mut events),
+        Err(ImportPuzzlesError::DatabaseFailed(_))
+    ));
+    assert!(!target.exists());
+}
+
+#[test]
+fn a_large_quoted_field_across_chunks_is_read_completely() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("large.csv");
+    let target = dir.path().join("large.duckdb");
+    let huge_url = "x".repeat(200_000);
+    let text = format!(
+        "{HEADER}\n{}\n",
+        line("big", START, "e2e4 e7e5", 1200, "mate")
+            .replace("https://example.org", &format!("\"{huge_url}\""))
+    );
+    fs::write(&source, text).unwrap();
+    let mut events = Vec::new();
+    let summary = import(&source, &target, &Cancel::new(), &mut events).unwrap();
+    assert_eq!(summary.puzzles, 1);
+    assert_eq!(summary.invalid_lines, 0);
 }

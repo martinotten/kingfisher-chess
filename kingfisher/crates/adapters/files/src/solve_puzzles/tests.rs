@@ -89,7 +89,10 @@ fn storage_failures_are_reported_as_session_storage_errors() {
         files.write_session(&database, b"data"),
         Err(SolvePuzzlesError::SessionStorage(_))
     ));
-    assert!(matches!(files.read_session(&database), Ok(None)));
+    assert!(matches!(
+        files.read_session(&database),
+        Err(SolvePuzzlesError::SessionStorage(_))
+    ));
     fs::remove_file(files.directory()).unwrap();
     fs::create_dir(files.directory()).unwrap();
     let path = files.session_path(&database);
@@ -121,4 +124,30 @@ fn quarantine_of_a_missing_session_fails_with_a_storage_error() {
         files.quarantine_session(&profile.path().join("missing.duckdb")),
         Err(SolvePuzzlesError::SessionStorage(_))
     ));
+}
+
+#[test]
+fn concurrent_session_writers_leave_one_complete_file() {
+    let profile = tempdir().unwrap();
+    let database = profile.path().join("db.duckdb");
+    let files = std::sync::Arc::new(PuzzleSessionFiles::new(profile.path()));
+    let mut handles = Vec::new();
+    for worker in 0..4_u8 {
+        let files = std::sync::Arc::clone(&files);
+        let database = database.clone();
+        handles.push(std::thread::spawn(move || {
+            let bytes = vec![worker; 100_000];
+            files.write_session(&database, &bytes).unwrap();
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    let bytes = files.read_session(&database).unwrap().unwrap();
+    assert_eq!(bytes.len(), 100_000);
+    assert!(bytes.iter().all(|byte| *byte == bytes[0]));
+    let path = files.session_path(&database);
+    let count = fs::read_dir(files.directory()).unwrap().count();
+    assert_eq!(count, 1);
+    assert!(path.exists());
 }

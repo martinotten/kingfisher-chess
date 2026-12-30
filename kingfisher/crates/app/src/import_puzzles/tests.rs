@@ -1,7 +1,12 @@
+//! Tests of the import puzzles job and its events.
+
 #![allow(
+    clippy::cognitive_complexity,
     clippy::disallowed_methods,
     clippy::disallowed_types,
-    reason = "tests drive a Tokio job slot; production runtimes belong to desktop"
+    clippy::excessive_nesting,
+    clippy::too_many_lines,
+    reason = "tests drive job slots and assemble complete event sequences"
 )]
 
 use std::path::PathBuf;
@@ -186,7 +191,7 @@ fn error_messages_name_the_failure() {
         assert!(!error.to_string().is_empty());
     }
     assert!(
-        ImportPuzzlesError::SourceNotFound(path.clone())
+        ImportPuzzlesError::SourceNotFound(path)
             .to_string()
             .contains("/tmp/x")
     );

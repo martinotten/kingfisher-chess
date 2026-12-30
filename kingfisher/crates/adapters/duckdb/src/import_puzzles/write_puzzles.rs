@@ -7,8 +7,8 @@ use duckdb::{Connection, params};
 use kingfisher_app::import_puzzles::ImportPuzzlesError;
 use kingfisher_app::run_jobs::Cancel;
 
+use super::describe_schema::{MAX_THEMES, PUZZLE_COLUMNS, map_database, write_info};
 use super::parse_batch::PuzzleRow;
-use super::schema::{MAX_THEMES, PUZZLE_COLUMNS, map_database, write_info};
 
 struct StoredPuzzle {
     id: u32,
@@ -146,7 +146,7 @@ impl<'a> PuzzleWriter<'a> {
             if cancel.is_cancelled() {
                 return Err(ImportPuzzlesError::Cancelled);
             }
-            let masks = item.masks;
+            let [m0, m1, m2, m3] = item.masks;
             appender
                 .append_row(params![
                     item.id,
@@ -157,10 +157,10 @@ impl<'a> PuzzleWriter<'a> {
                     item.row.rating_deviation,
                     item.row.popularity,
                     item.row.nb_plays,
-                    masks[0],
-                    masks[1],
-                    masks[2],
-                    masks[3],
+                    m0,
+                    m1,
+                    m2,
+                    m3,
                 ])
                 .map_err(|error| map_database(self.path, &error))?;
         }
@@ -185,7 +185,7 @@ impl<'a> PuzzleWriter<'a> {
             self.connection,
             self.path,
             "format_version",
-            &super::schema::PUZZLE_FORMAT_VERSION.to_string(),
+            &super::describe_schema::PUZZLE_FORMAT_VERSION.to_string(),
         )?;
         write_info(self.connection, self.path, "kind", "puzzles")?;
         write_info(

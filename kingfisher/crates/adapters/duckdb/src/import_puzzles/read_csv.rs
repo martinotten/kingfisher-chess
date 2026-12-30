@@ -11,6 +11,12 @@ use kingfisher_app::run_jobs::Cancel;
 
 const CHUNK_BYTES: usize = 64 * 1024;
 
+enum ScanStep {
+    Continue,
+    Record,
+    Wait,
+}
+
 /// One CSV record without its line terminator.
 pub(crate) struct RawCsvRecord {
     pub(crate) line: u64,
@@ -88,11 +94,11 @@ impl CsvStream {
             if cancel.is_cancelled() {
                 return Err(ImportPuzzlesError::Cancelled);
             }
+            if self.first && self.pending.len() < 3 && !self.eof {
+                self.read_more()?;
+                continue;
+            }
             if self.first {
-                if self.pending.len() < 3 && !self.eof {
-                    self.read_more()?;
-                    continue;
-                }
                 self.strip_bom();
                 self.first = false;
             }
@@ -119,41 +125,52 @@ impl CsvStream {
                 self.compact();
                 return None;
             };
-            if self.in_quotes {
-                if byte == b'"' {
-                    match self.pending.get(self.cursor.saturating_add(1)) {
-                        Some(b'"') => {
-                            self.cursor = self.cursor.saturating_add(2);
-                            continue;
-                        }
-                        Some(_) => {
-                            self.in_quotes = false;
-                            self.at_field_start = false;
-                            self.cursor = self.cursor.saturating_add(1);
-                            continue;
-                        }
-                        None if !self.eof => return None,
-                        None => {
-                            self.in_quotes = false;
-                            self.at_field_start = false;
-                        }
-                    }
-                }
-                self.cursor = self.cursor.saturating_add(1);
-                continue;
+            match self.scan_step(byte) {
+                ScanStep::Continue => {}
+                ScanStep::Record => return self.take_record(self.cursor),
+                ScanStep::Wait => return None,
             }
-            match byte {
-                b'"' if self.at_field_start => {
-                    self.in_quotes = true;
-                    self.at_field_start = false;
-                }
-                b',' => self.at_field_start = true,
-                b'\n' => return self.take_record(self.cursor),
-                b'\r' => {}
-                _ => self.at_field_start = false,
-            }
-            self.cursor = self.cursor.saturating_add(1);
         }
+    }
+
+    fn scan_step(&mut self, byte: u8) -> ScanStep {
+        if self.in_quotes {
+            return self.scan_quoted(byte);
+        }
+        match byte {
+            b'"' if self.at_field_start => {
+                self.in_quotes = true;
+                self.at_field_start = false;
+            }
+            b',' => self.at_field_start = true,
+            b'\n' => return ScanStep::Record,
+            b'\r' => {}
+            _ => self.at_field_start = false,
+        }
+        self.cursor = self.cursor.saturating_add(1);
+        ScanStep::Continue
+    }
+
+    fn scan_quoted(&mut self, byte: u8) -> ScanStep {
+        if byte != b'"' {
+            self.cursor = self.cursor.saturating_add(1);
+            return ScanStep::Continue;
+        }
+        match self.pending.get(self.cursor.saturating_add(1)) {
+            Some(b'"') => self.cursor = self.cursor.saturating_add(2),
+            Some(_) => {
+                self.in_quotes = false;
+                self.at_field_start = false;
+                self.cursor = self.cursor.saturating_add(1);
+            }
+            None if !self.eof => return ScanStep::Wait,
+            None => {
+                self.in_quotes = false;
+                self.at_field_start = false;
+                self.cursor = self.cursor.saturating_add(1);
+            }
+        }
+        ScanStep::Continue
     }
 
     fn take_record(&mut self, end: usize) -> Option<RawCsvRecord> {

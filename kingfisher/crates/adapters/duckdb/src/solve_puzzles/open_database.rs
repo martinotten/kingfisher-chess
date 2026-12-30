@@ -18,6 +18,8 @@ use super::detect_schema::{self, Schema};
 pub(crate) struct OpenedDatabase {
     pub(crate) connection: Connection,
     pub(crate) schema: Schema,
+    pub(crate) canonical: PathBuf,
+    pub(crate) identity: FileIdentity,
 }
 
 struct CachedDatabase {
@@ -26,8 +28,8 @@ struct CachedDatabase {
     identity: FileIdentity,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FileIdentity {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct FileIdentity {
     len: u64,
     modified: Option<u128>,
     #[cfg(unix)]
@@ -58,7 +60,13 @@ pub(crate) fn open(path: &Path) -> Result<OpenedDatabase, SolvePuzzlesError> {
                 .try_clone()
                 .map_err(|error| map_engine(path, &error))?;
             let schema = cached.schema;
-            return Ok(OpenedDatabase { connection, schema });
+            let identity = cached.identity;
+            return Ok(OpenedDatabase {
+                connection,
+                schema,
+                canonical: canonical.clone(),
+                identity,
+            });
         }
         let _removed = guard.remove(&canonical);
     }
@@ -75,7 +83,7 @@ pub(crate) fn open(path: &Path) -> Result<OpenedDatabase, SolvePuzzlesError> {
         .try_clone()
         .map_err(|error| map_engine(path, &error))?;
     lock_cache().insert(
-        canonical,
+        canonical.clone(),
         CachedDatabase {
             connection,
             schema,
@@ -85,6 +93,8 @@ pub(crate) fn open(path: &Path) -> Result<OpenedDatabase, SolvePuzzlesError> {
     Ok(OpenedDatabase {
         connection: prototype,
         schema,
+        canonical,
+        identity: check,
     })
 }
 
@@ -103,10 +113,9 @@ fn check_path(path: &Path) -> Result<FileIdentity, SolvePuzzlesError> {
     let mut header = [0_u8; 16];
     let read = File::open(path)
         .and_then(|mut file| file.read_exact(&mut header))
-        .map(|()| ())
         .map_err(|error| map_io(path, &error));
     match read {
-        Ok(()) if &header == SQLITE_MAGIC => {
+        Ok(()) if header.as_slice() == SQLITE_MAGIC => {
             Err(SolvePuzzlesError::LegacyDatabase(path.to_path_buf()))
         }
         Ok(()) | Err(SolvePuzzlesError::DatabaseNotFound(_)) => Ok(identity(path, &metadata)),

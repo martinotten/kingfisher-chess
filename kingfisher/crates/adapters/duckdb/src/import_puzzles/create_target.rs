@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use kingfisher_app::import_puzzles::ImportPuzzlesError;
 
-use super::schema::{map_io_error, map_open_error};
+use super::describe_schema::{map_io_error, map_open_error};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 const MAX_ATTEMPTS: usize = 1024;

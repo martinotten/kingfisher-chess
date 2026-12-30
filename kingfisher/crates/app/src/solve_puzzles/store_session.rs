@@ -55,7 +55,7 @@ enum StoredState {
 
 /// Parsed session file content.
 pub(super) enum ParsedSession {
-    Valid(PuzzleSession),
+    Valid(Box<PuzzleSession>),
     Newer(u64),
     Unreadable,
 }
@@ -90,7 +90,7 @@ pub(super) fn parse_session(bytes: &[u8]) -> ParsedSession {
         return ParsedSession::Unreadable;
     }
     match from_stored(stored) {
-        Some(session) => ParsedSession::Valid(session),
+        Some(session) => ParsedSession::Valid(Box::new(session)),
         None => ParsedSession::Unreadable,
     }
 }

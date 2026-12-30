@@ -2,16 +2,16 @@
 
 use duckdb::{Config, Connection};
 use kingfisher_app::import_puzzles::{
-    ImportEvent, ImportJob, ImportProgress, ImportPuzzlesError, ImportPuzzlesPort, ImportRequest,
-    ImportSummary, InvalidLine,
+    ImportEvent, ImportJob, ImportProgress, ImportPuzzlesError, ImportPuzzlesPort, ImportSummary,
+    InvalidLine,
 };
 use kingfisher_app::run_jobs::Cancel;
 
 use super::create_target::TargetFile;
-use super::csv_stream::{CsvStream, RawCsvRecord, parse_fields};
+use super::describe_schema::{create_schema, map_database};
 use super::parse_batch::{ParsedLine, PuzzleRow, parse_batch};
-use super::schema::{create_schema, map_database};
-use super::writer::PuzzleWriter;
+use super::read_csv::{CsvStream, RawCsvRecord, parse_fields};
+use super::write_puzzles::PuzzleWriter;
 
 const MAX_RAW_RECORDS: usize = 4096;
 const MAX_RAW_BYTES: usize = 4 * 1024 * 1024;
@@ -40,9 +40,12 @@ fn run_import(job: ImportJob<'_>) -> Result<ImportSummary, ImportPuzzlesError> {
         cancel,
         on_event,
     } = job;
+    if cancel.is_cancelled() {
+        return Err(ImportPuzzlesError::Cancelled);
+    }
     let target = TargetFile::prepare(&request.target)?;
     let mut stream = CsvStream::open(&request.source)?;
-    let summary = write_database(&target, &mut stream, request, cancel, on_event)?;
+    let summary = write_database(&target, &mut stream, cancel, on_event)?;
     if cancel.is_cancelled() {
         return Err(ImportPuzzlesError::Cancelled);
     }
@@ -53,7 +56,6 @@ fn run_import(job: ImportJob<'_>) -> Result<ImportSummary, ImportPuzzlesError> {
 fn write_database(
     target: &TargetFile,
     stream: &mut CsvStream,
-    request: &ImportRequest,
     cancel: &Cancel,
     on_event: &mut dyn FnMut(ImportEvent),
 ) -> Result<ImportSummary, ImportPuzzlesError> {
@@ -65,7 +67,7 @@ fn write_database(
         Connection::open_with_flags(path, config).map_err(|error| map_database(path, &error))?;
     create_schema(&connection, path)?;
     let mut writer = PuzzleWriter::new(&connection, path);
-    let result = import_records(stream, request, cancel, on_event, &mut writer);
+    let result = import_records(stream, cancel, on_event, &mut writer);
     match result {
         Ok(summary) => {
             if cancel.is_cancelled() {
@@ -97,15 +99,15 @@ impl RunState<'_> {
         }));
     }
 
-    fn report_invalid(&mut self, line: ParsedLine) {
-        let Err(reason) = line.outcome else {
+    fn report_invalid(&mut self, line: &ParsedLine) {
+        let Err(reason) = &line.outcome else {
             return;
         };
         self.stats.invalid_lines = self.stats.invalid_lines.saturating_add(1);
         if self.stats.invalid_lines <= MAX_INVALID_EVENTS {
             (self.on_event)(ImportEvent::InvalidLine(InvalidLine {
                 line: line.line,
-                reason,
+                reason: *reason,
             }));
         }
     }
@@ -113,7 +115,6 @@ impl RunState<'_> {
 
 fn import_records(
     stream: &mut CsvStream,
-    _request: &ImportRequest,
     cancel: &Cancel,
     on_event: &mut dyn FnMut(ImportEvent),
     writer: &mut PuzzleWriter<'_>,
@@ -179,7 +180,7 @@ fn flush_batch(
                 valid.push(row.clone());
             }
         } else {
-            state.report_invalid(line);
+            state.report_invalid(&line);
         }
     }
     writer.write_rows(&valid, state.cancel)?;

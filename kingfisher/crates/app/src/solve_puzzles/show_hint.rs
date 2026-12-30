@@ -30,15 +30,10 @@ pub(super) fn use_hint(session: &mut PuzzleSession) -> Result<HintStep, SolvePuz
             session.state = PuzzleState::Waiting(next);
             Ok(HintStep::Target)
         }
-        HintStep::Target => {
+        HintStep::Target | HintStep::Solution => {
             let revealed = reveal_attempt(next)?;
             session.record(revealed.puzzle.id.clone(), PuzzleOutcome::Failed);
             session.state = PuzzleState::Failed(revealed);
-            Ok(HintStep::Solution)
-        }
-        HintStep::Solution => {
-            session.record(next.puzzle.id.clone(), PuzzleOutcome::Failed);
-            session.state = PuzzleState::Failed(next);
             Ok(HintStep::Solution)
         }
     }

@@ -47,14 +47,30 @@ pub trait PuzzleDatabasePort: Send + Sync {
 /// Blocking storage of one session file per database.
 pub trait PuzzleSessionPort: Send + Sync {
     /// Reads the stored session bytes, or `None` when none exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed storage error when the file exists but cannot be read.
     fn read_session(&self, database: &Path) -> Result<Option<Vec<u8>>, SolvePuzzlesError>;
 
     /// Renames an unreadable session file to a free backup name.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed storage error when the file cannot be renamed.
     fn quarantine_session(&self, database: &Path) -> Result<PathBuf, SolvePuzzlesError>;
 
     /// Atomically replaces the stored session bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed storage error when the bytes cannot be written.
     fn write_session(&self, database: &Path, bytes: &[u8]) -> Result<(), SolvePuzzlesError>;
 
     /// Deletes the stored session file; a missing file is not an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed storage error when the file cannot be removed.
     fn delete_session(&self, database: &Path) -> Result<(), SolvePuzzlesError>;
 }

@@ -41,7 +41,7 @@ impl SolvePuzzles {
         };
         match parse_session(&bytes) {
             ParsedSession::Valid(session) => Ok(LoadedSession {
-                session,
+                session: *session,
                 memory_only: false,
                 notice: None,
             }),
@@ -115,15 +115,12 @@ impl SolvePuzzles {
         }
         let old_filter = self.settings.filter();
         let new_filter = settings.filter();
-        if old_filter != new_filter {
-            if let Some(open) = &self.open {
-                let mut candidate = open.session.clone();
-                candidate.apply_filter(new_filter);
-                self.persist(&candidate)?;
-                if let Some(open) = &mut self.open {
-                    open.session = candidate;
-                }
-            }
+        if old_filter != new_filter
+            && let Some(open) = &self.open
+        {
+            let mut candidate = open.session.clone();
+            candidate.apply_filter(new_filter);
+            self.store_session(candidate)?;
         }
         self.settings = settings;
         Ok(())
@@ -139,18 +136,16 @@ impl SolvePuzzles {
         if !filter.is_valid() {
             return Err(SolvePuzzlesError::InvalidSettings);
         }
-        let mut candidate = self.open.as_ref().map(|open| open.session.clone());
-        if let Some(session) = &mut candidate {
+        let candidate = self.open.as_ref().map(|open| {
+            let mut session = open.session.clone();
             session.apply_filter(filter.clone());
-            self.persist(session)?;
+            session
+        });
+        if let Some(session) = candidate {
+            self.store_session(session)?;
         }
         self.settings.range = filter.range;
         self.settings.themes = filter.themes;
-        if let Some(session) = candidate {
-            if let Some(open) = &mut self.open {
-                open.session = session;
-            }
-        }
         Ok(())
     }
 
@@ -164,11 +159,11 @@ impl SolvePuzzles {
         let open = self.open.as_ref().ok_or(SolvePuzzlesError::NoDatabase)?;
         let mut candidate = open.session.clone();
         let mut raised_range = None;
-        if self.settings.progressive {
-            if let Some(range) = next_progressive_range(&candidate) {
-                candidate.filter.range = range;
-                raised_range = Some(range);
-            }
+        if self.settings.progressive
+            && let Some(range) = next_progressive_range(&candidate)
+        {
+            candidate.filter.range = range;
+            raised_range = Some(range);
         }
         let query = NextPuzzleQuery {
             database: &open.database,
@@ -195,13 +190,10 @@ impl SolvePuzzles {
                 candidate.end(reason);
             }
         }
-        self.persist(&candidate)?;
         let has_puzzle = result_is_some(&candidate);
+        self.store_session(candidate)?;
         if let Some(range) = raised_range {
             self.settings.range = range;
-        }
-        if let Some(open) = &mut self.open {
-            open.session = candidate;
         }
         Ok(has_puzzle.then(|| self.current()).flatten())
     }
@@ -216,10 +208,7 @@ impl SolvePuzzles {
         let open = self.open.as_ref().ok_or(SolvePuzzlesError::NoDatabase)?;
         let mut candidate = open.session.clone();
         let result = submit_move::submit_move(&mut candidate, uci)?;
-        self.persist(&candidate)?;
-        if let Some(open) = &mut self.open {
-            open.session = candidate;
-        }
+        self.store_session(candidate)?;
         Ok(result)
     }
 
@@ -232,10 +221,7 @@ impl SolvePuzzles {
         let open = self.open.as_ref().ok_or(SolvePuzzlesError::NoDatabase)?;
         let mut candidate = open.session.clone();
         let step = show_hint::use_hint(&mut candidate)?;
-        self.persist(&candidate)?;
-        if let Some(open) = &mut self.open {
-            open.session = candidate;
-        }
+        self.store_session(candidate)?;
         Ok(step)
     }
 
@@ -248,10 +234,7 @@ impl SolvePuzzles {
         let open = self.open.as_ref().ok_or(SolvePuzzlesError::NoDatabase)?;
         let mut candidate = open.session.clone();
         show_hint::reveal_solution(&mut candidate)?;
-        self.persist(&candidate)?;
-        if let Some(open) = &mut self.open {
-            open.session = candidate;
-        }
+        self.store_session(candidate)?;
         Ok(())
     }
 
@@ -264,10 +247,7 @@ impl SolvePuzzles {
         let open = self.open.as_ref().ok_or(SolvePuzzlesError::NoDatabase)?;
         let mut candidate = open.session.clone();
         show_hint::replay(&mut candidate)?;
-        self.persist(&candidate)?;
-        if let Some(open) = &mut self.open {
-            open.session = candidate;
-        }
+        self.store_session(candidate)?;
         Ok(())
     }
 
@@ -279,20 +259,28 @@ impl SolvePuzzles {
     pub fn delete_database(&mut self) -> Result<(), SolvePuzzlesError> {
         let open = self.open.as_ref().ok_or(SolvePuzzlesError::NoDatabase)?;
         let database = open.database.clone();
+        let memory_only = open.memory_only;
         self.database.delete_database(&database)?;
         self.open = None;
-        self.sessions.delete_session(&database)
+        if memory_only {
+            Ok(())
+        } else {
+            self.sessions.delete_session(&database)
+        }
     }
 
-    fn persist(&self, session: &PuzzleSession) -> Result<(), SolvePuzzlesError> {
+    fn store_session(&mut self, session: PuzzleSession) -> Result<(), SolvePuzzlesError> {
         let Some(open) = &self.open else {
             return Ok(());
         };
-        if open.memory_only {
-            return Ok(());
+        if !open.memory_only {
+            let bytes = encode_session(&session)?;
+            self.sessions.write_session(&open.database, &bytes)?;
         }
-        let bytes = encode_session(session)?;
-        self.sessions.write_session(&open.database, &bytes)
+        if let Some(open) = &mut self.open {
+            open.session = session;
+        }
+        Ok(())
     }
 }
 
@@ -317,8 +305,9 @@ fn result_is_some(session: &PuzzleSession) -> bool {
 }
 
 fn next_progressive_range(session: &PuzzleSession) -> Option<RatingRange> {
-    let outcome = session.state().outcome()?;
+    let state_outcome = session.state().outcome()?;
     let puzzle = session.current()?;
+    let outcome = session.outcome_for(&puzzle.id).unwrap_or(state_outcome);
     let (min, max) = match outcome {
         PuzzleOutcome::Solved | PuzzleOutcome::SolvedWithHelp => (
             puzzle.rating.value().saturating_add(50),

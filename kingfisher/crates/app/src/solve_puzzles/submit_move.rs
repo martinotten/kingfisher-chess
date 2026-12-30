@@ -56,10 +56,10 @@ fn finish_correct(
         return Ok(MoveResult::Correct { finished: true });
     }
     let reply_index = attempt.played.len();
-    let Some(reply) = attempt.line.move_at(reply_index) else {
-        finish_solved(session, attempt);
-        return Ok(MoveResult::Correct { finished: true });
-    };
+    let reply = attempt
+        .line
+        .move_at(reply_index)
+        .ok_or(SolvePuzzlesError::InvalidPuzzle)?;
     let position = attempt
         .position
         .clone()

@@ -50,7 +50,7 @@ impl ImportPuzzlesFlow {
         let port = Arc::clone(&self.port);
         Ok(self.slot.start_blocking(runtime, move |cancel, reporter| {
             let result = {
-                let mut on_event = |event| report_event(event, &reporter);
+                let mut on_event = |event| report_event(&event, &reporter);
                 port.import_puzzles(ImportJob {
                     request: &request,
                     cancel: &cancel,
@@ -72,10 +72,12 @@ impl ImportPuzzlesFlow {
     }
 }
 
-fn report_event(event: ImportEvent, reporter: &Reporter<ImportUpdate>) {
+fn report_event(event: &ImportEvent, reporter: &Reporter<ImportUpdate>) {
     match event {
-        ImportEvent::Progress(progress) => reporter.report_latest(ImportUpdate::Progress(progress)),
-        ImportEvent::InvalidLine(line) => reporter.report(ImportUpdate::InvalidLine(line)),
+        ImportEvent::Progress(progress) => {
+            reporter.report_latest(ImportUpdate::Progress(*progress));
+        }
+        ImportEvent::InvalidLine(line) => reporter.report(ImportUpdate::InvalidLine(*line)),
     }
 }
 
