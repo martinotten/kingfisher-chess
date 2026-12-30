@@ -172,7 +172,12 @@ fn modern_matches_cover_cancellation_themes_and_bad_columns() {
         find_matches::modern(&connection, path, &range(1000, 2000), &stopped),
         Err(SolvePuzzlesError::Cancelled)
     );
+}
 
+#[test]
+fn modern_matches_report_a_bad_id_column() {
+    let path = Path::new("memory.duckdb");
+    let cancel = Cancel::new();
     let wrong = Connection::open_in_memory().unwrap();
     wrong
         .execute_batch(
@@ -214,7 +219,12 @@ fn legacy_matches_filter_by_rating_and_theme_and_cancel() {
         find_matches::legacy(&connection, path, &range(1000, 2000), &stopped),
         Err(SolvePuzzlesError::Cancelled)
     );
+}
 
+#[test]
+fn legacy_matches_without_theme_tables_are_empty() {
+    let path = Path::new("memory.duckdb");
+    let cancel = Cancel::new();
     let bare = Connection::open_in_memory().unwrap();
     bare.execute_batch(
         "CREATE TABLE puzzles (
@@ -233,9 +243,19 @@ fn legacy_matches_filter_by_rating_and_theme_and_cancel() {
         find_matches::legacy(&bare, path, &range(1000, 2000), &Cancel::new()),
         Ok(ids) if ids.is_empty()
     ));
+}
+
+#[test]
+fn legacy_matches_need_the_puzzles_table() {
+    let path = Path::new("memory.duckdb");
+    let cancel = Cancel::new();
     let missing_table = Connection::open_in_memory().unwrap();
     assert!(find_matches::legacy(&missing_table, path, &range(0, 4000), &cancel).is_err());
+}
 
+#[test]
+fn legacy_matches_stop_when_cancelled_during_theme_filtering() {
+    let path = Path::new("memory.duckdb");
     let empty_themed = Connection::open_in_memory().unwrap();
     empty_themed
         .execute_batch(
@@ -249,6 +269,7 @@ fn legacy_matches_filter_by_rating_and_theme_and_cancel() {
         .unwrap();
     let stopped = Cancel::new();
     stopped.cancel();
+    let mate = range(1000, 1400).with_themes(vec!["mate".into()]);
     assert_eq!(
         find_matches::legacy(&empty_themed, path, &mate, &stopped),
         Err(SolvePuzzlesError::Cancelled)
@@ -274,7 +295,11 @@ fn rows_are_found_by_dense_and_legacy_ids_and_missing_rows_are_errors() {
         find_row::legacy(&legacy, path, 99),
         Err(SolvePuzzlesError::DatabaseFailed(_))
     ));
+}
 
+#[test]
+fn rows_report_bad_columns_as_database_errors() {
+    let path = Path::new("memory.duckdb");
     let wrong = Connection::open_in_memory().unwrap();
     wrong
         .execute_batch(
@@ -290,12 +315,16 @@ fn rows_are_found_by_dense_and_legacy_ids_and_missing_rows_are_errors() {
 }
 
 #[test]
-fn schema_detection_and_info_cover_malformed_and_partial_databases() {
+fn modern_info_matches_a_valid_database() {
     let path = Path::new("memory.duckdb");
     let modern = modern_connection();
     let info = query_info::query_info(&modern, path, detect_schema::Schema::Modern).unwrap();
     assert_eq!(info.puzzle_count, 3);
+}
 
+#[test]
+fn schema_detection_rejects_malformed_and_unrelated_databases() {
+    let path = Path::new("memory.duckdb");
     let embedded = Connection::open_in_memory().unwrap();
     embedded
         .execute_batch(
@@ -320,7 +349,11 @@ fn schema_detection_and_info_cover_malformed_and_partial_databases() {
         .execute_batch("CREATE TABLE db_info (name VARCHAR);")
         .unwrap();
     assert!(detect_schema::detect(&broken_info, path).is_err());
+}
 
+#[test]
+fn modern_info_handles_missing_themes_and_bad_ratings() {
+    let path = Path::new("memory.duckdb");
     let no_themes = Connection::open_in_memory().unwrap();
     no_themes
         .execute_batch(
@@ -347,7 +380,11 @@ fn schema_detection_and_info_cover_malformed_and_partial_databases() {
         query_info::query_info(&bad_rating, path, detect_schema::Schema::Modern),
         Err(SolvePuzzlesError::DatabaseFailed(_))
     ));
+}
 
+#[test]
+fn legacy_info_reads_counts_and_rejects_negative_ratings() {
+    let path = Path::new("memory.duckdb");
     let legacy = legacy_connection();
     let info = query_info::query_info(&legacy, path, detect_schema::Schema::Legacy).unwrap();
     assert_eq!(info.puzzle_count, 2);
