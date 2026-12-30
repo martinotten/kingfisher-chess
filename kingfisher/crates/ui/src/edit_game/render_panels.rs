@@ -51,7 +51,12 @@ impl EditGameView {
         self.show_panel(panel, cx);
     }
 
-    fn panel_tab_key(&mut self, panel: GamePanel, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    pub(super) fn panel_tab_key(
+        &mut self,
+        panel: GamePanel,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) {
         let activation = matches!(event.keystroke.key.as_str(), "enter" | "space")
             && !event.keystroke.modifiers.modified();
         if activation {

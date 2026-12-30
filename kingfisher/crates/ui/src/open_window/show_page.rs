@@ -185,7 +185,7 @@ impl Workspace {
             .child(sidebar_content(page, title, &key, theme))
     }
 
-    fn sidebar_key(&mut self, page: Page, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    pub(super) fn sidebar_key(&mut self, page: Page, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let activation = matches!(event.keystroke.key.as_str(), "enter" | "space")
             && !event.keystroke.modifiers.modified();
         if activation {

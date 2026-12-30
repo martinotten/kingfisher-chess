@@ -384,3 +384,109 @@ async fn search_submit_with_no_selection_and_typing_in_search_are_safe(cx: &mut 
         Some(BrowseFilesEvent::OpenFile { .. })
     ));
 }
+
+#[gpui::test]
+async fn edge_states_emit_without_handlers_and_render_missing_rows(cx: &mut TestAppContext) {
+    let (view, visual, events) = open_view(cx);
+    draw(visual);
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| view.focus_search(window, cx));
+    });
+    view.update(visual, |view, cx| {
+        view.handler = None;
+        view.emit(BrowseFilesEvent::Refresh, cx);
+        view.click_row(999, 1, cx);
+        view.confirm_dialog_text("nothing".to_owned(), cx);
+        let paint = ViewPaint::new(cx);
+        let _ = view.render_row(999, paint, cx);
+        let paint = ViewPaint::new(cx);
+        let _ = view.render_dialog(paint, cx);
+    });
+    assert!(events.lock().expect("events").is_empty());
+    focus_root(&view, visual);
+    visual.simulate_keystrokes("down end delete left ctrl-a");
+    visual.run_until_parked();
+    assert!(events.lock().expect("events").is_empty());
+    assert!(view.read_with(visual, |view, _| view.dialog.is_none()));
+}
+
+#[gpui::test]
+async fn tournament_other_folder_rename_and_parent_folders_work(cx: &mut TestAppContext) {
+    let (view, visual, events) = open_view(cx);
+    view.update(visual, |view, cx| {
+        view.set_entries(
+            vec![
+                entry("t.pgn", "t", FileKind::Tournament, Vec::new()),
+                entry("o.txt", "o", FileKind::Other, Vec::new()),
+            ],
+            cx,
+        );
+    });
+    draw(visual);
+    assert!(a11y(visual).contains('t'));
+    view.update(visual, |view, cx| view.set_entries(entries(), cx));
+    draw(visual);
+    // Selecting a folder and creating a folder inside it uses the folder as parent.
+    click(visual, "file-row-0");
+    click(visual, "files-create-dir");
+    click(visual, "files-dialog-field");
+    visual.simulate_input("inner");
+    visual.run_until_parked();
+    click(visual, "files-dialog-confirm");
+    assert!(matches!(
+        events.lock().expect("events").last(),
+        Some(BrowseFilesEvent::CreateFolder { parent, name })
+            if parent == &EntryPath::from_path(PathBuf::from("openings")).expect("path")
+                && name == "inner"
+    ));
+    view.update(visual, |view, cx| view.close_dialog(cx));
+    // Selecting a nested file and creating a file uses its parent folder.
+    click(visual, "file-row-2");
+    click(visual, "files-create-file");
+    click(visual, "files-dialog-field");
+    visual.simulate_input("nested");
+    visual.run_until_parked();
+    click(visual, "files-dialog-confirm");
+    let last = events.lock().expect("events").last().cloned();
+    assert!(
+        matches!(
+            &last,
+            Some(BrowseFilesEvent::CreateFile { parent, name, .. })
+                if parent == &EntryPath::from_path(PathBuf::from("openings")).expect("path")
+                    && name == "nested"
+        ),
+        "{last:?}"
+    );
+    view.update(visual, |view, cx| view.close_dialog(cx));
+    // Renaming a folder shows the folder title, placeholder and plain name.
+    click(visual, "file-row-0");
+    click(visual, "files-rename");
+    draw(visual);
+    assert!(a11y(visual).contains("Rename folder"));
+    assert!(visual.debug_bounds("files-dialog").is_some());
+    click(visual, "files-dialog-cancel");
+    // Clicking an active kind filter turns it off again.
+    view.update(visual, |view, cx| view.set_entries(entries(), cx));
+    draw(visual);
+    click(visual, "files-filter-puzzle");
+    assert_eq!(
+        view.read_with(visual, |view, _| view.filter()),
+        Some(FileKind::Puzzle)
+    );
+    click(visual, "files-filter-puzzle");
+    assert_eq!(view.read_with(visual, |view, _| view.filter()), None);
+    // Root fallback when a top-level file is selected.
+    click(visual, "files-filter-all");
+    view.update(visual, |view, cx| view.set_search("", cx));
+    draw(visual);
+    click(visual, "file-row-2");
+    click(visual, "files-create-dir");
+    click(visual, "files-dialog-field");
+    visual.simulate_input("top");
+    visual.run_until_parked();
+    click(visual, "files-dialog-confirm");
+    assert!(matches!(
+        events.lock().expect("events").last(),
+        Some(BrowseFilesEvent::CreateFolder { parent, .. }) if parent.is_root()
+    ));
+}

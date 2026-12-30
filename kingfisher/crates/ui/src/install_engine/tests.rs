@@ -302,10 +302,27 @@ async fn options_cover_all_uci_types_defaults_reset_and_button(cx: &mut TestAppC
     assert_eq!(
         events.lock().expect("events").last(),
         Some(&InstallEngineEvent::SetOption {
-            id,
+            id: id.clone(),
             value: OptionValue::String {
                 name: "Book".to_owned(),
                 value: "new.bin".to_owned()
+            }
+        })
+    );
+    // Submitting the edit field with Enter emits the option value too.
+    click(visual, "engine-option-edit-book");
+    click(visual, "engine-edit-field");
+    visual.simulate_keystrokes("ctrl-a");
+    visual.simulate_input("entered.bin");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert_eq!(
+        events.lock().expect("events").last(),
+        Some(&InstallEngineEvent::SetOption {
+            id: id.clone(),
+            value: OptionValue::String {
+                name: "Book".to_owned(),
+                value: "entered.bin".to_owned()
             }
         })
     );
@@ -313,6 +330,88 @@ async fn options_cover_all_uci_types_defaults_reset_and_button(cx: &mut TestAppC
     click(visual, "engine-option-edit-book");
     click(visual, "engine-edit-cancel");
     assert!(view.read_with(visual, |view, _| view.edit_target.is_none()));
+    // A second engine can be selected through its row and updates the name field.
+    let mut engines = InstalledEngines::default();
+    let edge = engines
+        .add_described(
+            EngineBinary::new("/engines/edge"),
+            &EngineDescription {
+                name: "Edge Engine".to_owned(),
+                author: "Author".to_owned(),
+                options: vec![
+                    EngineOption::Check {
+                        name: "Quiet".to_owned(),
+                        default: false,
+                    },
+                    EngineOption::Spin {
+                        name: "A--B  C!!".to_owned(),
+                        default: 1,
+                        min: 1,
+                        max: 2,
+                    },
+                ],
+            },
+        )
+        .expect("edge");
+    let edge_id = edge.id().clone();
+    let mut two = state(described(), false);
+    two.engines.push(EngineRow {
+        engine: edge,
+        missing: true,
+    });
+    view.update(visual, |view, cx| view.set_state(two, cx));
+    draw(visual);
+    let edge_row: &'static str =
+        Box::leak(format!("engine-row-{}", edge_id.as_str()).into_boxed_str());
+    click(visual, edge_row);
+    assert_eq!(
+        view.read_with(visual, |view, _| view.selected().cloned()),
+        Some(edge_id)
+    );
+    assert_eq!(
+        view.read_with(visual, |view, cx| view.name_input.read(cx).text()),
+        "Edge Engine"
+    );
+    // Handlers and actions without a selection are safe.
+    view.update(visual, |view, cx| {
+        view.handler = None;
+        view.emit(InstallEngineEvent::Refresh, cx);
+        view.set_state(InstallEngineState::default(), cx);
+        view.submit_name_text("Ignored".to_owned(), cx);
+        view.confirm_remove(cx);
+        view.submit_edit_text("Ignored".to_owned(), cx);
+    });
+    assert_eq!(
+        events.lock().expect("events").last(),
+        Some(&InstallEngineEvent::SetOption {
+            id,
+            value: OptionValue::String {
+                name: "Book".to_owned(),
+                value: "entered.bin".to_owned()
+            }
+        })
+    );
+}
+
+#[gpui::test]
+async fn catalogue_entries_without_meta_and_empty_version_render(cx: &mut TestAppContext) {
+    let mut bare = entry(0);
+    bare.name = "Bare".to_owned();
+    bare.version = String::new();
+    bare.elo = None;
+    bare.download_size = None;
+    let mut initial = state(described(), false);
+    initial.catalogue.entries = vec![bare];
+    initial.catalogue.loaded = true;
+    let (view, visual, events) = open_view(cx, initial);
+    draw(visual);
+    assert!(visual.debug_bounds("engine-catalogue-entry-0").is_some());
+    click(visual, "engine-download-0");
+    assert_eq!(
+        events.lock().expect("events").last(),
+        Some(&InstallEngineEvent::Download(0))
+    );
+    assert!(view.read_with(visual, |view, _| view.state().catalogue.loaded));
 }
 
 #[gpui::test]

@@ -308,6 +308,36 @@ mod tests {
     }
 
     #[test]
+    fn fake_session_search_and_log_cover_the_stub_surface() {
+        let description = EngineDescription {
+            name: "Stub".to_owned(),
+            author: "Author".to_owned(),
+            options: Vec::new(),
+        };
+        let configured = Arc::new(Mutex::new(Vec::new()));
+        let closed = Arc::new(Mutex::new(0));
+        let mut session = FakeSession {
+            description: description.clone(),
+            configured: Arc::clone(&configured),
+            closed: Arc::clone(&closed),
+        };
+        assert_eq!(session.description(), &description);
+        assert!(session.log().entries().is_empty());
+        let request = SearchRequest {
+            position: shakmaty::Chess::default(),
+            moves: Vec::new(),
+            searchmoves: Vec::new(),
+            multipv: kingfisher_app::run_engine::MultiPv::default(),
+            limit: kingfisher_app::run_engine::SearchLimit::Depth(1),
+        };
+        let runtime = start_runtime().expect("runtime");
+        let result =
+            runtime.block_on(session.search(request, Cancel::new(), LineSink::new(|_| {})));
+        assert!(matches!(result, Err(EngineError::NotAnEngine)));
+        stop_runtime(runtime);
+    }
+
+    #[test]
     fn probe_describes_options_and_presses_buttons_through_the_launcher() {
         let runtime = start_runtime().expect("runtime");
         let configured = Arc::new(Mutex::new(Vec::new()));

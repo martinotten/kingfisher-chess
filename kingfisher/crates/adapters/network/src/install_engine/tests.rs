@@ -259,5 +259,12 @@ fn archive_file_sink_writes_chunks_creates_parents_and_reports_failures() {
         let sink = ArchiveFileSink::create(std::path::Path::new("/dev/full")).expect("full sink");
         assert_eq!(sink.write(b"data"), Err(EngineError::Storage));
     }
+    // A parent path that is a file cannot be created as a directory.
+    let blocker = base.join("blocker");
+    std::fs::write(&blocker, b"x").expect("blocker");
+    assert!(matches!(
+        ArchiveFileSink::create(&blocker.join("archive")),
+        Err(EngineError::Storage)
+    ));
     std::fs::remove_dir_all(&base).expect("cleanup");
 }

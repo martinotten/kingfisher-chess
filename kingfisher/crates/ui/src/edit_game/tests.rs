@@ -2311,3 +2311,48 @@ async fn content_change_above_keeps_the_selected_row_on_screen(cx: &mut TestAppC
     let after = selected_row_bounds(&fixture, visual);
     assert_eq!(after, before);
 }
+
+#[gpui::test]
+async fn side_panel_keys_and_accessors_are_safe(cx: &mut TestAppContext) {
+    use super::GamePanel;
+    use gpui::{KeyDownEvent, Keystroke};
+    fn key_event(key: &str) -> KeyDownEvent {
+        KeyDownEvent {
+            keystroke: Keystroke {
+                modifiers: Modifiers::none(),
+                key: key.to_owned(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        }
+    }
+    assert_eq!(GamePanel::from_key("a"), Some(GamePanel::Moves));
+    assert_eq!(GamePanel::from_key("A"), Some(GamePanel::Moves));
+    assert_eq!(GamePanel::from_key("z"), None);
+    let (fixture, visual) = open(cx, GAME);
+    fixture.view.update(visual, |view, cx| {
+        assert_eq!(view.panel(), GamePanel::Moves);
+        view.show_panel(GamePanel::Moves, cx);
+        view.panel_tab_key(GamePanel::Moves, &key_event("enter"), cx);
+        view.panel_tab_key(GamePanel::Moves, &key_event("space"), cx);
+        view.panel_tab_key(GamePanel::Moves, &key_event("x"), cx);
+        view.panel_tab_key(
+            GamePanel::Moves,
+            &KeyDownEvent {
+                keystroke: Keystroke {
+                    modifiers: Modifiers {
+                        shift: true,
+                        ..Modifiers::none()
+                    },
+                    key: "enter".to_owned(),
+                    key_char: None,
+                },
+                is_held: false,
+                prefer_character_input: false,
+            },
+            cx,
+        );
+    });
+    draw(visual);
+}

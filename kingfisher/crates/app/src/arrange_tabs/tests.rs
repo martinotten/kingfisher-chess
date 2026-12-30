@@ -705,3 +705,11 @@ fn older_or_repeated_file_writes_do_not_put_old_stamps_back() {
     let reopened = fixture.tabs.reopen_closed().unwrap();
     assert_eq!(game_file_stamp(&fixture.tabs, reopened), newer_stamp);
 }
+
+#[test]
+fn start_tab_has_no_file_issue_or_origin() {
+    let mut start = TabContent::Start;
+    assert!(!start.set_file_issue(None));
+    assert!(start.origin().is_none());
+    assert!(start.pending_pgn().is_none());
+}

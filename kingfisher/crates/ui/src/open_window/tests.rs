@@ -388,6 +388,7 @@ struct FakeProbe {
     descriptions: Mutex<HashMap<PathBuf, EngineDescription>>,
     calls: Mutex<Vec<PathBuf>>,
     buttons: Mutex<Vec<(PathBuf, String)>>,
+    button_error: Mutex<Option<EngineError>>,
 }
 
 impl FakeProbe {
@@ -401,6 +402,10 @@ impl FakeProbe {
 
     fn button_calls(&self) -> Vec<(PathBuf, String)> {
         lock(&self.buttons).clone()
+    }
+
+    fn set_button_error(&self, error: Option<EngineError>) {
+        *lock(&self.button_error) = error;
     }
 }
 
@@ -442,6 +447,9 @@ impl ProbeEngine for FakeProbe {
         option: &str,
         _cancel: Cancel,
     ) -> Result<(), EngineError> {
+        if let Some(error) = lock(&self.button_error).clone() {
+            return Err(error);
+        }
         lock(&self.buttons).push((binary.path.clone(), option.to_owned()));
         Ok(())
     }
@@ -653,6 +661,12 @@ impl FakeDownloads {
 
     fn download_calls(&self) -> usize {
         *lock(&self.download_calls)
+    }
+
+    fn last_cancel_cancelled(&self) -> bool {
+        lock(&self.last_cancel)
+            .as_ref()
+            .is_some_and(|cancel| cancel.is_cancelled())
     }
 }
 
@@ -2970,6 +2984,26 @@ async fn store_write_failures_are_reported_for_recent_autosave_and_engines(
         .prompts
         .push_paths(Ok(Some(vec![PathBuf::from("/x/e")])));
     press_install(&handle, &mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| !ws.problems.is_empty()));
+    clear_problems(&handle, &mut visual);
+    // Saving the network permission reports store failures and dropped jobs.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::SetNetworkAllowed(false),
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| !ws.problems.is_empty()));
+    clear_problems(&handle, &mut visual);
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::SetNetworkAllowed(true),
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
     assert!(root.read_with(cx, |ws, _| !ws.problems.is_empty()));
     store.allow();
 }
@@ -5816,4 +5850,477 @@ fn engine_settings_take_lines_from_multipv_and_keep_other_options() {
         value: 100_000,
     }]);
     assert_eq!(huge.lines.get(), 1);
+}
+
+struct OnlyPrompts;
+
+impl PromptPaths for OnlyPrompts {
+    fn prompt_for_paths(
+        &self,
+        _cx: &App,
+        _title: &str,
+        _directory: &Path,
+    ) -> BoxFuture<'static, Result<Option<Vec<PathBuf>>, PromptError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn prompt_for_new_path(
+        &self,
+        _cx: &App,
+        _prompt: NewPathPrompt<'_>,
+    ) -> BoxFuture<'static, Result<Option<PathBuf>, PromptError>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+struct OnlyProbe;
+
+impl ProbeEngine for OnlyProbe {
+    fn probe(&self, binary: &EngineBinary, _cancel: Cancel) -> Result<String, EngineError> {
+        if binary.path == Path::new("/bad") {
+            Err(EngineError::NotAnEngine)
+        } else {
+            Ok("Probe Name".to_owned())
+        }
+    }
+}
+
+#[gpui::test]
+async fn default_prompt_folder_and_probe_describe_press_are_safe(_cx: &mut TestAppContext) {
+    let cx = _cx;
+    let prompts = OnlyPrompts;
+    let future = cx.update(|cx| prompts.prompt_for_folder(cx, "Choose", Path::new("/tmp")));
+    assert_eq!(future.await.expect("folder"), None);
+    let probe = OnlyProbe;
+    let description = probe
+        .describe(&EngineBinary::new("/good"), Cancel::new())
+        .expect("description");
+    assert_eq!(description.name, "Probe Name");
+    assert!(description.options.is_empty());
+    assert!(matches!(
+        probe.describe(&EngineBinary::new("/bad"), Cancel::new()),
+        Err(EngineError::NotAnEngine)
+    ));
+    probe
+        .press_option(&EngineBinary::new("/good"), "Clear", Cancel::new())
+        .expect("press");
+}
+
+fn key_event(key: &str, shift: bool) -> gpui::KeyDownEvent {
+    gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke {
+            modifiers: Modifiers {
+                shift,
+                ..Modifiers::none()
+            },
+            key: key.to_owned(),
+            key_char: None,
+        },
+        is_held: false,
+        prefer_character_input: false,
+    }
+}
+
+#[gpui::test]
+async fn sidebar_accessor_keyboard_and_same_page_switching_are_safe(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let root = handle.root(cx).expect("root");
+    assert!(root.read_with(cx, |ws, _| ws.sidebar_visible()));
+    // Clicking the active Board item keeps the page and focuses it again.
+    click_debug(&mut visual, "sidebar-board");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("start-page").is_some());
+    // Keyboard activation switches pages and ignores modified or other keys.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.sidebar_key(super::Page::Board, &key_event("enter", false), cx);
+        ws.sidebar_key(super::Page::Files, &key_event("space", false), cx);
+        ws.sidebar_key(super::Page::Engines, &key_event("enter", true), cx);
+        ws.sidebar_key(super::Page::Board, &key_event("x", false), cx);
+    });
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("files-page").is_some());
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.sidebar_key(super::Page::Board, &key_event("space", false), cx);
+    });
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("start-page").is_some());
+}
+
+#[gpui::test]
+async fn files_page_covers_folder_creation_cancel_and_job_failures(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    harness.shelf.set_entries(vec![
+        test_entry("alpha.pgn", "alpha", FileKind::Game, Vec::new()),
+        test_entry("openings", "openings", FileKind::Folder, Vec::new()),
+    ]);
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-files");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    // Create a folder through the dialog.
+    click_debug(&mut visual, "files-create-dir");
+    draw(&mut visual);
+    click_debug(&mut visual, "files-dialog-field");
+    visual.simulate_input("archive");
+    visual.run_until_parked();
+    click_debug(&mut visual, "files-dialog-confirm");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(
+        harness
+            .shelf
+            .list()
+            .expect("entries")
+            .iter()
+            .any(|entry| entry.name == "archive")
+    );
+    // Cancelled folder prompt leaves the root unchanged.
+    let roots_before = harness.opener.roots.lock().expect("roots").len();
+    harness.prompts.push_folder(Ok(None));
+    click_debug(&mut visual, "files-change-dir");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(
+        harness.opener.roots.lock().expect("roots").len(),
+        roots_before
+    );
+    // A dropped opener job reports a problem.
+    clear_problems(&handle, &mut visual);
+    harness
+        .prompts
+        .push_folder(Ok(Some(harness.dir.join("other"))));
+    harness.jobs.drop_next_job();
+    click_debug(&mut visual, "files-change-dir");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    clear_problems(&handle, &mut visual);
+    // A dropped create job reports a problem and keeps the dialog open.
+    draw(&mut visual);
+    click_debug(&mut visual, "files-create-file");
+    draw(&mut visual);
+    click_debug(&mut visual, "files-dialog-field");
+    visual.simulate_input("dropped");
+    visual.run_until_parked();
+    harness.jobs.drop_next_job();
+    click_debug(&mut visual, "files-dialog-confirm");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    clear_problems(&handle, &mut visual);
+    // A dropped rename job reports a problem.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+                name: "renamed".to_owned(),
+                folder: false,
+            },
+            cx,
+        );
+    });
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+                name: "renamed".to_owned(),
+                folder: false,
+            },
+            cx,
+        );
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+}
+
+fn test_catalogue_entry(name: &str, version: &str) -> EngineEntry {
+    EngineEntry {
+        name: name.to_owned(),
+        version: version.to_owned(),
+        os: "linux".to_owned(),
+        bmi2: false,
+        image: None,
+        download_url: "https://example.test/engine".to_owned(),
+        path: "engine".to_owned(),
+        elo: Some(3500),
+        download_size: Some(10),
+        checksum: None,
+    }
+}
+
+#[gpui::test]
+async fn engines_page_covers_job_failures_guards_and_empty_versions(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let engine_path = harness.path("stockfish");
+    harness.probe.set_description(
+        &engine_path,
+        EngineDescription {
+            name: "Stockfish".to_owned(),
+            author: "Author".to_owned(),
+            options: vec![EngineOption::Button {
+                name: "Clear Hash".to_owned(),
+            }],
+        },
+    );
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-engines");
+    settle(&mut visual, &harness);
+    // Refresh, unknown engine events, missing catalogue entries and no cancellation.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Refresh, cx);
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::Remove(EngineId::new("ghost")),
+            cx,
+        );
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::PressButton {
+                id: EngineId::new("ghost"),
+                name: "Clear".to_owned(),
+            },
+            cx,
+        );
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::CancelDownload,
+            cx,
+        );
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Download(0), cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    // Add a button option engine, then report probe errors and dropped jobs.
+    harness
+        .prompts
+        .push_paths(Ok(Some(vec![engine_path.clone()])));
+    click_debug(&mut visual, "engine-add");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    harness
+        .probe
+        .set_button_error(Some(EngineError::NotAnEngine));
+    click_debug(&mut visual, "engine-button-clear-hash");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    clear_problems(&handle, &mut visual);
+    harness.probe.set_button_error(None);
+    harness.jobs.drop_next_job();
+    click_debug(&mut visual, "engine-button-clear-hash");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    clear_problems(&handle, &mut visual);
+    // With network disabled both catalogue load and download report the denial.
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.catalogue
+            .entries
+            .push(test_catalogue_entry("Blocked", ""));
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::LoadCatalogue, cx);
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Download(0), cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.len() >= 2)
+    );
+    clear_problems(&handle, &mut visual);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    // A dropped catalogue job reports a catalogue failure.
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::LoadCatalogue, cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view.read(cx).state().catalogue.failure.is_some()
+    }));
+    clear_problems(&handle, &mut visual);
+    // A second load while loading is ignored, and an empty version keeps the name.
+    harness
+        .downloads
+        .push_catalogue(Ok(vec![test_catalogue_entry("Empty Version", "")]));
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-catalogue-load");
+    pump_ui(&mut visual);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::LoadCatalogue, cx);
+    });
+    settle(&mut visual, &harness);
+    assert_eq!(harness.downloads.catalogue_calls(), 1);
+    draw(&mut visual);
+    harness.jobs.drop_next_job();
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view
+            .read(cx)
+            .state()
+            .download
+            .as_ref()
+            .is_some_and(|download| download.failure.is_some())
+    }));
+    // A successful download of an entry without version uses its bare name.
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    let titled = handle
+        .root(cx)
+        .expect("root")
+        .read_with(cx, |ws, cx| {
+            ws.install_view
+                .read(cx)
+                .state()
+                .download
+                .as_ref()
+                .map(|download| download.name.clone())
+        })
+        .unwrap_or_default();
+    assert_eq!(titled, "Empty Version");
+}
+
+#[gpui::test]
+async fn engines_page_polls_progress_guards_downloads_and_cancels_on_permission_off(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-engines");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    harness
+        .downloads
+        .push_catalogue(Ok(vec![test_catalogue_entry("Poller", "1")]));
+    click_debug(&mut visual, "engine-catalogue-load");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    // Start a queued download, then advance the poll timer while it is active.
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    workspace_click(&handle, &mut visual, |ws, _| {
+        ws.download_received.store(7, Ordering::SeqCst);
+    });
+    visual.executor().advance_clock(Duration::from_millis(60));
+    pump_ui(&mut visual);
+    let received = handle
+        .root(cx)
+        .expect("root")
+        .read_with(cx, |ws, cx| {
+            ws.install_view
+                .read(cx)
+                .state()
+                .download
+                .as_ref()
+                .map(|download| download.received)
+        })
+        .unwrap_or_default();
+    assert_eq!(received, 7);
+    // Another download request while active is ignored.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Download(0), cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(harness.downloads.download_calls(), 1);
+    // Turning network off cancels a queued download.
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(harness.downloads.last_cancel_cancelled());
+    let message = handle
+        .root(cx)
+        .expect("root")
+        .read_with(cx, |ws, cx| {
+            ws.install_view
+                .read(cx)
+                .state()
+                .download
+                .as_ref()
+                .and_then(|download| download.message.clone())
+        })
+        .unwrap_or_default();
+    assert!(message.contains("cancelled"), "{message}");
+    visual.executor().advance_clock(Duration::from_millis(60));
+    pump_ui(&mut visual);
+    // Re-enable network; a job finishing after the view was cleared is ignored.
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Download(0), cx);
+    });
+    pump_ui(&mut visual);
+    workspace_click(&handle, &mut visual, |ws, _| {
+        ws.download = None;
+    });
+    visual.executor().advance_clock(Duration::from_millis(60));
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| { ws.download.is_none() })
+    );
 }
