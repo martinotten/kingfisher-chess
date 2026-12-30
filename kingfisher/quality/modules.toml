@@ -159,6 +159,7 @@ roles = ["port", "error", "tests"]
 module = "domain::game_tree"
 rule = "Every node is reachable from its parent and holds the position after its move."
 users = [
+    "app::play_engine",
     "app::edit_game",
     "app::locate_game",
     "app::open_game",
@@ -167,6 +168,8 @@ users = [
     "domain::parse_pgn",
     "domain::rate_moves",
     "domain::write_pgn",
+    "duckdb::export_games",
+    "duckdb::store_game",
     "ui::edit_game",
 ]
 
@@ -186,6 +189,7 @@ users = [
 module = "domain::read_comment"
 rule = "Text, arrows, clocks and evaluations of a comment survive reading and writing."
 users = [
+    "app::play_engine",
     "domain::edit_tree",
     "domain::write_pgn",
     "ui::edit_game",
@@ -195,13 +199,20 @@ users = [
 module = "app::run_jobs"
 rule = "A result counts only for the run that asked for it."
 users = [
+    "app::play_engine",
     "app::analyse_position",
     "app::check_update",
     "app::connect_account",
+    "app::create_database",
     "app::explore_online",
+    "app::export_games",
+    "app::import_games",
     "app::install_engine",
     "app::probe_tablebase",
     "app::run_engine",
+    "duckdb::create_database",
+    "duckdb::export_games",
+    "duckdb::import_games",
     "engine::run_engine",
     "network::allow_network",
     "network::check_update",
@@ -239,6 +250,7 @@ users = [
 module = "domain::edit_tree"
 rule = "Every edit is one undo step and leaves a valid tree."
 users = [
+    "app::play_engine",
     "app::edit_game",
     "app::locate_game",
     "app::save_game",
@@ -249,16 +261,20 @@ users = [
 module = "domain::parse_pgn"
 rule = "Reading never drops text: what is not understood is kept and reported."
 users = [
+    "app::play_engine",
     "app::locate_game",
     "app::open_game",
     "app::restore_session",
     "app::save_game",
+    "duckdb::import_games",
+    "duckdb::store_game",
 ]
 
 [[shared]]
 module = "app::remember_choice"
 rule = "A stored choice is validated when read and falls back to its default."
 users = [
+    "app::play_engine",
     "app::allow_network",
     "app::open_game",
     "app::play_sound",
@@ -284,6 +300,7 @@ users = [
 module = "app::run_engine"
 rule = "A search belongs to one engine session and ends with it."
 users = [
+    "app::play_engine",
     "app::analyse_position",
     "engine::run_engine",
     "ui::analyse_position",
@@ -336,6 +353,7 @@ module = "files::write_atomically"
 rule = "A file holds either the old or the new content, never a part."
 users = [
     "files::browse_files",
+    "files::export_games",
     "files::open_game",
     "files::remember_choice",
     "files::restore_session",
@@ -357,4 +375,29 @@ users = [
     "ui::analyse_position",
     "ui::edit_game",
     "ui::enter_move",
+]
+
+[[shared]]
+module = "duckdb::open_database"
+rule = "A database is opened, locked and version-checked in one way."
+users = [
+    "duckdb::create_database",
+    "duckdb::export_games",
+    "duckdb::import_games",
+]
+
+[[shared]]
+module = "duckdb::store_game"
+rule = "A game read back equals the game written."
+users = [
+    "duckdb::export_games",
+    "duckdb::import_games",
+]
+
+[[shared]]
+module = "domain::write_pgn"
+rule = "One tree has exactly one PGN text."
+users = [
+    "app::edit_game",
+    "duckdb::store_game",
 ]

@@ -6,9 +6,9 @@ use shakmaty::Chess;
 use kingfisher_domain::position_score::{Score, Wdl};
 
 use super::{
-    EngineBinary, EngineDescription, EngineError, EngineLog, EngineLogDirection, EngineOption,
-    LineSink, MultiPv, OptionRejection, OptionValue, ScoreBound, SearchEnd, SearchLimit,
-    SearchLine, SearchRequest,
+    BestMove, EngineBinary, EngineDescription, EngineError, EngineLog, EngineLogDirection,
+    EngineOption, LineSink, MultiPv, OptionRejection, OptionValue, ScoreBound, SearchEnd,
+    SearchLimit, SearchLine, SearchRequest,
 };
 
 #[test]
@@ -197,11 +197,14 @@ fn descriptions_requests_and_lines_hold_typed_values() {
         limit: SearchLimit::Infinite,
     };
     assert_eq!(request.multipv.get(), 1);
-    let end = SearchEnd {
-        best_move: None,
-        ponder: None,
-    };
-    assert_eq!(end.best_move, None);
+    assert_eq!(
+        SearchEnd {
+            best_move: BestMove::None,
+            ponder: None,
+        }
+        .best_move,
+        BestMove::None
+    );
     let line = SearchLine {
         multipv: MultiPv::default(),
         depth: 1,
@@ -222,4 +225,21 @@ fn descriptions_requests_and_lines_hold_typed_values() {
     };
     assert_eq!(line.bound, ScoreBound::Lower);
     assert_eq!(ScoreBound::default(), ScoreBound::Exact);
+}
+
+#[test]
+fn best_move_legal_returns_only_a_legal_move() {
+    let mv = shakmaty::uci::UciMove::from_ascii(b"e2e4")
+        .unwrap()
+        .to_move(&Chess::default())
+        .unwrap();
+    assert_eq!(BestMove::Move(mv).legal(), Some(mv));
+    let end = SearchEnd {
+        best_move: BestMove::Illegal {
+            text: "e2e5".into(),
+        },
+        ponder: None,
+    };
+    assert_eq!(end.best_move.legal(), None);
+    assert_eq!(BestMove::None.legal(), None);
 }

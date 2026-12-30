@@ -35,7 +35,6 @@ Which modules exist, what each one owns, and the contracts between them. The rul
 | `name_opening` | ECO code and opening name for a position. |
 | `schedule_review` | FSRS schedule of a card. |
 | `build_repertoire` | Cards, coverage and gaps of a repertoire tree. |
-| `run_clock` | Time controls, increments, flag fall, from elapsed time given as a parameter. |
 
 ### `game_tree`
 
@@ -209,6 +208,26 @@ one opens read-only with a message, it is never rewritten.
 - Targets, measured with real Lichess months (`standard_rated_2013-01`, `2014-01`), not with random
   moves: at least 20,000 games/s on five cores including the index, at most 550 bytes per game including
   the index (about 200 without; the position index alone needs 360), exact position in under 20 ms.
+
+#### Searching
+
+- `find_games` owns the question "which games": one typed `GameFilter` (players with colour or either
+  colour, rating ranges, result, dates, event, site, time control, minimum and maximum length, text)
+  and at most one `BoardCondition`. All parts are combined with "and".
+- `BoardCondition` is `Exact(position)`, `Pieces` (squares that must hold a piece, squares that must be
+  empty), or a list of `Step`s made of rules (material, material difference, pieces on squares, move
+  played, piece moved, piece captured, side to move) that hold together, one after another, or without
+  a gap. It is a typed value; no query text reaches the adapter.
+- A page is asked by "after this game" in the chosen order, not by offset, so page 10,000 is as fast
+  as page 1. The number of hits arrives later and separately. Rows hold what the list shows, moves are
+  read when a game is opened or previewed.
+- Every match says at which ply the condition holds first, so that opening it shows that position.
+- Truncated hashes are candidates: a hit is confirmed by replay. Games behind the index are replayed.
+- `explore_position` answers "what was played here": per move games, results, average rating, last
+  year, and the total, honouring the same `GameFilter`. Its transposition-safe source is the index.
+- Targets for 700,000 games: filter page < 100 ms, exact position with statistics < 300 ms for the
+  start position and < 50 ms after ten moves, conditions over all games < 5 s on five cores with first
+  hits < 300 ms and progress. Memory below 500 MB. Every search can be cancelled within 100 ms.
 
 Old databases (SQLite and DuckDB with AIX encoded moves) are read by `import_old_database` only. It
 opens them read-only and writes a new file.

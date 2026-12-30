@@ -22,9 +22,9 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use kingfisher_domain::position_score::{Score, Wdl};
 
 use crate::run_engine::{
-    EngineBinary, EngineDescription, EngineError, EngineLauncher, EngineLog, EngineOption,
-    EngineSession, LineSink, MultiPv, OptionRejection, OptionValue, ScoreBound, SearchEnd,
-    SearchLimit, SearchLine, SearchRequest,
+    BestMove, EngineBinary, EngineDescription, EngineError, EngineLauncher, EngineLog,
+    EngineOption, EngineSession, LineSink, MultiPv, OptionRejection, OptionValue, ScoreBound,
+    SearchEnd, SearchLimit, SearchLine, SearchRequest,
 };
 use crate::run_jobs::Cancel;
 
@@ -2148,11 +2148,17 @@ impl EngineSession for FakeSession {
                     if script.silent_on_cancel {
                         Err(EngineError::Silent)
                     } else {
-                        Ok(SearchEnd { best_move: None, ponder: None })
+                        Ok(SearchEnd {
+                        best_move: BestMove::None,
+                        ponder: None,
+                    })
                     }
                 }
                 directive = receiver.recv() => match directive {
-                    Some(FakeDirective::Finish) => Ok(SearchEnd { best_move: None, ponder: None }),
+                    Some(FakeDirective::Finish) => Ok(SearchEnd {
+                        best_move: BestMove::None,
+                        ponder: None,
+                    }),
                     Some(FakeDirective::Fail(error)) => Err(error),
                     None => Err(EngineError::Cancelled),
                 },

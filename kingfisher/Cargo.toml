@@ -31,6 +31,10 @@ kingfisher-network = { path = "crates/adapters/network" }
 kingfisher-sound = { path = "crates/adapters/sound" }
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+bzip2 = "0.4"
+flate2 = "1.2"
+zstd = "0.14"
+duckdb = { git = "https://github.com/duckdb/duckdb-rs", rev = "4acbea84794582c4cd962ee971a3d7a5dcb72e39", default-features = false, features = ["bundled"] }
 base64 = "0.22"
 cargo_metadata = "0.19"
 keyring = { version = "4.2", default-features = false, features = ["v1"] }

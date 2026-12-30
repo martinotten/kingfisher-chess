@@ -12,3 +12,16 @@ workspace = true
 [dependencies]
 kingfisher-app.workspace = true
 kingfisher-domain.workspace = true
+bzip2.workspace = true
+duckdb = { workspace = true, features = ["appender-arrow"] }
+flate2.workspace = true
+sha2.workspace = true
+shakmaty.workspace = true
+thiserror.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

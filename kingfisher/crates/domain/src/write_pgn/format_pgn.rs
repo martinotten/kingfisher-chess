@@ -34,13 +34,13 @@ pub(super) fn format_pgn(tree: &GameTree, options: PgnOptions) -> String {
     output
 }
 
-fn effective_tags(tree: &GameTree) -> Vec<Tag> {
+pub(super) fn effective_tags(tree: &GameTree) -> Vec<Tag> {
     let mut tags = tree.tags().to_vec();
     tree.start().ensure_tags(&mut tags);
     tags
 }
 
-fn write_tags(output: &mut String, tags: &[Tag]) {
+pub(super) fn write_tags(output: &mut String, tags: &[Tag]) {
     for tag in tags {
         output.push('[');
         output.push_str(&tag.name);

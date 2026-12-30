@@ -9,14 +9,16 @@
 mod parse_game;
 mod parse_move_token;
 mod parse_movetext;
+mod parse_plain;
 mod read_movetext;
 mod read_tags;
 mod read_text;
 mod split_games;
 
 pub use parse_game::{parse_game, parse_pgn};
-pub use read_tags::read_tags;
-pub use read_text::decode_text;
+pub use parse_plain::{PlainGame, parse_plain_game};
+pub use read_tags::{fallback_start_from_tags, read_tags, start_from_tags};
+pub use read_text::{decode_byte, decode_text};
 pub use split_games::split_games;
 
 use crate::game_tree::GameTree;

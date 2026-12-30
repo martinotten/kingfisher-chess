@@ -4,13 +4,12 @@ pub fn decode_text(bytes: &[u8]) -> String {
     if let Ok(text) = std::str::from_utf8(bytes) {
         return text.to_string();
     }
-    bytes
-        .iter()
-        .map(|byte| decode_windows_1252(*byte))
-        .collect()
+    bytes.iter().map(|byte| decode_byte(*byte)).collect()
 }
 
-fn decode_windows_1252(byte: u8) -> char {
+/// Decodes one Windows-1252 byte as the fallback character of [`decode_text`].
+#[inline]
+pub fn decode_byte(byte: u8) -> char {
     const HIGH: [char; 32] = [
         '\u{20ac}', '\u{0081}', '\u{201a}', '\u{0192}', '\u{201e}', '\u{2026}', '\u{2020}',
         '\u{2021}', '\u{02c6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{008d}',

@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
 use super::read_start::StartPosition;
+use shakmaty::Chess;
+
 use super::store_nodes::{Node, NodeId, Outcome, ROOT, Step, Tag, TreeError, is_escape_unread};
 
 /// The complete root contents of a tree, used to undo a start replacement.
@@ -131,6 +133,29 @@ impl GameTree {
             .get(&parent)
             .ok_or(TreeError::UnknownNode(parent))?;
         let position = super::play_step::next_position(&parent_node.position, step)?;
+        self.insert_step_child(parent, step, position)
+    }
+
+    /// Adds a parsed step already known to be legal.
+    pub(crate) fn add_parsed_step_distinct(
+        &mut self,
+        parent: NodeId,
+        step: Step,
+    ) -> Result<NodeId, TreeError> {
+        let parent_node = self
+            .nodes
+            .get(&parent)
+            .ok_or(TreeError::UnknownNode(parent))?;
+        let position = super::play_step::next_parsed_position(&parent_node.position, step)?;
+        self.insert_step_child(parent, step, position)
+    }
+
+    fn insert_step_child(
+        &mut self,
+        parent: NodeId,
+        step: Step,
+        position: Chess,
+    ) -> Result<NodeId, TreeError> {
         self.absorb_unread(parent);
         let id = NodeId(self.next_id);
         self.next_id = self.next_id.saturating_add(1);
