@@ -58,7 +58,7 @@ pub(super) fn edit_bytes(
     Ok(output)
 }
 
-fn append_separator(text: &str, ending: LineEnding) -> String {
+pub(super) fn append_separator(text: &str, ending: LineEnding) -> String {
     if text.is_empty() {
         return String::new();
     }
@@ -79,4 +79,32 @@ pub(super) fn append_bytes(file: &FileText, replacement: &str) -> Result<Vec<u8>
     append_encoded(&mut output, &separator, file.encoding())?;
     append_encoded(&mut output, replacement, file.encoding())?;
     Ok(output)
+}
+
+/// The whole file text with one range replaced, or the whole text for an
+/// empty file, for conversions to UTF-8.
+pub(super) fn edit_text(file: &FileText, range: Option<Range<usize>>, replacement: &str) -> String {
+    match range {
+        Some(range) => {
+            let text = file.text();
+            let prefix = text.get(..range.start).unwrap_or("");
+            let suffix = text.get(range.end..).unwrap_or("");
+            format!("{prefix}{replacement}{suffix}")
+        }
+        None => replacement.to_owned(),
+    }
+}
+
+/// Existing file text plus a blank line and the appended game.
+pub(super) fn append_text(file: &FileText, replacement: &str) -> String {
+    let separator = append_separator(file.text(), file.line_ending());
+    format!("{}{}{}", file.text(), separator, replacement)
+}
+
+/// UTF-8 bytes with the optional byte order mark kept.
+pub(super) fn utf8_bytes(present_bom: bool, text: &str) -> Vec<u8> {
+    let mut output = Vec::with_capacity(text.len() + UTF8_BOM.len());
+    push_bom(&mut output, present_bom);
+    output.extend_from_slice(text.as_bytes());
+    output
 }

@@ -17,6 +17,7 @@ pub struct BoardSetup {
     board: Board,
     turn: Color,
     castling_rights: Bitboard,
+    castling_mode: CastlingMode,
     ep_square: Option<Square>,
     halfmoves: u32,
     fullmoves: u32,
@@ -25,12 +26,12 @@ pub struct BoardSetup {
 impl BoardSetup {
     /// The ordinary initial chess position.
     pub fn new() -> Self {
-        Self::from_setup(Setup::initial())
+        Self::from_setup(Setup::initial(), CastlingMode::Standard)
     }
 
     /// An empty board with default clocks and no rights.
     pub fn empty() -> Self {
-        Self::from_setup(Setup::empty())
+        Self::from_setup(Setup::empty(), CastlingMode::Standard)
     }
 
     /// Parses a setup board from a FEN.
@@ -40,23 +41,33 @@ impl BoardSetup {
     /// Returns [`EditGameError::FenProblem`] naming the malformed FEN part.
     pub fn from_fen(fen: &str) -> Result<Self, EditGameError> {
         let parsed = Fen::from_str(fen.trim()).map_err(|error| map_fen_error(&error))?;
-        Ok(Self::from_setup(parsed.into_setup()))
+        let mode = CastlingMode::detect(parsed.as_setup());
+        let setup = parsed.into_setup();
+        Ok(Self::from_setup(setup, mode))
     }
 
-    /// The setup board of an existing game start.
+    /// The setup board of an existing game start, keeping its castling mode.
     ///
     /// # Errors
     ///
     /// Returns [`EditGameError::FenProblem`] if the stored FEN cannot be read.
     pub fn from_start(start: &StartPosition) -> Result<Self, EditGameError> {
-        Self::from_fen(start.fen())
+        let parsed = Fen::from_str(start.fen().trim()).map_err(|error| map_fen_error(&error))?;
+        let setup = parsed.into_setup();
+        Ok(Self::from_setup(setup, start.castling_mode()))
     }
 
-    fn from_setup(setup: Setup) -> Self {
+    /// The castling rules used when validating this setup.
+    pub const fn castling_mode(&self) -> CastlingMode {
+        self.castling_mode
+    }
+
+    fn from_setup(setup: Setup, castling_mode: CastlingMode) -> Self {
         Self {
             board: setup.board,
             turn: setup.turn,
             castling_rights: setup.castling_rights,
+            castling_mode,
             ep_square: setup.ep_square,
             halfmoves: setup.halfmoves,
             fullmoves: setup.fullmoves.get(),
@@ -184,9 +195,9 @@ impl BoardSetup {
     pub fn validate(&self) -> Result<StartPosition, EditGameError> {
         let setup = self.to_setup()?;
         setup
-            .position::<Chess>(CastlingMode::Standard)
+            .position::<Chess>(self.castling_mode)
             .map_err(|error| EditGameError::IllegalPosition(map_problems(error.kinds())))?;
-        StartPosition::from_fen(&self.fen())
+        StartPosition::from_fen_with_mode(&self.fen(), self.castling_mode)
             .map_err(|_| EditGameError::FenProblem(FenProblem::InvalidFen))
     }
 }

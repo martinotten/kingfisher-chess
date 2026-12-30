@@ -145,3 +145,12 @@ fn save_service_round_trips_through_real_atomic_writes() {
         "[Event \"A\"]\n\n1. e4 e5 *\n"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn unreadable_regular_file_in_save_port_reports_io() {
+    let error = FileSavePort
+        .read_file(Path::new("/proc/self/mem"))
+        .unwrap_err();
+    assert!(matches!(error, SaveGameError::Io { .. }));
+}

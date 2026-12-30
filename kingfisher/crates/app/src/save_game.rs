@@ -10,16 +10,16 @@ mod encode_file;
 mod error;
 mod locate_game;
 mod port;
-mod prepare;
+mod prepare_save;
 mod run_save;
 mod save_request;
 #[cfg(test)]
 mod tests;
 
 pub use auto_save::{
-    AUTO_SAVE_DEBOUNCE_MS, AUTO_SAVE_KEY, AutoSave, AutoSaveEvent, AutoSaveSetting,
+    AUTO_SAVE_DEBOUNCE_MS, AUTO_SAVE_KEY, AutoSave, AutoSaveEvent, AutoSaveSetting, SaveIo,
 };
 pub use error::{CloseDecision, SaveGameError, SaveOutcome, SavedGame, decide_closing};
 pub use port::{PlanExpectation, ReadFile, SaveFilePort, SavePlan, WrittenFile};
 pub use run_save::{SaveService, reload_game};
-pub use save_request::{ConflictPolicy, ExistingTarget, SaveRequest, SaveTarget};
+pub use save_request::{ConflictPolicy, EncodingPolicy, ExistingTarget, SaveRequest, SaveTarget};

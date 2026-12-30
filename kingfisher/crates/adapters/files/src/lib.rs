@@ -2,5 +2,6 @@
 
 pub mod open_game;
 pub mod remember_choice;
+pub mod restore_session;
 pub mod save_game;
 pub mod write_atomically;

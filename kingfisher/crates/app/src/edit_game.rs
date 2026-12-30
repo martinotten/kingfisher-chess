@@ -62,13 +62,19 @@ struct CachedNotation {
     items: Arc<Vec<NotationItem>>,
 }
 
+struct CachedPgn {
+    revision: Revision,
+    text: Arc<String>,
+}
+
 /// One editable game with all state needed by the board and notation views.
 pub struct EditedGame {
     editor: Editor,
     origin: GameOrigin,
-    saved_revision: Revision,
+    saved_revision: Option<Revision>,
     orientation: Orientation,
     notation: Mutex<Option<CachedNotation>>,
+    pgn_cache: Mutex<Option<CachedPgn>>,
 }
 
 impl Default for EditedGame {
@@ -109,9 +115,9 @@ impl EditedGame {
 
     fn from_parts(editor: Editor, origin: GameOrigin, unsaved: bool) -> Self {
         let saved_revision = if unsaved {
-            Revision::from(u64::MAX)
+            None
         } else {
-            editor.revision()
+            Some(editor.revision())
         };
         Self {
             editor,
@@ -119,11 +125,19 @@ impl EditedGame {
             saved_revision,
             orientation: Orientation::White,
             notation: Mutex::new(None),
+            pgn_cache: Mutex::new(None),
         }
     }
 
     fn lock_notation(&self) -> MutexGuard<'_, Option<CachedNotation>> {
         match self.notation.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn lock_pgn(&self) -> MutexGuard<'_, Option<CachedPgn>> {
+        match self.pgn_cache.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         }
@@ -149,19 +163,19 @@ impl EditedGame {
         self.editor.revision()
     }
 
-    /// The content revision that was last saved.
-    pub const fn saved_revision(&self) -> Revision {
+    /// The content revision that was last saved, if it was ever saved.
+    pub const fn saved_revision(&self) -> Option<Revision> {
         self.saved_revision
     }
 
     /// Whether the content differs from the last saved revision.
     pub fn is_unsaved(&self) -> bool {
-        self.editor.revision() != self.saved_revision
+        self.saved_revision != Some(self.editor.revision())
     }
 
     /// Marks `revision` as saved. Later edits stay unsaved.
     pub fn mark_saved(&mut self, revision: Revision) {
-        self.saved_revision = revision;
+        self.saved_revision = Some(revision);
     }
 
     /// Board orientation.
@@ -202,9 +216,26 @@ impl EditedGame {
             .and_then(|node| node.step())
     }
 
-    /// The current PGN text with all annotations.
+    /// The current PGN text with all annotations, cached per revision.
     pub fn pgn(&self) -> String {
-        write_pgn(self.tree(), PgnOptions::default())
+        self.cached_pgn().as_str().to_owned()
+    }
+
+    /// The cached PGN text for the current revision, shared cheaply.
+    pub fn cached_pgn(&self) -> Arc<String> {
+        let revision = self.revision();
+        let mut guard = self.lock_pgn();
+        if let Some(cached) = guard.as_ref()
+            && cached.revision == revision
+        {
+            return Arc::clone(&cached.text);
+        }
+        let text = Arc::new(write_pgn(self.tree(), PgnOptions::default()));
+        *guard = Some(CachedPgn {
+            revision,
+            text: Arc::clone(&text),
+        });
+        text
     }
 
     /// The current PGN text using export options.

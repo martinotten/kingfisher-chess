@@ -25,6 +25,16 @@ pub enum ExistingTarget {
     Replace,
 }
 
+/// What to do when the file's encoding cannot represent the new text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EncodingPolicy {
+    /// Keep the file's encoding and ask the user when a character does not fit.
+    #[default]
+    KeepFile,
+    /// Convert the whole file to UTF-8. Only chosen explicitly by the user.
+    ConvertToUtf8,
+}
+
 /// Where a save writes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveTarget {
@@ -58,6 +68,8 @@ pub struct SaveRequest {
     pub revision: Revision,
     /// Whether a foreign change may be overwritten.
     pub conflict: ConflictPolicy,
+    /// How to treat characters the file encoding cannot represent.
+    pub encoding: EncodingPolicy,
 }
 
 impl SaveRequest {
@@ -68,6 +80,7 @@ impl SaveRequest {
             pgn,
             revision,
             conflict: ConflictPolicy::Stop,
+            encoding: EncodingPolicy::KeepFile,
         }
     }
 
@@ -81,6 +94,7 @@ impl SaveRequest {
             pgn,
             revision,
             conflict: ConflictPolicy::Stop,
+            encoding: EncodingPolicy::KeepFile,
         }
     }
 
@@ -91,12 +105,19 @@ impl SaveRequest {
             pgn,
             revision,
             conflict: ConflictPolicy::Stop,
+            encoding: EncodingPolicy::KeepFile,
         }
     }
 
     /// Allows overwriting a file that changed elsewhere.
     pub fn overwrite_changed(mut self) -> Self {
         self.conflict = ConflictPolicy::OverwriteChanged;
+        self
+    }
+
+    /// Allows converting the whole file to UTF-8 when the user chose it.
+    pub fn convert_to_utf8(mut self) -> Self {
+        self.encoding = EncodingPolicy::ConvertToUtf8;
         self
     }
 

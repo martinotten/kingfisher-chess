@@ -130,7 +130,7 @@ fn saved_revision_marks_only_that_content_as_saved() {
         .unwrap();
     assert!(game.is_unsaved());
     game.mark_saved(first);
-    assert_eq!(game.saved_revision(), first);
+    assert_eq!(game.saved_revision(), Some(first));
     assert!(game.is_unsaved());
     game.undo();
     assert_eq!(game.revision(), first);
@@ -761,4 +761,87 @@ fn notation_of_fifty_thousand_nodes_is_built_in_one_pass() {
     assert_eq!(items.last(), Some(&NotationItem::Result(Outcome::Unknown)));
     let cached = game.notation();
     assert!(std::sync::Arc::ptr_eq(&items, &cached));
+}
+
+#[test]
+fn unsaved_restored_game_has_no_saved_revision() {
+    let game = EditedGame::from_restored(parse_game("1. e4 *").tree, GameOrigin::New, true);
+    assert_eq!(game.saved_revision(), None);
+    assert!(game.is_unsaved());
+    let clean = EditedGame::from_restored(parse_game("1. e4 *").tree, GameOrigin::New, false);
+    assert_eq!(clean.saved_revision(), Some(Revision::from(0)));
+    assert!(!clean.is_unsaved());
+}
+
+#[test]
+fn play_choices_are_single_undo_steps() {
+    let mut game = game_of("1. e4 e5 *");
+    let e4 = node_named(&game, "e4");
+    game.go_to(e4);
+    let c5 = mv(&game, "c5");
+    let before = game.tree().clone();
+    game.play_move(c5, PlayChoice::NewMainLine).unwrap();
+    assert_eq!(game.tree().children(e4).unwrap()[0], game.selected());
+    assert!(game.undo());
+    assert_eq!(game.tree(), &before);
+
+    let mut overwrite = game_of("1. e4 e5 2. Nf3 *");
+    overwrite.go_to(node_named(&overwrite, "e4"));
+    let before = overwrite.tree().clone();
+    let c5 = mv(&overwrite, "c5");
+    overwrite.play_move(c5, PlayChoice::Overwrite).unwrap();
+    assert_eq!(
+        overwrite
+            .tree()
+            .children(node_named(&overwrite, "e4"))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(overwrite.undo());
+    assert_eq!(overwrite.tree(), &before);
+}
+
+#[test]
+fn chess960_start_setup_keeps_its_castling_mode() {
+    let start = StartPosition::from_fen_with_mode(
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        shakmaty::CastlingMode::Chess960,
+    )
+    .unwrap();
+    let mut setup = BoardSetup::from_start(&start).unwrap();
+    assert_eq!(setup.castling_mode(), shakmaty::CastlingMode::Chess960);
+    let validated = setup.validate().unwrap();
+    assert_eq!(validated.castling_mode(), shakmaty::CastlingMode::Chess960);
+    let mut game = EditedGame::from_tree(parse_game("1. e4 *").tree);
+    game.replace_start(&setup).unwrap();
+    assert_eq!(
+        game.tree().start().castling_mode(),
+        shakmaty::CastlingMode::Chess960
+    );
+    setup.set_turn(shakmaty::Color::Black);
+    assert_eq!(
+        setup.validate().unwrap().castling_mode(),
+        shakmaty::CastlingMode::Chess960
+    );
+    let from_fen = BoardSetup::from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").unwrap();
+    assert_eq!(from_fen.castling_mode(), shakmaty::CastlingMode::Standard);
+}
+
+#[test]
+fn pgn_is_cached_per_revision_and_survives_a_poisoned_lock() {
+    let mut game = game_of("1. e4 *");
+    let first = game.cached_pgn();
+    let second = game.cached_pgn();
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    assert_eq!(game.pgn(), first.as_str());
+    game.set_comment(game.selected(), "note").unwrap();
+    let changed = game.cached_pgn();
+    assert!(!std::sync::Arc::ptr_eq(&first, &changed));
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = game.pgn_cache.lock().unwrap();
+        panic!("poison");
+    }));
+    assert!(poisoned.is_err());
+    assert!(game.cached_pgn().contains("note"));
 }

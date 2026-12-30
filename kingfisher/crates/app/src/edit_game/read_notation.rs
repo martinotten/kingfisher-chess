@@ -142,9 +142,7 @@ impl Builder<'_> {
     }
 
     fn enter_children(&mut self, parent: NodeId, depth: usize) {
-        let Some(children) = self.tree.children(parent) else {
-            return;
-        };
+        let children = self.tree.children(parent).unwrap_or(&[]);
         let Some((&main, alternatives)) = children.split_first() else {
             return;
         };
@@ -183,7 +181,7 @@ impl Builder<'_> {
             .tree
             .node(parent)
             .map(Node::position)
-            .unwrap_or_else(|| self.tree.start().position());
+            .unwrap_or(self.tree.start().position());
         let san = match step {
             Step::Null => "--".to_owned(),
             Step::Move(mv) => SanPlus::from_move(position.clone(), mv).to_string(),
@@ -204,28 +202,26 @@ impl Builder<'_> {
     }
 
     fn emit_comments(&mut self, node: NodeId, depth: usize, starting: bool) {
-        let Some(item) = self.tree.node(node) else {
-            return;
-        };
-        let comments = if starting {
-            item.starting_comments()
-        } else {
-            item.comments()
-        };
-        for text in comments {
-            self.output.push(NotationItem::Comment {
-                node,
-                depth,
-                text: text.clone(),
-            });
+        if let Some(item) = self.tree.node(node) {
+            let comments = if starting {
+                item.starting_comments()
+            } else {
+                item.comments()
+            };
+            for text in comments {
+                self.output.push(NotationItem::Comment {
+                    node,
+                    depth,
+                    text: text.clone(),
+                });
+            }
         }
     }
 
     fn emit_unread(&mut self, node: NodeId, depth: usize) {
-        let Some(item) = self.tree.node(node) else {
-            return;
-        };
-        if !item.unread().is_empty() {
+        if let Some(item) = self.tree.node(node)
+            && !item.unread().is_empty()
+        {
             self.output.push(NotationItem::Unread {
                 node,
                 depth,

@@ -93,3 +93,12 @@ fn io_errors_are_classified_by_kind() {
     let other = map_error(path, io::Error::from(io::ErrorKind::BrokenPipe));
     assert!(matches!(other, OpenGameError::Io { .. }));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn unreadable_regular_file_reports_io_error() {
+    let error = FileGameReader
+        .read_file(Path::new("/proc/self/mem"))
+        .unwrap_err();
+    assert!(matches!(error, OpenGameError::Io { .. }));
+}

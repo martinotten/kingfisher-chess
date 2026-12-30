@@ -44,9 +44,6 @@ pub fn open_pasted(text: &str) -> Result<Vec<PastedGame>, OpenGameError> {
             notes: parsed.notes,
         })
         .collect();
-    if games.is_empty() {
-        return Err(OpenGameError::NoGame);
-    }
     Ok(games)
 }
 

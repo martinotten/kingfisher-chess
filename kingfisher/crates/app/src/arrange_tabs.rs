@@ -1,136 +1,14 @@
 //! The open tabs: their content, order, active tab and closed-tab history.
 
-use std::fmt;
+mod store_tabs;
+#[cfg(test)]
+mod tests;
 
-use crate::edit_game::{EditedGame, GameOrigin};
+use store_tabs::Tab as StoredTab;
+pub use store_tabs::{PendingGame, Tab, TabContent, TabId, TabIssue, TabTitle};
 
 /// Maximum number of closed tabs kept for reopening.
 pub const CLOSED_LIMIT: usize = 20;
-
-/// Identity of one tab. Never reused inside one [`Tabs`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct TabId(u64);
-
-impl TabId {
-    /// The numeric value, for persistence and tests.
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-}
-
-impl fmt::Display for TabId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}", self.0)
-    }
-}
-
-/// What a tab shows. Other flows add their own variants over time.
-pub enum TabContent {
-    /// The empty start page of a new tab.
-    Start,
-    /// One editable game.
-    Game(Box<EditedGame>),
-}
-
-impl TabContent {
-    /// Wraps an edited game in its tab content.
-    pub fn game(game: EditedGame) -> Self {
-        Self::Game(Box::new(game))
-    }
-
-    /// The edited game when this tab shows one.
-    pub fn as_game(&self) -> Option<&EditedGame> {
-        match self {
-            Self::Game(game) => Some(game),
-            Self::Start => None,
-        }
-    }
-
-    /// Mutable access to the edited game when this tab shows one.
-    pub fn as_game_mut(&mut self) -> Option<&mut EditedGame> {
-        match self {
-            Self::Game(game) => Some(game),
-            Self::Start => None,
-        }
-    }
-
-    /// Whether this tab has changes that need a decision before closing.
-    pub fn is_unsaved(&self) -> bool {
-        match self {
-            Self::Start => false,
-            Self::Game(game) => game.is_unsaved(),
-        }
-    }
-
-    fn file_place(&self) -> Option<&crate::open_game::FilePlace> {
-        match self {
-            Self::Start => None,
-            Self::Game(game) => match game.origin() {
-                GameOrigin::File(place) => Some(place),
-                _ => None,
-            },
-        }
-    }
-
-    fn default_title(&self) -> String {
-        match self {
-            Self::Start => "New tab".to_owned(),
-            Self::Game(game) => title_for_origin(game.origin()),
-        }
-    }
-}
-
-fn title_for_origin(origin: &GameOrigin) -> String {
-    match origin {
-        GameOrigin::File(place) => {
-            let name = place
-                .path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "game.pgn".to_owned());
-            if place.index == 0 {
-                name
-            } else {
-                format!("{name} · {}", place.index.saturating_add(1))
-            }
-        }
-        GameOrigin::New | GameOrigin::Database(_) => "New game".to_owned(),
-    }
-}
-
-/// One open tab.
-pub struct Tab {
-    id: TabId,
-    title: String,
-    content: TabContent,
-}
-
-impl Tab {
-    /// Unique identity of this tab.
-    pub const fn id(&self) -> TabId {
-        self.id
-    }
-
-    /// Display title of this tab.
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
-    /// Editable title of this tab.
-    pub fn set_title(&mut self, title: impl Into<String>) {
-        self.title = title.into();
-    }
-
-    /// What this tab shows.
-    pub const fn content(&self) -> &TabContent {
-        &self.content
-    }
-
-    /// Mutable access to what this tab shows.
-    pub fn content_mut(&mut self) -> &mut TabContent {
-        &mut self.content
-    }
-}
 
 /// Why a tab operation was refused.
 #[derive(Debug, thiserror::Error)]
@@ -153,7 +31,7 @@ pub enum CloseOutcome {
 }
 
 struct ClosedTab {
-    title: String,
+    title: TabTitle,
     content: TabContent,
 }
 
@@ -185,8 +63,15 @@ impl Tabs {
     }
 
     fn next_id(&mut self) -> TabId {
-        let id = TabId(self.next_id);
+        let id = TabId::new(self.next_id);
         self.next_id = self.next_id.saturating_add(1);
+        id
+    }
+
+    fn push_tab(&mut self, content: TabContent, title: TabTitle) -> TabId {
+        let id = self.next_id();
+        self.tabs.push(StoredTab { id, title, content });
+        self.active = Some(id);
         id
     }
 
@@ -232,21 +117,18 @@ impl Tabs {
 
     /// Opens `content`. A file game that is already open is activated instead.
     pub fn open(&mut self, content: TabContent) -> TabId {
-        let title = content.default_title();
-        self.open_titled(content, title)
-    }
-
-    /// Opens `content` with an explicit title, activating an already open file
-    /// game instead of duplicating it.
-    pub fn open_titled(&mut self, content: TabContent, title: String) -> TabId {
         if let Some(existing) = self.find_open_file(&content) {
             self.active = Some(existing);
             return existing;
         }
-        let id = self.next_id();
-        self.tabs.push(Tab { id, title, content });
-        self.active = Some(id);
-        id
+        self.open_new(content)
+    }
+
+    /// Opens `content` as its own new tab even when the same file game is
+    /// already open elsewhere.
+    pub fn open_new(&mut self, content: TabContent) -> TabId {
+        let title = content.title();
+        self.push_tab(content, title)
     }
 
     fn find_open_file(&self, content: &TabContent) -> Option<TabId> {
@@ -255,6 +137,33 @@ impl Tabs {
             let open = tab.content.file_place()?;
             (open.path == place.path && open.index == place.index).then_some(tab.id)
         })
+    }
+
+    /// Replaces the content of an open tab, turning a placeholder into a
+    /// materialized tab.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ArrangeTabsError::UnknownTab`] for a closed id.
+    pub fn replace_content(
+        &mut self,
+        id: TabId,
+        content: TabContent,
+    ) -> Result<(), ArrangeTabsError> {
+        let tab = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == id)
+            .ok_or(ArrangeTabsError::UnknownTab(id))?;
+        tab.content = content;
+        Ok(())
+    }
+
+    /// Removes all tabs and closed history without reusing tab ids.
+    pub fn clear(&mut self) {
+        self.tabs.clear();
+        self.active = None;
+        self.closed.clear();
     }
 
     /// Activates an open tab.
@@ -387,13 +296,12 @@ impl Tabs {
         Ok(others)
     }
 
-    /// Reopens the most recently closed tab with a fresh id.
+    /// Reopens the most recently closed tab with a fresh id as its own tab,
+    /// even when a game of the same file is open elsewhere.
     pub fn reopen_closed(&mut self) -> Option<TabId> {
-        self.closed.pop().map(|closed| {
-            let content = closed.content;
-            let title = closed.title;
-            self.open_titled(content, title)
-        })
+        self.closed
+            .pop()
+            .map(|closed| self.push_tab(closed.content, closed.title))
     }
 
     /// Number of tabs available for reopening.
@@ -423,6 +331,3 @@ impl Tabs {
         Some(id)
     }
 }
-
-#[cfg(test)]
-mod tests;

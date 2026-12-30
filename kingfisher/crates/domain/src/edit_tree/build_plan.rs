@@ -1,9 +1,8 @@
-use crate::game_tree::{
-    GameTree, Glyph, NodeId, Outcome, StartPosition, Step, Tag, is_escape_unread,
-};
+use crate::game_tree::{GameTree, Glyph, NodeId, Outcome, StartPosition, Tag, is_escape_unread};
 
 use super::apply_change::Change;
 use super::format_shapes::{extract_markups, replace_shapes};
+use super::play_placed;
 use super::{Edit, EditError, Shape};
 
 #[derive(Clone, Copy)]
@@ -20,7 +19,7 @@ pub(super) struct Planned {
 }
 
 impl Planned {
-    fn keep(changes: Vec<Change>) -> Self {
+    pub(super) fn keep(changes: Vec<Change>) -> Self {
         Self {
             changes,
             selection: SelectionPlan::Keep,
@@ -36,7 +35,10 @@ pub(super) fn build_plan(
     edit: Edit,
 ) -> Result<Planned, EditError> {
     match edit {
-        Edit::Play(step) => plan_play(tree, selected, step),
+        Edit::Play(step) => play_placed::plan_play(tree, selected, step),
+        Edit::PlayPlaced { step, place } => {
+            play_placed::plan_play_placed(tree, selected, step, place)
+        }
         Edit::SetComment { node, text } => plan_set_comment(tree, node, &text),
         Edit::ToggleGlyph { node, glyph } => plan_toggle_glyph(tree, node, glyph),
         Edit::SetShapes { node, shapes } => plan_set_shapes(tree, node, &shapes),
@@ -55,38 +57,11 @@ pub(super) fn build_plan(
     }
 }
 
-fn require_node(tree: &GameTree, node: NodeId) -> Result<&crate::game_tree::Node, EditError> {
+pub(super) fn require_node(
+    tree: &GameTree,
+    node: NodeId,
+) -> Result<&crate::game_tree::Node, EditError> {
     tree.node(node).ok_or(EditError::UnknownNode(node))
-}
-
-fn plan_play(tree: &GameTree, selected: NodeId, step: Step) -> Result<Planned, EditError> {
-    let parent = require_node(tree, selected)?;
-    if let Some(existing) = parent
-        .children()
-        .iter()
-        .copied()
-        .find(|child| tree.node(*child).and_then(|n| n.step()) == Some(step))
-    {
-        return Ok(Planned {
-            changes: Vec::new(),
-            selection: SelectionPlan::Node(existing),
-            created: None,
-            merge_node: None,
-        });
-    }
-    let new_id = NodeId(tree.next_id);
-    let mut changes = Vec::new();
-    absorb_unread_changes(tree, selected, &mut changes)?;
-    changes.push(Change::AddStep {
-        parent: selected,
-        step,
-    });
-    Ok(Planned {
-        changes,
-        selection: SelectionPlan::Node(new_id),
-        created: Some(new_id),
-        merge_node: None,
-    })
 }
 
 fn replacement_comments(old: &[String], text: &str) -> Vec<String> {
@@ -160,7 +135,7 @@ fn plan_set_shapes(tree: &GameTree, node: NodeId, shapes: &[Shape]) -> Result<Pl
     }]))
 }
 
-fn normalize_comments_changes(
+pub(super) fn normalize_comments_changes(
     tree: &GameTree,
     node: NodeId,
     changes: &mut Vec<Change>,
@@ -184,7 +159,7 @@ fn normalize_comments_changes(
     Ok(())
 }
 
-fn promote_changes(
+pub(super) fn promote_changes(
     tree: &GameTree,
     parent: NodeId,
     child: NodeId,
@@ -342,7 +317,7 @@ fn plan_replace_start(tree: &GameTree, start: StartPosition) -> Result<Planned, 
     })
 }
 
-fn absorb_unread_changes(
+pub(super) fn absorb_unread_changes(
     tree: &GameTree,
     node: NodeId,
     changes: &mut Vec<Change>,

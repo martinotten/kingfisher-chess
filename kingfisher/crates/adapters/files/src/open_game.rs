@@ -18,17 +18,18 @@ pub struct FileGameReader;
 impl GameFileReader for FileGameReader {
     fn read_file(&self, path: &Path) -> Result<FileBytes, OpenGameError> {
         let canonical = fs::canonicalize(path).map_err(|error| map_error(path, error))?;
-        let metadata = fs::metadata(&canonical).map_err(|error| map_error(path, error))?;
-        if metadata.is_dir() {
+        let metadata = fs::metadata(&canonical).ok();
+        if metadata.as_ref().is_some_and(|meta| meta.is_dir()) {
             return Err(OpenGameError::IsDirectory(path.to_path_buf()));
         }
-        if !metadata.is_file() {
+        if metadata.as_ref().is_some_and(|meta| !meta.is_file()) {
             return Err(OpenGameError::NotAFile(path.to_path_buf()));
         }
-        if metadata.len() > MAX_FILE_BYTES {
+        let size = metadata.as_ref().map_or(0, |meta| meta.len());
+        if size > MAX_FILE_BYTES {
             return Err(OpenGameError::TooLarge {
                 path: path.to_path_buf(),
-                size: metadata.len(),
+                size,
             });
         }
         let (bytes, stamp) = read_with_stamp(&canonical).map_err(|error| map_error(path, error))?;

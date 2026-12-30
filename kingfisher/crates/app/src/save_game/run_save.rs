@@ -10,15 +10,15 @@ use crate::open_game::{FilePlace, FileStamp, FileText, OpenGameError, OpenedFile
 use super::error::{SaveGameError, SaveOutcome, SavedGame};
 use super::locate_game::{Located, locate_game};
 use super::port::SaveFilePort;
-use super::prepare::{PlanResult, PrepareInputs, PreparedSave, prepare};
+use super::prepare_save::{PlanResult, PrepareInputs, PreparedSave, prepare};
 use super::save_request::SaveRequest;
 
 /// Serializes saves per file and remembers the latest stamp of each file so
 /// two tabs with games of one file never overwrite each other's work.
 #[derive(Default)]
 pub struct SaveService {
-    known: Mutex<HashMap<PathBuf, FileStamp>>,
-    locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+    pub(super) known: Mutex<HashMap<PathBuf, FileStamp>>,
+    pub(super) locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
 }
 
 impl SaveService {
@@ -60,6 +60,7 @@ impl SaveService {
             pgn,
             revision,
             conflict,
+            encoding,
         } = request;
         let path = target_path(&target);
         let file_lock = self.lock_file(&path);
@@ -68,6 +69,7 @@ impl SaveService {
             port,
             pgn: &pgn,
             known: self.known_stamp(&path),
+            encoding,
         };
         let prepared = match prepare(&inputs, &target, conflict)? {
             PlanResult::Decision(error) => return Ok(SaveOutcome::NeedsDecision(error)),
@@ -100,9 +102,7 @@ fn write_prepared(
                 stamp: written.stamp,
             };
             service.record_stamp(&written.path, written.stamp);
-            if written.path != prepared.plan.path {
-                service.record_stamp(&prepared.plan.path, written.stamp);
-            }
+            service.record_stamp(&prepared.plan.path, written.stamp);
             Ok(SaveOutcome::Saved(SavedGame { revision, place }))
         }
         Err(error) if error.needs_decision() => Ok(SaveOutcome::NeedsDecision(error)),
@@ -133,26 +133,21 @@ pub fn reload_game(
     };
     let located = locate_game(file.text(), place);
     let opened = OpenedFile::from_file_text(place.path.clone(), file);
-    let Some(index) = reload_index(&located, place.index, opened.len()) else {
-        return Err(SaveGameError::GameMissing {
-            path: place.path.clone(),
-            index: place.index,
-        });
-    };
+    let index = reload_index(&located, place.index);
     opened
         .open_game(index)
         .map_err(|error| open_error(&place.path, error))
 }
 
-fn reload_index(located: &Located, remembered: usize, count: usize) -> Option<usize> {
+fn reload_index(located: &Located, remembered: usize) -> usize {
     match *located {
-        Located::Range { index, .. } => Some(index),
-        Located::Empty => Some(0),
-        Located::Missing | Located::Ambiguous => (remembered < count).then_some(remembered),
+        Located::Range { index, .. } => index,
+        Located::Empty => 0,
+        Located::Missing | Located::Ambiguous => remembered,
     }
 }
 
-fn open_error(path: &Path, error: OpenGameError) -> SaveGameError {
+pub(super) fn open_error(path: &Path, error: OpenGameError) -> SaveGameError {
     match error {
         OpenGameError::GameOutOfRange { index, .. } => SaveGameError::GameMissing {
             path: path.to_path_buf(),

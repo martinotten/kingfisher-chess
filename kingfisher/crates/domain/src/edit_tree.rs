@@ -3,6 +3,7 @@
 mod apply_change;
 mod build_plan;
 mod format_shapes;
+mod play_placed;
 mod run_editor;
 
 use std::fmt;
@@ -12,11 +13,31 @@ use crate::game_tree::{Glyph, NodeId, Outcome, RemovedBranch, StartPosition, Ste
 pub use format_shapes::{Shape, ShapeBrush};
 pub use run_editor::Editor;
 
+/// Where a played step is placed when the selected node already has children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayPlace {
+    /// Append as an alternative variation (or select the existing child).
+    Variation,
+    /// Make it the first child (main line).
+    MainLine,
+    /// Replace the existing main-line next move and its continuation.
+    Overwrite,
+}
+
 /// One command changing a tree.
 #[derive(Clone, Debug)]
 pub enum Edit {
-    /// Plays a step at the selected node.
+    /// Plays a step at the selected node as a variation or selecting the
+    /// existing child.
     Play(Step),
+    /// Plays a step at the selected node with an explicit placement, as one
+    /// undo step.
+    PlayPlaced {
+        /// The step to play.
+        step: Step,
+        /// How the step joins the children of the selected node.
+        place: PlayPlace,
+    },
     /// Replaces the comment text of a node.
     SetComment {
         /// Target node.

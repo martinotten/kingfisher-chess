@@ -68,12 +68,19 @@ pub enum AutoSaveEvent {
     },
 }
 
+/// The shared queue and port used to write a due auto-save.
+pub struct SaveIo<'a> {
+    /// Per-file serialized save service.
+    pub service: &'a SaveService,
+    /// Blocking file port.
+    pub port: &'a dyn SaveFilePort,
+}
+
 /// Per-tab debounce state that writes through the shared [`SaveService`].
 pub struct AutoSave {
     setting: AutoSaveSetting,
     debounce: Duration,
     due_at: Option<Duration>,
-    pending: Option<SaveRequest>,
     paused: bool,
 }
 
@@ -89,7 +96,6 @@ impl AutoSave {
             setting,
             debounce,
             due_at: None,
-            pending: None,
             paused: false,
         }
     }
@@ -107,7 +113,7 @@ impl AutoSave {
 
     /// Whether a save is waiting for its debounce deadline.
     pub const fn is_pending(&self) -> bool {
-        self.pending.is_some()
+        self.due_at.is_some()
     }
 
     /// Whether failure or a conflict paused automatic retries.
@@ -140,54 +146,65 @@ impl AutoSave {
         self.paused = false;
     }
 
-    /// Schedules `request` to be written `debounce` after `now`, replacing any
-    /// earlier pending snapshot.
-    pub fn schedule(&mut self, request: SaveRequest, now: Duration) {
+    /// Marks an edit at `now`. The first edit starts the debounce; later
+    /// edits before the deadline share that deadline so a crash loses at most
+    /// one debounce interval. The request itself is built when it is due.
+    pub fn schedule(&mut self, now: Duration) {
         if !self.setting.enabled {
             return;
         }
-        self.pending = Some(request);
-        self.due_at = Some(now.saturating_add(self.debounce));
+        if self.due_at.is_none() {
+            self.due_at = Some(now.saturating_add(self.debounce));
+        }
     }
 
-    /// Drops a pending snapshot without writing.
+    /// Drops a pending deadline without writing.
     pub fn cancel(&mut self) {
-        self.pending = None;
         self.due_at = None;
     }
 
-    /// Takes the pending request once its deadline has passed. While paused
-    /// or disabled the request stays pending.
-    pub fn take_due(&mut self, now: Duration) -> Option<SaveRequest> {
+    /// Whether the debounce deadline has been reached.
+    pub fn take_due(&mut self, now: Duration) -> bool {
         if self.paused || !self.setting.enabled {
-            return None;
+            return false;
         }
-        let due = self.due_at?;
+        let Some(due) = self.due_at else {
+            return false;
+        };
         if now < due {
-            return None;
+            return false;
         }
         self.due_at = None;
-        self.pending.take()
+        true
     }
 
-    /// Runs a due auto-save through the shared save service.
-    pub fn save_due(
-        &mut self,
-        now: Duration,
-        service: &SaveService,
-        port: &dyn SaveFilePort,
-    ) -> Option<AutoSaveEvent> {
-        let request = self.take_due(now)?;
+    /// Runs a due auto-save, building the request from the current game state.
+    pub fn save_due<F>(&mut self, io: &SaveIo<'_>, now: Duration, build: F) -> Option<AutoSaveEvent>
+    where
+        F: FnOnce() -> Option<SaveRequest>,
+    {
+        if !self.take_due(now) {
+            return None;
+        }
+        let request = build()?;
         let revision = request.revision;
-        match service.save(port, request) {
-            Ok(SaveOutcome::Saved(saved)) => Some(AutoSaveEvent::Saved(saved)),
+        Some(self.observe(revision, io.service.save(io.port, request)))
+    }
+
+    fn observe(
+        &mut self,
+        revision: Revision,
+        outcome: Result<SaveOutcome, SaveGameError>,
+    ) -> AutoSaveEvent {
+        match outcome {
+            Ok(SaveOutcome::Saved(saved)) => AutoSaveEvent::Saved(saved),
             Ok(SaveOutcome::NeedsDecision(error)) => {
                 self.paused = true;
-                Some(AutoSaveEvent::NeedsDecision { revision, error })
+                AutoSaveEvent::NeedsDecision { revision, error }
             }
             Err(error) => {
                 self.paused = true;
-                Some(AutoSaveEvent::Failed { revision, error })
+                AutoSaveEvent::Failed { revision, error }
             }
         }
     }

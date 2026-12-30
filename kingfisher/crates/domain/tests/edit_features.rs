@@ -999,3 +999,110 @@ fn forced_chess960_start_with_ordinary_fen_writes_variant() {
     truth(written.contains("[Variant \"Chess960\"]"));
     same(&parse_game(&written).tree, editor.tree());
 }
+
+#[test]
+fn play_placed_is_one_undo_step_for_main_line_and_overwrite() {
+    use kingfisher_domain::edit_tree::PlayPlace;
+    use shakmaty::san::San;
+
+    let move_named = |tree: &GameTree, name: &str| {
+        let parent = node_named(tree, name);
+        let node = tree.node(parent).unwrap();
+        let position = node.position().clone();
+        San::from_ascii(b"c5").unwrap().to_move(&position).unwrap()
+    };
+
+    let mut main = Editor::new(tree_of("1. e4 e5 *"));
+    let e4 = node_named(main.tree(), "e4");
+    main.select(e4);
+    let mut tree = main.tree().clone();
+    let c5 = move_named(&tree, "e4");
+    let before = main.tree().clone();
+    let applied = main
+        .apply(Edit::PlayPlaced {
+            step: Step::Move(c5),
+            place: PlayPlace::MainLine,
+        })
+        .unwrap();
+    assert!(applied.changed);
+    assert_eq!(main.tree().children(e4).unwrap()[0], main.selected());
+    assert!(main.undo());
+    assert_eq!(main.tree(), &before);
+
+    let mut overwrite = Editor::new(tree_of("1. e4 e5 2. Nf3 *"));
+    let e4 = node_named(overwrite.tree(), "e4");
+    overwrite.select(e4);
+    tree = overwrite.tree().clone();
+    let c5 = move_named(&tree, "e4");
+    let before = overwrite.tree().clone();
+    let applied = overwrite
+        .apply(Edit::PlayPlaced {
+            step: Step::Move(c5),
+            place: PlayPlace::Overwrite,
+        })
+        .unwrap();
+    assert!(applied.changed);
+    assert_eq!(overwrite.tree().children(e4).unwrap().len(), 1);
+    assert_eq!(
+        overwrite.tree().node(overwrite.selected()).unwrap().step(),
+        Some(Step::Move(c5))
+    );
+    assert!(overwrite.undo());
+    assert_eq!(overwrite.tree(), &before);
+}
+
+#[test]
+fn play_placed_overwrite_can_promote_an_existing_variation_atomically() {
+    use kingfisher_domain::edit_tree::PlayPlace;
+    use shakmaty::san::San;
+
+    let mut editor = Editor::new(tree_of("1. e4 e5 (1... c5) *"));
+    let e4 = node_named(editor.tree(), "e4");
+    editor.select(e4);
+    let position = editor.tree().node(e4).unwrap().position().clone();
+    let c5 = San::from_ascii(b"c5").unwrap().to_move(&position).unwrap();
+    let before = editor.tree().clone();
+    editor
+        .apply(Edit::PlayPlaced {
+            step: Step::Move(c5),
+            place: PlayPlace::Overwrite,
+        })
+        .unwrap();
+    let children = editor.tree().children(e4).unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(
+        editor.tree().node(children[0]).unwrap().step(),
+        Some(Step::Move(c5))
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.tree(), &before);
+}
+
+#[test]
+fn play_placed_illegal_overwrite_leaves_tree_and_selection_unchanged() {
+    use kingfisher_domain::edit_tree::PlayPlace;
+    use shakmaty::san::San;
+
+    let mut editor = Editor::new(tree_of("1. e4 e5 2. Nf3 *"));
+    let e4 = node_named(editor.tree(), "e4");
+    editor.select(e4);
+    let start = tree_of("");
+    let root_position = start.node(start.root()).unwrap().position();
+    let illegal = San::from_ascii(b"e4")
+        .unwrap()
+        .to_move(root_position)
+        .unwrap();
+    let before = editor.tree().clone();
+    let revision = editor.revision();
+    assert!(
+        editor
+            .apply(Edit::PlayPlaced {
+                step: Step::Move(illegal),
+                place: PlayPlace::Overwrite,
+            })
+            .is_err()
+    );
+    assert_eq!(editor.tree(), &before);
+    assert_eq!(editor.selected(), e4);
+    assert_eq!(editor.revision(), revision);
+}

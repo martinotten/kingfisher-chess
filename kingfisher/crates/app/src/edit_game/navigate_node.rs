@@ -50,25 +50,21 @@ pub(super) fn previous_variation(editor: &mut Editor) -> bool {
 
 fn step_variation(editor: &mut Editor, offset: isize) -> bool {
     let selected = editor.selected();
-    let tree = editor.tree();
-    let Some(node) = tree.node(selected) else {
-        return false;
+    let target = {
+        let tree = editor.tree();
+        tree.node(selected)
+            .and_then(|node| node.parent())
+            .and_then(|parent| {
+                let children = tree.children(parent)?;
+                let count = children.len();
+                if count <= 1 {
+                    return None;
+                }
+                let position = children.iter().position(|child| *child == selected)?;
+                let next = (position as isize + offset).rem_euclid(count as isize) as usize;
+                children.get(next).copied()
+            })
     };
-    let Some(parent) = node.parent() else {
-        return false;
-    };
-    let Some(children) = tree.children(parent) else {
-        return false;
-    };
-    let Some(position) = children.iter().position(|child| *child == selected) else {
-        return false;
-    };
-    let count = children.len();
-    if count <= 1 {
-        return false;
-    }
-    let next = (position as isize + offset).rem_euclid(count as isize) as usize;
-    let target = children.get(next).copied();
     target.is_some_and(|child| editor.select(child))
 }
 

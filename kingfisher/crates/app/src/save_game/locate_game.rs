@@ -34,7 +34,7 @@ pub(super) fn locate_game(text: &str, place: &FilePlace) -> Located {
             Located::Missing
         };
     }
-    let mut best: Option<(usize, usize)> = None;
+    let mut best: Option<(usize, usize, Range<usize>)> = None;
     let mut ties = 0usize;
     for (index, range) in ranges.iter().enumerate() {
         let slice = text.get(range.clone()).unwrap_or("");
@@ -43,21 +43,16 @@ pub(super) fn locate_game(text: &str, place: &FilePlace) -> Located {
         }
         let distance = index.abs_diff(place.index);
         match best {
-            Some((best_distance, _)) if distance > best_distance => {}
-            Some((best_distance, _)) if distance == best_distance => ties += 1,
+            Some((best_distance, _, _)) if distance > best_distance => {}
+            Some((best_distance, _, _)) if distance == best_distance => ties += 1,
             _ => {
-                best = Some((distance, index));
+                best = Some((distance, index, range.clone()));
                 ties = 1;
             }
         }
     }
     match (best, ties) {
-        (Some((_, index)), 1) => {
-            let Some(range) = ranges.get(index).cloned() else {
-                return Located::Missing;
-            };
-            Located::Range { index, range }
-        }
+        (Some((_, index, range)), 1) => Located::Range { index, range },
         (Some(_), _) => Located::Ambiguous,
         (None, _) => Located::Missing,
     }

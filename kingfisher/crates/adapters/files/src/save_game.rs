@@ -21,10 +21,10 @@ impl FileSavePort {
         plan: &SavePlan,
         stamp: kingfisher_app::open_game::FileStamp,
     ) -> WrittenFile {
-        let resolved = match fs::canonicalize(&plan.path) {
-            Ok(path) => clean_canonical_path(&path, cfg!(windows)),
-            Err(_) => plan.path.clone(),
-        };
+        let resolved = clean_canonical_path(
+            &fs::canonicalize(&plan.path).unwrap_or(plan.path.clone()),
+            cfg!(windows),
+        );
         WrittenFile {
             path: resolved,
             stamp,
@@ -45,11 +45,9 @@ impl SaveFilePort for FileSavePort {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(io_failure(path, error)),
         }
-        match read_with_stamp(path) {
-            Ok((bytes, stamp)) => Ok(Some(ReadFile { bytes, stamp })),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(io_failure(path, error)),
-        }
+        read_with_stamp(path)
+            .map(|(bytes, stamp)| Some(ReadFile { bytes, stamp }))
+            .map_err(|error| io_failure(path, error))
     }
 
     fn write_file(&self, plan: &SavePlan) -> Result<WrittenFile, SaveGameError> {

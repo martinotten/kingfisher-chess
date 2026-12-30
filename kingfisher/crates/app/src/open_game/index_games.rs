@@ -12,7 +12,20 @@ use super::read_file::{FileStamp, FileText};
 
 /// A 128-bit fingerprint of one game's exact source text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(into = "[u64; 2]", from = "[u64; 2]")]
 pub struct GameKey(u128);
+
+impl From<GameKey> for [u64; 2] {
+    fn from(key: GameKey) -> Self {
+        [key.0 as u64, (key.0 >> 64) as u64]
+    }
+}
+
+impl From<[u64; 2]> for GameKey {
+    fn from(parts: [u64; 2]) -> Self {
+        Self(u128::from(parts[0]) | (u128::from(parts[1]) << 64))
+    }
+}
 
 impl GameKey {
     /// Computes the fingerprint of a game slice.
