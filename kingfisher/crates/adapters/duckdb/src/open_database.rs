@@ -19,5 +19,7 @@ pub(crate) mod lock_database;
 mod tests;
 
 pub use error::OpenError;
-pub use open_connections::{Database, NewerFormat, OpenOutcome, open_database};
+pub use open_connections::{
+    Database, NewerFormat, OpenOutcome, open_database, position_index_boundary,
+};
 pub use store_schema::CURRENT_FORMAT_VERSION;

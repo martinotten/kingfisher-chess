@@ -109,6 +109,17 @@ impl Database {
         self.inner.access != AccessKind::Writable
     }
 
+    /// Highest game id covered by the derived position index.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed error when the metadata cannot be read.
+    pub fn position_index_boundary(&self) -> Result<u32, OpenError> {
+        let connection = self.connection()?;
+        store_schema::read_counter(&connection, store_schema::POSITIONS_THROUGH_KEY)
+            .map_err(|error| store_schema::engine_error(&self.inner.path, &error))
+    }
+
     pub(crate) fn connection(&self) -> Result<Connection, OpenError> {
         let prototype = lock(&self.inner.prototype);
         prototype
@@ -326,6 +337,15 @@ fn reopen_many(path: &Path) -> bool {
         }
     }
     true
+}
+
+/// Highest game id covered by the derived position index.
+///
+/// # Errors
+///
+/// Returns a typed error when the metadata cannot be read.
+pub fn position_index_boundary(database: &Database) -> Result<u32, OpenError> {
+    database.position_index_boundary()
 }
 
 #[cfg(test)]

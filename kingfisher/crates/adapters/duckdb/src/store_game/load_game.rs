@@ -4,55 +4,64 @@ use std::num::NonZeroU32;
 
 use kingfisher_domain::game_tree::{GameTree, Outcome, Tag};
 use kingfisher_domain::parse_pgn::parse_game;
+use kingfisher_domain::write_pgn::format_tag_header;
 use shakmaty::san::SanPlus;
 use shakmaty::{Chess, Color, Position};
 
-use super::describe_game::{NO_MOVE_BYTE, StoredGame};
-use super::encode_tags;
+use super::describe_game::{NO_MOVE_BYTE, StoredGame, StoredRow};
 use super::error::StoreError;
+use super::replay_game;
 use super::sort_moves;
-
-/// Decodes a tag blob written by the store.
-pub fn decode_tags(bytes: &[u8]) -> Result<Vec<Tag>, StoreError> {
-    encode_tags::decode_tags_inner(bytes)
-}
-
-/// Decodes one stored row to PGN without rebuilding a game tree.
-pub fn decode_stored_pgn(
-    tags_blob: &[u8],
-    moves: &[u8],
-    movetext: Option<&str>,
-    outcome: Outcome,
-) -> Result<String, StoreError> {
-    let decoded_tags = encode_tags::decode_tags_inner(tags_blob)?;
-    decode_parts(&decoded_tags, moves, movetext, outcome)
-}
 
 impl StoredGame {
     /// Writes the stored game back as PGN with everything the parser kept.
     pub fn to_pgn(&self) -> Result<String, StoreError> {
-        decode_parts(
-            &self.tags,
-            &self.moves,
-            self.movetext.as_deref(),
-            self.outcome,
-        )
+        let tags = self.tags()?;
+        format_stored(&tags, &self.moves, self.movetext.as_deref(), self.outcome)
     }
 
     /// Rebuilds the parsed game tree from this stored game.
     pub fn to_tree(&self) -> Result<GameTree, StoreError> {
-        let pgn = self.to_pgn()?;
-        Ok(parse_game(&pgn).tree)
+        Ok(parse_game(&self.to_pgn()?).tree)
+    }
+
+    /// Replays the main line and returns distinct positions in order.
+    pub fn positions(&self) -> Result<Vec<super::StoredPosition>, StoreError> {
+        replay_game::replay_stored(self)
     }
 }
 
-fn decode_parts(
+impl StoredRow {
+    /// Writes the stored row back as PGN with everything the parser kept.
+    pub fn to_pgn(&self) -> Result<String, StoreError> {
+        let tags = self.tags()?;
+        format_stored(
+            &tags,
+            &self.moves,
+            self.movetext.as_deref(),
+            self.columns.outcome,
+        )
+    }
+
+    /// Rebuilds the parsed game tree from this stored row.
+    pub fn to_tree(&self) -> Result<GameTree, StoreError> {
+        Ok(parse_game(&self.to_pgn()?).tree)
+    }
+
+    /// Replays the main line and returns distinct positions in order.
+    pub fn positions(&self) -> Result<Vec<super::StoredPosition>, StoreError> {
+        let tags = self.tags()?;
+        replay_game::replay_positions(&tags, &self.moves)
+    }
+}
+
+fn format_stored(
     tags: &[Tag],
     moves: &[u8],
     movetext: Option<&str>,
     outcome: Outcome,
 ) -> Result<String, StoreError> {
-    let header = kingfisher_domain::write_pgn::format_tag_header(tags);
+    let header = format_tag_header(tags);
     match movetext {
         Some(text) => Ok(format!("{header}{text}")),
         None => build_plain_pgn(&header, moves, outcome),

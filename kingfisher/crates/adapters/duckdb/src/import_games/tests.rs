@@ -10,7 +10,7 @@ use kingfisher_app::import_games::{
 };
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_domain::game_tree::Outcome;
-use kingfisher_domain::parse_pgn::{parse_game, split_games};
+use kingfisher_domain::parse_pgn::parse_game;
 use tempfile::tempdir;
 
 use super::DuckDbImporter;
@@ -63,43 +63,47 @@ fn scalar(database: &Path, sql: &str) -> i64 {
     connection.query_row(sql, [], |row| row.get(0)).unwrap()
 }
 
-fn info_value(database: &Path, name: &str) -> Option<String> {
-    let outcome = open_database(database).unwrap();
-    let database = outcome.into_database();
-    let connection = database.connection().unwrap();
-    store_schema::read_info(&connection, name).unwrap()
-}
-
-fn all_position_hashes(database: &Path) -> Vec<u32> {
-    let outcome = open_database(database).unwrap();
-    let database = outcome.into_database();
-    let connection = database.connection().unwrap();
-    let mut statement = connection.prepare("SELECT hash FROM positions;").unwrap();
-    statement
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .collect::<Result<Vec<u32>, _>>()
-        .unwrap()
-}
-
 fn exported_pgn(database: &Path) -> Vec<String> {
     let outcome = open_database(database).unwrap();
     let database = outcome.into_database();
     let connection = database.connection().unwrap();
     let mut statement = connection
-        .prepare("SELECT tags, moves, movetext, result FROM games ORDER BY id;")
+        .prepare(
+            "SELECT white, white_rating, white_title, black, black_rating, black_title,
+                    event, site, round, date, date_key, time_control, start_fen,
+                    moves, tag_names, tag_values, movetext, result
+             FROM games ORDER BY id;",
+        )
         .unwrap();
     let mut rows = statement.query([]).unwrap();
     let mut games = Vec::new();
     while let Some(row) = rows.next().unwrap() {
-        let tags: Vec<u8> = row.get(0).unwrap();
-        let moves: Vec<u8> = row.get(1).unwrap();
-        let movetext: Option<String> = row.get(2).unwrap();
-        let result: String = row.get(3).unwrap();
+        let result: String = row.get(17).unwrap();
         let outcome = Outcome::from_token(result.trim()).unwrap_or(Outcome::Unknown);
-        games.push(
-            store_game::decode_stored_pgn(&tags, &moves, movetext.as_deref(), outcome).unwrap(),
-        );
+        let columns = store_game::StoredColumns {
+            white: row.get(0).unwrap(),
+            white_rating: row.get(1).unwrap(),
+            white_title: row.get(2).unwrap(),
+            black: row.get(3).unwrap(),
+            black_rating: row.get(4).unwrap(),
+            black_title: row.get(5).unwrap(),
+            event: row.get(6).unwrap(),
+            site: row.get(7).unwrap(),
+            round: row.get(8).unwrap(),
+            date: row.get(9).unwrap(),
+            date_key: row.get(10).unwrap(),
+            time_control: row.get(11).unwrap(),
+            start_fen: row.get(12).unwrap(),
+            outcome,
+        };
+        let stored = store_game::StoredRow {
+            columns,
+            moves: row.get(13).unwrap(),
+            tag_names: row.get(14).unwrap(),
+            tag_values: row.get(15).unwrap(),
+            movetext: row.get(16).unwrap(),
+        };
+        games.push(stored.to_pgn().unwrap());
     }
     games
 }
@@ -187,65 +191,6 @@ fn assert_sorted_hashes(db: &Path) {
 }
 
 #[test]
-fn a_small_import_appends_one_sorted_run_and_keeps_the_run_count() {
-    let dir = tempdir().unwrap();
-    let db = dir.path().join("runs.duckdb");
-    create_database(&db);
-    let first = source(dir.path(), "first.pgn", &distinct_games(10));
-    let mut events = Vec::new();
-    import(&db, &[first], &Cancel::new(), &mut events).unwrap();
-    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("1"));
-    let second = source(dir.path(), "second.pgn", "[White \"C\"]\n\n1. c4 c5 *\n");
-    import(&db, &[second], &Cancel::new(), &mut events).unwrap();
-    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("2"));
-}
-
-#[test]
-fn more_than_sixteen_runs_are_compacted_into_one_sorted_run() {
-    let dir = tempdir().unwrap();
-    let db = dir.path().join("compact-runs.duckdb");
-    create_database(&db);
-    let mut events = Vec::new();
-    let first = source(dir.path(), "base.pgn", &distinct_games(100));
-    import(&db, &[first], &Cancel::new(), &mut events).unwrap();
-    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("1"));
-    for index in 1..=15_u32 {
-        let pgn = format!("[White \"P{index}\"]\n\n1. d4 *");
-        let file = source(dir.path(), &format!("game-{index}.pgn"), &pgn);
-        import(&db, &[file], &Cancel::new(), &mut events).unwrap();
-        assert_eq!(
-            info_value(&db, "position_runs").as_deref(),
-            Some((index + 1).to_string().as_str()),
-            "after {index} extra imports"
-        );
-    }
-    let last = source(dir.path(), "game-16.pgn", "[White \"P16\"]\n\n1. c4 *");
-    import(&db, &[last], &Cancel::new(), &mut events).unwrap();
-    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("1"));
-    let hashes = all_position_hashes(&db);
-    assert!(hashes.windows(2).all(|pair| pair[0] <= pair[1]));
-}
-
-#[test]
-fn more_than_a_quarter_new_positions_are_compacted_into_one_sorted_run() {
-    let dir = tempdir().unwrap();
-    let db = dir.path().join("compact-ratio.duckdb");
-    create_database(&db);
-    let mut events = Vec::new();
-    let first = source(dir.path(), "small.pgn", "1. e4 *");
-    import(&db, &[first], &Cancel::new(), &mut events).unwrap();
-    let second = source(
-        dir.path(),
-        "bigger.pgn",
-        "[White \"B\"]\n\n1. d4 d5 2. c4 e6 *",
-    );
-    import(&db, &[second], &Cancel::new(), &mut events).unwrap();
-    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("1"));
-    let hashes = all_position_hashes(&db);
-    assert!(hashes.windows(2).all(|pair| pair[0] <= pair[1]));
-}
-
-#[test]
 fn an_oversized_game_is_reported_damaged_and_streaming_continues() {
     use std::time::{Duration, Instant};
     let dir = tempdir().unwrap();
@@ -303,64 +248,6 @@ fn decoding_eight_megabytes_of_invalid_bytes_is_linear() {
     );
     assert_eq!(out.chars().count(), bytes.len());
     assert!(out.chars().all(|ch| ch == 'à'));
-}
-
-#[test]
-fn a_repeated_import_compacts_runs_left_by_an_interrupted_import() {
-    let dir = tempdir().unwrap();
-    let db = dir.path().join("interrupted.duckdb");
-    create_database(&db);
-    let moves = [
-        "1. e4 *",
-        "1. d4 *",
-        "1. c4 *",
-        "1. Nf3 *",
-        "1. g3 *",
-        "1. b3 *",
-        "1. f4 *",
-        "1. Nc3 *",
-        "1. e4 e5 *",
-        "1. d4 d5 *",
-    ];
-    let mut text = String::new();
-    for index in 0..17_usize {
-        let movetext = moves[index % moves.len()];
-        text.push_str(&format!("[White \"W{index}\"]\n\n{movetext}\n\n"));
-    }
-    let file = source(dir.path(), "interrupted.pgn", &text);
-    write_unfinished_runs(&db, &text);
-    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("17"));
-    let mut events = Vec::new();
-    let summary = import(
-        &db,
-        std::slice::from_ref(&file),
-        &Cancel::new(),
-        &mut events,
-    )
-    .unwrap();
-    assert_eq!(summary.games, 0);
-    assert_eq!(summary.skipped_games, 17);
-    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("1"));
-    let hashes = all_position_hashes(&db);
-    assert!(hashes.windows(2).all(|pair| pair[0] <= pair[1]));
-}
-
-fn write_unfinished_runs(db: &Path, text: &str) {
-    let outcome = open_database(db).unwrap();
-    let database = outcome.into_database();
-    let session = database.write_session().unwrap();
-    let mut writer = super::write_batch::BatchWriter::new(session.connection(), db).unwrap();
-    let cancel = Cancel::new();
-    let mut stats = super::write_batch::ImportStats::default();
-    for (index, range) in split_games(text).into_iter().enumerate() {
-        let raw = [super::read_games::RawGame {
-            text: text[range].to_owned(),
-            offset: 0,
-            too_large: false,
-        }];
-        let prepared = super::parse_batch::parse_batch(&raw, index as u64 + 1, &cancel).unwrap();
-        writer.write_batch(&prepared, &cancel, &mut stats).unwrap();
-    }
 }
 
 #[test]
@@ -431,6 +318,128 @@ fn cancelling_during_the_sorting_phase_is_prompt() {
         "cancel took {elapsed:?}, result {result:?}"
     );
     assert_eq!(result, Err(ImportGamesError::Cancelled));
+}
+
+#[test]
+fn cancelling_the_index_phase_keeps_all_games_and_a_repeat_completes_the_index() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("cancel-index.duckdb");
+    create_database(&db);
+    let mut text = String::new();
+    for index in 0..40 {
+        text.push_str(&format!("[Event \"E{index}\"]\n\n1. e4 *\n\n"));
+    }
+    let file = source(dir.path(), "games.pgn", &text);
+    let cancel = Cancel::new();
+    let request = ImportRequest {
+        database: db.clone(),
+        sources: vec![file.clone()],
+    };
+    let mut on_event = |event: ImportEvent| {
+        if let ImportEvent::Progress(progress) = event
+            && progress.phase == ImportPhase::Sorting
+        {
+            cancel.cancel();
+        }
+    };
+    let result = DuckDbImporter::new().import_games(ImportJob {
+        request: &request,
+        cancel: &cancel,
+        on_event: &mut on_event,
+    });
+    assert_eq!(result, Err(ImportGamesError::Cancelled));
+    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM games;"), 40);
+    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM positions;"), 0);
+    let outcome = open_database(&db).unwrap();
+    assert_eq!(outcome.database().position_index_boundary().unwrap(), 0);
+    drop(outcome);
+    let mut events = Vec::new();
+    let summary = import(&db, &[file], &Cancel::new(), &mut events).unwrap();
+    assert_eq!(summary.games, 0);
+    assert_eq!(summary.skipped_games, 40);
+    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM positions;"), 80);
+    let outcome = open_database(&db).unwrap();
+    assert_eq!(outcome.database().position_index_boundary().unwrap(), 40);
+}
+
+#[test]
+fn a_missing_index_is_completed_by_the_public_function_without_reimporting() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("complete-index.duckdb");
+    create_database(&db);
+    let file = source(dir.path(), "games.pgn", "1. e4 *\n\n1. d4 *\n");
+    let mut events = Vec::new();
+    import(&db, &[file], &Cancel::new(), &mut events).unwrap();
+    {
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute_batch(
+                "DELETE FROM positions;
+                 UPDATE db_info SET value = '1' WHERE name = 'positions_through_game';
+                 CHECKPOINT;",
+            )
+            .unwrap();
+    }
+    let outcome = open_database(&db).unwrap();
+    assert_eq!(outcome.database().position_index_boundary().unwrap(), 1);
+    drop(outcome);
+    super::complete_position_index(&db, &Cancel::new()).unwrap();
+    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM positions;"), 2);
+    let outcome = open_database(&db).unwrap();
+    assert_eq!(outcome.database().position_index_boundary().unwrap(), 2);
+}
+
+#[test]
+fn two_concurrent_importers_keep_ids_and_fingerprints_unique() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("concurrent-import.duckdb");
+    create_database(&db);
+    let first = source(dir.path(), "first.pgn", &distinct_games(30));
+    let second = source(
+        dir.path(),
+        "second.pgn",
+        "[White \"Other\"]\n\n1. c4 *\n\n[White \"Next\"]\n\n1. f4 *\n",
+    );
+    let first_db = db.clone();
+    let second_db = db.clone();
+    let one = std::thread::spawn(move || {
+        let mut events = Vec::new();
+        import(&first_db, &[first], &Cancel::new(), &mut events).unwrap()
+    });
+    let two = std::thread::spawn(move || {
+        let mut events = Vec::new();
+        import(&second_db, &[second], &Cancel::new(), &mut events).unwrap()
+    });
+    assert_eq!(one.join().unwrap().games + two.join().unwrap().games, 32);
+    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM games;"), 32);
+    assert_eq!(scalar(&db, "SELECT COUNT(DISTINCT id) FROM games;"), 32);
+    assert_eq!(
+        scalar(&db, "SELECT COUNT(DISTINCT fingerprint) FROM games;"),
+        32
+    );
+}
+
+#[test]
+fn the_schema_has_no_primary_key_and_no_art_index() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("schema.duckdb");
+    create_database(&db);
+    let connection = Connection::open(&db).unwrap();
+    let primary_keys: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM duckdb_constraints
+             WHERE table_name IN ('games', 'positions') AND constraint_type = 'PRIMARY KEY';",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(primary_keys, 0);
+    let indexes: i64 = connection
+        .query_row("SELECT COUNT(*) FROM duckdb_indexes();", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(indexes, 0);
 }
 
 #[test]
@@ -937,44 +946,41 @@ fn open_outcome_newer_format_is_rejected_for_import_and_writable_works() {
 }
 
 #[test]
-fn writer_sorting_refuses_a_cancelled_job_and_sorts_when_allowed() {
+fn completing_the_index_reports_boundary_and_rejects_cancelled_job() {
     let dir = tempdir().unwrap();
-    let db = dir.path().join("sort.duckdb");
+    let db = dir.path().join("index.duckdb");
     create_database(&db);
     let file = source(
         dir.path(),
-        "sort.pgn",
+        "index.pgn",
         "[White \"A\"]\n\n1. e4 e5 *\n\n[White \"B\"]\n\n1. d4 d5 *\n",
     );
     let mut events = Vec::new();
     import(&db, &[file], &Cancel::new(), &mut events).unwrap();
-    let connection = Connection::open(&db).unwrap();
+    let outcome = open_database(&db).unwrap();
+    assert_eq!(outcome.database().position_index_boundary().unwrap(), 2);
+    assert_eq!(
+        crate::open_database::position_index_boundary(outcome.database()).unwrap(),
+        2
+    );
+    drop(outcome);
+    {
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute_batch(
+                "DELETE FROM positions; UPDATE db_info SET value = '0' WHERE name = 'positions_through_game'; CHECKPOINT;",
+            )
+            .unwrap();
+    }
     let cancel = Cancel::new();
     cancel.cancel();
     assert!(matches!(
-        super::write_batch::sort_positions(&connection, &db, &cancel),
+        super::complete_position_index(&db, &cancel),
         Err(ImportGamesError::Cancelled)
     ));
-    super::write_batch::sort_positions(&connection, &db, &Cancel::new()).unwrap();
-    super::write_batch::checkpoint(&connection, &db).unwrap();
-    check_database_error_mapping(&connection, &db);
-}
-
-fn check_database_error_mapping(connection: &Connection, db: &std::path::Path) {
-    let bad = connection.execute_batch("NOT VALID SQL;").unwrap_err();
-    let mapped = super::run_import::map_database_error(db, &bad);
-    assert!(matches!(mapped, ImportGamesError::DatabaseFailed(_)));
-    assert!(mapped.to_string().contains("NOT VALID"));
-    let cases = [
-        ("no space left on device", "DiskFull"),
-        ("could not set lock on file", "Locked"),
-        ("permission denied", "ReadOnlyFolder"),
-    ];
-    for (message, expected) in cases {
-        let error = duckdb::Error::InvalidPath(std::path::PathBuf::from(message));
-        let mapped = super::run_import::map_database_error(db, &error);
-        assert!(format!("{mapped:?}").contains(expected));
-    }
+    super::complete_position_index(&db, &Cancel::new()).unwrap();
+    let outcome = open_database(&db).unwrap();
+    assert_eq!(outcome.database().position_index_boundary().unwrap(), 2);
 }
 
 #[test]

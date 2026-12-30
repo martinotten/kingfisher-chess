@@ -5,7 +5,7 @@ use kingfisher_domain::write_pgn::{PgnOptions, write_pgn};
 use proptest::prelude::*;
 use shakmaty::{Chess, Move, Position, Square};
 
-use super::{StoreError, decode_stored_pgn, decode_tags, encode_parsed_tree, position_hash};
+use super::{StoreError, StoredColumns, StoredRow, encode_parsed_tree, encode_tags, position_hash};
 
 fn encode_pgn(pgn: &str) -> Result<super::StoredGame, StoreError> {
     let parsed = parse_game(pgn);
@@ -120,11 +120,12 @@ fn check_plain_tags(stored: &super::StoredGame) {
 }
 
 fn check_plain_positions(stored: &super::StoredGame) {
-    assert_eq!(stored.positions.len(), 5);
+    let positions = stored.positions().unwrap();
+    assert_eq!(positions.len(), 5);
     assert_eq!(position_hash(&Chess::default()), 0x1691_fc9c);
-    assert_eq!(stored.positions[0].hash, position_hash(&Chess::default()));
-    assert_eq!(stored.positions[0].next_move, stored.moves[0]);
-    assert_eq!(stored.positions[4].next_move, super::NO_MOVE_BYTE);
+    assert_eq!(positions[0].hash, position_hash(&Chess::default()));
+    assert_eq!(positions[0].next_move, stored.moves[0]);
+    assert_eq!(positions[4].next_move, super::NO_MOVE_BYTE);
 }
 
 #[test]
@@ -148,9 +149,10 @@ fn filter_columns_use_the_first_tag_and_parse_dates() {
 
 fn check_white_columns(stored: &super::StoredGame) {
     assert_eq!(stored.white.as_deref(), Some("First"));
-    assert_eq!(stored.tags.len(), 12);
-    assert_eq!(stored.tags[3].value, "First");
-    assert_eq!(stored.tags[4].value, "Second");
+    let tags = stored.tags().unwrap();
+    assert_eq!(tags.len(), 12);
+    assert_eq!(tags[3].value, "First");
+    assert_eq!(tags[4].value, "Second");
     assert_eq!(stored.white_title.as_deref(), Some("GM"));
     assert_eq!(stored.white_rating, None);
     assert_eq!(
@@ -232,7 +234,7 @@ fn null_moves_and_repeated_positions_are_stored() {
     let repeated = parse_game("1. Nf3 Nf6 2. Ng1 Ng8 *");
     let stored = encode_parsed_tree(&repeated.tree).unwrap();
     assert_eq!(stored.moves.len(), 4);
-    assert_eq!(stored.positions.len(), 4);
+    assert_eq!(stored.positions().unwrap().len(), 4);
     assert_eq!(stored.to_tree().unwrap(), repeated.tree);
 }
 
@@ -296,13 +298,59 @@ fn tags_blob_keeps_nul_emoji_newlines_and_duplicates() {
         '\0'
     );
     let stored = encode_pgn(&pgn).unwrap();
-    let blob = stored.tags_blob();
-    let decoded = decode_tags(&blob).unwrap();
-    assert_eq!(decoded, stored.tags);
+    let decoded = stored.tags().unwrap();
+    let original = parse_game(&pgn).tree.tags().to_vec();
+    assert_eq!(decoded, original);
     assert!(decoded.iter().any(|tag| tag.value == "Zoe 😀"));
-    assert_eq!(stored.tags.len(), decoded.len());
     let reopened = parse_game(&stored.to_pgn().unwrap());
     assert_eq!(reopened.tree, parse_game(&pgn).tree);
+}
+
+#[test]
+fn tag_values_are_omitted_only_when_columns_give_the_exact_text() {
+    let plain = encode_pgn("[White \"A\"]\n\n1. e4 *").unwrap();
+    assert_eq!(plain.tag_values, vec![0]);
+    let empty = encode_pgn("[White \"\"]\n\n1. e4 *").unwrap();
+    assert_eq!(empty.tags().unwrap()[0].value, "");
+    assert_eq!(empty.tag_values, vec![0]);
+}
+
+#[test]
+fn non_exact_rating_and_date_tags_keep_their_written_text() {
+    let weird_rating = encode_pgn("[WhiteElo \"2700?\"]\n\n1. e4 *").unwrap();
+    assert_eq!(weird_rating.white_rating, None);
+    assert_ne!(weird_rating.tag_values, vec![0]);
+    assert_eq!(weird_rating.tags().unwrap()[0].value, "2700?");
+    let dash = encode_pgn("[BlackElo \"-\"]\n\n1. e4 *").unwrap();
+    assert_eq!(dash.tags().unwrap()[0].value, "-");
+    let pgn = "[Event \"E\"]\n[Site \"S\"]\n[Date \"2024.??.??\"]\n[Round \"3\"]\n\
+[White \"First\"]\n[White \"Second\"]\n[Black \"Other\"]\n[Result \"1/2\"]\n\
+[WhiteElo \"02700\"]\n[BlackElo \"2300\"]\n[WhiteTitle \"\"]\n[TimeControl \"300+3\"]\n\
+[X \"odd\"]\n\n1. e4 *";
+    let stored = encode_pgn(pgn).unwrap();
+    let decoded = stored.tags().unwrap();
+    let original = parse_game(pgn).tree.tags().to_vec();
+    assert_eq!(decoded, original);
+    assert_eq!(stored.date.as_deref(), Some("2024.??.??"));
+    assert_eq!(stored.white_rating, Some(2700));
+    assert_eq!(stored.outcome, Outcome::Unknown);
+}
+
+#[test]
+fn duplicate_and_unusual_tag_order_round_trip_through_row_blobs() {
+    let pgn = "[X1 \"1\"]\n[White \"A\"]\n[Result \"1-0\"]\n[White \"A\"]\n[Event \"\"]\n[FEN \"8/8/8/8/8/8/4K3/7k w - - 0 1\"]\n[SetUp \"1\"]\n[Date \"2024.13.40\"]\n[X1 \"1\"]\n\n1. Kd3 *";
+    let parsed = parse_game(pgn);
+    let stored = encode_parsed_tree(&parsed.tree).unwrap();
+    let row = StoredRow {
+        columns: stored.columns_value(),
+        moves: stored.moves.clone(),
+        tag_names: stored.tag_names.clone(),
+        tag_values: stored.tag_values.clone(),
+        movetext: stored.movetext.clone(),
+    };
+    assert_eq!(row.tags().unwrap(), parsed.tree.tags());
+    assert_eq!(row.to_pgn().unwrap(), stored.to_pgn().unwrap());
+    assert_eq!(parse_game(&row.to_pgn().unwrap()).tree, parsed.tree);
 }
 
 #[test]
@@ -312,32 +360,100 @@ fn damaged_tag_blobs_and_move_bytes_are_rejected() {
 }
 
 fn check_damaged_tag_blobs() {
-    let mut single_empty = vec![1, 0, 0, 0];
-    single_empty.extend_from_slice(&[0; 8]);
+    let columns = empty_columns();
+    let (names, values) =
+        encode_tags::encode_tag_blobs(&[kingfisher_domain::game_tree::Tag::new("", "")], &columns);
     assert_eq!(
-        decode_tags(&single_empty).unwrap(),
+        encode_tags::decode_tag_blobs(&names, &values, &columns).unwrap(),
         vec![kingfisher_domain::game_tree::Tag::new("", "")]
     );
-    assert_eq!(decode_tags(&[]), Err(StoreError::Damaged));
-    assert_eq!(decode_tags(&[0, 0, 0]), Err(StoreError::Damaged));
-    assert_eq!(decode_tags(&[1, 0, 0, 0]), Err(StoreError::Damaged));
-    assert_eq!(decode_tags(&[0, 0, 0, 0, 1]), Err(StoreError::Damaged));
-    let too_many = [255, 255, 255, 255];
-    assert_eq!(decode_tags(&too_many), Err(StoreError::Damaged));
-    let mut bad_text = vec![1, 0, 0, 0, 1, 0, 0, 0];
-    bad_text.extend_from_slice(&[255, 0, 0, 0, 0, 0, 0, 0]);
-    assert_eq!(decode_tags(&bad_text), Err(StoreError::Damaged));
-    let mut truncated_value = vec![1, 0, 0, 0, 0, 0, 0, 0];
-    truncated_value.extend_from_slice(&[5, 0, 0, 0, b'a']);
-    assert_eq!(decode_tags(&truncated_value), Err(StoreError::Damaged));
+    check_broken_blob_lengths(&columns);
+    check_broken_blob_markers(&names, &columns);
+}
+
+fn check_broken_blob_lengths(columns: &StoredColumns) {
+    assert_eq!(
+        encode_tags::decode_tag_blobs(&[], &[], columns),
+        Err(StoreError::Damaged)
+    );
+    assert_eq!(
+        encode_tags::decode_tag_blobs(&[0, 0, 0], &[], columns),
+        Err(StoreError::Damaged)
+    );
+    assert_eq!(
+        encode_tags::decode_tag_blobs(&[1, 0, 0, 0], &[], columns),
+        Err(StoreError::Damaged)
+    );
+    assert_eq!(
+        encode_tags::decode_tag_blobs(&[255, 255, 255, 255], &[], columns),
+        Err(StoreError::Damaged)
+    );
+    let mut bad_text_names = vec![1, 0, 0, 0, 1, 0, 0, 0];
+    bad_text_names.extend_from_slice(&[255, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        encode_tags::decode_tag_blobs(&bad_text_names, &[], columns),
+        Err(StoreError::Damaged)
+    );
+    let mut truncated = vec![1, 0, 0, 0, 5, 0, 0, 0, b'a'];
+    assert_eq!(
+        encode_tags::decode_tag_blobs(&truncated, &[], columns),
+        Err(StoreError::Damaged)
+    );
+    truncated.truncate(6);
+    assert_eq!(
+        encode_tags::decode_tag_blobs(&truncated, &[], columns),
+        Err(StoreError::Damaged)
+    );
+}
+
+fn check_broken_blob_markers(_encoded: &[u8], columns: &StoredColumns) {
+    let names = [1, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(
+        encode_tags::decode_tag_blobs(&names, &[2], columns),
+        Err(StoreError::Damaged)
+    );
+    let values = [1, 5, 0, 0, 0, b'a'];
+    assert_eq!(
+        encode_tags::decode_tag_blobs(&names, &values, columns),
+        Err(StoreError::Damaged)
+    );
+    let mut omitted = names.to_vec();
+    omitted.extend_from_slice(&[5, 0, 0, 0, b'W', b'h', b'i', b't', b'e']);
+    assert_eq!(
+        encode_tags::decode_tag_blobs(&omitted, &[0], columns),
+        Err(StoreError::Damaged)
+    );
+}
+
+fn empty_columns() -> StoredColumns {
+    StoredColumns {
+        white: None,
+        white_rating: None,
+        white_title: None,
+        black: None,
+        black_rating: None,
+        black_title: None,
+        event: None,
+        site: None,
+        round: None,
+        date: None,
+        date_key: 0,
+        time_control: None,
+        start_fen: None,
+        outcome: Outcome::Unknown,
+    }
 }
 
 fn check_invalid_moves() {
     let empty_tags = [0_u8; 4];
-    assert_eq!(
-        decode_stored_pgn(&empty_tags, &[250], None, Outcome::Unknown),
-        Err(StoreError::InvalidMove)
-    );
+    let row = StoredRow {
+        columns: empty_columns(),
+        moves: vec![250],
+        tag_names: empty_tags.to_vec(),
+        tag_values: Vec::new(),
+        movetext: None,
+    };
+    assert_eq!(row.to_pgn(), Err(StoreError::InvalidMove));
     let mut stored = encode_pgn("1. e4 *").unwrap();
     stored.moves = vec![250];
     assert_eq!(stored.to_pgn(), Err(StoreError::InvalidMove));
@@ -449,7 +565,10 @@ fn apply_play(editor: &mut Editor, index: u16) {
     };
     let moves: Vec<Move> = node.position().legal_moves().iter().copied().collect();
     if let Some(mv) = moves.get(usize::from(index) % moves.len().max(1)).copied() {
-        drop(editor.apply(Edit::Play(Step::Move(mv))));
+        drop(editor.apply(Edit::Play {
+            step: Step::Move(mv),
+            place: kingfisher_domain::edit_tree::PlayPlace::Variation,
+        }));
     }
 }
 
@@ -460,7 +579,10 @@ fn apply_null(editor: &mut Editor) {
         .node(selected)
         .is_some_and(|node| node.position().is_check());
     if !checked {
-        drop(editor.apply(Edit::Play(Step::Null)));
+        drop(editor.apply(Edit::Play {
+            step: Step::Null,
+            place: kingfisher_domain::edit_tree::PlayPlace::Variation,
+        }));
     }
 }
 

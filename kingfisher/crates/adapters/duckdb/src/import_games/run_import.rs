@@ -90,7 +90,8 @@ fn run_sources(
             }
         }
     }
-    writer.finish(state.cancel, &mut || state.report_sorting())?;
+    state.report_sorting();
+    super::build_index::build_missing(connection, &request.database, state.cancel)?;
     write_batch::checkpoint(connection, &request.database)?;
     state.finish_progress();
     Ok(ImportSummary {

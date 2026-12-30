@@ -1,33 +1,32 @@
-//! Encoding a parsed game into filter columns, move bytes and positions.
+//! Encoding a parsed game into filter columns, move bytes and tag blobs.
 
-use std::collections::HashSet;
-
-use kingfisher_domain::game_tree::{GameTree, Node, NodeId, Outcome, Step};
+use kingfisher_domain::game_tree::{GameTree, Node, Outcome, Step};
 use kingfisher_domain::parse_pgn::start_from_tags;
 use kingfisher_domain::write_pgn::{PgnOptions, format_tree_header, write_pgn};
 use sha2::{Digest, Sha256};
-use shakmaty::zobrist::Zobrist64;
-use shakmaty::{Chess, EnPassantMode, Position};
+use shakmaty::{Chess, Position};
 
-use super::describe_game::{NO_MOVE_BYTE, StoredGame, StoredPosition};
+use super::describe_game::{NO_MOVE_BYTE, StoredColumns, StoredGame};
 use super::encode_tags;
 use super::error::StoreError;
 use super::read_columns;
 use super::sort_moves;
 
-/// Encodes a tree that already came from [`parse_game`].
+/// Encodes a tree that already came from [`parse_game`](kingfisher_domain::parse_pgn::parse_game).
 pub fn encode_parsed_tree(tree: &GameTree) -> Result<StoredGame, StoreError> {
     let columns =
         read_columns::extract(tree.tags(), tree.start().is_standard(), tree.start().fen());
-    let (moves, positions) = encode_main_line(tree)?;
+    let outcome = tree.outcome();
+    let stored_columns = stored_columns(&columns, outcome);
+    let moves = encode_main_line(tree)?;
     let movetext = if is_plain(tree) {
         None
     } else {
         Some(extract_movetext(tree))
     };
-    let blob = encode_tags::encode_tags(tree.tags());
-    let outcome = tree.outcome();
-    let fingerprint = fingerprint(outcome, &blob, &moves, movetext.as_deref());
+    let (tag_names, tag_values) = encode_tags::encode_tag_blobs(tree.tags(), &stored_columns);
+    let full_tags = encode_tags::encode_full_tags(tree.tags());
+    let fingerprint = fingerprint(outcome, &full_tags, &moves, movetext.as_deref());
     let ply_count = u32::try_from(moves.len()).map_err(|_| StoreError::Damaged)?;
     Ok(StoredGame {
         white: columns.white,
@@ -45,50 +44,52 @@ pub fn encode_parsed_tree(tree: &GameTree) -> Result<StoredGame, StoreError> {
         ply_count,
         start_fen: columns.start_fen,
         moves,
-        tags: tree.tags().to_vec(),
+        tag_names,
+        tag_values,
         movetext,
         outcome,
         fingerprint,
-        positions,
     })
+}
+
+fn stored_columns(columns: &read_columns::Columns, outcome: Outcome) -> StoredColumns {
+    StoredColumns {
+        white: columns.white.clone(),
+        white_rating: columns.white_rating,
+        white_title: columns.white_title.clone(),
+        black: columns.black.clone(),
+        black_rating: columns.black_rating,
+        black_title: columns.black_title.clone(),
+        event: columns.event.clone(),
+        site: columns.site.clone(),
+        round: columns.round.clone(),
+        date: columns.date.clone(),
+        date_key: columns.date_key,
+        time_control: columns.time_control.clone(),
+        start_fen: columns.start_fen.clone(),
+        outcome,
+    }
 }
 
 /// Truncated 32-bit Zobrist hash of a position, ignoring the clocks.
 pub fn position_hash(position: &Chess) -> u32 {
-    full_position_hash(position) as u32
+    position
+        .zobrist_hash::<shakmaty::zobrist::Zobrist64>(shakmaty::EnPassantMode::Legal)
+        .0 as u32
 }
 
-fn full_position_hash(position: &Chess) -> u64 {
-    position.zobrist_hash::<Zobrist64>(EnPassantMode::Legal).0
-}
-
-fn encode_main_line(tree: &GameTree) -> Result<(Vec<u8>, Vec<StoredPosition>), StoreError> {
-    let ids: Vec<NodeId> = tree.main_line().collect();
-    let mut moves = Vec::with_capacity(ids.len().saturating_sub(1));
-    let mut positions = Vec::with_capacity(ids.len());
-    let mut seen = HashSet::with_capacity(ids.len());
-    for (index, id) in ids.iter().enumerate() {
-        let node = tree.node(*id).ok_or(StoreError::Damaged)?;
-        let next_byte = match ids.get(index + 1) {
-            Some(child_id) => {
-                let child = tree.node(*child_id).ok_or(StoreError::Damaged)?;
-                let step = child.step().ok_or(StoreError::Damaged)?;
-                let byte = encode_step(node.position(), step)?;
-                moves.push(byte);
-                byte
-            }
-            None => NO_MOVE_BYTE,
-        };
-        let hash = full_position_hash(node.position());
-        // A repeated position keeps the next move of its first occurrence.
-        if seen.insert(hash) {
-            positions.push(StoredPosition {
-                hash: hash as u32,
-                next_move: next_byte,
-            });
-        }
+fn encode_main_line(tree: &GameTree) -> Result<Vec<u8>, StoreError> {
+    let mut ids = tree.main_line();
+    let mut previous = ids.next().ok_or(StoreError::Damaged)?;
+    let mut moves = Vec::new();
+    for current in ids {
+        let node = tree.node(previous).ok_or(StoreError::Damaged)?;
+        let child = tree.node(current).ok_or(StoreError::Damaged)?;
+        let step = child.step().ok_or(StoreError::Damaged)?;
+        moves.push(encode_step(node.position(), step)?);
+        previous = current;
     }
-    Ok((moves, positions))
+    Ok(moves)
 }
 
 fn encode_step(position: &Chess, step: Step) -> Result<u8, StoreError> {

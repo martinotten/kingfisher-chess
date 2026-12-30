@@ -118,6 +118,15 @@ fn update_blank(line_blank: bool, ch: char) -> bool {
     }
 }
 
+/// The fallback start position used when the header start is invalid.
+pub fn fallback_start_from_tags(tags: &[Tag]) -> StartPosition {
+    let variant = tags
+        .iter()
+        .find(|tag| tag.name == "Variant")
+        .map(|tag| (tag.value.clone(), 0_usize));
+    fallback_start(variant.as_ref())
+}
+
 /// Builds the start position from the first `Variant` and `FEN` tags.
 ///
 /// Returns `None` when the variant is unsupported or the FEN is invalid.

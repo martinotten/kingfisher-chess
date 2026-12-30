@@ -13,7 +13,7 @@ workspace = true
 kingfisher-app.workspace = true
 kingfisher-domain.workspace = true
 bzip2.workspace = true
-duckdb.workspace = true
+duckdb = { workspace = true, features = ["appender-arrow"] }
 flate2.workspace = true
 sha2.workspace = true
 shakmaty.workspace = true

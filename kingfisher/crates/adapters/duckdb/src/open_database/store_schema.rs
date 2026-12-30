@@ -11,8 +11,7 @@ use super::error::OpenError;
 pub const CURRENT_FORMAT_VERSION: u32 = 1;
 
 pub(crate) const FORMAT_VERSION_KEY: &str = "format_version";
-pub(crate) const POSITION_RUNS_KEY: &str = "position_runs";
-pub(crate) const POSITION_ROWS_KEY: &str = "position_rows";
+pub(crate) const POSITIONS_THROUGH_KEY: &str = "positions_through_game";
 
 const SCHEMA_SQL: &str = "
 CREATE TABLE db_info (
@@ -20,7 +19,7 @@ CREATE TABLE db_info (
     value VARCHAR NOT NULL
 );
 CREATE TABLE games (
-    id UINTEGER PRIMARY KEY,
+    id UINTEGER NOT NULL,
     fingerprint UBIGINT NOT NULL,
     white VARCHAR,
     white_rating INTEGER,
@@ -38,14 +37,14 @@ CREATE TABLE games (
     ply_count UINTEGER,
     start_fen VARCHAR,
     moves BLOB NOT NULL,
-    tags BLOB NOT NULL,
+    tag_names BLOB NOT NULL,
+    tag_values BLOB NOT NULL,
     movetext VARCHAR
 );
-CREATE INDEX games_fingerprint_index ON games(fingerprint);
 CREATE TABLE positions (
     hash UINTEGER NOT NULL,
-    game_id UINTEGER NOT NULL,
-    next_move UTINYINT NOT NULL
+    next_move UTINYINT NOT NULL,
+    game_id UINTEGER NOT NULL
 );
 ";
 
@@ -69,12 +68,13 @@ pub(crate) const GAME_COLUMNS: &[&str] = &[
     "ply_count",
     "start_fen",
     "moves",
-    "tags",
+    "tag_names",
+    "tag_values",
     "movetext",
 ];
 
 /// Columns of the `positions` table in append order.
-pub(crate) const POSITION_COLUMNS: &[&str] = &["hash", "game_id", "next_move"];
+pub(crate) const POSITION_COLUMNS: &[&str] = &["hash", "next_move", "game_id"];
 
 /// Creates the empty database layout and its metadata.
 pub(crate) fn create_schema(
@@ -89,7 +89,8 @@ pub(crate) fn create_schema(
         &CURRENT_FORMAT_VERSION.to_string(),
     )?;
     write_info(connection, "title", title)?;
-    write_info(connection, "description", description)
+    write_info(connection, "description", description)?;
+    write_info(connection, POSITIONS_THROUGH_KEY, "0")
 }
 
 /// Writes or replaces one metadata value.
@@ -136,6 +137,13 @@ pub(crate) fn table_exists(connection: &Connection, name: &str) -> duckdb::Resul
         |row| row.get(0),
     )?;
     Ok(count > 0)
+}
+
+/// Reads a metadata counter, treating missing or unreadable values as zero.
+pub(crate) fn read_counter(connection: &Connection, name: &str) -> duckdb::Result<u32> {
+    Ok(read_info(connection, name)?
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .unwrap_or(0))
 }
 
 /// Creates an appender for the `games` table.
