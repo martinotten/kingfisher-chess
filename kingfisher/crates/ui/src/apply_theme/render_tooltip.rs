@@ -17,11 +17,10 @@ pub struct Tooltip {
 impl Tooltip {
     /// Creates an empty tooltip wrapper.
     pub fn new(
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
     ) -> Self {
-        let _ = cx;
         Self {
             id: id.into(),
             label: label.into(),

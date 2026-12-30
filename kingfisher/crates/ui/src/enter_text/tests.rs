@@ -948,7 +948,7 @@ async fn gpui_text_input_multiline_selection_paints_across_newlines(cx: &mut Tes
         });
     });
     assert!(!visual.read(|cx| view.read(cx).editor().selection().is_empty()));
-    let _ = bounds;
+    assert!(f32::from(bounds.size.width) > 0.0);
 }
 
 #[gpui::test]

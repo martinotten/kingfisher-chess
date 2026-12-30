@@ -2,7 +2,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Entity, Focusable, Modifiers, Render, TestAppContext, Window, div, prelude::*,
+    AnyElement, App, Context, Entity, Focusable, Modifiers, Render, TestAppContext, Window, div,
+    prelude::*,
 };
 
 use super::render_button::Button;
@@ -928,6 +929,47 @@ async fn dialog_wraps_focus_at_both_ends_with_an_opener_present(cx: &mut TestApp
     }
     visual.simulate_keystrokes("escape");
     assert_eq!(*closed.borrow(), 1);
+}
+
+fn many_dialog_actions(log: &Rc<RefCell<Option<usize>>>, cx: &mut App) -> AnyElement {
+    let mut column = div().id("many-actions").flex().flex_col();
+    for index in 0..66 {
+        let log = Rc::clone(log);
+        let action = Button::new(
+            format!("many-{index}"),
+            format!("Action {index}"),
+            ButtonKind::Secondary,
+        )
+        .on_click(move |_, _, _| *log.borrow_mut() = Some(index))
+        .render(cx);
+        column = column.child(action);
+    }
+    column.into_any_element()
+}
+
+#[gpui::test]
+async fn dialog_focus_returns_to_start_after_more_than_64_controls(cx: &mut TestAppContext) {
+    install_theme(cx);
+    let clicked = Rc::new(RefCell::new(None));
+    let clicked_log = Rc::clone(&clicked);
+    let (view, visual) = cx.add_window_view(move |_, cx| {
+        let dialog = cx.new(|cx| {
+            let content_log = Rc::clone(&clicked_log);
+            Dialog::new(cx, "deep-dialog", "Deep")
+                .content(move |_, cx| many_dialog_actions(&content_log, cx))
+        });
+        OpenerDialogView { dialog }
+    });
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.dialog
+                .update(cx, |dialog, cx| dialog.focus(window, cx));
+        });
+    });
+    visual.simulate_keystrokes("shift-tab");
+    assert!(focus_inside_opener_dialog(&view, visual));
+    visual.simulate_keystrokes("enter");
+    assert_eq!(*clicked.borrow(), Some(65));
 }
 
 #[gpui::test]

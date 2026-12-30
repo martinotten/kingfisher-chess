@@ -75,6 +75,16 @@ fn paint_square(painter: &Painter<'_>, square: Square, window: &mut Window) {
     }
 }
 
+fn inset_ring(rect: Rect, factor: f32) -> Rect {
+    let inset = rect.width * factor;
+    Rect {
+        x: rect.x + inset,
+        y: rect.y + inset,
+        width: rect.width - 2.0 * inset,
+        height: rect.height - 2.0 * inset,
+    }
+}
+
 fn paint_destination(painter: &Painter<'_>, square: Square, window: &mut Window) {
     let Some(rect) = painter.geometry.square_rect(square) else {
         return;
@@ -82,13 +92,7 @@ fn paint_destination(painter: &Painter<'_>, square: Square, window: &mut Window)
     let palette = painter.theme.palette;
     let occupied: Option<Piece> = painter.scene.board.piece_at(square);
     if occupied.is_some() {
-        let inset = rect.width * 0.06;
-        let ring = Rect {
-            x: rect.x + inset,
-            y: rect.y + inset,
-            width: rect.width - 2.0 * inset,
-            height: rect.height - 2.0 * inset,
-        };
+        let ring = inset_ring(rect, 0.06);
         paint_ring(
             bounds_of(ring, painter.origin),
             palette.board_destination,
@@ -123,13 +127,7 @@ fn paint_circle(painter: &Painter<'_>, circle: &Circle, window: &mut Window) {
     let Some(rect) = painter.geometry.square_rect(circle.square) else {
         return;
     };
-    let inset = rect.width * 0.08;
-    let ring = Rect {
-        x: rect.x + inset,
-        y: rect.y + inset,
-        width: rect.width - 2.0 * inset,
-        height: rect.height - 2.0 * inset,
-    };
+    let ring = inset_ring(rect, 0.08);
     let colour = shape_colour(circle.color, painter.theme.palette).opacity(SHAPE_ALPHA);
     paint_ring(
         bounds_of(ring, painter.origin),
@@ -162,15 +160,8 @@ fn paint_drop_target(painter: &Painter<'_>, square: Square, window: &mut Window)
     if let Some(rect) = painter.geometry.square_rect(square) {
         let bounds = bounds_of(rect, painter.origin);
         window.paint_quad(fill(bounds, painter.theme.palette.board_selected));
-        let inset = rect.width * 0.05;
-        let ring = Rect {
-            x: rect.x + inset,
-            y: rect.y + inset,
-            width: rect.width - 2.0 * inset,
-            height: rect.height - 2.0 * inset,
-        };
         paint_ring(
-            bounds_of(ring, painter.origin),
+            bounds_of(inset_ring(rect, 0.05), painter.origin),
             painter.theme.palette.focus_ring,
             rect.width * 0.06,
             window,
@@ -180,15 +171,8 @@ fn paint_drop_target(painter: &Painter<'_>, square: Square, window: &mut Window)
 
 fn paint_cursor(painter: &Painter<'_>, square: Square, window: &mut Window) {
     if let Some(rect) = painter.geometry.square_rect(square) {
-        let inset = rect.width * 0.06;
-        let ring = Rect {
-            x: rect.x + inset,
-            y: rect.y + inset,
-            width: rect.width - 2.0 * inset,
-            height: rect.height - 2.0 * inset,
-        };
         paint_ring(
-            bounds_of(ring, painter.origin),
+            bounds_of(inset_ring(rect, 0.06), painter.origin),
             painter.theme.palette.focus_ring,
             rect.width * 0.08,
             window,
