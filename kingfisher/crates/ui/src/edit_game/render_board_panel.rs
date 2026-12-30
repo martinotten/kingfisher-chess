@@ -1,0 +1,242 @@
+//! Root layout, bounds probe and board column of the game editor.
+
+use gpui::{
+    Context, Div, IntoElement, Pixels, Role, Stateful, Window, canvas, div, prelude::*, px,
+};
+use shakmaty::Color;
+
+use super::{EditGameView, GameSnapshot};
+use crate::apply_theme::Theme;
+use crate::translate_text::{Language, tr};
+
+const STACK_BREAKPOINT: f32 = 900.0;
+const PANEL_MIN_WIDTH: f32 = 320.0;
+const PLAYER_AND_ENTRY_SPACE: f32 = 220.0;
+
+struct BoardLayout {
+    width: f32,
+    height: f32,
+    stacked: bool,
+    eval_space: f32,
+}
+
+struct ContentParts {
+    board: Stateful<gpui::Div>,
+    notation: Stateful<gpui::Div>,
+    stacked: bool,
+}
+
+fn board_side_for(layout: &BoardLayout, theme: &Theme) -> f32 {
+    let margin = theme.spacing.lg * 2.0 + theme.spacing.lg;
+    if layout.stacked {
+        let by_width = (layout.width - theme.spacing.lg * 2.0 - layout.eval_space).max(200.0);
+        let by_height = (layout.height * 0.45).max(200.0);
+        by_width.min(by_height)
+    } else {
+        let by_width = (layout.width - PANEL_MIN_WIDTH - margin - layout.eval_space).max(200.0);
+        let by_height = (layout.height - PLAYER_AND_ENTRY_SPACE).max(200.0);
+        by_width.min(by_height)
+    }
+}
+
+impl EditGameView {
+    pub(crate) fn render_game(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        self.note_comment_blur(window, cx);
+        let theme = Theme::current(cx);
+        let language = Language::current(cx);
+        let viewport = window.viewport_size();
+        let staged = self.stage_layout(viewport, &theme, cx);
+        let Some(snapshot) = self.snapshot.clone() else {
+            return div().id("edit-game-missing");
+        };
+        let parts = ContentParts {
+            board: self.render_board_column(&snapshot, cx),
+            notation: self.render_notation_panel(&snapshot, cx),
+            stacked: staged.stacked,
+        };
+        let content = if parts.stacked {
+            self.stacked_content(parts, cx)
+        } else {
+            self.wide_content(parts, cx)
+        };
+        div()
+            .id("edit-game-view")
+            .debug_selector(|| "edit-game-view".to_owned())
+            .role(Role::Group)
+            .aria_label(tr!(language, "edit.view.label"))
+            .relative()
+            .size_full()
+            .bg(theme.palette.background)
+            .capture_key_down(cx.listener(Self::on_key_capture))
+            .child(self.bounds_probe())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .p(px(theme.spacing.lg))
+                    .child(content),
+            )
+            .children(self.render_context_menu(cx))
+    }
+
+    fn stage_layout(
+        &mut self,
+        viewport: gpui::Size<Pixels>,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> BoardLayout {
+        let stacked = f32::from(viewport.width) < STACK_BREAKPOINT;
+        let eval_space = if self.eval_bar.is_some() { 48.0 } else { 0.0 };
+        let layout = BoardLayout {
+            width: f32::from(viewport.width),
+            height: f32::from(viewport.height),
+            stacked,
+            eval_space,
+        };
+        let side = board_side_for(&layout, theme);
+        if (self.board_side - side).abs() > 0.5 {
+            self.board_side = side;
+            self.sync_board(cx);
+        }
+        layout
+    }
+
+    fn stacked_content(&self, parts: ContentParts, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        let theme = Theme::current(cx);
+        let analysis = self.analysis_panel.clone();
+        let panel = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w_full()
+            .gap(px(theme.spacing.lg))
+            .child(div().h(px(320.0)).flex().flex_none().child(parts.notation))
+            .children(analysis);
+        div()
+            .id("edit-game-content")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .gap(px(theme.spacing.lg))
+            .overflow_y_scroll()
+            .child(div().flex().justify_center().w_full().child(parts.board))
+            .child(panel)
+    }
+
+    fn wide_content(&self, parts: ContentParts, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        let theme = Theme::current(cx);
+        let analysis = self.analysis_panel.clone();
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .gap(px(theme.spacing.lg))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(parts.notation),
+            );
+        if analysis.is_some() {
+            panel = panel.child(analysis_slot(analysis));
+        }
+        div()
+            .id("edit-game-wide")
+            .flex()
+            .flex_row()
+            .items_start()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .gap(px(theme.spacing.lg))
+            .child(parts.board)
+            .child(panel)
+    }
+
+    fn render_board_column(
+        &self,
+        snapshot: &GameSnapshot,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let theme = Theme::current(cx);
+        let (top_color, bottom_color) = match snapshot.orientation {
+            kingfisher_app::edit_game::Orientation::White => (Color::Black, Color::White),
+            kingfisher_app::edit_game::Orientation::Black => (Color::White, Color::Black),
+        };
+        let eval_width = if self.eval_bar.is_some() { 48.0 } else { 0.0 };
+        div()
+            .id("edit-game-board-column")
+            .debug_selector(|| "edit-game-board-column".to_owned())
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing.xs))
+            .w(px(self.board_side + eval_width))
+            .flex_none()
+            .child(self.render_player_row(snapshot, top_color, cx))
+            .child(self.board_with_eval(theme))
+            .child(self.render_player_row(snapshot, bottom_color, cx))
+    }
+
+    fn board_with_eval(&self, theme: Theme) -> Div {
+        let board = div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(theme.spacing.sm));
+        if let Some(eval_bar) = &self.eval_bar {
+            return board
+                .child(div().h(px(self.board_side)).flex().child(eval_bar.clone()))
+                .child(self.board.clone());
+        }
+        board.child(self.board.clone())
+    }
+
+    fn bounds_probe(&self) -> impl IntoElement {
+        let slot = std::rc::Rc::clone(&self.bounds);
+        canvas(
+            move |bounds, _, _| {
+                *slot.borrow_mut() = Some(bounds);
+            },
+            |_, _, _, _| (),
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
+    }
+
+    pub(crate) fn local_point(&self, window_point: gpui::Point<Pixels>) -> (f32, f32) {
+        let origin = self
+            .bounds
+            .borrow()
+            .map(|bounds| (bounds.origin.x, bounds.origin.y))
+            .unwrap_or_default();
+        (
+            f32::from(window_point.x - origin.0),
+            f32::from(window_point.y - origin.1),
+        )
+    }
+}
+
+fn analysis_slot(analysis: Option<gpui::AnyView>) -> Stateful<gpui::Div> {
+    div()
+        .id("edit-analysis-slot")
+        .debug_selector(|| "edit-analysis-slot".to_owned())
+        .flex()
+        .flex_1()
+        .min_h(px(180.0))
+        .min_w_0()
+        .overflow_y_scroll()
+        .children(analysis)
+}

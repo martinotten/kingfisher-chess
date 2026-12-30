@@ -1,0 +1,643 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui::{
+    Entity, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
+};
+use kingfisher_app::edit_game::{EditedGame, Orientation};
+use kingfisher_domain::game_tree::{NodeId, Step};
+use kingfisher_domain::parse_pgn::parse_game;
+use shakmaty::Square;
+use shakmaty::san::SanPlus;
+
+use super::read_notation_lines::RowKind;
+use super::{CommandId, EditGameEvent, EditGameView, GameAccess, GameSnapshot, board_orientation};
+use crate::apply_theme::{ThemeSettings, apply_theme};
+use crate::draw_board::{BoardGeometry, Orientation as BoardOrientation};
+use crate::translate_text::Language;
+
+const GAME: &str = r#"[Event "Test"]
+[White "Garry Kasparov"]
+[Black "Veselin Topalov"]
+[WhiteElo "2812"]
+[BlackElo "2701"]
+[Result "1-0"]
+
+1. e4 {King pawn} e5 (1... c5 2. Nf3 d6 (2... Nc6)) 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 1-0
+"#;
+
+struct Fixture {
+    game: Rc<RefCell<EditedGame>>,
+    view: Entity<EditGameView>,
+    events: Rc<RefCell<Vec<EditGameEvent>>>,
+}
+
+fn open<'a>(cx: &'a mut TestAppContext, pgn: &str) -> (Fixture, &'a mut VisualTestContext) {
+    cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
+    let game = Rc::new(RefCell::new(EditedGame::from_tree(parse_game(pgn).tree)));
+    let access = test_access(Rc::clone(&game));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let events_handle = Rc::clone(&events);
+    let (view, visual) = cx.add_window_view(move |_, cx| {
+        let mut view = EditGameView::new(access, cx);
+        let events_handle = Rc::clone(&events_handle);
+        view.set_event_handler(move |event, _| events_handle.borrow_mut().push(event));
+        view
+    });
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| window.refresh());
+    focus_board(visual);
+    (Fixture { game, view, events }, visual)
+}
+
+fn test_access(game: Rc<RefCell<EditedGame>>) -> GameAccess {
+    let reader = Rc::clone(&game);
+    GameAccess::new(
+        move |_| Some(GameSnapshot::capture(&reader.borrow())),
+        move |_, change| {
+            let mut guard = game.borrow_mut();
+            change(&mut guard);
+            Some(GameSnapshot::capture(&guard))
+        },
+    )
+}
+
+fn draw(visual: &mut VisualTestContext) {
+    visual.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+}
+
+fn square(name: &str) -> Square {
+    name.parse().unwrap_or(Square::A1)
+}
+
+fn board_bounds(visual: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    visual
+        .debug_bounds("enter-move-hit")
+        .expect("the board has bounds")
+}
+
+fn square_point(
+    visual: &mut VisualTestContext,
+    orientation: BoardOrientation,
+    square: Square,
+) -> gpui::Point<gpui::Pixels> {
+    let bounds = board_bounds(visual);
+    let side = f32::from(bounds.size.width);
+    let geometry = BoardGeometry::new(side, orientation);
+    let (x, y) = geometry
+        .square_center(square)
+        .unwrap_or((side / 2.0, side / 2.0));
+    point(bounds.origin.x + px(x), bounds.origin.y + px(y))
+}
+
+fn click_square(visual: &mut VisualTestContext, orientation: BoardOrientation, name: &str) {
+    let position = square_point(visual, orientation, square(name));
+    visual.simulate_click(position, Modifiers::none());
+}
+
+fn focus_board(visual: &mut VisualTestContext) {
+    click_square(visual, BoardOrientation::WhiteBottom, "d4");
+}
+
+fn list_row_point(visual: &mut VisualTestContext, row: usize) -> gpui::Point<gpui::Pixels> {
+    let bounds = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("move list bounds");
+    point(
+        bounds.origin.x + px(40.0),
+        bounds.origin.y + px(row as f32 * 28.0 + 14.0),
+    )
+}
+
+fn click_row(visual: &mut VisualTestContext, row: usize) {
+    let position = list_row_point(visual, row);
+    visual.simulate_click(position, Modifiers::none());
+}
+
+fn row_of_node(fixture: &Fixture, visual: &mut VisualTestContext, node: NodeId) -> usize {
+    fixture
+        .view
+        .read_with(visual, |view, _| view.row_index.get(&node).copied())
+        .unwrap_or_else(|| {
+            panic!(
+                "node {node} has no row in {:?}",
+                fixture.view.read_with(visual, |view, _| view
+                    .rows
+                    .iter()
+                    .map(|row| row.node)
+                    .collect::<Vec<_>>())
+            )
+        })
+}
+
+fn node_named(game: &EditedGame, san: &str) -> NodeId {
+    let tree = game.tree();
+    let mut pending = vec![tree.root()];
+    while let Some(id) = pending.pop() {
+        let Some(node) = tree.node(id) else {
+            continue;
+        };
+        if let Some(Step::Move(mv)) = node.step() {
+            let parent = node
+                .parent()
+                .and_then(|parent| tree.node(parent))
+                .map(|item| item.position())
+                .unwrap_or_else(|| tree.start().position());
+            if SanPlus::from_move(parent.clone(), mv).to_string() == san {
+                return id;
+            }
+        }
+        pending.extend(node.children().iter().rev().copied());
+    }
+    tree.root()
+}
+
+fn root_children(game: &EditedGame) -> Vec<NodeId> {
+    game.tree()
+        .children(game.tree().root())
+        .map(|children| children.to_vec())
+        .unwrap_or_default()
+}
+
+fn comments_of(fixture: &Fixture, node: NodeId) -> Vec<String> {
+    fixture
+        .game
+        .borrow()
+        .tree()
+        .node(node)
+        .map(|node| node.comments().to_vec())
+        .unwrap_or_default()
+}
+
+fn select_path(fixture: &Fixture) -> Vec<usize> {
+    fixture.game.borrow().selected_path()
+}
+
+fn assert_opening_a11y(visual: &mut VisualTestContext) {
+    assert!(visual.debug_bounds("edit-game-view").is_some());
+    assert!(visual.debug_bounds("edit-notation-list-box").is_some());
+    let tree = visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("a11y tree");
+    for text in [
+        "\"label\": \"Game editor\"",
+        "Garry Kasparov",
+        "Veselin Topalov",
+        "(2812)",
+        "King pawn",
+        "Move 1. e4",
+        "Unread text: Zx9",
+        "Result: 1-0",
+    ] {
+        assert!(tree.contains(text), "missing {text} in {tree}");
+    }
+}
+
+fn assert_command_table(fixture: &Fixture, visual: &mut VisualTestContext) {
+    let commands = fixture
+        .view
+        .read_with(visual, |view, _| view.commands(Language::English));
+    let flip = commands
+        .iter()
+        .find(|command| command.id == CommandId::Flip)
+        .expect("flip command");
+    assert_eq!(flip.key, "F");
+    assert!(flip.enabled);
+    let names = commands.iter().map(|c| c.name).collect::<Vec<_>>();
+    assert!(names.contains(&"Delete from here"));
+    assert_eq!(fixture.game.borrow().selected_path(), Vec::<usize>::new());
+}
+
+#[gpui::test]
+async fn opening_a_game_shows_board_players_moves_comments_and_unread_text(
+    cx: &mut TestAppContext,
+) {
+    let pgn = GAME.replace("1-0\n", "Zx9 1-0\n");
+    let (fixture, visual) = open(cx, &pgn);
+    assert_opening_a11y(visual);
+    assert_command_table(&fixture, visual);
+    let label = crate::translate_text::translate(Language::English, "edit.view.label");
+    assert_eq!(label, "Game editor");
+}
+
+fn navigate_with_list_keys(fixture: &Fixture, visual: &mut VisualTestContext) {
+    let e4 = node_named(&fixture.game.borrow(), "e4");
+    let e4_row = row_of_node(fixture, visual, e4);
+    click_row(visual, e4_row);
+    assert_eq!(select_path(fixture), vec![0]);
+    visual.simulate_keystrokes("right");
+    assert_eq!(select_path(fixture), vec![0, 0]);
+    visual.simulate_keystrokes("down");
+    assert_eq!(select_path(fixture), vec![0, 1]);
+    visual.simulate_keystrokes("up");
+    assert_eq!(select_path(fixture), vec![0, 0]);
+    visual.simulate_keystrokes("left");
+    assert_eq!(select_path(fixture), vec![0]);
+}
+
+#[gpui::test]
+async fn clicking_and_keys_select_moves_navigate_variations_and_flip(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    navigate_with_list_keys(&fixture, visual);
+    visual.simulate_keystrokes("end");
+    assert_eq!(select_path(&fixture), vec![0, 0, 0, 0, 0, 0, 0, 0]);
+    visual.simulate_keystrokes("home");
+    assert_eq!(select_path(&fixture), Vec::<usize>::new());
+    visual.simulate_keystrokes("right");
+    assert_eq!(
+        fixture.game.borrow().selected(),
+        node_named(&fixture.game.borrow(), "e4")
+    );
+    visual.simulate_keystrokes("f");
+    assert_eq!(fixture.game.borrow().orientation(), Orientation::Black);
+    visual.simulate_keystrokes("f");
+    assert_eq!(fixture.game.borrow().orientation(), Orientation::White);
+    assert!(
+        fixture
+            .events
+            .borrow()
+            .contains(&EditGameEvent::PositionChanged)
+    );
+    assert_eq!(
+        board_orientation(Orientation::White),
+        BoardOrientation::WhiteBottom
+    );
+    assert_eq!(
+        board_orientation(Orientation::Black),
+        BoardOrientation::BlackBottom
+    );
+}
+
+fn play_squares(visual: &mut VisualTestContext, from: &str, to: &str) {
+    let orientation = BoardOrientation::WhiteBottom;
+    click_square(visual, orientation, from);
+    click_square(visual, orientation, to);
+}
+
+#[gpui::test]
+async fn board_moves_play_main_line_and_become_a_variation_when_needed(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. e4 *");
+    play_squares(visual, "e2", "e4");
+    assert_eq!(select_path(&fixture), vec![0]);
+    visual.simulate_keystrokes("home");
+    play_squares(visual, "d2", "d4");
+    assert_eq!(select_path(&fixture), vec![1]);
+    assert_eq!(root_children(&fixture.game.borrow()).len(), 2);
+    visual.simulate_keystrokes("home");
+    play_squares(visual, "e2", "e4");
+    assert_eq!(select_path(&fixture), vec![0]);
+    assert!(
+        fixture
+            .events
+            .borrow()
+            .contains(&EditGameEvent::ContentChanged)
+    );
+    assert_eq!(fixture.game.borrow().selected_path(), vec![0]);
+}
+
+fn right_drag(visual: &mut VisualTestContext, from: &str, to: &str) {
+    let orientation = BoardOrientation::WhiteBottom;
+    let start = square_point(visual, orientation, square(from));
+    let end = square_point(visual, orientation, square(to));
+    visual.simulate_mouse_down(start, MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_move(end, Some(MouseButton::Right), Modifiers::none());
+    visual.simulate_mouse_up(end, MouseButton::Right, Modifiers::none());
+}
+
+fn right_circle(visual: &mut VisualTestContext, at: &str) {
+    let point = square_point(visual, BoardOrientation::WhiteBottom, square(at));
+    visual.simulate_mouse_down(point, MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(point, MouseButton::Right, Modifiers::none());
+}
+
+#[gpui::test]
+async fn right_drag_and_circle_shapes_are_stored_in_the_selected_move(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.simulate_keystrokes("right");
+    let selected = fixture.game.borrow().selected();
+    right_drag(visual, "e2", "e4");
+    let comments = comments_of(&fixture, selected);
+    assert!(
+        comments.iter().any(|text| text.contains("[%cal Ge2e4]")),
+        "{comments:?}"
+    );
+    right_circle(visual, "d4");
+    let comments = comments_of(&fixture, selected);
+    assert!(
+        comments.iter().any(|text| text.contains("[%csl Gd4]")),
+        "{comments:?}"
+    );
+    let arrows = fixture
+        .view
+        .read_with(visual, |view, cx| view.board.read(cx).state().arrows.len());
+    assert_eq!(arrows, 1);
+    right_drag(visual, "e2", "e4");
+    let comments = comments_of(&fixture, selected);
+    assert!(
+        !comments.iter().any(|text| text.contains("e2e4")),
+        "{comments:?}"
+    );
+}
+
+fn glyph_present(fixture: &Fixture, node: NodeId, nag: u8) -> bool {
+    fixture
+        .game
+        .borrow()
+        .tree()
+        .node(node)
+        .is_some_and(|node| node.glyphs().iter().any(|glyph| glyph.0 == nag))
+}
+
+fn assert_glyph_cycle(fixture: &Fixture, visual: &mut VisualTestContext, selected: NodeId) {
+    for (key, nag) in [("1", 3u8), ("2", 1), ("3", 5), ("4", 6), ("5", 2), ("6", 4)] {
+        visual.simulate_keystrokes(key);
+        assert!(
+            glyph_present(fixture, selected, nag),
+            "key {key} adds glyph {nag}"
+        );
+        visual.simulate_keystrokes(key);
+        assert!(
+            !glyph_present(fixture, selected, nag),
+            "key {key} removes glyph {nag}"
+        );
+    }
+}
+
+#[gpui::test]
+async fn glyph_keys_toggle_annotations_delete_and_undo_redo(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.simulate_keystrokes("right");
+    let selected = fixture.game.borrow().selected();
+    assert_glyph_cycle(&fixture, visual, selected);
+    visual.simulate_keystrokes("1");
+    visual.simulate_keystrokes("delete");
+    assert_eq!(
+        fixture.game.borrow().selected(),
+        fixture.game.borrow().tree().root()
+    );
+    visual.simulate_keystrokes("ctrl-z");
+    assert_eq!(fixture.game.borrow().selected(), selected);
+    assert!(fixture.game.borrow().tree().node(selected).is_some());
+    visual.simulate_keystrokes("ctrl-shift-z");
+    assert_eq!(
+        fixture.game.borrow().selected(),
+        fixture.game.borrow().tree().root()
+    );
+    let commands = fixture
+        .view
+        .read_with(visual, |view, _| view.commands(Language::English));
+    let redo = commands
+        .iter()
+        .find(|c| c.id == CommandId::Redo)
+        .expect("redo");
+    assert_eq!(redo.key, "Ctrl/Cmd+Shift+Z");
+}
+
+fn right_click_row(visual: &mut VisualTestContext, row: usize) {
+    let position = list_row_point(visual, row);
+    visual.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(position, MouseButton::Right, Modifiers::none());
+}
+
+fn menu_item_center(visual: &mut VisualTestContext, id: &'static str) -> gpui::Point<gpui::Pixels> {
+    visual.debug_bounds(id).expect("menu item").center()
+}
+
+fn assert_menu_a11y(visual: &mut VisualTestContext) {
+    let tree = visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("a11y tree");
+    for text in ["Move actions", "Make main line", "Brilliant (!!)"] {
+        assert!(tree.contains(text), "{tree}");
+    }
+}
+
+#[gpui::test]
+async fn mouse_context_menu_promotes_and_makes_main_line(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let c5 = node_named(&fixture.game.borrow(), "c5");
+    let c5_row = row_of_node(&fixture, visual, c5);
+    right_click_row(visual, c5_row);
+    assert!(visual.debug_bounds("edit-context-menu").is_some());
+    assert_menu_a11y(visual);
+    let item = menu_item_center(visual, "edit-menu-make-main");
+    visual.simulate_click(item, Modifiers::none());
+    let parent = fixture
+        .game
+        .borrow()
+        .tree()
+        .node(c5)
+        .and_then(|node| node.parent())
+        .unwrap_or(fixture.game.borrow().tree().root());
+    let first = fixture
+        .game
+        .borrow()
+        .tree()
+        .children(parent)
+        .and_then(|children| children.first().copied());
+    assert_eq!(first, Some(c5));
+    assert!(visual.debug_bounds("edit-context-menu").is_none());
+}
+
+fn select_via_reload(fixture: &Fixture, visual: &mut VisualTestContext, node: NodeId) {
+    assert!(fixture.game.borrow_mut().go_to(node));
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+async fn keyboard_context_menu_closes_with_escape_and_deletes_with_enter(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let e4 = node_named(&fixture.game.borrow(), "e4");
+    select_via_reload(&fixture, visual, e4);
+    let e4_row = row_of_node(&fixture, visual, e4);
+    click_row(visual, e4_row);
+    visual.simulate_keystrokes("shift-f10");
+    assert!(visual.debug_bounds("edit-context-menu").is_some());
+    visual.simulate_keystrokes("escape");
+    assert!(visual.debug_bounds("edit-context-menu").is_none());
+    visual.simulate_keystrokes("shift-f10");
+    visual.simulate_keystrokes("down down enter");
+    assert!(visual.debug_bounds("edit-context-menu").is_none());
+    assert_eq!(
+        fixture.game.borrow().selected(),
+        fixture.game.borrow().tree().root()
+    );
+    assert!(comments_of(&fixture, e4).is_empty());
+}
+
+fn selected_comments(fixture: &Fixture, node: NodeId) -> Vec<String> {
+    comments_of(fixture, node)
+}
+
+fn open_comment_with_text(visual: &mut VisualTestContext, text: &str) {
+    visual.simulate_keystrokes("c");
+    visual.simulate_input(text);
+}
+
+#[gpui::test]
+async fn comment_escape_cancels_and_ctrl_enter_applies_as_one_undo_step(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.simulate_keystrokes("right");
+    let selected = fixture.game.borrow().selected();
+    let before = fixture.game.borrow().revision();
+    open_comment_with_text(visual, " and more");
+    assert!(visual.debug_bounds("edit-comment-editor").is_some());
+    visual.simulate_keystrokes("escape");
+    assert!(visual.debug_bounds("edit-comment-editor").is_none());
+    assert_eq!(fixture.game.borrow().revision(), before);
+    open_comment_with_text(visual, " added");
+    visual.simulate_keystrokes("ctrl-enter");
+    assert!(visual.debug_bounds("edit-comment-editor").is_none());
+    let comments = selected_comments(&fixture, selected);
+    assert!(
+        comments.iter().any(|text| text.contains("King pawn added")),
+        "{comments:?}"
+    );
+    assert_ne!(fixture.game.borrow().revision(), before);
+    visual.simulate_keystrokes("ctrl-z");
+    assert_eq!(
+        selected_comments(&fixture, selected),
+        vec!["King pawn".to_owned()]
+    );
+}
+
+fn focus_is_on_comment(fixture: &Fixture, visual: &mut VisualTestContext) -> bool {
+    visual.update(|window, cx| {
+        fixture
+            .view
+            .read(cx)
+            .comment
+            .as_ref()
+            .is_some_and(|edit| edit.input.read(cx).focus_handle(cx).is_focused(window))
+    })
+}
+
+#[gpui::test]
+async fn comment_blur_applies_and_keys_do_not_change_selection_inside_field(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.simulate_keystrokes("right");
+    visual.simulate_keystrokes("right");
+    let second = fixture.game.borrow().selected();
+    open_comment_with_text(visual, " x");
+    assert!(focus_is_on_comment(&fixture, visual));
+    visual.simulate_keystrokes("left");
+    assert_eq!(fixture.game.borrow().selected(), second);
+    draw(visual);
+    click_square(visual, BoardOrientation::WhiteBottom, "d4");
+    draw(visual);
+    visual.run_until_parked();
+    draw(visual);
+    assert!(visual.debug_bounds("edit-comment-editor").is_none());
+    let comments = selected_comments(&fixture, second);
+    assert!(
+        comments.iter().any(|text| text.contains('x')),
+        "{comments:?}"
+    );
+}
+
+fn variation_toggle_point(
+    visual: &mut VisualTestContext,
+    fixture: &Fixture,
+    c5: NodeId,
+) -> gpui::Point<gpui::Pixels> {
+    let toggle_row = fixture
+        .view
+        .read_with(visual, |view, _| {
+            view.rows
+                .iter()
+                .position(|row| row.node == Some(c5) && matches!(row.kind, RowKind::VariationStart))
+        })
+        .expect("toggle row");
+    let bounds = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("list bounds");
+    point(
+        bounds.origin.x + px(8.0 + 16.0 + 11.0),
+        bounds.origin.y + px(toggle_row as f32 * 28.0 + 14.0),
+    )
+}
+
+fn row_nodes(fixture: &Fixture, visual: &mut VisualTestContext) -> Vec<Option<NodeId>> {
+    fixture.view.read_with(visual, |view, _| {
+        view.rows.iter().map(|row| row.node).collect()
+    })
+}
+
+#[gpui::test]
+async fn collapsing_a_variation_hides_children_and_navigation_expands_it(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let c5 = node_named(&fixture.game.borrow(), "c5");
+    let variation_child = fixture
+        .game
+        .borrow()
+        .tree()
+        .children(c5)
+        .and_then(|children| children.first().copied())
+        .expect("variation child");
+    let toggle = variation_toggle_point(visual, &fixture, c5);
+    visual.simulate_click(toggle, Modifiers::none());
+    let rows = row_nodes(&fixture, visual);
+    assert!(!rows.contains(&Some(variation_child)));
+    assert!(
+        !fixture
+            .view
+            .read_with(visual, |view, _| view.row_index.contains_key(&c5))
+    );
+    let e4 = node_named(&fixture.game.borrow(), "e4");
+    let e4_row = row_of_node(&fixture, visual, e4);
+    click_row(visual, e4_row);
+    visual.simulate_keystrokes("right");
+    visual.simulate_keystrokes("down");
+    assert_eq!(fixture.game.borrow().selected(), c5);
+    let rows = row_nodes(&fixture, visual);
+    assert!(rows.contains(&Some(c5)));
+    assert!(rows.contains(&Some(variation_child)));
+    assert!(
+        !fixture
+            .view
+            .read_with(visual, |view, _| view.collapsed.contains(&c5))
+    );
+    let result_rows = fixture.view.read_with(visual, |view, _| {
+        view.rows
+            .iter()
+            .filter(|row| matches!(row.kind, RowKind::Result(_)))
+            .count()
+    });
+    assert_eq!(result_rows, 1);
+}
+
+#[gpui::test]
+async fn disabled_commands_and_missing_tab_are_handled(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "");
+    let commands = fixture
+        .view
+        .read_with(visual, |view, _| view.commands(Language::English));
+    for id in [
+        CommandId::Previous,
+        CommandId::Delete,
+        CommandId::Comment,
+        CommandId::Promote,
+    ] {
+        let entry = commands
+            .iter()
+            .find(|command| command.id == id)
+            .expect("command");
+        assert!(!entry.enabled, "{id:?} disabled at root");
+    }
+    visual.simulate_keystrokes("delete");
+    let root = fixture.game.borrow().tree().root();
+    let children = fixture
+        .game
+        .borrow()
+        .tree()
+        .children(root)
+        .map(<[NodeId]>::len);
+    assert_eq!(children, Some(0));
+    let label = crate::translate_text::translate(Language::German, "edit.view.label");
+    assert_eq!(label, "Partie-Editor");
+}

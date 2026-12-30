@@ -1,0 +1,192 @@
+//! Player names, ratings and captured material around the board.
+
+use gpui::{App, Div, Role, SharedString, Stateful, div, img, prelude::*, px};
+use kingfisher_domain::count_material::{
+    MaterialBalance, MaterialDisplay, MaterialPoints, MaterialView, count_material,
+    select_material_display,
+};
+use kingfisher_domain::game_tree::GameTree;
+use shakmaty::{Chess, Color, Piece, Role as ChessRole};
+
+use super::{EditGameView, GameSnapshot};
+use crate::apply_theme::Theme;
+use crate::draw_board::piece_image;
+use crate::translate_text::{Language, tr, tr_args};
+
+struct PlayerStyle {
+    theme: Theme,
+    language: Language,
+}
+
+fn tag_value(tree: &GameTree, name: &str) -> Option<String> {
+    tree.tags()
+        .iter()
+        .find(|tag| tag.name.eq_ignore_ascii_case(name))
+        .map(|tag| tag.value.clone())
+        .filter(|value| !value.is_empty())
+}
+
+fn player_name(tree: &GameTree, color: Color, language: Language) -> String {
+    let tag = match color {
+        Color::White => "White",
+        Color::Black => "Black",
+    };
+    tag_value(tree, tag).unwrap_or_else(|| match color {
+        Color::White => tr!(language, "edit.player.white").to_owned(),
+        Color::Black => tr!(language, "edit.player.black").to_owned(),
+    })
+}
+
+fn player_rating(tree: &GameTree, color: Color) -> Option<String> {
+    let tag = match color {
+        Color::White => "WhiteElo",
+        Color::Black => "BlackElo",
+    };
+    tag_value(tree, tag).map(|value| format!("({value})"))
+}
+
+fn material_pieces(display: &MaterialDisplay) -> Vec<ChessRole> {
+    let mut roles = Vec::new();
+    let counts = [
+        (ChessRole::Pawn, display.pawns),
+        (ChessRole::Knight, display.knights),
+        (ChessRole::Bishop, display.bishops),
+        (ChessRole::Rook, display.rooks),
+        (ChessRole::Queen, display.queens),
+    ];
+    for (role, count) in counts {
+        roles.extend(std::iter::repeat_n(role, count as usize));
+    }
+    roles
+}
+
+fn advantage_text(points: MaterialPoints) -> i32 {
+    points.0.abs()
+}
+
+fn captured_div(balance: &MaterialBalance, player: Color, style: &PlayerStyle) -> Stateful<Div> {
+    let theme = style.theme;
+    let display = select_material_display(balance, player, MaterialView::Captured);
+    let opponent = match player {
+        Color::White => Color::Black,
+        Color::Black => Color::White,
+    };
+    let mut pieces = div()
+        .flex()
+        .items_center()
+        .gap(px(1.0))
+        .px(px(2.0))
+        .rounded(px(theme.radius.xs))
+        .bg(theme.palette.board_light);
+    for role in material_pieces(&display) {
+        pieces = pieces.child(
+            img(gpui::ImageSource::Image(piece_image(Piece {
+                color: opponent,
+                role,
+            })))
+            .size(px(15.0)),
+        );
+    }
+    let mut row = div()
+        .id("edit-material-captured")
+        .flex()
+        .items_center()
+        .gap(px(theme.spacing.xs))
+        .flex_none()
+        .role(Role::Group)
+        .aria_label(tr!(style.language, "edit.material.captured"))
+        .child(pieces);
+    if let Some(points) = display.label {
+        row = row.child(
+            div()
+                .text_size(px(theme.text.sm))
+                .text_color(theme.palette.muted_text)
+                .child(format!("+{}", advantage_text(points))),
+        );
+    }
+    row
+}
+
+fn player_label(language: Language, name: &str, rating: Option<&str>) -> String {
+    if let Some(rating) = rating {
+        tr_args!(
+            language,
+            "edit.player.label_rated",
+            "name" => name,
+            "rating" => rating
+        )
+    } else {
+        tr_args!(language, "edit.player.label", "name" => name)
+    }
+}
+
+fn player_row(
+    tree: &GameTree,
+    position: &Chess,
+    color: Color,
+    style: &PlayerStyle,
+) -> Stateful<Div> {
+    let theme = style.theme;
+    let name = player_name(tree, color, style.language);
+    let rating = player_rating(tree, color);
+    let label = player_label(style.language, &name, rating.as_deref());
+    let balance = count_material(position);
+    let identity = div()
+        .flex()
+        .items_center()
+        .gap(px(theme.spacing.xs))
+        .min_w_0()
+        .flex_1()
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(theme.text.md))
+                .text_color(theme.palette.text)
+                .child(name),
+        )
+        .children(rating.map(|rating| {
+            div()
+                .flex_none()
+                .text_size(px(theme.text.sm))
+                .text_color(theme.palette.muted_text)
+                .child(rating)
+        }));
+    let debug_id = format!("edit-player-{}", color_name(color));
+    div()
+        .id(SharedString::from(debug_id.clone()))
+        .debug_selector(move || debug_id)
+        .role(Role::Group)
+        .aria_label(label)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(theme.spacing.sm))
+        .h(px(36.0))
+        .w_full()
+        .min_w_0()
+        .child(identity)
+        .child(captured_div(&balance, color, style))
+}
+
+fn color_name(color: Color) -> &'static str {
+    match color {
+        Color::White => "white",
+        Color::Black => "black",
+    }
+}
+
+impl EditGameView {
+    pub(super) fn render_player_row(
+        &self,
+        snapshot: &GameSnapshot,
+        color: Color,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let style = PlayerStyle {
+            theme: Theme::current(cx),
+            language: Language::current(cx),
+        };
+        player_row(&snapshot.tree, snapshot.position(), color, &style)
+    }
+}
