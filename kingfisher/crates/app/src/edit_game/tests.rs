@@ -374,10 +374,30 @@ fn branching_point_navigation_skips_single_child_chains() {
 fn leaf_stays_put_for_branching_point_navigation_and_branch_start_wraps_to_root() {
     let mut leaf = game_of("1. e4 *");
     leaf.go_to_path(&[0]);
-    assert_eq!(leaf.previous_branching_point(), leaf.selected());
-    assert_eq!(leaf.next_branching_point(), leaf.selected());
+    let before = leaf.selected();
+    assert_eq!(leaf.previous_branching_point(), before);
+    assert_eq!(leaf.selected(), before);
+    assert_eq!(leaf.next_branching_point(), before);
+    assert_eq!(leaf.selected(), before);
     leaf.go_to_variation_start();
     assert_eq!(leaf.selected_path(), Vec::<usize>::new());
+}
+
+#[test]
+fn branching_navigation_stops_at_non_main_branching_nodes_and_child_counts() {
+    let mut deep = game_of("1. e4 e5 (1... c5) 2. Nf3 Nc6 *");
+    deep.go_to_path(&[0, 0, 0]);
+    deep.previous_branching_point();
+    assert_eq!(deep.selected_path(), vec![0]);
+    let mut branching = game_of("1. e4 e5 (1... c5) 2. Nf3 *");
+    branching.next_branching_point();
+    assert_eq!(branching.selected_path(), vec![0]);
+    let mut root = game_of("1. e4 (1. d4) *");
+    root.next_branching_point();
+    assert_eq!(root.selected_path(), vec![0]);
+    root.go_to_start();
+    root.previous_branching_point();
+    assert_eq!(root.selected_path(), Vec::<usize>::new());
 }
 
 #[test]
@@ -639,8 +659,9 @@ fn a_valid_custom_position_builds_a_start() {
 fn replacing_the_start_position_clears_moves_and_updates_tags() {
     let mut game = game_of("[White \"A\"]\n\n1. e4 e5 *");
     assert_eq!(game.start_setup().unwrap(), BoardSetup::new());
-    let custom = BoardSetup::from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").unwrap();
-    let applied = game.replace_start(&custom).unwrap();
+    let applied = game
+        .replace_start_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
+        .unwrap();
     assert!(applied.changed);
     assert_eq!(game.tree().main_line().count(), 1);
     assert!(game.tree().tags().iter().any(|tag| tag.name == "FEN"));
@@ -812,6 +833,74 @@ fn unsaved_restored_game_has_no_saved_revision() {
     let clean = EditedGame::from_restored(parse_game("1. e4 *").tree, GameOrigin::New, false);
     assert_eq!(clean.saved_revision(), Some(Revision::from(0)));
     assert!(!clean.is_unsaved());
+}
+
+#[test]
+fn play_line_adds_all_moves_in_one_undo_step_and_rejects_partial_lines() {
+    let moves = san_line(&["e4", "e5", "Nf3"]);
+    let mut game = EditedGame::new();
+    let before = game.selected_path();
+    let applied = game.play_line(&moves, PlayChoice::NewMainLine).unwrap();
+    assert!(applied.changed);
+    assert_eq!(game.tree().main_line().count(), 4);
+    assert!(game.undo());
+    assert_eq!(game.selected_path(), before);
+    assert_eq!(game.tree().main_line().count(), 1);
+
+    let mut invalid = EditedGame::new();
+    let first = moves[0];
+    assert!(
+        invalid
+            .play_line(&[first, first], PlayChoice::NewMainLine)
+            .is_err()
+    );
+    assert_eq!(invalid.tree().main_line().count(), 1);
+    assert_eq!(invalid.selected_path(), before);
+}
+
+#[test]
+fn play_line_honours_variation_and_overwrite_choices() {
+    let mut variation = game_of("1. e4 e5 *");
+    variation.go_to(node_named(&variation, "e4"));
+    let c5 = mv(&variation, "c5");
+    variation
+        .play_line(&[c5], PlayChoice::NewVariation)
+        .unwrap();
+    assert_eq!(
+        variation
+            .tree()
+            .children(node_named(&variation, "e4"))
+            .unwrap()
+            .len(),
+        2
+    );
+    let mut overwrite = game_of("1. e4 e5 *");
+    overwrite.go_to(node_named(&overwrite, "e4"));
+    let c5 = mv(&overwrite, "c5");
+    overwrite.play_line(&[c5], PlayChoice::Overwrite).unwrap();
+    assert_eq!(
+        overwrite
+            .tree()
+            .children(node_named(&overwrite, "e4"))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(overwrite.tree().main_line().count(), 3);
+}
+
+fn san_line(sans: &[&str]) -> Vec<shakmaty::Move> {
+    let mut position = shakmaty::Chess::new();
+    let mut moves = Vec::new();
+    for san in sans {
+        let mv = San::from_ascii(san.as_bytes())
+            .unwrap()
+            .to_move(&position)
+            .unwrap();
+        position = position.play(mv).unwrap();
+        moves.push(mv);
+    }
+    moves
 }
 
 #[test]

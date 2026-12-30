@@ -60,15 +60,20 @@ impl RecentFiles {
         choice().write(store, self)
     }
 
+    /// Moves `path` to the front of the in-memory list without touching the store.
+    pub fn remember(&mut self, path: PathBuf) {
+        self.paths.retain(|candidate| candidate != &path);
+        self.paths.insert(0, path);
+        self.paths.truncate(RECENT_LIMIT);
+    }
+
     /// Moves `path` to the front, deduplicating it and trimming to the limit.
     ///
     /// # Errors
     ///
     /// Returns a [`StoreError`] when the store refuses the write.
     pub fn record(&mut self, path: PathBuf, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        self.paths.retain(|candidate| candidate != &path);
-        self.paths.insert(0, path);
-        self.paths.truncate(RECENT_LIMIT);
+        self.remember(path);
         self.save(store)
     }
 

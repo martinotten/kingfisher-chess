@@ -18,6 +18,7 @@ pub mod play_engine;
 pub mod play_sound;
 pub mod probe_tablebase;
 pub mod remember_choice;
+pub mod remember_window;
 pub mod restore_session;
 pub mod run_engine;
 pub mod run_jobs;

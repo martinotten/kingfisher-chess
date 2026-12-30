@@ -140,29 +140,37 @@ impl AutoSave {
         self.due_at.is_some()
     }
 
+    /// The next debounce deadline, or `None` when nothing will be saved.
+    pub fn deadline(&self) -> Option<Duration> {
+        if self.paused || !self.setting.enabled {
+            return None;
+        }
+        self.due_at
+    }
+
+    /// Whether the debounce deadline has been reached.
+    pub fn is_due(&self, now: Duration) -> bool {
+        !self.paused && self.setting.enabled && self.due_at.is_some_and(|due| now >= due)
+    }
+
+    /// Pauses automatic retries after a failure or conflict.
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+
     /// Whether failure or a conflict paused automatic retries.
     pub const fn is_paused(&self) -> bool {
         self.paused
     }
 
-    /// Enables or disables auto-save and persists the setting. Disabling
-    /// drops a pending debounce; the tab simply stays unsaved.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`StoreError`] when the store refuses the write.
-    pub fn set_enabled(
-        &mut self,
-        store: &dyn ChoiceStore,
-        enabled: bool,
-    ) -> Result<(), StoreError> {
-        let next = AutoSaveSetting { enabled };
-        next.save(store)?;
-        self.setting = next;
+    /// Enables or disables auto-save in this tab state. Disabling drops a
+    /// pending debounce; the tab simply stays unsaved. Storing the user's
+    /// preference is a separate step through [`AutoSaveSetting::save`].
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.setting = AutoSaveSetting { enabled };
         if !enabled {
             self.cancel();
         }
-        Ok(())
     }
 
     /// Re-enables automatic retries after the user resolved a conflict.
