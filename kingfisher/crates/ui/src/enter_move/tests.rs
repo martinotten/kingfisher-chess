@@ -1753,24 +1753,33 @@ async fn gpui_board_status_is_a_zero_size_live_region(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn gpui_board_entry_area_has_reserved_space_and_toggles_visibility(cx: &mut TestAppContext) {
+async fn gpui_board_entry_overlay_appears_only_when_shown_without_moving_board(
+    cx: &mut TestAppContext,
+) {
     let mut fixture = view_fixture(cx, start());
     let board_before = fixture
         .visual
         .debug_bounds("enter-move-hit")
         .expect("hit")
         .size;
-    let reserved = fixture
-        .visual
-        .debug_bounds("enter-move-field-space")
-        .expect("field space");
-    assert!((f32::from(reserved.size.height) - 60.0).abs() < 0.1);
+    assert!(
+        fixture
+            .visual
+            .debug_bounds("enter-move-field-space")
+            .is_none()
+    );
     assert!(fixture.visual.debug_bounds("enter-move-entry").is_none());
     fixture.visual.update(|window, cx| {
         fixture.view.update(cx, |view, cx| view.focus(window, cx));
     });
     fixture.visual.simulate_keystrokes("enter");
     fixture.visual.simulate_input("e");
+    assert!(
+        fixture
+            .visual
+            .debug_bounds("enter-move-field-space")
+            .is_some()
+    );
     assert!(fixture.visual.debug_bounds("enter-move-entry").is_some());
     assert_eq!(
         board_before,

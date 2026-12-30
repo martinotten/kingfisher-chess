@@ -6,14 +6,13 @@ use std::rc::Rc;
 use gpui::{
     App, Bounds, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Role, SharedString,
-    Window, canvas, div, prelude::*, px,
+    Window, canvas, div, prelude::*,
 };
 use shakmaty::Chess;
 
 use super::format_key_input::{key_from_event, map_modifiers};
 use super::read_board_state::BoardState;
 use super::resolve_intent::{Intent, KeyResult, MoveInput, MoveMachine, PointerButton};
-use crate::apply_theme::Theme;
 use crate::draw_board::{Arrow, Circle, Coordinates, Orientation};
 use crate::translate_text::{Language, tr};
 
@@ -276,7 +275,6 @@ impl EnterMoveView {
 
 impl Render for EnterMoveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::current(cx);
         let language = Language::current(cx);
         let board = self.render_board(cx, window);
         let entry_area = self.render_entry_area(cx);
@@ -299,9 +297,8 @@ impl Render for EnterMoveView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::focus_click))
             .child(status)
             .child(board)
-            .child(entry_area)
+            .children(entry_area)
             .children(promotion)
-            .child(div().h(px(theme.spacing.xs)))
     }
 }
 

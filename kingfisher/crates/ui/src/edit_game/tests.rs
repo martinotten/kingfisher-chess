@@ -785,6 +785,29 @@ async fn layout_follows_the_view_bounds_not_the_window(cx: &mut TestAppContext) 
     assert!(f32::from(board.size.width) <= 300.0);
 }
 
+#[gpui::test]
+async fn lower_player_sits_directly_under_the_board(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let board = visual.debug_bounds("enter-move-hit").expect("board");
+    let player = visual
+        .debug_bounds("edit-player-white")
+        .expect("bottom player");
+    let gap = f32::from(player.origin.y - (board.origin.y + board.size.height));
+    assert!(
+        (0.0..=16.0).contains(&gap),
+        "gap between board and player: {gap}"
+    );
+    let before = board.size;
+    visual.simulate_keystrokes("enter");
+    draw(visual);
+    assert!(visual.debug_bounds("enter-move-entry").is_some());
+    assert_eq!(
+        visual.debug_bounds("enter-move-hit").expect("board").size,
+        before
+    );
+    let _ = fixture.game.borrow();
+}
+
 fn variation_toggle_point(
     visual: &mut VisualTestContext,
     fixture: &Fixture,
