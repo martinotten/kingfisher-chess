@@ -163,3 +163,13 @@ users = ["domain::edit_tree", "domain::parse_pgn", "domain::write_pgn"]
 module = "app::run_jobs"
 rule = "A result counts only for the run that asked for it."
 users = ["app::run_engine", "engine::run_engine"]
+
+[[shared]]
+module = "ui::apply_theme"
+rule = "The same meaning looks the same everywhere and stays readable in every theme."
+users = ["ui::draw_board", "ui::enter_move", "ui::enter_text"]
+
+[[shared]]
+module = "ui::translate_text"
+rule = "Every visible text has a translation or the English fallback."
+users = ["ui::apply_theme", "ui::draw_board", "ui::enter_move"]
