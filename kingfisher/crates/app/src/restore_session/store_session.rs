@@ -73,9 +73,17 @@ pub(super) fn empty_file() -> StoredFile {
     }
 }
 
-/// Encodes the session JSON with a trailing newline.
-pub(super) fn encode_session(file: &StoredFile) -> Vec<u8> {
-    let mut bytes = serde_json::to_vec_pretty(file).unwrap_or_default();
+/// Encodes any value as pretty JSON with a trailing newline.
+fn encode_json<T: Serialize>(value: &T) -> Result<Vec<u8>, super::error::RestoreSessionError> {
+    let mut bytes = serde_json::to_vec_pretty(value)
+        .map_err(|source| super::error::RestoreSessionError::Encode { source })?;
     bytes.push(b'\n');
-    bytes
+    Ok(bytes)
+}
+
+/// Encodes the session JSON with a trailing newline.
+pub(super) fn encode_session(
+    file: &StoredFile,
+) -> Result<Vec<u8>, super::error::RestoreSessionError> {
+    encode_json(file)
 }

@@ -32,6 +32,13 @@ pub enum RestoreSessionError {
     /// A tab operation failed while installing or activating restored tabs.
     #[error(transparent)]
     Tabs(#[from] ArrangeTabsError),
+    /// The session could not be encoded as JSON.
+    #[error("the session could not be encoded: {source}")]
+    Encode {
+        /// Underlying JSON encoding error.
+        #[source]
+        source: serde_json::Error,
+    },
 }
 
 /// Something the user should be told when opening the session file.

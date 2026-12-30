@@ -159,7 +159,7 @@ fn game_content(pgn: &str, origin: GameOrigin, unsaved: bool) -> StoredContent {
 }
 
 fn store(port: &FakePort, file: &StoredFile) {
-    *port.session.lock().unwrap() = Some(encode_session(file));
+    *port.session.lock().unwrap() = Some(encode_session(file).unwrap());
 }
 
 fn file_tab(pgn: &str, path: &str, index: usize, stamp_value: FileStamp) -> StoredContent {

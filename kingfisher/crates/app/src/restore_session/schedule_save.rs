@@ -51,7 +51,7 @@ impl RestoredSession {
         {
             return Ok(false);
         }
-        let bytes = snapshot_bytes(tabs);
+        let bytes = snapshot_bytes(tabs)?;
         match port.write_session(&bytes) {
             Ok(()) => {
                 self.dirty = false;
@@ -81,7 +81,7 @@ impl RestoredSession {
         port: &dyn SessionFilePort,
         tabs: &Tabs,
     ) -> Result<(), RestoreSessionError> {
-        let bytes = snapshot_bytes(tabs);
+        let bytes = snapshot_bytes(tabs)?;
         port.write_session(&bytes)?;
         self.dirty = false;
         self.due_at = None;

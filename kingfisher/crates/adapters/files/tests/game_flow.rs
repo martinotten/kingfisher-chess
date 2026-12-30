@@ -14,12 +14,14 @@ use std::thread;
 use std::time::Duration;
 
 use kingfisher_app::arrange_tabs::{TabContent, TabId, Tabs};
-use kingfisher_app::edit_game::{EditedGame, GameOrigin, Orientation, PlayChoice};
+use kingfisher_app::edit_game::{DatabasePlace, EditedGame, GameOrigin, Orientation, PlayChoice};
 use kingfisher_app::locate_game::{
     FileStamp, FileText, LineEnding, TextEncoding, encode_text, normalize_line_endings,
 };
 use kingfisher_app::open_game::open_file;
-use kingfisher_app::restore_session::{RestoredSession, TabIssue, restore_with_debounce};
+use kingfisher_app::restore_session::{
+    RestoreSessionError, RestoredSession, TabIssue, restore_with_debounce,
+};
 use kingfisher_app::save_game::{
     AutoSave, AutoSaveEvent, AutoSaveSetting, SaveIo, SaveOutcome, SaveRequest, SaveService,
 };
@@ -571,4 +573,109 @@ fn auto_save_and_manual_save_of_one_file_are_serialized() {
     assert_eq!(parsed.len(), 2);
     assert_eq!(parsed[0].tree, parse_game(pgn_a).tree);
     assert_eq!(parsed[1].tree, parse_game(&pgn_b).tree);
+}
+
+#[cfg(unix)]
+fn non_utf8_file_name() -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStringExt;
+    std::ffi::OsString::from_vec(b"games\xe4.pgn".to_vec())
+}
+
+#[cfg(unix)]
+#[test]
+fn session_round_trips_a_non_unicode_file_path_without_losing_unsaved_work() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let path = dir.path().join(non_utf8_file_name());
+    fs::write(&path, b"[Event \"Latin\"]\n\n1. e4 *").unwrap();
+    let opened = open_file(&FileGameReader, &path).unwrap();
+    let mut dirty = EditedGame::from_opened(opened.open_game(0).unwrap());
+    dirty
+        .set_comment(dirty.selected(), "unsaved in latin path")
+        .unwrap();
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    tabs.open(TabContent::game(dirty));
+    let database_path = dir.path().join({
+        use std::os::unix::ffi::OsStringExt;
+        std::ffi::OsString::from_vec(b"games\xe4.duckdb".to_vec())
+    });
+    let database_game = EditedGame::from_restored(
+        parse_game("1. d4 *").tree,
+        GameOrigin::Database(DatabasePlace {
+            path: database_path.clone(),
+            game_id: 7,
+        }),
+        false,
+    );
+    tabs.open(TabContent::game(database_game));
+    let session_port = FileSessionPort::new(&profile);
+    let mut session = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    session.flush(&session_port, &tabs).unwrap();
+    let bytes = fs::read(session_port.path()).unwrap();
+    assert!(bytes.len() > 1, "session file must not be an empty line");
+    let mut restored = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let mut into = Tabs::new();
+    let ids = restored.install(&session_port, &mut into).unwrap();
+    restored.activate(&session_port, &mut into, ids[0]).unwrap();
+    let game = into.tab(ids[0]).unwrap().content().as_game().unwrap();
+    let GameOrigin::File(place) = game.origin() else {
+        panic!("expected a file origin");
+    };
+    assert_eq!(place.path, path);
+    assert!(game.pgn().contains("unsaved in latin path"));
+    assert!(game.is_unsaved());
+    restored.activate(&session_port, &mut into, ids[1]).unwrap();
+    let database = into.tab(ids[1]).unwrap().content().as_game().unwrap();
+    let GameOrigin::Database(place) = database.origin() else {
+        panic!("expected a database origin");
+    };
+    assert_eq!(place.path, database_path);
+    assert_eq!(place.game_id, 7);
+}
+
+#[test]
+fn a_session_encoding_failure_is_an_error_and_leaves_the_old_session_file() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let session_port = FileSessionPort::new(&profile);
+    let old = b"{\"version\":1,\"tabs\":[{\"Start\":null}],\"active\":0}\n";
+    fs::write(session_port.path(), old).unwrap();
+    let mut game = EditedGame::from_tree(parse_game("1. e4 *").tree);
+    game.set_origin(GameOrigin::File(kingfisher_app::locate_game::FilePlace {
+        path: std::path::PathBuf::from("bad\0path.pgn"),
+        index: 0,
+        key: kingfisher_app::locate_game::GameKey::of_text("1. e4 *"),
+        stamp: FileStamp::new(0, None, [0; 32]),
+    }));
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    tabs.open(TabContent::game(game));
+    let mut session = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    assert!(matches!(
+        session.flush(&session_port, &tabs),
+        Err(RestoreSessionError::Encode { .. })
+    ));
+    assert_eq!(fs::read(session_port.path()).unwrap(), old);
+}
+
+#[cfg(unix)]
+#[test]
+fn recent_files_round_trip_a_non_unicode_path_through_the_choice_file() {
+    use kingfisher_app::open_game::RecentFiles;
+    use kingfisher_files::remember_choice::open;
+
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let path = dir.path().join(non_utf8_file_name());
+    let (store, _) = open(&profile).unwrap();
+    let mut recent = RecentFiles::default();
+    recent.record(path.clone(), &store).unwrap();
+    let (reloaded_store, _) = open(&profile).unwrap();
+    let (loaded, replaced) = RecentFiles::load(&reloaded_store);
+    assert!(!replaced);
+    assert_eq!(loaded.paths(), &[path]);
 }

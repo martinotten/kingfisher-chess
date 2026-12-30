@@ -14,12 +14,38 @@ enum StoredPath {
     Windows { windows: Vec<u16> },
 }
 
+fn path_has_nul(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        return path.as_os_str().as_bytes().contains(&0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        return path.as_os_str().encode_wide().any(|unit| unit == 0);
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        path.to_string_lossy().contains('\0')
+    }
+}
+
 impl StoredPath {
     fn from_path(path: &Path) -> Self {
         if let Some(text) = path.to_str() {
             return Self::Text(text.to_owned());
         }
         Self::from_os(path)
+    }
+
+    fn checked_from_path<S: Serializer>(path: &Path) -> Result<Self, S::Error> {
+        if path_has_nul(path) {
+            return Err(serde::ser::Error::custom(
+                "a file path cannot contain a NUL byte",
+            ));
+        }
+        Ok(Self::from_path(path))
     }
 
     #[cfg(unix)]
@@ -44,11 +70,15 @@ impl StoredPath {
     }
 
     fn into_path<E: de::Error>(self) -> Result<PathBuf, E> {
-        match self {
-            Self::Text(text) => Ok(PathBuf::from(text)),
-            Self::Unix { unix } => from_unix::<E>(&unix),
-            Self::Windows { windows } => from_windows::<E>(&windows),
+        let path = match self {
+            Self::Text(text) => PathBuf::from(text),
+            Self::Unix { unix } => from_unix::<E>(&unix)?,
+            Self::Windows { windows } => from_windows::<E>(&windows)?,
+        };
+        if path_has_nul(&path) {
+            return Err(E::custom("a file path cannot contain a NUL byte"));
         }
+        Ok(path)
     }
 }
 
@@ -79,26 +109,32 @@ fn from_windows<E: de::Error>(_units: &[u16]) -> Result<PathBuf, E> {
 }
 
 /// Serializes one path as text when it is Unicode, otherwise as platform units.
-pub fn serialize_path<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
-    StoredPath::from_path(path).serialize(serializer)
+pub(crate) fn serialize_path<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+    StoredPath::checked_from_path::<S>(path)?.serialize(serializer)
 }
 
 /// Restores one path written by [`serialize_path`].
-pub fn deserialize_path<'de, D: Deserializer<'de>>(deserializer: D) -> Result<PathBuf, D::Error> {
+pub(crate) fn deserialize_path<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<PathBuf, D::Error> {
     StoredPath::deserialize(deserializer)?.into_path()
 }
 
 /// Serializes a path list without loss.
-pub fn serialize_paths<S: Serializer>(paths: &[PathBuf], serializer: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn serialize_paths<S: Serializer>(
+    paths: &[PathBuf],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     let mut sequence = serializer.serialize_seq(Some(paths.len()))?;
     for path in paths {
-        sequence.serialize_element(&StoredPath::from_path(path))?;
+        let stored = StoredPath::checked_from_path::<S>(path)?;
+        sequence.serialize_element(&stored)?;
     }
     sequence.end()
 }
 
 /// Restores a path list written by [`serialize_paths`].
-pub fn deserialize_paths<'de, D: Deserializer<'de>>(
+pub(crate) fn deserialize_paths<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<PathBuf>, D::Error> {
     struct PathsVisitor;
