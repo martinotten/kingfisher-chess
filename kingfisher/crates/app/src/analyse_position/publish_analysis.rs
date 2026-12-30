@@ -87,6 +87,7 @@ impl PositionPath {
         SearchRequest {
             position: self.start.clone(),
             moves: self.moves.clone(),
+            searchmoves: Vec::new(),
             multipv: settings.lines,
             limit: settings.limit,
         }

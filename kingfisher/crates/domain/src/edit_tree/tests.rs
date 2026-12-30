@@ -669,3 +669,43 @@ mod edit_details {
         truth(planned.created == Some(NodeId(1)));
     }
 }
+
+#[test]
+fn set_comments_replaces_the_list_without_merging_comments() {
+    let mut editor = Editor::new(GameTree::new(StartPosition::standard()));
+    let played = editor
+        .apply(Edit::Play {
+            step: Step::Move(
+                shakmaty::uci::UciMove::from_ascii(b"e2e4")
+                    .unwrap()
+                    .to_move(editor.tree().start().position())
+                    .unwrap(),
+            ),
+            place: PlayPlace::Variation,
+        })
+        .unwrap();
+    let node = played.created.expect("created move");
+    editor
+        .apply(Edit::SetComments {
+            node,
+            comments: vec!["gut".into(), "zweiter".into()],
+        })
+        .unwrap();
+    assert_eq!(
+        editor.tree().node(node).unwrap().comments(),
+        &["gut".to_string(), "zweiter".to_string()]
+    );
+    let before = editor.revision();
+    editor
+        .apply(Edit::SetComments {
+            node,
+            comments: vec!["gut".into(), "zweiter".into()],
+        })
+        .unwrap();
+    assert_eq!(editor.revision(), before);
+    editor.undo();
+    assert_eq!(
+        editor.tree().node(node).unwrap().comments(),
+        &[] as &[String]
+    );
+}

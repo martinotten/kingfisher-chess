@@ -86,16 +86,46 @@ fn run_commands(directives: &[Directive], state: &mut EngineState) {
             break;
         };
         let command = line.trim_end_matches('\r').trim().to_string();
-        let matched = matching_triggers(&command, directives);
-        for trigger in &matched {
-            let count = state.counts.entry(trigger.clone()).or_insert(0);
-            *count = count.saturating_add(1);
+        if !go_waits_for_stop(&command) {
+            let matched = matching_triggers(&command, directives);
+            for trigger in &matched {
+                let count = state.counts.entry(trigger.clone()).or_insert(0);
+                *count = count.saturating_add(1);
+            }
+            run_matching(&command, directives, state);
         }
-        run_matching(&command, directives, state);
         if command == "quit" && !has_quit {
             break;
         }
     }
+}
+
+fn go_waits_for_stop(command: &str) -> bool {
+    let mut tokens = command.split_whitespace();
+    if tokens.next() != Some("go") {
+        return false;
+    }
+    let mut has_finite_limit = false;
+    for token in tokens {
+        if token == "searchmoves" {
+            return !has_finite_limit;
+        }
+        if matches!(
+            token,
+            "depth"
+                | "nodes"
+                | "mate"
+                | "movetime"
+                | "wtime"
+                | "btime"
+                | "winc"
+                | "binc"
+                | "movestogo"
+        ) {
+            has_finite_limit = true;
+        }
+    }
+    false
 }
 
 fn matching_triggers(command: &str, directives: &[Directive]) -> Vec<String> {

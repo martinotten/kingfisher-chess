@@ -159,11 +159,13 @@ roles = ["port", "error", "tests"]
 module = "domain::game_tree"
 rule = "Every node is reachable from its parent and holds the position after its move."
 users = [
-    "app::play_engine",
     "app::edit_game",
     "app::locate_game",
     "app::open_game",
+    "app::play_engine",
+    "app::practice_openings",
     "app::restore_session",
+    "app::review_game",
     "domain::edit_tree",
     "domain::parse_pgn",
     "domain::rate_moves",
@@ -178,6 +180,7 @@ module = "domain::position_score"
 rule = "A score is always meant from White's point of view."
 users = [
     "app::analyse_position",
+    "app::review_game",
     "app::run_engine",
     "domain::rate_moves",
     "domain::read_comment",
@@ -190,6 +193,7 @@ module = "domain::read_comment"
 rule = "Text, arrows, clocks and evaluations of a comment survive reading and writing."
 users = [
     "app::play_engine",
+    "app::review_game",
     "domain::edit_tree",
     "domain::write_pgn",
     "ui::edit_game",
@@ -199,7 +203,6 @@ users = [
 module = "app::run_jobs"
 rule = "A result counts only for the run that asked for it."
 users = [
-    "app::play_engine",
     "app::analyse_position",
     "app::check_update",
     "app::connect_account",
@@ -208,7 +211,9 @@ users = [
     "app::export_games",
     "app::import_games",
     "app::install_engine",
+    "app::play_engine",
     "app::probe_tablebase",
+    "app::review_game",
     "app::run_engine",
     "duckdb::create_database",
     "duckdb::export_games",
@@ -250,9 +255,10 @@ users = [
 module = "domain::edit_tree"
 rule = "Every edit is one undo step and leaves a valid tree."
 users = [
-    "app::play_engine",
     "app::edit_game",
     "app::locate_game",
+    "app::play_engine",
+    "app::review_game",
     "app::save_game",
     "ui::edit_game",
 ]
@@ -261,23 +267,26 @@ users = [
 module = "domain::parse_pgn"
 rule = "Reading never drops text: what is not understood is kept and reported."
 users = [
-    "app::play_engine",
     "app::locate_game",
     "app::open_game",
+    "app::play_engine",
+    "app::practice_openings",
     "app::restore_session",
     "app::save_game",
     "duckdb::import_games",
     "duckdb::store_game",
+    "files::practice_openings",
 ]
 
 [[shared]]
 module = "app::remember_choice"
 rule = "A stored choice is validated when read and falls back to its default."
 users = [
-    "app::play_engine",
     "app::allow_network",
     "app::open_game",
+    "app::play_engine",
     "app::play_sound",
+    "app::review_game",
     "app::save_game",
     "files::remember_choice",
 ]
@@ -300,8 +309,9 @@ users = [
 module = "app::run_engine"
 rule = "A search belongs to one engine session and ends with it."
 users = [
-    "app::play_engine",
     "app::analyse_position",
+    "app::play_engine",
+    "app::review_game",
     "engine::run_engine",
     "ui::analyse_position",
 ]
@@ -355,6 +365,7 @@ users = [
     "files::browse_files",
     "files::export_games",
     "files::open_game",
+    "files::practice_openings",
     "files::remember_choice",
     "files::restore_session",
     "files::save_game",
@@ -400,4 +411,41 @@ rule = "One tree has exactly one PGN text."
 users = [
     "app::edit_game",
     "duckdb::store_game",
+]
+
+[[shared]]
+module = "domain::rate_moves"
+rule = "Win chance, accuracy, move quality, phases and charts have one formula."
+users = [
+    "app::review_game",
+]
+
+[[shared]]
+module = "domain::count_material"
+rule = "Material difference and captured pieces are counted in one way."
+users = [
+    "domain::rate_moves",
+    "ui::edit_game",
+]
+
+[[shared]]
+module = "domain::name_opening"
+rule = "An opening position has one ECO code and name."
+users = [
+    "app::review_game",
+]
+
+[[shared]]
+module = "domain::schedule_review"
+rule = "Review dates come from one FSRS scheduler."
+users = [
+    "app::practice_openings",
+]
+
+[[shared]]
+module = "domain::compare_position"
+rule = "Two positions are the same for repetition and transposition in one way."
+users = [
+    "app::play_engine",
+    "app::practice_openings",
 ]

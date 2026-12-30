@@ -58,6 +58,7 @@ fn request() -> SearchRequest {
     SearchRequest {
         position: Chess::default(),
         moves: Vec::new(),
+        searchmoves: Vec::new(),
         multipv: MultiPv::default(),
         limit: SearchLimit::Infinite,
     }

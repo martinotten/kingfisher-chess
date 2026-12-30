@@ -1,5 +1,6 @@
 //! Chess rules and everything decidable without an environment.
 
+pub mod compare_position;
 pub mod count_material;
 pub mod edit_tree;
 pub mod game_tree;

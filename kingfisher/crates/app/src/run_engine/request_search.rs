@@ -74,6 +74,8 @@ pub struct SearchRequest {
     pub position: Chess,
     /// Legal moves played from the start position, including Chess960 castling.
     pub moves: Vec<Move>,
+    /// Legal moves to restrict the search to; empty searches all moves.
+    pub searchmoves: Vec<Move>,
     /// The number of principal variations to ask for.
     pub multipv: MultiPv,
     /// The search limit.

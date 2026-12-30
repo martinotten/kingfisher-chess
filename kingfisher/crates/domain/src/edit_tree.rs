@@ -48,6 +48,13 @@ pub enum Edit {
         /// Glyph to toggle.
         glyph: Glyph,
     },
+    /// Replaces the complete comment list of a node, keeping each comment separate.
+    SetComments {
+        /// Target node.
+        node: NodeId,
+        /// New comments in display order.
+        comments: Vec<String>,
+    },
     /// Replaces all square and arrow highlights of a node.
     SetShapes {
         /// Target node.

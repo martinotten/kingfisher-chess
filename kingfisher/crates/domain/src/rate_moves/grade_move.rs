@@ -135,6 +135,14 @@ fn exceeds(value: f64, limit: f64) -> bool {
 
 /// Grades a move from the evaluations around it.
 pub fn judge_move(context: &MoveContext<'_>) -> Option<MoveQuality> {
+    judge_move_with(context, || context.sacrifice)
+}
+
+/// Grades a move, asking for the sacrifice only when the grade depends on it.
+pub fn judge_move_with(
+    context: &MoveContext<'_>,
+    sacrifice: impl FnOnce() -> bool,
+) -> Option<MoveQuality> {
     let mover = context.mover;
     let previous = context.previous.unwrap_or(Score::Centipawns(0));
     let prev_cp = normalize_score(previous, mover)?;
@@ -149,10 +157,14 @@ pub fn judge_move(context: &MoveContext<'_>) -> Option<MoveQuality> {
     if exceeds(diff, 5.0) {
         return Some(MoveQuality::Dubious);
     }
-    praise(context, next_cp)
+    praise(context, next_cp, sacrifice)
 }
 
-fn praise(context: &MoveContext<'_>, next_cp: Centipawns) -> Option<MoveQuality> {
+fn praise(
+    context: &MoveContext<'_>,
+    next_cp: Centipawns,
+    sacrifice: impl FnOnce() -> bool,
+) -> Option<MoveQuality> {
     let (best, fallback) = candidate_pair(context.previous_best)?;
     let mover = context.mover;
     let best_cp = normalize_score(best.score, mover)?;
@@ -160,10 +172,10 @@ fn praise(context: &MoveContext<'_>, next_cp: Centipawns) -> Option<MoveQuality>
     let best_gap = win_chance(best_cp) - win_chance(fallback_cp);
     let is_best = exceeds(best_gap, 10.0) && best.san == context.played_san;
     if !is_best {
-        return (context.sacrifice && exceeds(next_cp.value(), -200.0))
+        return (exceeds(next_cp.value(), -200.0) && sacrifice())
             .then_some(MoveQuality::Interesting);
     }
-    if context.sacrifice {
+    if sacrifice() {
         return Some(MoveQuality::Brilliant);
     }
     let earlier = context.two_moves_ago.unwrap_or(Score::Centipawns(0));
