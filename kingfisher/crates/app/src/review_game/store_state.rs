@@ -138,7 +138,7 @@ impl SharedState {
 
     fn touch(&self, state: &mut State) {
         state.version = state.version.wrapping_add(1);
-        let _ = self.changed.send(state.version);
+        self.changed.send_replace(state.version);
     }
 
     /// Begins a fresh review and returns its generation and search targets.
