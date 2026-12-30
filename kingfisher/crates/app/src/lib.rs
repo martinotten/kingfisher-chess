@@ -3,6 +3,7 @@
 pub mod allow_network;
 pub mod analyse_position;
 pub mod arrange_tabs;
+pub mod browse_databases;
 pub mod browse_files;
 pub mod check_update;
 pub mod connect_account;
@@ -16,7 +17,6 @@ pub mod find_games;
 pub mod import_games;
 pub mod install_engine;
 pub mod locate_game;
-pub mod manage_databases;
 pub mod open_game;
 pub mod play_engine;
 pub mod play_sound;

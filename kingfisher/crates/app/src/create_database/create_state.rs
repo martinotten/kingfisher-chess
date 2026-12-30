@@ -145,4 +145,15 @@ mod tests {
         state.edit(request());
         assert!(state.error().is_none());
     }
+
+    #[test]
+    fn default_form_is_empty_and_request_can_be_read() {
+        let mut state = CreateDatabaseState::default();
+        assert_eq!(state.request().title, "");
+        assert!(state.created().is_none());
+        assert!(state.error().is_none());
+        assert!(!state.is_running());
+        state.edit(request());
+        assert_eq!(state.request(), &request());
+    }
 }

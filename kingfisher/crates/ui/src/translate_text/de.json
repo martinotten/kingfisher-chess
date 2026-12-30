@@ -440,5 +440,7 @@
   "manage.time.seconds": "{seconds} s",
   "manage.title": "Datenbanken",
   "find.column.id": "Id",
-  "explore.games.empty": "Keine Partie erreichte diese Stellung."
+  "explore.games.empty": "Keine Partie erreichte diese Stellung.",
+  "find.stale": "Alte Ergebnisse werden angezeigt, während die neue Suche lädt.",
+  "find.limit.footer": "Es werden die ersten {shown} von {total} angezeigt; schränke die Suche ein."
 }

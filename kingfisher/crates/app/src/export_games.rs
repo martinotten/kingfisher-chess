@@ -2,9 +2,9 @@
 
 mod describe_request;
 mod error;
+mod export_state;
 mod port;
 mod report_update;
-mod state;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -15,9 +15,9 @@ use crate::run_jobs::{JobSlot, Updates};
 
 pub use describe_request::{ExportProgress, ExportRequest, ExportSelection, ExportSummary, GameId};
 pub use error::ExportGamesError;
+pub use export_state::ExportGamesState;
 pub use port::{ExportGamesPort, ExportJob, ExportQuery, ExportTargetPort, PgnWriter};
 pub use report_update::ExportUpdate;
-pub use state::ExportGamesState;
 
 /// Starts export jobs and owns their state.
 pub struct ExportGamesFlow {

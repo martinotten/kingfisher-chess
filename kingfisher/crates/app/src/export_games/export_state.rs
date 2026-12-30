@@ -143,4 +143,16 @@ mod tests {
         ));
         assert_eq!(state.error(), Some(&ExportGamesError::Cancelled));
     }
+
+    #[test]
+    fn idle_request_progress_generation_and_stale_cancel_are_readable() {
+        let mut state = ExportGamesState::new();
+        assert!(state.request().is_none());
+        assert_eq!(state.progress(), ExportProgress::default());
+        assert_eq!(state.generation(), 0);
+        assert!(!state.cancelled(3));
+        let (generation, _) = state.begin(request());
+        assert_eq!(state.request(), Some(&request()));
+        assert_eq!(state.generation(), generation);
+    }
 }

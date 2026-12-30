@@ -440,5 +440,7 @@
   "manage.time.seconds": "{seconds} s",
   "manage.title": "Databases",
   "find.column.id": "Id",
-  "explore.games.empty": "No games reached this position."
+  "explore.games.empty": "No games reached this position.",
+  "find.stale": "Showing previous results while the new search loads.",
+  "find.limit.footer": "Showing the first {shown} of {total}, narrow the search."
 }

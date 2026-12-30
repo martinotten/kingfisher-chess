@@ -173,4 +173,28 @@ mod tests {
         assert_eq!(state.error(), Some(&ImportGamesError::Cancelled));
         assert!(!state.is_running());
     }
+
+    #[test]
+    fn idle_accessors_real_damage_cap_and_stale_cancel() {
+        let mut state = ImportGamesState::new();
+        assert!(state.request().is_none());
+        assert_eq!(state.progress(), ImportProgress::default());
+        assert_eq!(state.generation(), 0);
+        assert!(!state.cancelled(9));
+        let (generation, _) = state.begin(request());
+        assert_eq!(state.request(), Some(&request()));
+        assert_eq!(state.generation(), generation);
+        for game in 0..1_001_u64 {
+            assert!(state.apply_update(
+                generation,
+                ImportUpdate::Damaged(Damage {
+                    source: PathBuf::from("/tmp/a.pgn"),
+                    game,
+                    byte_offset: game,
+                    kind: DamageKind::IllegalMove,
+                })
+            ));
+        }
+        assert_eq!(state.damaged().len(), 1_000);
+    }
 }

@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use kingfisher_app::manage_databases::{
+use kingfisher_app::browse_databases::{
     DatabaseCatalogPort, DatabaseEntry, DatabaseRename, ManageDatabasesError,
 };
 use kingfisher_app::run_jobs::Cancel;
@@ -39,9 +39,6 @@ impl DatabaseCatalogPort for DuckDbCatalog {
         paths.sort();
         let mut databases = Vec::with_capacity(paths.len());
         for path in paths {
-            if cancel.is_cancelled() {
-                return Err(ManageDatabasesError::Cancelled);
-            }
             databases.push(read_entry(&path, cancel)?);
         }
         databases.sort_by(|left, right| {
@@ -63,10 +60,12 @@ impl DatabaseCatalogPort for DuckDbCatalog {
         if rename.to.exists() {
             return Err(ManageDatabasesError::AlreadyExists(rename.to.clone()));
         }
-        fs::rename(&rename.from, &rename.to).map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound => ManageDatabasesError::NotFound(rename.from.clone()),
-            io::ErrorKind::AlreadyExists => ManageDatabasesError::AlreadyExists(rename.to.clone()),
-            _ => ManageDatabasesError::File(error.to_string()),
+        fs::rename(&rename.from, &rename.to).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                ManageDatabasesError::NotFound(rename.from.clone())
+            } else {
+                ManageDatabasesError::File(error.to_string())
+            }
         })
     }
 
@@ -82,9 +81,7 @@ impl DatabaseCatalogPort for DuckDbCatalog {
 }
 
 fn read_entry(path: &Path, cancel: &Cancel) -> Result<DatabaseEntry, ManageDatabasesError> {
-    let bytes = fs::metadata(path)
-        .map_err(|error| ManageDatabasesError::File(error.to_string()))?
-        .len();
+    let bytes = fs::metadata(path).map(|data| data.len()).unwrap_or(0);
     let connection = open_read_only_for_search(path).map_err(|error| {
         ManageDatabasesError::DatabaseUnreadable {
             path: path.to_path_buf(),
@@ -167,49 +164,73 @@ fn year_from_key(key: i32) -> Option<u16> {
 )]
 mod tests {
     use std::fs;
+    use std::path::Path;
 
-    use kingfisher_app::create_database::{CreateDatabasePort, CreateDatabaseRequest};
-    use kingfisher_app::import_games::{ImportGamesPort, ImportJob, ImportRequest};
-    use kingfisher_app::manage_databases::{
-        DatabaseCatalogPort, DatabaseRename, ManageDatabasesError,
+    use duckdb::{Connection, params};
+    use kingfisher_app::browse_databases::{
+        DatabaseCatalogPort, DatabaseEntry, DatabaseRename, ManageDatabasesError,
     };
     use kingfisher_app::run_jobs::Cancel;
 
     use super::DuckDbCatalog;
-    use crate::create_database::DuckDbCreator;
-    use crate::import_games::DuckDbImporter;
+    use crate::open_database::store_schema;
+    use crate::store_game;
 
-    fn create_database(path: &std::path::Path) {
-        DuckDbCreator::new()
-            .create_database(
-                &CreateDatabaseRequest {
-                    target: path.to_path_buf(),
-                    title: "My Games".into(),
-                    description: "Test database".into(),
-                },
-                &Cancel::new(),
-            )
-            .unwrap();
+    fn create_database_with(path: &Path, title: &str) {
+        let connection = Connection::open(path).unwrap();
+        store_schema::create_schema(&connection, title, "Test database").unwrap();
+        connection.execute_batch("CHECKPOINT;").unwrap();
     }
 
-    fn import_two(path: &std::path::Path, dir: &std::path::Path) {
-        let source = dir.join("games.pgn");
-        fs::write(
-            &source,
-            "[White \"Alice\"]\n[Black \"Bob\"]\n[Date \"2024.01.02\"]\n\n1. e4 e5 *\n\n[White \"Alice\"]\n[Black \"Carol\"]\n[Date \"2023.05.06\"]\n\n1. d4 d5 *\n",
-        )
-        .unwrap();
-        let mut events = Vec::new();
-        DuckDbImporter::new()
-            .import_games(ImportJob {
-                request: &ImportRequest {
-                    database: path.to_path_buf(),
-                    sources: vec![source],
-                },
-                cancel: &Cancel::new(),
-                on_event: &mut |event| events.push(event),
-            })
+    fn create_database(path: &Path) {
+        create_database_with(path, "My Games");
+    }
+
+    fn append(connection: &Connection, pgn: &str, id: u32) {
+        let stored = store_game::encode_plain_pgn(pgn).unwrap().unwrap();
+        let mut appender = store_schema::game_appender(connection).unwrap();
+        appender
+            .append_row(params![
+                id,
+                stored.fingerprint,
+                stored.white,
+                stored.white_rating,
+                stored.white_title,
+                stored.black,
+                stored.black_rating,
+                stored.black_title,
+                stored.event,
+                stored.site,
+                stored.round,
+                stored.date,
+                stored.date_key,
+                stored.result(),
+                stored.time_control,
+                stored.ply_count,
+                stored.start_fen,
+                stored.moves,
+                stored.tag_names,
+                stored.tag_values,
+                stored.movetext,
+            ])
             .unwrap();
+        appender.flush().unwrap();
+        drop(appender);
+    }
+
+    fn import_two(path: &Path) {
+        let connection = Connection::open(path).unwrap();
+        append(
+            &connection,
+            "[White \"Alice\"]\n[Black \"Bob\"]\n[Date \"2024.01.02\"]\n\n1. e4 e5 *",
+            1,
+        );
+        append(
+            &connection,
+            "[White \"Alice\"]\n[Black \"Carol\"]\n[Date \"2023.05.06\"]\n\n1. d4 d5 *",
+            2,
+        );
+        connection.execute_batch("CHECKPOINT;").unwrap();
     }
 
     #[test]
@@ -217,12 +238,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("games.duckdb");
         create_database(&path);
-        import_two(&path, dir.path());
+        import_two(&path);
         fs::write(dir.path().join("notes.txt"), "ignored").unwrap();
         let catalog = DuckDbCatalog;
         let entries = catalog.list(dir.path(), &Cancel::new()).unwrap();
         assert_eq!(entries.len(), 1);
-        let entry = &entries[0];
+        let entry: &DatabaseEntry = &entries[0];
         assert_eq!(entry.path, path);
         assert_eq!(entry.title, "My Games");
         assert_eq!(entry.description, "Test database");
@@ -287,6 +308,55 @@ mod tests {
         );
         let bad = dir.path().join("bad.duckdb");
         fs::write(&bad, "not duckdb").unwrap();
+        assert!(matches!(
+            catalog.list(dir.path(), &Cancel::new()),
+            Err(ManageDatabasesError::DatabaseUnreadable { .. })
+        ));
+    }
+
+    #[test]
+    fn catalog_sorts_entries_and_maps_rename_remove_and_schema_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        create_database_with(&dir.path().join("b.duckdb"), "same");
+        create_database_with(&dir.path().join("a.duckdb"), "same");
+        create_database_with(&dir.path().join("c.duckdb"), "Alpha");
+        let catalog = DuckDbCatalog;
+        let entries = catalog.list(dir.path(), &Cancel::new()).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].title, "Alpha");
+        assert!(entries[1].path.ends_with("a.duckdb"));
+        assert!(entries[2].path.ends_with("b.duckdb"));
+
+        let rename = DatabaseRename {
+            from: dir.path().join("a.duckdb"),
+            to: dir.path().join("missing").join("a.duckdb"),
+        };
+        assert!(matches!(
+            catalog.rename(&rename),
+            Err(ManageDatabasesError::NotFound(_))
+        ));
+        let too_long = DatabaseRename {
+            from: dir.path().join("a.duckdb"),
+            to: dir.path().join(format!("{}.duckdb", "x".repeat(300))),
+        };
+        assert!(matches!(
+            catalog.rename(&too_long),
+            Err(ManageDatabasesError::File(_))
+        ));
+        let sub = dir.path().join("folder");
+        fs::create_dir(&sub).unwrap();
+        assert!(matches!(
+            catalog.remove(&sub),
+            Err(ManageDatabasesError::File(_))
+        ));
+
+        let broken = dir.path().join("broken.duckdb");
+        create_database(&broken);
+        let connection = Connection::open(&broken).unwrap();
+        connection
+            .execute_batch("ALTER TABLE games RENAME TO gone; CHECKPOINT;")
+            .unwrap();
+        drop(connection);
         assert!(matches!(
             catalog.list(dir.path(), &Cancel::new()),
             Err(ManageDatabasesError::DatabaseUnreadable { .. })
