@@ -14,7 +14,7 @@ use tokio::sync::watch;
 
 use super::choose_random::RandomSource;
 use super::collect_events::GameEvents;
-use super::create_game::{WorkerSpawn, launch_sessions, prepare_start};
+use super::create_game::{PrepareStart, WorkerSpawn, launch_sessions, prepare_start};
 use super::describe_game::{
     BackgroundEvent, DrawReason, EngineFailureChoice, GameState, GameUpdate, SearchToken, Takeback,
 };
@@ -76,6 +76,48 @@ pub(super) struct PendingBook {
     pub(super) request: SearchRequest,
 }
 
+struct PreparedStart {
+    core: GameCore,
+    launcher: Arc<dyn EngineLauncher>,
+    books: Arc<dyn OpeningBookFiles>,
+    runtime: Handle,
+    random: RandomSource,
+    launched: super::create_game::Launched,
+}
+
+async fn launch_start(
+    setup: GameSetup,
+    deps: PlayDeps,
+    cancel: &Cancel,
+) -> Result<PreparedStart, PlayError> {
+    setup.validate()?;
+    let PlayDeps {
+        launcher,
+        books,
+        runtime,
+        mut random,
+    } = deps;
+    let resolved = resolve_setup(setup, &mut random);
+    let content = prepare_start(PrepareStart {
+        resolved: &resolved,
+        runtime: &runtime,
+        books: Arc::clone(&books),
+        random: &mut random,
+        cancel,
+    })
+    .await?;
+    let core = GameCore::new(resolved, content)?;
+    let launched = launch_sessions(&core, &launcher, cancel).await?;
+    Ok(PreparedStart {
+        core,
+        launcher,
+        books,
+        runtime,
+        random,
+        launched,
+    })
+}
+
 impl PlayGame {
     /// Validates the setup, reads the book if needed and launches engines.
     ///
@@ -90,17 +132,32 @@ impl PlayGame {
         setup: GameSetup,
         deps: PlayDeps,
     ) -> Result<(Self, GameEvents), PlayError> {
-        setup.validate()?;
-        let PlayDeps {
+        let cancel = Cancel::new();
+        Self::prepare_with_cancel(setup, deps, &cancel).await
+    }
+
+    /// Prepares a game that can be cancelled while books or engines start.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`PlayGame::prepare`], or
+    /// [`PlayError::StartCancelled`].
+    pub async fn prepare_with_cancel(
+        setup: GameSetup,
+        deps: PlayDeps,
+        cancel: &Cancel,
+    ) -> Result<(Self, GameEvents), PlayError> {
+        if cancel.is_cancelled() {
+            return Err(PlayError::StartCancelled);
+        }
+        let PreparedStart {
+            core,
             launcher,
             books,
             runtime,
-            mut random,
-        } = deps;
-        let resolved = resolve_setup(setup, &mut random);
-        let content = prepare_start(&resolved, &runtime, Arc::clone(&books), &mut random).await?;
-        let core = GameCore::new(resolved, content)?;
-        let launched = launch_sessions(&core, &launcher).await?;
+            random,
+            launched,
+        } = launch_start(setup, deps, cancel).await?;
         let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
         let (lifecycle, lifecycle_rx) = tokio::sync::watch::channel(false);
         let spawn = WorkerSpawn {
@@ -140,7 +197,23 @@ impl PlayGame {
         deps: PlayDeps,
         now: Timestamp,
     ) -> Result<(Self, GameEvents), PlayError> {
-        let (mut game, events) = Self::prepare(setup, deps).await?;
+        let cancel = Cancel::new();
+        Self::start_with_cancel(setup, deps, now, &cancel).await
+    }
+
+    /// Prepares and begins a game that can be cancelled while starting.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`PlayGame::start`], or
+    /// [`PlayError::StartCancelled`].
+    pub async fn start_with_cancel(
+        setup: GameSetup,
+        deps: PlayDeps,
+        now: Timestamp,
+        cancel: &Cancel,
+    ) -> Result<(Self, GameEvents), PlayError> {
+        let (mut game, events) = Self::prepare_with_cancel(setup, deps, cancel).await?;
         game.begin(now)?;
         Ok((game, events))
     }
@@ -301,43 +374,5 @@ impl PlayGame {
     ) -> Result<GameUpdate, PlayError> {
         let result = self.core.resolve_engine_failure(choice, now)?;
         self.process_core_result(result, now)
-    }
-
-    /// Applies a background reply with the timestamp it arrived at.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PlayError::StaleBackground`] when the reply belongs to an
-    /// older search, or a game error if the state no longer accepts it.
-    pub fn apply_background(
-        &mut self,
-        event: BackgroundEvent,
-        now: Timestamp,
-    ) -> Result<GameUpdate, PlayError> {
-        self.apply_background_impl(event, now)
-    }
-
-    /// Stops all engine processes and book work within a bounded time.
-    pub async fn close(mut self) {
-        self.stop_jobs();
-        let white = self.white_worker.take();
-        let black = self.black_worker.take();
-        match (white, black) {
-            (Some(white), Some(black)) => {
-                tokio::join!(white.close(), black.close());
-            }
-            (Some(worker), None) | (None, Some(worker)) => worker.close().await,
-            (None, None) => {}
-        }
-    }
-
-    fn stop_jobs(&mut self) {
-        self.lifecycle.send_replace(true);
-        if let Some((_, cancel)) = self.active_cancel.take() {
-            cancel.cancel();
-        }
-        self.book_slot.cancel();
-        self.book_pending = None;
-        self.events = None;
     }
 }

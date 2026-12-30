@@ -50,9 +50,9 @@ impl std::fmt::Display for SetupField {
 /// What is wrong with one setup field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum SetupProblem {
-    /// A player name is empty.
-    #[error("the name is empty")]
-    EmptyName,
+    /// The chosen engine binary is no longer in the installed list.
+    #[error("the engine is not installed any more")]
+    EngineNotInstalled,
     /// A player name is longer than 256 characters.
     #[error("the name is longer than 256 characters")]
     NameTooLong,
@@ -68,6 +68,12 @@ pub enum SetupProblem {
     /// A fixed depth, node count or move time is zero.
     #[error("the engine strength must be positive")]
     ZeroStrength,
+    /// A form field is not a whole or decimal number.
+    #[error("the value is not a number")]
+    NotANumber,
+    /// A form field is too large for its unit.
+    #[error("the number is too large")]
+    NumberTooLarge,
     /// A clock cannot be used by the clock rules.
     #[error("the clock is invalid: {0}")]
     InvalidClock(ClockError),
@@ -233,6 +239,9 @@ pub enum PlayError {
         #[source]
         source: EngineError,
     },
+    /// Starting the game was cancelled before it began.
+    #[error("starting the game was cancelled")]
+    StartCancelled,
     /// The game is still setting up.
     #[error("the game has not started yet")]
     NotStarted,

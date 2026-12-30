@@ -258,6 +258,7 @@ users = [
     "ui::enter_text",
     "ui::open_game",
     "ui::open_window",
+    "ui::play_engine",
     "ui::practice_openings",
     "ui::report_problem",
     "ui::review_game",
@@ -276,6 +277,7 @@ users = [
     "ui::enter_move",
     "ui::open_game",
     "ui::open_window",
+    "ui::play_engine",
     "ui::practice_openings",
     "ui::report_problem",
     "ui::review_game",
@@ -354,6 +356,7 @@ users = [
     "engine::run_engine",
     "ui::analyse_position",
     "ui::open_window",
+    "ui::play_engine",
     "ui::review_game",
 ]
 
@@ -425,6 +428,7 @@ users = [
     "ui::analyse_position",
     "ui::edit_game",
     "ui::open_window",
+    "ui::play_engine",
     "ui::practice_openings",
     "ui::review_game",
 ]
@@ -437,6 +441,7 @@ users = [
     "ui::edit_game",
     "ui::enter_move",
     "ui::open_window",
+    "ui::play_engine",
     "ui::practice_openings",
 ]
 
@@ -483,6 +488,7 @@ users = [
 module = "domain::count_material"
 rule = "Material difference and captured pieces are counted in one way."
 users = [
+    "app::play_engine",
     "domain::rate_moves",
     "ui::edit_game",
 ]
@@ -536,6 +542,7 @@ rule = "Text entry keeps editing input, selection and requests in one place."
 users = [
     "ui::edit_game",
     "ui::open_game",
+    "ui::play_engine",
     "ui::review_game",
 ]
 
@@ -544,6 +551,7 @@ module = "ui::enter_move"
 rule = "A move is entered the same way on every board: click, drag, keyboard, promotion."
 users = [
     "ui::edit_game",
+    "ui::play_engine",
     "ui::practice_openings",
 ]
 

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::error::SetupError;
+use super::error::{SetupError, SetupField};
 use super::run_clock::{Millis, TimeControl};
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +44,15 @@ impl GameSetup {
     /// Returns a [`SetupError`] naming the first field that is invalid.
     pub fn validate(&self) -> Result<(), SetupError> {
         crate::play_engine::validate_setup::validate_setup(self)
+    }
+
+    /// Checks only one field of the setup.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`SetupError`] for `field`, without looking at other fields.
+    pub fn validate_field(&self, field: SetupField) -> Result<(), SetupError> {
+        crate::play_engine::validate_setup::validate_setup_field(self, field)
     }
 }
 
