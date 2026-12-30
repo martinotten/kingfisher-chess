@@ -31,6 +31,12 @@ impl ImportStats {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WriterState {
+    Ready,
+    Abandoned,
+}
+
 /// Writes batches to one open writable connection.
 pub(crate) struct BatchWriter<'a> {
     connection: &'a Connection,
@@ -39,6 +45,7 @@ pub(crate) struct BatchWriter<'a> {
     position_runs: u64,
     position_rows: u64,
     initial_rows: u64,
+    state: WriterState,
 }
 
 const MAX_POSITION_RUNS: u64 = 16;
@@ -66,6 +73,7 @@ impl<'a> BatchWriter<'a> {
             position_runs,
             position_rows,
             initial_rows: position_rows,
+            state: WriterState::Ready,
         })
     }
 
@@ -75,6 +83,7 @@ impl<'a> BatchWriter<'a> {
         cancel: &Cancel,
         stats: &mut ImportStats,
     ) -> Result<(), ImportGamesError> {
+        self.ensure_ready()?;
         if games.is_empty() {
             return Ok(());
         }
@@ -101,10 +110,10 @@ impl<'a> BatchWriter<'a> {
                 stats.games = stats.games.saturating_add(accepted.len() as u64);
                 Ok(())
             }
-            Err(error) => {
-                self.rollback();
-                Err(error)
-            }
+            Err(error) => match self.rollback() {
+                Ok(()) => Err(error),
+                Err(rollback_error) => Err(rollback_error),
+            },
         }
     }
 
@@ -213,6 +222,7 @@ impl<'a> BatchWriter<'a> {
     }
 
     pub(crate) fn finish(&mut self, cancel: &Cancel) -> Result<(), ImportGamesError> {
+        self.ensure_ready()?;
         if cancel.is_cancelled() {
             return Err(ImportGamesError::Cancelled);
         }
@@ -230,8 +240,22 @@ impl<'a> BatchWriter<'a> {
             .map_err(|error| map_database_error(self.database, &error))
     }
 
-    fn rollback(&self) {
-        drop(self.connection.execute_batch("ROLLBACK;"));
+    fn ensure_ready(&self) -> Result<(), ImportGamesError> {
+        if self.state == WriterState::Abandoned {
+            Err(ImportGamesError::DatabaseFailed)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn rollback(&mut self) -> Result<(), ImportGamesError> {
+        match self.connection.execute_batch("ROLLBACK;") {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.state = WriterState::Abandoned;
+                Err(map_database_error(self.database, &error))
+            }
+        }
     }
 }
 
@@ -347,14 +371,22 @@ pub(crate) fn sort_positions(
              INSERT INTO db_info (name, value) VALUES ('position_runs', '1');
              COMMIT;",
         )
-        .map_err(|error| {
-            drop(connection.execute_batch("ROLLBACK;"));
-            map_database_error(database, &error)
-        })?;
+        .map_err(|error| rollback_after_error(connection, database, &error))?;
     if cancel.is_cancelled() {
         return Err(ImportGamesError::Cancelled);
     }
     Ok(())
+}
+
+fn rollback_after_error(
+    connection: &Connection,
+    database: &Path,
+    original: &duckdb::Error,
+) -> ImportGamesError {
+    match connection.execute_batch("ROLLBACK;") {
+        Ok(()) => map_database_error(database, original),
+        Err(rollback_error) => map_database_error(database, &rollback_error),
+    }
 }
 
 /// Flushes the write-ahead log into the database file.
@@ -369,5 +401,30 @@ pub(crate) fn batch_limits() -> BatchLimits {
     BatchLimits {
         max_games: 4096,
         max_bytes: 8 * 1024 * 1024,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_rollback_abandons_the_writer_before_any_more_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("rollback.duckdb");
+        let connection = Connection::open(&db).unwrap();
+        store_schema::create_schema(&connection, "Rollback", "").unwrap();
+        let mut writer = BatchWriter::new(&connection, &db).unwrap();
+        assert!(writer.rollback().is_err());
+        let cancel = Cancel::new();
+        let mut stats = ImportStats::default();
+        assert_eq!(
+            writer.write_batch(&[], &cancel, &mut stats),
+            Err(ImportGamesError::DatabaseFailed)
+        );
+        let count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM games;", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
     }
 }
