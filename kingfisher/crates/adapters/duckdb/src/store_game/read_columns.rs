@@ -64,19 +64,20 @@ fn date_key(date: &str) -> i32 {
         .trim()
         .split(['.', '-'])
         .filter(|part| !part.is_empty());
-    let Some(year) = parts.next() else {
-        return 0;
-    };
-    let Ok(year) = year.parse::<u32>() else {
-        return 0;
-    };
+    let year = parts
+        .next()
+        .and_then(|part| part.parse::<u32>().ok())
+        .filter(|year| (1..=9999).contains(year))
+        .unwrap_or(0);
     let month = parts
         .next()
         .and_then(|part| part.parse::<u32>().ok())
+        .filter(|month| *month <= 12)
         .unwrap_or(0);
     let day = parts
         .next()
         .and_then(|part| part.parse::<u32>().ok())
+        .filter(|day| *day <= 31)
         .unwrap_or(0);
-    i32::try_from(year.saturating_mul(10_000) + month.saturating_mul(100) + day).unwrap_or(0)
+    i32::try_from(year * 10_000 + month * 100 + day).unwrap_or(0)
 }
