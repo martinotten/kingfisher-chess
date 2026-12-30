@@ -189,15 +189,26 @@ one opens read-only with a message, it is never rewritten.
 
 - `games`: one row per game. Columns for what people filter and sort by (players, ratings, titles,
   event, site, round, date, result, time control, ply count), `start_fen` for non-standard starts,
-  `moves` (main line, one byte per move: index into the ordered legal moves), `tags` (every tag as
-  written, in order) and `movetext` only if the game has more than a plain main line. PGN -> database
-  -> PGN keeps everything `parse_pgn` keeps. Partial dates such as `2024.??.??` stay as written and
-  sort sensibly.
-- `positions`: one row per game and distinct position: truncated Zobrist hash, game, next move. Sorted
-  by hash inside each import, so that a lookup reads few blocks. An exact position is answered from
-  here. Partial positions and material patterns replay `moves` in parallel in Rust.
+  `moves` (main line, one byte per move: index into the ordered legal moves), `tag_names` (names of all
+  tags in order, the same few texts for a whole file) and `tag_values` (only the values that have no
+  column of their own), `movetext` only if the game has more than a plain main line. PGN -> database ->
+  PGN keeps everything `parse_pgn` keeps. Partial dates such as `2024.??.??` stay as written and sort
+  sensibly.
+- `positions` is an index and holds nothing that `games` does not: one row per game and distinct
+  position, truncated Zobrist hash, next move, game, sorted by hash inside each run. `db_info` says up
+  to which game it reaches. An import writes only `games`; at its end, and after a crash or cancel at the
+  next opportunity, the missing part of the index is built once by replaying the new games in parallel
+  and written sorted. Nothing is written first and rewritten later. A search answers games behind the
+  index by replay, so a result is complete at any time.
+- Exact positions are answered from the index; partial positions and material patterns replay `moves`.
+- No DuckDB index (ART): ids rise, so block statistics find them; fingerprints of existing games are
+  read into memory at the start of an import. ART indexes cost 35 bytes per game each and slow down
+  every insert.
 - Imports are one transaction per batch, cancellable; after a crash the database is as after the last
   finished batch and a repeated import does not duplicate the games of finished batches.
+- Targets, measured with real Lichess months (`standard_rated_2013-01`, `2014-01`), not with random
+  moves: at least 20,000 games/s on five cores including the index, at most 550 bytes per game including
+  the index (about 200 without; the position index alone needs 360), exact position in under 20 ms.
 
 Old databases (SQLite and DuckDB with AIX encoded moves) are read by `import_old_database` only. It
 opens them read-only and writes a new file.

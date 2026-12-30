@@ -542,6 +542,7 @@ fn escape_cancels_selection_promotion_shapes_and_typed_text() {
     assert_eq!(key(&mut machine, KeyInput::Escape), None);
     assert_eq!(machine.selected(), None);
 
+    start_cursor(&mut machine);
     type_text(&mut machine, "e2");
     assert_eq!(machine.typed(), "e2");
     assert_eq!(key(&mut machine, KeyInput::Escape), None);
@@ -646,6 +647,7 @@ fn keyboard_cursor_on_empty_or_opponent_square_does_not_select() {
 fn typed_uci_and_san_validate_live_and_submit() {
     let position = start();
     let mut machine = MoveMachine::new(&position);
+    start_cursor(&mut machine);
     assert_eq!(machine.entry_validation(), EntryValidation::Empty);
     type_text(&mut machine, "e");
     assert_eq!(machine.entry_validation(), EntryValidation::Incomplete);
@@ -668,6 +670,7 @@ fn typed_uci_and_san_validate_live_and_submit() {
 fn typed_invalid_entry_reports_and_backspace_recovers() {
     let position = start();
     let mut machine = MoveMachine::new(&position);
+    start_cursor(&mut machine);
     type_text(&mut machine, "e2e5");
     assert_eq!(machine.entry_validation(), EntryValidation::Invalid);
     assert_eq!(key(&mut machine, KeyInput::Enter), None);
@@ -689,6 +692,7 @@ fn typed_invalid_entry_reports_and_backspace_recovers() {
 fn typed_san_moves_and_castling_validate() {
     let position = start();
     let mut machine = MoveMachine::new(&position);
+    start_cursor(&mut machine);
     type_text(&mut machine, "Nf");
     assert_eq!(machine.entry_validation(), EntryValidation::Incomplete);
     type_text(&mut machine, "3");
@@ -702,6 +706,7 @@ fn typed_san_moves_and_castling_validate() {
     let castle_position = from_fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1");
     for text in ["O-O", "e1g1"] {
         let mut castling = MoveMachine::new(&castle_position);
+        start_cursor(&mut castling);
         type_text(&mut castling, text);
         assert_eq!(
             castling.entry_validation(),
@@ -709,6 +714,7 @@ fn typed_san_moves_and_castling_validate() {
         );
     }
     let mut invalid = MoveMachine::new(&position);
+    start_cursor(&mut invalid);
     type_text(&mut invalid, "e1g2");
     assert_eq!(invalid.entry_validation(), EntryValidation::Invalid);
 }
@@ -717,6 +723,7 @@ fn typed_san_moves_and_castling_validate() {
 fn typed_input_ignores_control_characters_and_long_text() {
     let position = start();
     let mut machine = MoveMachine::new(&position);
+    start_cursor(&mut machine);
     type_text(&mut machine, "e\n4\t");
     assert_eq!(machine.typed(), "e4");
     type_text(&mut machine, "abcdefghijklmnop");
@@ -1039,6 +1046,7 @@ async fn gpui_board_typed_move_validates_live_and_submits(cx: &mut TestAppContex
     fixture.visual.update(|window, cx| {
         fixture.view.update(cx, |view, cx| view.focus(window, cx));
     });
+    fixture.visual.simulate_keystrokes("enter");
     fixture.visual.simulate_input("e2e4");
     assert_eq!(
         fixture
@@ -1405,12 +1413,13 @@ fn read_only_cursor_mode_ignores_home_text_and_other_keys() {
 fn space_after_typed_text_keeps_editing_mode() {
     let position = start();
     let mut machine = MoveMachine::new(&position);
+    start_cursor(&mut machine);
     type_text(&mut machine, "e");
     assert_eq!(
         machine.press_key(KeyInput::Space),
         KeyResult::Consumed(None)
     );
-    assert!(!machine.cursor_mode());
+    assert!(machine.cursor_mode());
     assert_eq!(machine.typed(), "e");
 }
 
@@ -1744,23 +1753,33 @@ async fn gpui_board_status_is_a_zero_size_live_region(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn gpui_board_entry_area_has_reserved_space_and_toggles_visibility(cx: &mut TestAppContext) {
+async fn gpui_board_entry_overlay_appears_only_when_shown_without_moving_board(
+    cx: &mut TestAppContext,
+) {
     let mut fixture = view_fixture(cx, start());
     let board_before = fixture
         .visual
         .debug_bounds("enter-move-hit")
         .expect("hit")
         .size;
-    let reserved = fixture
-        .visual
-        .debug_bounds("enter-move-field-space")
-        .expect("field space");
-    assert!((f32::from(reserved.size.height) - 60.0).abs() < 0.1);
+    assert!(
+        fixture
+            .visual
+            .debug_bounds("enter-move-field-space")
+            .is_none()
+    );
     assert!(fixture.visual.debug_bounds("enter-move-entry").is_none());
     fixture.visual.update(|window, cx| {
         fixture.view.update(cx, |view, cx| view.focus(window, cx));
     });
+    fixture.visual.simulate_keystrokes("enter");
     fixture.visual.simulate_input("e");
+    assert!(
+        fixture
+            .visual
+            .debug_bounds("enter-move-field-space")
+            .is_some()
+    );
     assert!(fixture.visual.debug_bounds("enter-move-entry").is_some());
     assert_eq!(
         board_before,
