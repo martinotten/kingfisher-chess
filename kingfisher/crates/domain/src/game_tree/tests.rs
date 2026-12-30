@@ -427,7 +427,7 @@ fn tree_internal_mutations_and_corruption_branches() {
     truth(!super::navigate_tree::same_structure(&corrupt, &other));
 }
 #[test]
-fn remove_branch_conflicts_and_attach_checks() {
+fn remove_branch_conflicts_and_attach_errors() {
     let mut tree = GameTree::new(StartPosition::standard());
     let root = tree.root();
     let e4 = play(&mut tree, root, "e2e4");
@@ -447,18 +447,36 @@ fn remove_branch_conflicts_and_attach_checks() {
     tree.node_mut(root).unwrap().children.push(e4);
     let branch = tree.remove(e4).unwrap();
     same(branch.len(), 2);
-    let err = tree.attach(root, 0, branch.clone()).unwrap();
-    same(err, e4);
-    let conflict = tree.attach(root, 0, branch);
-    same(conflict.unwrap_err(), TreeError::BranchConflict);
-    let missing_root = RemovedBranch {
+    same(tree.attach(root, 0, branch.clone()).unwrap(), e4);
+    same(
+        tree.attach(root, 0, branch).unwrap_err(),
+        TreeError::BranchConflict,
+    );
+    let _ = e5;
+}
+
+#[test]
+fn attach_rejects_empty_mismatched_and_stepless_branches() {
+    let mut tree = GameTree::new(StartPosition::standard());
+    let root = tree.root();
+    let empty = RemovedBranch {
+        parent: root,
+        slot: 0,
+        root: NodeId(70),
+        nodes: Vec::new(),
+    };
+    same(
+        tree.attach(root, 0, empty).unwrap_err(),
+        TreeError::BranchConflict,
+    );
+    let missing = RemovedBranch {
         parent: root,
         slot: 0,
         root: NodeId(70),
         nodes: vec![(NodeId(71), Node::root(StartPosition::standard().position()))],
     };
     same(
-        tree.attach(root, 0, missing_root).unwrap_err(),
+        tree.attach(root, 0, missing).unwrap_err(),
         TreeError::BranchConflict,
     );
     let no_step = RemovedBranch {
@@ -471,7 +489,6 @@ fn remove_branch_conflicts_and_attach_checks() {
         tree.attach(root, 0, no_step).unwrap_err(),
         TreeError::IncompatiblePosition,
     );
-    let _ = e5;
 }
 
 #[test]
@@ -482,4 +499,109 @@ fn collect_subtree_skips_missing_child_ids() {
     tree.node_mut(e4).unwrap().children.push(NodeId(90));
     let branch = tree.remove(e4).unwrap();
     same(branch.len(), 1);
+}
+
+#[test]
+fn node_accessors_and_field_inequality_are_exact() {
+    let mut tree = GameTree::new(StartPosition::standard());
+    let root = tree.root();
+    let e4 = play(&mut tree, root, "e2e4");
+    tree.node_mut(e4).unwrap().comments.push("c".into());
+    tree.node_mut(e4)
+        .unwrap()
+        .starting_comments
+        .push("s".into());
+    tree.node_mut(e4).unwrap().glyphs.push(Glyph(3));
+    tree.node_mut(e4).unwrap().unread.push('u');
+    let node = tree.node(e4).unwrap();
+    truth(!node.is_root());
+    truth(tree.node(root).unwrap().is_root());
+    same(node.parent(), Some(root));
+    same(node.comments().to_vec(), vec!["c".to_string()]);
+    same(node.starting_comments().to_vec(), vec!["s".to_string()]);
+    same(node.glyphs().to_vec(), vec![Glyph(3)]);
+    same(node.unread(), "u");
+    same(node.children().len(), 0);
+    same(node.position().turn(), Color::Black);
+    let base = tree.clone();
+    same(&base, &tree);
+    let mut changed = base.clone();
+    changed.node_mut(e4).unwrap().step = Some(Step::Null);
+    truth(base != changed);
+    let mut changed = base.clone();
+    changed.node_mut(e4).unwrap().comments.clear();
+    truth(base != changed);
+    let mut changed = base.clone();
+    changed.node_mut(e4).unwrap().starting_comments.clear();
+    truth(base != changed);
+    let mut changed = base.clone();
+    changed.node_mut(e4).unwrap().glyphs.clear();
+    truth(base != changed);
+    let mut changed = base.clone();
+    changed.node_mut(e4).unwrap().unread.clear();
+    truth(base != changed);
+    let mut changed = base.clone();
+    changed.node_mut(e4).unwrap().position = StartPosition::standard().position().clone();
+    truth(base != changed);
+}
+
+#[test]
+fn tree_equality_compares_every_metadata_field() {
+    let mut base = GameTree::new(StartPosition::standard());
+    let root = base.root();
+    let _ = play(&mut base, root, "e2e4");
+    let copy = base.clone();
+    same(&base, &copy);
+    let mut changed = base.clone();
+    changed.start = StartPosition::from_fen("8/8/8/8/8/8/4K3/7k w - - 0 1").unwrap();
+    truth(base != changed);
+    let mut changed = base.clone();
+    changed.tags.push(Tag::new("Event", "x"));
+    truth(base != changed);
+    let mut changed = base.clone();
+    changed.outcome = Outcome::Draw;
+    truth(base != changed);
+    let mut changed = base.clone();
+    changed.movetext_unread = true;
+    truth(base != changed);
+    let mut changed = base.clone();
+    changed.node_mut(root).unwrap().comments.push("x".into());
+    truth(base != changed);
+    let mut changed = base.clone();
+    changed.node_mut(root).unwrap().children.clear();
+    truth(base != changed);
+}
+
+#[test]
+fn same_position_compares_boards_and_counters() {
+    let standard = StartPosition::standard();
+    let custom = StartPosition::from_fen("8/8/8/8/8/8/4K3/7k w - - 0 1").unwrap();
+    truth(super::play_step::same_position(
+        standard.position(),
+        standard.position(),
+    ));
+    truth(!super::play_step::same_position(
+        standard.position(),
+        custom.position(),
+    ));
+}
+
+#[test]
+fn chess960_custom_start_writes_only_setup_and_fen() {
+    let start = StartPosition::from_fen("bqnbrkrn/pppppppp/8/8/8/8/PPPPPPPP/BQNBRKRN w KQkq - 0 1")
+        .unwrap();
+    same(start.castling_mode(), CastlingMode::Chess960);
+    let tags = start.tags_for_writing();
+    same(tags.len(), 2);
+    same(tags[0].name.as_str(), "SetUp");
+    same(tags[1].name.as_str(), "FEN");
+    let chess960_standard =
+        StartPosition::from_fen_with_mode(INITIAL_FEN, CastlingMode::Chess960).unwrap();
+    same(chess960_standard.tags_for_writing().len(), 3);
+    same(
+        chess960_standard.tags_for_writing()[2].name.as_str(),
+        "Variant",
+    );
+    let standard_custom = StartPosition::from_fen("8/8/8/8/8/8/4K3/7k w - - 0 1").unwrap();
+    same(standard_custom.tags_for_writing().len(), 2);
 }

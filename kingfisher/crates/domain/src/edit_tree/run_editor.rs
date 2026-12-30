@@ -7,7 +7,7 @@ use super::build_plan::{SelectionPlan, build_plan};
 use super::{Applied, Edit, EditError, Revision};
 
 const MAX_UNDO_STEPS: usize = 500;
-const MAX_HISTORY_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_HISTORY_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 struct CursorState {
@@ -19,7 +19,6 @@ struct HistoryEntry {
     ops: Vec<Change>,
     before: CursorState,
     after: CursorState,
-    merge_key: Option<NodeId>,
     bytes: usize,
 }
 
@@ -28,18 +27,12 @@ impl HistoryEntry {
         ops.iter().map(Change::weight).sum()
     }
 
-    fn new(
-        ops: Vec<Change>,
-        before: CursorState,
-        after: CursorState,
-        merge_key: Option<NodeId>,
-    ) -> Self {
+    fn new(ops: Vec<Change>, before: CursorState, after: CursorState) -> Self {
         let bytes = Self::bytes(&ops);
         Self {
             ops,
             before,
             after,
-            merge_key,
             bytes,
         }
     }
@@ -141,12 +134,7 @@ impl Editor {
         if merge {
             self.update_merged_entry(new_revision);
         } else {
-            let key = if merge_requested {
-                raw.merge_node
-            } else {
-                None
-            };
-            let entry = HistoryEntry::new(undo_ops, before, self.cursor(), key);
+            let entry = HistoryEntry::new(undo_ops, before, self.cursor());
             self.push_undo(entry);
         }
         self.merge_target = if merge_requested {
@@ -188,17 +176,7 @@ impl Editor {
     }
 
     fn can_merge(&self, merge_node: Option<NodeId>, merge_requested: bool) -> bool {
-        if !merge_requested || !self.redo_stack.is_empty() {
-            return false;
-        }
-        let Some(node) = merge_node else {
-            return false;
-        };
-        self.merge_target == Some(node)
-            && self
-                .undo_stack
-                .back()
-                .is_some_and(|entry| entry.merge_key == Some(node))
+        merge_requested && merge_node.is_some() && merge_node == self.merge_target
     }
 
     fn update_merged_entry(&mut self, new_revision: Revision) {
@@ -233,16 +211,14 @@ impl Editor {
             self.drop_oldest();
         }
         while self.history_bytes > MAX_HISTORY_BYTES {
-            if self.drop_oldest().is_none() {
-                break;
-            }
+            self.drop_oldest();
         }
     }
 
-    fn drop_oldest(&mut self) -> Option<HistoryEntry> {
-        let entry = self.undo_stack.pop_front()?;
-        self.history_bytes = self.history_bytes.saturating_sub(entry.bytes);
-        Some(entry)
+    fn drop_oldest(&mut self) {
+        if let Some(entry) = self.undo_stack.pop_front() {
+            self.history_bytes = self.history_bytes.saturating_sub(entry.bytes);
+        }
     }
 
     /// Applies edits all or nothing as one undo step.
@@ -276,7 +252,7 @@ impl Editor {
         let new_revision = self.next_revision();
         self.revision = new_revision;
         self.clear_redo();
-        let entry = HistoryEntry::new(undo_ops, before, self.cursor(), None);
+        let entry = HistoryEntry::new(undo_ops, before, self.cursor());
         self.push_undo(entry);
         Ok(Applied {
             changed: true,
@@ -299,14 +275,11 @@ impl Editor {
             return false;
         };
         self.history_bytes = self.history_bytes.saturating_sub(entry.bytes);
-        let forward = match apply_change(&mut self.tree, entry.ops) {
-            Ok(ops) => ops,
-            Err(_) => return false,
-        };
+        let forward = apply_change(&mut self.tree, entry.ops).unwrap_or_default();
         self.revision = entry.before.revision;
         self.selected = entry.before.selection;
         self.merge_target = None;
-        let redo = HistoryEntry::new(forward, entry.before, entry.after, None);
+        let redo = HistoryEntry::new(forward, entry.before, entry.after);
         self.history_bytes = self.history_bytes.saturating_add(redo.bytes);
         self.redo_stack.push(redo);
         true
@@ -318,14 +291,11 @@ impl Editor {
             return false;
         };
         self.history_bytes = self.history_bytes.saturating_sub(entry.bytes);
-        let backward = match apply_change(&mut self.tree, entry.ops) {
-            Ok(ops) => ops,
-            Err(_) => return false,
-        };
+        let backward = apply_change(&mut self.tree, entry.ops).unwrap_or_default();
         self.revision = entry.after.revision;
         self.selected = entry.after.selection;
         self.merge_target = None;
-        let undo = HistoryEntry::new(backward, entry.before, entry.after, None);
+        let undo = HistoryEntry::new(backward, entry.before, entry.after);
         self.history_bytes = self.history_bytes.saturating_add(undo.bytes);
         self.undo_stack.push_back(undo);
         true

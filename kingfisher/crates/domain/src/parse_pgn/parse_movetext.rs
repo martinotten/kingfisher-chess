@@ -177,7 +177,7 @@ impl<'a> MovetextParser<'a> {
     }
 
     fn add_comment(&mut self, text: String) {
-        let Some(ctx) = self.stack.last() else {
+        let Some(ctx) = self.stack.last_mut() else {
             return;
         };
         if ctx.is_main || ctx.has_move {
@@ -185,7 +185,7 @@ impl<'a> MovetextParser<'a> {
             if let Some(node) = self.tree.node_mut(target) {
                 node.comments.push(text);
             }
-        } else if let Some(ctx) = self.stack.last_mut() {
+        } else {
             ctx.pending.push(text);
         }
     }
@@ -249,9 +249,6 @@ impl<'a> MovetextParser<'a> {
     }
 
     fn attach_pending(&mut self, closed: &LineContext) {
-        if closed.has_move || closed.pending.is_empty() {
-            return;
-        }
         if let Some(node) = self.tree.node_mut(closed.preceding) {
             node.comments.extend(closed.pending.iter().cloned());
         }

@@ -168,6 +168,13 @@ fn parses_all_result_tokens_and_move_numbers() {
 }
 
 #[test]
+fn parse_game_strips_a_byte_order_mark() {
+    let tree = only_tree("\u{feff}[Event \"Bom\"]\n\n1. e4 *");
+    same(tree.tags()[0].value.as_str(), "Bom");
+    same(sains(&tree), ["e4"]);
+}
+
+#[test]
 fn tags_keep_order_duplicates_escapes_and_unicode() {
     let pgn = "[Event \"Cup \\\"A\\\"\"]\n[Event \"Second\"]\n[Custom \"C:\\\\path\"]\n[Unicode \"Über – ♞\"]\n[Broken \"unterminated\n\n1. e4 *";
     let tree = only_tree(pgn);

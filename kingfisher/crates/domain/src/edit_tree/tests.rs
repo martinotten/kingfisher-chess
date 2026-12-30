@@ -17,6 +17,7 @@ mod internal {
     use super::super::apply_change::{Change, apply_change};
     use super::super::build_plan::{SelectionPlan, build_plan};
     use super::super::format_shapes::{extract_markups, replace_shapes};
+    use super::super::run_editor::MAX_HISTORY_BYTES;
     use super::super::{Edit, EditError, Editor, Revision, Shape, ShapeBrush};
 
     fn same<A: PartialEq<B> + std::fmt::Debug, B: std::fmt::Debug>(actual: A, expected: B) {
@@ -42,56 +43,132 @@ mod internal {
     }
 
     #[test]
-    fn change_weights_cover_every_variant() {
-        let mut tree = standard();
-        let root = tree.root();
-        let branch = {
-            let mut t = standard();
-            let mv = shakmaty::uci::UciMove::from_ascii(b"e2e4")
-                .unwrap()
-                .to_move(t.start().position())
-                .unwrap();
-            let id = t.add_step(t.root(), Step::Move(mv)).unwrap();
-            t.remove(id).unwrap()
-        };
-        let state =
-            tree.replace_start(StartPosition::from_fen("8/8/8/8/8/8/4K3/7k w - - 0 1").unwrap());
-        let changes = [
+    fn change_weights_for_text_and_tags() {
+        let source = standard();
+        let root = source.root();
+        same(
             Change::Comments {
                 node: root,
                 starting: false,
                 comments: vec!["abc".into()],
-            },
+            }
+            .weight(),
+            67,
+        );
+        same(
+            Change::Comments {
+                node: root,
+                starting: false,
+                comments: vec![],
+            }
+            .weight(),
+            64,
+        );
+        same(
             Change::Glyphs {
                 node: root,
                 glyphs: vec![Glyph(1)],
-            },
+            }
+            .weight(),
+            65,
+        );
+        same(
+            Change::Glyphs {
+                node: root,
+                glyphs: vec![Glyph(1), Glyph(2)],
+            }
+            .weight(),
+            66,
+        );
+        same(
             Change::Tags {
                 tags: vec![Tag::new("Event", "value")],
                 outcome: Outcome::Unknown,
-            },
+            }
+            .weight(),
+            74,
+        );
+    }
+
+    #[test]
+    fn change_weights_for_structure_and_steps() {
+        let source = standard();
+        let root = source.root();
+        same(
             Change::Children {
                 parent: root,
                 children: vec![],
-            },
+            }
+            .weight(),
+            64,
+        );
+        same(
+            Change::Children {
+                parent: root,
+                children: vec![NodeId(1)],
+            }
+            .weight(),
+            72,
+        );
+        same(
             Change::AddStep {
                 parent: root,
                 step: Step::Null,
-            },
-            Change::Remove { node: NodeId(9) },
-            Change::Restore {
-                branch: Box::new(branch),
-            },
+            }
+            .weight(),
+            64,
+        );
+        same(Change::Remove { node: NodeId(9) }.weight(), 64);
+        same(
             Change::Start {
                 start: StartPosition::standard(),
-            },
+            }
+            .weight(),
+            64,
+        );
+    }
+
+    #[test]
+    fn change_weights_are_exact_for_branches_and_root_states() {
+        let mut source = standard();
+        source.add_step(source.root(), Step::Null).unwrap();
+        let state =
+            source.replace_start(StartPosition::from_fen("8/8/8/8/8/8/4K3/7k w - - 0 1").unwrap());
+        let branch = {
+            let mut t = standard();
+            t.add_step(t.root(), Step::Null).unwrap();
+            let first = t.node(t.root()).unwrap().children()[0];
+            t.add_step(first, Step::Null).unwrap();
+            t.remove(first).unwrap()
+        };
+        same(branch.len(), 2);
+        same(
+            Change::Restore {
+                branch: Box::new(branch),
+            }
+            .weight(),
+            640,
+        );
+        same(
             Change::Root {
                 state: Box::new(state),
-            },
-        ];
-        for change in changes {
-            truth(change.weight() > 0);
-        }
+            }
+            .weight(),
+            568,
+        );
+        let empty_branch = RemovedBranch {
+            parent: NodeId(0),
+            slot: 0,
+            root: NodeId(9),
+            nodes: Vec::new(),
+        };
+        same(
+            Change::Restore {
+                branch: Box::new(empty_branch),
+            }
+            .weight(),
+            128,
+        );
     }
 
     #[test]
@@ -310,6 +387,23 @@ mod internal {
     }
 
     #[test]
+    fn promote_changes_include_comments_only_when_starting_comments_exist() {
+        let mut tree = standard();
+        tree.add_step(tree.root(), Step::Null).unwrap();
+        let first = tree.node(tree.root()).unwrap().children()[0];
+        let second = tree.add_step_distinct(tree.root(), Step::Null).unwrap();
+        let planned = build_plan(&tree, tree.root(), Edit::Promote(second)).unwrap();
+        same(planned.changes.len(), 1);
+        tree.node_mut(second)
+            .unwrap()
+            .starting_comments
+            .push("s".into());
+        let planned = build_plan(&tree, tree.root(), Edit::Promote(second)).unwrap();
+        same(planned.changes.len(), 3);
+        let _ = first;
+    }
+
+    #[test]
     fn plan_make_main_root_is_a_noop_and_promote_root_errors() {
         let tree = standard();
         let root = tree.root();
@@ -317,6 +411,74 @@ mod internal {
         truth(planned.changes.is_empty());
         let planned = build_plan(&tree, root, Edit::Promote(root));
         truth(matches!(planned, Err(EditError::RootNotRemovable)));
+    }
+
+    #[test]
+    fn history_limits_and_boundary_bytes_are_exact() {
+        same(MAX_HISTORY_BYTES, 4_194_304);
+        let mut editor = Editor::new(standard());
+        let root = editor.tree().root();
+        let under = "x".repeat(MAX_HISTORY_BYTES - 64);
+        editor
+            .apply(Edit::SetComment {
+                node: root,
+                text: under,
+            })
+            .unwrap();
+        editor
+            .apply(Edit::SetComment {
+                node: root,
+                text: "small".into(),
+            })
+            .unwrap();
+        truth(editor.undo());
+        same(editor.tree().node(root).unwrap().comments().len(), 1);
+        same(
+            editor.tree().node(root).unwrap().comments()[0].len(),
+            MAX_HISTORY_BYTES - 64,
+        );
+        let mut editor = Editor::new(standard());
+        let root = editor.tree().root();
+        let over = "x".repeat(MAX_HISTORY_BYTES - 63);
+        editor
+            .apply(Edit::SetComment {
+                node: root,
+                text: over,
+            })
+            .unwrap();
+        editor
+            .apply(Edit::SetComment {
+                node: root,
+                text: "small".into(),
+            })
+            .unwrap();
+        truth(!editor.undo());
+        same(editor.tree().node(root).unwrap().comments(), ["small"]);
+    }
+
+    #[test]
+    fn merging_requires_the_caller_to_ask_each_time() {
+        let mut editor = Editor::new(standard());
+        let root = editor.tree().root();
+        let initial = editor.revision();
+        editor
+            .apply_merged(Edit::SetComment {
+                node: root,
+                text: "a".into(),
+            })
+            .unwrap();
+        let rev_a = editor.revision();
+        editor
+            .apply(Edit::SetComment {
+                node: root,
+                text: "b".into(),
+            })
+            .unwrap();
+        truth(editor.undo());
+        same(editor.revision(), rev_a);
+        same(editor.tree().node(root).unwrap().comments(), ["a"]);
+        truth(editor.undo());
+        same(editor.revision(), initial);
     }
 
     #[test]

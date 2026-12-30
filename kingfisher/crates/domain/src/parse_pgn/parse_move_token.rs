@@ -161,20 +161,20 @@ fn with_promotion_equals(word: &str) -> String {
 }
 
 fn add_pawn_capture(word: &str) -> Option<String> {
-    let bytes = word.as_bytes();
-    if bytes.len() < 3 {
+    let [first, second, rank, ..] = word.as_bytes() else {
+        return None;
+    };
+    if !(b'a'..=b'h').contains(first) || !(b'a'..=b'h').contains(second) {
         return None;
     }
-    let first = *bytes.first()?;
-    let second = *bytes.get(1)?;
-    let rank = *bytes.get(2)?;
-    if !(b'a'..=b'h').contains(&first) || !(b'a'..=b'h').contains(&second) {
+    if first == second || !(b'1'..=b'8').contains(rank) {
         return None;
     }
-    if first == second || !(b'1'..=b'8').contains(&rank) {
-        return None;
-    }
-    Some(format!("{}x{}", word.get(..1)?, word.get(1..)?))
+    Some(format!(
+        "{}x{}",
+        *first as char,
+        word.get(1..).unwrap_or("")
+    ))
 }
 
 fn san_to_move(pos: &Chess, candidate: &str) -> Option<Move> {

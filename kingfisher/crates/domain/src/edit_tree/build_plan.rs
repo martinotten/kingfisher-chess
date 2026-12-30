@@ -121,17 +121,13 @@ fn plan_set_comment(tree: &GameTree, node: NodeId, text: &str) -> Result<Planned
 
 fn plan_toggle_glyph(tree: &GameTree, node: NodeId, glyph: Glyph) -> Result<Planned, EditError> {
     let node_ref = require_node(tree, node)?;
-    let old = node_ref.glyphs().to_vec();
-    let mut glyphs = old.clone();
+    let mut glyphs = node_ref.glyphs().to_vec();
     if glyphs.contains(&glyph) {
         glyphs.retain(|item| *item != glyph);
     } else {
         remove_glyph_group(&mut glyphs, glyph);
         glyphs.push(glyph);
         glyphs.sort_unstable();
-    }
-    if glyphs == old {
-        return Ok(Planned::keep(Vec::new()));
     }
     Ok(Planned::keep(vec![Change::Glyphs { node, glyphs }]))
 }
@@ -193,9 +189,6 @@ fn promote_changes(
     if parent_ref.children().first() == Some(&child) {
         return Ok(());
     }
-    if !parent_ref.children().contains(&child) {
-        return Err(EditError::UnknownNode(child));
-    }
     let mut children = parent_ref.children().to_vec();
     children.retain(|id| *id != child);
     children.insert(0, child);
@@ -212,13 +205,10 @@ fn plan_promote(tree: &GameTree, node: NodeId) -> Result<Planned, EditError> {
 }
 
 fn plan_make_main(tree: &GameTree, node: NodeId) -> Result<Planned, EditError> {
-    require_node(tree, node)?;
     let path = tree.path_to(node).ok_or(EditError::UnknownNode(node))?;
     let mut changes = Vec::new();
-    for pair in path.windows(2) {
-        let parent = pair.first().copied().ok_or(EditError::UnknownNode(node))?;
-        let child = pair.get(1).copied().ok_or(EditError::UnknownNode(node))?;
-        promote_changes(tree, parent, child, &mut changes)?;
+    for (parent, child) in path.iter().zip(path.iter().skip(1)) {
+        promote_changes(tree, *parent, *child, &mut changes)?;
     }
     Ok(Planned::keep(changes))
 }
@@ -235,9 +225,6 @@ fn is_inside(tree: &GameTree, node: NodeId, ancestor: NodeId) -> bool {
 }
 
 fn plan_delete(tree: &GameTree, selected: NodeId, node: NodeId) -> Result<Planned, EditError> {
-    if node == tree.root() {
-        return Err(EditError::RootNotRemovable);
-    }
     let node_ref = require_node(tree, node)?;
     let parent = node_ref.parent().ok_or(EditError::RootNotRemovable)?;
     let selection = if is_inside(tree, selected, node) {

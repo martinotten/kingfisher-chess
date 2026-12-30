@@ -75,8 +75,5 @@ fn format_comment_honours_all_four_switches() {
         format_comment("[%eval 1] [%clk 0:01]", all).as_deref(),
         Some("[%eval 1] [%clk 0:01]"),
     );
-    let mut flags = PgnOptions::default();
-    flags.comments = true;
-    flags.extra_markups = true;
-    truth(format_comment("", flags).is_some());
+    truth(format_comment("", all).is_some());
 }

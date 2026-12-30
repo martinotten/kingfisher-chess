@@ -69,14 +69,16 @@ impl GameTree {
         self.check_attach(parent, slot, &branch)?;
         let root_id = branch.root;
         let mut children = branch.nodes;
-        if let Some(first) = children.first_mut() {
-            first.1.parent = Some(parent);
+        if let Some((_, first)) = children.first_mut() {
+            first.parent = Some(parent);
+        } else {
+            return Err(TreeError::BranchConflict);
         }
-        let parent_node = self
-            .nodes
-            .get_mut(&parent)
-            .ok_or(TreeError::UnknownNode(parent))?;
-        parent_node.children.insert(slot, root_id);
+        if let Some(parent_node) = self.nodes.get_mut(&parent) {
+            parent_node.children.insert(slot, root_id);
+        } else {
+            return Err(TreeError::UnknownNode(parent));
+        }
         for (id, node) in children {
             self.insert_node(id, node);
         }

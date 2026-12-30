@@ -121,14 +121,14 @@ pub(super) fn extract_markups(comment: &str) -> Vec<String> {
     let mut markups = Vec::new();
     let mut rest = comment;
     while let Some(start) = rest.find("[%") {
-        let after = rest.get(start..).unwrap_or("");
-        let Some(end) = after.find(']') else {
+        let Some(tail) = rest.get(start + 2..) else {
             break;
         };
-        if let Some(token) = after.get(..=end) {
-            markups.push(token.to_string());
-        }
-        rest = after.get(end + 1..).unwrap_or("");
+        let Some((inside, after)) = tail.split_once(']') else {
+            break;
+        };
+        markups.push(format!("[%{inside}]"));
+        rest = after;
     }
     markups
 }

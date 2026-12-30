@@ -202,3 +202,42 @@ fn invalid_setup_position_is_rejected_by_builder() {
     truth(Chess::from_setup(setup, CastlingMode::Standard).is_err());
     let _ = Square::A1;
 }
+
+#[test]
+fn pawn_capture_tolerance_checks_every_condition() {
+    same(add_pawn_capture("ed5"), Some("exd5".to_string()));
+    same(add_pawn_capture("ed8Q"), Some("exd8Q".to_string()));
+    same(add_pawn_capture("e"), None);
+    same(add_pawn_capture("ed"), None);
+    same(add_pawn_capture("i5"), None);
+    same(add_pawn_capture("e55"), None);
+    same(add_pawn_capture("ee5"), None);
+    same(add_pawn_capture("exd5"), None);
+}
+
+#[test]
+fn promotion_letters_and_ranks_are_normalised() {
+    for letter in ['Q', 'R', 'B', 'N'] {
+        let word = format!("e8{letter}");
+        let candidates = san_candidates(&word);
+        same(candidates.len(), 2);
+        same(candidates[1].as_str(), format!("e8={letter}").as_str());
+    }
+    same(san_candidates("e8q"), vec!["e8q"]);
+    same(san_candidates("e1Q"), vec!["e1Q", "e1=Q"]);
+    same(san_candidates("Qe8"), vec!["Qe8"]);
+    same(san_candidates("Nf8=Q"), vec!["Nf8=Q"]);
+    same(san_candidates("Q"), vec!["Q"]);
+}
+
+#[test]
+fn compact_lan_accepts_expected_lengths_and_separators() {
+    same(compact_lan("e2e4"), Some("e2e4".to_string()));
+    same(compact_lan("e2-e4"), Some("e2e4".to_string()));
+    same(compact_lan("e2xe4"), Some("e2e4".to_string()));
+    same(compact_lan("a7-a8q"), Some("a7a8q".to_string()));
+    same(compact_lan("a7a8q"), Some("a7a8q".to_string()));
+    same(compact_lan("e2e4qq"), Some("e2e4qq".to_string()));
+    same(compact_lan("abc"), None);
+    same(compact_lan("abcdefg"), None);
+}

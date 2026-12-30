@@ -126,6 +126,42 @@ fn empty_stack_guards_return_without_panicking() {
 }
 
 #[test]
+fn missing_current_node_returns_from_move_and_comment_paths() {
+    let mut parser = MovetextParser::new(
+        "e4",
+        0,
+        Vec::new(),
+        GameTree::new(StartPosition::standard()),
+    );
+    parser.stack.push(LineContext {
+        current: NodeId(99),
+        has_move: false,
+        is_main: true,
+        preceding: NodeId::root(),
+        pending: Vec::new(),
+    });
+    let token = Token {
+        start: 0,
+        end: 2,
+        kind: TokenKind::Word("e4"),
+    };
+    parser.visit_word(token, "e4");
+    parser.add_comment("x".into());
+    parser.add_glyph(Glyph(1));
+    parser.add_unread("u");
+    same(parser.notes.len(), 0);
+    same(
+        parser
+            .tree
+            .node(parser.tree.root())
+            .unwrap()
+            .comments()
+            .len(),
+        0,
+    );
+}
+
+#[test]
 fn attach_pending_ignores_missing_preceding_node() {
     let mut parser =
         MovetextParser::new("", 0, Vec::new(), GameTree::new(StartPosition::standard()));

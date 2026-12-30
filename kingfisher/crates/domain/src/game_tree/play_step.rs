@@ -27,7 +27,7 @@ fn play_null(pos: &Chess, step: Step) -> Result<Chess, TreeError> {
     if black_moved {
         setup.fullmoves = next_fullmove(setup.fullmoves);
     }
-    Ok(Chess::from_setup(setup, mode).unwrap_or_else(|_| pos.clone()))
+    Ok(Chess::from_setup(setup, mode).unwrap_or(pos.clone()))
 }
 
 fn next_fullmove(fullmoves: NonZeroU32) -> NonZeroU32 {

@@ -526,6 +526,27 @@ fn tag_edits_insert_update_and_remove() {
     set_tag(&mut editor, "Custom", "");
     truth(!editor.tree().tags().iter().any(|tag| tag.name == "Custom"));
     set_tag(&mut editor, "Custom-Tag_1", "ok");
+    set_tag(&mut editor, "A+B#C=D:E_", "ok");
+    for bad in ["", "1A", "A B", "A!", "A\"B"] {
+        assert!(
+            editor
+                .apply(Edit::SetTag {
+                    name: bad.into(),
+                    value: "x".into()
+                })
+                .is_err()
+        );
+    }
+    let rev = editor.revision();
+    assert!(
+        !editor
+            .apply(Edit::RemoveTag {
+                name: "Missing".into()
+            })
+            .unwrap()
+            .changed
+    );
+    same(editor.revision(), rev);
 }
 
 #[test]
@@ -614,6 +635,40 @@ fn replace_start_with_standard_removes_setup_tags_and_round_trips() {
     let written = write_pgn(editor.tree(), PgnOptions::default());
     truth(!written.contains("[FEN"));
     same(&parse_game(&written).tree, editor.tree());
+}
+
+#[test]
+fn replace_start_writes_variant_tag_for_detected_chess960() {
+    let tree = tree_of("1. e4 *");
+    let mut editor = Editor::new(tree);
+    let start = StartPosition::from_fen("bqnbrkrn/pppppppp/8/8/8/8/PPPPPPPP/BQNBRKRN w KQkq - 0 1")
+        .unwrap();
+    editor.apply(Edit::ReplaceStart(start)).unwrap();
+    let tags = editor.tree().tags();
+    assert!(
+        tags.iter()
+            .any(|tag| tag.name == "Variant" && tag.value == "Chess960")
+    );
+    assert!(tags.iter().any(|tag| tag.name == "FEN"));
+    let written = write_pgn(editor.tree(), PgnOptions::default());
+    assert_eq!(parse_game(&written).tree, *editor.tree());
+}
+
+#[test]
+fn attach_accepts_an_end_slot() {
+    let mut tree = tree_of("1. e4 (1. d4) *");
+    let root = tree.root();
+    let d4 = node_named(&tree, "d4");
+    let branch = tree.remove(d4).unwrap();
+    let mut editor = Editor::new(tree);
+    editor
+        .apply(Edit::Attach {
+            parent: root,
+            slot: 1,
+            branch,
+        })
+        .unwrap();
+    same(editor.tree().node(d4).unwrap().parent(), Some(root));
 }
 
 #[test]
