@@ -8,7 +8,7 @@ use crate::run_jobs::Cancel;
 use std::path::Path;
 
 /// Key of the stored list of installed engines.
-pub const INSTALLED_ENGINES_KEY: &str = "analyse_position.engines";
+pub const INSTALLED_ENGINES_KEY: &str = "install_engine.engines";
 
 /// Why an engine could not be added to the installed list.
 #[derive(Debug, thiserror::Error)]
@@ -327,6 +327,11 @@ mod tests {
             )
             .unwrap();
         assert!(InstalledEngines::load(&store).1);
+    }
+
+    #[test]
+    fn installed_engine_key_names_the_install_engine_store() {
+        assert_eq!(INSTALLED_ENGINES_KEY, "install_engine.engines");
     }
 
     #[test]
