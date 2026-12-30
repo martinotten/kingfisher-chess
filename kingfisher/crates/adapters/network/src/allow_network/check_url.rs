@@ -24,6 +24,12 @@ pub(super) fn prepare_url(raw: &str, base: Option<&Url>) -> Result<Url, RequestE
 }
 
 fn prepare_parsed(mut url: Url, base: Option<&Url>) -> Result<Url, RequestError> {
+    if is_local_http(&url, base) {
+        return Ok(url);
+    }
+    if url.scheme() != "https" {
+        return Err(RequestError::Malformed);
+    }
     if let Some(base) = base {
         let host = base.host_str().ok_or(RequestError::Malformed)?;
         url.set_scheme(base.scheme())
@@ -33,14 +39,14 @@ fn prepare_parsed(mut url: Url, base: Option<&Url>) -> Result<Url, RequestError>
         url.set_port(base.port())
             .map_err(|_| RequestError::Malformed)?;
     }
-    if url.scheme() == "https" || is_loopback_http(&url, base) {
-        return Ok(url);
-    }
-    Err(RequestError::Malformed)
+    Ok(url)
 }
 
-fn is_loopback_http(url: &Url, base: Option<&Url>) -> bool {
-    base.is_some() && url.scheme() == "http" && url.host_str() == Some(LOOPBACK_V4)
+fn is_local_http(url: &Url, base: Option<&Url>) -> bool {
+    let Some(base) = base else {
+        return false;
+    };
+    url.scheme() == "http" && url.host_str() == Some(LOOPBACK_V4) && url.port() == base.port()
 }
 
 /// Resolves a redirect location against the current request URL.
@@ -107,6 +113,20 @@ mod tests {
                 .unwrap()
                 .as_str(),
             "http://127.0.0.1:9000/z"
+        );
+        assert_eq!(
+            resolve_redirect(&current, "http://other.test/z", Some(&base)),
+            Err(RequestError::Malformed)
+        );
+        assert_eq!(
+            resolve_redirect(&current, "http://other.test/a", None),
+            Err(RequestError::Malformed)
+        );
+        assert_eq!(
+            resolve_redirect(&current, "https://example.test/a", None)
+                .unwrap()
+                .as_str(),
+            "https://example.test/a"
         );
         assert_eq!(
             resolve_redirect(&current, "http://[::1", Some(&base)),

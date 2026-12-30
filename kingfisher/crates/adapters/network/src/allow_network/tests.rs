@@ -727,22 +727,16 @@ async fn redirect_loops_and_bad_locations_are_malformed() {
             .await,
         Err(RequestError::Malformed)
     );
-    let server = TestServer::start(|request, _| {
-        if request.path == "/a" {
-            Reply::status(307).header("Location", "http://other.test")
-        } else {
-            Reply::ok("ok")
-        }
-    })
-    .await;
+    let server =
+        TestServer::start(|_, _| Reply::status(307).header("Location", "http://other.test")).await;
     let client = server.client(NetworkPermission::default());
-    // The test base rewrites the origin, so this still reaches the local server.
-    client
-        .send(request("https://example.test/a"), &Cancel::new())
-        .await
-        .unwrap();
-    assert_eq!(server.requests().len(), 2);
-    assert_eq!(server.requests()[1].path, "/");
+    assert_eq!(
+        client
+            .send(request("https://example.test/a"), &Cancel::new())
+            .await,
+        Err(RequestError::Malformed)
+    );
+    assert_eq!(server.requests().len(), 1);
 }
 
 #[tokio::test]
