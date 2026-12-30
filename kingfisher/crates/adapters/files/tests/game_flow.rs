@@ -1326,3 +1326,27 @@ fn save_as_after_two_normal_saves_keeps_the_new_file_origin() {
     assert!(matches!(game.origin(), GameOrigin::File(place) if place.path == target));
     assert!(fs::read_to_string(&target).unwrap().contains("3"));
 }
+
+#[test]
+fn a_quit_flush_wins_against_a_slow_older_write_of_the_same_revision() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let path = dir.path().join("same-revision.pgn");
+    fs::write(&path, TWO_GAMES).unwrap();
+    let (mut tabs, id) = open_tab_for(&path);
+    let session_port = FileSessionPort::new(&profile);
+    let mut writer = WriteSession::with_debounce(Duration::ZERO);
+    edit_comment(&mut tabs, id, "old");
+    writer.schedule_save(Duration::ZERO);
+    let slow = writer
+        .take_write_request(&tabs, Duration::ZERO)
+        .unwrap()
+        .unwrap();
+    edit_comment(&mut tabs, id, "newest");
+    writer.flush(&session_port, &tabs).unwrap();
+    slow.run(&session_port);
+    let written = fs::read_to_string(session_port.path()).unwrap();
+    assert!(written.contains("newest"));
+    assert!(!written.contains("old"));
+}

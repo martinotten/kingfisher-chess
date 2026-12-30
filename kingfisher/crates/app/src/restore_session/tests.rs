@@ -1263,3 +1263,41 @@ fn check_requests_ignore_start_tabs_and_update_pending_tabs() {
             .is_none()
     );
 }
+
+#[test]
+fn an_older_request_result_does_not_clear_a_newer_request_in_flight() {
+    let port = FakePort::default();
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    let game = EditedGame::from_tree(parse_game("1. e4 *").tree);
+    let id = tabs.open(TabContent::game(game));
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    writer.schedule_save(Duration::from_millis(0));
+    let slow = writer
+        .take_write_request(&tabs, Duration::from_millis(10))
+        .unwrap()
+        .unwrap();
+    {
+        let game = tabs
+            .tab_mut(id)
+            .unwrap()
+            .content_mut()
+            .as_game_mut()
+            .unwrap();
+        game.set_comment(game.selected(), "newer").unwrap();
+    }
+    let flush = writer.take_flush_request(&tabs).unwrap();
+    let slow_result = slow.run(&port);
+    assert!(
+        !writer
+            .take_write_result(slow_result, Duration::from_millis(10))
+            .unwrap()
+    );
+    let flush_result = flush.run(&port);
+    assert!(
+        writer
+            .take_write_result(flush_result, Duration::from_millis(10))
+            .unwrap()
+    );
+    assert!(!writer.is_pending());
+}

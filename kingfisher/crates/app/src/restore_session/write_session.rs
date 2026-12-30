@@ -24,6 +24,7 @@ pub struct WriteSession {
     backoff: Duration,
     failure_reported: bool,
     in_flight: Option<u64>,
+    next_number: u64,
     gate: Arc<Mutex<Option<u64>>>,
 }
 
@@ -44,6 +45,7 @@ impl WriteSession {
             backoff: debounce,
             failure_reported: false,
             in_flight: None,
+            next_number: 1,
             gate: Arc::new(Mutex::new(None)),
         }
     }
@@ -86,14 +88,20 @@ impl WriteSession {
             return Ok(None);
         }
         let bytes = snapshot_bytes(tabs)?;
-        let revision = self.revision;
         self.due_at = None;
-        self.in_flight = Some(revision);
-        Ok(Some(SessionWriteRequest {
-            revision,
+        Ok(Some(self.issue_request(bytes)))
+    }
+
+    fn issue_request(&mut self, bytes: Vec<u8>) -> SessionWriteRequest {
+        let number = self.next_number;
+        self.next_number = self.next_number.saturating_add(1);
+        self.in_flight = Some(number);
+        SessionWriteRequest {
+            revision: self.revision,
+            number,
             bytes,
             gate: Arc::clone(&self.gate),
-        }))
+        }
     }
 
     /// Takes a snapshot request for an immediate write, without I/O.
@@ -106,14 +114,8 @@ impl WriteSession {
         tabs: &Tabs,
     ) -> Result<SessionWriteRequest, RestoreSessionError> {
         let bytes = snapshot_bytes(tabs)?;
-        let revision = self.revision;
         self.due_at = None;
-        self.in_flight = Some(revision);
-        Ok(SessionWriteRequest {
-            revision,
-            bytes,
-            gate: Arc::clone(&self.gate),
-        })
+        Ok(self.issue_request(bytes))
     }
 
     /// Takes in a finished request on the UI thread. Changes made while the
@@ -127,7 +129,7 @@ impl WriteSession {
         result: SessionWriteResult,
         now: Duration,
     ) -> Result<bool, RestoreSessionError> {
-        if self.in_flight != Some(result.revision) {
+        if self.in_flight != Some(result.number) || !Arc::ptr_eq(&self.gate, &result.gate) {
             return Ok(false);
         }
         self.in_flight = None;
@@ -192,6 +194,7 @@ impl Default for WriteSession {
 /// A sendable snapshot of the tabs waiting to be written on any thread.
 pub struct SessionWriteRequest {
     revision: u64,
+    number: u64,
     bytes: Vec<u8>,
     gate: Arc<Mutex<Option<u64>>>,
 }
@@ -206,9 +209,12 @@ impl SessionWriteRequest {
     /// Older revisions wait for the shared writer lock and are skipped if a
     /// newer revision was already written.
     pub fn run(self, port: &dyn SessionFilePort) -> SessionWriteResult {
+        let gate = Arc::clone(&self.gate);
         let outcome = self.write_ordered(port);
         SessionWriteResult {
             revision: self.revision,
+            number: self.number,
+            gate,
             outcome,
         }
     }
@@ -218,11 +224,11 @@ impl SessionWriteRequest {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if gate.is_some_and(|written| self.revision < written) {
+        if gate.is_some_and(|written| self.number < written) {
             return Ok(());
         }
         port.write_session(&self.bytes)?;
-        *gate = Some(gate.map_or(self.revision, |written| written.max(self.revision)));
+        *gate = Some(gate.map_or(self.number, |written| written.max(self.number)));
         Ok(())
     }
 }
@@ -230,5 +236,7 @@ impl SessionWriteRequest {
 /// The result of running one [`SessionWriteRequest`].
 pub struct SessionWriteResult {
     revision: u64,
+    number: u64,
+    gate: Arc<Mutex<Option<u64>>>,
     outcome: Result<(), RestoreSessionError>,
 }
