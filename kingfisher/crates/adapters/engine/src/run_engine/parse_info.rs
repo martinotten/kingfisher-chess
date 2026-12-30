@@ -23,6 +23,7 @@ struct Info {
     wdl: Option<Wdl>,
     pv: Vec<Move>,
     has_pv: bool,
+    has_score: bool,
 }
 
 impl Default for Info {
@@ -41,6 +42,7 @@ impl Default for Info {
             wdl: None,
             pv: Vec::new(),
             has_pv: false,
+            has_score: false,
         }
     }
 }
@@ -66,7 +68,7 @@ pub(super) fn parse_info_line(rest: &str, position: &Chess) -> Option<SearchLine
         }
         parse_field(token, &mut tokens, &mut info);
     }
-    info.has_pv.then(|| info.build(position))
+    (info.has_pv && info.has_score).then(|| info.build(position))
 }
 
 fn parse_field<'a>(
@@ -98,6 +100,7 @@ fn parse_field<'a>(
                 info.score = scored.score;
                 info.bound = scored.bound;
                 info.wdl = scored.wdl;
+                info.has_score = true;
             }
         }
         _ => {}

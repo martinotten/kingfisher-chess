@@ -1,9 +1,7 @@
 //! Waits for protocol barriers such as `readyok`.
 
 use kingfisher_app::run_jobs::Cancel;
-use tokio::time::timeout_at;
 
-use super::read_output::LineRead;
 use super::run_session::UciEngineSession;
 use super::spawn_engine::Deadline;
 
@@ -29,22 +27,9 @@ pub(super) async fn wait_ready(
     deadline: Deadline,
 ) -> Result<(), WaitFailure> {
     loop {
-        if deadline.expired() {
-            return Err(WaitFailure::Timeout);
-        }
-        if cancel.is_some_and(Cancel::is_cancelled) {
-            return Err(WaitFailure::Cancelled);
-        }
-        let read = match timeout_at(deadline.at(), session.read_output_line()).await {
-            Err(_) => return Err(WaitFailure::Timeout),
-            Ok(Ok(read)) => read,
-            Ok(Err(_)) => return Err(WaitFailure::Io),
-        };
-        match read {
-            LineRead::Line(line) if line.trim() == "readyok" => return Ok(()),
-            LineRead::Line(_) => {}
-            LineRead::TooLong => return Err(WaitFailure::TooLong),
-            LineRead::Eof => return Err(WaitFailure::Closed),
+        let line = session.next_line(deadline, cancel).await?;
+        if line.trim() == "readyok" {
+            return Ok(());
         }
     }
 }

@@ -141,6 +141,7 @@ fn engine_errors_display_paths_reasons_and_status() {
         EngineError::NotFound(PathBuf::from("/missing")),
         EngineError::NotExecutable(PathBuf::from("/plain")),
         EngineError::NotAnEngine,
+        EngineError::Cancelled,
         EngineError::Silent,
         EngineError::Crashed {
             stderr: vec!["err".into()],
@@ -156,10 +157,11 @@ fn engine_errors_display_paths_reasons_and_status() {
     assert!(messages[0].contains("/missing"));
     assert!(messages[1].contains("/plain"));
     assert!(messages[2].contains("UCI"));
-    assert!(messages[3].contains("in time"));
-    assert!(messages[4].contains("crashed"));
-    assert!(messages[5].contains("Hash"));
-    assert!(messages[6].contains("legal"));
+    assert!(messages[3].contains("cancelled"));
+    assert!(messages[4].contains("in time"));
+    assert!(messages[5].contains("crashed"));
+    assert!(messages[6].contains("Hash"));
+    assert!(messages[7].contains("legal"));
 }
 
 #[test]

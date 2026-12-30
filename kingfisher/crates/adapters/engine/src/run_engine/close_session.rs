@@ -46,7 +46,7 @@ impl EngineSession for UciEngineSession {
 impl UciEngineSession {
     async fn shutdown(&mut self) {
         if self.control.is_alive() {
-            drop(self.write_line("quit").await);
+            let _quit = self.write_line("quit").await;
         }
         self.stdin.take();
         let Some(mut child) = self.control.take() else {

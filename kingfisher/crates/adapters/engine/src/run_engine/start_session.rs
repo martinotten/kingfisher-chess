@@ -2,11 +2,9 @@
 
 use kingfisher_app::run_engine::EngineError;
 use kingfisher_app::run_jobs::Cancel;
-use tokio::time::timeout_at;
 
 use super::parse_description::apply_description_line;
-use super::read_output::LineRead;
-use super::run_session::UciEngineSession;
+use super::run_session::{UciEngineSession, WriteFailure};
 use super::spawn_engine::Deadline;
 use super::wait_ready::{WaitFailure, wait_ready};
 
@@ -14,15 +12,11 @@ impl UciEngineSession {
     /// Sends `uci` and `isready` and waits for `uciok` and `readyok`.
     pub(super) async fn start(&mut self, cancel: &Cancel) -> Result<(), EngineError> {
         let deadline = Deadline::after(self.timeouts.handshake);
-        self.write_line("uci")
-            .await
-            .map_err(|_| EngineError::NotAnEngine)?;
+        self.write_line("uci").await.map_err(write_error)?;
         self.receive_uciok(cancel, deadline)
             .await
             .map_err(handshake_error)?;
-        self.write_line("isready")
-            .await
-            .map_err(|_| EngineError::NotAnEngine)?;
+        self.write_line("isready").await.map_err(write_error)?;
         wait_ready(self, Some(cancel), deadline)
             .await
             .map_err(handshake_error)
@@ -34,22 +28,7 @@ impl UciEngineSession {
         deadline: Deadline,
     ) -> Result<(), WaitFailure> {
         loop {
-            if deadline.expired() {
-                return Err(WaitFailure::Timeout);
-            }
-            if cancel.is_cancelled() {
-                return Err(WaitFailure::Cancelled);
-            }
-            let read = match timeout_at(deadline.at(), self.read_output_line()).await {
-                Err(_) => return Err(WaitFailure::Timeout),
-                Ok(Ok(read)) => read,
-                Ok(Err(_)) => return Err(WaitFailure::Io),
-            };
-            let line = match read {
-                LineRead::Line(line) => line,
-                LineRead::TooLong => return Err(WaitFailure::TooLong),
-                LineRead::Eof => return Err(WaitFailure::Closed),
-            };
+            let line = self.next_line(deadline, Some(cancel)).await?;
             let trimmed = line.trim();
             if trimmed == "uciok" {
                 return Ok(());
@@ -59,9 +38,17 @@ impl UciEngineSession {
     }
 }
 
+fn write_error(failure: WriteFailure) -> EngineError {
+    match failure {
+        WriteFailure::Timeout => EngineError::Silent,
+        WriteFailure::Io => EngineError::NotAnEngine,
+    }
+}
+
 fn handshake_error(failure: WaitFailure) -> EngineError {
     match failure {
-        WaitFailure::Timeout | WaitFailure::Cancelled => EngineError::Silent,
+        WaitFailure::Cancelled => EngineError::Cancelled,
+        WaitFailure::Timeout => EngineError::Silent,
         WaitFailure::Closed | WaitFailure::TooLong | WaitFailure::Io => EngineError::NotAnEngine,
     }
 }

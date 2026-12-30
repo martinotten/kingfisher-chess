@@ -5,20 +5,31 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kingfisher_app::run_engine::{EngineDescription, EngineError, EngineLog, EngineLogDirection};
-use tokio::io::{AsyncBufRead, AsyncWrite, AsyncWriteExt, BufReader};
+use kingfisher_app::run_jobs::Cancel;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::task::JoinHandle;
+use tokio::time::timeout_at;
 
 use super::launch_engine::EngineTimeouts;
-use super::read_output::{LineRead, MAX_LINE_BYTES, OutputTail, read_line_capped};
-use super::spawn_engine::ProcessControl;
+use super::read_output::{LineRead, LineReader, OutputTail};
+use super::spawn_engine::{Deadline, ProcessControl};
 use super::wait_ready::WaitFailure;
+
+/// Why writing a command to the engine failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WriteFailure {
+    /// The write did not finish before the deadline.
+    Timeout,
+    /// Standard input is closed or broken.
+    Io,
+}
 
 /// One live UCI engine process and its protocol streams.
 pub(super) struct UciEngineSession {
     pub(super) description: EngineDescription,
     pub(super) stdin: Option<ChildStdin>,
-    pub(super) stdout: BufReader<ChildStdout>,
+    pub(super) stdout: LineReader<ChildStdout>,
     pub(super) control: Arc<ProcessControl>,
     pub(super) output: OutputTail,
     pub(super) log: EngineLog,
@@ -37,10 +48,43 @@ impl UciEngineSession {
         self.log.clone()
     }
 
-    /// Sends one command line and records it in the log.
-    pub(super) async fn write_line(&mut self, line: &str) -> io::Result<()> {
+    /// Sends one command line with a deadline and records it in the log.
+    pub(super) async fn write_line(&mut self, line: &str) -> Result<(), WriteFailure> {
         self.log.record(EngineLogDirection::Sent, line);
-        write_command(self.stdin.as_mut(), line).await
+        let write = write_command(self.stdin.as_mut(), line);
+        match tokio::time::timeout(self.timeouts.stop, write).await {
+            Err(_) => Err(WriteFailure::Timeout),
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => Err(WriteFailure::Io),
+        }
+    }
+
+    /// Waits for the next engine line within the deadline, cancelling promptly.
+    pub(super) async fn next_line(
+        &mut self,
+        deadline: Deadline,
+        cancel: Option<&Cancel>,
+    ) -> Result<String, WaitFailure> {
+        if cancel.is_some_and(Cancel::is_cancelled) {
+            return Err(WaitFailure::Cancelled);
+        }
+        if deadline.expired() {
+            return Err(WaitFailure::Timeout);
+        }
+        let wait_cancel = wait_for_cancel(cancel);
+        tokio::pin!(wait_cancel);
+        let read = tokio::select! {
+            biased;
+            () = &mut wait_cancel => return Err(WaitFailure::Cancelled),
+            result = timeout_at(deadline.at(), self.read_output_line()) => result,
+        };
+        match read {
+            Err(_) => Err(WaitFailure::Timeout),
+            Ok(Err(_)) => Err(WaitFailure::Io),
+            Ok(Ok(LineRead::Line(line))) => Ok(line),
+            Ok(Ok(LineRead::TooLong)) => Err(WaitFailure::TooLong),
+            Ok(Ok(LineRead::Eof)) => Err(WaitFailure::Closed),
+        }
     }
 
     /// Reads one bounded line from stdout and records it in log and tail.
@@ -74,23 +118,35 @@ impl UciEngineSession {
     pub(super) async fn fail_wait(&mut self, failure: WaitFailure) -> EngineError {
         self.terminate().await;
         match failure {
-            WaitFailure::Timeout | WaitFailure::Cancelled => EngineError::Silent,
+            WaitFailure::Timeout => EngineError::Silent,
+            WaitFailure::Cancelled => EngineError::Cancelled,
             WaitFailure::Closed | WaitFailure::TooLong | WaitFailure::Io => self.crashed(),
         }
     }
 
-    /// Writes one line and turns a write failure into a crash report.
-    pub(super) async fn write_or_crash(&mut self, line: &str) -> Result<(), EngineError> {
-        if self.write_line(line).await.is_err() {
-            return Err(self.fail_crash().await);
+    /// Writes one line, turning a timeout into `Silent` and an I/O error into a crash.
+    pub(super) async fn write_checked(&mut self, line: &str) -> Result<(), EngineError> {
+        match self.write_line(line).await {
+            Ok(()) => Ok(()),
+            Err(WriteFailure::Timeout) => {
+                self.terminate().await;
+                Err(EngineError::Silent)
+            }
+            Err(WriteFailure::Io) => Err(self.fail_crash().await),
         }
-        Ok(())
     }
 
     /// Kills a dead process and reports it as crashed.
     pub(super) async fn fail_crash(&mut self) -> EngineError {
         self.terminate().await;
         self.crashed()
+    }
+}
+
+async fn wait_for_cancel(cancel: Option<&Cancel>) {
+    match cancel {
+        Some(cancel) => cancel.cancelled().await,
+        None => std::future::pending::<()>().await,
     }
 }
 
@@ -111,12 +167,12 @@ pub(super) async fn write_command<W: AsyncWrite + Unpin>(
     stdin.flush().await
 }
 
-pub(super) async fn read_logged_line<R: AsyncBufRead + Unpin>(
-    reader: &mut R,
+pub(super) async fn read_logged_line<R: AsyncRead + Unpin>(
+    reader: &mut LineReader<R>,
     log: &EngineLog,
     output: &OutputTail,
 ) -> io::Result<LineRead> {
-    let read = read_line_capped(reader, MAX_LINE_BYTES).await?;
+    let read = reader.next_line().await?;
     if let LineRead::Line(line) = &read {
         log.record(EngineLogDirection::Received, line.as_str());
         output.push_stdout(line.clone());

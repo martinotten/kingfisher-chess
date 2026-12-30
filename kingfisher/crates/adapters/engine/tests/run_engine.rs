@@ -32,12 +32,17 @@ fn scripted(script: &str) -> EngineBinary {
     }
 }
 
-fn launcher_ms(handshake: u64, stop: u64, close: u64) -> UciEngineLauncher {
+fn launcher_full(handshake: u64, ready: u64, stop: u64, close: u64) -> UciEngineLauncher {
     UciEngineLauncher::with_timeouts(EngineTimeouts {
         handshake: Duration::from_millis(handshake),
+        ready: Duration::from_millis(ready),
         stop: Duration::from_millis(stop),
         close: Duration::from_millis(close),
     })
+}
+
+fn launcher_ms(handshake: u64, stop: u64, close: u64) -> UciEngineLauncher {
+    launcher_full(handshake, handshake, stop, close)
 }
 
 fn launcher() -> UciEngineLauncher {
@@ -75,6 +80,14 @@ fn has_line(log: &EngineLog, direction: EngineLogDirection, text: &str) -> bool 
     log.entries()
         .iter()
         .any(|entry| entry.direction == direction && entry.text == text)
+}
+
+async fn wait_for_log(log: &EngineLog, direction: EngineLogDirection, text: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while !has_line(log, direction, text) {
+        assert!(tokio::time::Instant::now() < deadline, "log missing {text}");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
 }
 
 fn move_on(position: &Chess, uci: &str) -> Move {
@@ -230,7 +243,7 @@ async fn handshake_reports_closed_stdout_after_uciok_and_silent_readyok() {
 
 #[tokio::test]
 async fn handshake_rejects_oversized_readyok_line() {
-    let huge = "x".repeat(20_000);
+    let huge = "x".repeat(70_000);
     let script = format!("uci=>send:uciok\nisready=>raw:{huge}");
     let error = launch_error_with(scripted(&script), launcher()).await;
     assert_eq!(error, EngineError::NotAnEngine);
@@ -559,21 +572,6 @@ async fn cancel_waits_for_bestmove_after_stop_and_session_can_search_again() {
 }
 
 #[tokio::test]
-async fn cancelled_before_start_still_stops_and_returns_bestmove() {
-    let script = "uci=>send:uciok\nisready=>send:readyok\ngo=>send:info depth 1 score cp 0 pv e2e4\nstop=>send:bestmove d2d4\nquit=>exit:0";
-    let mut session = open(script).await;
-    let cancel = Cancel::new();
-    cancel.cancel();
-    let (sink, _) = collecting_sink();
-    let end = session
-        .search(request(SearchLimit::Infinite), cancel, sink)
-        .await
-        .expect("stop");
-    assert_eq!(end.best_move, Some(move_on(&Chess::default(), "d2d4")));
-    session.close().await;
-}
-
-#[tokio::test]
 async fn lost_bestmove_after_stop_kills_the_whole_process_tree() {
     let script = "@startup=>raw:info string engine {pid}\\n|spawn_child|raw:info string child {child}\\n\nuci=>send:uciok\nisready=>send:readyok\ngo=>send:info depth 1 score cp 0 pv e2e4\nstop=>stderr:ignoring stop\nquit=>exit:0";
     let mut session = open_with(script, launcher_ms(2000, 50, 50)).await;
@@ -767,7 +765,7 @@ async fn launch_can_be_cancelled_before_the_handshake_reads() {
         .await
         .err()
         .expect("cancelled launch");
-    assert_eq!(error, EngineError::Silent);
+    assert_eq!(error, EngineError::Cancelled);
     assert!(started.elapsed() < Duration::from_secs(1));
 }
 
@@ -844,4 +842,174 @@ async fn close_with_zero_timeout_aborts_stderr_drain_after_killing() {
     let engine_pid = log_pid(&log, "info string engine ");
     session.close().await;
     await_dead(engine_pid).await;
+}
+
+#[tokio::test]
+async fn handshake_cancel_reacts_while_waiting_for_uciok() {
+    let launcher = launcher_full(5000, 5000, 100, 100);
+    let cancel = Cancel::new();
+    let signal = cancel.clone();
+    let task = tokio::spawn(async move { launcher.launch(scripted("uci=>"), cancel).await });
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    signal.cancel();
+    let result = tokio::time::timeout(Duration::from_millis(500), task)
+        .await
+        .expect("prompt cancel")
+        .expect("join");
+    let error = result.err().expect("cancelled launch");
+    assert_eq!(error, EngineError::Cancelled);
+}
+
+#[tokio::test]
+async fn configure_uses_the_ready_timeout_not_the_handshake_timeout() {
+    let script =
+        "uci=>send:uciok\nisready#1=>send:readyok\nisready#2=>pause:100|send:readyok\nquit=>exit:0";
+    let mut session = open_with(script, launcher_full(50, 500, 200, 100)).await;
+    session.configure(&[]).await.expect("slow readyok");
+    session.close().await;
+}
+
+#[tokio::test]
+async fn search_barrier_uses_the_ready_timeout_not_the_handshake_timeout() {
+    let script = "uci=>send:uciok\nisready#1=>send:readyok\nisready#2=>pause:100|send:readyok\ngo=>send:info depth 1 score cp 0 pv e2e4|send:bestmove e2e4\nquit=>exit:0";
+    let mut session = open_with(script, launcher_full(50, 500, 200, 100)).await;
+    let (result, lines) = search_collect(&mut session, request(SearchLimit::Infinite)).await;
+    assert_eq!(
+        result.expect("search").best_move,
+        Some(move_on(&Chess::default(), "e2e4"))
+    );
+    assert_eq!(lines.len(), 1);
+    session.close().await;
+}
+
+#[tokio::test]
+async fn cancel_during_search_barrier_waits_for_readyok_and_skips_go() {
+    let script = "uci=>send:uciok\nisready#1=>send:readyok\nisready#2=>pause:20|send:readyok\nisready#3=>send:readyok\ngo=>send:info depth 1 score cp 0 pv e2e4|send:bestmove e2e4\nquit=>exit:0";
+    let mut session = open_with(script, launcher_full(2000, 2000, 200, 200)).await;
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let log = session.log();
+    let end = session
+        .search(request(SearchLimit::Infinite), cancel, collecting_sink().0)
+        .await
+        .expect("cancelled barrier");
+    assert_eq!(
+        end,
+        SearchEnd {
+            best_move: None,
+            ponder: None,
+        }
+    );
+    assert!(!sent_lines(&log).iter().any(|line| line == "go infinite"));
+    let (result, _) = search_collect(&mut session, request(SearchLimit::Infinite)).await;
+    assert_eq!(
+        result.expect("second search").best_move,
+        Some(move_on(&Chess::default(), "e2e4"))
+    );
+    session.close().await;
+}
+
+#[tokio::test]
+async fn cancel_after_barrier_started_still_returns_empty_search_after_readyok() {
+    let script = "uci=>send:uciok\nisready#1=>send:readyok\nisready#2=>stderr:barrier|pause:100|send:readyok\ngo=>send:bestmove e2e4\nquit=>exit:0";
+    let mut session = open_with(script, launcher_full(2000, 2000, 500, 200)).await;
+    let log = session.log();
+    let cancel = Cancel::new();
+    let signal = cancel.clone();
+    let task = tokio::spawn(async move {
+        let result = session
+            .search(request(SearchLimit::Infinite), cancel, collecting_sink().0)
+            .await;
+        (session, result)
+    });
+    wait_for_log(&log, EngineLogDirection::Stderr, "barrier").await;
+    signal.cancel();
+    let (session, result) = task.await.expect("join");
+    assert_eq!(
+        result.expect("cancelled barrier"),
+        SearchEnd {
+            best_move: None,
+            ponder: None,
+        }
+    );
+    assert!(!sent_lines(&log).iter().any(|line| line == "go infinite"));
+    session.close().await;
+}
+
+#[tokio::test]
+async fn cancel_during_search_barrier_without_readyok_kills_to_silent() {
+    let script = "@startup=>raw:info string engine {pid}\\n\nuci=>send:uciok\nisready#1=>send:readyok\nisready#2=>pause:5000|send:readyok\nquit=>exit:0";
+    let mut session = open_with(script, launcher_full(2000, 5000, 50, 50)).await;
+    let log = session.log();
+    let engine_pid = log_pid(&log, "info string engine ");
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let started = Instant::now();
+    let future = session.search(request(SearchLimit::Infinite), cancel, collecting_sink().0);
+    let result = tokio::time::timeout(Duration::from_secs(1), future)
+        .await
+        .expect("bounded barrier cancel");
+    assert_eq!(result, Err(EngineError::Silent));
+    assert!(started.elapsed() < Duration::from_secs(1));
+    await_dead(engine_pid).await;
+    drop(session);
+}
+
+#[tokio::test]
+async fn writes_have_a_stop_timeout_and_kill_a_stuck_engine() {
+    let script = "@startup=>raw:info string engine {pid}\\n\nuci=>send:option name Path type string default|send:uciok\nisready=>send:readyok|sleep\nquit=>exit:0";
+    let mut session = open_with(script, launcher_full(2000, 2000, 50, 50)).await;
+    let log = session.log();
+    let engine_pid = log_pid(&log, "info string engine ");
+    let huge = "x".repeat(200_000);
+    let options = [OptionValue::String {
+        name: "Path".into(),
+        value: huge,
+    }];
+    let result = tokio::time::timeout(Duration::from_secs(2), session.configure(&options))
+        .await
+        .expect("bounded write");
+    assert_eq!(result, Err(EngineError::Silent));
+    await_dead(engine_pid).await;
+    drop(session);
+}
+
+#[tokio::test]
+async fn cancel_safe_reading_keeps_a_partial_bestmove_line() {
+    let script = "uci=>send:uciok\nisready=>send:readyok\ngo#1=>raw:bestm|pause:50|stderr:partial\nstop#1=>raw:ove e2e4\\n\ngo#2=>send:info depth 1 score cp 1 pv e2e4|send:bestmove e2e4\nquit=>exit:0";
+    let mut session = open(script).await;
+    let log = session.log();
+    let cancel = Cancel::new();
+    let signal = cancel.clone();
+    let task = tokio::spawn(async move {
+        let result = session
+            .search(request(SearchLimit::Infinite), cancel, collecting_sink().0)
+            .await;
+        (session, result)
+    });
+    wait_for_log(&log, EngineLogDirection::Stderr, "partial").await;
+    signal.cancel();
+    let (mut session, result) = task.await.expect("join");
+    assert_eq!(
+        result.expect("partial line search").best_move,
+        Some(move_on(&Chess::default(), "e2e4"))
+    );
+    let (second, _) = search_collect(&mut session, request(SearchLimit::Infinite)).await;
+    assert_eq!(
+        second.expect("second search").best_move,
+        Some(move_on(&Chess::default(), "e2e4"))
+    );
+    session.close().await;
+}
+
+#[tokio::test]
+async fn handshake_accepts_lines_up_to_the_64_kib_limit() {
+    let long_name = "a".repeat(20_000);
+    let script =
+        format!("uci=>send:id name {long_name}|send:uciok\nisready=>send:readyok\nquit=>exit:0");
+    let session = open(&script).await;
+    assert_eq!(session.description().name.len(), long_name.len());
+    session.close().await;
 }

@@ -20,7 +20,7 @@ use kingfisher_app::run_engine::{
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Move, Position, Square};
-use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, BufReader, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 
 use super::encode_command::{option_commands, plan_search};
 use super::launch_engine::EngineTimeouts;
@@ -29,7 +29,7 @@ use super::parse_description::apply_description_line;
 use super::parse_info::parse_info_line;
 use super::parse_option::parse_option_line;
 use super::publish_lines::LineFeed;
-use super::read_output::{LineRead, OutputTail, drain_line_capped, read_line_capped};
+use super::read_output::{LineOverflow, LineRead, LineReader, MAX_LINE_BYTES, OutputTail};
 use super::run_session::{finish_stderr_task, read_logged_line, write_command};
 use super::spawn_engine::{Deadline, lock_state};
 use kingfisher_app::run_engine::EngineLog;
@@ -276,7 +276,7 @@ fn info_line_defaults_invalid_multipv_and_time() {
     let line = info("multipv 0 score cp 10 pv e2e4", &position);
     assert_eq!(line.multipv, MultiPv::default());
     assert_eq!(line.bound, ScoreBound::Exact);
-    let line = info("multipv 65536 time -1 pv e2e4", &position);
+    let line = info("multipv 65536 time -1 score cp 0 pv e2e4", &position);
     assert_eq!(line.multipv, MultiPv::default());
     assert_eq!(line.time, Duration::ZERO);
 }
@@ -307,7 +307,7 @@ fn info_line_parses_and_clamps_wdl() {
 }
 
 #[test]
-fn info_line_parses_mate_and_ignores_bad_scores_and_strings() {
+fn info_line_parses_mate_and_drops_bad_or_missing_scores() {
     let position = start_position();
     assert_eq!(
         info("score mate 3 pv e2e4", &position).score,
@@ -317,14 +317,14 @@ fn info_line_parses_mate_and_ignores_bad_scores_and_strings() {
         info("score mate 0 pv e2e4", &position).score,
         Score::Mate(0)
     );
-    assert_eq!(
-        info("score weird 3 pv e2e4", &position).score,
-        Score::Centipawns(0)
-    );
-    assert_eq!(
-        info("score cp bad pv e2e4", &position).score,
-        Score::Centipawns(0)
-    );
+    for line in [
+        "score weird 3 pv e2e4",
+        "score cp bad pv e2e4",
+        "depth 1 pv e2e4",
+        "currmove e2e4 pv e2e4",
+    ] {
+        assert!(parse_info_line(line, &position).is_none(), "{line}");
+    }
     assert!(parse_info_line("string this is ignored pv e2e4", &position).is_none());
 }
 
@@ -334,7 +334,9 @@ fn info_lines_without_pv_or_with_string_are_ignored() {
     assert!(parse_info_line("depth 5 score cp 10", &position).is_none());
     assert!(parse_info_line("string score cp 10 pv e2e4", &position).is_none());
     assert!(parse_info_line("depth 5 string hello", &position).is_none());
-    let line = parse_info_line("pv", &position).unwrap();
+    assert!(parse_info_line("pv", &position).is_none());
+    assert!(parse_info_line("depth 1 pv e2e4", &position).is_none());
+    let line = parse_info_line("score cp 0 pv", &position).unwrap();
     assert!(line.pv.is_empty());
 }
 
@@ -371,8 +373,7 @@ fn black_to_move_scores_and_wdl_are_flipped_to_white() {
     assert_eq!(line.score, Score::Mate(0));
     let line = info("score cp -2147483648 pv e7e5", &position);
     assert_eq!(line.score, Score::Centipawns(i32::MAX));
-    let line = info("score mate 2147483648 pv e7e5", &position);
-    assert_eq!(line.score, Score::Centipawns(0));
+    assert!(parse_info_line("score mate 2147483648 pv e7e5", &position).is_none());
 }
 
 #[test]
@@ -421,6 +422,27 @@ fn plan_search_formats_position_moves_and_depth_limit() {
     assert_eq!(plan.go, "go depth 12");
     assert_eq!(plan.current.turn(), shakmaty::Color::White);
     assert!(plan.options.is_empty());
+}
+
+#[test]
+fn plan_search_omits_a_pseudo_legal_en_passant_square() {
+    let before: Chess = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"
+        .parse::<Fen>()
+        .unwrap()
+        .into_position(CastlingMode::Standard)
+        .unwrap();
+    let e4 = parse_move(&before, "e2e4");
+    let after = before.play(e4).unwrap();
+    let plan = plan_for(
+        &EngineDescription::default(),
+        after,
+        Vec::new(),
+        SearchLimit::Infinite,
+    );
+    assert_eq!(
+        plan.position,
+        "position fen 4k3/8/8/8/4P3/8/8/4K3 b - - 0 1"
+    );
 }
 
 #[test]
@@ -777,88 +799,129 @@ fn option_commands_check_counter_and_button_values_do_not_need_text_checks() {
 }
 
 #[tokio::test]
-async fn read_line_capped_reads_lines_and_strips_carriage_returns() {
+async fn line_reader_reads_lines_and_strips_carriage_returns() {
     let data = b"uciok\r\ninfo depth 1\nlast";
-    let mut reader = BufReader::new(Cursor::new(&data[..]));
+    let mut reader = LineReader::new(Cursor::new(&data[..]), 100, LineOverflow::Refuse);
     assert!(matches!(
-        read_line_capped(&mut reader, 100).await.unwrap(),
+        reader.next_line().await.unwrap(),
         LineRead::Line(line) if line == "uciok"
     ));
     assert!(matches!(
-        read_line_capped(&mut reader, 100).await.unwrap(),
+        reader.next_line().await.unwrap(),
         LineRead::Line(line) if line == "info depth 1"
     ));
     assert!(matches!(
-        read_line_capped(&mut reader, 100).await.unwrap(),
+        reader.next_line().await.unwrap(),
         LineRead::Line(line) if line == "last"
     ));
-    assert!(matches!(
-        read_line_capped(&mut reader, 100).await.unwrap(),
-        LineRead::Eof
-    ));
+    assert!(matches!(reader.next_line().await.unwrap(), LineRead::Eof));
 }
 
 #[tokio::test]
-async fn read_line_capped_refuses_oversized_lines() {
-    let mut reader = BufReader::new(Cursor::new(&b"12345\n"[..]));
+async fn line_reader_refuses_oversized_lines() {
+    let mut reader = LineReader::new(Cursor::new(&b"12345\n"[..]), 4, LineOverflow::Refuse);
     assert!(matches!(
-        read_line_capped(&mut reader, 4).await.unwrap(),
+        reader.next_line().await.unwrap(),
         LineRead::TooLong
     ));
-    let mut generous = BufReader::new(Cursor::new(&b"1234\r\n"[..]));
+    let mut generous = LineReader::new(Cursor::new(&b"1234\r\n"[..]), 5, LineOverflow::Refuse);
     assert!(matches!(
-        read_line_capped(&mut generous, 5).await.unwrap(),
+        generous.next_line().await.unwrap(),
         LineRead::Line(line) if line == "1234"
     ));
-    let mut exact = BufReader::new(Cursor::new(&b"1234\n"[..]));
+    let mut exact = LineReader::new(Cursor::new(&b"1234\n"[..]), 4, LineOverflow::Refuse);
     assert!(matches!(
-        read_line_capped(&mut exact, 4).await.unwrap(),
+        exact.next_line().await.unwrap(),
         LineRead::Line(line) if line == "1234"
     ));
-    let mut lossy = BufReader::new(Cursor::new(&b"\xff\n"[..]));
+    let mut lossy = LineReader::new(Cursor::new(&b"\xff\n"[..]), 10, LineOverflow::Refuse);
     assert!(matches!(
-        read_line_capped(&mut lossy, 10).await.unwrap(),
+        lossy.next_line().await.unwrap(),
         LineRead::Line(line) if line == "\u{FFFD}"
     ));
 }
 
 #[tokio::test]
-async fn drain_line_capped_keeps_prefix_and_drains_overflow() {
+async fn line_reader_truncates_oversized_lines_and_keeps_draining() {
     let data = b"short\r\n\nabcdefgh\nlast";
-    let mut reader = BufReader::new(Cursor::new(&data[..]));
-    assert_eq!(
-        drain_line_capped(&mut reader, 100)
-            .await
-            .unwrap()
-            .as_deref(),
-        Some("short")
-    );
-    assert_eq!(
-        drain_line_capped(&mut reader, 100)
-            .await
-            .unwrap()
-            .as_deref(),
-        Some("")
-    );
-    assert_eq!(
-        drain_line_capped(&mut reader, 3).await.unwrap().as_deref(),
-        Some("abc")
-    );
-    assert_eq!(
-        drain_line_capped(&mut reader, 100)
-            .await
-            .unwrap()
-            .as_deref(),
-        Some("last")
-    );
-    assert_eq!(drain_line_capped(&mut reader, 100).await.unwrap(), None);
-    let mut lossy = BufReader::new(Cursor::new(&b"\xff\xfe\n"[..]));
-    assert!(drain_line_capped(&mut lossy, 10).await.unwrap().is_some());
-    let mut long = BufReader::new(Cursor::new(&b"abcdefghi"[..]));
-    assert_eq!(
-        drain_line_capped(&mut long, 3).await.unwrap().as_deref(),
-        Some("abc")
-    );
+    let mut reader = LineReader::new(Cursor::new(&data[..]), 100, LineOverflow::Truncate);
+    assert!(matches!(
+        reader.next_line().await.unwrap(),
+        LineRead::Line(line) if line == "short"
+    ));
+    assert!(matches!(
+        reader.next_line().await.unwrap(),
+        LineRead::Line(line) if line.is_empty()
+    ));
+    let mut narrow = LineReader::new(Cursor::new(&data[..]), 3, LineOverflow::Truncate);
+    assert!(matches!(
+        narrow.next_line().await.unwrap(),
+        LineRead::Line(line) if line == "sho"
+    ));
+    assert!(matches!(
+        narrow.next_line().await.unwrap(),
+        LineRead::Line(line) if line.is_empty()
+    ));
+    assert!(matches!(
+        narrow.next_line().await.unwrap(),
+        LineRead::Line(line) if line == "abc"
+    ));
+    assert!(matches!(
+        narrow.next_line().await.unwrap(),
+        LineRead::Line(line) if line == "las"
+    ));
+    assert!(matches!(narrow.next_line().await.unwrap(), LineRead::Eof));
+    let mut lossy = LineReader::new(Cursor::new(&b"\xff\xfe\n"[..]), 10, LineOverflow::Truncate);
+    assert!(matches!(
+        lossy.next_line().await.unwrap(),
+        LineRead::Line(_)
+    ));
+    let mut long = LineReader::new(Cursor::new(&b"abcdefghi"[..]), 3, LineOverflow::Truncate);
+    assert!(matches!(
+        long.next_line().await.unwrap(),
+        LineRead::Line(line) if line == "abc"
+    ));
+    let mut zero = LineReader::new(Cursor::new(&b"abc"[..]), 0, LineOverflow::Truncate);
+    assert!(matches!(
+        zero.next_line().await.unwrap(),
+        LineRead::Line(line) if line.is_empty()
+    ));
+    assert!(matches!(zero.next_line().await.unwrap(), LineRead::Eof));
+}
+
+#[tokio::test]
+async fn line_reader_keeps_a_partial_line_across_cancelled_reads() {
+    let (mut writer, stream) = tokio::io::duplex(64);
+    writer.write_all(b"bestm").await.unwrap();
+    let mut reader = LineReader::new(stream, 1024, LineOverflow::Refuse);
+    tokio::select! {
+        biased;
+        _ = reader.next_line() => panic!("partial line should wait for its end"),
+        () = tokio::task::yield_now() => {}
+    }
+    writer.write_all(b"ove e2e4\n").await.unwrap();
+    assert!(matches!(
+        reader.next_line().await.unwrap(),
+        LineRead::Line(line) if line == "bestmove e2e4"
+    ));
+}
+
+#[tokio::test]
+async fn line_reader_accepts_the_64_kib_limit_and_refuses_one_byte_more() {
+    let mut exact = vec![b'a'; MAX_LINE_BYTES];
+    exact.push(b'\n');
+    let mut reader = LineReader::new(Cursor::new(exact), MAX_LINE_BYTES, LineOverflow::Refuse);
+    assert!(matches!(
+        reader.next_line().await.unwrap(),
+        LineRead::Line(line) if line.len() == MAX_LINE_BYTES
+    ));
+    let mut over = vec![b'a'; MAX_LINE_BYTES + 1];
+    over.push(b'\n');
+    let mut reader = LineReader::new(Cursor::new(over), MAX_LINE_BYTES, LineOverflow::Refuse);
+    assert!(matches!(
+        reader.next_line().await.unwrap(),
+        LineRead::TooLong
+    ));
 }
 
 struct FailingReader;
@@ -871,17 +934,6 @@ impl AsyncRead for FailingReader {
     ) -> Poll<std::io::Result<()>> {
         Poll::Ready(Err(std::io::Error::other("read failed")))
     }
-}
-
-impl AsyncBufRead for FailingReader {
-    fn poll_fill_buf(
-        self: Pin<&mut Self>,
-        _context: &mut Context<'_>,
-    ) -> Poll<std::io::Result<&[u8]>> {
-        Poll::Ready(Err(std::io::Error::other("read failed")))
-    }
-
-    fn consume(self: Pin<&mut Self>, _amount: usize) {}
 }
 
 struct FailingWriter;
@@ -943,14 +995,10 @@ async fn writing_commands_reports_missing_stdin_and_write_errors() {
 async fn reading_logged_line_propagates_io_errors() {
     let log = EngineLog::new(4);
     let output = OutputTail::new();
-    let mut reader = FailingReader;
+    let mut reader = LineReader::new(FailingReader, 10, LineOverflow::Refuse);
     assert!(read_logged_line(&mut reader, &log, &output).await.is_err());
-}
-#[tokio::test]
-async fn line_readers_propagate_io_errors() {
-    let mut reader = FailingReader;
-    assert!(read_line_capped(&mut reader, 10).await.is_err());
-    assert!(drain_line_capped(&mut reader, 10).await.is_err());
+    let mut truncating = LineReader::new(FailingReader, 10, LineOverflow::Truncate);
+    assert!(truncating.next_line().await.is_err());
 }
 
 #[tokio::test]
@@ -964,7 +1012,7 @@ async fn missing_value_fields_yield_no_line() {
 #[test]
 fn unknown_info_fields_and_bad_wdl_are_ignored() {
     let position = start_position();
-    let line = info("currmove e2e4 pv e2e4", &position);
+    let line = info("currmove e2e4 score cp 1 pv e2e4", &position);
     assert_eq!(line.pv.len(), 1);
     let line = info("score cp 1 wdl 1 pv e2e4", &position);
     assert_eq!(line.score, Score::Centipawns(1));
@@ -1045,6 +1093,7 @@ fn line(rank: u16, depth: u32) -> SearchLine {
 fn default_timeouts_are_short_enough_for_interactive_engines() {
     let timeouts = EngineTimeouts::default();
     assert_eq!(timeouts.handshake, Duration::from_secs(5));
+    assert_eq!(timeouts.ready, Duration::from_secs(60));
     assert_eq!(timeouts.stop, Duration::from_secs(2));
     assert_eq!(timeouts.close, Duration::from_millis(500));
 }

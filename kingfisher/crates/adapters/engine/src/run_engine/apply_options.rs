@@ -16,10 +16,10 @@ impl UciEngineSession {
         self.ensure_alive()?;
         let commands = option_commands(&self.description, options)?;
         for command in commands {
-            self.write_or_crash(&command).await?;
+            self.write_checked(&command).await?;
         }
-        self.write_or_crash("isready").await?;
-        let deadline = Deadline::after(self.timeouts.handshake);
+        self.write_checked("isready").await?;
+        let deadline = Deadline::after(self.timeouts.ready);
         match wait_ready(self, None, deadline).await {
             Ok(()) => Ok(()),
             Err(failure) => Err(self.fail_wait(failure).await),

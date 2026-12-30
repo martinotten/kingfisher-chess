@@ -79,7 +79,7 @@ fn offered_check(description: &EngineDescription, name: &str) -> bool {
 }
 
 fn position_command(request: &SearchRequest) -> String {
-    let fen = Fen::from_position(&request.position, EnPassantMode::Always);
+    let fen = Fen::from_position(&request.position, EnPassantMode::Legal);
     let mode = request.position.castles().mode();
     let mut command = format!("position fen {fen}");
     if !request.moves.is_empty() {

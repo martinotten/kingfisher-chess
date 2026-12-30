@@ -33,6 +33,9 @@ pub enum EngineError {
     /// The program ran but did not speak the UCI handshake.
     #[error("the program is not a UCI engine")]
     NotAnEngine,
+    /// The operation was cancelled.
+    #[error("the engine operation was cancelled")]
+    Cancelled,
     /// The engine did not answer in time and was killed.
     #[error("the engine did not answer in time")]
     Silent,

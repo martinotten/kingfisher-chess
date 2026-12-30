@@ -163,6 +163,7 @@ fn run_action(action: &str, state: &mut EngineState) {
         }
         "repeat" => repeat_action(rest, state),
         "forever" => forever_action(rest, state),
+        "pause" => pause_action(rest),
         "exit" => exit_action(rest),
         _ => {}
     }
@@ -188,6 +189,11 @@ fn forever_action(rest: &str, state: &mut EngineState) {
             break;
         }
     }
+}
+
+fn pause_action(rest: &str) {
+    let millis = rest.trim().parse::<u64>().unwrap_or(0);
+    std::thread::sleep(Duration::from_millis(millis));
 }
 
 fn exit_action(rest: &str) -> ! {

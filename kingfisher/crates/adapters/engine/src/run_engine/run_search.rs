@@ -6,7 +6,6 @@ use kingfisher_app::run_engine::{EngineError, LineSink, SearchEnd, SearchRequest
 use kingfisher_app::run_jobs::Cancel;
 use shakmaty::Chess;
 use tokio::task::JoinHandle;
-use tokio::time::timeout_at;
 
 use super::encode_command::{SearchPlan, plan_search};
 use super::parse_bestmove::{parse_bestmove, split_word};
@@ -15,7 +14,7 @@ use super::publish_lines::{LineFeed, spawn_line_consumer};
 use super::read_output::LineRead;
 use super::run_session::UciEngineSession;
 use super::spawn_engine::{Deadline, ProcessControl};
-use super::wait_ready::wait_ready;
+use super::wait_ready::{WaitFailure, wait_ready};
 
 struct SearchGuard {
     control: Arc<ProcessControl>,
@@ -58,6 +57,12 @@ impl Drop for SearchGuard {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BarrierOutcome {
+    Ready,
+    Cancelled,
+}
+
 impl UciEngineSession {
     /// Validates and runs one search request until `bestmove` arrives.
     pub(super) async fn run_search(
@@ -69,7 +74,13 @@ impl UciEngineSession {
         let plan = plan_search(&self.description, &request)?;
         self.ensure_alive()?;
         let mut guard = SearchGuard::new(self.control.clone());
-        self.send_search_header(&plan).await?;
+        if self.send_search_header(&plan, &cancel).await? == BarrierOutcome::Cancelled {
+            guard.disarm();
+            return Ok(SearchEnd {
+                best_move: None,
+                ponder: None,
+            });
+        }
         self.send_position_and_go(&plan).await?;
         let feed = LineFeed::new();
         guard.set_consumer(spawn_line_consumer(feed.clone(), on_line));
@@ -85,21 +96,37 @@ impl UciEngineSession {
         }
     }
 
-    async fn send_search_header(&mut self, plan: &SearchPlan) -> Result<(), EngineError> {
+    async fn send_search_header(
+        &mut self,
+        plan: &SearchPlan,
+        cancel: &Cancel,
+    ) -> Result<BarrierOutcome, EngineError> {
         for command in &plan.options {
-            self.write_or_crash(command).await?;
+            self.write_checked(command).await?;
         }
-        self.write_or_crash("isready").await?;
-        let deadline = Deadline::after(self.timeouts.handshake);
-        match wait_ready(self, None, deadline).await {
-            Ok(()) => Ok(()),
+        self.write_checked("isready").await?;
+        let deadline = Deadline::after(self.timeouts.ready);
+        match wait_ready(self, Some(cancel), deadline).await {
+            Ok(()) => Ok(BarrierOutcome::Ready),
+            Err(WaitFailure::Cancelled) => self.finish_cancelled_barrier().await,
             Err(failure) => Err(self.fail_wait(failure).await),
         }
     }
 
+    async fn finish_cancelled_barrier(&mut self) -> Result<BarrierOutcome, EngineError> {
+        let deadline = Deadline::after(self.timeouts.stop);
+        match wait_ready(self, None, deadline).await {
+            Ok(()) => Ok(BarrierOutcome::Cancelled),
+            Err(_) => {
+                self.terminate().await;
+                Err(EngineError::Silent)
+            }
+        }
+    }
+
     async fn send_position_and_go(&mut self, plan: &SearchPlan) -> Result<(), EngineError> {
-        self.write_or_crash(&plan.position).await?;
-        self.write_or_crash(&plan.go).await
+        self.write_checked(&plan.position).await?;
+        self.write_checked(&plan.go).await
     }
 
     async fn read_search_loop(
@@ -156,18 +183,7 @@ impl UciEngineSession {
         deadline: Deadline,
     ) -> Option<SearchEnd> {
         loop {
-            if deadline.expired() {
-                return None;
-            }
-            let read = match timeout_at(deadline.at(), self.read_output_line()).await {
-                Err(_) => return None,
-                Ok(Ok(read)) => read,
-                Ok(Err(_)) => return None,
-            };
-            let line = match read {
-                LineRead::Line(line) => line,
-                LineRead::TooLong | LineRead::Eof => return None,
-            };
+            let line = self.next_line(deadline, None).await.ok()?;
             if let Some(end) = handle_search_line(&line, current, feed) {
                 return Some(end);
             }

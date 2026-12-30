@@ -7,9 +7,8 @@ use kingfisher_app::run_engine::{
     EngineBinary, EngineError, EngineLauncher, EngineLog, EngineSession,
 };
 use kingfisher_app::run_jobs::Cancel;
-use tokio::io::BufReader;
 
-use super::read_output::{OutputTail, spawn_stderr_task};
+use super::read_output::{LineOverflow, LineReader, MAX_LINE_BYTES, OutputTail, spawn_stderr_task};
 use super::run_session::UciEngineSession;
 use super::spawn_engine::spawn_engine;
 
@@ -18,9 +17,11 @@ const LOG_CAPACITY: usize = 200;
 /// How long the adapter waits for engine answers and exits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EngineTimeouts {
-    /// Time for the handshake, option barriers and `readyok` waits.
+    /// Time for the UCI handshake.
     pub handshake: Duration,
-    /// Time to wait for `bestmove` after sending `stop`.
+    /// Time for `readyok` after options and before a search.
+    pub ready: Duration,
+    /// Time to wait for `bestmove` after sending `stop`, and for every write.
     pub stop: Duration,
     /// Time to wait for an engine to exit while closing.
     pub close: Duration,
@@ -30,6 +31,7 @@ impl Default for EngineTimeouts {
     fn default() -> Self {
         Self {
             handshake: Duration::from_secs(5),
+            ready: Duration::from_secs(60),
             stop: Duration::from_secs(2),
             close: Duration::from_millis(500),
         }
@@ -77,7 +79,7 @@ async fn launch_engine(
     let mut session = UciEngineSession {
         description: Default::default(),
         stdin: Some(spawned.stdin),
-        stdout: BufReader::new(spawned.stdout),
+        stdout: LineReader::new(spawned.stdout, MAX_LINE_BYTES, LineOverflow::Refuse),
         control: spawned.control,
         output,
         log,
