@@ -3,11 +3,11 @@
 use gpui::{Context, Focusable, Window};
 use kingfisher_app::arrange_tabs::{CloseOutcome, PendingGame, TabContent, TabId};
 use kingfisher_app::locate_game::TabIssue;
-use kingfisher_app::save_game::SaveRequest;
 
 use super::navigate_window::tab_display_name;
-use super::report_problems::{job_failure_problem, prompt_problem};
-use super::{DialogState, JobFailure, PendingClose, SaveContinuation, SaveTask, Workspace};
+use super::report_problems::job_failure_problem;
+use super::save_tab::SaveStart;
+use super::{DialogState, JobFailure, PendingClose, SaveContinuation, Workspace};
 use crate::save_game::{close_tab_spec, quit_spec, session_write_failed_spec};
 use crate::translate_text::Language;
 
@@ -78,7 +78,14 @@ impl Workspace {
     fn handle_close_choice(&mut self, tab_id: TabId, choice: &str, cx: &mut Context<Self>) {
         self.hide_decision_dialog(cx);
         match choice {
-            "save" => self.begin_save_for_close(tab_id, SaveContinuation::CloseTab, cx),
+            "save" => self.begin_save(
+                SaveStart {
+                    tab_id,
+                    force_save_as: false,
+                    continuation: SaveContinuation::CloseTab,
+                },
+                cx,
+            ),
             "discard" => {
                 drop(self.tabs.close_discard(tab_id));
                 self.after_tab_closed(tab_id, cx);
@@ -86,59 +93,6 @@ impl Workspace {
             _ => self.focus_active(cx),
         }
         cx.notify();
-    }
-
-    pub(super) fn begin_save_for_close(
-        &mut self,
-        tab_id: TabId,
-        continuation: SaveContinuation,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(request) = self.build_in_place_request(tab_id) {
-            self.start_manual_save(
-                SaveTask {
-                    tab_id,
-                    request,
-                    continuation,
-                },
-                cx,
-            );
-            return;
-        }
-        let Some(game) = self
-            .tabs
-            .tab(tab_id)
-            .and_then(|tab| tab.content().as_game())
-        else {
-            if matches!(continuation, SaveContinuation::QuitSave) {
-                self.dialogs.stop_quit_saves();
-            }
-            return;
-        };
-        let pgn = game.pgn();
-        let revision = game.revision();
-        self.prompt_new_path(cx, Some("game.pgn"), move |workspace, result, cx| {
-            match result {
-                Ok(Some(path)) => {
-                    let request = SaveRequest::save_as(path, pgn, revision);
-                    workspace.start_manual_save(
-                        SaveTask {
-                            tab_id,
-                            request,
-                            continuation,
-                        },
-                        cx,
-                    );
-                }
-                Ok(None) => workspace.abort_continuation(continuation, cx),
-                Err(error) => {
-                    let language = Language::current(cx);
-                    workspace.emit_problem(prompt_problem(language, &error), cx);
-                    workspace.abort_continuation(continuation, cx);
-                }
-            }
-            cx.notify();
-        });
     }
 
     pub(super) fn handle_dialog_choice(&mut self, choice: &'static str, cx: &mut Context<Self>) {
@@ -256,7 +210,14 @@ impl Workspace {
             if tab.content().as_pending().is_some() {
                 continue;
             }
-            self.begin_save_for_close(tab_id, SaveContinuation::QuitSave, cx);
+            self.begin_save(
+                SaveStart {
+                    tab_id,
+                    force_save_as: false,
+                    continuation: SaveContinuation::QuitSave,
+                },
+                cx,
+            );
             return;
         }
         self.dialogs.quit_running = false;

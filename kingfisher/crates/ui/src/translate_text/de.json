@@ -63,7 +63,7 @@
   "edit.command.make_main": "Zur Hauptlinie machen",
   "edit.command.open_menu": "Zugmenü anzeigen",
   "edit.comment.aria": "Kommentar: {text}",
-  "edit.comment.hint": "Esc bricht ab · Strg/Cmd+Enter speichert",
+  "edit.comment.hint": "Esc bricht ab · {shortcut} speichert",
   "edit.comment.label": "Kommentar",
   "edit.comment.placeholder": "Kommentar schreiben…",
   "edit.empty.description": "Der Tab mit dieser Partie wurde geschlossen.",
@@ -170,7 +170,7 @@
   "tabs.new_game": "Neues Spiel",
   "tabs.file_title": "{name} · Partie {number}",
   "tabs.database_title": "{name} · Partie {number}",
-  "tabs.unsaved_mark": " •",
+  "tabs.unsaved_mark": "•",
   "tabs.close": "Tab schließen",
   "tabs.new": "Neu",
   "tabs.reopen": "Wieder öffnen",
@@ -284,5 +284,10 @@
   "job.error.failed": "Eine Hintergrundaufgabe ist fehlgeschlagen: {detail}.",
   "job.error.action": "Versuche die Aktion erneut.",
   "job.error.panic": "unerwarteter Fehler",
-  "job.error.cancelled": "Aufgabe wurde nicht beendet"
+  "job.error.cancelled": "Aufgabe wurde nicht beendet",
+  "tabs.issue_mark": "⚠",
+  "tabs.mark.unsaved": "Ungespeicherte Änderungen",
+  "tabs.mark.file_issue": "Dateiproblem",
+  "tabs.mark.unsaved.tooltip": "Dieser Tab hat ungespeicherte Änderungen.",
+  "tabs.mark.file_issue.tooltip": "Die Datei dieses Tabs fehlt, wurde geändert oder ist nicht lesbar."
 }

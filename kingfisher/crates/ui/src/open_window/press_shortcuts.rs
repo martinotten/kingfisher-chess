@@ -30,7 +30,7 @@ impl Workspace {
             return;
         }
         let modifiers = event.keystroke.modifiers;
-        if modifiers.function || modifiers.alt {
+        if modifiers.function {
             return;
         }
         if self.handle_modified_key(key, modifiers, cx) {
@@ -50,12 +50,16 @@ impl Workspace {
             return true;
         }
         let primary = modifiers.secondary(cx);
-        if !primary {
+        if let Some(digit) = digit_number(key) {
+            let alt_digit = modifiers.alt && !modifiers.control && !modifiers.platform;
+            if (primary || alt_digit) && !modifiers.shift {
+                self.activate_digit(digit, cx);
+                return true;
+            }
             return false;
         }
-        if let Some(position) = digit_position(key) {
-            self.activate_position(position, cx);
-            return true;
+        if !primary {
+            return false;
         }
         self.handle_letter_shortcut(key, modifiers, cx)
     }
@@ -90,9 +94,9 @@ impl Workspace {
     }
 }
 
-fn digit_position(key: &str) -> Option<usize> {
+fn digit_number(key: &str) -> Option<usize> {
     let digit = key.parse::<usize>().ok()?;
-    (1..=9).contains(&digit).then_some(digit.saturating_sub(1))
+    (1..=9).contains(&digit).then_some(digit)
 }
 
 fn cycles_tabs(key: &str, modifiers: Modifiers) -> bool {
@@ -104,12 +108,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn digits_map_to_zero_based_tab_positions_and_reject_other_keys() {
-        assert_eq!(digit_position("1"), Some(0));
-        assert_eq!(digit_position("9"), Some(8));
-        assert_eq!(digit_position("0"), None);
-        assert_eq!(digit_position("10"), None);
-        assert_eq!(digit_position("a"), None);
+    fn digits_map_to_one_based_tab_numbers_and_reject_other_keys() {
+        assert_eq!(digit_number("1"), Some(1));
+        assert_eq!(digit_number("9"), Some(9));
+        assert_eq!(digit_number("0"), None);
+        assert_eq!(digit_number("10"), None);
+        assert_eq!(digit_number("a"), None);
     }
 
     #[test]

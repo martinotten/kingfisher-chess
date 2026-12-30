@@ -159,10 +159,10 @@ roles = ["port", "error", "tests"]
 module = "domain::game_tree"
 rule = "Every node is reachable from its parent and holds the position after its move."
 users = [
-    "app::play_engine",
     "app::edit_game",
     "app::locate_game",
     "app::open_game",
+    "app::play_engine",
     "app::restore_session",
     "domain::edit_tree",
     "domain::parse_pgn",
@@ -171,6 +171,7 @@ users = [
     "duckdb::export_games",
     "duckdb::store_game",
     "ui::edit_game",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -199,7 +200,6 @@ users = [
 module = "app::run_jobs"
 rule = "A result counts only for the run that asked for it."
 users = [
-    "app::play_engine",
     "app::analyse_position",
     "app::check_update",
     "app::connect_account",
@@ -208,8 +208,10 @@ users = [
     "app::export_games",
     "app::import_games",
     "app::install_engine",
+    "app::play_engine",
     "app::probe_tablebase",
     "app::run_engine",
+    "desktop::start_analysis",
     "duckdb::create_database",
     "duckdb::export_games",
     "duckdb::import_games",
@@ -220,6 +222,7 @@ users = [
     "network::explore_online",
     "network::install_engine",
     "network::probe_tablebase",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -227,11 +230,15 @@ module = "ui::apply_theme"
 rule = "The same meaning looks the same everywhere and stays readable in every theme."
 users = [
     "ui::analyse_position",
+    "ui::arrange_tabs",
     "ui::draw_board",
     "ui::edit_game",
     "ui::enter_move",
     "ui::enter_text",
+    "ui::open_game",
+    "ui::open_window",
     "ui::report_problem",
+    "ui::save_game",
 ]
 
 [[shared]]
@@ -240,30 +247,35 @@ rule = "Every visible text has a translation or the English fallback."
 users = [
     "ui::analyse_position",
     "ui::apply_theme",
+    "ui::arrange_tabs",
     "ui::draw_board",
     "ui::edit_game",
     "ui::enter_move",
+    "ui::open_game",
+    "ui::open_window",
     "ui::report_problem",
+    "ui::save_game",
 ]
 
 [[shared]]
 module = "domain::edit_tree"
 rule = "Every edit is one undo step and leaves a valid tree."
 users = [
-    "app::play_engine",
     "app::edit_game",
     "app::locate_game",
+    "app::play_engine",
     "app::save_game",
     "ui::edit_game",
+    "ui::open_window",
 ]
 
 [[shared]]
 module = "domain::parse_pgn"
 rule = "Reading never drops text: what is not understood is kept and reported."
 users = [
-    "app::play_engine",
     "app::locate_game",
     "app::open_game",
+    "app::play_engine",
     "app::restore_session",
     "app::save_game",
     "duckdb::import_games",
@@ -274,12 +286,16 @@ users = [
 module = "app::remember_choice"
 rule = "A stored choice is validated when read and falls back to its default."
 users = [
-    "app::play_engine",
     "app::allow_network",
+    "app::install_engine",
     "app::open_game",
+    "app::play_engine",
     "app::play_sound",
+    "app::remember_window",
     "app::save_game",
+    "desktop::build_window",
     "files::remember_choice",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -300,10 +316,13 @@ users = [
 module = "app::run_engine"
 rule = "A search belongs to one engine session and ends with it."
 users = [
-    "app::play_engine",
     "app::analyse_position",
+    "app::install_engine",
+    "app::play_engine",
+    "desktop::start_analysis",
     "engine::run_engine",
     "ui::analyse_position",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -313,6 +332,7 @@ users = [
     "app::arrange_tabs",
     "app::restore_session",
     "ui::edit_game",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -328,6 +348,8 @@ users = [
     "files::restore_session",
     "files::save_game",
     "files::write_atomically",
+    "ui::open_window",
+    "ui::save_game",
 ]
 
 [[shared]]
@@ -335,6 +357,8 @@ module = "app::arrange_tabs"
 rule = "Closing never discards unsaved work without a decision."
 users = [
     "app::restore_session",
+    "ui::arrange_tabs",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -366,6 +390,7 @@ rule = "Every failure says what happened and what to do next."
 users = [
     "ui::analyse_position",
     "ui::edit_game",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -375,6 +400,7 @@ users = [
     "ui::analyse_position",
     "ui::edit_game",
     "ui::enter_move",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -401,3 +427,15 @@ users = [
     "app::edit_game",
     "duckdb::store_game",
 ]
+
+[[shared]]
+module = "ui::enter_text"
+rule = "Text entry keeps editing input, selection and requests in one place."
+users = [
+    "ui::edit_game",
+    "ui::open_game",
+]
+
+[[composer]]
+module = "ui::open_window"
+reason = "The workspace window brings the start page, tabs, editor, analysis, save dialogs and session flows together."

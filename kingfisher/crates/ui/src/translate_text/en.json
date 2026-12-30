@@ -63,7 +63,7 @@
   "edit.command.make_main": "Make main line",
   "edit.command.open_menu": "Show move menu",
   "edit.comment.aria": "Comment: {text}",
-  "edit.comment.hint": "Escape cancels · Ctrl/Cmd+Enter saves",
+  "edit.comment.hint": "Escape cancels · {shortcut} saves",
   "edit.comment.label": "Comment",
   "edit.comment.placeholder": "Write a comment…",
   "edit.empty.description": "The tab with this game has been closed.",
@@ -170,7 +170,7 @@
   "tabs.new_game": "New game",
   "tabs.file_title": "{name} · game {number}",
   "tabs.database_title": "{name} · game {number}",
-  "tabs.unsaved_mark": " •",
+  "tabs.unsaved_mark": "•",
   "tabs.close": "Close tab",
   "tabs.new": "New",
   "tabs.reopen": "Reopen",
@@ -284,5 +284,10 @@
   "job.error.failed": "A background task failed: {detail}.",
   "job.error.action": "Try the action again.",
   "job.error.panic": "unexpected error",
-  "job.error.cancelled": "job did not finish"
+  "job.error.cancelled": "job did not finish",
+  "tabs.issue_mark": "⚠",
+  "tabs.mark.unsaved": "Unsaved changes",
+  "tabs.mark.file_issue": "File issue",
+  "tabs.mark.unsaved.tooltip": "This tab has unsaved changes.",
+  "tabs.mark.file_issue.tooltip": "This tab's file is missing, changed or unreadable."
 }

@@ -48,20 +48,37 @@ impl Workspace {
     }
 
     pub(super) fn next_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.tabs.next_tab() {
-            self.activate_tab(id, cx);
-        }
+        self.run_route(cx, |ws, cx| {
+            if ws.tabs.next_tab().is_some() {
+                ws.reveal_active_tab(cx);
+            }
+        });
     }
 
     pub(super) fn previous_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.tabs.previous_tab() {
-            self.activate_tab(id, cx);
-        }
+        self.run_route(cx, |ws, cx| {
+            if ws.tabs.previous_tab().is_some() {
+                ws.reveal_active_tab(cx);
+            }
+        });
     }
 
     pub(super) fn activate_position(&mut self, position: usize, cx: &mut Context<Self>) {
         if let Some(id) = self.tabs.tabs().get(position).map(|tab| tab.id()) {
             self.activate_tab(id, cx);
         }
+    }
+
+    pub(super) fn activate_digit(&mut self, digit: usize, cx: &mut Context<Self>) {
+        let count = self.tabs.len();
+        if count == 0 {
+            return;
+        }
+        let position = if digit == 9 {
+            count - 1
+        } else {
+            digit.saturating_sub(1).min(count - 1)
+        };
+        self.activate_position(position, cx);
     }
 }

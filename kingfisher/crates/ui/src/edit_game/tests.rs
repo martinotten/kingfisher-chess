@@ -214,17 +214,17 @@ fn assert_opening_a11y(visual: &mut VisualTestContext) {
     }
 }
 
-fn command_key(commands: &[Command], id: CommandId) -> Option<&'static str> {
+fn command_key(commands: &[Command], id: CommandId) -> Option<&str> {
     commands
         .iter()
         .find(|command| command.id == id)
-        .map(|command| command.key)
+        .map(|command| command.key.as_str())
 }
 
 fn assert_command_table(fixture: &Fixture, visual: &mut VisualTestContext) {
     let commands = fixture
         .view
-        .read_with(visual, |view, _| view.commands(Language::English));
+        .read_with(visual, |view, cx| view.commands(Language::English, cx));
     let flip = commands
         .iter()
         .find(|command| command.id == CommandId::Flip)
@@ -426,12 +426,12 @@ async fn glyph_keys_toggle_annotations_delete_and_undo_redo(cx: &mut TestAppCont
     );
     let commands = fixture
         .view
-        .read_with(visual, |view, _| view.commands(Language::English));
+        .read_with(visual, |view, cx| view.commands(Language::English, cx));
     let redo = commands
         .iter()
         .find(|c| c.id == CommandId::Redo)
         .expect("redo");
-    assert_eq!(redo.key, "Ctrl/Cmd+Shift+Z");
+    assert_eq!(redo.key, "Ctrl+Shift+Z");
 }
 
 fn right_click_row(visual: &mut VisualTestContext, row: usize) {
@@ -1277,6 +1277,37 @@ async fn comment_blur_applies_and_keys_do_not_change_selection_inside_field(
     );
 }
 
+fn comment_hint_tree(cx: &mut TestAppContext) -> String {
+    let (_fixture, visual) = open(cx, "1. e4 *");
+    visual.simulate_keystrokes("right d");
+    draw(visual);
+    serde_json::to_string(&a11y_tree(visual)).unwrap_or_default()
+}
+
+#[gpui::test]
+async fn comment_hint_uses_ctrl_on_linux_and_cmd_on_mac(cx: &mut TestAppContext) {
+    let english = comment_hint_tree(cx);
+    assert!(english.contains("Ctrl+Enter saves"), "{english}");
+    assert!(!english.contains("Ctrl/Cmd"), "{english}");
+}
+
+#[gpui::test]
+async fn comment_hint_uses_cmd_on_mac(cx: &mut TestAppContext) {
+    cx.set_platform_info(gpui::PlatformInfo {
+        os: gpui::OperatingSystem::Mac,
+        target: gpui::PlatformTarget::Native,
+    });
+    let tree = comment_hint_tree(cx);
+    assert!(tree.contains("Cmd+Enter saves"), "{tree}");
+}
+
+#[gpui::test]
+async fn comment_hint_translates_the_secondary_modifier(cx: &mut TestAppContext) {
+    cx.update(|cx| Language::German.apply(cx));
+    let tree = comment_hint_tree(cx);
+    assert!(tree.contains("Strg+Enter speichert"), "{tree}");
+}
+
 #[gpui::test]
 async fn unchanged_comment_does_not_edit_the_game(cx: &mut TestAppContext) {
     let pgn = "1. e4 {first comment} {second comment} e5 {text before [%clk 0:01:00]} *";
@@ -1768,7 +1799,7 @@ async fn outside_cursor_letters_are_ignored_and_commands_run(cx: &mut TestAppCon
 fn command_enabled(fixture: &Fixture, visual: &mut VisualTestContext, id: CommandId) -> bool {
     fixture
         .view
-        .read_with(visual, |view, _| view.commands(Language::English))
+        .read_with(visual, |view, cx| view.commands(Language::English, cx))
         .into_iter()
         .find(|command| command.id == id)
         .is_some_and(|command| command.enabled)
@@ -1857,7 +1888,7 @@ async fn disabled_commands_and_missing_tab_are_handled(cx: &mut TestAppContext) 
     let (fixture, visual) = open(cx, "");
     let commands = fixture
         .view
-        .read_with(visual, |view, _| view.commands(Language::English));
+        .read_with(visual, |view, cx| view.commands(Language::English, cx));
     for id in [
         CommandId::Previous,
         CommandId::Delete,

@@ -156,7 +156,7 @@ impl EditGameView {
     fn render_menu_item(&self, shape: MenuItemShape, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let entry = self.command_entry(shape.id, language);
+        let entry = self.command_entry(shape.id, language, cx);
         let slug = super::build_commands::command_slug(shape.id);
         let (background, foreground) = menu_item_colours(shape.active, theme);
         let label = entry.name;

@@ -197,15 +197,19 @@ impl EditGameView {
     }
 
     /// The command table with names, keys and enabled states.
-    pub fn commands(&self, language: Language) -> Vec<Command> {
-        build_commands::build_commands(self.snapshot.as_ref(), language)
+    pub fn commands(&self, language: Language, cx: &App) -> Vec<Command> {
+        build_commands::build_commands(
+            self.snapshot.as_ref(),
+            language,
+            cx.platform_info().is_mac(),
+        )
     }
 
-    pub(crate) fn command_entry(&self, id: CommandId, language: Language) -> Command {
+    pub(crate) fn command_entry(&self, id: CommandId, language: Language, cx: &App) -> Command {
         Command {
             id,
             name: command_name(id, language),
-            key: command_key(id),
+            key: command_key(id, language, cx.platform_info().is_mac()),
             enabled: build_commands::command_enabled(id, self.snapshot.as_ref()),
         }
     }

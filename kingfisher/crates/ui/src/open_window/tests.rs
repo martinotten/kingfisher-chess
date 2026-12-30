@@ -1175,7 +1175,7 @@ async fn save_writes_changed_game_back_to_its_file_and_clears_mark(cx: &mut Test
     settle(&mut visual, &harness);
     draw(&mut visual);
     let tree = a11y(&mut visual);
-    assert!(tree.contains("•"));
+    assert!(tree.contains("Unsaved changes"));
     assert!(tree.contains("Moves"));
     assert!(!tree.contains("Moves · unsaved"));
     assert!(harness.fs.text(&path).unwrap().contains("e4"));
@@ -1192,11 +1192,78 @@ async fn save_writes_changed_game_back_to_its_file_and_clears_mark(cx: &mut Test
     assert_eq!(unsaved, Some(false));
     let clean_tree = a11y(&mut visual);
     assert!(!clean_tree.contains("•"), "{clean_tree}");
+    assert!(!clean_tree.contains("Unsaved changes"), "{clean_tree}");
     assert!(!clean_tree.contains("unsaved"), "{clean_tree}");
     // Ctrl+S with nothing changed still runs a clean save.
     visual.simulate_keystrokes("ctrl-s");
     harness.jobs.run_one();
     settle(&mut visual, &harness);
+}
+
+#[gpui::test]
+async fn unsaved_and_file_issue_marks_stay_visible_with_accessibility_and_tooltip(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    let path = prepare_single(
+        &harness,
+        "a-very-long-file-name-that-truncates-in-the-tab-bar.pgn",
+    );
+    let (handle, mut visual) = open_file_workspace(cx, &harness, path.clone()).await;
+    let file_id = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("file")
+    });
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let tab = visual
+        .debug_bounds(leak_tab_id(&format!("tab-{file_id}")))
+        .expect("tab");
+    let close = visual
+        .debug_bounds(leak_tab_id(&format!("tab-close-{file_id}")))
+        .expect("close");
+    let mark = visual
+        .debug_bounds(leak_tab_id(&format!("tab-mark-{file_id}")))
+        .expect("unsaved mark");
+    assert!(mark.origin.x >= tab.origin.x);
+    assert!(mark.origin.x + mark.size.width <= close.origin.x);
+    assert!(f32::from(mark.size.width) > 0.0);
+    let tree = a11y(&mut visual);
+    assert!(tree.contains("Unsaved changes"), "{tree}");
+    assert!(tree.contains("This tab has unsaved changes."), "{tree}");
+    visual.simulate_mouse_move(mark.center(), None, Modifiers::none());
+    draw(&mut visual);
+    let hovered = a11y(&mut visual);
+    assert!(
+        hovered.contains("This tab has unsaved changes."),
+        "{hovered}"
+    );
+
+    let issue_path = path.clone();
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        let tab = ws.tabs.tab_mut(file_id).expect("tab");
+        let game = tab.content_mut().as_game_mut().expect("game");
+        game.set_file_issue(Some(kingfisher_app::locate_game::TabIssue::FileChanged {
+            path: issue_path,
+        }));
+        ws.sync_tabs(cx);
+    });
+    draw(&mut visual);
+    assert!(
+        visual
+            .debug_bounds(leak_tab_id(&format!("tab-mark-{file_id}")))
+            .is_some()
+    );
+    let issue_tree = a11y(&mut visual);
+    assert!(issue_tree.contains("File issue"), "{issue_tree}");
+    assert!(
+        issue_tree.contains("This tab's file is missing, changed or unreadable."),
+        "{issue_tree}"
+    );
+}
+
+fn leak_tab_id(id: &str) -> &'static str {
+    Box::leak(id.to_owned().into_boxed_str())
 }
 
 #[gpui::test]
@@ -3185,6 +3252,64 @@ async fn restored_missing_engine_path_is_reported(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn ctrl_tab_switches_rendered_tabs_and_digits_clamp_from_real_focus(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = prepare_single(&harness, "cycle.pgn");
+    let (handle, mut visual) = open_file_workspace(cx, &harness, path).await;
+    let root = handle.root(cx).expect("root");
+    let file_id = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("file")
+    });
+    draw(&mut visual);
+    assert!(visual.debug_bounds("edit-game-view").is_some());
+    assert!(visual.debug_bounds("start-page").is_none());
+    // Put focus where a person has it: on the board inside the game view.
+    let board = visual.debug_bounds("enter-move-hit").expect("board");
+    visual.simulate_click(board.center(), Modifiers::none());
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    visual.simulate_keystrokes("ctrl-tab");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("start-page").is_some());
+    assert!(visual.debug_bounds("edit-game-view").is_none());
+    assert!(root.read_with(cx, |ws, _| {
+        matches!(
+            ws.tabs.active_tab().map(|tab| tab.title()),
+            Some(kingfisher_app::arrange_tabs::TabTitle::Start)
+        )
+    }));
+    visual.simulate_keystrokes("ctrl-shift-tab");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("edit-game-view").is_some());
+    assert_eq!(root.read_with(cx, |ws, _| ws.tabs.active()), Some(file_id));
+    visual.simulate_keystrokes("ctrl-1");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("start-page").is_some());
+    visual.simulate_keystrokes("alt-9");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("edit-game-view").is_some());
+    assert_eq!(root.read_with(cx, |ws, _| ws.tabs.active()), Some(file_id));
+    visual.simulate_keystrokes("ctrl-1 alt-5");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("edit-game-view").is_some());
+    visual.simulate_keystrokes("ctrl-1");
+    settle(&mut visual, &harness);
+    visual.simulate_keystrokes("ctrl-pagedown ctrl-pageup");
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| {
+        matches!(
+            ws.tabs.active_tab().map(|tab| tab.title()),
+            Some(kingfisher_app::arrange_tabs::TabTitle::Start)
+        )
+    }));
+}
+
+#[gpui::test]
 async fn ctrl_t_opens_start_and_global_shortcuts_work_from_every_focus(cx: &mut TestAppContext) {
     let harness = Harness::new();
     seed_installed_engines(&harness, &[("/engines/stockfish", "Stockfish 17.1")]);
@@ -3608,8 +3733,22 @@ async fn route_guards_cancel_prompts_and_empty_workspace_are_safe(cx: &mut TestA
         ws.save_active(false, cx);
         ws.save_active(true, cx);
         ws.reload_from_disk(start_id, super::SaveContinuation::Manual, cx);
-        ws.prompt_save_as_continuation(start_id, super::SaveContinuation::Manual, cx);
-        ws.begin_save_for_close(start_id, super::SaveContinuation::QuitSave, cx);
+        ws.begin_save(
+            super::save_tab::SaveStart {
+                tab_id: start_id,
+                force_save_as: true,
+                continuation: super::SaveContinuation::Manual,
+            },
+            cx,
+        );
+        ws.begin_save(
+            super::save_tab::SaveStart {
+                tab_id: start_id,
+                force_save_as: false,
+                continuation: super::SaveContinuation::QuitSave,
+            },
+            cx,
+        );
         assert!(ws.tab_issue(start_id).is_none());
         ws.handle_dialog_choice("cancel", cx);
         ws.on_chooser_event(crate::open_game::ChooserEvent::Choose(vec![0]), cx);
@@ -3637,17 +3776,38 @@ async fn route_guards_cancel_prompts_and_empty_workspace_are_safe(cx: &mut TestA
     clear_problems(&handle, &mut visual);
     workspace_click(&handle, &mut visual, move |ws, cx| {
         ws.reload_from_disk(game_id, super::SaveContinuation::Manual, cx);
-        ws.prompt_save_as_continuation(game_id, super::SaveContinuation::Manual, cx);
+        ws.begin_save(
+            super::save_tab::SaveStart {
+                tab_id: game_id,
+                force_save_as: true,
+                continuation: super::SaveContinuation::Manual,
+            },
+            cx,
+        );
     });
     harness.prompts.push_new_path(Ok(None));
     workspace_click(&handle, &mut visual, move |ws, cx| {
-        ws.prompt_save_as_continuation(game_id, super::SaveContinuation::Manual, cx)
+        ws.begin_save(
+            super::save_tab::SaveStart {
+                tab_id: game_id,
+                force_save_as: true,
+                continuation: super::SaveContinuation::Manual,
+            },
+            cx,
+        )
     });
     pump_ui(&mut visual);
     settle(&mut visual, &harness);
     harness.prompts.push_new_path(Err("again broke".to_owned()));
     workspace_click(&handle, &mut visual, move |ws, cx| {
-        ws.prompt_save_as_continuation(game_id, super::SaveContinuation::Manual, cx)
+        ws.begin_save(
+            super::save_tab::SaveStart {
+                tab_id: game_id,
+                force_save_as: true,
+                continuation: super::SaveContinuation::Manual,
+            },
+            cx,
+        )
     });
     pump_ui(&mut visual);
     settle(&mut visual, &harness);
@@ -3673,7 +3833,14 @@ async fn route_guards_cancel_prompts_and_empty_workspace_are_safe(cx: &mut TestA
     workspace_click(&handle, &mut visual, move |ws, cx| {
         ws.save_active(false, cx);
         ws.reload_from_disk(start_id, super::SaveContinuation::Manual, cx);
-        ws.prompt_save_as_continuation(start_id, super::SaveContinuation::Manual, cx);
+        ws.begin_save(
+            super::save_tab::SaveStart {
+                tab_id: start_id,
+                force_save_as: true,
+                continuation: super::SaveContinuation::Manual,
+            },
+            cx,
+        );
         ws.nudge_active_tab(-1, cx);
         ws.next_tab(cx);
         ws.previous_tab(cx);
@@ -3764,13 +3931,27 @@ async fn reload_prompt_choice_and_close_flush_failures_are_reported(cx: &mut Tes
     settle(&mut visual, &harness);
     harness.prompts.push_new_path(Ok(None));
     workspace_click(&handle, &mut visual, move |ws, cx| {
-        ws.prompt_save_as_continuation(file_id2, super::SaveContinuation::Manual, cx)
+        ws.begin_save(
+            super::save_tab::SaveStart {
+                tab_id: file_id2,
+                force_save_as: true,
+                continuation: super::SaveContinuation::Manual,
+            },
+            cx,
+        )
     });
     pump_ui(&mut visual);
     settle(&mut visual, &harness);
     harness.prompts.push_new_path(Err("path broken".to_owned()));
     workspace_click(&handle, &mut visual, move |ws, cx| {
-        ws.prompt_save_as_continuation(file_id2, super::SaveContinuation::Manual, cx)
+        ws.begin_save(
+            super::save_tab::SaveStart {
+                tab_id: file_id2,
+                force_save_as: true,
+                continuation: super::SaveContinuation::Manual,
+            },
+            cx,
+        )
     });
     pump_ui(&mut visual);
     settle(&mut visual, &harness);
@@ -3867,7 +4048,14 @@ async fn reload_prompt_choice_and_close_flush_failures_are_reported(cx: &mut Tes
     settle(&mut visual, &harness);
     harness.prompts.push_new_path(Ok(None));
     workspace_click(&handle, &mut visual, move |ws, cx| {
-        ws.begin_save_for_close(game_id, super::SaveContinuation::Manual, cx)
+        ws.begin_save(
+            super::save_tab::SaveStart {
+                tab_id: game_id,
+                force_save_as: false,
+                continuation: super::SaveContinuation::Manual,
+            },
+            cx,
+        )
     });
     pump_ui(&mut visual);
     settle(&mut visual, &harness);
@@ -3875,7 +4063,14 @@ async fn reload_prompt_choice_and_close_flush_failures_are_reported(cx: &mut Tes
         .prompts
         .push_new_path(Err("close dialog broke".to_owned()));
     workspace_click(&handle, &mut visual, move |ws, cx| {
-        ws.begin_save_for_close(game_id, super::SaveContinuation::Manual, cx)
+        ws.begin_save(
+            super::save_tab::SaveStart {
+                tab_id: game_id,
+                force_save_as: false,
+                continuation: super::SaveContinuation::Manual,
+            },
+            cx,
+        )
     });
     pump_ui(&mut visual);
     settle(&mut visual, &harness);

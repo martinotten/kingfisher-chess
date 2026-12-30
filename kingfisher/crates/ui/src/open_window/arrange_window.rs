@@ -50,13 +50,17 @@ impl Workspace {
                 return;
             }
             if ws.tabs.activate(id).is_ok() {
-                ws.sync_tabs(cx);
-                ws.refresh_active_view(cx);
-                ws.schedule_session(cx);
-                ws.focus_active(cx);
-                cx.notify();
+                ws.reveal_active_tab(cx);
             }
         });
+    }
+
+    pub(super) fn reveal_active_tab(&mut self, cx: &mut Context<Self>) {
+        self.sync_tabs(cx);
+        self.refresh_active_view(cx);
+        self.schedule_session(cx);
+        self.focus_active(cx);
+        cx.notify();
     }
 
     pub(super) fn after_tabs_changed(&mut self, cx: &mut Context<Self>) {

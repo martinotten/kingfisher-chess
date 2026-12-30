@@ -134,7 +134,7 @@ impl EditGameView {
             return;
         };
         let language = Language::current(cx);
-        if !self.command_entry(id, language).enabled {
+        if !self.command_entry(id, language, cx).enabled {
             return;
         }
         window.prevent_default();

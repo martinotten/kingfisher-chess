@@ -9,10 +9,12 @@ mod read_catalog;
 mod render_date;
 mod render_number;
 mod render_plural;
+mod render_shortcut;
 
 pub use render_date::{DateError, DateParts, format_date};
 pub use render_number::{format_integer, format_number};
 pub use render_plural::translate_plural;
+pub use render_shortcut::{shortcut_modifier, shortcut_text};
 
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};

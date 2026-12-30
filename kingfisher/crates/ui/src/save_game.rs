@@ -89,13 +89,13 @@ impl DecisionDialogView {
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
+        let stacked = spec.choices.iter().any(|item| !item.description.is_empty());
         let mut row = div()
             .id("dialog-choices")
             .flex()
-            .flex_row()
-            .items_start()
-            .justify_end()
-            .gap(px(theme.spacing.sm));
+            .gap(px(theme.spacing.sm))
+            .when(stacked, |row| row.flex_col().items_stretch().w_full())
+            .when(!stacked, |row| row.flex_row().items_start().justify_end());
         for item in &spec.choices {
             let id = item.id;
             let mut button =
@@ -109,9 +109,9 @@ impl DecisionDialogView {
             let column = div()
                 .flex()
                 .flex_col()
-                .items_end()
                 .gap(px(theme.spacing.xs))
-                .max_w(px(150.0))
+                .when(stacked, |column| column.w_full().items_start())
+                .when(!stacked, |column| column.items_end().max_w(px(150.0)))
                 .child(button.render(cx));
             let column = if item.description.is_empty() {
                 column
@@ -158,8 +158,15 @@ impl DecisionDialogView {
             .flex()
             .flex_col()
             .gap(px(theme.spacing.md))
-            .min_w(px(320.0))
-            .max_w(px(520.0))
+            .when(
+                spec.choices.iter().any(|item| !item.description.is_empty()),
+                |panel| panel.w(px(520.0)),
+            )
+            .when(
+                !spec.choices.iter().any(|item| !item.description.is_empty()),
+                |panel| panel.min_w(px(320.0)).max_w(px(520.0)),
+            )
+            .max_w_full()
             .p(px(theme.spacing.lg))
             .rounded(px(theme.radius.md))
             .border_1()
@@ -277,5 +284,63 @@ mod tests {
         dialog.update(visual, |view, cx| view.hide(cx));
         draw(visual);
         assert!(visual.debug_bounds("decision-dialog-hidden").is_some());
+    }
+
+    fn assert_buttons_inside_dialog(visual: &mut VisualTestContext, spec: &DialogSpec) {
+        let dialog = visual
+            .debug_bounds("decision-dialog")
+            .expect("dialog bounds");
+        for choice in &spec.choices {
+            let id = format!("dialog-choice-{}", choice.id);
+            let button = visual
+                .debug_bounds(leak(&id))
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(
+                button.origin.x >= dialog.origin.x
+                    && button.origin.y >= dialog.origin.y
+                    && button.origin.x + button.size.width <= dialog.origin.x + dialog.size.width
+                    && button.origin.y + button.size.height <= dialog.origin.y + dialog.size.height,
+                "{id} {button:?} outside dialog {dialog:?}"
+            );
+        }
+    }
+
+    fn leak(value: &str) -> &'static str {
+        Box::leak(value.to_owned().into_boxed_str())
+    }
+
+    #[gpui::test]
+    async fn conflict_dialog_buttons_fit_inside_the_dialog_at_narrow_width_and_long_german_text(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
+        let (host, visual) = cx.add_window_view(|_, cx| Host {
+            dialog: cx.new(DecisionDialogView::new),
+        });
+        visual.simulate_accessibility_activation();
+        visual.simulate_resize(gpui::size(px(960.0), px(640.0)));
+        let dialog = host.read_with(visual, |host, _| host.dialog.clone());
+        let path = std::path::PathBuf::from(
+            "/home/someone/Documents/very/long/folder/name/with/many/parts/game.pgn",
+        );
+        let error = kingfisher_app::save_game::SaveGameError::ChangedElsewhere(path.clone());
+        for language in [Language::English, Language::German] {
+            let spec = save_error_spec(language, &error);
+            dialog.update(visual, |view, cx| view.show(spec.clone(), cx));
+            draw(visual);
+            assert_buttons_inside_dialog(visual, &spec);
+        }
+        for spec in [
+            close_tab_spec(Language::German, "ein sehr langer Dateiname.pgn", None),
+            quit_spec(Language::German, 3, true),
+            save_error_spec(
+                Language::German,
+                &kingfisher_app::save_game::SaveGameError::AlreadyExists(path),
+            ),
+        ] {
+            dialog.update(visual, |view, cx| view.show(spec.clone(), cx));
+            draw(visual);
+            assert_buttons_inside_dialog(visual, &spec);
+        }
     }
 }

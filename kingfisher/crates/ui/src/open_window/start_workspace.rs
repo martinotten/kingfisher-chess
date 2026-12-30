@@ -225,6 +225,7 @@ impl Workspace {
                 id: tab.id(),
                 title: tab.title(),
                 unsaved: tab.content().is_unsaved(),
+                issue: tab.content().has_file_issue(),
             })
             .collect();
         let state = TabBarState {

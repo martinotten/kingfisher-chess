@@ -11,6 +11,13 @@ use super::report_problems::{job_failure_problem, prompt_problem, save_io_proble
 use super::{JobFailure, SaveContinuation, SaveQuestion, SaveTask, Workspace};
 use crate::translate_text::Language;
 
+#[derive(Clone, Copy)]
+pub(super) struct SaveStart {
+    pub(super) tab_id: TabId,
+    pub(super) force_save_as: bool,
+    pub(super) continuation: SaveContinuation,
+}
+
 pub(super) struct SaveDone {
     pub(super) request: SaveRequest,
     pub(super) outcome: Result<SaveOutcome, SaveGameError>,
@@ -47,22 +54,14 @@ impl Workspace {
             {
                 return;
             }
-            if save_as {
-                ws.save_as_tab(tab_id, cx);
-                return;
-            }
-            if let Some(request) = ws.build_in_place_request(tab_id) {
-                ws.start_manual_save(
-                    SaveTask {
-                        tab_id,
-                        request,
-                        continuation: SaveContinuation::Manual,
-                    },
-                    cx,
-                );
-            } else {
-                ws.save_as_tab(tab_id, cx);
-            }
+            ws.begin_save(
+                SaveStart {
+                    tab_id,
+                    force_save_as: save_as,
+                    continuation: SaveContinuation::Manual,
+                },
+                cx,
+            );
         });
     }
 
@@ -76,40 +75,6 @@ impl Workspace {
             game.pgn(),
             game.revision(),
         ))
-    }
-
-    fn save_as_tab(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
-        let Some(game) = self
-            .tabs
-            .tab(tab_id)
-            .and_then(|tab| tab.content().as_game())
-        else {
-            return;
-        };
-        let pgn = game.pgn();
-        let revision = game.revision();
-        self.prompt_new_path(
-            cx,
-            Some("game.pgn"),
-            move |workspace, result, cx| match result {
-                Ok(Some(path)) => {
-                    let request = SaveRequest::save_as(path, pgn, revision);
-                    workspace.start_manual_save(
-                        SaveTask {
-                            tab_id,
-                            request,
-                            continuation: SaveContinuation::Manual,
-                        },
-                        cx,
-                    );
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    let language = Language::current(cx);
-                    workspace.emit_problem(prompt_problem(language, &error), cx);
-                }
-            },
-        );
     }
 
     pub(super) fn start_manual_save(&mut self, task: SaveTask, cx: &mut Context<Self>) {
@@ -211,12 +176,23 @@ impl Workspace {
         self.decision_dialog.update(cx, |view, cx| view.hide(cx));
     }
 
-    pub(super) fn prompt_save_as_continuation(
-        &mut self,
-        tab_id: TabId,
-        continuation: SaveContinuation,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn begin_save(&mut self, start: SaveStart, cx: &mut Context<Self>) {
+        let SaveStart {
+            tab_id,
+            force_save_as,
+            continuation,
+        } = start;
+        if !force_save_as && let Some(request) = self.build_in_place_request(tab_id) {
+            self.start_manual_save(
+                SaveTask {
+                    tab_id,
+                    request,
+                    continuation,
+                },
+                cx,
+            );
+            return;
+        }
         let Some(game) = self
             .tabs
             .tab(tab_id)

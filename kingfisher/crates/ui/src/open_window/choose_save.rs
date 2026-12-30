@@ -3,6 +3,7 @@
 use gpui::Context;
 use kingfisher_app::save_game::ExistingTarget;
 
+use super::save_tab::SaveStart;
 use super::{DialogState, SaveQuestion, SaveTask, Workspace};
 use crate::save_game::save_error_spec;
 use crate::translate_text::Language;
@@ -57,7 +58,14 @@ impl Workspace {
                 },
                 cx,
             ),
-            "save_as" => self.prompt_save_as_continuation(tab_id, continuation, cx),
+            "save_as" => self.begin_save(
+                SaveStart {
+                    tab_id,
+                    force_save_as: true,
+                    continuation,
+                },
+                cx,
+            ),
             "reload" => self.reload_from_disk(tab_id, continuation, cx),
             _ => self.abort_continuation(continuation, cx),
         }

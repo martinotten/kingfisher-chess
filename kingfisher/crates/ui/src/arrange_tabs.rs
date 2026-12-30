@@ -2,7 +2,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
@@ -12,8 +11,13 @@ use gpui::{
 };
 use kingfisher_app::arrange_tabs::{TabId, TabTitle};
 
+mod name_tabs;
+mod render_tab_mark;
+
+use self::name_tabs::title_label;
+use self::render_tab_mark::tab_mark;
 use crate::apply_theme::{Button, ButtonKind, Theme};
-use crate::translate_text::{Language, tr, tr_args};
+use crate::translate_text::{Language, tr};
 
 const TAB_WIDTH: f32 = 176.0;
 const TAB_HEIGHT: f32 = 34.0;
@@ -27,6 +31,8 @@ pub struct TabBarItem {
     pub title: TabTitle,
     /// Whether the tab has unsaved work.
     pub unsaved: bool,
+    /// Whether the tab's file needs attention.
+    pub issue: bool,
 }
 
 /// The visible state of the tab bar.
@@ -109,20 +115,6 @@ impl TabBarView {
         }
     }
 
-    fn title_label(language: Language, item: &TabBarItem) -> String {
-        let title = match &item.title {
-            TabTitle::Start => tr!(language, "tabs.start").to_owned(),
-            TabTitle::NewGame => tr!(language, "tabs.new_game").to_owned(),
-            TabTitle::File { path, index } => file_title(language, path, *index),
-            TabTitle::Database { path, game_id } => database_title(language, path, *game_id),
-        };
-        if item.unsaved {
-            format!("{title}{}", tr!(language, "tabs.unsaved_mark"))
-        } else {
-            title
-        }
-    }
-
     fn finish_drag(&mut self, _event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if self.drag.take().is_some() {
             cx.notify();
@@ -176,6 +168,8 @@ impl TabBarView {
 
     fn render_tab(&self, item: &TabBarItem, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = item.id;
+        let theme = Theme::current(cx);
+        let language = Language::current(cx);
         let shell = self.tab_shell(item, cx);
         shell
             .child(self.tab_probe(id))
@@ -184,8 +178,9 @@ impl TabBarView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(Self::title_label(Language::current(cx), item)),
+                    .child(title_label(language, item)),
             )
+            .children(tab_mark(item, language, theme))
             .child(self.tab_close(id, cx))
     }
 
@@ -216,7 +211,7 @@ impl TabBarView {
             .cursor_pointer()
             .hover(|style| style.bg(theme.palette.panel_hover))
             .role(Role::Tab)
-            .aria_label(Self::title_label(Language::current(cx), item))
+            .aria_label(title_label(Language::current(cx), item))
             .aria_selected(selected)
             .on_click(cx.listener(move |view, _, _, cx| view.emit(TabEvent::Activate(id), cx)))
             .on_mouse_down(
@@ -272,36 +267,6 @@ fn tab_colors(theme: Theme, selected: bool) -> (gpui::Rgba, gpui::Rgba, gpui::Rg
             theme.palette.muted_text,
         )
     }
-}
-
-fn file_title(language: Language, path: &Path, index: usize) -> String {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default()
-        .to_owned();
-    let number = (index.saturating_add(1)).to_string();
-    tr_args!(
-        language,
-        "tabs.file_title",
-        "name" => name,
-        "number" => number
-    )
-}
-
-fn database_title(language: Language, path: &Path, game_id: u64) -> String {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default()
-        .to_owned();
-    let number = game_id.to_string();
-    tr_args!(
-        language,
-        "tabs.database_title",
-        "name" => name,
-        "number" => number
-    )
 }
 
 impl TabBarView {
