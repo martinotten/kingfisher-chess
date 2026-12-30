@@ -198,28 +198,40 @@ impl EnterMoveView {
                 .id("enter-move-promotion")
                 .role(Role::Group)
                 .aria_label(label)
+                .absolute()
+                .top(px(theme.spacing.sm))
+                .left(px(theme.spacing.sm))
+                .right(px(theme.spacing.sm))
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(theme.spacing.sm))
+                .p(px(theme.spacing.sm))
+                .rounded(px(theme.radius.sm))
+                .border_1()
+                .border_color(theme.palette.border)
+                .bg(theme.palette.panel)
                 .child(div().text_color(theme.palette.text).child(label))
                 .children(buttons),
         )
     }
 
-    pub(super) fn render_entry_area(&self, cx: &gpui::Context<Self>) -> Stateful<Div> {
+    pub(super) fn render_entry_area(&self, cx: &gpui::Context<Self>) -> Option<Stateful<Div>> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let show_entry = self.machine.cursor_mode() || !self.machine.typed().is_empty();
-        let mut area = div()
-            .id(format!("{}-field-space", self.prefix))
-            .debug_selector(|| "enter-move-field-space".to_owned())
-            .h(px(60.0))
-            .w_full()
-            .pt(px(theme.spacing.sm));
-        if show_entry {
-            area = area.child(render_entry(&self.machine, language, theme));
+        if !self.machine.cursor_mode() && self.machine.typed().is_empty() {
+            return None;
         }
-        area
+        Some(
+            div()
+                .id(format!("{}-field-space", self.prefix))
+                .debug_selector(|| "enter-move-field-space".to_owned())
+                .absolute()
+                .left(px(theme.spacing.sm))
+                .right(px(theme.spacing.sm))
+                .bottom(px(theme.spacing.sm))
+                .child(render_entry(&self.machine, language, theme)),
+        )
     }
 
     pub(super) fn render_live_status(&self, cx: &gpui::Context<Self>) -> Stateful<Div> {
