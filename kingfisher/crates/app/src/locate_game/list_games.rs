@@ -7,7 +7,7 @@ use std::sync::Arc;
 use kingfisher_domain::game_tree::{GameTree, Outcome};
 use kingfisher_domain::parse_pgn::{ParseNote, parse_game, read_tags, split_games};
 
-use super::error::OpenGameError;
+use super::error::LocateGameError;
 use super::read_file::{FileStamp, FileText};
 
 /// A 128-bit fingerprint of one game's exact source text.
@@ -50,6 +50,10 @@ impl GameKey {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FilePlace {
     /// Path of the file.
+    #[serde(
+        serialize_with = "crate::locate_game::serialize_path",
+        deserialize_with = "crate::locate_game::deserialize_path"
+    )]
     pub path: PathBuf,
     /// Zero-based game index at the time the file was read.
     pub index: usize,
@@ -136,7 +140,7 @@ pub struct OpenedGame {
 impl OpenedFile {
     /// Builds an indexed file from decoded text. A file without games is one
     /// new game at that path so the user can fill it.
-    pub(super) fn new(path: PathBuf, file: FileText) -> Self {
+    pub fn from_file_text(path: PathBuf, file: FileText) -> Self {
         let ranges = split_games(file.text());
         let games = if ranges.is_empty() {
             vec![GameSummary::empty(0)]
@@ -155,12 +159,6 @@ impl OpenedFile {
                 games,
             }),
         }
-    }
-
-    /// Indexes already decoded file text, for flows that read a file
-    /// themselves and need to locate games in it.
-    pub fn from_file_text(path: PathBuf, file: FileText) -> Self {
-        Self::new(path, file)
     }
 
     /// Path of the file.
@@ -204,8 +202,8 @@ impl OpenedFile {
     ///
     /// # Errors
     ///
-    /// Returns [`OpenGameError::GameOutOfRange`] when `index` does not exist.
-    pub fn place(&self, index: usize) -> Result<FilePlace, OpenGameError> {
+    /// Returns [`LocateGameError::GameOutOfRange`] when `index` does not exist.
+    pub fn place(&self, index: usize) -> Result<FilePlace, LocateGameError> {
         if self.inner.ranges.is_empty() {
             return self.empty_place(index);
         }
@@ -213,7 +211,7 @@ impl OpenedFile {
             .inner
             .ranges
             .get(index)
-            .ok_or(OpenGameError::GameOutOfRange {
+            .ok_or(LocateGameError::GameOutOfRange {
                 index,
                 count: self.len(),
             })?;
@@ -226,9 +224,9 @@ impl OpenedFile {
         })
     }
 
-    fn empty_place(&self, index: usize) -> Result<FilePlace, OpenGameError> {
+    fn empty_place(&self, index: usize) -> Result<FilePlace, LocateGameError> {
         if index != 0 {
-            return Err(OpenGameError::GameOutOfRange {
+            return Err(LocateGameError::GameOutOfRange {
                 index,
                 count: self.len(),
             });
@@ -245,8 +243,8 @@ impl OpenedFile {
     ///
     /// # Errors
     ///
-    /// Returns [`OpenGameError::GameOutOfRange`] when `index` does not exist.
-    pub fn open_game(&self, index: usize) -> Result<OpenedGame, OpenGameError> {
+    /// Returns [`LocateGameError::GameOutOfRange`] when `index` does not exist.
+    pub fn open_game(&self, index: usize) -> Result<OpenedGame, LocateGameError> {
         let place = self.place(index)?;
         let range = self.inner.ranges.get(index);
         let slice = range

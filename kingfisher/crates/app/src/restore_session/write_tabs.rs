@@ -2,6 +2,7 @@
 
 use crate::arrange_tabs::{TabContent, Tabs};
 
+use super::error::RestoreSessionError;
 use super::store_session::{StoredContent, StoredFile, encode_session};
 
 fn stored_content(content: &TabContent) -> StoredContent {
@@ -19,12 +20,12 @@ fn stored_content(content: &TabContent) -> StoredContent {
             origin: pending.origin.clone(),
             orientation: pending.orientation,
             selected: pending.selected.clone(),
-            unsaved: pending.unsaved || pending.issue.is_some(),
+            unsaved: pending.unsaved,
         },
     }
 }
 
-pub(super) fn snapshot_bytes(tabs: &Tabs) -> Vec<u8> {
+pub(super) fn snapshot_bytes(tabs: &Tabs) -> Result<Vec<u8>, RestoreSessionError> {
     let mut stored_tabs: Vec<StoredContent> = tabs
         .tabs()
         .iter()

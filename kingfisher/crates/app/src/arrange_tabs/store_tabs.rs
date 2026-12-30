@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
-use crate::open_game::FilePlace;
+use crate::locate_game::{FilePlace, SavedUpdate, TabIssue};
 
 /// Identity of one tab. Never reused inside one [`Tabs`](super::Tabs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -25,26 +25,6 @@ impl fmt::Display for TabId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}", self.0)
     }
-}
-
-/// A file problem found when restoring a tab.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TabIssue {
-    /// The file exists but has different content than when the tab was saved.
-    FileChanged {
-        /// Path of the game file.
-        path: PathBuf,
-    },
-    /// The game file no longer exists.
-    FileMissing {
-        /// Path of the vanished game file.
-        path: PathBuf,
-    },
-    /// The game file could not be inspected.
-    FileUnreadable {
-        /// Path that could not be read.
-        path: PathBuf,
-    },
 }
 
 /// Language-free tab title. The UI turns these values into text.
@@ -100,10 +80,8 @@ pub struct PendingGame {
     pub selected: Vec<usize>,
     /// Whether the stored PGN had unsaved changes.
     pub unsaved: bool,
-    /// File problem found during restore, if any.
+    /// File problem found during restore or a file check, if any.
     pub issue: Option<TabIssue>,
-    /// Whether the file metadata changed and still needs a content hash.
-    pub needs_hash: bool,
 }
 
 /// What a tab shows. Other flows add their own variants over time.
@@ -159,11 +137,21 @@ impl TabContent {
         }
     }
 
-    /// Whether this tab has changes that need a decision before closing.
+    /// Whether this tab has unsaved edits that need a decision before closing.
     pub fn is_unsaved(&self) -> bool {
         match self {
             Self::Start => false,
             Self::Game(game) => game.is_unsaved(),
+            Self::Pending(pending) => pending.unsaved,
+        }
+    }
+
+    /// Whether closing this tab needs a save or discard decision: either it
+    /// has unsaved edits or its file is missing, changed or unreadable.
+    pub fn needs_decision(&self) -> bool {
+        match self {
+            Self::Start => false,
+            Self::Game(game) => game.is_unsaved() || game.file_issue().is_some(),
             Self::Pending(pending) => pending.unsaved || pending.issue.is_some(),
         }
     }
@@ -180,19 +168,38 @@ impl TabContent {
         }
     }
 
-    pub(super) fn title(&self) -> TabTitle {
+    /// Language-free title derived from what the tab shows.
+    pub fn title(&self) -> TabTitle {
         match self {
             Self::Start => TabTitle::Start,
             Self::Game(game) => TabTitle::for_origin(game.origin()),
             Self::Pending(pending) => TabTitle::for_origin(&pending.origin),
         }
     }
+
+    pub(super) fn apply_saved(&mut self, saved: &SavedUpdate, initiating: bool) {
+        match self {
+            Self::Start => {}
+            Self::Game(game) if initiating => {
+                let _ = game.apply_saved_place(saved.revision, saved.place.clone(), saved.order);
+            }
+            Self::Game(game) => game.update_file_stamp(&saved.place),
+            Self::Pending(pending) => update_stamp(&mut pending.origin, &saved.place),
+        }
+    }
+}
+
+fn update_stamp(origin: &mut GameOrigin, saved: &FilePlace) {
+    if let GameOrigin::File(place) = origin
+        && place.path == saved.path
+    {
+        place.stamp = saved.stamp;
+    }
 }
 
 /// One open tab.
 pub struct Tab {
     pub(super) id: TabId,
-    pub(super) title: TabTitle,
     pub(super) content: TabContent,
 }
 
@@ -202,14 +209,9 @@ impl Tab {
         self.id
     }
 
-    /// Language-free title of this tab.
-    pub const fn title(&self) -> &TabTitle {
-        &self.title
-    }
-
-    /// Replaces the language-free title.
-    pub fn set_title(&mut self, title: TabTitle) {
-        self.title = title;
+    /// Language-free title derived from the tab's current content.
+    pub fn title(&self) -> TabTitle {
+        self.content.title()
     }
 
     /// What this tab shows.
@@ -220,6 +222,11 @@ impl Tab {
     /// Mutable access to what this tab shows.
     pub fn content_mut(&mut self) -> &mut TabContent {
         &mut self.content
+    }
+
+    /// Whether closing this tab needs a save or discard decision.
+    pub fn needs_decision(&self) -> bool {
+        self.content.needs_decision()
     }
 
     /// Whether this tab is a lazily restored placeholder whose content has

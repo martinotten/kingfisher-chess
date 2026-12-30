@@ -17,6 +17,7 @@ mod error;
 mod navigate_node;
 mod play_step;
 mod read_notation;
+mod store_place;
 #[cfg(test)]
 mod tests;
 
@@ -25,7 +26,7 @@ pub use error::{EditGameError, FenProblem, PositionProblem};
 pub use play_step::PlayChoice;
 pub use read_notation::NotationItem;
 
-use crate::open_game::{FilePlace, OpenedGame};
+use crate::locate_game::{FilePlace, OpenedGame, TabIssue, WriteOrder};
 
 /// Which side of the board is at the bottom.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -41,6 +42,10 @@ pub enum Orientation {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DatabasePlace {
     /// Path of the database file.
+    #[serde(
+        serialize_with = "crate::locate_game::serialize_path",
+        deserialize_with = "crate::locate_game::deserialize_path"
+    )]
     pub path: PathBuf,
     /// Identifier of the game inside the database.
     pub game_id: u64,
@@ -73,6 +78,8 @@ pub struct EditedGame {
     editor: Editor,
     origin: GameOrigin,
     saved_revision: Option<Revision>,
+    saved_order: Option<WriteOrder>,
+    file_issue: Option<TabIssue>,
     orientation: Orientation,
     notation: Mutex<Option<CachedNotation>>,
     pgn_cache: Mutex<Option<CachedPgn>>,
@@ -124,6 +131,8 @@ impl EditedGame {
             editor,
             origin,
             saved_revision,
+            saved_order: None,
+            file_issue: None,
             orientation: Orientation::White,
             notation: Mutex::new(None),
             pgn_cache: Mutex::new(None),
@@ -147,36 +156,6 @@ impl EditedGame {
     /// The current tree.
     pub const fn tree(&self) -> &GameTree {
         self.editor.tree()
-    }
-
-    /// Where the game came from.
-    pub const fn origin(&self) -> &GameOrigin {
-        &self.origin
-    }
-
-    /// Replaces the origin after save-as or another flow re-associates it.
-    pub fn set_origin(&mut self, origin: GameOrigin) {
-        self.origin = origin;
-    }
-
-    /// The current content revision.
-    pub const fn revision(&self) -> Revision {
-        self.editor.revision()
-    }
-
-    /// The content revision that was last saved, if it was ever saved.
-    pub const fn saved_revision(&self) -> Option<Revision> {
-        self.saved_revision
-    }
-
-    /// Whether the content differs from the last saved revision.
-    pub fn is_unsaved(&self) -> bool {
-        self.saved_revision != Some(self.editor.revision())
-    }
-
-    /// Marks `revision` as saved. Later edits stay unsaved.
-    pub fn mark_saved(&mut self, revision: Revision) {
-        self.saved_revision = Some(revision);
     }
 
     /// Board orientation.

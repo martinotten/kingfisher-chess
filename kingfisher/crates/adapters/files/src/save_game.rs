@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use kingfisher_app::open_game::clean_canonical_path;
+use kingfisher_app::locate_game::clean_canonical_path;
 use kingfisher_app::save_game::{
     PlanExpectation, ReadFile, SaveFilePort, SaveGameError, SavePlan, WrittenFile,
 };
@@ -19,7 +19,7 @@ impl FileSavePort {
     fn written_file(
         &self,
         plan: &SavePlan,
-        stamp: kingfisher_app::open_game::FileStamp,
+        stamp: kingfisher_app::locate_game::FileStamp,
     ) -> WrittenFile {
         let resolved = clean_canonical_path(
             &fs::canonicalize(&plan.path).unwrap_or(plan.path.clone()),

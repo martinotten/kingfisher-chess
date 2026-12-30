@@ -35,10 +35,7 @@ pub(super) fn build_plan(
     edit: Edit,
 ) -> Result<Planned, EditError> {
     match edit {
-        Edit::Play(step) => play_placed::plan_play(tree, selected, step),
-        Edit::PlayPlaced { step, place } => {
-            play_placed::plan_play_placed(tree, selected, step, place)
-        }
+        Edit::Play { step, place } => play_placed::plan_play(tree, selected, step, place),
         Edit::SetComment { node, text } => plan_set_comment(tree, node, &text),
         Edit::ToggleGlyph { node, glyph } => plan_toggle_glyph(tree, node, glyph),
         Edit::SetShapes { node, shapes } => plan_set_shapes(tree, node, &shapes),

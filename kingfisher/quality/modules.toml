@@ -60,6 +60,7 @@ verbs = [
     "launch",
     "list",
     "load",
+    "locate",
     "lock",
     "mark",
     "move",
@@ -159,7 +160,9 @@ module = "domain::game_tree"
 rule = "Every node is reachable from its parent and holds the position after its move."
 users = [
     "app::edit_game",
+    "app::locate_game",
     "app::open_game",
+    "app::restore_session",
     "domain::edit_tree",
     "domain::parse_pgn",
     "domain::rate_moves",
@@ -217,6 +220,7 @@ module = "domain::edit_tree"
 rule = "Every edit is one undo step and leaves a valid tree."
 users = [
     "app::edit_game",
+    "app::locate_game",
     "app::save_game",
 ]
 
@@ -224,6 +228,7 @@ users = [
 module = "domain::parse_pgn"
 rule = "Reading never drops text: what is not understood is kept and reported."
 users = [
+    "app::locate_game",
     "app::open_game",
     "app::restore_session",
     "app::save_game",
@@ -271,11 +276,12 @@ users = [
 ]
 
 [[shared]]
-module = "app::open_game"
+module = "app::locate_game"
 rule = "A game in a file is found again by its content, not only by its number."
 users = [
     "app::arrange_tabs",
     "app::edit_game",
+    "app::open_game",
     "app::restore_session",
     "app::save_game",
     "files::open_game",

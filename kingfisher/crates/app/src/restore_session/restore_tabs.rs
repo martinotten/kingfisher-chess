@@ -1,13 +1,11 @@
-//! Restoring tabs lazily and persisting them with debounce and backoff.
+//! Restoring a stored session into plain values without scheduling writes.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Duration;
 
-use kingfisher_domain::parse_pgn::parse_game;
-
-use crate::arrange_tabs::{PendingGame, Tab, TabContent, TabId, TabIssue, TabTitle, Tabs};
-use crate::edit_game::{EditedGame, GameOrigin};
+use crate::arrange_tabs::{PendingGame, TabContent, TabId, TabTitle, Tabs};
+use crate::edit_game::GameOrigin;
+use crate::locate_game::TabIssue;
 
 use super::error::{RestoreNotice, RestoreSessionError, RestoredTabInfo, TabReport};
 use super::port::{FileMeta, QuarantineReason, SessionFilePort};
@@ -15,72 +13,40 @@ use super::store_session::{
     ParsedSession, StoredContent, StoredFile, empty_file, normalize_file, parse_session,
 };
 
-/// Default debounce for session writes.
-pub const SESSION_DEBOUNCE_MS: u64 = 300;
-
-struct Entry {
-    content: StoredContent,
-    issue: Option<TabIssue>,
-    needs_hash: bool,
-}
-
 #[derive(Clone, Copy)]
 enum MetaStatus {
     Matching,
     Missing,
     Changed,
-    NeedsHash,
+    NotChecked,
     Unreadable,
 }
 
-/// Restored tab reports, notice and the debounced writer.
-pub struct RestoredSession {
-    entries: Vec<Entry>,
-    infos: Vec<RestoredTabInfo>,
+enum RestoredTab {
+    Start,
+    Pending(Box<PendingGame>),
+}
+
+/// Tabs read from the stored session, with the notice and reports they carry.
+pub struct RestoredTabs {
+    tabs: Vec<RestoredTab>,
     active: usize,
     notice: Option<RestoreNotice>,
-    pub(super) debounce: Duration,
-    pub(super) dirty: bool,
-    pub(super) due_at: Option<Duration>,
-    pub(super) retry_at: Option<Duration>,
-    pub(super) backoff: Duration,
-    pub(super) failure_reported: bool,
 }
 
-/// Restores the session with the default debounce interval.
+/// Restores the stored session and checks game file metadata without hashing.
 ///
 /// # Errors
 ///
 /// Returns [`RestoreSessionError`] when the session file cannot be read or a
 /// file that must be moved aside cannot be renamed.
-pub fn restore(port: &dyn SessionFilePort) -> Result<RestoredSession, RestoreSessionError> {
-    restore_with_debounce(port, Duration::from_millis(SESSION_DEBOUNCE_MS))
-}
-
-/// Restores the session with an explicit debounce interval.
-///
-/// # Errors
-///
-/// Returns [`RestoreSessionError`] when the session file cannot be read or a
-/// file that must be moved aside cannot be renamed.
-pub fn restore_with_debounce(
-    port: &dyn SessionFilePort,
-    debounce: Duration,
-) -> Result<RestoredSession, RestoreSessionError> {
+pub fn restore(port: &dyn SessionFilePort) -> Result<RestoredTabs, RestoreSessionError> {
     let (stored, notice) = load_file(port)?;
-    let (entries, infos) = build_entries(stored.tabs, port);
-    let active = stored.active.min(infos.len().saturating_sub(1));
-    Ok(RestoredSession {
-        entries,
-        infos,
-        active,
+    let tabs = build_tabs(stored.tabs, port);
+    Ok(RestoredTabs {
+        tabs,
+        active: stored.active,
         notice,
-        debounce,
-        dirty: false,
-        due_at: None,
-        retry_at: None,
-        backoff: debounce,
-        failure_reported: false,
     })
 }
 
@@ -106,21 +72,7 @@ fn load_file(
     }
 }
 
-fn content_unsaved(content: &StoredContent) -> bool {
-    match content {
-        StoredContent::Start => false,
-        StoredContent::Game { unsaved, .. } => *unsaved,
-    }
-}
-
-fn title_for_content(content: &StoredContent) -> TabTitle {
-    match content {
-        StoredContent::Start => TabTitle::Start,
-        StoredContent::Game { origin, .. } => TabTitle::for_origin(origin),
-    }
-}
-
-fn meta_status(place: &crate::open_game::FilePlace, meta: Option<FileMeta>) -> MetaStatus {
+fn meta_status(place: &crate::locate_game::FilePlace, meta: Option<FileMeta>) -> MetaStatus {
     let Some(meta) = meta else {
         return MetaStatus::Missing;
     };
@@ -130,205 +82,139 @@ fn meta_status(place: &crate::open_game::FilePlace, meta: Option<FileMeta>) -> M
     if meta.modified_nanos == place.stamp.modified_nanos() {
         MetaStatus::Matching
     } else {
-        MetaStatus::NeedsHash
+        MetaStatus::NotChecked
     }
 }
 
 fn check_origin_meta(
     origin: &GameOrigin,
-    cache: &mut HashMap<PathBuf, MetaStatus>,
+    cache: &mut HashMap<PathBuf, Result<Option<FileMeta>, ()>>,
     port: &dyn SessionFilePort,
-) -> (Option<TabIssue>, bool) {
+) -> Option<TabIssue> {
     let GameOrigin::File(place) = origin else {
-        return (None, false);
+        return None;
     };
     let path = place.path.clone();
-    let status = *cache
+    let meta = *cache
         .entry(path.clone())
-        .or_insert_with(|| match port.file_meta(&path) {
-            Ok(meta) => meta_status(place, meta),
-            Err(_) => MetaStatus::Unreadable,
-        });
+        .or_insert_with(|| port.file_meta(&path).map_err(|_| ()));
+    let status = match meta {
+        Ok(meta) => meta_status(place, meta),
+        Err(()) => MetaStatus::Unreadable,
+    };
     match status {
-        MetaStatus::Matching => (None, false),
-        MetaStatus::Missing => (Some(TabIssue::FileMissing { path }), false),
-        MetaStatus::Changed => (Some(TabIssue::FileChanged { path }), false),
-        MetaStatus::NeedsHash => (Some(TabIssue::FileChanged { path }), true),
-        MetaStatus::Unreadable => (Some(TabIssue::FileUnreadable { path }), false),
+        MetaStatus::Matching | MetaStatus::NotChecked => None,
+        MetaStatus::Missing => Some(TabIssue::FileMissing { path }),
+        MetaStatus::Changed => Some(TabIssue::FileChanged { path }),
+        MetaStatus::Unreadable => Some(TabIssue::FileUnreadable { path }),
     }
 }
 
-fn build_entries(
-    tabs: Vec<StoredContent>,
-    port: &dyn SessionFilePort,
-) -> (Vec<Entry>, Vec<RestoredTabInfo>) {
-    let mut cache: HashMap<PathBuf, MetaStatus> = HashMap::new();
-    let mut entries = Vec::with_capacity(tabs.len());
-    let mut infos = Vec::with_capacity(tabs.len());
-    for (index, content) in tabs.into_iter().enumerate() {
-        let (issue, needs_hash) = match &content {
-            StoredContent::Start => (None, false),
-            StoredContent::Game { origin, .. } => check_origin_meta(origin, &mut cache, port),
-        };
-        let title = title_for_content(&content);
-        let unsaved = content_unsaved(&content) || issue.is_some();
-        infos.push(RestoredTabInfo {
-            index,
-            title,
-            start: matches!(content, StoredContent::Start),
-            unsaved,
-            issue: issue.clone(),
-        });
-        entries.push(Entry {
-            content,
-            issue,
-            needs_hash,
-        });
-    }
-    (entries, infos)
-}
-
-fn pending_from(content: StoredContent, issue: Option<TabIssue>, needs_hash: bool) -> TabContent {
-    match content {
-        StoredContent::Start => TabContent::Start,
-        StoredContent::Game {
-            pgn,
-            origin,
-            orientation,
-            selected,
-            unsaved,
-        } => TabContent::Pending(PendingGame {
-            pgn,
-            origin,
-            orientation,
-            selected,
-            unsaved,
-            issue,
-            needs_hash,
-        }),
-    }
-}
-
-pub(super) fn refresh_pending(pending: &mut PendingGame, port: &dyn SessionFilePort) {
-    if !pending.needs_hash {
-        return;
-    }
-    pending.needs_hash = false;
-    if let GameOrigin::File(place) = &pending.origin {
-        let path = place.path.clone();
-        match port.file_stamp(&place.path) {
-            Ok(Some(stamp)) if stamp.has_same_content(&place.stamp) => {
-                pending.issue = None;
+fn build_tabs(tabs: Vec<StoredContent>, port: &dyn SessionFilePort) -> Vec<RestoredTab> {
+    let mut cache: HashMap<PathBuf, Result<Option<FileMeta>, ()>> = HashMap::new();
+    tabs.into_iter()
+        .map(|content| match content {
+            StoredContent::Start => RestoredTab::Start,
+            StoredContent::Game {
+                pgn,
+                origin,
+                orientation,
+                selected,
+                unsaved,
+            } => {
+                let issue = check_origin_meta(&origin, &mut cache, port);
+                RestoredTab::Pending(Box::new(PendingGame {
+                    pgn,
+                    origin,
+                    orientation,
+                    selected,
+                    unsaved,
+                    issue,
+                }))
             }
-            Ok(Some(_)) => pending.issue = Some(TabIssue::FileChanged { path }),
-            Ok(None) => pending.issue = Some(TabIssue::FileMissing { path }),
-            Err(_) => pending.issue = Some(TabIssue::FileUnreadable { path }),
-        }
+        })
+        .collect()
+}
+
+fn title_for(tab: &RestoredTab) -> TabTitle {
+    match tab {
+        RestoredTab::Start => TabTitle::Start,
+        RestoredTab::Pending(pending) => TabTitle::for_origin(&pending.origin),
     }
 }
 
-impl RestoredSession {
+impl RestoredTabs {
     /// What the user should be told when opening the session file.
-    pub const fn notice(&self) -> Option<&RestoreNotice> {
+    pub fn notice(&self) -> Option<&RestoreNotice> {
         self.notice.as_ref()
     }
 
     /// Number of restored tabs.
     pub fn tab_count(&self) -> usize {
-        self.infos.len()
+        self.tabs.len()
     }
 
     /// Metadata of every restored tab without parsing any game.
     pub fn tabs(&self) -> Vec<RestoredTabInfo> {
-        self.infos.clone()
+        self.tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| match tab {
+                RestoredTab::Start => RestoredTabInfo {
+                    index,
+                    title: title_for(tab),
+                    start: true,
+                    unsaved: false,
+                    issue: None,
+                },
+                RestoredTab::Pending(pending) => RestoredTabInfo {
+                    index,
+                    title: title_for(tab),
+                    start: false,
+                    unsaved: pending.unsaved,
+                    issue: pending.issue.clone(),
+                },
+            })
+            .collect()
     }
 
     /// File problems reported per tab.
     pub fn reports(&self) -> Vec<TabReport> {
-        self.infos
+        self.tabs
             .iter()
-            .filter_map(|info| {
-                info.issue.as_ref().map(|issue| TabReport {
-                    index: info.index,
-                    title: info.title.clone(),
+            .enumerate()
+            .filter_map(|(index, tab)| {
+                let RestoredTab::Pending(pending) = tab else {
+                    return None;
+                };
+                let issue = pending.issue.as_ref()?;
+                Some(TabReport {
+                    index,
+                    title: title_for(tab),
                     issue: issue.clone(),
                 })
             })
             .collect()
     }
 
-    /// Builds the tabs into `tabs`, parsing only the active game.
+    /// Installs the restored tabs lazily into `tabs` without parsing a game.
     ///
     /// # Errors
     ///
-    /// Returns a typed error if a tab cannot be installed or activated.
-    pub fn install(
-        &mut self,
-        port: &dyn SessionFilePort,
-        tabs: &mut Tabs,
-    ) -> Result<Vec<TabId>, RestoreSessionError> {
+    /// Returns a typed error if the restored active tab cannot be selected.
+    pub fn install(self, tabs: &mut Tabs) -> Result<Vec<TabId>, RestoreSessionError> {
         tabs.clear();
-        let entries = std::mem::take(&mut self.entries);
-        let mut ids = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let content = pending_from(entry.content, entry.issue, entry.needs_hash);
-            let id = tabs.open_new(content);
-            ids.push(id);
+        let mut ids = Vec::with_capacity(self.tabs.len());
+        for tab in self.tabs {
+            let content = match tab {
+                RestoredTab::Start => TabContent::Start,
+                RestoredTab::Pending(pending) => TabContent::pending(*pending),
+            };
+            ids.push(tabs.open_new(content));
         }
-        if ids.is_empty() {
-            let id = tabs.open_new(TabContent::Start);
-            ids.push(id);
-        }
-        let active_index = self.active.min(ids.len().saturating_sub(1));
-        if let Some(id) = ids.get(active_index).copied() {
-            self.activate(port, tabs, id)?;
+        if let Some(id) = ids.get(self.active).copied() {
+            tabs.activate(id)?;
         }
         Ok(ids)
-    }
-
-    /// Activates `tab_id` and parses its game if it was still pending.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for unknown tabs or content replacement failures.
-    pub fn activate(
-        &mut self,
-        port: &dyn SessionFilePort,
-        tabs: &mut Tabs,
-        tab_id: TabId,
-    ) -> Result<(), RestoreSessionError> {
-        tabs.activate(tab_id)?;
-        let Some(pending) = tabs
-            .tab(tab_id)
-            .and_then(|tab: &Tab| tab.content().as_pending())
-            .cloned()
-        else {
-            return Ok(());
-        };
-        let mut pending = pending;
-        refresh_pending(&mut pending, port);
-        let dirty = pending.unsaved || pending.issue.is_some();
-        let tree = parse_game(&pending.pgn).tree;
-        let mut game = EditedGame::from_restored(tree, pending.origin, dirty);
-        game.set_orientation(pending.orientation);
-        game.go_to_path(&pending.selected);
-        tabs.replace_content(tab_id, TabContent::game(game))?;
-        Ok(())
-    }
-
-    /// Materializes whichever tab the caller activated in `tabs`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when materializing that tab fails.
-    pub fn ensure_active(
-        &mut self,
-        port: &dyn SessionFilePort,
-        tabs: &mut Tabs,
-    ) -> Result<(), RestoreSessionError> {
-        if let Some(id) = tabs.active() {
-            self.activate(port, tabs, id)?;
-        }
-        Ok(())
     }
 }

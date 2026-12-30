@@ -189,15 +189,26 @@ one opens read-only with a message, it is never rewritten.
 
 - `games`: one row per game. Columns for what people filter and sort by (players, ratings, titles,
   event, site, round, date, result, time control, ply count), `start_fen` for non-standard starts,
-  `moves` (main line, one byte per move: index into the ordered legal moves), `tags` (every tag as
-  written, in order) and `movetext` only if the game has more than a plain main line. PGN -> database
-  -> PGN keeps everything `parse_pgn` keeps. Partial dates such as `2024.??.??` stay as written and
-  sort sensibly.
-- `positions`: one row per game and distinct position: truncated Zobrist hash, game, next move. Sorted
-  by hash inside each import, so that a lookup reads few blocks. An exact position is answered from
-  here. Partial positions and material patterns replay `moves` in parallel in Rust.
+  `moves` (main line, one byte per move: index into the ordered legal moves), `tag_names` (names of all
+  tags in order, the same few texts for a whole file) and `tag_values` (only the values that have no
+  column of their own), `movetext` only if the game has more than a plain main line. PGN -> database ->
+  PGN keeps everything `parse_pgn` keeps. Partial dates such as `2024.??.??` stay as written and sort
+  sensibly.
+- `positions` is an index and holds nothing that `games` does not: one row per game and distinct
+  position, truncated Zobrist hash, next move, game, sorted by hash inside each run. `db_info` says up
+  to which game it reaches. An import writes only `games`; at its end, and after a crash or cancel at the
+  next opportunity, the missing part of the index is built once by replaying the new games in parallel
+  and written sorted. Nothing is written first and rewritten later. A search answers games behind the
+  index by replay, so a result is complete at any time.
+- Exact positions are answered from the index; partial positions and material patterns replay `moves`.
+- No DuckDB index (ART): ids rise, so block statistics find them; fingerprints of existing games are
+  read into memory at the start of an import. ART indexes cost 35 bytes per game each and slow down
+  every insert.
 - Imports are one transaction per batch, cancellable; after a crash the database is as after the last
   finished batch and a repeated import does not duplicate the games of finished batches.
+- Targets, measured with real Lichess months (`standard_rated_2013-01`, `2014-01`), not with random
+  moves: at least 20,000 games/s on five cores including the index, at most 550 bytes per game including
+  the index (about 200 without; the position index alone needs 360), exact position in under 20 ms.
 
 Old databases (SQLite and DuckDB with AIX encoded moves) are read by `import_old_database` only. It
 opens them read-only and writes a new file.
@@ -217,3 +228,49 @@ content hash) detects foreign changes before the rename.
 | `enter_text` | shared | Text input with IME, selection, clipboard. |
 | `open_window` | composer | The window and what it shows. |
 | one view module per app flow | flow | – |
+
+### Who owns what on screen
+
+- `open_window` owns one `Workspace` entity: the `Tabs` of `arrange_tabs`, the running jobs of each tab
+  and the services `desktop` passes in. It is the only place where flows meet: it routes a decision of
+  one flow (a tab wants to close) to another (ask, save, close).
+- A flow's view never owns the game or the tab. It gets an **access**: a small struct of closures made
+  by the composer, `read(&App) -> Option<R>` and `update(&mut App) -> Option<R>`, that finds the state
+  of its tab or returns `None` when the tab is gone. The view observes the owner and redraws on notify.
+- What a view needs from outside its flow it reports as an event of its own enum
+  (`EditGameEvent::PositionChanged`). It never calls another flow's view.
+- I/O runs in three steps: take a request from the state (UI thread, no I/O), run it as a job, put the
+  result back (UI thread, checked against the revision). No view and no composer waits for a job.
+- A long list (moves of a long game, games of a database) builds elements only for visible rows.
+- Every command has a name, a default key and one `Command` entry in the module that runs it; menus,
+  buttons, tooltips and the key list read the same entry.
+- Default keys are those of the old app, so nobody has to relearn: Left/Right move, Up/Down start/end of
+  the variation, Shift+Up/Down start/end of the game, Shift+Left/Right branching points, `c`/`x`
+  next/previous variation, `f` flip, `1`-`6` move marks, Delete, `z` evaluation bar, `d` comment,
+  Ctrl/Cmd+T/W/O/S tabs and files, Ctrl+Tab next tab, F12 report. Home/End work too.
+- While a text field has the focus or a move is being typed, plain keys belong to it alone.
+
+### The workspace
+
+`ui::open_window` composes; it holds no chess, file or engine logic of its own.
+
+- `Workspace` (one per window) owns `Tabs`, the per-tab jobs (`HashMap<TabId, TabJobs>`: analysis, save,
+  open) and `Services`. `Services` is a plain struct of `Arc<dyn Port>`s and the job runtime, built by
+  `desktop`; the workspace never names an adapter.
+- One file per route between flows below `open_window/`: open a file, save a tab, close a tab, restore
+  the session, run the analysis of the active tab, quit. Each route reads as *event -> request -> job ->
+  result* and is tested with in-memory ports and real key events.
+- Views are created when a tab becomes active and dropped with the tab. What must survive (selection,
+  orientation) lives in the tab, not in the view. Before save, switch, close and quit the workspace asks
+  the active view to finish a text that is being typed.
+- Only the active tab's engines run; a tab that is left stops its search, coming back starts it again.
+- Quit: finish typing, ask once for all tabs that need a decision, write the session, stop the engines.
+  Nothing is written after the window is gone and no engine process survives it.
+- A failed route shows a notice with what happened and what to do next; it never only logs.
+
+### Layout of a game tab
+
+Tab bar on top; below it the board on the left with the evaluation bar and both players' names, and one
+panel on the right with the moves and, under it, the live analysis. The board takes the height that is
+left and stays square. Under 900 px width the panel moves below the board. All parts are reachable by
+F6 / Shift+F6, every control by Tab.

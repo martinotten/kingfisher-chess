@@ -5,7 +5,7 @@ use kingfisher_domain::parse_pgn::parse_game;
 
 use super::*;
 use crate::edit_game::{DatabasePlace, EditedGame, GameOrigin, Orientation};
-use crate::open_game::{FilePlace, FileStamp, GameKey};
+use crate::locate_game::{FilePlace, FileStamp, GameKey, SavedUpdate, WriteOrder};
 
 struct Fixture {
     tabs: Tabs,
@@ -35,7 +35,6 @@ fn pending(path: &str, index: usize, unsaved: bool) -> TabContent {
         selected: vec![0],
         unsaved,
         issue: None,
-        needs_hash: false,
     })
 }
 
@@ -62,7 +61,7 @@ fn new_tabs_start_with_one_active_start_tab() {
     assert_eq!(fixture.tabs.len(), 1);
     assert!(!fixture.tabs.is_empty());
     assert_eq!(fixture.tabs.active(), Some(fixture.first));
-    assert_eq!(fixture.tabs.active_tab().unwrap().title(), &TabTitle::Start);
+    assert_eq!(fixture.tabs.active_tab().unwrap().title(), TabTitle::Start);
     assert!(matches!(
         fixture.tabs.active_tab().unwrap().content(),
         TabContent::Start
@@ -75,6 +74,7 @@ fn start_tab_has_stable_id_and_language_free_title() {
     let tab = fixture.tabs.active_tab().unwrap();
     assert_eq!(tab.id(), fixture.first);
     assert!(!tab.content().is_unsaved());
+    assert!(!tab.needs_decision());
     assert_eq!(fixture.first.get(), 1);
     assert_eq!(fixture.first.to_string(), "1");
     assert!(tab.content().as_game().is_none());
@@ -89,15 +89,28 @@ fn tabs_get_fresh_ids_and_reopened_tabs_never_reuse_an_id() {
     assert_ne!(fixture.first, second);
     assert_ne!(second, third);
     assert_eq!(fixture.tabs.active(), Some(third));
-    fixture
+    let id = fixture.tabs.open_new(file_game("games.pgn", 0));
+    let game = fixture
         .tabs
-        .tab_mut(second)
+        .tab_mut(id)
         .unwrap()
-        .set_title(TabTitle::NewGame);
+        .content_mut()
+        .as_game_mut()
+        .unwrap();
+    game.set_origin(GameOrigin::File(crate::locate_game::FilePlace {
+        path: PathBuf::from("renamed.pgn"),
+        index: 2,
+        key: crate::locate_game::GameKey::of_text("1. e4 *"),
+        stamp: crate::locate_game::FileStamp::new(1, None, [0; 32]),
+    }));
     assert_eq!(
-        fixture.tabs.tab(second).unwrap().title(),
-        &TabTitle::NewGame
+        fixture.tabs.tab(id).unwrap().title(),
+        TabTitle::File {
+            path: PathBuf::from("renamed.pgn"),
+            index: 2
+        }
     );
+    assert_eq!(fixture.tabs.tab(second).unwrap().title(), TabTitle::Start);
     assert_eq!(
         fixture.tabs.close(third).unwrap(),
         CloseOutcome::Closed(vec![third])
@@ -168,6 +181,7 @@ fn pending_tabs_keep_their_content_through_close_and_reopen() {
 fn clean_pending_tabs_close_without_a_decision() {
     let mut fixture = fixture();
     let id = fixture.tabs.open_new(pending("clean.pgn", 0, false));
+    assert!(!fixture.tabs.tab(id).unwrap().needs_decision());
     assert_eq!(
         fixture.tabs.close(id).unwrap(),
         CloseOutcome::Closed(vec![id])
@@ -296,14 +310,14 @@ fn opening_an_already_open_file_game_activates_that_tab() {
     assert_ne!(other, first);
     assert_eq!(
         fixture.tabs.tab(first).unwrap().title(),
-        &TabTitle::File {
+        TabTitle::File {
             path: PathBuf::from("games.pgn"),
             index: 0
         }
     );
     assert_eq!(
         fixture.tabs.tab(other).unwrap().title(),
-        &TabTitle::File {
+        TabTitle::File {
             path: PathBuf::from("games.pgn"),
             index: 1
         }
@@ -396,4 +410,289 @@ fn default_tabs_and_missing_active_accessors_are_safe() {
     let mut reopened = Tabs::new();
     let new_id = reopened.open_new(TabContent::Start);
     assert!(new_id.get() > 1);
+}
+
+#[test]
+fn an_older_save_result_does_not_regress_a_newer_saved_game() {
+    let mut fixture = fixture();
+    let id = fixture.tabs.open_new(file_game("games.pgn", 0));
+    let game = fixture
+        .tabs
+        .tab_mut(id)
+        .unwrap()
+        .content_mut()
+        .as_game_mut()
+        .unwrap();
+    game.set_comment(game.selected(), "one").unwrap();
+    let first_revision = game.revision();
+    game.set_comment(game.selected(), "two").unwrap();
+    let second_revision = game.revision();
+    let make_place = |stamp_seed: u8| crate::locate_game::FilePlace {
+        path: PathBuf::from("games.pgn"),
+        index: 0,
+        key: crate::locate_game::GameKey::of_text("1. e4 *"),
+        stamp: crate::locate_game::FileStamp::new(1, None, [stamp_seed; 32]),
+    };
+    let newer = SavedUpdate {
+        revision: second_revision,
+        place: make_place(2),
+        order: WriteOrder::new(2),
+    };
+    fixture.tabs.apply_saved(id, &newer);
+    let older = SavedUpdate {
+        revision: first_revision,
+        place: make_place(1),
+        order: WriteOrder::new(1),
+    };
+    fixture.tabs.apply_saved(id, &older);
+    let game = fixture.tabs.tab(id).unwrap().content().as_game().unwrap();
+    assert_eq!(game.saved_revision(), Some(second_revision));
+    assert!(!game.is_unsaved());
+    let crate::edit_game::GameOrigin::File(place) = game.origin() else {
+        panic!("expected file origin");
+    };
+    assert_eq!(place.stamp, newer.place.stamp);
+}
+
+#[test]
+fn applying_a_saved_place_updates_a_pending_tab_of_the_same_path() {
+    let mut fixture = fixture();
+    let pending_id = fixture.tabs.open_new(pending("games.pgn", 0, false));
+    let place = crate::locate_game::FilePlace {
+        path: PathBuf::from("games.pgn"),
+        index: 3,
+        key: crate::locate_game::GameKey::of_text("1. e4 *"),
+        stamp: crate::locate_game::FileStamp::new(1, None, [7; 32]),
+    };
+    fixture.tabs.apply_saved(
+        pending_id,
+        &SavedUpdate {
+            revision: kingfisher_domain::edit_tree::Revision::from(1),
+            place: place.clone(),
+            order: WriteOrder::new(1),
+        },
+    );
+    let pending = fixture
+        .tabs
+        .tab(pending_id)
+        .unwrap()
+        .content()
+        .as_pending()
+        .unwrap();
+    let GameOrigin::File(updated) = &pending.origin else {
+        panic!("expected file origin");
+    };
+    assert_eq!(updated.stamp, place.stamp);
+    assert_eq!(updated.index, 0);
+    assert_eq!(
+        fixture.tabs.tab(pending_id).unwrap().title(),
+        TabTitle::File {
+            path: PathBuf::from("games.pgn"),
+            index: 0
+        }
+    );
+}
+
+#[test]
+fn applying_a_saved_place_ignores_other_paths_origins_and_start_tabs() {
+    let mut fixture = fixture();
+    let other_pending = fixture.tabs.open_new(pending("other.pgn", 0, false));
+    let new_game = fixture.tabs.open_new(TabContent::game(EditedGame::new()));
+    let start = fixture.first;
+    let place = crate::locate_game::FilePlace {
+        path: PathBuf::from("games.pgn"),
+        index: 3,
+        key: crate::locate_game::GameKey::of_text("1. e4 *"),
+        stamp: crate::locate_game::FileStamp::new(1, None, [7; 32]),
+    };
+    fixture.tabs.apply_saved(
+        other_pending,
+        &SavedUpdate {
+            revision: kingfisher_domain::edit_tree::Revision::from(1),
+            place: place.clone(),
+            order: WriteOrder::new(1),
+        },
+    );
+    let other = fixture
+        .tabs
+        .tab(other_pending)
+        .unwrap()
+        .content()
+        .as_pending()
+        .unwrap();
+    let GameOrigin::File(other_place) = &other.origin else {
+        panic!("expected file origin");
+    };
+    assert_ne!(other_place.stamp, place.stamp);
+    assert!(matches!(
+        fixture
+            .tabs
+            .tab(new_game)
+            .unwrap()
+            .content()
+            .as_game()
+            .unwrap()
+            .origin(),
+        GameOrigin::New
+    ));
+    assert!(matches!(
+        fixture.tabs.tab(start).unwrap().content(),
+        TabContent::Start
+    ));
+}
+
+fn edit_comment_revision(tabs: &mut Tabs, id: TabId, text: &str) -> Revision {
+    let game = tabs
+        .tab_mut(id)
+        .unwrap()
+        .content_mut()
+        .as_game_mut()
+        .unwrap();
+    game.set_comment(game.selected(), text).unwrap();
+    game.revision()
+}
+
+fn file_place_for(index: usize, stamp_seed: u8) -> crate::locate_game::FilePlace {
+    crate::locate_game::FilePlace {
+        path: PathBuf::from("games.pgn"),
+        index,
+        key: crate::locate_game::GameKey::of_text("1. e4 *"),
+        stamp: crate::locate_game::FileStamp::new(1, None, [stamp_seed; 32]),
+    }
+}
+
+#[test]
+fn saving_an_undone_older_revision_still_marks_it_saved() {
+    let mut fixture = fixture();
+    let id = fixture.tabs.open_new(file_game("games.pgn", 0));
+    let first_revision = edit_comment_revision(&mut fixture.tabs, id, "first");
+    let second_revision = edit_comment_revision(&mut fixture.tabs, id, "second");
+    fixture.tabs.apply_saved(
+        id,
+        &SavedUpdate {
+            revision: second_revision,
+            place: file_place_for(2, 2),
+            order: WriteOrder::new(1),
+        },
+    );
+    let game = fixture
+        .tabs
+        .tab_mut(id)
+        .unwrap()
+        .content_mut()
+        .as_game_mut()
+        .unwrap();
+    assert!(game.undo());
+    assert_eq!(game.revision(), first_revision);
+    let first_place = file_place_for(1, 1);
+    fixture.tabs.apply_saved(
+        id,
+        &SavedUpdate {
+            revision: first_revision,
+            place: first_place.clone(),
+            order: WriteOrder::new(2),
+        },
+    );
+    let game = fixture.tabs.tab(id).unwrap().content().as_game().unwrap();
+    assert_eq!(game.saved_revision(), Some(first_revision));
+    assert!(!game.is_unsaved());
+    assert_eq!(
+        game.origin(),
+        &crate::edit_game::GameOrigin::File(first_place)
+    );
+}
+
+#[test]
+fn file_issues_ask_for_a_decision_in_close_others_and_quit() {
+    let mut fixture = fixture();
+    let mut game = EditedGame::from_tree(kingfisher_domain::parse_pgn::parse_game("1. e4 *").tree);
+    game.set_file_issue(Some(crate::locate_game::TabIssue::FileMissing {
+        path: PathBuf::from("gone.pgn"),
+    }));
+    let id = fixture.tabs.open_new(TabContent::game(game));
+    assert!(fixture.tabs.needs_decision());
+    assert!(fixture.tabs.tab(id).unwrap().needs_decision());
+    assert_eq!(
+        fixture.tabs.close_others(fixture.first).unwrap(),
+        CloseOutcome::NeedsDecision(vec![id])
+    );
+    assert_eq!(
+        fixture.tabs.close(id).unwrap(),
+        CloseOutcome::NeedsDecision(vec![id])
+    );
+}
+
+fn game_file_stamp(tabs: &Tabs, id: TabId) -> crate::locate_game::FileStamp {
+    let content = tabs.tab(id).unwrap().content();
+    let origin = match content {
+        TabContent::Game(game) => game.origin(),
+        TabContent::Pending(pending) => &pending.origin,
+        TabContent::Start => panic!("start tab"),
+    };
+    let GameOrigin::File(place) = origin else {
+        panic!("expected file origin");
+    };
+    place.stamp
+}
+
+#[test]
+fn a_saved_write_updates_game_tabs_of_the_same_file_only() {
+    let mut fixture = fixture();
+    let first = fixture.tabs.open_new(file_game("games.pgn", 0));
+    let second = fixture.tabs.open_new(file_game("games.pgn", 1));
+    let other = fixture.tabs.open_new(file_game("other.pgn", 0));
+    let new_game = fixture.tabs.open_new(TabContent::game(EditedGame::new()));
+    let place = FilePlace {
+        path: PathBuf::from("games.pgn"),
+        index: 0,
+        key: GameKey::of_text("1. e4 *"),
+        stamp: FileStamp::new(2, None, [9; 32]),
+    };
+    let update = SavedUpdate {
+        revision: kingfisher_domain::edit_tree::Revision::from(0),
+        place,
+        order: WriteOrder::new(1),
+    };
+    fixture.tabs.apply_saved(first, &update);
+    assert_eq!(game_file_stamp(&fixture.tabs, second), update.place.stamp);
+    assert_ne!(game_file_stamp(&fixture.tabs, other), update.place.stamp);
+    assert!(matches!(
+        fixture
+            .tabs
+            .tab(new_game)
+            .unwrap()
+            .content()
+            .as_game()
+            .unwrap()
+            .origin(),
+        GameOrigin::New
+    ));
+}
+
+#[test]
+fn older_or_repeated_file_writes_do_not_put_old_stamps_back() {
+    let mut fixture = fixture();
+    let first = fixture.tabs.open_new(file_game("games.pgn", 0));
+    let second = fixture.tabs.open_new(file_game("games.pgn", 1));
+    let third = fixture.tabs.open_new(file_game("games.pgn", 2));
+    fixture.tabs.close_discard(third).unwrap();
+    let newer_stamp = FileStamp::new(2, None, [9; 32]);
+    let make = |order: u64, seed: u8| SavedUpdate {
+        revision: kingfisher_domain::edit_tree::Revision::from(0),
+        place: FilePlace {
+            path: PathBuf::from("games.pgn"),
+            index: 0,
+            key: GameKey::of_text("1. e4 *"),
+            stamp: FileStamp::new(1, None, [seed; 32]),
+        },
+        order: WriteOrder::new(order),
+    };
+    let mut newest = make(2, 9);
+    newest.place.stamp = newer_stamp;
+    fixture.tabs.apply_saved(first, &newest);
+    fixture.tabs.apply_saved(first, &make(1, 1));
+    fixture.tabs.apply_saved(first, &make(2, 7));
+    assert_eq!(game_file_stamp(&fixture.tabs, second), newer_stamp);
+    let reopened = fixture.tabs.reopen_closed().unwrap();
+    assert_eq!(game_file_stamp(&fixture.tabs, reopened), newer_stamp);
 }

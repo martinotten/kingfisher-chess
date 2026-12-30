@@ -3,9 +3,9 @@
 use std::path::Path;
 
 use super::error::OpenGameError;
-use super::list_games::OpenedFile;
+use crate::locate_game::{FileText, OpenedFile};
+
 use super::port::GameFileReader;
-use super::read_file::FileText;
 
 /// Reads and indexes a PGN file.
 ///
@@ -16,5 +16,5 @@ use super::read_file::FileText;
 pub fn open_file(port: &dyn GameFileReader, path: &Path) -> Result<OpenedFile, OpenGameError> {
     let file_bytes = port.read_file(path)?;
     let file = FileText::decode(&file_bytes.path, file_bytes.bytes, file_bytes.stamp)?;
-    Ok(OpenedFile::new(file_bytes.path, file))
+    Ok(OpenedFile::from_file_text(file_bytes.path, file))
 }

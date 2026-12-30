@@ -68,12 +68,36 @@ pub enum AutoSaveEvent {
     },
 }
 
-/// The shared queue and port used to write a due auto-save.
-pub struct SaveIo<'a> {
-    /// Per-file serialized save service.
-    pub service: &'a SaveService,
-    /// Blocking file port.
-    pub port: &'a dyn SaveFilePort,
+/// A sendable save request produced by the debounce on the UI thread.
+pub struct AutoSaveRequest {
+    request: SaveRequest,
+}
+
+impl AutoSaveRequest {
+    /// The snapshot and target of this request.
+    pub const fn request(&self) -> &SaveRequest {
+        &self.request
+    }
+
+    /// Runs the request through the shared save service on any thread.
+    pub fn run(self, service: &SaveService, port: &dyn SaveFilePort) -> AutoSaveResult {
+        let revision = self.request.revision;
+        let outcome = service.save(port, self.request);
+        AutoSaveResult { revision, outcome }
+    }
+}
+
+/// The result of running one [`AutoSaveRequest`], taken in on the UI thread.
+pub struct AutoSaveResult {
+    revision: Revision,
+    outcome: Result<SaveOutcome, SaveGameError>,
+}
+
+impl AutoSaveResult {
+    /// Revision the request was built from.
+    pub const fn revision(&self) -> Revision {
+        self.revision
+    }
 }
 
 /// Per-tab debounce state that writes through the shared [`SaveService`].
@@ -178,17 +202,20 @@ impl AutoSave {
         true
     }
 
-    /// Runs a due auto-save, building the request from the current game state.
-    pub fn save_due<F>(&mut self, io: &SaveIo<'_>, now: Duration, build: F) -> Option<AutoSaveEvent>
+    /// Takes a sendable request when a save is due, without any file I/O.
+    pub fn take_save_request<F>(&mut self, now: Duration, build: F) -> Option<AutoSaveRequest>
     where
         F: FnOnce() -> Option<SaveRequest>,
     {
         if !self.take_due(now) {
             return None;
         }
-        let request = build()?;
-        let revision = request.revision;
-        Some(self.observe(revision, io.service.save(io.port, request)))
+        build().map(|request| AutoSaveRequest { request })
+    }
+
+    /// Takes in a finished background save and returns what the UI reacts to.
+    pub fn take_result(&mut self, result: AutoSaveResult) -> AutoSaveEvent {
+        self.observe(result.revision, result.outcome)
     }
 
     fn observe(

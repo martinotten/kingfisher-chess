@@ -5,13 +5,15 @@ use std::path::Path;
 
 use kingfisher_domain::parse_pgn::{parse_game, split_games};
 
-use crate::open_game::{FilePlace, FileStamp, FileText, GameKey, normalize_line_endings};
+use crate::locate_game::{FilePlace, FileStamp, FileText, GameKey, normalize_line_endings};
 
 use super::encode_file::{
     append_bytes, append_text, edit_bytes, edit_text, normalize_lf, utf8_bytes,
 };
 use super::error::SaveGameError;
-use super::find_game::{Located, game_count, locate_game, replacement_key};
+use crate::locate_game::{Located, locate_game, replacement_key};
+
+use super::find_game::game_count;
 use super::port::{PlanExpectation, ReadFile, SaveFilePort, SavePlan};
 use super::save_request::{ConflictPolicy, EncodingPolicy, ExistingTarget, SaveTarget};
 

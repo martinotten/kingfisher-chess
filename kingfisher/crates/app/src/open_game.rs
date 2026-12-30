@@ -7,31 +7,19 @@
 //! different layout.
 
 mod error;
-mod list_games;
 mod open_file;
 mod open_pasted;
 mod parse_launch;
 mod port;
-mod read_file;
-mod read_text;
 mod remember_recent;
 #[cfg(test)]
 mod tests;
 
 pub use error::OpenGameError;
-pub use list_games::{FilePlace, GameKey, GameSummary, OpenedFile, OpenedGame};
 pub use open_file::open_file;
 pub use open_pasted::{PastedGame, open_pasted};
 pub use parse_launch::{
-    CommandLine, clean_canonical_path, filter_dropped, parse_command_line, parse_command_line_for,
-    parse_file_url_for,
+    CommandLine, filter_dropped, parse_command_line, parse_command_line_for, parse_file_url_for,
 };
 pub use port::{FileBytes, GameFileReader};
-pub use read_file::{FileStamp, FileText};
-pub use read_text::{LineEnding, TextEncoding, encode_text};
 pub use remember_recent::{RECENT_KEY, RECENT_LIMIT, RecentEntry, RecentFiles};
-
-/// Converts all line endings in `text` to `ending`.
-pub fn normalize_line_endings(text: &str, ending: LineEnding) -> String {
-    read_text::convert_line_endings(text, ending)
-}

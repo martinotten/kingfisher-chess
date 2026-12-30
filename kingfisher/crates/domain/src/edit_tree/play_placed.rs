@@ -40,14 +40,6 @@ pub(super) fn plan_play(
     tree: &GameTree,
     selected: NodeId,
     step: Step,
-) -> Result<Planned, EditError> {
-    plan_variation(tree, selected, step)
-}
-
-pub(super) fn plan_play_placed(
-    tree: &GameTree,
-    selected: NodeId,
-    step: Step,
     place: PlayPlace,
 ) -> Result<Planned, EditError> {
     match place {

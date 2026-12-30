@@ -4,7 +4,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use kingfisher_app::open_game::{FileBytes, GameFileReader, OpenGameError, clean_canonical_path};
+use kingfisher_app::locate_game::clean_canonical_path;
+use kingfisher_app::open_game::{FileBytes, GameFileReader, OpenGameError};
 
 use crate::write_atomically::read_with_stamp;
 

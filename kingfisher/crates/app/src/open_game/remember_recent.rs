@@ -2,6 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::de::{Deserialize, Deserializer};
+use serde::ser::{Serialize, Serializer};
+
 use crate::remember_choice::{Choice, ChoiceStore, StoreError};
 
 use super::port::GameFileReader;
@@ -22,17 +25,30 @@ pub struct RecentEntry {
 }
 
 /// A bounded, most-recent-first list of PGN files.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecentFiles {
     paths: Vec<PathBuf>,
+}
+
+impl Serialize for RecentFiles {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        crate::locate_game::serialize_paths(&self.paths, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for RecentFiles {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self {
+            paths: crate::locate_game::deserialize_paths(deserializer)?,
+        })
+    }
 }
 
 impl RecentFiles {
     /// Reads the list from `store`. The flag is true when an unreadable or
     /// invalid stored value was replaced by the default.
     pub fn load(store: &dyn ChoiceStore) -> (Self, bool) {
-        let (paths, replaced) = choice().read(store);
-        (Self { paths }, replaced)
+        choice().read(store)
     }
 
     /// Stores the list.
@@ -41,7 +57,7 @@ impl RecentFiles {
     ///
     /// Returns a [`StoreError`] when the store refuses the write.
     pub fn save(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        choice().write(store, &self.paths)
+        choice().write(store, self)
     }
 
     /// Moves `path` to the front, deduplicating it and trimming to the limit.
@@ -86,8 +102,9 @@ impl RecentFiles {
     }
 }
 
-fn choice() -> Choice<Vec<PathBuf>> {
-    Choice::new(RECENT_KEY, |paths: &Vec<PathBuf>| {
-        paths.len() <= RECENT_LIMIT && paths.iter().all(|path| !path.as_os_str().is_empty())
+fn choice() -> Choice<RecentFiles> {
+    Choice::new(RECENT_KEY, |files: &RecentFiles| {
+        files.paths.len() <= RECENT_LIMIT
+            && files.paths.iter().all(|path| !path.as_os_str().is_empty())
     })
 }

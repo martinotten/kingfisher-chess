@@ -10,7 +10,7 @@ use shakmaty::{Bitboard, Color, Piece, Position, PositionErrorKinds, Role, Squar
 
 use super::edit_start::{map_fen_error, map_problems};
 use super::*;
-use crate::open_game::{FilePlace, FileStamp, GameKey, OpenedGame};
+use crate::locate_game::{FilePlace, FileStamp, GameKey, OpenedGame};
 
 fn tree_of(pgn: &str) -> GameTree {
     parse_game(pgn).tree
@@ -844,4 +844,41 @@ fn pgn_is_cached_per_revision_and_survives_a_poisoned_lock() {
     }));
     assert!(poisoned.is_err());
     assert!(game.cached_pgn().contains("note"));
+}
+
+#[test]
+fn applying_a_newer_saved_place_records_order_revision_and_clears_issue() {
+    let mut game = EditedGame::from_tree(parse_game("1. e4 *").tree);
+    game.set_file_issue(Some(crate::locate_game::TabIssue::FileMissing {
+        path: std::path::PathBuf::from("gone.pgn"),
+    }));
+    let place = crate::locate_game::FilePlace {
+        path: std::path::PathBuf::from("games.pgn"),
+        index: 1,
+        key: crate::locate_game::GameKey::of_text("1. e4 *"),
+        stamp: FileStamp::new(3, Some(4), [5; 32]),
+    };
+    let order = crate::locate_game::WriteOrder::new(2);
+    assert!(game.apply_saved_place(
+        kingfisher_domain::edit_tree::Revision::from(1),
+        place.clone(),
+        order
+    ));
+    assert_eq!(game.saved_order(), Some(order));
+    assert_eq!(
+        game.saved_revision(),
+        Some(kingfisher_domain::edit_tree::Revision::from(1))
+    );
+    assert_eq!(game.origin(), &crate::edit_game::GameOrigin::File(place));
+    assert!(game.file_issue().is_none());
+    assert!(!game.apply_saved_place(
+        kingfisher_domain::edit_tree::Revision::from(2),
+        crate::locate_game::FilePlace {
+            path: std::path::PathBuf::from("games.pgn"),
+            index: 1,
+            key: crate::locate_game::GameKey::of_text("1. e4 *"),
+            stamp: FileStamp::new(3, Some(4), [5; 32]),
+        },
+        order
+    ));
 }

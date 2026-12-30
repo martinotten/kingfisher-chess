@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use crate::open_game::{FileText, LineEnding, TextEncoding, encode_text, normalize_line_endings};
+use crate::locate_game::{FileText, LineEnding, TextEncoding, encode_text, normalize_line_endings};
 
 pub(super) const UTF8_BOM: [u8; 3] = [0xef, 0xbb, 0xbf];
 
