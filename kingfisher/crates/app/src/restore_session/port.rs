@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::open_game::FileStamp;
+use crate::locate_game::FileStamp;
 
 use super::error::RestoreSessionError;
 

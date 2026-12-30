@@ -12,7 +12,7 @@ use super::restore_tabs::{RestoredSession, restore_with_debounce};
 use super::store_session::{StoredContent, StoredFile, encode_session};
 use crate::arrange_tabs::{PendingGame, TabContent, TabIssue, TabTitle, Tabs};
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
-use crate::open_game::{FilePlace, FileStamp, GameKey};
+use crate::locate_game::{FilePlace, FileStamp, GameKey};
 
 fn stamp(seed: u8) -> FileStamp {
     FileStamp::new(10, Some(u64::from(seed)), [seed; 32])

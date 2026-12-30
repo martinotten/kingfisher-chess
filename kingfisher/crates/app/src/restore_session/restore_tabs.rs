@@ -120,7 +120,7 @@ fn title_for_content(content: &StoredContent) -> TabTitle {
     }
 }
 
-fn meta_status(place: &crate::open_game::FilePlace, meta: Option<FileMeta>) -> MetaStatus {
+fn meta_status(place: &crate::locate_game::FilePlace, meta: Option<FileMeta>) -> MetaStatus {
     let Some(meta) = meta else {
         return MetaStatus::Missing;
     };

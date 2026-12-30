@@ -5,7 +5,7 @@ use kingfisher_domain::parse_pgn::parse_game;
 
 use super::*;
 use crate::edit_game::{DatabasePlace, EditedGame, GameOrigin, Orientation};
-use crate::open_game::{FilePlace, FileStamp, GameKey};
+use crate::locate_game::{FilePlace, FileStamp, GameKey};
 
 struct Fixture {
     tabs: Tabs,

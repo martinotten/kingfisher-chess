@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use kingfisher_domain::edit_tree::Revision;
 
-use crate::open_game::FilePlace;
+use crate::locate_game::FilePlace;
 
 /// How to treat a file that changed since it was opened.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

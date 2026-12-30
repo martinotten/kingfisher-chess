@@ -11,7 +11,7 @@ use kingfisher_domain::parse_pgn::{parse_game, parse_pgn, split_games};
 use super::*;
 use crate::arrange_tabs::{TabContent, TabId, Tabs};
 use crate::edit_game::{EditedGame, GameOrigin};
-use crate::open_game::{FilePlace, FileStamp, FileText, GameKey, OpenedGame};
+use crate::locate_game::{FilePlace, FileStamp, FileText, GameKey, OpenedGame};
 use crate::remember_choice::{ChoiceStore, MemoryStore};
 
 fn stamp_for(bytes: &[u8]) -> FileStamp {
@@ -1214,7 +1214,7 @@ fn user_can_convert_a_windows_1252_file_to_utf8_in_place() {
     expect_saved(service().save(&port, request.convert_to_utf8()).unwrap());
     let bytes = port.bytes("legacy.pgn").unwrap();
     let file = FileText::decode(std::path::Path::new("legacy.pgn"), bytes, stamp_for(&[])).unwrap();
-    assert_eq!(file.encoding(), crate::open_game::TextEncoding::Utf8);
+    assert_eq!(file.encoding(), crate::locate_game::TextEncoding::Utf8);
     assert!(file.text().contains("Müller"));
     assert!(file.text().contains("Ж"));
     let parsed = parse_pgn(file.text());
@@ -1243,7 +1243,7 @@ fn user_can_convert_a_windows_1252_file_to_utf8_on_append() {
         stamp_for(&[]),
     )
     .unwrap();
-    assert_eq!(file.encoding(), crate::open_game::TextEncoding::Utf8);
+    assert_eq!(file.encoding(), crate::locate_game::TextEncoding::Utf8);
     assert!(file.text().contains("Müller"));
     assert!(file.text().contains("Ж"));
 }
@@ -1392,13 +1392,15 @@ fn save_service_reports_write_io_errors_and_recovers_poisoned_locks() {
 fn open_error_maps_out_of_range_and_other_open_errors() {
     let missing = super::run_save::open_error(
         Path::new("x.pgn"),
-        crate::open_game::OpenGameError::GameOutOfRange { index: 2, count: 1 },
+        crate::locate_game::LocateGameError::GameOutOfRange { index: 2, count: 1 },
     );
     assert!(matches!(
         missing,
         SaveGameError::GameMissing { index: 2, .. }
     ));
-    let other =
-        super::run_save::open_error(Path::new("x.pgn"), crate::open_game::OpenGameError::NoGame);
-    assert!(matches!(other, SaveGameError::Io { .. }));
+    let other = super::run_save::open_error(
+        Path::new("x.pgn"),
+        crate::locate_game::LocateGameError::Utf16(PathBuf::from("x.pgn")),
+    );
+    assert!(matches!(other, SaveGameError::EncodingUnsupported(_)));
 }

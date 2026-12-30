@@ -24,6 +24,10 @@ pub struct RecentEntry {
 /// A bounded, most-recent-first list of PGN files.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RecentFiles {
+    #[serde(
+        serialize_with = "crate::locate_game::serialize_paths",
+        deserialize_with = "crate::locate_game::deserialize_paths"
+    )]
     paths: Vec<PathBuf>,
 }
 

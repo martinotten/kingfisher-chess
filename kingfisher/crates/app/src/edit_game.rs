@@ -25,7 +25,7 @@ pub use error::{EditGameError, FenProblem, PositionProblem};
 pub use play_step::PlayChoice;
 pub use read_notation::NotationItem;
 
-use crate::open_game::{FilePlace, OpenedGame};
+use crate::locate_game::{FilePlace, OpenedGame};
 
 /// Which side of the board is at the bottom.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -41,6 +41,10 @@ pub enum Orientation {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DatabasePlace {
     /// Path of the database file.
+    #[serde(
+        serialize_with = "crate::locate_game::serialize_path",
+        deserialize_with = "crate::locate_game::deserialize_path"
+    )]
     pub path: PathBuf,
     /// Identifier of the game inside the database.
     pub game_id: u64,

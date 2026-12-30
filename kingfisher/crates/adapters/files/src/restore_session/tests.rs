@@ -1,6 +1,6 @@
 use std::fs;
 
-use kingfisher_app::open_game::FileStamp;
+use kingfisher_app::locate_game::FileStamp;
 use kingfisher_app::restore_session::{QuarantineReason, RestoreSessionError, SessionFilePort};
 use tempfile::tempdir;
 

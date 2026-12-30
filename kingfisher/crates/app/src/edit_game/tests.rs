@@ -10,7 +10,7 @@ use shakmaty::{Bitboard, Color, Piece, Position, PositionErrorKinds, Role, Squar
 
 use super::edit_start::{map_fen_error, map_problems};
 use super::*;
-use crate::open_game::{FilePlace, FileStamp, GameKey, OpenedGame};
+use crate::locate_game::{FilePlace, FileStamp, GameKey, OpenedGame};
 
 fn tree_of(pgn: &str) -> GameTree {
     parse_game(pgn).tree

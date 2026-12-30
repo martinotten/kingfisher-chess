@@ -66,7 +66,7 @@ pub struct SavedGame {
     /// Content revision that was written.
     pub revision: kingfisher_domain::edit_tree::Revision,
     /// New place of the game in the file.
-    pub place: crate::open_game::FilePlace,
+    pub place: crate::locate_game::FilePlace,
 }
 
 /// Result of a save attempt.

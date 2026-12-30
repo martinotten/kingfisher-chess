@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
-use crate::open_game::FilePlace;
+use crate::locate_game::FilePlace;
 
 /// Identity of one tab. Never reused inside one [`Tabs`](super::Tabs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

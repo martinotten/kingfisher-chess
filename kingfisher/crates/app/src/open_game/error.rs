@@ -3,6 +3,8 @@
 use std::io;
 use std::path::PathBuf;
 
+use crate::locate_game::LocateGameError;
+
 /// Why a game could not be opened.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenGameError {
@@ -58,4 +60,15 @@ pub enum OpenGameError {
         #[source]
         source: io::Error,
     },
+}
+
+impl From<LocateGameError> for OpenGameError {
+    fn from(error: LocateGameError) -> Self {
+        match error {
+            LocateGameError::Utf16(path) => Self::Utf16(path),
+            LocateGameError::GameOutOfRange { index, count } => {
+                Self::GameOutOfRange { index, count }
+            }
+        }
+    }
 }

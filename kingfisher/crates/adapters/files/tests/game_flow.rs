@@ -15,9 +15,10 @@ use std::time::Duration;
 
 use kingfisher_app::arrange_tabs::{TabContent, TabId, Tabs};
 use kingfisher_app::edit_game::{EditedGame, GameOrigin, Orientation, PlayChoice};
-use kingfisher_app::open_game::{
-    FileStamp, FileText, LineEnding, TextEncoding, encode_text, normalize_line_endings, open_file,
+use kingfisher_app::locate_game::{
+    FileStamp, FileText, LineEnding, TextEncoding, encode_text, normalize_line_endings,
 };
+use kingfisher_app::open_game::open_file;
 use kingfisher_app::restore_session::{RestoredSession, TabIssue, restore_with_debounce};
 use kingfisher_app::save_game::{
     AutoSave, AutoSaveEvent, AutoSaveSetting, SaveIo, SaveOutcome, SaveRequest, SaveService,
@@ -183,7 +184,7 @@ fn expected_bytes(generated: &Generated, edited: &[(bool, String)]) -> Vec<u8> {
     bytes
 }
 
-fn open_tabs(tabs: &mut Tabs, opened: &kingfisher_app::open_game::OpenedFile) -> Vec<TabId> {
+fn open_tabs(tabs: &mut Tabs, opened: &kingfisher_app::locate_game::OpenedFile) -> Vec<TabId> {
     tabs.clear();
     (0..opened.len())
         .map(|index| {
@@ -504,7 +505,7 @@ fn crash_between_writes_loses_at_most_the_debounce_interval() {
 fn parallel_save(
     barrier: &Barrier,
     service: &SaveService,
-    place: kingfisher_app::open_game::FilePlace,
+    place: kingfisher_app::locate_game::FilePlace,
     pgn: &str,
 ) {
     barrier.wait();

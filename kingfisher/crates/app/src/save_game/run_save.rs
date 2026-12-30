@@ -1,15 +1,15 @@
 //! The shared save service: per-file queue, conflict checks and outcomes.
 
 use std::collections::HashMap;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::open_game::{FilePlace, FileStamp, FileText, OpenGameError, OpenedFile, OpenedGame};
+use crate::locate_game::{
+    FilePlace, FileStamp, FileText, LocateGameError, Located, OpenedFile, OpenedGame, locate_game,
+};
 
 use super::build_save::{PlanResult, PrepareInputs, PreparedSave, prepare};
 use super::error::{SaveGameError, SaveOutcome, SavedGame};
-use super::find_game::{Located, locate_game};
 use super::port::SaveFilePort;
 use super::save_request::SaveRequest;
 
@@ -147,16 +147,13 @@ fn reload_index(located: &Located, remembered: usize) -> usize {
     }
 }
 
-pub(super) fn open_error(path: &Path, error: OpenGameError) -> SaveGameError {
+pub(super) fn open_error(path: &Path, error: LocateGameError) -> SaveGameError {
     match error {
-        OpenGameError::GameOutOfRange { index, .. } => SaveGameError::GameMissing {
+        LocateGameError::GameOutOfRange { index, .. } => SaveGameError::GameMissing {
             path: path.to_path_buf(),
             index,
         },
-        other => SaveGameError::Io {
-            path: path.to_path_buf(),
-            source: io::Error::other(other.to_string()),
-        },
+        LocateGameError::Utf16(_) => SaveGameError::EncodingUnsupported(path.to_path_buf()),
     }
 }
 
