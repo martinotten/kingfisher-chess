@@ -64,3 +64,6 @@ fn map_io(path: &Path, error: std::io::Error) -> BookError {
         },
     }
 }
+
+#[cfg(test)]
+mod tests;
