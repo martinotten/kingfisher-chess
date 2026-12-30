@@ -18,7 +18,11 @@ pub(crate) struct FileIdentity {
     device: u64,
     #[cfg(unix)]
     inode: u64,
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    volume: Option<u32>,
+    #[cfg(windows)]
+    index: Option<u64>,
+    #[cfg(not(any(unix, windows)))]
     len: u64,
 }
 
@@ -45,7 +49,15 @@ fn identity(metadata: &fs::Metadata) -> FileIdentity {
             inode: metadata.ino(),
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        FileIdentity {
+            volume: metadata.volume_serial_number(),
+            index: metadata.file_index(),
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         FileIdentity {
             len: metadata.len(),
