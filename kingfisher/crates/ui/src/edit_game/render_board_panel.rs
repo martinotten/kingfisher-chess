@@ -215,11 +215,11 @@ impl EditGameView {
 
     fn bounds_probe(&self, weak: WeakEntity<EditGameView>) -> impl IntoElement {
         let slot = std::rc::Rc::clone(&self.bounds);
-        let pending = std::rc::Rc::clone(&self.comment_scroll_pending);
+        let pending = std::rc::Rc::clone(&self.reveal_pending);
         canvas(
             move |bounds, window, cx| {
                 if pending.replace(false) {
-                    schedule_reveal_after_comment(weak.clone(), window, cx);
+                    schedule_reveal(weak.clone(), window, cx);
                 }
                 if update_bounds(&slot, bounds) {
                     schedule_bounds_refresh(weak, window, cx);
@@ -278,13 +278,9 @@ fn schedule_bounds_refresh(
     });
 }
 
-fn schedule_reveal_after_comment(
-    weak: WeakEntity<EditGameView>,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) {
+fn schedule_reveal(weak: WeakEntity<EditGameView>, window: &mut Window, cx: &mut gpui::App) {
     window.defer(cx, move |_window, cx| {
-        drop(weak.update(cx, |view, cx| view.reveal_selected_after_comment(cx)));
+        drop(weak.update(cx, |view, cx| view.reveal_selected_after_layout(cx)));
     });
 }
 

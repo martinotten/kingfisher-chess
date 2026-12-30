@@ -655,6 +655,21 @@ async fn analysis_line_context_keeps_arrows_from_the_game_view(cx: &mut TestAppC
     assert_eq!(keys, vec!["left".to_owned(), "right".to_owned()]);
 }
 
+#[gpui::test]
+async fn initially_selected_move_is_fully_visible(cx: &mut TestAppContext) {
+    let mut game = long_null_game(120);
+    game.go_to_path(&vec![0; 80]);
+    let (fixture, visual) = open_edited(cx, game);
+    for _ in 0..4 {
+        visual.run_until_parked();
+        draw(visual);
+    }
+    let selected = fixture.game.borrow().selected();
+    let row = row_of_node(&fixture, visual, selected);
+    let row_id = leak_id(format!("edit-notation-row-{row}"));
+    assert_row_inside_list(visual, row_id, "initial selected row");
+}
+
 fn selected_comments(fixture: &Fixture, node: NodeId) -> Vec<String> {
     comments_of(fixture, node)
 }

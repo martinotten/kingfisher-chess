@@ -23,7 +23,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyView, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
-    ListAlignment, ListState, Pixels, Render, Subscription, Window, div, prelude::*, px,
+    ListAlignment, ListOffset, ListState, Pixels, Render, Subscription, Window, div, prelude::*,
+    px,
 };
 use kingfisher_app::edit_game::{EditGameError, EditedGame};
 use kingfisher_domain::game_tree::NodeId;
@@ -93,7 +94,7 @@ pub struct EditGameView {
     edit_error: Option<EditGameError>,
     event_handler: Option<EditEventHandler>,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
-    comment_scroll_pending: Rc<Cell<bool>>,
+    reveal_pending: Rc<Cell<bool>>,
     analysis_panel: Option<AnyView>,
     eval_bar: Option<AnyView>,
 }
@@ -131,12 +132,12 @@ impl EditGameView {
             edit_error: None,
             event_handler: None,
             bounds: Rc::new(RefCell::new(None)),
-            comment_scroll_pending: Rc::new(Cell::new(false)),
+            reveal_pending: Rc::new(Cell::new(false)),
             analysis_panel: None,
             eval_bar: None,
         };
         view.rebuild_rows();
-        view.scroll_selected();
+        view.scroll_selected_to_top();
         view.sync_board(cx);
         view
     }
@@ -308,11 +309,20 @@ impl EditGameView {
         }
     }
 
-    pub(crate) fn reveal_selected_after_comment(&mut self, cx: &mut Context<Self>) {
-        if self.comment.is_some() {
-            self.scroll_selected();
-            cx.notify();
-        }
+    pub(crate) fn reveal_selected_after_layout(&mut self, cx: &mut Context<Self>) {
+        self.scroll_selected();
+        cx.notify();
+    }
+
+    fn scroll_selected_to_top(&self) {
+        let selected = self.snapshot.as_ref().map(|item| item.selected);
+        let Some(row) = selected.and_then(|node| self.row_index.get(&node).copied()) else {
+            return;
+        };
+        self.list_state.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: px(0.0),
+        });
     }
 
     fn scroll_selected(&mut self) {
