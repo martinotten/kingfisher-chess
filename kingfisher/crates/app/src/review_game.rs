@@ -26,6 +26,7 @@ use self::run_searches::{ReviewJob, run_review_job};
 use self::store_state::SharedState;
 
 pub use self::build_report::{GameReport, MoveReport, OpeningExit, PartialReview, PhaseReport};
+
 pub use self::describe_review::{
     ReviewEngine, ReviewLimit, ReviewOptions, ReviewRequest, ReviewSettingName, ReviewSettings,
     ReviewSettingsLoad,
