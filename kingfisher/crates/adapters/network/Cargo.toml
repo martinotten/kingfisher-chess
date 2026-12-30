@@ -10,5 +10,16 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+futures-util.workspace = true
+keyring.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net"] }
+url.workspace = true
 kingfisher-app.workspace = true
 kingfisher-domain.workspace = true
+
+[dev-dependencies]
+keyring-core.workspace = true
+shakmaty.workspace = true
