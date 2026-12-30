@@ -391,6 +391,7 @@ struct FakeProbe {
     calls: Mutex<Vec<PathBuf>>,
     buttons: Mutex<Vec<(PathBuf, String)>>,
     button_error: Mutex<Option<EngineError>>,
+    panic_describe: AtomicBool,
 }
 
 impl FakeProbe {
@@ -408,6 +409,10 @@ impl FakeProbe {
 
     fn set_button_error(&self, error: Option<EngineError>) {
         *lock(&self.button_error) = error;
+    }
+
+    fn panic_next_describe(&self) {
+        self.panic_describe.store(true, Ordering::SeqCst);
     }
 }
 
@@ -433,6 +438,9 @@ impl ProbeEngine for FakeProbe {
         binary: &EngineBinary,
         cancel: Cancel,
     ) -> Result<EngineDescription, EngineError> {
+        if self.panic_describe.swap(false, Ordering::SeqCst) {
+            panic!("probe job failed");
+        }
         lock(&self.calls).push(binary.path.clone());
         if let Some(description) = lock(&self.descriptions).get(&binary.path) {
             return Ok(description.clone());
@@ -6890,6 +6898,25 @@ async fn cancelling_during_probe_and_dropped_download_jobs_end_visibly(cx: &mut 
     settle(&mut visual, &harness);
     assert!(!root.read_with(cx, |ws, _| ws.problems.is_empty()));
     assert!(root.read_with(cx, |ws, _| ws.install_flow.download().is_none()));
+    clear_problems(&handle, &mut visual);
+    harness.downloads.push_download(Ok(DownloadedEngine::new(
+        PathBuf::from("/probing/panic"),
+        5,
+    )));
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    harness.probe.panic_next_describe();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::CancelDownload,
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| ws.problems.is_empty()));
+    assert_eq!(harness.downloads.discard_calls(), 2);
 }
 
 #[gpui::test]

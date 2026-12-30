@@ -734,3 +734,26 @@ fn plain_installs_reject_existing_targets_and_missing_sources() {
         Err(EngineError::Storage)
     );
 }
+
+#[test]
+fn zip_directories_skip_the_top_folder_and_create_nested_folders() {
+    let work = tempfile::tempdir().expect("tempdir");
+    let engines = work.path().join("engines");
+    let archive = write_archive(
+        work.path(),
+        "dirs.zip",
+        &zip_bytes(&[
+            ("top/", b"", None),
+            ("top/bin/", b"", None),
+            ("top/bin/engine", b"dirs", None),
+        ]),
+    );
+    let binary = install_archive(
+        &archive,
+        &entry("top/bin/engine", "https://example.test/DIRS.ZIP?x=1"),
+        &engines,
+        Cancel::new(),
+    )
+    .expect("archive with directories");
+    assert_eq!(fs::read(&binary).expect("binary"), b"dirs");
+}
