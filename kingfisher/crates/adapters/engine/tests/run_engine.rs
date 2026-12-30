@@ -464,6 +464,79 @@ async fn search_sends_limit_before_searchmoves_restriction() {
 }
 
 #[tokio::test]
+async fn unlimited_searchmoves_waits_for_stop() {
+    let script = "uci=>send:uciok\nisready=>send:readyok\ngo=>send:info depth 1 score cp 5 pv e2e4|send:bestmove e2e4\nstop=>send:bestmove d2d4\nquit=>exit:0";
+    let mut session = open(script).await;
+    let log = session.log();
+    let e4 = move_on(&Chess::default(), "e2e4");
+    let mut req = request(SearchLimit::Infinite);
+    req.searchmoves = vec![e4];
+    let cancel = Cancel::new();
+    let (sink, _receiver) = channel_sink();
+    let mut future = Box::pin(session.search(req, cancel.clone(), sink));
+    let mut saw_go = false;
+    for _ in 0..2000 {
+        tokio::select! {
+            biased;
+            result = &mut future => panic!("search returned before stop: {result:?}"),
+            _ = tokio::task::yield_now() => {}
+        }
+        if has_line(
+            &log,
+            EngineLogDirection::Sent,
+            "go infinite searchmoves e2e4",
+        ) {
+            saw_go = true;
+            break;
+        }
+    }
+    assert!(saw_go);
+    cancel.cancel();
+    let end = future.await.expect("cancelled search");
+    assert_eq!(
+        end.best_move,
+        BestMove::Move(move_on(&Chess::default(), "d2d4"))
+    );
+    assert!(has_line(&log, EngineLogDirection::Sent, "stop"));
+    assert!(!has_line(
+        &log,
+        EngineLogDirection::Received,
+        "bestmove e2e4"
+    ));
+    session.close().await;
+}
+
+#[tokio::test]
+async fn scripted_engine_exits_on_quit_without_quit_directive() {
+    use std::io::Write;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_scripted_engine"))
+        .arg("uci=>send:uciok")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn scripted engine");
+    let mut stdin = child.stdin.take().expect("stdin");
+    stdin.write_all(b"uci\nquit\n").expect("write commands");
+    stdin.flush().expect("flush");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Some(status) = child.try_wait().expect("wait status") {
+            assert!(status.success());
+            drop(stdin);
+            return;
+        }
+        if Instant::now() >= deadline {
+            drop(child.kill());
+            drop(child.wait());
+            drop(stdin);
+            panic!("scripted engine did not exit on quit");
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
 async fn search_uses_readyok_barrier_to_ignore_stale_search_lines() {
     let script = "uci=>send:uciok\nisready=>send:info depth 9 score cp 999 pv d2d4|send:bestmove d2d4|send:readyok\ngo=>send:info depth 1 score cp 10 pv e2e4|send:bestmove e2e4\nquit=>exit:0";
     let mut session = open(script).await;
