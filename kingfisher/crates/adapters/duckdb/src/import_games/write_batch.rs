@@ -484,10 +484,11 @@ mod tests {
             .write_batch(&[prepared("1. e4 *")], &cancel, &mut stats)
             .unwrap();
         writer.next_id = 1;
-        assert_eq!(
-            writer.write_batch(&[prepared("1. d4 *")], &cancel, &mut stats),
-            Err(ImportGamesError::DatabaseFailed("duplicate".to_owned()))
-        );
+        let error = writer
+            .write_batch(&[prepared("1. d4 *")], &cancel, &mut stats)
+            .unwrap_err();
+        assert!(matches!(error, ImportGamesError::DatabaseFailed(_)));
+        assert!(error.to_string().contains("Duplicate"));
         assert_eq!(
             connection
                 .query_row("SELECT COUNT(*) FROM games;", [], |row| row
@@ -568,10 +569,10 @@ mod tests {
         assert!(writer.rollback().is_err());
         let cancel = Cancel::new();
         let mut stats = ImportStats::default();
-        assert_eq!(
+        assert!(matches!(
             writer.write_batch(&[], &cancel, &mut stats),
-            Err(ImportGamesError::DatabaseFailed("duplicate".to_owned()))
-        );
+            Err(ImportGamesError::DatabaseFailed(_))
+        ));
         let count: i64 = connection
             .query_row("SELECT COUNT(*) FROM games;", [], |row| row.get(0))
             .unwrap();

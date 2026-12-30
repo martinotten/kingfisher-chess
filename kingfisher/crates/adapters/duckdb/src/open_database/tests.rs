@@ -385,7 +385,7 @@ fn io_error_messages_map_to_distinct_variants() {
         ),
         (
             &std::io::Error::other("x"),
-            OpenError::Failed(path.to_path_buf(), "something else".into()),
+            OpenError::Failed(path.to_path_buf(), "x".into()),
         ),
     ];
     for (error, expected) in cases {

@@ -8,6 +8,7 @@ pub fn decode_text(bytes: &[u8]) -> String {
 }
 
 /// Decodes one Windows-1252 byte as the fallback character of [`decode_text`].
+#[inline]
 pub fn decode_byte(byte: u8) -> char {
     const HIGH: [char; 32] = [
         '\u{20ac}', '\u{0081}', '\u{201a}', '\u{0192}', '\u{201e}', '\u{2026}', '\u{2020}',

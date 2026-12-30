@@ -82,6 +82,24 @@ impl TextDecoder {
         data.extend_from_slice(bytes);
         let mut index = 0;
         while index < data.len() {
+            let Some(byte) = data.get(index).copied() else {
+                break;
+            };
+            if byte < 0x80 {
+                let end = ascii_run_end(&data, index);
+                let text = data
+                    .get(index..end)
+                    .and_then(|slice| std::str::from_utf8(slice).ok())
+                    .unwrap_or_default();
+                out.push_str(text);
+                index = end;
+                continue;
+            }
+            if invalid_utf8_at(&data, index) {
+                out.push(decode_byte(byte));
+                index = index.saturating_add(1);
+                continue;
+            }
             let error = match std::str::from_utf8(slice_from(&data, index)) {
                 Ok(text) => {
                     out.push_str(text);
@@ -122,6 +140,42 @@ fn decode_error(
         push_invalid(invalid, out);
     }
     (end, None)
+}
+
+fn ascii_run_end(data: &[u8], start: usize) -> usize {
+    let mut index = start;
+    while data.get(index).is_some_and(|byte| *byte < 0x80) {
+        index = index.saturating_add(1);
+    }
+    index
+}
+
+fn invalid_utf8_at(data: &[u8], index: usize) -> bool {
+    let Some(&byte) = data.get(index) else {
+        return false;
+    };
+    if byte < 0x80 {
+        return false;
+    }
+    if !(0xC2..=0xF4).contains(&byte) {
+        return true;
+    }
+    let needed = if byte < 0xE0 {
+        1
+    } else if byte < 0xF0 {
+        2
+    } else {
+        3
+    };
+    for offset in 1..=needed {
+        let Some(&next) = data.get(index.saturating_add(offset)) else {
+            return false;
+        };
+        if !(0x80..=0xBF).contains(&next) {
+            return true;
+        }
+    }
+    false
 }
 
 fn slice_from(data: &[u8], index: usize) -> &[u8] {
