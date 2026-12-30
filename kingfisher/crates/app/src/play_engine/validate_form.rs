@@ -289,5 +289,7 @@ pub(super) fn parse_count(text: &str) -> Result<u64, SetupProblem> {
     if trimmed.is_empty() || !trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(SetupProblem::NotANumber);
     }
-    trimmed.parse::<u64>().map_err(|_| SetupProblem::NumberTooLarge)
+    trimmed
+        .parse::<u64>()
+        .map_err(|_| SetupProblem::NumberTooLarge)
 }

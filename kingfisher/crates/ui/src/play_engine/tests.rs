@@ -1,0 +1,1595 @@
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{
+    Bounds, Entity, Focusable, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px,
+    size,
+};
+use kingfisher_app::play_engine::{
+    BookForm, ClockFace, ClockForm, ClockMode, ColourChoice, EngineChoice, EngineFailure,
+    EngineFailureChoice, GameResult, GameSnapshot, GameState, Millis, MoveSnapshot, PlayError,
+    PlayScreen, PlaySessionId, PlaySnapshot, PlayerForm, PlayerSnapshot, SetupEdit, SetupError,
+    SetupField, SetupForm, SetupProblem, SideSlot, StartForm, StrengthKind, WinReason,
+};
+use kingfisher_app::run_engine::{EngineBinary, EngineError};
+use kingfisher_domain::count_material::MaterialPoints;
+use shakmaty::{Chess, Color, Square};
+
+use super::PlayEngineView;
+use super::build_commands::{CommandId, command_enabled, command_key, command_name};
+use super::build_inputs::FieldInput;
+use super::compute_layout::{BoardLayout, board_side_for};
+use super::connect_play::{PlayAccess, PlayAction, PlayEvent};
+use super::translate_errors::{
+    engine_failure_text, play_error_problem, result_outcome_text, result_reason_text,
+    setup_error_text, setup_problem_text,
+};
+use crate::apply_theme::{Theme, ThemeMode, ThemeSettings, apply_theme};
+use crate::draw_board::{BoardGeometry, Orientation as BoardOrientation};
+use crate::translate_text::Language;
+
+struct TabState {
+    snapshot: Option<PlaySnapshot>,
+    actions: Vec<PlayAction>,
+    next_game: Option<GameSnapshot>,
+    error: Option<PlayError>,
+    tick: Option<Box<dyn FnMut(&mut PlaySnapshot)>>,
+}
+
+impl TabState {
+    fn new(snapshot: Option<PlaySnapshot>) -> Self {
+        Self {
+            snapshot,
+            actions: Vec::new(),
+            next_game: None,
+            error: None,
+            tick: None,
+        }
+    }
+}
+
+struct Fixture {
+    view: Entity<PlayEngineView>,
+    tab: Rc<RefCell<TabState>>,
+    events: Rc<RefCell<Vec<PlayEvent>>>,
+}
+
+struct OpenOptions {
+    dark: bool,
+    width: f32,
+    height: f32,
+}
+
+impl Default for OpenOptions {
+    fn default() -> Self {
+        Self {
+            dark: false,
+            width: 1280.0,
+            height: 820.0,
+        }
+    }
+}
+
+fn install(cx: &mut TestAppContext, dark: bool) {
+    cx.update(|cx| {
+        let mode = if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        apply_theme(
+            cx,
+            ThemeSettings {
+                mode,
+                ..ThemeSettings::default()
+            },
+            false,
+        );
+        Language::English.apply(cx);
+    });
+}
+
+fn apply_action(
+    tab: &Rc<RefCell<TabState>>,
+    action: &PlayAction,
+) -> Result<Option<PlaySnapshot>, PlayError> {
+    let mut state = tab.borrow_mut();
+    state.actions.push(action.clone());
+    if let Some(error) = state.error.take() {
+        return Err(error);
+    }
+    let Some(mut snapshot) = state.snapshot.clone() else {
+        return Ok(None);
+    };
+    match action {
+        PlayAction::EditSetup(edit) => {
+            if let PlayScreen::Setup(form) = &mut snapshot.screen {
+                form.apply(edit.clone());
+            }
+        }
+        PlayAction::StartGame => {
+            if let Some(game) = state.next_game.take() {
+                snapshot.screen = PlayScreen::Game(game);
+            }
+        }
+        PlayAction::Flip => {
+            if let PlayScreen::Game(game) = &mut snapshot.screen {
+                game.bottom = !game.bottom;
+            }
+        }
+        PlayAction::PlayAgain => {
+            snapshot.session = PlaySessionId::new(snapshot.session.get() + 1);
+            if let Some(game) = state.next_game.take() {
+                snapshot.screen = PlayScreen::Game(game);
+            } else if let PlayScreen::Game(game) = &mut snapshot.screen {
+                game.state = GameState::WhoseTurn(Color::White);
+                game.moves.clear();
+                game.premove = None;
+                game.can_take_back = false;
+                game.resign_side = Some(Color::White);
+                game.next_clock_change = None;
+            }
+        }
+        PlayAction::ResolveFailure(choice) => {
+            if let PlayScreen::Game(game) = &mut snapshot.screen {
+                match choice {
+                    EngineFailureChoice::End => {
+                        game.state = GameState::Over(GameResult::BlackWins(WinReason::Abandonment));
+                        game.resign_side = None;
+                        game.next_clock_change = None;
+                    }
+                    EngineFailureChoice::Restart => {
+                        let side = match game.state {
+                            GameState::EngineThinking { side, .. } => side,
+                            _ => Color::White,
+                        };
+                        game.state = GameState::EngineThinking { side, paused: None };
+                    }
+                }
+            }
+        }
+        PlayAction::Resign(side) => {
+            if let PlayScreen::Game(game) = &mut snapshot.screen {
+                game.state = GameState::Over(if *side == Color::White {
+                    GameResult::BlackWins(WinReason::Resignation)
+                } else {
+                    GameResult::WhiteWins(WinReason::Resignation)
+                });
+                game.resign_side = None;
+                game.next_clock_change = None;
+            }
+        }
+        PlayAction::Abort => {
+            if let PlayScreen::Game(game) = &mut snapshot.screen {
+                game.state = GameState::Over(GameResult::Aborted);
+                game.resign_side = None;
+                game.next_clock_change = None;
+            }
+        }
+        PlayAction::CancelPremove => {
+            if let PlayScreen::Game(game) = &mut snapshot.screen {
+                game.premove = None;
+            }
+        }
+        PlayAction::QueuePremove(uci) => {
+            if let PlayScreen::Game(game) = &mut snapshot.screen {
+                game.premove = Some(uci.clone());
+            }
+        }
+        PlayAction::Tick => {
+            if let Some(tick) = state.tick.as_mut() {
+                tick(&mut snapshot);
+            }
+        }
+        PlayAction::PlayMove(_) | PlayAction::TakeBack => {}
+    }
+    state.snapshot = Some(snapshot.clone());
+    Ok(Some(snapshot))
+}
+
+fn access(tab: Rc<RefCell<TabState>>) -> PlayAccess {
+    let reader = Rc::clone(&tab);
+    let updater = Rc::clone(&tab);
+    PlayAccess::new(
+        move |_| reader.borrow().snapshot.clone(),
+        move |_, action| apply_action(&updater, action),
+    )
+}
+
+fn open(
+    cx: &mut TestAppContext,
+    snapshot: Option<PlaySnapshot>,
+    options: OpenOptions,
+) -> (Fixture, &mut VisualTestContext) {
+    install(cx, options.dark);
+    let tab = Rc::new(RefCell::new(TabState::new(snapshot)));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let events_handle = Rc::clone(&events);
+    let view_access = access(Rc::clone(&tab));
+    let (view, visual) = cx.add_window_view(move |_, cx| {
+        let mut view = PlayEngineView::new(view_access, cx);
+        view.set_event_handler(move |event, _| events_handle.borrow_mut().push(event));
+        view
+    });
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| {
+        window.refresh();
+        window.activate_window();
+    });
+    visual.run_until_parked();
+    draw(visual);
+    visual.simulate_resize(size(px(options.width), px(options.height)));
+    for _ in 0..4 {
+        draw(visual);
+    }
+    (Fixture { view, tab, events }, visual)
+}
+
+fn leak(id: &str) -> &'static str {
+    Box::leak(id.to_owned().into_boxed_str())
+}
+
+fn draw(visual: &mut VisualTestContext) {
+    for _ in 0..2 {
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.refresh();
+        });
+        visual.run_until_parked();
+    }
+}
+
+fn bounds(visual: &mut VisualTestContext, id: &str) -> Bounds<Pixels> {
+    visual
+        .debug_bounds(leak(id))
+        .unwrap_or_else(|| panic!("missing bounds for {id}"))
+}
+
+fn click(visual: &mut VisualTestContext, id: &str) {
+    let bounds = bounds(visual, id);
+    visual.simulate_click(bounds.center(), Modifiers::none());
+    draw(visual);
+}
+
+fn click_point(visual: &mut VisualTestContext, point: gpui::Point<Pixels>) {
+    visual.simulate_click(point, Modifiers::none());
+    draw(visual);
+}
+
+fn type_into(visual: &mut VisualTestContext, id: &str, text: &str) {
+    let wrapper = bounds(visual, id);
+    let target = point(
+        wrapper.origin.x + wrapper.size.width / 2.0,
+        wrapper.origin.y + wrapper.size.height - px(16.0),
+    );
+    visual.simulate_click(target, Modifiers::none());
+    visual.simulate_keystrokes("ctrl-a");
+    visual.simulate_keystrokes("backspace");
+    if !text.is_empty() {
+        visual.simulate_input(text);
+    }
+    draw(visual);
+}
+
+fn a11y(visual: &mut VisualTestContext) -> String {
+    visual.update(|window, _| window.refresh());
+    visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("a11y tree")
+}
+
+fn assert_contains(tree: &str, expected: &[&str]) {
+    for text in expected {
+        assert!(tree.contains(text), "missing {text} in {tree}");
+    }
+}
+
+fn engines() -> Vec<EngineChoice> {
+    vec![
+        EngineChoice {
+            name: "Stockfish 17.1".into(),
+            binary: EngineBinary::new("/engines/stockfish"),
+        },
+        EngineChoice {
+            name: "Lc0".into(),
+            binary: EngineBinary::new("/engines/lc0"),
+        },
+    ]
+}
+
+fn setup_snapshot(form: SetupForm) -> PlaySnapshot {
+    PlaySnapshot {
+        session: PlaySessionId::new(1),
+        screen: PlayScreen::Setup(form),
+        engines: engines(),
+    }
+}
+
+fn default_setup() -> PlaySnapshot {
+    setup_snapshot(SetupForm::default())
+}
+
+fn active_state(state: &GameState) -> bool {
+    !matches!(state, GameState::SettingUp | GameState::Over(_))
+}
+
+fn base_game(state: GameState) -> GameSnapshot {
+    let active = active_state(&state);
+    GameSnapshot {
+        state,
+        white: PlayerSnapshot {
+            name: "Alice".into(),
+            engine: false,
+        },
+        black: PlayerSnapshot {
+            name: "Bob".into(),
+            engine: false,
+        },
+        position: Chess::new(),
+        last_move: None,
+        moves: Vec::new(),
+        material: MaterialPoints(0),
+        white_clock: None,
+        black_clock: None,
+        next_clock_change: None,
+        premove: None,
+        premove_allowed: false,
+        bottom: Color::White,
+        can_take_back: false,
+        resign_side: active.then_some(Color::White),
+    }
+}
+
+fn game_snapshot(session: u64, game: GameSnapshot) -> PlaySnapshot {
+    PlaySnapshot {
+        session: PlaySessionId::new(session),
+        screen: PlayScreen::Game(game),
+        engines: engines(),
+    }
+}
+
+fn active_game() -> PlaySnapshot {
+    game_snapshot(1, base_game(GameState::WhoseTurn(Color::White)))
+}
+
+fn running_game() -> PlaySnapshot {
+    let mut game = base_game(GameState::WhoseTurn(Color::Black));
+    game.white.name = "Stockfish 17.1".into();
+    game.white.engine = true;
+    game.black.name = "Alice".into();
+    game.bottom = Color::Black;
+    game.moves = vec![
+        MoveSnapshot {
+            side: Color::White,
+            number: 1,
+            san: "e4".into(),
+        },
+        MoveSnapshot {
+            side: Color::Black,
+            number: 1,
+            san: "e5".into(),
+        },
+    ];
+    game.last_move = Some((Square::E2, Square::E4));
+    game.material = MaterialPoints(3);
+    game.white_clock = Some(ClockFace {
+        remaining: Millis(12_300),
+        text: "00:12.3".into(),
+        low: true,
+        active: false,
+    });
+    game.black_clock = Some(ClockFace {
+        remaining: Millis(90_000),
+        text: "01:30".into(),
+        low: false,
+        active: true,
+    });
+    game.next_clock_change = Some(Millis(100));
+    game.can_take_back = true;
+    game.resign_side = Some(Color::Black);
+    game_snapshot(1, game)
+}
+
+fn finished_game(result: GameResult) -> PlaySnapshot {
+    let mut game = base_game(GameState::Over(result));
+    game.resign_side = None;
+    game_snapshot(1, game)
+}
+
+fn field_error(form: &SetupForm, field: SetupField) -> Option<SetupProblem> {
+    form.problems()
+        .into_iter()
+        .find(|error| error.field == field)
+        .map(|error| error.problem)
+}
+
+#[gpui::test]
+async fn setup_shows_fields_explains_errors_and_keeps_start_pressable(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &[
+            "Set up a game",
+            "First side",
+            "Second side",
+            "Colours",
+            "First side is White",
+            "Starting position",
+            "Opening book",
+            "Start game",
+        ],
+    );
+    for id in [
+        "play-first-name-wrap",
+        "play-second-name-wrap",
+        "play-first-clock-initial-wrap",
+        "play-first-clock-increment-wrap",
+        "play-second-clock-initial-wrap",
+        "play-second-clock-increment-wrap",
+        "play-start-game",
+    ] {
+        assert!(visual.debug_bounds(leak(id)).is_some(), "missing {id}");
+    }
+    type_into(visual, "play-first-name-wrap", "");
+    let form = setup_form(&fixture);
+    assert_eq!(
+        form.problems(),
+        vec![SetupError {
+            field: SetupField::FirstPlayer,
+            problem: SetupProblem::EmptyName
+        }]
+    );
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Enter a name."]);
+    fixture.view.read_with(visual, |view, _| {
+        assert!(
+            view.commands(Language::English)
+                .iter()
+                .any(|item| item.id == CommandId::StartGame && item.enabled)
+        )
+    });
+    click(visual, "play-start-game");
+    assert_eq!(fixture.tab.borrow().actions.len(), 1);
+    assert!(matches!(
+        fixture.tab.borrow().actions[0],
+        PlayAction::EditSetup(SetupEdit::SetSideName(SideSlot::First, _))
+    ));
+    assert_eq!(fixture.tab.borrow().actions.len(), 1);
+    assert!(visual.debug_bounds("play-start-summary").is_some());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Cannot start yet:", "First side: Enter a name."]);
+    type_into(visual, "play-first-name-wrap", "Alice");
+    assert!(visual.debug_bounds("play-error-first-player").is_none());
+    assert!(visual.debug_bounds("play-start-summary").is_none());
+    click(visual, "play-start-game");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::StartGame))
+    );
+}
+
+fn setup_form(fixture: &Fixture) -> SetupForm {
+    let snapshot = fixture.tab.borrow().snapshot.clone().expect("snapshot");
+    match snapshot.screen {
+        PlayScreen::Setup(form) => form,
+        PlayScreen::Game(_) => panic!("expected setup"),
+    }
+}
+
+#[gpui::test]
+async fn setup_without_engines_says_so_and_offers_install(cx: &mut TestAppContext) {
+    let mut snapshot = default_setup();
+    snapshot.engines.clear();
+    let (fixture, visual) = open(cx, Some(snapshot), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["No chess engine is installed.", "Install engine"]);
+    click(visual, "play-install-engine");
+    assert_eq!(
+        fixture.events.borrow().as_slice(),
+        &[PlayEvent::InstallEngine]
+    );
+    click(visual, "play-first-engine");
+    assert_eq!(
+        field_error(&setup_form(&fixture), SetupField::FirstPlayer),
+        Some(SetupProblem::EmptyEnginePath)
+    );
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &["No engine selected", "Choose an installed engine."],
+    );
+    click(visual, "play-start-game");
+    assert!(
+        visual.debug_bounds("play-start-summary").is_some(),
+        "{}",
+        a11y(visual)
+    );
+    assert!(
+        !fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::StartGame))
+    );
+    click(visual, "play-first-person");
+    click(visual, "play-start-game");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::StartGame))
+    );
+}
+
+#[gpui::test]
+async fn setup_controls_apply_edits_and_show_field_problems(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    click(visual, "play-colours-first-black");
+    click(visual, "play-colours-random");
+    assert_eq!(setup_form(&fixture).colours, ColourChoice::Random);
+    click(visual, "play-colours-first-white");
+    assert_eq!(setup_form(&fixture).colours, ColourChoice::FirstWhite);
+    click(visual, "play-first-engine");
+    {
+        let form = setup_form(&fixture);
+        let PlayerForm::Engine { binary, .. } = &form.first.player else {
+            panic!("engine expected");
+        };
+        assert_eq!(
+            binary.as_ref().map(|item| item.path.as_path()),
+            Some(std::path::Path::new("/engines/stockfish"))
+        );
+    }
+    click(visual, "play-first-engine-1");
+    click(visual, "play-first-strength-nodes");
+    type_into(visual, "play-first-strength-wrap", "500");
+    click(visual, "play-first-strength-time");
+    assert_eq!(setup_form(&fixture).first.name, "Player");
+    let form = setup_form(&fixture);
+    let PlayerForm::Engine { strength, .. } = &form.first.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::TimeControl);
+    click(visual, "play-first-strength-time-per-move");
+    type_into(visual, "play-first-strength-wrap", "250");
+    click(visual, "play-second-clock-unlimited");
+    assert_eq!(setup_form(&fixture).second.clock, ClockForm::Unlimited);
+    click(visual, "play-second-clock-timed");
+    assert!(matches!(
+        setup_form(&fixture).second.clock,
+        ClockForm::Timed { .. }
+    ));
+    type_into(visual, "play-second-clock-initial-wrap", "x");
+    assert_eq!(
+        field_error(&setup_form(&fixture), SetupField::SecondClock),
+        Some(SetupProblem::NotANumber)
+    );
+    type_into(visual, "play-second-clock-initial-wrap", "0");
+    type_into(visual, "play-second-clock-increment-wrap", "0");
+    assert!(matches!(
+        field_error(&setup_form(&fixture), SetupField::SecondClock),
+        Some(SetupProblem::InvalidClock(_))
+    ));
+    type_into(visual, "play-second-clock-initial-wrap", "60");
+    assert!(visual.debug_bounds("play-error-second-clock").is_none());
+    click(visual, "play-start-fen");
+    assert_eq!(setup_form(&fixture).start, StartForm::Fen(String::new()));
+    type_into(visual, "play-fen-wrap", "bad");
+    assert_eq!(
+        field_error(&setup_form(&fixture), SetupField::StartPosition),
+        Some(SetupProblem::InvalidFen)
+    );
+    type_into(visual, "play-fen-wrap", "8/8/8/8/8/8/8/K6k w - - 0 1");
+    assert!(visual.debug_bounds("play-error-start-position").is_none());
+    click(visual, "play-start-standard");
+    click(visual, "play-book-enabled");
+    type_into(visual, "play-book-path-wrap", "book.txt");
+    assert_eq!(
+        field_error(&setup_form(&fixture), SetupField::OpeningBook),
+        Some(SetupProblem::UnsupportedBookFormat)
+    );
+    type_into(visual, "play-book-path-wrap", "book.bin");
+    type_into(visual, "play-book-max-plies-wrap", "0");
+    assert_eq!(
+        field_error(&setup_form(&fixture), SetupField::OpeningBook),
+        Some(SetupProblem::ZeroMaxPlies)
+    );
+    type_into(visual, "play-book-max-plies-wrap", "40");
+    click(visual, "play-start-book");
+    assert_eq!(
+        field_error(&setup_form(&fixture), SetupField::StartPosition),
+        Some(SetupProblem::BookDoesNotDefineStart)
+    );
+    type_into(visual, "play-book-path-wrap", "book.pgn");
+    assert!(
+        visual.debug_bounds("play-error-start-position").is_none(),
+        "{:?} / {:?}",
+        setup_form(&fixture).book,
+        setup_form(&fixture).problems()
+    );
+    click(visual, "play-start-fen");
+    assert_eq!(
+        field_error(&setup_form(&fixture), SetupField::OpeningBook),
+        Some(SetupProblem::BookIsStartOnly)
+    );
+    click(visual, "play-start-standard");
+    click(visual, "play-book-enabled");
+    assert_eq!(setup_form(&fixture).book, BookForm::Disabled);
+    click(visual, "play-start-book");
+    assert_eq!(
+        field_error(&setup_form(&fixture), SetupField::OpeningBook),
+        Some(SetupProblem::MissingOpeningBook)
+    );
+    click(visual, "play-start-standard");
+    assert_eq!(
+        field_error(&setup_form(&fixture), SetupField::OpeningBook),
+        None
+    );
+}
+
+#[gpui::test]
+async fn setup_applies_clicked_book_path_limit_and_name_edits(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    click(visual, "play-book-enabled");
+    type_into(visual, "play-book-path-wrap", "book.bin");
+    type_into(visual, "play-book-max-plies-wrap", "12");
+    type_into(visual, "play-first-name-wrap", "Garry");
+    type_into(visual, "play-second-name-wrap", "Veselin");
+    let form = setup_form(&fixture);
+    assert_eq!(form.first.name, "Garry");
+    assert_eq!(form.second.name, "Veselin");
+    assert_eq!(
+        form.book,
+        BookForm::Enabled {
+            path: "book.bin".into(),
+            max_plies: "12".into()
+        }
+    );
+    assert_eq!(
+        form.settings().map(|settings| settings.start),
+        Some(kingfisher_app::play_engine::StartChoice::Standard)
+    );
+}
+
+#[gpui::test]
+async fn setup_unsupported_engine_binary_is_a_field_problem(cx: &mut TestAppContext) {
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/missing/engine")),
+    });
+    let (fixture, visual) = open(cx, Some(setup_snapshot(form)), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Choose an installed engine."]);
+    click(visual, "play-start-game");
+    assert!(visual.debug_bounds("play-start-summary").is_some());
+    assert!(
+        !fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::StartGame))
+    );
+}
+
+#[gpui::test]
+async fn game_shows_board_names_clocks_material_moves_and_status(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(running_game()), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &[
+            "Stockfish 17.1",
+            "Engine",
+            "Alice",
+            "00:12.3",
+            "Low time",
+            "01:30",
+            "+3",
+            "White leads by 3 points",
+            "1. e4",
+            "1... e5",
+            "Move 1. e4",
+            "Black to move",
+            "Take back",
+            "Resign",
+            "Abort",
+            "Flip board",
+        ],
+    );
+    assert!(visual.debug_bounds("enter-move-hit").is_some());
+    assert!(visual.debug_bounds("play-clock-white").is_some());
+    assert!(visual.debug_bounds("play-player-black").is_some());
+    assert!(visual.debug_bounds("play-result").is_none());
+    click(visual, "play-flip");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::Flip))
+    );
+    let snapshot = fixture.tab.borrow().snapshot.clone().unwrap();
+    let PlayScreen::Game(game) = snapshot.screen else {
+        panic!("game expected");
+    };
+    assert_eq!(game.bottom, Color::White);
+    assert!(focused_is_board(&fixture.view, visual));
+}
+
+fn focused_is_board(view: &Entity<PlayEngineView>, visual: &mut VisualTestContext) -> bool {
+    visual.update(|window, cx| {
+        let handle = view.read(cx).board_focus_handle(cx);
+        window.focused(cx).is_some_and(|focused| focused == handle)
+    })
+}
+
+#[gpui::test]
+async fn game_board_click_plays_person_move_and_focus_stays_on_board(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(active_game()), OpenOptions::default());
+    let board = bounds(visual, "enter-move-hit");
+    let side = f32::from(board.size.width);
+    let geometry = BoardGeometry::new(side, BoardOrientation::WhiteBottom);
+    let square_point = |name: &str| {
+        let square: Square = name.parse().unwrap_or(Square::A1);
+        let (x, y) = geometry.square_center(square).unwrap_or((0.0, 0.0));
+        point(board.origin.x + px(x), board.origin.y + px(y))
+    };
+    click_point(visual, square_point("e2"));
+    click_point(visual, square_point("e4"));
+    let moves: Vec<PlayAction> = fixture
+        .tab
+        .borrow()
+        .actions
+        .iter()
+        .filter(|action| matches!(action, PlayAction::PlayMove(_)))
+        .cloned()
+        .collect();
+    assert_eq!(moves.len(), 1);
+    let PlayAction::PlayMove(mv) = moves[0] else {
+        panic!("move expected");
+    };
+    assert_eq!(mv.from(), Some(Square::E2));
+    assert_eq!(mv.to(), Square::E4);
+    assert!(focused_is_board(&fixture.view, visual));
+}
+
+#[gpui::test]
+async fn game_takeback_abort_and_premove_controls_send_actions(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(running_game()), OpenOptions::default());
+    click(visual, "play-takeback");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::TakeBack))
+    );
+    assert!(focused_is_board(&fixture.view, visual));
+    click(visual, "play-abort");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::Abort))
+    );
+    assert!(focused_is_board(&fixture.view, visual));
+    let mut premove_snapshot = active_game();
+    let PlayScreen::Game(game) = &mut premove_snapshot.screen else {
+        panic!("game expected");
+    };
+    game.black.name = "Alice".into();
+    game.white.name = "Stockfish 17.1".into();
+    game.white.engine = true;
+    game.bottom = Color::Black;
+    game.state = GameState::EngineThinking {
+        side: Color::White,
+        paused: None,
+    };
+    game.premove_allowed = true;
+    game.resign_side = Some(Color::Black);
+    let (fixture, visual) = open(cx, Some(premove_snapshot), OpenOptions::default());
+    let board = bounds(visual, "enter-move-hit");
+    let side = f32::from(board.size.width);
+    let geometry = BoardGeometry::new(side, BoardOrientation::BlackBottom);
+    let square_point = |name: &str| {
+        let square: Square = name.parse().unwrap_or(Square::A1);
+        let (x, y) = geometry.square_center(square).unwrap_or((0.0, 0.0));
+        point(board.origin.x + px(x), board.origin.y + px(y))
+    };
+    click_point(visual, square_point("e7"));
+    click_point(visual, square_point("e5"));
+    assert!(fixture.tab.borrow().actions.iter().any(|action| {
+        matches!(action, PlayAction::QueuePremove(uci) if uci.to_string() == "e7e5")
+    }));
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Premove: e7e5", "Cancel premove"]);
+    click(visual, "play-cancel-premove");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::CancelPremove))
+    );
+    assert!(focused_is_board(&fixture.view, visual));
+}
+
+#[gpui::test]
+async fn resign_asks_a_question_and_buttons_and_escape_work(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(running_game()), OpenOptions::default());
+    click(visual, "play-resign");
+    assert!(visual.debug_bounds("play-resign-dialog").is_some());
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &[
+            "Resign the game?",
+            "Do you really want to resign?",
+            "Resign",
+            "Cancel",
+        ],
+    );
+    assert!(
+        !fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::Resign(_)))
+    );
+    click(visual, "play-resign-cancel");
+    assert!(visual.debug_bounds("play-resign-dialog").is_none());
+    assert!(
+        !fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::Resign(_)))
+    );
+    assert!(focused_is_board(&fixture.view, visual));
+    click(visual, "play-resign");
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    assert!(visual.debug_bounds("play-resign-dialog").is_none());
+    assert!(focused_is_board(&fixture.view, visual));
+    click(visual, "play-resign");
+    click(visual, "play-resign-confirm");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::Resign(Color::Black)))
+    );
+    assert!(visual.debug_bounds("play-resign-dialog").is_none());
+    assert!(focused_is_board(&fixture.view, visual));
+}
+
+#[gpui::test]
+async fn resign_dialog_buttons_are_reachable_with_tab(cx: &mut TestAppContext) {
+    let (_fixture, visual) = open(cx, Some(running_game()), OpenOptions::default());
+    click(visual, "play-resign");
+    let cancel = bounds(visual, "play-resign-cancel");
+    let confirm = bounds(visual, "play-resign-confirm");
+    assert!(cancel.origin.x < confirm.origin.x);
+    visual.simulate_keystrokes("tab");
+    draw(visual);
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Resign the game?"]);
+    visual.simulate_keystrokes("shift-tab");
+    draw(visual);
+    visual.simulate_keystrokes("space");
+    draw(visual);
+    assert!(visual.debug_bounds("play-resign-dialog").is_none());
+}
+
+#[gpui::test]
+async fn engine_failure_shows_message_and_offers_restart_and_end(cx: &mut TestAppContext) {
+    let mut snapshot = active_game();
+    let PlayScreen::Game(game) = &mut snapshot.screen else {
+        panic!("game expected");
+    };
+    game.white.name = "Stockfish 17.1".into();
+    game.white.engine = true;
+    game.state = GameState::EngineThinking {
+        side: Color::White,
+        paused: Some(EngineFailure::Engine(EngineError::Silent)),
+    };
+    game.resign_side = Some(Color::Black);
+    let (fixture, visual) = open(cx, Some(snapshot), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &[
+            "Stockfish 17.1: engine failed",
+            "The engine did not answer in time.",
+            "Restart the engine or end the game.",
+            "Restart engine",
+            "End game",
+        ],
+    );
+    click(visual, "play-restart-engine");
+    assert!(fixture.tab.borrow().actions.iter().any(|action| matches!(
+        action,
+        PlayAction::ResolveFailure(EngineFailureChoice::Restart)
+    )));
+    assert!(focused_is_board(&fixture.view, visual));
+    let mut snapshot = active_game();
+    let PlayScreen::Game(game) = &mut snapshot.screen else {
+        panic!("game expected");
+    };
+    game.white.name = "Stockfish 17.1".into();
+    game.white.engine = true;
+    game.state = GameState::EngineThinking {
+        side: Color::White,
+        paused: Some(EngineFailure::IllegalMove {
+            text: "e2e5".into(),
+        }),
+    };
+    let (fixture, visual) = open(cx, Some(snapshot), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["The engine returned an illegal move: e2e5"]);
+    click(visual, "play-end-game");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::ResolveFailure(EngineFailureChoice::End)))
+    );
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &["Black wins", "Engine failure", "Analyse", "Play again"],
+    );
+}
+
+#[gpui::test]
+async fn finished_game_shows_result_reason_and_actions(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(
+        cx,
+        Some(finished_game(GameResult::WhiteWins(WinReason::Checkmate))),
+        OpenOptions::default(),
+    );
+    let tree = a11y(visual);
+    assert_contains(&tree, &["White wins", "Checkmate", "Analyse", "Play again"]);
+    assert!(!fixture.view.read_with(visual, |view, _| {
+        view.commands(Language::English)
+            .iter()
+            .find(|item| item.id == CommandId::TakeBack)
+            .map(|item| item.enabled)
+            .unwrap_or(true)
+    }));
+    click(visual, "play-analyse");
+    assert_eq!(
+        fixture.events.borrow().as_slice(),
+        &[PlayEvent::OpenAnalysis]
+    );
+    click(visual, "play-play-again");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::PlayAgain))
+    );
+    assert!(focused_is_board(&fixture.view, visual));
+    let snapshot = fixture.tab.borrow().snapshot.clone().unwrap();
+    assert_eq!(snapshot.session, PlaySessionId::new(2));
+    let tree = a11y(visual);
+    assert_contains(&tree, &["White to move", "No moves yet."]);
+}
+
+#[gpui::test]
+async fn abort_shows_aborted_result_and_play_again_restarts(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(active_game()), OpenOptions::default());
+    click(visual, "play-abort");
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Game aborted", "The game was aborted."]);
+    click(visual, "play-play-again");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::PlayAgain))
+    );
+}
+
+#[gpui::test]
+async fn clock_redraws_only_at_the_next_visible_digit(cx: &mut TestAppContext) {
+    let tab = Rc::new(RefCell::new(TabState::new(Some(running_game()))));
+    {
+        let mut state = tab.borrow_mut();
+        state.tick = Some(Box::new(|snapshot| {
+            if let PlayScreen::Game(game) = &mut snapshot.screen {
+                if let Some(white) = &mut game.white_clock {
+                    white.remaining = Millis(12_000);
+                    white.text = "00:12.0".into();
+                }
+                game.next_clock_change = Some(Millis(1000));
+            }
+        }));
+    }
+    let fixture = open_existing(cx, Rc::clone(&tab), OpenOptions::default());
+    assert_eq!(tick_count(&fixture.tab), 0);
+    visual_advance(fixture.visual, Duration::from_millis(99));
+    assert_eq!(tick_count(&fixture.tab), 0);
+    visual_advance(fixture.visual, Duration::from_millis(1));
+    assert_eq!(tick_count(&fixture.tab), 1);
+    let snapshot = fixture.tab.borrow().snapshot.clone().unwrap();
+    let PlayScreen::Game(game) = snapshot.screen else {
+        panic!("game expected");
+    };
+    assert_eq!(game.white_clock.unwrap().text, "00:12.0");
+    visual_advance(fixture.visual, Duration::from_millis(999));
+    assert_eq!(tick_count(&fixture.tab), 1);
+    visual_advance(fixture.visual, Duration::from_millis(1));
+    assert_eq!(tick_count(&fixture.tab), 2);
+}
+
+struct FixtureWithVisual<'a> {
+    tab: Rc<RefCell<TabState>>,
+    view: Entity<PlayEngineView>,
+    visual: &'a mut VisualTestContext,
+}
+
+fn open_existing<'a>(
+    cx: &'a mut TestAppContext,
+    tab: Rc<RefCell<TabState>>,
+    options: OpenOptions,
+) -> FixtureWithVisual<'a> {
+    install(cx, options.dark);
+    let view_access = access(Rc::clone(&tab));
+    let (view, visual) = cx.add_window_view(move |_, cx| PlayEngineView::new(view_access, cx));
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| {
+        window.refresh();
+        window.activate_window();
+    });
+    visual.run_until_parked();
+    draw(visual);
+    visual.simulate_resize(size(px(options.width), px(options.height)));
+    for _ in 0..4 {
+        draw(visual);
+    }
+    FixtureWithVisual { tab, view, visual }
+}
+
+fn tick_count(tab: &Rc<RefCell<TabState>>) -> usize {
+    tab.borrow()
+        .actions
+        .iter()
+        .filter(|action| matches!(action, PlayAction::Tick))
+        .count()
+}
+
+fn visual_advance(visual: &mut VisualTestContext, duration: Duration) {
+    visual.executor().advance_clock(duration);
+    visual.run_until_parked();
+    draw(visual);
+}
+
+#[gpui::test]
+async fn old_clock_timer_is_ignored_after_a_new_game_session(cx: &mut TestAppContext) {
+    let tab = Rc::new(RefCell::new(TabState::new(Some(running_game()))));
+    let fixture = open_existing(cx, Rc::clone(&tab), OpenOptions::default());
+    let mut next = running_game();
+    next.session = PlaySessionId::new(2);
+    if let PlayScreen::Game(game) = &mut next.screen {
+        game.next_clock_change = Some(Millis(1000));
+    }
+    tab.borrow_mut().snapshot = Some(next);
+    fixture
+        .view
+        .update(fixture.visual, |view, cx| view.reload(cx));
+    draw(fixture.visual);
+    visual_advance(fixture.visual, Duration::from_millis(100));
+    assert_eq!(tick_count(&tab), 0);
+}
+
+#[gpui::test]
+async fn keyboard_f_flips_the_board_and_is_ignored_in_setup(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(active_game()), OpenOptions::default());
+    visual.simulate_keystrokes("f");
+    draw(visual);
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::Flip))
+    );
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    visual.simulate_keystrokes("f");
+    draw(visual);
+    assert!(
+        !fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::Flip))
+    );
+}
+
+#[gpui::test]
+async fn action_error_is_shown_and_can_be_dismissed(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(running_game()), OpenOptions::default());
+    fixture.tab.borrow_mut().error = Some(PlayError::GameOver);
+    click(visual, "play-takeback");
+    let tree = a11y(visual);
+    assert_contains(&tree, &["The game is already over.", "Dismiss"]);
+    click(visual, "play-action-error-dismiss");
+    assert!(visual.debug_bounds("play-action-error").is_none());
+}
+
+#[gpui::test]
+async fn setup_tab_order_reaches_all_controls_with_roles_and_labels(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &[
+            "\"role\": \"TextInput\"",
+            "\"role\": \"Button\"",
+            "\"role\": \"CheckBox\"",
+            "\"role\": \"Heading\"",
+            "Name of the first side",
+            "Name of the second side",
+            "Base time of the first side in seconds",
+            "Start game",
+        ],
+    );
+    let mut seen = BTreeSet::new();
+    visual.update(|window, cx| {
+        let focus = fixture.view.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        for _ in 0..40 {
+            window.focus_next(cx);
+            if let Some(focused) = window.focused(cx) {
+                seen.insert(format!("{focused:?}"));
+            }
+        }
+    });
+    assert!(seen.len() >= 20, "visited only {} stops", seen.len());
+}
+
+#[gpui::test]
+async fn game_tab_order_reaches_board_and_buttons(cx: &mut TestAppContext) {
+    let (_fixture, visual) = open(cx, Some(running_game()), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["\"role\": \"Button\"", "Chess board"]);
+    let mut seen = BTreeSet::new();
+    visual.update(|window, cx| {
+        for _ in 0..12 {
+            window.focus_next(cx);
+            if let Some(focused) = window.focused(cx) {
+                seen.insert(format!("{focused:?}"));
+            }
+        }
+    });
+    assert!(seen.len() >= 5, "visited only {} stops", seen.len());
+}
+
+#[gpui::test]
+async fn layout_and_command_helpers_cover_wide_stacked_and_commands(_cx: &mut TestAppContext) {
+    let theme = Theme::default();
+    for (width, height, stacked, expected) in
+        [(1280.0, 820.0, false, 644.0), (700.0, 600.0, true, 216.0)]
+    {
+        let layout = BoardLayout {
+            width,
+            height,
+            stacked,
+        };
+        let actual = board_side_for(&layout, &theme);
+        assert!((actual - expected).abs() < 0.1, "{actual} vs {expected}");
+    }
+    let setup = default_setup();
+    assert!(command_enabled(CommandId::StartGame, Some(&setup)));
+    assert!(command_enabled(CommandId::InstallEngine, Some(&setup)));
+    assert!(!command_enabled(CommandId::Flip, Some(&setup)));
+    assert_eq!(command_key(CommandId::Flip), "F");
+    assert_eq!(
+        command_name(CommandId::StartGame, Language::English),
+        "Start game"
+    );
+    assert_eq!(
+        command_name(CommandId::StartGame, Language::German),
+        "Partie starten"
+    );
+    let game = running_game();
+    for id in [
+        CommandId::Flip,
+        CommandId::TakeBack,
+        CommandId::Resign,
+        CommandId::Abort,
+    ] {
+        assert!(command_enabled(id, Some(&game)), "{id:?}");
+    }
+    assert!(!command_enabled(CommandId::CancelPremove, Some(&game)));
+    let over = finished_game(GameResult::Draw(
+        kingfisher_app::play_engine::DrawReason::Agreement,
+    ));
+    assert!(command_enabled(CommandId::Analyse, Some(&over)));
+    assert!(command_enabled(CommandId::PlayAgain, Some(&over)));
+    assert!(!command_enabled(CommandId::Resign, Some(&over)));
+    assert!(!command_enabled(CommandId::Flip, None));
+}
+
+#[gpui::test]
+async fn responsive_layout_stacks_below_nine_hundred_pixels(cx: &mut TestAppContext) {
+    let (_fixture, visual) = open(
+        cx,
+        Some(running_game()),
+        OpenOptions {
+            dark: false,
+            width: 700.0,
+            height: 600.0,
+        },
+    );
+    assert!(
+        visual.debug_bounds("play-game-stacked").is_some(),
+        "view={:?} game={:?} stacked={:?} wide={:?} panel={:?}",
+        visual.debug_bounds("play-engine-view"),
+        visual.debug_bounds("play-game"),
+        visual.debug_bounds("play-game-stacked"),
+        visual.debug_bounds("play-game-wide"),
+        visual.debug_bounds("play-panel")
+    );
+    assert!(visual.debug_bounds("play-moves-box").is_some());
+    let (_fixture, visual) = open(cx, Some(running_game()), OpenOptions::default());
+    assert!(visual.debug_bounds("play-game-wide").is_some());
+}
+
+#[test]
+fn setup_form_edit_and_error_helpers_cover_every_branch() {
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::SetColours(ColourChoice::FirstBlack));
+    assert_eq!(form.colours, ColourChoice::FirstBlack);
+    form.apply(SetupEdit::SetSideName(SideSlot::Second, "Bob".into()));
+    form.apply(SetupEdit::SetClockMode(
+        SideSlot::First,
+        ClockMode::Unlimited,
+    ));
+    form.apply(SetupEdit::SetClockInitial(
+        SideSlot::First,
+        "ignored".into(),
+    ));
+    form.apply(SetupEdit::SetClockIncrement(
+        SideSlot::First,
+        "ignored".into(),
+    ));
+    form.apply(SetupEdit::SetStrengthValue(
+        SideSlot::First,
+        "ignored".into(),
+    ));
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::Nodes,
+    ));
+    form.apply(SetupEdit::UsePerson(SideSlot::First));
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::Nodes,
+    ));
+    form.apply(SetupEdit::SetStrengthValue(
+        SideSlot::First,
+        "ignored".into(),
+    ));
+    form.apply(SetupEdit::SetFen("ignored".into()));
+    form.apply(SetupEdit::SetBookPath("ignored".into()));
+    form.apply(SetupEdit::SetBookMaxPlies("ignored".into()));
+    assert_eq!(form.second.name, "Bob");
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/a")),
+    });
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/b")),
+    });
+    let PlayerForm::Engine {
+        binary, strength, ..
+    } = &form.first.player
+    else {
+        panic!("engine expected");
+    };
+    assert_eq!(
+        binary.as_ref().map(|item| item.path.as_path()),
+        Some(std::path::Path::new("/b"))
+    );
+    assert_eq!(strength.kind, StrengthKind::Depth);
+    assert_eq!(strength.value, "24");
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "0".into()));
+    assert_eq!(
+        field_error(&form, SetupField::FirstPlayer),
+        Some(SetupProblem::ZeroStrength)
+    );
+    assert!(form.setup("2026.12.30".into()).is_err());
+    assert!(form.settings().is_none());
+    for field in [
+        SetupField::FirstPlayer,
+        SetupField::SecondPlayer,
+        SetupField::FirstClock,
+        SetupField::SecondClock,
+        SetupField::StartPosition,
+        SetupField::OpeningBook,
+        SetupField::Date,
+    ] {
+        let error = SetupError {
+            field,
+            problem: SetupProblem::EmptyName,
+        };
+        assert!(!setup_error_text(Language::English, &error).is_empty());
+        assert!(!setup_error_text(Language::German, &error).is_empty());
+    }
+    for problem in [
+        SetupProblem::EmptyName,
+        SetupProblem::NameTooLong,
+        SetupProblem::ControlCharacter,
+        SetupProblem::EmptyEnginePath,
+        SetupProblem::InvalidOption,
+        SetupProblem::ZeroStrength,
+        SetupProblem::NotANumber,
+        SetupProblem::NumberTooLarge,
+        SetupProblem::InvalidClock(kingfisher_app::play_engine::ClockError::InvalidControl),
+        SetupProblem::InvalidFen,
+        SetupProblem::Chess960OutOfRange,
+        SetupProblem::EmptyDate,
+        SetupProblem::EmptyBookPath,
+        SetupProblem::UnsupportedBookFormat,
+        SetupProblem::ZeroMaxPlies,
+        SetupProblem::MissingOpeningBook,
+        SetupProblem::BookDoesNotDefineStart,
+        SetupProblem::BookIsStartOnly,
+        SetupProblem::ClockRequiredForTimeControl,
+    ] {
+        assert!(!setup_problem_text(Language::English, &problem).is_empty());
+        assert!(!setup_problem_text(Language::German, &problem).is_empty());
+    }
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/a")),
+    });
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::Nodes,
+    ));
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "0".into()));
+    assert_eq!(
+        field_error(&form, SetupField::FirstPlayer),
+        Some(SetupProblem::ZeroStrength)
+    );
+}
+
+#[test]
+fn error_translation_covers_play_errors_failures_and_results() {
+    use kingfisher_app::play_engine::{
+        BookError, BookFault, DrawReason, EngineFailure, PlayError, SetupError,
+    };
+    use kingfisher_app::run_engine::OptionRejection;
+    let path = std::path::PathBuf::from("book.bin");
+    let failures = vec![
+        EngineFailure::NoMove,
+        EngineFailure::IllegalMove {
+            text: "e2e5".into(),
+        },
+        EngineFailure::Engine(EngineError::NotFound(path.clone())),
+        EngineFailure::Engine(EngineError::NotExecutable(path.clone())),
+        EngineFailure::Engine(EngineError::NotAnEngine),
+        EngineFailure::Engine(EngineError::Cancelled),
+        EngineFailure::Engine(EngineError::Silent),
+        EngineFailure::Engine(EngineError::Crashed {
+            stderr: vec![],
+            stdout: vec![],
+        }),
+        EngineFailure::Engine(EngineError::RejectedOption {
+            name: "Threads".into(),
+            reason: OptionRejection::WrongType,
+        }),
+        EngineFailure::Engine(EngineError::RejectedOption {
+            name: "Threads".into(),
+            reason: OptionRejection::OutOfRange,
+        }),
+        EngineFailure::Engine(EngineError::RejectedOption {
+            name: "Threads".into(),
+            reason: OptionRejection::InvalidChoice,
+        }),
+        EngineFailure::Engine(EngineError::RejectedOption {
+            name: "Threads".into(),
+            reason: OptionRejection::InvalidText,
+        }),
+        EngineFailure::Engine(EngineError::InvalidRequest),
+        EngineFailure::Book(BookFault::Missing(path.clone())),
+        EngineFailure::Book(BookFault::Empty(path.clone())),
+        EngineFailure::Book(BookFault::Broken {
+            path: path.clone(),
+            entry: 2,
+        }),
+        EngineFailure::Book(BookFault::IllegalMove {
+            path: path.clone(),
+            entry: 3,
+        }),
+        EngineFailure::Book(BookFault::Unreadable(path.clone())),
+        EngineFailure::Unavailable,
+    ];
+    for failure in &failures {
+        for language in [Language::English, Language::German] {
+            assert!(!engine_failure_text(language, failure).is_empty());
+        }
+    }
+    let book_errors = vec![
+        BookError::NotFound(path.clone()),
+        BookError::Empty(path.clone()),
+        BookError::BrokenEntry {
+            path: path.clone(),
+            entry: 1,
+            problem: kingfisher_app::play_engine::BookEntryProblem::InvalidGame,
+        },
+        BookError::IllegalMove {
+            path: path.clone(),
+            entry: 2,
+        },
+        BookError::IsDirectory(path.clone()),
+        BookError::NotAFile(path.clone()),
+        BookError::PermissionDenied(path.clone()),
+        BookError::Io {
+            path: path.clone(),
+            source: std::io::Error::other("x"),
+        },
+        BookError::NotUtf8(path.clone()),
+        BookError::UnsupportedFormat(path.clone()),
+        BookError::PolyglotSize {
+            path: path.clone(),
+            size: 17,
+        },
+        BookError::NotPolyglot(path.clone()),
+        BookError::NoStartPosition(path.clone()),
+    ];
+    let setup_error = SetupError {
+        field: SetupField::FirstPlayer,
+        problem: SetupProblem::EmptyName,
+    };
+    let errors = vec![
+        PlayError::Setup(setup_error),
+        PlayError::EngineStart {
+            side: Color::White,
+            source: EngineError::Silent,
+        },
+        PlayError::NotStarted,
+        PlayError::AlreadyStarted,
+        PlayError::GameOver,
+        PlayError::NotPlayersTurn,
+        PlayError::NotEngineTurn,
+        PlayError::EnginePaused,
+        PlayError::IllegalMove,
+        PlayError::InvalidPremove,
+        PlayError::PremoveNotAllowed,
+        PlayError::NoPremove,
+        PlayError::DrawOfferNotAllowed,
+        PlayError::DrawOfferPending,
+        PlayError::NoDrawOffer,
+        PlayError::CannotAcceptOwnDrawOffer,
+        PlayError::NothingToTakeBack,
+        PlayError::TakebackOutOfRange {
+            target: 1,
+            moves: 2,
+            minimum: 0,
+        },
+        PlayError::NotSideToMove { side: Color::White },
+        PlayError::DrawNotClaimable,
+        PlayError::NoEngineFailure,
+        PlayError::History,
+        PlayError::Clock(kingfisher_app::play_engine::ClockError::InvalidControl),
+        PlayError::Edit(kingfisher_domain::edit_tree::EditError::RootNotRemovable),
+    ];
+    for error in &errors {
+        let problem = play_error_problem(Language::English, error);
+        assert!(!problem.message.is_empty());
+        assert!(!problem.action.is_empty());
+        assert!(
+            !play_error_problem(Language::German, error)
+                .message
+                .is_empty()
+        );
+    }
+    for book in book_errors {
+        let error = PlayError::Book(book);
+        assert!(
+            !play_error_problem(Language::English, &error)
+                .message
+                .is_empty()
+        );
+        assert!(
+            !play_error_problem(Language::German, &error)
+                .message
+                .is_empty()
+        );
+    }
+    let results = [
+        GameResult::WhiteWins(WinReason::Checkmate),
+        GameResult::WhiteWins(WinReason::Timeout),
+        GameResult::WhiteWins(WinReason::Resignation),
+        GameResult::WhiteWins(WinReason::Abandonment),
+        GameResult::BlackWins(WinReason::IllegalMove),
+        GameResult::Draw(DrawReason::Stalemate),
+        GameResult::Draw(DrawReason::InsufficientMaterial),
+        GameResult::Draw(DrawReason::ThreefoldRepetition),
+        GameResult::Draw(DrawReason::FivefoldRepetition),
+        GameResult::Draw(DrawReason::FiftyMoveRule),
+        GameResult::Draw(DrawReason::SeventyFiveMoveRule),
+        GameResult::Draw(DrawReason::Agreement),
+        GameResult::Draw(DrawReason::TimeoutCannotMate),
+        GameResult::Aborted,
+    ];
+    for result in results {
+        for language in [Language::English, Language::German] {
+            assert!(!result_outcome_text(language, result).is_empty());
+            assert!(!result_reason_text(language, result).is_empty());
+        }
+    }
+    assert_eq!(
+        command_enabled(CommandId::CancelPremove, Some(&running_with_premove())),
+        true
+    );
+    assert_eq!(
+        command_enabled(CommandId::RestartEngine, Some(&paused_game())),
+        true
+    );
+}
+
+fn running_with_premove() -> PlaySnapshot {
+    let mut snapshot = running_game();
+    let PlayScreen::Game(game) = &mut snapshot.screen else {
+        panic!("game expected");
+    };
+    game.premove = Some("e7e5".parse().unwrap_or(shakmaty::uci::UciMove::Null));
+    snapshot
+}
+
+fn paused_game() -> PlaySnapshot {
+    let mut snapshot = active_game();
+    let PlayScreen::Game(game) = &mut snapshot.screen else {
+        panic!("game expected");
+    };
+    game.state = GameState::EngineThinking {
+        side: Color::White,
+        paused: Some(EngineFailure::Unavailable),
+    };
+    snapshot
+}
+
+#[test]
+fn field_input_helpers_cover_names_values_and_edits() {
+    assert_eq!(
+        super::build_inputs::edit_for(FieldInput::Fen, "fen".into()),
+        SetupEdit::SetFen("fen".into())
+    );
+    let _ = FieldInput::FirstName;
+}

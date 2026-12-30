@@ -26,10 +26,7 @@ pub(super) fn validate_setup(setup: &GameSetup) -> Result<(), SetupError> {
 }
 
 /// Checks one field of `setup` on its own.
-pub(super) fn validate_setup_field(
-    setup: &GameSetup,
-    field: SetupField,
-) -> Result<(), SetupError> {
+pub(super) fn validate_setup_field(setup: &GameSetup, field: SetupField) -> Result<(), SetupError> {
     match field {
         SetupField::FirstPlayer => validate_side(SetupField::FirstPlayer, &setup.first),
         SetupField::SecondPlayer => validate_side(SetupField::SecondPlayer, &setup.second),

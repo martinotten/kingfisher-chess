@@ -154,7 +154,9 @@ impl PlayGame {
         let black_clock = times
             .black
             .map(|millis| clock_face(millis, active == Some(Color::Black)));
-        let next_clock_change = active.and_then(|side| remaining_for(times, side)).map(delay_until_change);
+        let next_clock_change = active
+            .and_then(|side| remaining_for(times, side))
+            .map(delay_until_change);
         GameSnapshot {
             state: state.clone(),
             white: player_of(&self.core.setup.white),
@@ -162,7 +164,8 @@ impl PlayGame {
             position: self.core.position.clone(),
             last_move,
             moves,
-            material: kingfisher_domain::count_material::count_material(&self.core.position).advantage,
+            material: kingfisher_domain::count_material::count_material(&self.core.position)
+                .advantage,
             white_clock,
             black_clock,
             next_clock_change,
@@ -212,7 +215,9 @@ fn active_clock(state: &GameState) -> Option<Color> {
         GameState::WhoseTurn(side) => Some(*side),
         GameState::EngineThinking { side, paused: None } => Some(*side),
         GameState::SettingUp
-        | GameState::EngineThinking { paused: Some(_), .. }
+        | GameState::EngineThinking {
+            paused: Some(_), ..
+        }
         | GameState::Over(_) => None,
     }
 }
@@ -231,7 +236,9 @@ fn premove_allowed(
 ) -> bool {
     match state {
         GameState::SettingUp | GameState::Over(_) => return false,
-        GameState::EngineThinking { paused: Some(_), .. } => return false,
+        GameState::EngineThinking {
+            paused: Some(_), ..
+        } => return false,
         GameState::WhoseTurn(_) | GameState::EngineThinking { paused: None, .. } => {}
     }
     let white_engine = matches!(setup.white.player, SidePlayer::Engine(_));
@@ -246,12 +253,13 @@ fn premove_allowed(
 fn resign_side(state: &GameState, setup: &super::resolve_setup::ResolvedSetup) -> Option<Color> {
     match state {
         GameState::SettingUp | GameState::Over(_) => None,
-        GameState::WhoseTurn(side)
-        | GameState::EngineThinking { side, .. } => Some(match (&setup.white.player, &setup.black.player) {
-            (SidePlayer::Person, SidePlayer::Engine(_)) => Color::White,
-            (SidePlayer::Engine(_), SidePlayer::Person) => Color::Black,
-            _ => *side,
-        }),
+        GameState::WhoseTurn(side) | GameState::EngineThinking { side, .. } => {
+            Some(match (&setup.white.player, &setup.black.player) {
+                (SidePlayer::Person, SidePlayer::Engine(_)) => Color::White,
+                (SidePlayer::Engine(_), SidePlayer::Person) => Color::Black,
+                _ => *side,
+            })
+        }
     }
 }
 

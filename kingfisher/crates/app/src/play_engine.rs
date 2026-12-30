@@ -54,12 +54,12 @@ pub use choose_book_start::{BookStart, choose_book_start, list_book_starts};
 pub use choose_random::RandomSource;
 pub use collect_events::GameEvents;
 pub use compute_book_hash::polyglot_hash;
+pub use describe_clock::ClockFace;
 pub use describe_game::{
     BackgroundEvent, BookFault, BookMove, BookReply, DrawReason, EngineFailure,
     EngineFailureChoice, EngineReply, GameEvent, GameResult, GameState, GameUpdate, SearchToken,
     Takeback, WinReason,
 };
-pub use describe_clock::ClockFace;
 pub use describe_setup::{
     BookFormat, BookSetup, ColourChoice, EnginePlayer, GameSetup, SidePlayer, SideSetup,
     StartChoice, Strength,

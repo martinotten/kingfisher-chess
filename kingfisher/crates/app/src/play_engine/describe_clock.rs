@@ -86,9 +86,7 @@ fn parse_fraction(text: &str) -> Result<u64, SetupProblem> {
     if text.is_empty() || text.len() > 3 || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(SetupProblem::NotANumber);
     }
-    let mut millis = text
-        .parse::<u64>()
-        .map_err(|_| SetupProblem::NotANumber)?;
+    let mut millis = text.parse::<u64>().map_err(|_| SetupProblem::NotANumber)?;
     for _ in text.len()..3 {
         millis *= 10;
     }
