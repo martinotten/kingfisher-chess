@@ -52,6 +52,13 @@ pub(crate) fn encode_legal_move(legal: &MoveList, target: Move) -> Result<u8, St
     u8::try_from(before).map_err(|_| StoreError::InvalidMove)
 }
 
+/// Returns the legal moves in the same key order as the move bytes.
+pub(crate) fn ordered_legal_moves(position: &Chess) -> Vec<Move> {
+    let mut legal: Vec<Move> = position.legal_moves().iter().copied().collect();
+    legal.sort_unstable_by_key(|candidate| move_key(*candidate));
+    legal
+}
+
 /// Selects the legal move with exactly `byte` moves before it in key order.
 pub(crate) fn decode_move(position: &Chess, byte: u8) -> Result<Move, StoreError> {
     let mut legal = position.legal_moves();

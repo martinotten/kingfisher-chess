@@ -363,6 +363,51 @@ fn cancelling_the_index_phase_keeps_all_games_and_a_repeat_completes_the_index()
 }
 
 #[test]
+fn deleted_last_games_never_release_their_id_or_skip_the_index() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("ids.duckdb");
+    create_database(&db);
+    let first = source(dir.path(), "first.pgn", "[White \"A\"]\n\n1. e4 *");
+    let mut events = Vec::new();
+    import(&db, &[first], &Cancel::new(), &mut events).unwrap();
+    assert_eq!(scalar(&db, "SELECT MAX(id) FROM games;"), 1);
+    {
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute_batch("DELETE FROM positions; DELETE FROM games; CHECKPOINT;")
+            .unwrap();
+    }
+    let second = source(dir.path(), "second.pgn", "[White \"B\"]\n\n1. d4 *");
+    import(&db, &[second], &Cancel::new(), &mut events).unwrap();
+    assert_eq!(scalar(&db, "SELECT MAX(id) FROM games;"), 2);
+    assert_eq!(
+        scalar(&db, "SELECT COUNT(*) FROM positions WHERE game_id = 2;"),
+        2
+    );
+    let outcome = open_database(&db).unwrap();
+    assert_eq!(outcome.database().position_index_boundary().unwrap(), 2);
+}
+
+#[test]
+fn a_missing_highest_id_marker_falls_back_to_games_and_boundary() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("legacy-id.duckdb");
+    create_database(&db);
+    {
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute_batch("UPDATE db_info SET value = '0' WHERE name = 'highest_game_id'; UPDATE db_info SET value = '7' WHERE name = 'positions_through_game'; CHECKPOINT;")
+            .unwrap();
+    }
+    let file = source(dir.path(), "game.pgn", "[White \"C\"]\n\n1. c4 *");
+    let mut events = Vec::new();
+    import(&db, &[file], &Cancel::new(), &mut events).unwrap();
+    assert_eq!(scalar(&db, "SELECT MAX(id) FROM games;"), 8);
+    let outcome = open_database(&db).unwrap();
+    assert_eq!(outcome.database().position_index_boundary().unwrap(), 8);
+}
+
+#[test]
 fn a_missing_index_is_completed_by_the_public_function_without_reimporting() {
     let dir = tempdir().unwrap();
     let db = dir.path().join("complete-index.duckdb");
@@ -1050,6 +1095,10 @@ fn cancelled_replay_and_append_leave_the_index_unchanged() {
         Err(ImportGamesError::Cancelled)
     );
     connection.execute_batch("ROLLBACK;").unwrap();
+    let count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM positions;", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
 }
 
 #[test]

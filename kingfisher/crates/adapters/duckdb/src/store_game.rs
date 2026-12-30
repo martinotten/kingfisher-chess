@@ -12,6 +12,7 @@ mod encode_tags;
 mod error;
 mod load_game;
 mod read_columns;
+mod read_row;
 mod replay_game;
 mod save_game;
 mod sort_moves;
@@ -21,5 +22,11 @@ mod tests;
 
 pub use describe_game::{NO_MOVE_BYTE, StoredColumns, StoredGame, StoredPosition, StoredRow};
 pub use error::StoreError;
-pub(crate) use replay_game::{IndexReplay, ReplayScratch};
+pub(crate) use read_row::{
+    CANDIDATE_ROW_COLUMNS, STORED_ROW_COLUMNS, read_candidate_row, read_stored_row,
+};
+pub(crate) use replay_game::{
+    IndexReplay, ReplayFields, ReplayScratch, walk_replay_fields, walk_stored_row,
+};
 pub use save_game::{encode_parsed_tree, encode_plain_pgn, position_hash};
+pub(crate) use sort_moves::ordered_legal_moves;
