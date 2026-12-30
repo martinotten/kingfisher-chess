@@ -8,7 +8,7 @@ use kingfisher_app::filter_games::{FoldMode, fold_mode_for_text, normalize_searc
 
 use std::time::{Duration, Instant};
 
-use super::cancel_running_sql::QueryInterrupt;
+use super::cancel_running_sql::{QueryInterrupt, should_interrupt};
 use super::{interruptible, normalized_sql, read_fold_mode};
 use kingfisher_app::run_jobs::Cancel;
 
@@ -160,6 +160,14 @@ fn a_slow_sql_query_is_interrupted_by_cancellation() {
         &Connection::open_in_memory().unwrap(),
         &cancelled,
     ));
+}
+
+#[test]
+fn an_interrupt_never_fires_after_its_guard_stopped() {
+    assert!(!should_interrupt(true, true));
+    assert!(!should_interrupt(true, false));
+    assert!(!should_interrupt(false, false));
+    assert!(should_interrupt(false, true));
 }
 
 fn fold_database(path: &std::path::Path, stored: Option<&str>, white: &str) {
