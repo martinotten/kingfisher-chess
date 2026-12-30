@@ -442,6 +442,22 @@ fn check_damage_events(events: &[ImportEvent], paths: &[PathBuf]) {
 }
 
 #[test]
+fn many_damaged_games_report_only_the_first_thousand_details() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("many-damaged.duckdb");
+    create_database(&db);
+    let mut text = String::new();
+    for index in 0..1500 {
+        text.push_str(&format!("[Event \"{index}\"]\n\n1. e4 Ke4 *\n\n"));
+    }
+    let file = source(dir.path(), "many-damaged.pgn", &text);
+    let mut events = Vec::new();
+    let summary = import(&db, &[file], &Cancel::new(), &mut events).unwrap();
+    assert_eq!(summary.damaged_games, 1500);
+    assert_eq!(damage_events(&events).len(), 1000);
+}
+
+#[test]
 fn compressed_sources_import_and_damaged_compressed_sources_fail() {
     let dir = tempdir().unwrap();
     let text = "[White \"Compressed\"]\n[Black \"B\"]\n\n1. e4 e5 *\n";

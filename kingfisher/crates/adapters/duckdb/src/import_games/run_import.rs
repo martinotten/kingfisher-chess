@@ -13,6 +13,8 @@ use super::read_games::GameStream;
 use super::write_batch::{self, BatchWriter, ImportStats};
 use crate::open_database::{OpenError, OpenOutcome, open_database};
 
+const MAX_DAMAGE_EVENTS: u64 = 1000;
+
 /// Imports PGN sources into a DuckDB database.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DuckDbImporter;
@@ -117,12 +119,14 @@ impl RunState<'_> {
                 continue;
             };
             self.stats.damaged_games = self.stats.damaged_games.saturating_add(1);
-            (self.on_event)(ImportEvent::Damaged(Damage {
-                source: source.to_path_buf(),
-                game: game.index,
-                byte_offset: game.offset,
-                kind,
-            }));
+            if self.stats.damaged_games <= MAX_DAMAGE_EVENTS {
+                (self.on_event)(ImportEvent::Damaged(Damage {
+                    source: source.to_path_buf(),
+                    game: game.index,
+                    byte_offset: game.offset,
+                    kind,
+                }));
+            }
         }
     }
 }
