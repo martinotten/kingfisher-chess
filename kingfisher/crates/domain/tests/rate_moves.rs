@@ -1,15 +1,14 @@
 //! Win chance, accuracy, move quality, game phases and chart series.
 
 use kingfisher_domain::game_tree::Glyph;
-use kingfisher_domain::position_score::{Score, Wdl};
+use kingfisher_domain::position_score::{Score, Wdl, WinChance};
 use kingfisher_domain::rate_moves::{
     Accuracy, Centipawns, ChartMode, ChartPoint, ChartSeries, GamePhase, GamePhases, GameRating,
     INITIAL_EVAL, MoveContext, MoveQuality, PlotValue, RankedMove, RatedMove, TerminalKind,
-    WinChance, annotation_for_glyph, annotations_from_glyphs, build_chart_series,
-    calculate_accuracy, calculate_centipawn_loss, calculate_win_chance, count_majors_and_minors,
-    detect_game_phases, gradient_offset, harmonic_mean, has_sparse_backrank, judge_move, mean,
-    measure_mixedness, mixedness_region_score, normalize_score, rate_game, rate_move,
-    white_win_chance,
+    annotation_for_glyph, annotations_from_glyphs, build_chart_series, calculate_accuracy,
+    calculate_centipawn_loss, calculate_win_chance, count_majors_and_minors, detect_game_phases,
+    gradient_offset, harmonic_mean, has_sparse_backrank, judge_move, mean, measure_mixedness,
+    mixedness_region_score, normalize_score, rate_game, rate_move,
 };
 use proptest::prelude::*;
 use shakmaty::{CastlingMode, Chess, Color, PositionError, fen::Fen};
@@ -1075,13 +1074,4 @@ proptest! {
         prop_assert!((0.0..=100.0).contains(&accuracy));
         prop_assert!(calculate_centipawn_loss(previous, next, mover).unwrap().value() >= 0.0);
     }
-}
-
-#[test]
-fn white_win_chance_takes_mates_and_unresolved_mates() {
-    assert_eq!(white_win_chance(Score::Centipawns(0)).value(), 50.0);
-    assert!(white_win_chance(Score::Centipawns(-100)).value() < 50.0);
-    assert!(white_win_chance(Score::Mate(3)).value() > 97.0);
-    assert!(white_win_chance(Score::Mate(-3)).value() < 3.0);
-    assert_eq!(white_win_chance(Score::Mate(0)).value(), 50.0);
 }

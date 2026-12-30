@@ -4,8 +4,6 @@ use std::collections::BTreeMap;
 
 use shakmaty::{Move, Square};
 
-use kingfisher_domain::rate_moves::white_win_chance;
-
 use crate::run_engine::SearchLine;
 
 /// One engine line as consumed by the arrow builder.
@@ -22,7 +20,7 @@ impl EvalLine {
     pub fn from_search_line(line: &SearchLine) -> Self {
         Self {
             pv: line.pv.clone(),
-            win_chance: white_win_chance(line.score).value(),
+            win_chance: line.score.white_win_chance().value(),
         }
     }
 }
@@ -111,10 +109,10 @@ pub fn arrows_for_lines(
         let Some(best) = lines.first() else {
             continue;
         };
-        let best_chance = white_win_chance(best.score).value();
+        let best_chance = best.score.white_win_chance().value();
         let lines: Vec<EvalLine> = lines
             .iter()
-            .filter(|line| within_arrow_cutoff(best_chance, white_win_chance(line.score).value()))
+            .filter(|line| within_arrow_cutoff(best_chance, line.score.white_win_chance().value()))
             .map(EvalLine::from_search_line)
             .collect();
         lines_by_slot.insert(slot, lines);

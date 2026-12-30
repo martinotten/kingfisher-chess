@@ -1,8 +1,8 @@
 //! Network adapters for Lichess and Chess.com accounts.
 
-mod await_callback;
-mod call_services;
-mod keep_token;
+mod request_account;
+mod store_token;
+mod wait_callback;
 
 #[cfg(test)]
 mod tests;
@@ -11,8 +11,8 @@ use std::fmt;
 
 use crate::allow_network::HttpClient;
 
-pub use await_callback::LoopbackServer;
-pub use keep_token::{DEFAULT_SERVICE, KeyringVault};
+pub use store_token::{DEFAULT_SERVICE, KeyringVault};
+pub use wait_callback::LoopbackServer;
 
 /// Account transport backed by the shared HTTP client.
 pub struct ConnectAccountClient {

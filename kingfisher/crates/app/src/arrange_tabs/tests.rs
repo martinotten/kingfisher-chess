@@ -1,0 +1,399 @@
+use std::path::PathBuf;
+
+use kingfisher_domain::edit_tree::Revision;
+use kingfisher_domain::parse_pgn::parse_game;
+
+use super::*;
+use crate::edit_game::{DatabasePlace, EditedGame, GameOrigin, Orientation};
+use crate::open_game::{FilePlace, FileStamp, GameKey};
+
+struct Fixture {
+    tabs: Tabs,
+    first: TabId,
+}
+
+fn fixture() -> Fixture {
+    let tabs = Tabs::new();
+    let first = tabs.active().unwrap();
+    Fixture { tabs, first }
+}
+
+fn file_place(path: &str, index: usize) -> FilePlace {
+    FilePlace {
+        path: PathBuf::from(path),
+        index,
+        key: GameKey::of_text("1. e4 *"),
+        stamp: FileStamp::new(1, Some(2), [3; 32]),
+    }
+}
+
+fn pending(path: &str, index: usize, unsaved: bool) -> TabContent {
+    TabContent::pending(PendingGame {
+        pgn: "1. e4 *".into(),
+        origin: GameOrigin::File(file_place(path, index)),
+        orientation: Orientation::Black,
+        selected: vec![0],
+        unsaved,
+        issue: None,
+        needs_hash: false,
+    })
+}
+
+fn file_game(path: &str, index: usize) -> TabContent {
+    TabContent::game(EditedGame::from_restored(
+        parse_game("1. e4 *").tree,
+        GameOrigin::File(file_place(path, index)),
+        false,
+    ))
+}
+
+fn ghost_id() -> TabId {
+    let mut other = Tabs::new();
+    let mut last = other.open_new(TabContent::Start);
+    for _ in 0..5 {
+        last = other.open_new(TabContent::Start);
+    }
+    last
+}
+
+#[test]
+fn new_tabs_start_with_one_active_start_tab() {
+    let fixture = fixture();
+    assert_eq!(fixture.tabs.len(), 1);
+    assert!(!fixture.tabs.is_empty());
+    assert_eq!(fixture.tabs.active(), Some(fixture.first));
+    assert_eq!(fixture.tabs.active_tab().unwrap().title(), &TabTitle::Start);
+    assert!(matches!(
+        fixture.tabs.active_tab().unwrap().content(),
+        TabContent::Start
+    ));
+}
+
+#[test]
+fn start_tab_has_stable_id_and_language_free_title() {
+    let fixture = fixture();
+    let tab = fixture.tabs.active_tab().unwrap();
+    assert_eq!(tab.id(), fixture.first);
+    assert!(!tab.content().is_unsaved());
+    assert_eq!(fixture.first.get(), 1);
+    assert_eq!(fixture.first.to_string(), "1");
+    assert!(tab.content().as_game().is_none());
+    assert!(tab.content().as_pending().is_none());
+}
+
+#[test]
+fn tabs_get_fresh_ids_and_reopened_tabs_never_reuse_an_id() {
+    let mut fixture = fixture();
+    let second = fixture.tabs.open_new(TabContent::Start);
+    let third = fixture.tabs.open_new(TabContent::Start);
+    assert_ne!(fixture.first, second);
+    assert_ne!(second, third);
+    assert_eq!(fixture.tabs.active(), Some(third));
+    fixture
+        .tabs
+        .tab_mut(second)
+        .unwrap()
+        .set_title(TabTitle::NewGame);
+    assert_eq!(
+        fixture.tabs.tab(second).unwrap().title(),
+        &TabTitle::NewGame
+    );
+    assert_eq!(
+        fixture.tabs.close(third).unwrap(),
+        CloseOutcome::Closed(vec![third])
+    );
+    let reopened = fixture.tabs.reopen_closed().unwrap();
+    assert_ne!(reopened, third);
+    assert_eq!(fixture.tabs.closed_count(), 0);
+    assert!(fixture.tabs.reopen_closed().is_none());
+}
+
+#[test]
+fn closing_active_tabs_selects_the_neighbour_or_none_when_empty() {
+    let mut fixture = fixture();
+    let second = fixture.tabs.open_new(TabContent::Start);
+    let third = fixture.tabs.open_new(TabContent::Start);
+    fixture.tabs.close(second).unwrap();
+    assert_eq!(fixture.tabs.active(), Some(third));
+    fixture.tabs.close(third).unwrap();
+    assert_eq!(fixture.tabs.active(), Some(fixture.first));
+    fixture.tabs.close(fixture.first).unwrap();
+    assert_eq!(fixture.tabs.active(), None);
+    assert!(fixture.tabs.is_empty());
+    assert!(fixture.tabs.next_tab().is_none());
+    assert!(fixture.tabs.previous_tab().is_none());
+}
+
+#[test]
+fn closing_a_changed_tab_needs_a_decision_and_discard_closes_it() {
+    let mut fixture = fixture();
+    let game = EditedGame::from_restored(parse_game("1. e4 *").tree, GameOrigin::New, true);
+    let changed = fixture.tabs.open_new(TabContent::game(game));
+    assert!(fixture.tabs.tab(changed).unwrap().content().is_unsaved());
+    assert_eq!(
+        fixture.tabs.close(changed).unwrap(),
+        CloseOutcome::NeedsDecision(vec![changed])
+    );
+    fixture.tabs.close_discard(changed).unwrap();
+    assert!(fixture.tabs.tab(changed).is_none());
+    assert_eq!(fixture.tabs.closed_count(), 1);
+}
+
+#[test]
+fn pending_tabs_keep_their_content_through_close_and_reopen() {
+    let mut fixture = fixture();
+    let id = fixture.tabs.open_new(pending("games.pgn", 0, true));
+    assert!(fixture.tabs.tab(id).unwrap().is_pending());
+    assert_eq!(
+        fixture.tabs.close(id).unwrap(),
+        CloseOutcome::NeedsDecision(vec![id])
+    );
+    fixture.tabs.close_discard(id).unwrap();
+    let reopened = fixture.tabs.reopen_closed().unwrap();
+    assert_ne!(reopened, id);
+    assert!(fixture.tabs.tab(reopened).unwrap().is_pending());
+    let stored = fixture
+        .tabs
+        .tab(reopened)
+        .unwrap()
+        .content()
+        .as_pending()
+        .unwrap();
+    assert_eq!(stored.pgn, "1. e4 *");
+    assert_eq!(stored.origin, GameOrigin::File(file_place("games.pgn", 0)));
+    assert!(stored.unsaved);
+}
+
+#[test]
+fn clean_pending_tabs_close_without_a_decision() {
+    let mut fixture = fixture();
+    let id = fixture.tabs.open_new(pending("clean.pgn", 0, false));
+    assert_eq!(
+        fixture.tabs.close(id).unwrap(),
+        CloseOutcome::Closed(vec![id])
+    );
+}
+
+#[test]
+fn close_others_checks_all_changed_tabs_first_then_closes_in_one_step() {
+    let mut fixture = fixture();
+    let clean = fixture.tabs.open_new(TabContent::Start);
+    let changed_game = EditedGame::from_restored(parse_game("1. e4 *").tree, GameOrigin::New, true);
+    let changed = fixture.tabs.open_new(TabContent::game(changed_game));
+    assert_eq!(
+        fixture.tabs.close_others(clean).unwrap(),
+        CloseOutcome::NeedsDecision(vec![changed])
+    );
+    let closed = fixture.tabs.close_others_discard(clean).unwrap();
+    assert_eq!(closed.len(), 2);
+    assert_eq!(fixture.tabs.active(), Some(clean));
+    assert_eq!(
+        fixture.tabs.close_others(clean).unwrap(),
+        CloseOutcome::Closed(Vec::new())
+    );
+}
+
+#[test]
+fn close_others_on_clean_tabs_keeps_target_active_and_remembers_closed() {
+    let mut fixture = fixture();
+    let second = fixture.tabs.open_new(TabContent::Start);
+    let third = fixture.tabs.open_new(TabContent::Start);
+    fixture.tabs.activate(second).unwrap();
+    assert_eq!(
+        fixture.tabs.close_others(second).unwrap(),
+        CloseOutcome::Closed(vec![fixture.first, third])
+    );
+    assert_eq!(fixture.tabs.len(), 1);
+    assert_eq!(fixture.tabs.active(), Some(second));
+    assert_eq!(fixture.tabs.closed_count(), 2);
+}
+
+#[test]
+fn closed_history_is_bounded_and_keeps_the_most_recent_tabs() {
+    let mut fixture = fixture();
+    for _ in 0..CLOSED_LIMIT + 5 {
+        let id = fixture.tabs.open_new(TabContent::Start);
+        fixture.tabs.close(id).unwrap();
+    }
+    assert_eq!(fixture.tabs.closed_count(), CLOSED_LIMIT);
+}
+
+#[test]
+fn reorder_moves_tabs_and_rejects_invalid_positions() {
+    let mut fixture = fixture();
+    let second = fixture.tabs.open_new(TabContent::Start);
+    let third = fixture.tabs.open_new(TabContent::Start);
+    fixture.tabs.activate(second).unwrap();
+    fixture.tabs.reorder(third, 0).unwrap();
+    let order: Vec<TabId> = fixture.tabs.tabs().iter().map(Tab::id).collect();
+    assert_eq!(order, vec![third, fixture.first, second]);
+    assert_eq!(fixture.tabs.active(), Some(second));
+    assert!(matches!(
+        fixture.tabs.reorder(third, 9),
+        Err(ArrangeTabsError::InvalidPosition(9))
+    ));
+}
+
+#[test]
+fn unknown_tab_ids_are_rejected_by_selection_operations() {
+    let mut fixture = fixture();
+    let ghost = ghost_id();
+    assert!(matches!(
+        fixture.tabs.reorder(ghost, 0),
+        Err(ArrangeTabsError::UnknownTab(_))
+    ));
+    assert!(matches!(
+        fixture.tabs.activate(ghost),
+        Err(ArrangeTabsError::UnknownTab(_))
+    ));
+}
+
+#[test]
+fn unknown_tab_ids_are_rejected_by_close_operations() {
+    let mut fixture = fixture();
+    let ghost = ghost_id();
+    assert!(matches!(
+        fixture.tabs.close(ghost),
+        Err(ArrangeTabsError::UnknownTab(_))
+    ));
+    assert!(matches!(
+        fixture.tabs.close_discard(ghost),
+        Err(ArrangeTabsError::UnknownTab(_))
+    ));
+    assert!(matches!(
+        fixture.tabs.close_others(ghost),
+        Err(ArrangeTabsError::UnknownTab(_))
+    ));
+    assert!(matches!(
+        fixture.tabs.close_others_discard(ghost),
+        Err(ArrangeTabsError::UnknownTab(_))
+    ));
+}
+
+#[test]
+fn next_and_previous_cycle_and_wrap_around() {
+    let mut fixture = fixture();
+    let second = fixture.tabs.open_new(TabContent::Start);
+    let third = fixture.tabs.open_new(TabContent::Start);
+    assert_eq!(fixture.tabs.next_tab(), Some(fixture.first));
+    assert_eq!(fixture.tabs.next_tab(), Some(second));
+    assert_eq!(fixture.tabs.previous_tab(), Some(fixture.first));
+    assert_eq!(fixture.tabs.previous_tab(), Some(third));
+    assert_eq!(fixture.tabs.active(), Some(third));
+}
+
+#[test]
+fn opening_an_already_open_file_game_activates_that_tab() {
+    let mut fixture = fixture();
+    let first = fixture.tabs.open(file_game("games.pgn", 0));
+    fixture.tabs.reorder(first, 0).unwrap();
+    fixture.tabs.activate(fixture.first).unwrap();
+    let duplicate = fixture.tabs.open(file_game("games.pgn", 0));
+    assert_eq!(duplicate, first);
+    assert_eq!(fixture.tabs.active(), Some(first));
+    assert_eq!(fixture.tabs.len(), 2);
+    let other = fixture.tabs.open(file_game("games.pgn", 1));
+    assert_ne!(other, first);
+    assert_eq!(
+        fixture.tabs.tab(first).unwrap().title(),
+        &TabTitle::File {
+            path: PathBuf::from("games.pgn"),
+            index: 0
+        }
+    );
+    assert_eq!(
+        fixture.tabs.tab(other).unwrap().title(),
+        &TabTitle::File {
+            path: PathBuf::from("games.pgn"),
+            index: 1
+        }
+    );
+    let pending_same = fixture.tabs.open(pending("games.pgn", 1, false));
+    assert_eq!(pending_same, other);
+}
+
+#[test]
+fn reopening_a_closed_file_game_opens_its_own_tab_even_when_open_elsewhere() {
+    let mut fixture = fixture();
+    let first = fixture.tabs.open_new(file_game("games.pgn", 0));
+    fixture.tabs.close(first).unwrap();
+    let reopened_copy = fixture.tabs.open(file_game("games.pgn", 0));
+    let reopened_closed = fixture.tabs.reopen_closed().unwrap();
+    assert_ne!(reopened_closed, reopened_copy);
+    assert_ne!(reopened_closed, first);
+    assert_eq!(fixture.tabs.len(), 3);
+}
+
+#[test]
+fn tab_content_reports_unsaved_state_for_start_games_and_pending() {
+    let start = TabContent::Start;
+    assert!(!start.is_unsaved());
+    let clean = TabContent::game(EditedGame::new());
+    assert!(!clean.is_unsaved());
+    let dirty = TabContent::game(EditedGame::from_restored(
+        parse_game("1. e4 *").tree,
+        GameOrigin::New,
+        true,
+    ));
+    assert!(dirty.is_unsaved());
+    assert!(!pending("a.pgn", 0, false).is_unsaved());
+    assert!(pending("a.pgn", 0, true).is_unsaved());
+    let mut fixture = fixture();
+    let id = fixture.tabs.open(file_game("db.pgn", 0));
+    let game = fixture
+        .tabs
+        .tab_mut(id)
+        .unwrap()
+        .content_mut()
+        .as_game_mut()
+        .unwrap();
+    game.mark_saved(Revision::from(0));
+    assert!(!game.is_unsaved());
+    let mut start_content = TabContent::Start;
+    assert!(start_content.as_game_mut().is_none());
+    assert!(start_content.as_pending_mut().is_none());
+    let pending_content = fixture.tabs.tab_mut(fixture.first).unwrap().content_mut();
+    assert!(pending_content.as_pending_mut().is_none());
+}
+
+#[test]
+fn pending_content_can_be_edited_through_as_pending_mut_and_replaced() {
+    let mut fixture = fixture();
+    let id = fixture.tabs.open_new(pending("games.pgn", 0, false));
+    if let Some(stored) = fixture
+        .tabs
+        .tab_mut(id)
+        .unwrap()
+        .content_mut()
+        .as_pending_mut()
+    {
+        stored.unsaved = true;
+    }
+    assert!(fixture.tabs.tab(id).unwrap().content().is_unsaved());
+    fixture.tabs.replace_content(id, TabContent::Start).unwrap();
+    assert!(!fixture.tabs.tab(id).unwrap().is_pending());
+}
+
+#[test]
+fn default_tabs_and_missing_active_accessors_are_safe() {
+    let tabs = Tabs::default();
+    assert_eq!(tabs.len(), 1);
+    assert!(tabs.active_tab().is_some());
+    let mut empty = Tabs::new();
+    empty.clear();
+    assert!(empty.active_tab().is_none());
+    assert_eq!(TabTitle::for_origin(&GameOrigin::New), TabTitle::NewGame);
+    assert_eq!(
+        TabTitle::for_origin(&GameOrigin::Database(DatabasePlace {
+            path: PathBuf::from("db.duckdb"),
+            game_id: 7,
+        })),
+        TabTitle::Database {
+            path: PathBuf::from("db.duckdb"),
+            game_id: 7
+        }
+    );
+    let mut reopened = Tabs::new();
+    let new_id = reopened.open_new(TabContent::Start);
+    assert!(new_id.get() > 1);
+}

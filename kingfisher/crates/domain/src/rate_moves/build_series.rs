@@ -3,12 +3,10 @@
 use shakmaty::{Chess, Color, Position};
 
 use crate::game_tree::Glyph;
-use crate::position_score::{Score, Wdl};
+use crate::position_score::{Score, Wdl, WinChance};
 
 use super::RatedMove;
-use super::calculate_scores::{
-    Centipawns, WinChance, calculate_win_chance, normalize_score, resolve_score,
-};
+use super::calculate_scores::{Centipawns, calculate_win_chance, normalize_score, resolve_score};
 use super::detect_phases::{GamePhases, detect_game_phases};
 use super::grade_move::{MoveQuality, annotations_from_glyphs};
 

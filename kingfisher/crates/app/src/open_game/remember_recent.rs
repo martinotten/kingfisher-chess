@@ -1,0 +1,93 @@
+//! Bounded recent file list stored through the remember-choice rule.
+
+use std::path::{Path, PathBuf};
+
+use crate::remember_choice::{Choice, ChoiceStore, StoreError};
+
+use super::port::GameFileReader;
+
+/// Key under which the recent file list is stored.
+pub const RECENT_KEY: &str = "open_game.recent_files";
+
+/// Maximum number of remembered files.
+pub const RECENT_LIMIT: usize = 10;
+
+/// A recent file with whether it can currently be opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentEntry {
+    /// Stored path.
+    pub path: PathBuf,
+    /// Whether the path is currently a regular file.
+    pub available: bool,
+}
+
+/// A bounded, most-recent-first list of PGN files.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RecentFiles {
+    paths: Vec<PathBuf>,
+}
+
+impl RecentFiles {
+    /// Reads the list from `store`. The flag is true when an unreadable or
+    /// invalid stored value was replaced by the default.
+    pub fn load(store: &dyn ChoiceStore) -> (Self, bool) {
+        let (paths, replaced) = choice().read(store);
+        (Self { paths }, replaced)
+    }
+
+    /// Stores the list.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`StoreError`] when the store refuses the write.
+    pub fn save(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        choice().write(store, &self.paths)
+    }
+
+    /// Moves `path` to the front, deduplicating it and trimming to the limit.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`StoreError`] when the store refuses the write.
+    pub fn record(&mut self, path: PathBuf, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        self.paths.retain(|candidate| candidate != &path);
+        self.paths.insert(0, path);
+        self.paths.truncate(RECENT_LIMIT);
+        self.save(store)
+    }
+
+    /// Removes `path` from the list.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`StoreError`] when the store refuses the write.
+    pub fn remove(&mut self, path: &Path, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        self.paths.retain(|candidate| candidate != path);
+        self.save(store)
+    }
+
+    /// Stored paths in display order.
+    pub fn paths(&self) -> &[PathBuf] {
+        &self.paths
+    }
+
+    /// Entries in display order, with missing files kept but marked unavailable.
+    ///
+    /// This performs one blocking file check per path through `port` and must
+    /// only be called from a background job, never on the UI thread.
+    pub fn entries(&self, port: &dyn GameFileReader) -> Vec<RecentEntry> {
+        self.paths
+            .iter()
+            .map(|path| RecentEntry {
+                path: path.clone(),
+                available: port.is_file(path),
+            })
+            .collect()
+    }
+}
+
+fn choice() -> Choice<Vec<PathBuf>> {
+    Choice::new(RECENT_KEY, |paths: &Vec<PathBuf>| {
+        paths.len() <= RECENT_LIMIT && paths.iter().all(|path| !path.as_os_str().is_empty())
+    })
+}

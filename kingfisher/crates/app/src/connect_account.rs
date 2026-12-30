@@ -1,12 +1,12 @@
 //! Lichess and Chess.com accounts, sign-in and incremental game downloads.
 
-mod begin_sign_in;
 mod build_urls;
-mod download_games;
 mod error;
+mod fetch_games;
 mod parse_account;
 mod port;
 mod resume_download;
+mod start_sign_in;
 
 #[cfg(test)]
 mod tests;
@@ -110,7 +110,7 @@ pub struct DownloadReport {
 
 /// A sign-in waiting for the browser callback.
 pub struct PendingSignIn {
-    start: begin_sign_in::OAuthStart,
+    start: start_sign_in::OAuthStart,
     page: CallbackPage,
     callback: Box<dyn OAuthCallback>,
     http: Arc<dyn AccountHttp>,
@@ -145,7 +145,7 @@ impl PendingSignIn {
             page,
         };
         let params = callback.wait(request, cancel.clone()).await?;
-        if !begin_sign_in::state_matches(&params.state, &start.state) {
+        if !start_sign_in::state_matches(&params.state, &start.state) {
             return Err(AccountError::OAuthStateMismatch);
         }
         if cancel.is_cancelled() {
@@ -238,7 +238,7 @@ impl AccountFlow {
         username: Option<&str>,
         page: CallbackPage,
     ) -> Result<PendingSignIn, AccountError> {
-        let (start, callback) = begin_sign_in::begin(self.loopback.as_ref(), username)?;
+        let (start, callback) = start_sign_in::begin(self.loopback.as_ref(), username)?;
         Ok(PendingSignIn {
             start,
             page,
@@ -386,10 +386,10 @@ impl AccountFlow {
         validate_username(&session.profile.username)?;
         match session.provider {
             Provider::Lichess => {
-                download_games::download_lichess(self.http.as_ref(), session, options).await
+                fetch_games::download_lichess(self.http.as_ref(), session, options).await
             }
             Provider::ChessCom => {
-                download_games::download_chess_com(self.http.as_ref(), session, options).await
+                fetch_games::download_chess_com(self.http.as_ref(), session, options).await
             }
         }
     }

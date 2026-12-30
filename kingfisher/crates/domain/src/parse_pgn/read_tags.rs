@@ -17,6 +17,16 @@ pub(super) enum HeaderFailure {
     UnsupportedVariant { offset: usize },
 }
 
+/// Reads the tag pairs at the start of one game, stopping at the movetext.
+///
+/// The returned tags include start-position tags derived the same way
+/// [`parse_game`](super::parse_game) derives them, so they equal the tags of
+/// the parsed game.
+pub fn read_tags(text: &str) -> Vec<Tag> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    read_header(text).tags
+}
+
 pub(super) fn read_header(text: &str) -> Header {
     let mut state = HeaderState::default();
     let mut line_blank = true;

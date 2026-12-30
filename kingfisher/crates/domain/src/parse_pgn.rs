@@ -15,6 +15,7 @@ mod read_text;
 mod split_games;
 
 pub use parse_game::{parse_game, parse_pgn};
+pub use read_tags::read_tags;
 pub use read_text::decode_text;
 pub use split_games::split_games;
 

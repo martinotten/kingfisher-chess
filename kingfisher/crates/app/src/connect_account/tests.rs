@@ -701,14 +701,14 @@ fn secrets_are_redacted_from_debug_output() {
 #[test]
 fn challenge_for_hashes_the_verifier_and_state_matches_constant_time() {
     assert_eq!(
-        begin_sign_in::challenge_for("test-verifier"),
+        start_sign_in::challenge_for("test-verifier"),
         "JBbiqONGWPaAmwXk_8bT6UnlPfrn65D32eZlJS-zGG0"
     );
-    assert!(begin_sign_in::state_matches("same", "same"));
-    assert!(!begin_sign_in::state_matches("same", "diff"));
-    assert!(!begin_sign_in::state_matches("aa", "bb"));
-    assert!(!begin_sign_in::state_matches("short", "longer"));
-    assert!(begin_sign_in::state_matches("", ""));
+    assert!(start_sign_in::state_matches("same", "same"));
+    assert!(!start_sign_in::state_matches("same", "diff"));
+    assert!(!start_sign_in::state_matches("aa", "bb"));
+    assert!(!start_sign_in::state_matches("short", "longer"));
+    assert!(start_sign_in::state_matches("", ""));
 }
 
 #[tokio::test]
@@ -814,7 +814,7 @@ async fn pending_sign_in_passes_state_and_page_and_exchanges_code() {
         assert_eq!(exchanges[0].url, LICHESS_TOKEN_URL);
         assert_eq!(exchanges[0].code, "auth-code");
         assert_eq!(
-            begin_sign_in::challenge_for(&exchanges[0].code_verifier),
+            start_sign_in::challenge_for(&exchanges[0].code_verifier),
             challenge
         );
         assert_eq!(exchanges[0].code_verifier.len(), 43);
@@ -1246,7 +1246,7 @@ async fn dropping_a_download_future_keeps_completed_games_and_no_partial_one() {
 #[tokio::test]
 async fn tracker_rejects_an_oversized_single_game_without_writing_it() {
     let sink = Arc::new(FakeSink::default());
-    let tracker = download_games::TrackingSink::with_limit(sink.clone(), None, 32);
+    let tracker = fetch_games::TrackingSink::with_limit(sink.clone(), None, 32);
     let error = tracker.write(GAME_ONE.as_bytes()).unwrap_err();
     assert_eq!(error, AccountError::GameTooLarge);
     assert!(sink.writes.lock().unwrap().is_empty());

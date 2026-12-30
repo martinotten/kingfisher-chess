@@ -1,8 +1,6 @@
 //! Pure values the UI uses for the evaluation bar.
 
 use kingfisher_domain::position_score::Score;
-use kingfisher_domain::rate_moves::white_win_chance;
-
 /// White's point of view of one score for the evaluation bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BarEvaluation {
@@ -15,7 +13,7 @@ pub struct BarEvaluation {
 /// Converts a White-perspective score into values for the evaluation bar.
 pub fn evaluate_bar(score: Score) -> BarEvaluation {
     let white_percent = match score {
-        Score::Centipawns(_) => white_win_chance(score).value() as f32,
+        Score::Centipawns(_) => score.white_win_chance().value() as f32,
         Score::Mate(mate) if mate > 0 => 100.0,
         Score::Mate(_) => 0.0,
     };

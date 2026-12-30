@@ -26,8 +26,8 @@ use kingfisher_app::connect_account::{
 };
 use kingfisher_app::run_jobs::Cancel;
 
-use super::await_callback::{CallbackQuery, parse_callback};
-use super::keep_token::{delete_token, load_token, store_token};
+use super::store_token::{delete_token, load_token, store_token};
+use super::wait_callback::{CallbackQuery, parse_callback};
 use super::{ConnectAccountClient, DEFAULT_SERVICE, KeyringVault, LoopbackServer};
 use crate::allow_network::tests::{Reply, TestServer};
 
