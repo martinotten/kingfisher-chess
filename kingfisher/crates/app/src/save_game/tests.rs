@@ -1,0 +1,1129 @@
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use kingfisher_domain::edit_tree::Revision;
+use kingfisher_domain::parse_pgn::{parse_game, parse_pgn, split_games};
+
+use super::*;
+use crate::open_game::{FilePlace, FileStamp, FileText, GameKey};
+use crate::remember_choice::{ChoiceStore, MemoryStore};
+
+fn stamp_for(bytes: &[u8]) -> FileStamp {
+    let mut hash = [0_u8; 32];
+    for (index, byte) in bytes.iter().enumerate() {
+        hash[index % 32] ^= byte.wrapping_mul((index as u8).wrapping_add(1));
+    }
+    FileStamp::new(bytes.len() as u64, Some(1), hash)
+}
+
+#[derive(Clone)]
+struct FakeFile {
+    bytes: Vec<u8>,
+    stamp: FileStamp,
+}
+
+#[derive(Default)]
+struct FakePort {
+    files: Mutex<HashMap<PathBuf, FakeFile>>,
+    readonly: Mutex<HashSet<PathBuf>>,
+    fail_io: Mutex<HashSet<PathBuf>>,
+    race: Mutex<HashSet<PathBuf>>,
+    plans: Mutex<Vec<SavePlan>>,
+    active: AtomicUsize,
+    max_active: AtomicUsize,
+}
+
+impl FakePort {
+    fn insert(&self, path: &str, bytes: Vec<u8>) -> FileStamp {
+        let stamp = stamp_for(&bytes);
+        self.files
+            .lock()
+            .unwrap()
+            .insert(PathBuf::from(path), FakeFile { bytes, stamp });
+        stamp
+    }
+
+    fn remove(&self, path: &str) {
+        self.files.lock().unwrap().remove(Path::new(path));
+    }
+
+    fn bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.files
+            .lock()
+            .unwrap()
+            .get(Path::new(path))
+            .map(|file| file.bytes.clone())
+    }
+
+    fn stamp(&self, path: &str) -> Option<FileStamp> {
+        self.files
+            .lock()
+            .unwrap()
+            .get(Path::new(path))
+            .map(|file| file.stamp)
+    }
+
+    fn mark_readonly(&self, path: &str) {
+        self.readonly.lock().unwrap().insert(PathBuf::from(path));
+    }
+
+    fn mark_fail_io(&self, path: &str) {
+        self.fail_io.lock().unwrap().insert(PathBuf::from(path));
+    }
+
+    fn mark_race(&self, path: &str) {
+        self.race.lock().unwrap().insert(PathBuf::from(path));
+    }
+
+    fn plans(&self) -> Vec<SavePlan> {
+        self.plans.lock().unwrap().clone()
+    }
+}
+
+impl SaveFilePort for FakePort {
+    fn read_file(&self, path: &Path) -> Result<Option<ReadFile>, SaveGameError> {
+        if self.fail_io.lock().unwrap().contains(path) {
+            return Err(SaveGameError::Io {
+                path: path.to_path_buf(),
+                source: std::io::Error::other("read failed"),
+            });
+        }
+        Ok(self.files.lock().unwrap().get(path).map(|file| ReadFile {
+            bytes: file.bytes.clone(),
+            stamp: file.stamp,
+        }))
+    }
+
+    fn write_file(&self, plan: &SavePlan) -> Result<WrittenFile, SaveGameError> {
+        let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_active.fetch_max(active, Ordering::SeqCst);
+        for _ in 0..20 {
+            thread::yield_now();
+        }
+        let outcome = self.attempt_write(plan);
+        self.active.fetch_sub(1, Ordering::SeqCst);
+        outcome
+    }
+}
+
+impl FakePort {
+    fn attempt_write(&self, plan: &SavePlan) -> Result<WrittenFile, SaveGameError> {
+        let path = plan.path.clone();
+        if self.fail_io.lock().unwrap().contains(&path) {
+            return Err(SaveGameError::Io {
+                path,
+                source: std::io::Error::other("write failed"),
+            });
+        }
+        if self.readonly.lock().unwrap().contains(&path) {
+            return Err(SaveGameError::ReadOnly(path));
+        }
+        if self.race.lock().unwrap().remove(&path) {
+            return Err(SaveGameError::ChangedElsewhere(path));
+        }
+        let mut files = self.files.lock().unwrap();
+        match &plan.expectation {
+            PlanExpectation::CreateNew if files.contains_key(&path) => {
+                return Err(SaveGameError::AlreadyExists(path));
+            }
+            PlanExpectation::Replace { expected } => {
+                let matches = files
+                    .get(&path)
+                    .is_some_and(|file| file.stamp.has_same_content(expected));
+                if !matches {
+                    return Err(SaveGameError::ChangedElsewhere(path));
+                }
+            }
+            PlanExpectation::CreateNew => {}
+        }
+        let stamp = stamp_for(&plan.bytes);
+        files.insert(
+            path.clone(),
+            FakeFile {
+                bytes: plan.bytes.clone(),
+                stamp,
+            },
+        );
+        self.plans.lock().unwrap().push(plan.clone());
+        Ok(WrittenFile { path, stamp })
+    }
+}
+
+fn place_for(port: &FakePort, path: &str, index: usize) -> FilePlace {
+    let read = port.read_file(Path::new(path)).unwrap().unwrap();
+    let file = FileText::decode(Path::new(path), read.bytes, read.stamp).unwrap();
+    let ranges = split_games(file.text());
+    let slice = file.text().get(ranges[index].clone()).unwrap();
+    FilePlace {
+        path: PathBuf::from(path),
+        index,
+        key: GameKey::of_text(slice),
+        stamp: read.stamp,
+    }
+}
+
+fn expect_saved(outcome: SaveOutcome) -> SavedGame {
+    match outcome {
+        SaveOutcome::Saved(saved) => saved,
+        SaveOutcome::NeedsDecision(error) => panic!("expected saved, got {error:?}"),
+    }
+}
+
+fn expect_decision(outcome: SaveOutcome) -> SaveGameError {
+    match outcome {
+        SaveOutcome::NeedsDecision(error) => error,
+        SaveOutcome::Saved(saved) => panic!("expected decision, got {saved:?}"),
+    }
+}
+
+fn service() -> SaveService {
+    SaveService::new()
+}
+
+fn multi_source() -> Vec<u8> {
+    let mut source = vec![0xef, 0xbb, 0xbf];
+    source.extend_from_slice(
+        b"[Event \"One\"]\r\n[White \"A\"]\r\n\r\n1. e4 e5 *\r\n\r\n[Event \"Two\"]\r\n[White \"B\"]\r\n\r\n1. d4 d5 *\r\n\r\n[Event \"Three\"]\r\n[White \"C\"]\r\n\r\n1. c4 c5 *\r\n",
+    );
+    source
+}
+
+fn saved_in_place_fixture() -> (FakePort, SavedGame, Vec<u8>) {
+    let port = FakePort::default();
+    let original = multi_source();
+    port.insert("games.pgn", original);
+    let place = place_for(&port, "games.pgn", 1);
+    let pgn = "[Event \"Edited\"]\n[White \"E\"]\n\n1. Nf3 Nf6 *".to_owned();
+    let saved = expect_saved(
+        service()
+            .save(&port, SaveRequest::in_place(place, pgn, Revision::from(3)))
+            .unwrap(),
+    );
+    let updated = port.bytes("games.pgn").unwrap();
+    (port, saved, updated)
+}
+
+#[test]
+fn in_place_keeps_bom_and_untouched_games_byte_identical() {
+    let (_, _, updated) = saved_in_place_fixture();
+    let text = std::str::from_utf8(&updated[3..]).unwrap();
+    assert!(updated.starts_with(&[0xef, 0xbb, 0xbf]));
+    let first = "[Event \"One\"]\r\n[White \"A\"]\r\n\r\n1. e4 e5 *\r\n\r\n";
+    let third = "[Event \"Three\"]\r\n[White \"C\"]\r\n\r\n1. c4 c5 *\r\n";
+    assert!(text.starts_with(first));
+    assert!(text.ends_with(third));
+}
+
+#[test]
+fn in_place_uses_the_file_line_ending_and_reports_revision_and_place() {
+    let (port, saved, updated) = saved_in_place_fixture();
+    let text = std::str::from_utf8(&updated[3..]).unwrap();
+    let first = "[Event \"One\"]\r\n[White \"A\"]\r\n\r\n1. e4 e5 *\r\n\r\n";
+    let third = "[Event \"Three\"]\r\n[White \"C\"]\r\n\r\n1. c4 c5 *\r\n";
+    let middle = &text[first.len()..text.len() - third.len()];
+    assert_eq!(
+        middle,
+        "[Event \"Edited\"]\r\n[White \"E\"]\r\n\r\n1. Nf3 Nf6 *\r\n\r\n"
+    );
+    assert_eq!(saved.revision, Revision::from(3));
+    assert_eq!(saved.place.index, 1);
+    assert_eq!(
+        saved.place.key,
+        GameKey::of_text("[Event \"Edited\"]\r\n[White \"E\"]\r\n\r\n1. Nf3 Nf6 *")
+    );
+    assert_eq!(saved.place.stamp, port.stamp("games.pgn").unwrap());
+    let reopened = parse_pgn(text);
+    assert_eq!(reopened.len(), 3);
+    assert_eq!(
+        reopened[1].tree,
+        parse_game("[Event \"Edited\"]\n[White \"E\"]\n\n1. Nf3 Nf6 *").tree
+    );
+}
+
+#[test]
+fn save_plan_contains_finished_bytes_and_expected_stamp() {
+    let port = FakePort::default();
+    port.insert("g.pgn", b"[Event \"A\"]\n\n1. e4 *".to_vec());
+    let place = place_for(&port, "g.pgn", 0);
+    let original_stamp = place.stamp;
+    service()
+        .save(
+            &port,
+            SaveRequest::in_place(place, "[Event \"B\"]\n\n1. d4 *".into(), Revision::from(1)),
+        )
+        .unwrap();
+    let plans = port.plans();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].path, PathBuf::from("g.pgn"));
+    assert_eq!(
+        plans[0].expectation,
+        PlanExpectation::Replace {
+            expected: original_stamp
+        }
+    );
+    assert_eq!(plans[0].bytes, b"[Event \"B\"]\n\n1. d4 *");
+}
+
+#[test]
+fn windows_1252_file_keeps_untouched_bytes_and_refuses_unrepresentable_character() {
+    let port = FakePort::default();
+    let mut original = b"[Event \"M\xfcller\"]\r\n[White \"A\"]\r\n\r\n1. e4 *\r\n\r\n".to_vec();
+    let first_len = original.len();
+    original.extend_from_slice(b"[Event \"Two\"]\r\n[White \"B\"]\r\n\r\n1. d4 *\r\n");
+    port.insert("legacy.pgn", original.clone());
+    let place = place_for(&port, "legacy.pgn", 1);
+    let pgn = "[Event \"Two\"]\r\n[White \"B\"]\r\n\r\n1. d4 Nf6 {Müller} *";
+    let saved = expect_saved(
+        service()
+            .save(
+                &port,
+                SaveRequest::in_place(place, pgn.into(), Revision::from(2)),
+            )
+            .unwrap(),
+    );
+    let updated = port.bytes("legacy.pgn").unwrap();
+    assert_eq!(&updated[..first_len], &original[..first_len]);
+    assert!(updated[first_len..].contains(&0xfc));
+    assert_eq!(saved.place.index, 1);
+
+    let bad = "[Event \"Two\"]\r\n\r\n1. d4 {Ж} *";
+    let outcome = service()
+        .save(
+            &port,
+            SaveRequest::in_place(saved.place, bad.into(), Revision::from(3)),
+        )
+        .unwrap();
+    assert!(matches!(
+        expect_decision(outcome),
+        SaveGameError::UnrepresentableCharacter {
+            character: 'Ж', ..
+        }
+    ));
+    assert_eq!(port.bytes("legacy.pgn").unwrap(), updated);
+}
+
+#[test]
+fn changed_elsewhere_asks_then_overwrite_relocates_shifted_game_by_content() {
+    let port = FakePort::default();
+    let original = b"[Event \"A\"]\n\n1. e4 *\n\n[Event \"B\"]\n\n1. d4 *".to_vec();
+    port.insert("games.pgn", original);
+    let place = place_for(&port, "games.pgn", 1);
+    let changed =
+        b"[Event \"X\"]\n\n1. c4 *\n\n[Event \"A\"]\n\n1. e4 *\n\n[Event \"B\"]\n\n1. d4 *"
+            .to_vec();
+    let changed_stamp = port.insert("games.pgn", changed.clone());
+    let pgn = "[Event \"B\"]\n\n1. d4 d5 *".to_owned();
+    let outcome = service()
+        .save(
+            &port,
+            SaveRequest::in_place(place.clone(), pgn.clone(), Revision::from(2)),
+        )
+        .unwrap();
+    assert!(matches!(
+        expect_decision(outcome),
+        SaveGameError::ChangedElsewhere(_)
+    ));
+    assert_eq!(port.bytes("games.pgn").unwrap(), changed);
+
+    let saved = expect_saved(
+        service()
+            .save(
+                &port,
+                SaveRequest::in_place(place, pgn, Revision::from(2)).overwrite_changed(),
+            )
+            .unwrap(),
+    );
+    assert_eq!(saved.place.index, 2);
+    let updated = port.bytes("games.pgn").unwrap();
+    let expected_prefix = b"[Event \"X\"]\n\n1. c4 *\n\n[Event \"A\"]\n\n1. e4 *\n\n";
+    assert!(updated.starts_with(expected_prefix));
+    assert!(updated.ends_with(b"[Event \"B\"]\n\n1. d4 d5 *"));
+    assert_ne!(saved.place.stamp, changed_stamp);
+    assert_eq!(saved.place.stamp, port.stamp("games.pgn").unwrap());
+}
+
+#[test]
+fn vanished_file_reports_conflict_and_overwrite_creates_it() {
+    let port = FakePort::default();
+    port.insert("gone.pgn", b"[Event \"A\"]\n\n1. e4 *".to_vec());
+    let place = place_for(&port, "gone.pgn", 0);
+    port.remove("gone.pgn");
+    let outcome = service()
+        .save(
+            &port,
+            SaveRequest::in_place(place.clone(), "1. d4 *".into(), Revision::from(1)),
+        )
+        .unwrap();
+    assert!(matches!(
+        expect_decision(outcome),
+        SaveGameError::ChangedElsewhere(_)
+    ));
+    let saved = expect_saved(
+        service()
+            .save(
+                &port,
+                SaveRequest::in_place(place, "1. d4 *".into(), Revision::from(1))
+                    .overwrite_changed(),
+            )
+            .unwrap(),
+    );
+    assert_eq!(saved.place.index, 0);
+    assert_eq!(port.bytes("gone.pgn").unwrap(), b"1. d4 *");
+}
+
+fn save_two_tabs(order: [usize; 2]) {
+    let port = FakePort::default();
+    port.insert(
+        "games.pgn",
+        b"[Event \"A\"]\n\n1. e4 *\n\n[Event \"B\"]\n\n1. d4 *".to_vec(),
+    );
+    let places = [
+        place_for(&port, "games.pgn", 0),
+        place_for(&port, "games.pgn", 1),
+    ];
+    let texts = [
+        "[Event \"A\"]\n\n1. e4 e5 *".to_owned(),
+        "[Event \"B\"]\n\n1. d4 d5 *".to_owned(),
+    ];
+    let service = service();
+    for index in order {
+        expect_saved(
+            service
+                .save(
+                    &port,
+                    SaveRequest::in_place(
+                        places[index].clone(),
+                        texts[index].clone(),
+                        Revision::from(1),
+                    ),
+                )
+                .unwrap(),
+        );
+    }
+    let updated = port.bytes("games.pgn").unwrap();
+    let parsed = parse_pgn(std::str::from_utf8(&updated).unwrap());
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].tree, parse_game(&texts[0]).tree);
+    assert_eq!(parsed[1].tree, parse_game(&texts[1]).tree);
+}
+
+#[test]
+fn two_tabs_of_one_file_save_in_both_orders_without_losing_edits() {
+    save_two_tabs([0, 1]);
+    save_two_tabs([1, 0]);
+}
+
+#[test]
+fn identical_games_use_nearest_index_and_refuse_an_ambiguous_tie() {
+    let port = FakePort::default();
+    let text = "[Event \"X\"]\n\n1. e4 *";
+    let source = format!("{text}\n\n[Event \"Y\"]\n\n1. d4 *\n\n{text}");
+    let source_bytes = source.into_bytes();
+    port.insert("dup.pgn", source_bytes.clone());
+    let first = place_for(&port, "dup.pgn", 0);
+    let saved = expect_saved(
+        service()
+            .save(
+                &port,
+                SaveRequest::in_place(
+                    first,
+                    "[Event \"X\"]\n\n1. e4 e5 *".into(),
+                    Revision::from(1),
+                ),
+            )
+            .unwrap(),
+    );
+    assert_eq!(saved.place.index, 0);
+    let updated = port.bytes("dup.pgn").unwrap();
+    assert!(
+        std::str::from_utf8(&updated)
+            .unwrap()
+            .ends_with(&format!("\n\n{text}"))
+    );
+
+    let port2 = FakePort::default();
+    port2.insert("dup.pgn", source_bytes.clone());
+    let stamp = port2.stamp("dup.pgn").unwrap();
+    let ambiguous = FilePlace {
+        path: PathBuf::from("dup.pgn"),
+        index: 1,
+        key: GameKey::of_text(text),
+        stamp,
+    };
+    let outcome = service()
+        .save(
+            &port2,
+            SaveRequest::in_place(ambiguous, "1. e4 e5 *".into(), Revision::from(1)),
+        )
+        .unwrap();
+    assert!(matches!(
+        expect_decision(outcome),
+        SaveGameError::AmbiguousGame { index: 1, .. }
+    ));
+    assert_eq!(port2.bytes("dup.pgn").unwrap(), source_bytes);
+}
+
+#[test]
+fn identical_adjacent_games_replace_the_nearest_one() {
+    let port = FakePort::default();
+    let text = "[Event \"X\"]\n\n1. e4 *";
+    let source = format!("{text}\n\n{text}");
+    port.insert("dup.pgn", source.into_bytes());
+    let second = place_for(&port, "dup.pgn", 1);
+    expect_saved(
+        service()
+            .save(
+                &port,
+                SaveRequest::in_place(
+                    second,
+                    "[Event \"New\"]\n\n1. d4 *".into(),
+                    Revision::from(1),
+                ),
+            )
+            .unwrap(),
+    );
+    let updated = String::from_utf8(port.bytes("dup.pgn").unwrap()).unwrap();
+    assert!(updated.starts_with(&format!("{text}\n\n")));
+    assert!(updated.ends_with("[Event \"New\"]\n\n1. d4 *"));
+}
+
+#[test]
+fn missing_game_is_reported_without_writing() {
+    let port = FakePort::default();
+    port.insert("games.pgn", b"[Event \"A\"]\n\n1. e4 *".to_vec());
+    let stamp = port.stamp("games.pgn").unwrap();
+    let place = FilePlace {
+        path: PathBuf::from("games.pgn"),
+        index: 1,
+        key: GameKey::of_text("[Event \"Gone\"]\n\n1. d4 *"),
+        stamp,
+    };
+    let outcome = service()
+        .save(
+            &port,
+            SaveRequest::in_place(place, "1. d4 *".into(), Revision::from(1)),
+        )
+        .unwrap();
+    assert!(matches!(
+        expect_decision(outcome),
+        SaveGameError::GameMissing { index: 1, .. }
+    ));
+    assert_eq!(
+        port.bytes("games.pgn").unwrap(),
+        b"[Event \"A\"]\n\n1. e4 *"
+    );
+}
+
+#[test]
+fn empty_file_is_filled_with_one_new_game_in_place() {
+    let port = FakePort::default();
+    port.insert("empty.pgn", Vec::new());
+    let stamp = port.stamp("empty.pgn").unwrap();
+    let place = FilePlace {
+        path: PathBuf::from("empty.pgn"),
+        index: 0,
+        key: GameKey::of_text(""),
+        stamp,
+    };
+    let saved = expect_saved(
+        service()
+            .save(
+                &port,
+                SaveRequest::in_place(
+                    place,
+                    "[Event \"New\"]\n\n1. e4 *".into(),
+                    Revision::from(1),
+                ),
+            )
+            .unwrap(),
+    );
+    assert_eq!(
+        port.bytes("empty.pgn").unwrap(),
+        b"[Event \"New\"]\n\n1. e4 *"
+    );
+    assert_eq!(
+        saved.place.key,
+        GameKey::of_text("[Event \"New\"]\n\n1. e4 *")
+    );
+}
+
+#[test]
+fn save_as_creates_refuses_existing_and_replaces_existing() {
+    let port = FakePort::default();
+    let saved = expect_saved(
+        service()
+            .save(
+                &port,
+                SaveRequest::save_as(
+                    PathBuf::from("new.pgn"),
+                    "[Event \"A\"]\r\n\r\n1. e4 *".into(),
+                    Revision::from(1),
+                ),
+            )
+            .unwrap(),
+    );
+    assert_eq!(saved.place.index, 0);
+    assert_eq!(port.bytes("new.pgn").unwrap(), b"[Event \"A\"]\n\n1. e4 *");
+    assert_eq!(port.plans()[0].expectation, PlanExpectation::CreateNew);
+
+    let again = service()
+        .save(
+            &port,
+            SaveRequest::save_as(
+                PathBuf::from("new.pgn"),
+                "[Event \"B\"]\n\n1. d4 *".into(),
+                Revision::from(2),
+            ),
+        )
+        .unwrap();
+    assert!(matches!(
+        expect_decision(again),
+        SaveGameError::AlreadyExists(_)
+    ));
+    assert_eq!(port.bytes("new.pgn").unwrap(), b"[Event \"A\"]\n\n1. e4 *");
+
+    let replaced = expect_saved(
+        service()
+            .save(
+                &port,
+                SaveRequest::save_as(
+                    PathBuf::from("new.pgn"),
+                    "[Event \"B\"]\n\n1. d4 *".into(),
+                    Revision::from(2),
+                )
+                .with_existing(ExistingTarget::Replace),
+            )
+            .unwrap(),
+    );
+    assert_eq!(replaced.place.path, PathBuf::from("new.pgn"));
+    assert_eq!(port.bytes("new.pgn").unwrap(), b"[Event \"B\"]\n\n1. d4 *");
+}
+
+#[test]
+fn append_keeps_existing_bytes_and_appends_with_file_format() {
+    let port = FakePort::default();
+    let mut original = vec![0xef, 0xbb, 0xbf];
+    original.extend_from_slice(b"[Event \"M\xfcller\"]\r\n[White \"A\"]\r\n\r\n1. e4 *\r\n");
+    port.insert("games.pgn", original.clone());
+    let pgn = "[Event \"Two\"]\n[White \"B\"]\n\n1. d4 d5 *";
+    let saved = expect_saved(
+        service()
+            .save(
+                &port,
+                SaveRequest::append(PathBuf::from("games.pgn"), pgn.into(), Revision::from(5)),
+            )
+            .unwrap(),
+    );
+    let updated = port.bytes("games.pgn").unwrap();
+    assert!(updated.starts_with(&original));
+    let appended = &updated[original.len()..];
+    assert_eq!(
+        appended,
+        b"\r\n[Event \"Two\"]\r\n[White \"B\"]\r\n\r\n1. d4 d5 *"
+    );
+    assert_eq!(saved.place.index, 1);
+    assert_eq!(
+        saved.place.key,
+        GameKey::of_text("[Event \"Two\"]\r\n[White \"B\"]\r\n\r\n1. d4 d5 *")
+    );
+    let reopened = parse_pgn(&String::from_utf8_lossy(&updated));
+    assert_eq!(reopened.len(), 2);
+    assert_eq!(reopened[1].tree, parse_game(pgn).tree);
+}
+
+#[test]
+fn append_to_missing_or_empty_file_creates_one_game() {
+    let port = FakePort::default();
+    for path in ["missing.pgn", "empty.pgn"] {
+        if path == "empty.pgn" {
+            port.insert(path, Vec::new());
+        }
+        let saved = expect_saved(
+            service()
+                .save(
+                    &port,
+                    SaveRequest::append(PathBuf::from(path), "1. e4 *".into(), Revision::from(1)),
+                )
+                .unwrap(),
+        );
+        assert_eq!(port.bytes(path).unwrap(), b"1. e4 *");
+        assert_eq!(saved.place.index, 0);
+    }
+}
+
+#[test]
+fn append_uses_windows_1252_and_reports_unrepresentable_character() {
+    let port = FakePort::default();
+    port.insert("latin.pgn", b"[Event \"M\xfcller\"]\n\n1. e4 *".to_vec());
+    let bad = service()
+        .save(
+            &port,
+            SaveRequest::append(
+                PathBuf::from("latin.pgn"),
+                "1. d4 {Ж} *".into(),
+                Revision::from(1),
+            ),
+        )
+        .unwrap();
+    assert!(matches!(
+        expect_decision(bad),
+        SaveGameError::UnrepresentableCharacter {
+            character: 'Ж', ..
+        }
+    ));
+    expect_saved(
+        service()
+            .save(
+                &port,
+                SaveRequest::append(
+                    PathBuf::from("latin.pgn"),
+                    "1. d4 {Über} *".into(),
+                    Revision::from(2),
+                ),
+            )
+            .unwrap(),
+    );
+    assert!(
+        port.bytes("latin.pgn")
+            .unwrap()
+            .windows(1)
+            .any(|window| window == b"\xdc")
+    );
+}
+
+#[test]
+fn utf16_files_are_reported_for_in_place_and_append() {
+    let port = FakePort::default();
+    port.insert("wide.pgn", vec![0xff, 0xfe, b'1', 0]);
+    let stamp = port.stamp("wide.pgn").unwrap();
+    let place = FilePlace {
+        path: PathBuf::from("wide.pgn"),
+        index: 0,
+        key: GameKey::of_text(""),
+        stamp,
+    };
+    let in_place = service()
+        .save(
+            &port,
+            SaveRequest::in_place(place, "1. e4 *".into(), Revision::from(1)),
+        )
+        .unwrap();
+    assert!(matches!(
+        expect_decision(in_place),
+        SaveGameError::EncodingUnsupported(_)
+    ));
+    let append = service()
+        .save(
+            &port,
+            SaveRequest::append(
+                PathBuf::from("wide.pgn"),
+                "1. e4 *".into(),
+                Revision::from(1),
+            ),
+        )
+        .unwrap();
+    assert!(matches!(
+        expect_decision(append),
+        SaveGameError::EncodingUnsupported(_)
+    ));
+}
+
+#[test]
+fn read_only_race_and_io_failures_are_distinguished() {
+    let port = FakePort::default();
+    port.insert("file.pgn", b"[Event \"A\"]\n\n1. e4 *".to_vec());
+    let place = place_for(&port, "file.pgn", 0);
+    port.mark_readonly("file.pgn");
+    let readonly = service()
+        .save(
+            &port,
+            SaveRequest::in_place(place.clone(), "1. d4 *".into(), Revision::from(1)),
+        )
+        .unwrap();
+    assert!(matches!(
+        expect_decision(readonly),
+        SaveGameError::ReadOnly(_)
+    ));
+    assert_eq!(port.bytes("file.pgn").unwrap(), b"[Event \"A\"]\n\n1. e4 *");
+
+    port.readonly.lock().unwrap().clear();
+    port.mark_race("file.pgn");
+    let raced = service()
+        .save(
+            &port,
+            SaveRequest::in_place(place.clone(), "1. d4 *".into(), Revision::from(1))
+                .overwrite_changed(),
+        )
+        .unwrap();
+    assert!(matches!(
+        expect_decision(raced),
+        SaveGameError::ChangedElsewhere(_)
+    ));
+
+    port.mark_fail_io("file.pgn");
+    let error = service()
+        .save(
+            &port,
+            SaveRequest::save_as(
+                PathBuf::from("file.pgn"),
+                "1. d4 *".into(),
+                Revision::from(1),
+            ),
+        )
+        .unwrap_err();
+    assert!(matches!(error, SaveGameError::Io { .. }));
+    let read_error = reload_game(&port, &place).unwrap_err();
+    assert!(matches!(read_error, SaveGameError::Io { .. }));
+}
+
+#[test]
+fn closing_decision_only_asks_when_something_is_unsaved() {
+    assert_eq!(decide_closing(false), CloseDecision::Close);
+    assert_eq!(decide_closing(true), CloseDecision::AskToSave);
+    assert!(SaveGameError::ReadOnly(PathBuf::from("x")).needs_decision());
+    assert!(
+        !SaveGameError::Io {
+            path: PathBuf::from("x"),
+            source: std::io::Error::other("x")
+        }
+        .needs_decision()
+    );
+}
+
+#[test]
+fn reload_prefers_located_content_then_remembered_index() {
+    let port = FakePort::default();
+    port.insert(
+        "games.pgn",
+        b"[Event \"A\"]\n\n1. e4 *\n\n[Event \"B\"]\n\n1. d4 *".to_vec(),
+    );
+    let place_b = place_for(&port, "games.pgn", 1);
+    let changed =
+        b"[Event \"X\"]\n\n1. c4 *\n\n[Event \"A\"]\n\n1. e4 *\n\n[Event \"B\"]\n\n1. d4 *"
+            .to_vec();
+    port.insert("games.pgn", changed);
+    let reloaded = reload_game(&port, &place_b).unwrap();
+    assert_eq!(reloaded.index, 2);
+    assert_eq!(reloaded.tree, parse_game("[Event \"B\"]\n\n1. d4 *").tree);
+
+    let same_index = place_for(&port, "games.pgn", 0);
+    let edited =
+        b"[Event \"Edited\"]\n\n1. c4 *\n\n[Event \"A\"]\n\n1. e4 *\n\n[Event \"B\"]\n\n1. d4 d5 *"
+            .to_vec();
+    port.insert("games.pgn", edited);
+    let reloaded_same = reload_game(&port, &same_index).unwrap();
+    assert_eq!(reloaded_same.index, 0);
+    assert_eq!(
+        reloaded_same.tree,
+        parse_game("[Event \"Edited\"]\n\n1. c4 *").tree
+    );
+    port.remove("games.pgn");
+    assert!(matches!(
+        reload_game(&port, &same_index),
+        Err(SaveGameError::GameMissing { .. })
+    ));
+}
+
+#[test]
+fn reload_handles_utf16_empty_and_out_of_range() {
+    let port = FakePort::default();
+    port.insert("wide.pgn", vec![0xff, 0xfe, b'1', 0]);
+    let stamp = port.stamp("wide.pgn").unwrap();
+    let place = FilePlace {
+        path: PathBuf::from("wide.pgn"),
+        index: 0,
+        key: GameKey::of_text(""),
+        stamp,
+    };
+    assert!(matches!(
+        reload_game(&port, &place),
+        Err(SaveGameError::EncodingUnsupported(_))
+    ));
+    port.insert("empty.pgn", Vec::new());
+    let stamp = port.stamp("empty.pgn").unwrap();
+    let empty_place = FilePlace {
+        path: PathBuf::from("empty.pgn"),
+        index: 0,
+        key: GameKey::of_text(""),
+        stamp,
+    };
+    assert_eq!(reload_game(&port, &empty_place).unwrap().index, 0);
+    port.insert("one.pgn", b"1. e4 *".to_vec());
+    let stamp = port.stamp("one.pgn").unwrap();
+    let missing = FilePlace {
+        path: PathBuf::from("one.pgn"),
+        index: 9,
+        key: GameKey::of_text("nope"),
+        stamp,
+    };
+    assert!(matches!(
+        reload_game(&port, &missing),
+        Err(SaveGameError::GameMissing { index: 9, .. })
+    ));
+}
+
+#[test]
+fn auto_save_setting_defaults_true_and_replaces_bad_values() {
+    let store = MemoryStore::new();
+    let (setting, replaced) = AutoSaveSetting::load(&store);
+    assert_eq!(setting, AutoSaveSetting { enabled: true });
+    assert!(!replaced);
+    AutoSaveSetting { enabled: false }.save(&store).unwrap();
+    assert_eq!(store.read(AUTO_SAVE_KEY).as_deref(), Some("false"));
+    assert_eq!(
+        AutoSaveSetting::load(&store),
+        (AutoSaveSetting { enabled: false }, false)
+    );
+    store.write(AUTO_SAVE_KEY, "not a bool").unwrap();
+    assert_eq!(
+        AutoSaveSetting::load(&store),
+        (AutoSaveSetting::default(), true)
+    );
+}
+
+#[test]
+fn auto_save_debounce_coalesces_edits_to_the_latest_revision() {
+    let mut auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(100));
+    assert!(!auto.is_pending());
+    auto.schedule(
+        SaveRequest::save_as(PathBuf::from("a.pgn"), "v1".into(), Revision::from(1)),
+        Duration::from_millis(0),
+    );
+    auto.schedule(
+        SaveRequest::save_as(PathBuf::from("a.pgn"), "v2".into(), Revision::from(2)),
+        Duration::from_millis(50),
+    );
+    assert!(auto.is_pending());
+    assert!(auto.take_due(Duration::from_millis(149)).is_none());
+    let due = auto.take_due(Duration::from_millis(150)).unwrap();
+    assert_eq!(due.revision, Revision::from(2));
+    assert_eq!(due.pgn, "v2");
+    assert!(!auto.is_pending());
+    assert!(auto.take_due(Duration::from_millis(200)).is_none());
+}
+
+#[test]
+fn auto_save_disable_and_cancel_drop_pending_work() {
+    let store = MemoryStore::new();
+    let mut auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(100));
+    auto.set_enabled(&store, false).unwrap();
+    auto.schedule(
+        SaveRequest::save_as(PathBuf::from("a.pgn"), "v3".into(), Revision::from(3)),
+        Duration::from_millis(0),
+    );
+    assert!(!auto.is_pending());
+    assert!(!AutoSaveSetting::load(&store).0.enabled);
+    auto.set_enabled(&store, true).unwrap();
+    assert!(AutoSaveSetting::load(&store).0.enabled);
+    let mut cancelling = AutoSave::new(AutoSaveSetting::default());
+    cancelling.schedule(
+        SaveRequest::save_as(PathBuf::from("a.pgn"), "v4".into(), Revision::from(4)),
+        Duration::from_millis(0),
+    );
+    cancelling.cancel();
+    assert!(!cancelling.is_pending());
+    assert!(cancelling.take_due(Duration::from_secs(10)).is_none());
+}
+
+#[test]
+fn auto_save_runs_due_request_through_shared_service() {
+    let port = FakePort::default();
+    port.insert("games.pgn", b"[Event \"A\"]\n\n1. e4 *".to_vec());
+    let place = place_for(&port, "games.pgn", 0);
+    let service = service();
+    let mut auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(100));
+    auto.schedule(
+        SaveRequest::in_place(
+            place,
+            "[Event \"A\"]\n\n1. e4 e5 *".into(),
+            Revision::from(7),
+        ),
+        Duration::from_millis(0),
+    );
+    assert!(
+        auto.save_due(Duration::from_millis(99), &service, &port)
+            .is_none()
+    );
+    let event = auto
+        .save_due(Duration::from_millis(100), &service, &port)
+        .unwrap();
+    let AutoSaveEvent::Saved(saved) = event else {
+        panic!("expected saved");
+    };
+    assert_eq!(saved.revision, Revision::from(7));
+    assert!(port.bytes("games.pgn").unwrap().ends_with(b"1. e4 e5 *"));
+}
+
+fn auto_conflict_fixture() -> (FakePort, SaveService, AutoSave, SavedGame) {
+    let port = FakePort::default();
+    port.insert("games.pgn", b"[Event \"A\"]\n\n1. e4 *".to_vec());
+    let place = place_for(&port, "games.pgn", 0);
+    let service = service();
+    let mut auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(100));
+    auto.schedule(
+        SaveRequest::in_place(
+            place,
+            "[Event \"A\"]\n\n1. e4 e5 *".into(),
+            Revision::from(7),
+        ),
+        Duration::from_millis(0),
+    );
+    let event = auto
+        .save_due(Duration::from_millis(100), &service, &port)
+        .unwrap();
+    let AutoSaveEvent::Saved(first_saved) = event else {
+        panic!("expected saved");
+    };
+    let external = b"[Event \"A\"]\n\n1. e4 e5 *\n\n[Event \"X\"]\n\n1. c4 *".to_vec();
+    port.insert("games.pgn", external);
+    (port, service, auto, first_saved)
+}
+
+#[test]
+fn auto_save_pauses_on_conflict() {
+    let (port, service, mut auto, first_saved) = auto_conflict_fixture();
+    auto.schedule(
+        SaveRequest::in_place(first_saved.place, "1. d4 *".into(), Revision::from(8)),
+        Duration::from_millis(200),
+    );
+    let conflict = auto
+        .save_due(Duration::from_millis(300), &service, &port)
+        .unwrap();
+    assert!(matches!(
+        conflict,
+        AutoSaveEvent::NeedsDecision { revision, error: SaveGameError::ChangedElsewhere(_) }
+            if revision == Revision::from(8)
+    ));
+    assert!(auto.is_paused());
+}
+
+#[test]
+fn auto_save_resume_runs_an_overwrite_after_the_user_resolves() {
+    let (port, service, mut auto, first_saved) = auto_conflict_fixture();
+    auto.schedule(
+        SaveRequest::in_place(
+            first_saved.place.clone(),
+            "1. d4 *".into(),
+            Revision::from(8),
+        ),
+        Duration::from_millis(200),
+    );
+    assert!(
+        auto.save_due(Duration::from_millis(300), &service, &port)
+            .is_some()
+    );
+    auto.schedule(
+        SaveRequest::in_place(first_saved.place, "1. c4 *".into(), Revision::from(9))
+            .overwrite_changed(),
+        Duration::from_millis(310),
+    );
+    assert!(
+        auto.save_due(Duration::from_millis(1000), &service, &port)
+            .is_none()
+    );
+    auto.resume();
+    assert!(!auto.is_paused());
+    let event = auto
+        .save_due(Duration::from_millis(1000), &service, &port)
+        .unwrap();
+    assert!(matches!(event, AutoSaveEvent::Saved(saved) if saved.revision == Revision::from(9)));
+}
+
+#[test]
+fn auto_save_io_failure_pauses_until_resolved() {
+    let store = MemoryStore::new();
+    let port = FakePort::default();
+    let service = service();
+    let (mut auto, replaced) = AutoSave::load(&store);
+    assert!(!replaced);
+    assert!(auto.setting().enabled);
+    port.mark_fail_io("fail.pgn");
+    auto.schedule(
+        SaveRequest::save_as(
+            PathBuf::from("fail.pgn"),
+            "1. e4 *".into(),
+            Revision::from(1),
+        ),
+        Duration::from_secs(0),
+    );
+    let event = auto
+        .save_due(Duration::from_secs(5), &service, &port)
+        .unwrap();
+    assert!(matches!(
+        event,
+        AutoSaveEvent::Failed { revision, error: SaveGameError::Io { .. } }
+            if revision == Revision::from(1)
+    ));
+    assert!(auto.is_paused());
+}
+
+struct ParallelSave<'a> {
+    port: &'a FakePort,
+    service: &'a SaveService,
+    barrier: &'a std::sync::Barrier,
+}
+
+impl ParallelSave<'_> {
+    fn run(&self, place: FilePlace, pgn: &str) -> SavedGame {
+        self.barrier.wait();
+        expect_saved(
+            self.service
+                .save(
+                    self.port,
+                    SaveRequest::in_place(place, pgn.into(), Revision::from(1)),
+                )
+                .unwrap(),
+        )
+    }
+}
+
+#[test]
+fn concurrent_saves_of_one_file_are_serialized_and_keep_both_edits() {
+    let port = FakePort::default();
+    port.insert(
+        "games.pgn",
+        b"[Event \"A\"]\n\n1. e4 *\n\n[Event \"B\"]\n\n1. d4 *".to_vec(),
+    );
+    let place_a = place_for(&port, "games.pgn", 0);
+    let place_b = place_for(&port, "games.pgn", 1);
+    let service = service();
+    let barrier = std::sync::Barrier::new(2);
+    let parallel = ParallelSave {
+        port: &port,
+        service: &service,
+        barrier: &barrier,
+    };
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            parallel.run(place_a, "[Event \"A\"]\n\n1. e4 e5 *");
+        });
+        scope.spawn(|| {
+            parallel.run(place_b, "[Event \"B\"]\n\n1. d4 d5 *");
+        });
+    });
+    assert_eq!(port.max_active.load(Ordering::SeqCst), 1);
+    let updated = String::from_utf8(port.bytes("games.pgn").unwrap()).unwrap();
+    assert!(updated.contains("1. e4 e5"));
+    assert!(updated.contains("1. d4 d5"));
+}
+
+#[test]
+fn save_finishing_after_further_edits_reports_only_its_own_revision() {
+    let port = FakePort::default();
+    port.insert("g.pgn", b"1. e4 *".to_vec());
+    let place = place_for(&port, "g.pgn", 0);
+    let saved = expect_saved(
+        service()
+            .save(
+                &port,
+                SaveRequest::in_place(place, "1. e4 e5 *".into(), Revision::from(4)),
+            )
+            .unwrap(),
+    );
+    assert_eq!(saved.revision, Revision::from(4));
+    assert_ne!(saved.revision, Revision::from(5));
+}

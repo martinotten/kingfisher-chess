@@ -144,6 +144,12 @@ impl OpenedFile {
         }
     }
 
+    /// Indexes already decoded file text, for flows that read a file
+    /// themselves and need to locate games in it.
+    pub fn from_file_text(path: PathBuf, file: FileText) -> Self {
+        Self::new(path, file)
+    }
+
     /// Path of the file.
     pub fn path(&self) -> &PathBuf {
         &self.inner.path
