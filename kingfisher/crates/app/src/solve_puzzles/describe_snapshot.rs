@@ -29,6 +29,9 @@ impl SolvePuzzles {
             .as_ref()
             .map(|open| open.session.filter().clone())
             .unwrap_or_else(|| self.settings.filter());
+        let analysis_pgn = self
+            .current()
+            .and_then(|puzzle| super::write_puzzle_pgn::build_puzzle_pgn(puzzle).ok());
         Arc::new(PuzzleSnapshot {
             database: self.open.as_ref().map(|open| open.database.clone()),
             info: self.open.as_ref().map(|open| open.info.clone()),
@@ -53,6 +56,8 @@ impl SolvePuzzles {
             elapsed_ms: self.snapshot_elapsed_ms(),
             now_ms: duration_ms(self.last_now),
             save_deadline_ms: self.session_save_deadline().map(duration_ms),
+            save_retry_at_ms: self.save_retry_at.map(duration_ms),
+            analysis_pgn,
         })
     }
 

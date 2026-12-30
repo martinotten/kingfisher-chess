@@ -190,6 +190,10 @@ pub struct PuzzleSnapshot {
     pub now_ms: u64,
     /// Next scheduled save timer, if any.
     pub save_deadline_ms: Option<u64>,
+    /// Next automatic save retry, when a save failed.
+    pub save_retry_at_ms: Option<u64>,
+    /// PGN position and solution of the current puzzle, when available.
+    pub analysis_pgn: Option<String>,
 }
 
 /// Milliseconds in a duration, saturating at `u64::MAX`.

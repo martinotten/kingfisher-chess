@@ -513,16 +513,18 @@ impl SolvePuzzles {
             }
             Ok(false) => {}
             Err(error) => {
+                let first = self.save_error.is_none();
                 self.save_error = Some(error);
-                self.save_retry_at = Some(now + SAVE_RETRY_MS);
+                self.save_retry_at = first.then(|| now + SAVE_RETRY_MS);
             }
         }
         Vec::new()
     }
 
     fn record_save_error(&mut self, error: SolvePuzzlesError, now: Duration) -> Vec<PuzzleEffect> {
+        let first = self.save_error.is_none();
         self.save_error = Some(error);
-        self.save_retry_at = Some(now + SAVE_RETRY_MS);
+        self.save_retry_at = first.then(|| now + SAVE_RETRY_MS);
         Vec::new()
     }
 }
