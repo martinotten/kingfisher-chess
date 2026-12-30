@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use super::read_movetext::find_brace_end;
+
 /// Finds the byte range of every game in `text`.
 ///
 /// The ranges cover only game content; the gaps between them are whitespace,
@@ -22,6 +24,7 @@ struct GameScanner<'a> {
     gap_blank: bool,
     paren_depth: usize,
     line_start: bool,
+    after_result: bool,
 }
 
 impl<'a> GameScanner<'a> {
@@ -37,6 +40,7 @@ impl<'a> GameScanner<'a> {
             gap_blank: false,
             paren_depth: 0,
             line_start: true,
+            after_result: false,
         }
     }
 
@@ -71,7 +75,7 @@ impl<'a> GameScanner<'a> {
 
     fn visit_tag_or_text(&mut self) {
         if let Some(end) = scan_tag(self.text, self.pos) {
-            if self.start.is_some() && (self.has_movetext || self.gap_blank) {
+            if self.start.is_some() && (self.has_movetext || self.gap_blank || self.after_result) {
                 self.finish_game();
             }
             self.ensure_start(self.pos);
@@ -88,12 +92,8 @@ impl<'a> GameScanner<'a> {
     fn visit_brace(&mut self) {
         self.ensure_start(self.pos);
         self.bump();
-        while let Some(ch) = self.peek() {
-            self.bump();
-            if ch == '}' {
-                break;
-            }
-        }
+        let (content_end, closed) = find_brace_end(self.text, self.pos);
+        self.pos = if closed { content_end + 1 } else { content_end };
         self.mark_content(self.pos, false);
         self.line_start = false;
         self.gap_blank = false;
@@ -106,6 +106,9 @@ impl<'a> GameScanner<'a> {
     }
 
     fn visit_paren(&mut self, ch: char) {
+        if self.after_result {
+            self.finish_game();
+        }
         self.ensure_start(self.pos);
         self.bump();
         if ch == '(' {
@@ -128,6 +131,9 @@ impl<'a> GameScanner<'a> {
     }
 
     fn visit_word(&mut self) {
+        if self.after_result {
+            self.finish_game();
+        }
         let start = self.pos;
         let mut end = scan_word_end(self.text, start);
         if end == start {
@@ -141,10 +147,9 @@ impl<'a> GameScanner<'a> {
         self.gap_blank = false;
         self.mark_content(end, true);
         if is_result {
-            self.finish_game();
-        } else {
-            self.line_start = false;
+            self.after_result = true;
         }
+        self.line_start = false;
     }
 
     fn ensure_start(&mut self, offset: usize) {
@@ -171,6 +176,7 @@ impl<'a> GameScanner<'a> {
         self.gap_blank = false;
         self.end = 0;
         self.paren_depth = 0;
+        self.after_result = false;
     }
 
     fn skip_line(&mut self) {
@@ -195,7 +201,7 @@ impl<'a> GameScanner<'a> {
 }
 
 fn is_result_token(word: &str) -> bool {
-    matches!(word, "1-0" | "0-1" | "1/2-1/2" | "½-½" | "*")
+    crate::game_tree::Outcome::from_token(word).is_some()
 }
 
 fn scan_word_end(text: &str, start: usize) -> usize {

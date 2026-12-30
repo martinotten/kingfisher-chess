@@ -35,6 +35,10 @@ pub(super) enum Change {
     Start {
         start: StartPosition,
     },
+    Unread {
+        node: NodeId,
+        unread: String,
+    },
     Root {
         state: Box<crate::game_tree::RootState>,
     },
@@ -72,6 +76,7 @@ impl Change {
                     state: Box::new(state),
                 })
             }
+            Change::Unread { node, unread } => swap_unread(tree, node, unread),
             Change::Root { state } => {
                 let old = tree.swap_root_state(*state);
                 Ok(Change::Root {
@@ -98,6 +103,7 @@ impl Change {
             Change::Remove { .. } => 64,
             Change::Restore { branch } => branch_weight(branch),
             Change::Start { .. } => 64,
+            Change::Unread { unread, .. } => unread.len() + 64,
             Change::Root { state } => state.nodes.len() * 256 + 256 + state.start.fen().len(),
         }
     }
@@ -132,6 +138,12 @@ fn swap_glyphs(tree: &mut GameTree, node: NodeId, glyphs: Vec<Glyph>) -> Result<
     let node_ref = tree.node_mut(node).ok_or(EditError::UnknownNode(node))?;
     let old = std::mem::replace(&mut node_ref.glyphs, glyphs);
     Ok(Change::Glyphs { node, glyphs: old })
+}
+
+fn swap_unread(tree: &mut GameTree, node: NodeId, unread: String) -> Result<Change, EditError> {
+    let node_ref = tree.node_mut(node).ok_or(EditError::UnknownNode(node))?;
+    let old = std::mem::replace(&mut node_ref.unread, unread);
+    Ok(Change::Unread { node, unread: old })
 }
 
 fn swap_tags(tree: &mut GameTree, tags: Vec<Tag>, outcome: Outcome) -> Change {
@@ -196,8 +208,7 @@ pub(super) fn apply_change(
 
 pub(super) fn rollback(tree: &mut GameTree, inverses: Vec<Change>) {
     for inverse in inverses.into_iter().rev() {
-        match inverse.apply(tree) {
-            Ok(_) | Err(_) => {}
-        }
+        let result = inverse.apply(tree);
+        debug_assert!(result.is_ok(), "failed to roll back a tree change");
     }
 }

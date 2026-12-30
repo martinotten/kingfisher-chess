@@ -9,7 +9,7 @@
 )]
 
 use kingfisher_domain::game_tree::{GameTree, INITIAL_FEN, Outcome, StartPosition, Step, Tag};
-use kingfisher_domain::parse_pgn::{parse_game, parse_pgn, split_games};
+use kingfisher_domain::parse_pgn::{ParseNoteKind, parse_game, parse_pgn, split_games};
 use kingfisher_domain::write_pgn::{PgnOptions, write_pgn};
 use shakmaty::Position;
 
@@ -386,4 +386,158 @@ fn movetext_wraps_at_eighty_columns_without_breaking_comments() {
         .unwrap();
     truth(line.contains("at all}"));
     same(only_tree(&written), commented);
+}
+
+#[test]
+fn unread_text_is_written_after_variations_and_round_trips() {
+    let pgn = "1. e4 (1. d4 d5) Xx5 2. Nf3 *";
+    let parsed = parse_game(pgn);
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    same(parsed.tree.node(e4).unwrap().unread(), "Xx5 2. Nf3");
+    let written = write_pgn(&parsed.tree, PgnOptions::default());
+    let variation = written.find("(1. d4 d5)").unwrap();
+    let unread = written.find("Xx5").unwrap();
+    truth(variation < unread);
+    let reparsed = parse_game(&written);
+    same(reparsed.tree, parsed.tree);
+}
+
+#[test]
+fn harmless_unknown_tokens_become_comments_and_continue() {
+    let pgn = "1. e4 $300 N +/- =/+ +/= -/+ D e5 *";
+    let parsed = parse_game(pgn);
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    let e5 = parsed.tree.children(e4).unwrap()[0];
+    same(parsed.tree.node(e5).unwrap().step().is_some(), true);
+    same(parsed.tree.node(e4).unwrap().unread(), "");
+    same(
+        parsed.tree.node(e4).unwrap().comments().to_vec(),
+        vec!["$300".to_string(), "D".to_string()],
+    );
+    let glyphs: Vec<u8> = parsed
+        .tree
+        .node(e4)
+        .unwrap()
+        .glyphs()
+        .iter()
+        .map(|glyph| glyph.0)
+        .collect();
+    same(glyphs, vec![146, 16, 15, 14, 17]);
+    same(parsed.notes.len(), 2);
+    same(parsed.notes[0].offset, pgn.find("$300").unwrap());
+    same(parsed.notes[1].offset, pgn.find("D e5").unwrap());
+    let written = write_pgn(&parsed.tree, PgnOptions::default());
+    same(only_tree(&written), parsed.tree);
+}
+
+#[test]
+fn move_shaped_illegal_text_still_ends_its_line() {
+    for word in ["Xx5", "Qz9", "Ke3"] {
+        let pgn = format!("1. e4 {word} 2. Nf3 *");
+        let parsed = parse_game(&pgn);
+        let root = parsed.tree.root();
+        let e4 = parsed.tree.children(root).unwrap()[0];
+        same(
+            parsed.tree.node(e4).unwrap().unread(),
+            format!("{word} 2. Nf3"),
+        );
+        truth(parsed.tree.children(e4).unwrap().is_empty());
+        same(parsed.notes.len(), 1);
+        same(parsed.notes[0].offset, pgn.find(word).unwrap());
+    }
+}
+
+#[test]
+fn accepts_shorthand_results_and_trailing_dots() {
+    for (token, outcome) in [
+        ("1/2", Outcome::Draw),
+        ("1-0.", Outcome::WhiteWins),
+        ("0-1.", Outcome::BlackWins),
+        ("1/2-1/2.", Outcome::Draw),
+        ("*.", Outcome::Unknown),
+    ] {
+        let pgn = format!("1. e4 {token}");
+        let parsed = parse_game(&pgn);
+        truth(parsed.notes.is_empty());
+        same(parsed.tree.outcome(), outcome);
+        same(sains(&parsed.tree), ["e4"]);
+    }
+    let text = "1. e4 1-0.\n\n[Event \"B\"]\n\n1. d4 *";
+    let games = parse_pgn(text);
+    same(games.len(), 2);
+    same(games[0].tree.outcome(), Outcome::WhiteWins);
+    same(games[1].tree.tags()[0].value.as_str(), "B");
+}
+
+#[test]
+fn trailing_comments_after_result_stay_with_the_previous_game() {
+    let text = "[White \"A\"]\n\n1. e4 1-0 {resigned}\n\n[White \"B\"]\n\n1. d4 0-1";
+    let ranges = split_games(text);
+    same(ranges.len(), 2);
+    truth(text[ranges[0].clone()].contains("{resigned}"));
+    truth(!text[ranges[0].clone()].contains("[White \"B\"]"));
+    let games = parse_pgn(text);
+    same(games.len(), 2);
+    let a_e4 = games[0].tree.children(games[0].tree.root()).unwrap()[0];
+    same(games[0].tree.node(a_e4).unwrap().comments(), ["resigned"]);
+    same(games[1].tree.tags()[0].value.as_str(), "B");
+    same(sains(&games[1].tree), ["d4"]);
+    for game in &games {
+        let written = write_pgn(&game.tree, PgnOptions::default());
+        same(&only_tree(&written), &game.tree);
+    }
+    let plain = parse_game("1. e4 1-0 {resigned} ; note");
+    let e4 = plain.tree.children(plain.tree.root()).unwrap()[0];
+    same(
+        plain.tree.node(e4).unwrap().comments().to_vec(),
+        vec!["resigned".to_string(), "note".to_string()],
+    );
+}
+
+#[test]
+fn unterminated_comment_stops_before_next_games_tag_line() {
+    let text = "[Event \"A\"]\n\n1. e4 {unterminated\n\n[Event \"B\"]\n\n1. d4 *";
+    let ranges = split_games(text);
+    same(ranges.len(), 2);
+    truth(!text[ranges[0].clone()].contains("[Event \"B\"]"));
+    truth(text[ranges[1].clone()].starts_with("[Event \"B\"]"));
+    let games = parse_pgn(text);
+    same(games.len(), 2);
+    same(games[0].notes.len(), 1);
+    same(games[0].notes[0].kind, ParseNoteKind::UnterminatedComment);
+    same(games[0].notes[0].offset, text.find('{').unwrap());
+    let e4 = games[0].tree.children(games[0].tree.root()).unwrap()[0];
+    same(games[0].tree.node(e4).unwrap().comments(), ["unterminated"]);
+    truth(games[1].notes.is_empty());
+    same(sains(&games[1].tree), ["d4"]);
+    let written = write_pgn(&games[0].tree, PgnOptions::default());
+    same(&only_tree(&written), &games[0].tree);
+}
+
+#[test]
+fn trailing_comment_after_result_survives_an_illegal_line() {
+    let pgn = "1. e4 Xx5 1-0 {resigned}";
+    let parsed = parse_game(pgn);
+    same(parsed.notes.len(), 1);
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    same(parsed.tree.node(e4).unwrap().unread(), "Xx5");
+    same(parsed.tree.node(e4).unwrap().comments(), ["resigned"]);
+    same(parsed.tree.outcome(), Outcome::WhiteWins);
+    let written = write_pgn(&parsed.tree, PgnOptions::default());
+    same(&parse_game(&written).tree, &parsed.tree);
+}
+
+#[test]
+fn pawn_capture_without_x_and_annotation_words_still_parse() {
+    let tree = only_tree("1. e4 e6 2. e5 d5 3. ed6 *");
+    same(sains(&tree), ["e4", "e6", "e5", "d5", "exd6"]);
+    let pgn = "1. e4 Book max D e5 *";
+    let parsed = parse_game(pgn);
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    same(sains(&parsed.tree), ["e4", "e5"]);
+    same(
+        parsed.tree.node(e4).unwrap().comments().to_vec(),
+        vec!["Book".to_string(), "max".to_string(), "D".to_string()],
+    );
+    same(parsed.notes.len(), 3);
 }

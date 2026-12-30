@@ -10,7 +10,7 @@
 
 use kingfisher_domain::edit_tree::{Edit, Editor, Shape, ShapeBrush};
 use kingfisher_domain::game_tree::{GameTree, Glyph, NodeId, Outcome, StartPosition, Step};
-use kingfisher_domain::parse_pgn::{parse_game, parse_pgn, split_games};
+use kingfisher_domain::parse_pgn::{ParseNoteKind, parse_game, parse_pgn, split_games};
 use kingfisher_domain::write_pgn::{PgnOptions, write_pgn};
 use proptest::prelude::*;
 use shakmaty::{Move, Position, Square};
@@ -22,7 +22,7 @@ fn arbitrary_text() -> impl Strategy<Value = String> {
 }
 
 fn start_for(index: u8) -> StartPosition {
-    match index % 6 {
+    match index % 7 {
         0 => StartPosition::standard(),
         1 => StartPosition::from_fen("r3k2r/pppp1ppp/8/8/8/8/PPPP1PPP/R3K2R w KQkq - 0 1").unwrap(),
         2 => StartPosition::from_fen(
@@ -32,8 +32,13 @@ fn start_for(index: u8) -> StartPosition {
         3 => StartPosition::from_fen("bqnbrkrn/pppppppp/8/8/8/8/PPPPPPPP/BQNBRKRN w KQkq - 0 1")
             .unwrap(),
         4 => StartPosition::from_fen("8/PP6/7k/8/8/8/6pp/4K3 w - - 0 1").unwrap(),
-        _ => StartPosition::from_fen_with_mode(
+        5 => StartPosition::from_fen_with_mode(
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            shakmaty::CastlingMode::Chess960,
+        )
+        .unwrap(),
+        _ => StartPosition::from_fen_with_mode(
+            "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1",
             shakmaty::CastlingMode::Chess960,
         )
         .unwrap(),
@@ -447,5 +452,147 @@ fn apply_editor_other(
         }
         12 => editor.apply(Edit::ReplaceStart(start_for(cmd.a))),
         _ => editor.apply(Edit::Play(Step::Null)),
+    }
+}
+
+fn safe_comment_chars() -> impl Strategy<Value = String> {
+    prop::collection::vec(
+        prop::sample::select(vec!['a', 'b', '1', ' ', '[', ']', '%']),
+        0..12,
+    )
+    .prop_map(|chars| chars.into_iter().collect())
+}
+
+fn unread_pgn() -> impl Strategy<Value = String> {
+    (
+        any::<bool>(),
+        prop::sample::select(vec!["Xx5", "Qz9", "Ke3"]),
+        prop::sample::select(vec!["2. Nf3", "2. c4", "2. d4"]),
+    )
+        .prop_map(|(variation_first, illegal, rest)| {
+            if variation_first {
+                format!("1. e4 (1. d4 {illegal} {rest}) 1... e5 *")
+            } else {
+                format!("1. e4 (1. d4 d5) {illegal} {rest} *")
+            }
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    #[test]
+    fn all_start_positions_round_trip(index in 0..7u8) {
+        let tree = GameTree::new(start_for(index));
+        let written = write_pgn(&tree, PgnOptions::default());
+        let parsed = parse_game(&written);
+        prop_assert!(parsed.notes.is_empty());
+        prop_assert_eq!(parsed.tree, tree);
+    }
+
+    #[test]
+    fn unread_text_with_variations_round_trips(pgn in unread_pgn()) {
+        let parsed = parse_game(&pgn);
+        prop_assert!(!parsed.notes.is_empty(), "expected an illegal move note for {pgn}");
+        let written = write_pgn(&parsed.tree, PgnOptions::default());
+        let reopened = parse_game(&written);
+        prop_assert_eq!(reopened.tree, parsed.tree, "reopening {}", written);
+    }
+
+    #[test]
+    fn edit_after_unread_moves_text_and_undoes(
+        selector in any::<u16>(),
+        attach: bool,
+        variation: bool,
+    ) {
+        let variation = if variation { "(1. d4 d5) " } else { "" };
+        let pgn = format!("1. e4 {variation}Xx5 2. d4 *");
+        let parsed = parse_game(&pgn);
+        let mut editor = Editor::new(parsed.tree);
+        let target = node_list(editor.tree())
+            .into_iter()
+            .find(|id| !editor.tree().node(*id).unwrap().unread().is_empty())
+            .unwrap();
+        editor.select(target);
+        let before = editor.tree().clone();
+        if attach {
+            let mut source = editor.tree().clone();
+            let position = source.node(target).unwrap().position().clone();
+            let mv = shakmaty::uci::UciMove::from_ascii(b"a7a6")
+                .unwrap()
+                .to_move(&position)
+                .unwrap();
+            let a6 = source.add_step(target, Step::Move(mv)).unwrap();
+            let branch = source.remove(a6).unwrap();
+            let _applied = editor
+                .apply(Edit::Attach {
+                    parent: target,
+                    slot: 0,
+                    branch,
+                })
+                .unwrap();
+        } else {
+            let position = editor.tree().node(target).unwrap().position().clone();
+            let moves: Vec<Move> = position.legal_moves().iter().copied().collect();
+            let mv = moves[usize::from(selector) % moves.len()];
+            let _applied = editor.apply(Edit::Play(Step::Move(mv))).unwrap();
+        }
+        let node = editor.tree().node(target).unwrap();
+        prop_assert!(node.unread().is_empty());
+        prop_assert!(!node.comments().is_empty());
+        let written = write_pgn(editor.tree(), PgnOptions::default());
+        let reopened = parse_game(&written);
+        prop_assert!(reopened.notes.is_empty());
+        prop_assert_eq!(&reopened.tree, editor.tree());
+        prop_assert!(editor.undo());
+        prop_assert_eq!(editor.tree(), &before);
+    }
+
+    #[test]
+    fn trailing_comments_after_results_round_trip(
+        comment in safe_comment_chars(),
+        semicolon: bool,
+        result in prop::sample::select(vec!["1-0", "0-1", "1/2-1/2", "*", "1/2", "1-0."]),
+    ) {
+        let trailing = if semicolon {
+            format!("; {comment}")
+        } else {
+            format!("{{{comment}}}")
+        };
+        let text = format!(
+            "[White \"A\"]\n\n1. e4 {result} {trailing}\n\n[White \"B\"]\n\n1. d4 *"
+        );
+        let ranges = split_games(&text);
+        prop_assert_eq!(ranges.len(), 2);
+        prop_assert!(text[ranges[0].clone()].contains(&trailing));
+        let games = parse_pgn(&text);
+        prop_assert_eq!(games.len(), 2);
+        prop_assert!(games[0].notes.is_empty());
+        let e4 = games[0].tree.children(games[0].tree.root()).unwrap()[0];
+        prop_assert_eq!(games[0].tree.node(e4).unwrap().comments(), &[comment]);
+        prop_assert_eq!(games[1].tree.tags()[0].value.as_str(), "B");
+        let written = write_pgn(&games[0].tree, PgnOptions::default());
+        let reopened = parse_game(&written);
+        prop_assert!(reopened.notes.is_empty());
+        prop_assert_eq!(&reopened.tree, &games[0].tree);
+    }
+
+    #[test]
+    fn unterminated_comments_stop_before_next_tag_line(comment in safe_comment_chars()) {
+        let text = format!(
+            "[Event \"A\"]\n\n1. e4 {{{comment}\n\n[Event \"B\"]\n\n1. d4 *"
+        );
+        let ranges = split_games(&text);
+        prop_assert_eq!(ranges.len(), 2);
+        prop_assert!(!text[ranges[0].clone()].contains("[Event \"B\"]"));
+        prop_assert!(text[ranges[1].clone()].starts_with("[Event \"B\"]"));
+        let games = parse_pgn(&text);
+        prop_assert_eq!(games.len(), 2);
+        prop_assert!(games[0].notes.iter().any(|note| note.kind == ParseNoteKind::UnterminatedComment));
+        prop_assert!(games[1].notes.is_empty());
+        let e4 = games[0].tree.children(games[0].tree.root()).unwrap()[0];
+        prop_assert_eq!(games[0].tree.node(e4).unwrap().comments(), &[comment]);
+        let written = write_pgn(&games[0].tree, PgnOptions::default());
+        prop_assert_eq!(&parse_game(&written).tree, &games[0].tree);
     }
 }

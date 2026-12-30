@@ -1,7 +1,8 @@
 use crate::game_tree::{GameTree, NodeId, Outcome, Step};
 
 use super::parse_move_token::{
-    is_ep_marker, parse_dollar_glyph, parse_glyph, parse_step, strip_glyphs, strip_move_number,
+    is_ep_marker, looks_like_move, parse_dollar_glyph, parse_glyph, parse_step, strip_glyphs,
+    strip_move_number,
 };
 use super::read_movetext::{Token, TokenKind, continues_comment_block, decode_line_comment};
 use super::{ParseNote, ParseNoteKind, ParsedGame};
@@ -71,12 +72,22 @@ impl<'a> MovetextParser<'a> {
 
     fn visit(&mut self, token: Token<'a>) {
         match token.kind {
-            TokenKind::Brace(content) => self.add_comment(content.to_string()),
+            TokenKind::Brace(content) => self.visit_brace(token, content),
             TokenKind::Line(raw) => self.visit_line_comments(token, raw),
             TokenKind::Escape(raw) => self.add_unread(raw),
             TokenKind::Open => self.open_variation(),
             TokenKind::Close => self.close_variation(),
             TokenKind::Word(word) => self.visit_word(token, word),
+        }
+    }
+
+    fn visit_brace(&mut self, token: Token<'a>, content: &str) {
+        self.add_comment(content.to_string());
+        if token.unterminated {
+            self.notes.push(ParseNote {
+                offset: self.base_offset + token.start,
+                kind: ParseNoteKind::UnterminatedComment,
+            });
         }
     }
 
@@ -100,12 +111,8 @@ impl<'a> MovetextParser<'a> {
 
     fn visit_word(&mut self, token: Token<'a>, word: &str) {
         let word = word.trim();
-        if word.is_empty() {
-            return;
-        }
         if let Some(outcome) = Outcome::from_token(word) {
             self.tree.set_outcome(outcome);
-            self.index = self.tokens.len();
             return;
         }
         if is_ep_marker(word) {
@@ -116,7 +123,7 @@ impl<'a> MovetextParser<'a> {
             return;
         }
         if word.starts_with('$') {
-            self.fail_line(token, ParseNoteKind::IllegalMove);
+            self.add_annotation_word(token, word);
             return;
         }
         if let Some(glyph) = parse_glyph(word) {
@@ -142,7 +149,11 @@ impl<'a> MovetextParser<'a> {
             return;
         };
         let Some(step) = parse_step(&position, move_text) else {
-            self.fail_line(token, ParseNoteKind::IllegalMove);
+            if looks_like_move(move_text) {
+                self.fail_line(token, ParseNoteKind::IllegalMove);
+            } else {
+                self.add_annotation_word(token, word);
+            }
             return;
         };
         if !self.play_step(step) {
@@ -159,17 +170,13 @@ impl<'a> MovetextParser<'a> {
             return false;
         };
         let parent = ctx.current;
-        let first_variation_move = !ctx.has_move && !ctx.is_main;
         let Ok(child) = self.tree.add_step_distinct(parent, step) else {
             return false;
         };
-        if first_variation_move
-            && let Some(node) = self.tree.node_mut(child)
+        if let Some(node) = self.tree.node_mut(child)
             && let Some(ctx) = self.stack.last_mut()
         {
             node.starting_comments.append(&mut ctx.pending);
-        }
-        if let Some(ctx) = self.stack.last_mut() {
             ctx.current = child;
             ctx.has_move = true;
         }
@@ -188,6 +195,14 @@ impl<'a> MovetextParser<'a> {
         } else {
             ctx.pending.push(text);
         }
+    }
+
+    fn add_annotation_word(&mut self, token: Token<'a>, word: &str) {
+        self.add_comment(word.to_string());
+        self.notes.push(ParseNote {
+            offset: self.base_offset + token.start,
+            kind: ParseNoteKind::IllegalMove,
+        });
     }
 
     fn add_glyph(&mut self, glyph: crate::game_tree::Glyph) {
@@ -232,7 +247,7 @@ impl<'a> MovetextParser<'a> {
     }
 
     fn close_variation(&mut self) {
-        if self.stack.len() <= 1 {
+        if self.stack.len() == 1 {
             return;
         }
         if let Some(closed) = self.stack.pop() {
@@ -241,7 +256,7 @@ impl<'a> MovetextParser<'a> {
     }
 
     fn finish_empty_variations(&mut self) {
-        while self.stack.len() > 1 {
+        while self.stack.len() != 1 {
             if let Some(closed) = self.stack.pop() {
                 self.attach_pending(&closed);
             }
@@ -271,7 +286,7 @@ impl<'a> MovetextParser<'a> {
             .unwrap_or("")
             .trim_end();
         self.add_unread(raw);
-        if let Some(outcome) = result {
+        if let Some((outcome, _)) = result {
             self.tree.set_outcome(outcome);
         }
         self.notes.push(ParseNote {
@@ -281,6 +296,8 @@ impl<'a> MovetextParser<'a> {
         if variation && close_index.is_some() {
             self.stack.pop();
             self.index = close_index.unwrap_or(self.tokens.len()).saturating_add(1);
+        } else if let Some((_, result_index)) = result {
+            self.index = result_index + 1;
         } else {
             self.index = self.tokens.len();
         }
@@ -299,10 +316,10 @@ impl<'a> MovetextParser<'a> {
         None
     }
 
-    fn find_result_before(&self, raw_end: usize) -> (usize, Option<Outcome>) {
+    fn find_result_before(&self, raw_end: usize) -> (usize, Option<(Outcome, usize)>) {
         let mut depth = 0usize;
-        let mut found: Option<(usize, Outcome)> = None;
-        for token in self.tokens.iter().skip(self.index - 1) {
+        let mut found: Option<(usize, Outcome, usize)> = None;
+        for (index, token) in self.tokens.iter().enumerate().skip(self.index - 1) {
             if token.start >= raw_end {
                 break;
             }
@@ -310,28 +327,31 @@ impl<'a> MovetextParser<'a> {
                 TokenKind::Open => depth += 1,
                 TokenKind::Close => depth = depth.saturating_sub(1),
                 TokenKind::Word(word) if depth == 0 => {
-                    update_result(&mut found, word, token.start);
+                    update_result(&mut found, word, token.start, index);
                 }
                 _ => {}
             }
         }
         match found {
-            Some((start, outcome)) => (start, Some(outcome)),
+            Some((start, outcome, index)) => (start, Some((outcome, index))),
             None => (raw_end, None),
         }
     }
 }
 
-fn update_result(found: &mut Option<(usize, Outcome)>, word: &str, start: usize) {
+fn update_result(
+    found: &mut Option<(usize, Outcome, usize)>,
+    word: &str,
+    start: usize,
+    index: usize,
+) {
     if let Some(outcome) = Outcome::from_token(word.trim()) {
-        *found = Some((start, outcome));
+        *found = Some((start, outcome, index));
     }
 }
 
 pub(super) fn append_unread(tree: &mut GameTree, id: NodeId, raw: &str) {
-    if let Some(node) = tree.node_mut(id) {
-        node.unread.push_str(raw);
-    }
+    tree.append_unread(id, raw);
 }
 
 #[cfg(test)]

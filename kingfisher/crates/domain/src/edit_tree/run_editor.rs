@@ -7,7 +7,7 @@ use super::build_plan::{SelectionPlan, build_plan};
 use super::{Applied, Edit, EditError, Revision};
 
 const MAX_UNDO_STEPS: usize = 500;
-pub(super) const MAX_HISTORY_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 struct CursorState {
@@ -210,7 +210,7 @@ impl Editor {
         while self.undo_stack.len() > MAX_UNDO_STEPS {
             self.drop_oldest();
         }
-        while self.history_bytes > MAX_HISTORY_BYTES {
+        while self.undo_stack.len() > 1 && self.history_bytes > MAX_HISTORY_BYTES {
             self.drop_oldest();
         }
     }
@@ -275,11 +275,17 @@ impl Editor {
             return false;
         };
         self.history_bytes = self.history_bytes.saturating_sub(entry.bytes);
-        let forward = apply_change(&mut self.tree, entry.ops).unwrap_or_default();
-        self.revision = entry.before.revision;
-        self.selected = entry.before.selection;
+        let HistoryEntry {
+            ops, before, after, ..
+        } = entry;
+        let Ok(forward) = apply_change(&mut self.tree, ops) else {
+            debug_assert!(false, "undo changes must apply cleanly");
+            return false;
+        };
+        self.revision = before.revision;
+        self.selected = before.selection;
         self.merge_target = None;
-        let redo = HistoryEntry::new(forward, entry.before, entry.after);
+        let redo = HistoryEntry::new(forward, before, after);
         self.history_bytes = self.history_bytes.saturating_add(redo.bytes);
         self.redo_stack.push(redo);
         true
@@ -291,11 +297,17 @@ impl Editor {
             return false;
         };
         self.history_bytes = self.history_bytes.saturating_sub(entry.bytes);
-        let backward = apply_change(&mut self.tree, entry.ops).unwrap_or_default();
-        self.revision = entry.after.revision;
-        self.selected = entry.after.selection;
+        let HistoryEntry {
+            ops, before, after, ..
+        } = entry;
+        let Ok(backward) = apply_change(&mut self.tree, ops) else {
+            debug_assert!(false, "redo changes must apply cleanly");
+            return false;
+        };
+        self.revision = after.revision;
+        self.selected = after.selection;
         self.merge_target = None;
-        let undo = HistoryEntry::new(backward, entry.before, entry.after);
+        let undo = HistoryEntry::new(backward, before, after);
         self.history_bytes = self.history_bytes.saturating_add(undo.bytes);
         self.undo_stack.push_back(undo);
         true

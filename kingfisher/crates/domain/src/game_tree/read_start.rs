@@ -92,12 +92,22 @@ impl StartPosition {
         self.standard
     }
 
+    pub(crate) fn needs_variant_tag(&self) -> bool {
+        if self.standard {
+            return false;
+        }
+        let detected = Fen::from_str(&self.fen)
+            .ok()
+            .map(|fen| CastlingMode::detect(fen.as_setup()));
+        detected != Some(self.castling_mode)
+    }
+
     pub(crate) fn tags_for_writing(&self) -> Vec<Tag> {
         if self.standard {
             return Vec::new();
         }
         let mut tags = vec![Tag::new("SetUp", "1"), Tag::new("FEN", &self.fen)];
-        if self.castling_mode.is_chess960() && self.fen == INITIAL_FEN {
+        if self.needs_variant_tag() {
             tags.push(Tag::new("Variant", "Chess960"));
         }
         tags

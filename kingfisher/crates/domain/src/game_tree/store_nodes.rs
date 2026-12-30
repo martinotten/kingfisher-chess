@@ -75,12 +75,14 @@ impl Outcome {
         }
     }
 
-    /// Parses a PGN result token.
+    /// Parses a PGN result token, including shorthand draws and trailing
+    /// punctuation such as `1-0.`.
     pub fn from_token(token: &str) -> Option<Self> {
+        let token = token.trim_end_matches('.');
         match token {
             "1-0" => Some(Self::WhiteWins),
             "0-1" => Some(Self::BlackWins),
-            "1/2-1/2" | "½-½" => Some(Self::Draw),
+            "1/2-1/2" | "½-½" | "1/2" => Some(Self::Draw),
             "*" => Some(Self::Unknown),
             _ => None,
         }
@@ -179,39 +181,37 @@ impl RemovedBranch {
 }
 
 /// Errors from tree construction and mutation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum TreeError {
     /// The referenced node does not exist.
+    #[error("unknown node {0}")]
     UnknownNode(NodeId),
     /// The root node cannot be removed.
+    #[error("the root cannot be removed")]
     RootNotRemovable,
     /// A step is not legal in the parent position.
+    #[error("illegal step {0:?}")]
     IllegalStep(Step),
     /// A FEN could not be read as a playable position.
+    #[error("invalid FEN: {0}")]
     InvalidFen(String),
     /// Restoring or attaching would collide with existing nodes or slots.
+    #[error("branch conflicts with this tree")]
     BranchConflict,
     /// The node order is not a permutation of the current children.
+    #[error("child order does not match the children")]
     InvalidChildOrder,
     /// The attached branch's step does not fit its new parent.
+    #[error("branch does not fit its new parent")]
     IncompatiblePosition,
 }
 
-impl fmt::Display for TreeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnknownNode(id) => write!(f, "unknown node {id}"),
-            Self::RootNotRemovable => f.write_str("the root cannot be removed"),
-            Self::IllegalStep(step) => write!(f, "illegal step {step:?}"),
-            Self::InvalidFen(fen) => write!(f, "invalid FEN: {fen}"),
-            Self::BranchConflict => f.write_str("branch conflicts with this tree"),
-            Self::InvalidChildOrder => f.write_str("child order does not match the children"),
-            Self::IncompatiblePosition => f.write_str("branch does not fit its new parent"),
-        }
-    }
+/// Whether unread text consists only of `%` escape lines.
+pub(crate) fn is_escape_unread(unread: &str) -> bool {
+    unread
+        .lines()
+        .all(|line| line.is_empty() || line.starts_with('%'))
 }
-
-impl std::error::Error for TreeError {}
 
 /// The root id used by every tree.
 pub(crate) const ROOT: NodeId = NodeId::root();

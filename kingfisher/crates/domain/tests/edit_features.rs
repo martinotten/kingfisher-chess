@@ -638,7 +638,7 @@ fn replace_start_with_standard_removes_setup_tags_and_round_trips() {
 }
 
 #[test]
-fn replace_start_writes_variant_tag_for_detected_chess960() {
+fn replace_start_omits_variant_when_fen_detects_chess960() {
     let tree = tree_of("1. e4 *");
     let mut editor = Editor::new(tree);
     let start = StartPosition::from_fen("bqnbrkrn/pppppppp/8/8/8/8/PPPPPPPP/BQNBRKRN w KQkq - 0 1")
@@ -646,7 +646,8 @@ fn replace_start_writes_variant_tag_for_detected_chess960() {
     editor.apply(Edit::ReplaceStart(start)).unwrap();
     let tags = editor.tree().tags();
     assert!(
-        tags.iter()
+        !tags
+            .iter()
             .any(|tag| tag.name == "Variant" && tag.value == "Chess960")
     );
     assert!(tags.iter().any(|tag| tag.name == "FEN"));
@@ -798,10 +799,11 @@ fn undo_history_drops_oldest_beyond_step_limit() {
 }
 
 #[test]
-fn undo_history_is_bounded_by_bytes() {
+fn undo_history_keeps_newest_entry_past_byte_limit() {
     let mut editor = Editor::new(tree_of("1. e4 *"));
     let e4 = node_named(editor.tree(), "e4");
-    let huge = "x".repeat(5 * 1024 * 1024);
+    let huge_len = 65 * 1024 * 1024;
+    let huge = "x".repeat(huge_len);
     editor
         .apply(Edit::SetComment {
             node: e4,
@@ -814,8 +816,16 @@ fn undo_history_is_bounded_by_bytes() {
             text: "small".into(),
         })
         .unwrap();
+    truth(editor.undo());
+    same(
+        editor.tree().node(e4).unwrap().comments()[0].len(),
+        huge_len,
+    );
     truth(!editor.undo());
-    same(editor.tree().node(e4).unwrap().comments(), ["small"]);
+    same(
+        editor.tree().node(e4).unwrap().comments()[0].len(),
+        huge_len,
+    );
 }
 
 #[test]
@@ -855,4 +865,137 @@ fn apply_all_can_replace_start_and_play_in_one_step() {
         editor.tree().children(editor.tree().root()).unwrap().len(),
         1,
     );
+}
+
+#[test]
+fn editing_after_unread_moves_text_into_a_comment_and_undo_restores_it() {
+    let tree = tree_of("1. e4 Xx5 2. d4 *");
+    let e4 = node_named(&tree, "e4");
+    same(tree.node(e4).unwrap().unread(), "Xx5 2. d4");
+    let before = tree.clone();
+    let mut editor = Editor::new(tree);
+    editor.select(e4);
+    let position = editor.tree().node(e4).unwrap().position().clone();
+    let mv = shakmaty::uci::UciMove::from_ascii(b"a7a6")
+        .unwrap()
+        .to_move(&position)
+        .unwrap();
+    let applied = editor.apply(Edit::Play(Step::Move(mv))).unwrap();
+    truth(applied.changed);
+    let a6 = applied.created.unwrap();
+    same(editor.tree().children(e4).unwrap(), [a6]);
+    same(editor.tree().node(e4).unwrap().unread(), "");
+    same(editor.tree().node(e4).unwrap().comments(), ["Xx5 2. d4"]);
+    let written = write_pgn(editor.tree(), PgnOptions::default());
+    let reparsed = parse_game(&written);
+    truth(reparsed.notes.is_empty());
+    same(&reparsed.tree, editor.tree());
+    truth(editor.undo());
+    same(editor.tree(), &before);
+    truth(editor.redo());
+    same(editor.tree().node(e4).unwrap().comments(), ["Xx5 2. d4"]);
+}
+
+#[test]
+fn attaching_after_unread_moves_text_into_a_comment_and_undo_restores_it() {
+    let mut source = tree_of("1. e4 a6 *");
+    let a6 = node_named(&source, "a6");
+    let branch = source.remove(a6).unwrap();
+    let mut editor = Editor::new(tree_of("1. e4 Xx5 2. d4 *"));
+    let e4 = node_named(editor.tree(), "e4");
+    let before = editor.tree().clone();
+    editor
+        .apply(Edit::Attach {
+            parent: e4,
+            slot: 0,
+            branch,
+        })
+        .unwrap();
+    same(editor.tree().node(e4).unwrap().unread(), "");
+    same(editor.tree().node(e4).unwrap().comments(), ["Xx5 2. d4"]);
+    same(editor.tree().children(e4).unwrap().len(), 1);
+    truth(editor.undo());
+    same(editor.tree(), &before);
+    truth(editor.redo());
+    same(editor.tree().node(e4).unwrap().comments(), ["Xx5 2. d4"]);
+}
+
+#[test]
+fn game_tree_enforces_the_unread_child_invariant_directly() {
+    let mut tree = tree_of("1. e4 Xx5 2. d4 *");
+    let e4 = node_named(&tree, "e4");
+    let position = tree.node(e4).unwrap().position().clone();
+    let mv = shakmaty::uci::UciMove::from_ascii(b"a7a6")
+        .unwrap()
+        .to_move(&position)
+        .unwrap();
+    tree.add_step(e4, Step::Move(mv)).unwrap();
+    same(tree.node(e4).unwrap().unread(), "");
+    same(tree.node(e4).unwrap().comments(), ["Xx5 2. d4"]);
+    let written = write_pgn(&tree, PgnOptions::default());
+    let reparsed = parse_game(&written);
+    truth(reparsed.notes.is_empty());
+    same(reparsed.tree, tree);
+    let mut attached = tree_of("1. e4 Xx5 2. d4 *");
+    let attached_e4 = node_named(&attached, "e4");
+    let mut source = tree_of("1. e4 a6 *");
+    let a6 = node_named(&source, "a6");
+    let branch = source.remove(a6).unwrap();
+    attached.attach(attached_e4, 0, branch).unwrap();
+    same(attached.node(attached_e4).unwrap().unread(), "");
+    same(
+        attached.node(attached_e4).unwrap().comments(),
+        ["Xx5 2. d4"],
+    );
+}
+
+#[test]
+fn start_tags_are_refused_and_point_to_replace_start() {
+    for name in ["FEN", "SetUp", "Variant"] {
+        let mut editor = Editor::new(tree_of("1. e4 *"));
+        let before = editor.tree().clone();
+        let rev = editor.revision();
+        same(
+            editor.apply(Edit::SetTag {
+                name: name.into(),
+                value: "x".into(),
+            }),
+            Err(EditError::StartTag),
+        );
+        same(
+            editor.apply(Edit::RemoveTag { name: name.into() }),
+            Err(EditError::StartTag),
+        );
+        same(editor.tree(), &before);
+        same(editor.revision(), rev);
+    }
+    truth(EditError::StartTag.to_string().contains("ReplaceStart"));
+}
+
+#[test]
+fn forced_chess960_start_with_ordinary_fen_writes_variant() {
+    let fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+    let start = StartPosition::from_fen_with_mode(fen, shakmaty::CastlingMode::Chess960).unwrap();
+    let tree = GameTree::new(start.clone());
+    let text = write_pgn(&tree, PgnOptions::default());
+    truth(text.contains("[Variant \"Chess960\"]"));
+    let parsed = parse_game(&text);
+    truth(parsed.notes.is_empty());
+    same(
+        parsed.tree.start().castling_mode(),
+        shakmaty::CastlingMode::Chess960,
+    );
+    same(parsed.tree, tree);
+    let mut editor = Editor::new(tree_of("1. e4 *"));
+    editor.apply(Edit::ReplaceStart(start)).unwrap();
+    truth(
+        editor
+            .tree()
+            .tags()
+            .iter()
+            .any(|tag| tag.name == "Variant" && tag.value == "Chess960"),
+    );
+    let written = write_pgn(editor.tree(), PgnOptions::default());
+    truth(written.contains("[Variant \"Chess960\"]"));
+    same(&parse_game(&written).tree, editor.tree());
 }

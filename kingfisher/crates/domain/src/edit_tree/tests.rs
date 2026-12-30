@@ -9,7 +9,7 @@ fn new_editor_starts_at_root() {
     assert_eq!(editor.revision(), Revision(0));
 }
 
-mod internal {
+mod edit_details {
     use crate::game_tree::{
         GameTree, Glyph, NodeId, Outcome, RemovedBranch, StartPosition, Step, Tag,
     };
@@ -120,6 +120,14 @@ mod internal {
         );
         same(Change::Remove { node: NodeId(9) }.weight(), 64);
         same(
+            Change::Unread {
+                node: root,
+                unread: "abc".into(),
+            }
+            .weight(),
+            67,
+        );
+        same(
             Change::Start {
                 start: StartPosition::standard(),
             }
@@ -199,6 +207,10 @@ mod internal {
                 node: root,
                 glyphs: vec![Glyph(2)],
             },
+            Change::Unread {
+                node: root,
+                unread: "u".into(),
+            },
             Change::Tags {
                 tags: vec![Tag::new("A", "B")],
                 outcome: Outcome::Draw,
@@ -207,6 +219,7 @@ mod internal {
         let inv = apply_change(&mut tree, changes).unwrap();
         same(tree.node(root).unwrap().starting_comments(), ["s"]);
         same(tree.node(root).unwrap().glyphs(), [Glyph(2)]);
+        same(tree.node(root).unwrap().unread(), "u");
         same(tree.tags(), &[Tag::new("A", "B")]);
         same(tree.outcome(), Outcome::Draw);
         let _ = apply_change(&mut tree, inv).unwrap();
@@ -415,7 +428,7 @@ mod internal {
 
     #[test]
     fn history_limits_and_boundary_bytes_are_exact() {
-        same(MAX_HISTORY_BYTES, 4_194_304);
+        same(MAX_HISTORY_BYTES, 67_108_864);
         let mut editor = Editor::new(standard());
         let root = editor.tree().root();
         let under = "x".repeat(MAX_HISTORY_BYTES - 64);
@@ -440,6 +453,7 @@ mod internal {
         let mut editor = Editor::new(standard());
         let root = editor.tree().root();
         let over = "x".repeat(MAX_HISTORY_BYTES - 63);
+        let over_len = over.len();
         editor
             .apply(Edit::SetComment {
                 node: root,
@@ -452,8 +466,16 @@ mod internal {
                 text: "small".into(),
             })
             .unwrap();
+        truth(editor.undo());
+        same(
+            editor.tree().node(root).unwrap().comments()[0].len(),
+            over_len,
+        );
         truth(!editor.undo());
-        same(editor.tree().node(root).unwrap().comments(), ["small"]);
+        same(
+            editor.tree().node(root).unwrap().comments()[0].len(),
+            over_len,
+        );
     }
 
     #[test]

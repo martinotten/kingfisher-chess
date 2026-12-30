@@ -55,9 +55,7 @@ fn finish_start_failure(
     let mut unread = header.leading_escapes;
     unread.push_str(text.get(header.movetext_start..).unwrap_or("").trim());
     let root = tree.root();
-    if let Some(node) = tree.node_mut(root) {
-        node.unread = unread;
-    }
+    tree.append_unread(root, &unread);
     tree.set_movetext_unread(true);
     let (offset, kind) = match failure {
         HeaderFailure::InvalidFen { offset } => (offset, ParseNoteKind::InvalidFen),

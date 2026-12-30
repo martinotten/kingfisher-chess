@@ -130,3 +130,17 @@ fn removing_and_restoring_a_large_branch_keeps_ids() {
     assert_eq!(tree.depth(tree.main_line().last().unwrap()), Some(1000));
     let _ = NodeId::root();
 }
+
+#[test]
+fn deleting_a_forty_thousand_ply_branch_can_be_undone() {
+    let tree = parse_game(&cycle_pgn(40_000)).tree;
+    let mut editor = Editor::new(tree);
+    let root = editor.tree().root();
+    let branch_root = editor.tree().children(root).unwrap()[0];
+    editor.apply(Edit::Delete(branch_root)).unwrap();
+    assert!(editor.tree().node(branch_root).is_none());
+    assert!(editor.undo());
+    assert!(editor.tree().node(branch_root).is_some());
+    assert_eq!(editor.tree().main_line().count(), 40_001);
+    let _ = PgnOptions::default();
+}

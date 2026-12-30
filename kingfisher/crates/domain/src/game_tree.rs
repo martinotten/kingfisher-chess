@@ -14,6 +14,7 @@ mod store_tree;
 
 pub use navigate_tree::TreeIter;
 pub use read_start::{INITIAL_FEN, StartPosition};
+pub(crate) use store_nodes::is_escape_unread;
 pub use store_nodes::{Glyph, Node, NodeId, Outcome, RemovedBranch, Step, Tag, TreeError};
 pub use store_tree::GameTree;
 pub(crate) use store_tree::RootState;

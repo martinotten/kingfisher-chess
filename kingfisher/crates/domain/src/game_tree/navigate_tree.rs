@@ -128,11 +128,6 @@ impl GameTree {
         self.path_to(id).map(|path| path.len().saturating_sub(1))
     }
 
-    /// Alias of [`Self::depth`], counted in plies.
-    pub fn ply(&self, id: NodeId) -> Option<usize> {
-        self.depth(id)
-    }
-
     /// Children of a node; the first is the main line.
     pub fn children(&self, id: NodeId) -> Option<&[NodeId]> {
         self.node(id).map(|node| node.children.as_slice())

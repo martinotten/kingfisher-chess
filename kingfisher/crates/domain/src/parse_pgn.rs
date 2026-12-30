@@ -29,6 +29,8 @@ pub enum ParseNoteKind {
     UnsupportedVariant,
     /// A move or token could not be understood.
     IllegalMove,
+    /// A `{` comment had no closing `}` before the next game.
+    UnterminatedComment,
 }
 
 /// A place in the source text that could not be understood.

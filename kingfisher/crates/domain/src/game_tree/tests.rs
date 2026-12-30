@@ -48,7 +48,6 @@ fn add_step_reuses_existing_child_and_keeps_ids_unique() {
     same(child.position().turn(), Color::Black);
     same(tree.path_to(e4), Some(vec![root, e4]));
     same(tree.depth(e4), Some(1));
-    same(tree.ply(e4), Some(1));
 }
 
 #[test]
@@ -353,39 +352,6 @@ fn start_position_error_branches_and_tag_ensuring() {
 }
 
 #[test]
-fn root_state_equality_checks_each_field() {
-    let mut tree = GameTree::new(StartPosition::standard());
-    let root = tree.root();
-    let e4 = play(&mut tree, root, "e2e4");
-    let state =
-        tree.replace_start(StartPosition::from_fen("8/8/8/8/8/8/4K3/7k w - - 0 1").unwrap());
-    truth(state == state.clone());
-    let mut changed = state.clone();
-    changed.movetext_unread = true;
-    truth(state != changed);
-    let mut changed = state.clone();
-    changed.start = StartPosition::from_fen("8/8/8/8/8/8/4K3/7k w - - 0 1").unwrap();
-    truth(state != changed);
-    let mut changed = state.clone();
-    changed.root.comments.push("x".into());
-    truth(state != changed);
-    let mut changed = state.clone();
-    changed.nodes.clear();
-    truth(state != changed);
-    let mut changed = state.clone();
-    if let Some((_, node)) = changed.nodes.first_mut() {
-        node.comments.push("different".into());
-    }
-    truth(state != changed);
-    let mut changed = state.clone();
-    if let Some((id, _)) = changed.nodes.first_mut() {
-        *id = NodeId(77);
-    }
-    truth(state != changed);
-    let _ = e4;
-}
-
-#[test]
 fn tree_internal_mutations_and_corruption_branches() {
     let mut tree = GameTree::new(StartPosition::standard());
     truth(tree.add_step_distinct(NodeId(99), Step::Null).is_err());
@@ -604,4 +570,8 @@ fn chess960_custom_start_writes_only_setup_and_fen() {
     );
     let standard_custom = StartPosition::from_fen("8/8/8/8/8/8/4K3/7k w - - 0 1").unwrap();
     same(standard_custom.tags_for_writing().len(), 2);
+    truth(!start.is_standard());
+    let mut empty_tags = Vec::new();
+    StartPosition::standard().ensure_tags(&mut empty_tags);
+    same(empty_tags.len(), 0);
 }

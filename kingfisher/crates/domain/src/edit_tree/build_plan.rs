@@ -1,4 +1,6 @@
-use crate::game_tree::{GameTree, Glyph, NodeId, Outcome, StartPosition, Step, Tag};
+use crate::game_tree::{
+    GameTree, Glyph, NodeId, Outcome, StartPosition, Step, Tag, is_escape_unread,
+};
 
 use super::apply_change::Change;
 use super::format_shapes::{extract_markups, replace_shapes};
@@ -73,11 +75,14 @@ fn plan_play(tree: &GameTree, selected: NodeId, step: Step) -> Result<Planned, E
         });
     }
     let new_id = NodeId(tree.next_id);
+    let mut changes = Vec::new();
+    absorb_unread_changes(tree, selected, &mut changes)?;
+    changes.push(Change::AddStep {
+        parent: selected,
+        step,
+    });
     Ok(Planned {
-        changes: vec![Change::AddStep {
-            parent: selected,
-            step,
-        }],
+        changes,
         selection: SelectionPlan::Node(new_id),
         created: Some(new_id),
         merge_node: None,
@@ -248,9 +253,16 @@ fn valid_tag_name(name: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '+' | '#' | '=' | ':' | '-'))
 }
 
+fn is_start_tag(name: &str) -> bool {
+    matches!(name, "SetUp" | "FEN" | "Variant")
+}
+
 fn plan_set_tag(tree: &GameTree, name: &str, value: &str) -> Result<Planned, EditError> {
     if !valid_tag_name(name) {
         return Err(EditError::InvalidTagName(name.to_string()));
+    }
+    if is_start_tag(name) {
+        return Err(EditError::StartTag);
     }
     if name == "Result" {
         let outcome =
@@ -269,6 +281,9 @@ fn plan_set_tag(tree: &GameTree, name: &str, value: &str) -> Result<Planned, Edi
 }
 
 fn plan_remove_tag(tree: &GameTree, name: &str) -> Result<Planned, EditError> {
+    if is_start_tag(name) {
+        return Err(EditError::StartTag);
+    }
     let mut tags = tree.tags().to_vec();
     tags.retain(|tag| tag.name != name);
     tags_change_if_different(tree, tags, tree.outcome())
@@ -306,9 +321,6 @@ fn tags_after_replace_start(old: &[Tag], start: &StartPosition) -> Vec<Tag> {
         return tags;
     }
     tags.extend(start.tags_for_writing());
-    if start.castling_mode().is_chess960() && start.fen() != crate::game_tree::INITIAL_FEN {
-        tags.push(Tag::new("Variant", "Chess960"));
-    }
     tags
 }
 
@@ -330,6 +342,29 @@ fn plan_replace_start(tree: &GameTree, start: StartPosition) -> Result<Planned, 
     })
 }
 
+fn absorb_unread_changes(
+    tree: &GameTree,
+    node: NodeId,
+    changes: &mut Vec<Change>,
+) -> Result<(), EditError> {
+    let node_ref = require_node(tree, node)?;
+    if node_ref.unread().is_empty() || is_escape_unread(node_ref.unread()) {
+        return Ok(());
+    }
+    let mut comments = node_ref.comments().to_vec();
+    comments.push(node_ref.unread().to_string());
+    changes.push(Change::Unread {
+        node,
+        unread: String::new(),
+    });
+    changes.push(Change::Comments {
+        node,
+        starting: false,
+        comments,
+    });
+    Ok(())
+}
+
 fn plan_attach(
     tree: &GameTree,
     parent: NodeId,
@@ -341,10 +376,13 @@ fn plan_attach(
     let mut branch = branch;
     branch.parent = parent;
     branch.slot = slot;
+    let mut changes = Vec::new();
+    absorb_unread_changes(tree, parent, &mut changes)?;
+    changes.push(Change::Restore {
+        branch: Box::new(branch),
+    });
     Ok(Planned {
-        changes: vec![Change::Restore {
-            branch: Box::new(branch),
-        }],
+        changes,
         selection: SelectionPlan::Keep,
         created: Some(root),
         merge_node: None,

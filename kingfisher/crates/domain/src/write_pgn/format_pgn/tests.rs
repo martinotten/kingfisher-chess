@@ -1,5 +1,4 @@
 use crate::game_tree::{GameTree, NodeId, StartPosition, Step, Tag};
-use crate::parse_pgn::parse_game;
 
 use super::*;
 
@@ -53,10 +52,24 @@ fn write_unread_handles_percent_lines_and_inline_text() {
     same(writer.into_string(), "x\n% line\n");
 }
 
+fn play(tree: &mut GameTree, parent: NodeId, uci: &[u8]) -> NodeId {
+    let position = tree.node(parent).unwrap().position().clone();
+    let mv = shakmaty::uci::UciMove::from_ascii(uci)
+        .unwrap()
+        .to_move(&position)
+        .unwrap();
+    tree.add_step(parent, Step::Move(mv)).unwrap()
+}
+
 #[test]
 fn format_pgn_writes_unread_and_variations_with_options() {
-    let parsed = parse_game("1. e4 (1. d4 d5) e5 *");
-    let tree = parsed.tree;
+    let mut tree = GameTree::new(StartPosition::standard());
+    let root = tree.root();
+    let e4 = play(&mut tree, root, b"e2e4");
+    let d4 = play(&mut tree, root, b"d2d4");
+    let _e5 = play(&mut tree, e4, b"e7e5");
+    let _d5 = play(&mut tree, d4, b"d7d5");
+    tree.node_mut(_e5).unwrap().unread = "Ke7".into();
     let text = format_pgn(&tree, PgnOptions::default());
     truth(text.contains("(1. d4 d5)"));
     let no_var = format_pgn(
@@ -67,15 +80,16 @@ fn format_pgn_writes_unread_and_variations_with_options() {
         },
     );
     truth(!no_var.contains("(1. d4 d5)"));
-    let with_unread = parse_game("1. e4 e5 (1... c5 2. Qh5 Ke7) *").tree;
-    let text = format_pgn(&with_unread, PgnOptions::default());
     truth(text.contains("Ke7"));
 }
 
 #[test]
 fn format_pgn_writes_leading_escape_and_empty_tree() {
-    let parsed = parse_game("% escape\n1. e4 *");
-    let text = format_pgn(&parsed.tree, PgnOptions::default());
+    let mut tree = GameTree::new(StartPosition::standard());
+    let root = tree.root();
+    tree.node_mut(root).unwrap().unread = "% escape\n".into();
+    let _e4 = play(&mut tree, root, b"e2e4");
+    let text = format_pgn(&tree, PgnOptions::default());
     truth(text.starts_with("% escape\n"));
     let mut tree = GameTree::new(StartPosition::standard());
     tree.tags.push(Tag::new("Event", "x"));
@@ -87,10 +101,10 @@ fn format_pgn_writes_leading_escape_and_empty_tree() {
 
 #[test]
 fn format_pgn_handles_null_and_black_line_start() {
-    let parsed = parse_game(
-        "[FEN \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 7\"]\n\n7... -- *",
-    );
-    let tree = parsed.tree;
+    let fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 7";
+    let mut tree = GameTree::new(StartPosition::from_fen(fen).unwrap());
+    let root = tree.root();
+    tree.add_step(root, Step::Null).unwrap();
     let text = format_pgn(&tree, PgnOptions::default());
     truth(text.contains("7... --"));
 }

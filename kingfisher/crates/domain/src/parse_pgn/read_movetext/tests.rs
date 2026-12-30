@@ -36,8 +36,7 @@ fn tokenizer_reads_braces_parens_and_words() {
         vec![
             TokenKind::Word("$14"),
             TokenKind::Word("$"),
-            TokenKind::Word("$"),
-            TokenKind::Word("abc"),
+            TokenKind::Word("$abc"),
         ],
     );
     same(kinds("{unclosed"), vec![TokenKind::Brace("unclosed")]);

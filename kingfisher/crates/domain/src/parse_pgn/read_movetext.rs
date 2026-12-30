@@ -4,6 +4,7 @@ pub(super) struct Token<'a> {
     pub(super) start: usize,
     pub(super) end: usize,
     pub(super) kind: TokenKind<'a>,
+    pub(super) unterminated: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,34 +41,35 @@ impl<'a> Tokenizer<'a> {
         self.skip_whitespace();
         let start = self.pos;
         let ch = self.peek()?;
-        let kind = match ch {
-            '{' => self.brace(),
-            ';' => self.line_comment(),
-            '%' if self.line_start => self.escape(start),
-            '(' => self.single(TokenKind::Open),
-            ')' => self.single(TokenKind::Close),
-            _ => self.word(start),
+        let (kind, unterminated) = match ch {
+            '{' => {
+                let (kind, closed) = self.brace();
+                (kind, !closed)
+            }
+            ';' => (self.line_comment(), false),
+            '%' if self.line_start => (self.escape(start), false),
+            '(' => (self.single(TokenKind::Open), false),
+            ')' => (self.single(TokenKind::Close), false),
+            _ => (self.word(start), false),
         };
         self.line_start = false;
         Some(Token {
             start,
             end: self.pos,
             kind,
+            unterminated,
         })
     }
 
-    fn brace(&mut self) -> TokenKind<'a> {
+    fn brace(&mut self) -> (TokenKind<'a>, bool) {
         self.pos += 1;
         let content_start = self.pos;
-        while let Some(ch) = self.peek() {
-            if ch == '}' {
-                let content_end = self.pos;
-                self.pos += 1;
-                return TokenKind::Brace(self.slice(content_start, content_end));
-            }
-            self.advance();
-        }
-        TokenKind::Brace(self.slice(content_start, self.pos))
+        let (content_end, closed) = find_brace_end(self.text, content_start);
+        self.pos = if closed { content_end + 1 } else { content_end };
+        (
+            TokenKind::Brace(self.slice(content_start, content_end)),
+            closed,
+        )
     }
 
     fn line_comment(&mut self) -> TokenKind<'a> {
@@ -101,7 +103,7 @@ impl<'a> Tokenizer<'a> {
     fn word(&mut self, start: usize) -> TokenKind<'a> {
         if self.peek() == Some('$') {
             self.pos += 1;
-            self.advance_while(|ch| ch.is_ascii_digit());
+            self.advance_while(|ch| ch.is_ascii_alphanumeric());
         } else {
             self.advance_while(|ch| !is_word_end(ch));
         }
@@ -149,18 +151,90 @@ impl<'a> Tokenizer<'a> {
     }
 }
 
-/// Decodes one semicolon-comment line: strips a conventional leading space.
 fn is_word_end(ch: char) -> bool {
     ch.is_whitespace() || matches!(ch, '{' | '}' | ';' | '(' | ')' | '$')
 }
 
+/// Decodes one semicolon-comment line: strips a conventional leading space.
 pub(super) fn decode_line_comment(line: &str) -> String {
     line.strip_prefix(' ').unwrap_or(line).to_string()
 }
 
 /// Whether the gap between two line-comment tokens continues one comment.
 pub(super) fn continues_comment_block(gap: &str) -> bool {
-    !gap.is_empty() && gap.chars().filter(|ch| *ch == '\n').count() == 1
+    gap.chars().filter(|ch| *ch == '\n').count() == 1
+}
+
+/// Finds the end of a brace comment starting at `content_start`.
+///
+/// Returns the content end and whether a closing brace was found. An
+/// unterminated comment stops before a blank line followed by a tag line so
+/// one missing `}` cannot swallow the rest of the file.
+pub(super) fn find_brace_end(text: &str, content_start: usize) -> (usize, bool) {
+    let mut pos = content_start;
+    while let Some(ch) = text.get(pos..).and_then(|rest| rest.chars().next()) {
+        if ch == '}' {
+            return (pos, true);
+        }
+        if ch == '\n' && boundary_after_newline(text, pos) {
+            let end = if text.get(..pos).is_some_and(|before| before.ends_with('\r')) {
+                pos - 1
+            } else {
+                pos
+            };
+            return (end, false);
+        }
+        pos += ch.len_utf8();
+    }
+    (pos, false)
+}
+
+fn boundary_after_newline(text: &str, newline: usize) -> bool {
+    let mut pos = newline + 1;
+    let mut saw_blank = false;
+    while let Some(ch) = text.get(pos..).and_then(|rest| rest.chars().next()) {
+        if ch == '\n' {
+            saw_blank = true;
+            pos += 1;
+            continue;
+        }
+        let line_end = text
+            .get(pos..)
+            .and_then(|rest| rest.find('\n'))
+            .map_or(text.len(), |offset| pos + offset);
+        let line = text.get(pos..line_end).unwrap_or("").trim_end_matches('\r');
+        if line.trim_matches([' ', '\t']).is_empty() {
+            if line_end >= text.len() {
+                return false;
+            }
+            saw_blank = true;
+            pos = line_end + 1;
+            continue;
+        }
+        return saw_blank && starts_tag_line(text, pos);
+    }
+    false
+}
+
+fn starts_tag_line(text: &str, start: usize) -> bool {
+    let rest = text
+        .get(start..)
+        .unwrap_or("")
+        .trim_start_matches([' ', '\t']);
+    let Some(after) = rest.strip_prefix('[') else {
+        return false;
+    };
+    let name_end = after
+        .find(|ch: char| ch.is_whitespace() || matches!(ch, '"' | ']'))
+        .unwrap_or(after.len());
+    if name_end == 0 {
+        return false;
+    }
+    let tail = after
+        .get(name_end..)
+        .unwrap_or("")
+        .trim_start_matches([' ', '\t']);
+    tail.starts_with('"')
 }
 
 #[cfg(test)]

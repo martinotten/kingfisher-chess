@@ -78,13 +78,18 @@ fn parse_glyph_maps_all_symbols_and_rejects_unknown() {
         ("⇆", 132),
         ("⊕", 138),
         ("∆", 140),
+        ("N", 146),
+        ("+/-", 16),
+        ("+/=", 14),
+        ("=/+", 15),
+        ("-/+", 17),
     ];
     for (symbol, number) in pairs {
         same(parse_glyph(symbol), Some(Glyph(number)));
     }
     same(parse_glyph("x"), None);
     same(parse_glyph(""), None);
-    same(parse_glyph("N"), None);
+    same(parse_glyph("D"), None);
 }
 
 #[test]
@@ -96,6 +101,7 @@ fn parse_dollar_glyph_checks_syntax_and_range() {
     same(parse_dollar_glyph("$x"), None);
     same(parse_dollar_glyph("$1a"), None);
     same(parse_dollar_glyph("$256"), None);
+    same(parse_dollar_glyph("$999999"), None);
     same(parse_dollar_glyph("14"), None);
 }
 
@@ -177,6 +183,7 @@ fn piece_prefix_and_promotion_normalisation() {
     same(split_piece_prefix("Nf3"), (Some(Role::Knight), "f3"));
     same(split_piece_prefix("Xa1b2"), (None, "Xa1b2"));
     truth(looks_like_square("a1"));
+    truth(looks_like_square("h8"));
     truth(!looks_like_square("i1"));
     truth(!looks_like_square("a9"));
     same(normalize_promotion_case("e7e8q"), Some("e7e8q".into()));

@@ -16,15 +16,17 @@ fn truth(value: bool) {
 
 #[test]
 fn standalone_glyphs_and_unknown_dollar_tokens() {
-    let parsed = parse_game("1. e4 ! $14 $abc *");
+    let pgn = "1. e4 ! $14 $abc *";
+    let parsed = parse_game(pgn);
     let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
     same(
         parsed.tree.node(e4).unwrap().glyphs().to_vec(),
         vec![Glyph(1), Glyph(14)],
     );
-    same(parsed.tree.node(e4).unwrap().unread(), "$abc");
+    same(parsed.tree.node(e4).unwrap().unread(), "");
+    same(parsed.tree.node(e4).unwrap().comments(), ["$abc"]);
     same(parsed.notes.len(), 1);
-    same(parsed.notes[0].offset, 12);
+    same(parsed.notes[0].offset, pgn.find("$abc").unwrap());
     same(parsed.tree.outcome(), Outcome::Unknown);
 }
 
@@ -106,6 +108,7 @@ fn empty_stack_guards_return_without_panicking() {
         start: 0,
         end: 1,
         kind: TokenKind::Word("x"),
+        unterminated: false,
     };
     parser.visit_word(token, "x");
     truth(!parser.play_step(Step::Null));
@@ -119,10 +122,32 @@ fn empty_stack_guards_return_without_panicking() {
         start: 0,
         end: 0,
         kind: TokenKind::Word(""),
+        unterminated: false,
     };
     parser.visit(token);
     same(parser.notes.len(), 0);
     same(parser.tree.tags().len(), 0);
+}
+
+#[test]
+fn variation_comments_attach_to_moves_and_pending_to_first_move() {
+    let parsed = parse_game("1. e4 ({start} 1. d4 {after} 1... d5) 1... e5 *");
+    let root = parsed.tree.root();
+    let d4 = parsed.tree.children(root).unwrap()[1];
+    let d5 = parsed.tree.children(d4).unwrap()[0];
+    same(parsed.tree.node(d4).unwrap().starting_comments(), ["start"]);
+    same(parsed.tree.node(d4).unwrap().comments(), ["after"]);
+    same(
+        parsed.tree.node(d5).unwrap().starting_comments(),
+        [] as [String; 0],
+    );
+    let parsed = parse_game("{root} 1. e4 *");
+    same(
+        parsed.tree.node(parsed.tree.root()).unwrap().comments(),
+        ["root"],
+    );
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    same(parsed.tree.node(e4).unwrap().comments(), [] as [String; 0]);
 }
 
 #[test]
@@ -144,6 +169,7 @@ fn missing_current_node_returns_from_move_and_comment_paths() {
         start: 0,
         end: 2,
         kind: TokenKind::Word("e4"),
+        unterminated: false,
     };
     parser.visit_word(token, "e4");
     parser.add_comment("x".into());

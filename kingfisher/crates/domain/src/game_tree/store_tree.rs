@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::read_start::StartPosition;
-use super::store_nodes::{Node, NodeId, Outcome, ROOT, Step, Tag, TreeError};
+use super::store_nodes::{Node, NodeId, Outcome, ROOT, Step, Tag, TreeError, is_escape_unread};
 
 /// The complete root contents of a tree, used to undo a start replacement.
 #[derive(Clone, Debug)]
@@ -11,24 +11,6 @@ pub(crate) struct RootState {
     pub(crate) nodes: Vec<(NodeId, Node)>,
     pub(crate) movetext_unread: bool,
 }
-
-impl PartialEq for RootState {
-    fn eq(&self, other: &Self) -> bool {
-        self.start == other.start
-            && self.movetext_unread == other.movetext_unread
-            && self.root == other.root
-            && self.nodes.len() == other.nodes.len()
-            && self.nodes.iter().all(|(id, node)| {
-                other
-                    .nodes
-                    .iter()
-                    .find(|(other_id, _)| other_id == id)
-                    .is_some_and(|(_, other_node)| node == other_node)
-            })
-    }
-}
-
-impl Eq for RootState {}
 
 /// A tree of chess positions with stable node ids.
 #[derive(Clone, Debug)]
@@ -119,6 +101,10 @@ impl GameTree {
     /// Returns [`TreeError::UnknownNode`] for a missing parent and
     /// [`TreeError::IllegalStep`] when the step is not legal there.
     pub fn add_step(&mut self, parent: NodeId, step: Step) -> Result<NodeId, TreeError> {
+        if !self.nodes.contains_key(&parent) {
+            return Err(TreeError::UnknownNode(parent));
+        }
+        self.absorb_unread(parent);
         let node = self
             .nodes
             .get(&parent)
@@ -145,6 +131,7 @@ impl GameTree {
             .get(&parent)
             .ok_or(TreeError::UnknownNode(parent))?;
         let position = super::play_step::next_position(&parent_node.position, step)?;
+        self.absorb_unread(parent);
         let id = NodeId(self.next_id);
         self.next_id = self.next_id.saturating_add(1);
         let node = Node {
@@ -162,6 +149,34 @@ impl GameTree {
             parent_node.children.push(id);
         }
         Ok(id)
+    }
+
+    /// Moves non-escape unread text into a comment before a child is added.
+    pub(crate) fn absorb_unread(&mut self, parent: NodeId) {
+        let Some(node) = self.nodes.get_mut(&parent) else {
+            return;
+        };
+        if node.unread.is_empty() || is_escape_unread(&node.unread) {
+            return;
+        }
+        let unread = std::mem::take(&mut node.unread);
+        node.comments.push(unread);
+    }
+
+    /// Appends unread source text without ever leaving children beside
+    /// non-escape unread text.
+    pub(crate) fn append_unread(&mut self, id: NodeId, raw: &str) {
+        let Some(node) = self.nodes.get_mut(&id) else {
+            return;
+        };
+        if raw.is_empty() {
+            return;
+        }
+        if node.children.is_empty() || is_escape_unread(raw) {
+            node.unread.push_str(raw);
+        } else {
+            node.comments.push(raw.to_string());
+        }
     }
 
     /// Appends a prepared node branch, used when restoring and attaching.

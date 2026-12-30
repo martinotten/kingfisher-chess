@@ -28,6 +28,9 @@ fn parse_tag_rejects_non_tags_and_malformed_lines() {
     same(parsed.end, 12);
     let parsed = parse_tag("[Event\"x\"]", 0).unwrap();
     same(parsed.tag.value, "x");
+    same(parse_tag("[Event \"x\"\nrest", 0).map(|t| t.end), Some(10));
+    same(parse_tag("[Event \"x\"\rrest", 0).map(|t| t.end), Some(10));
+    same(parse_tag("[Event \"x\"   ]", 0).map(|t| t.end), Some(14));
 }
 
 #[test]
@@ -154,6 +157,7 @@ fn variant_names_are_recognised_case_insensitively() {
 #[test]
 fn small_text_helpers_handle_boundaries() {
     same(skip_spaces(" \t x", 0), 3);
+    same(skip_spaces("\t x", 0), 2);
     same(skip_spaces("x", 0), 0);
     same(skip_spaces("", 0), 0);
     same(line_end_after("ab\ncd", 0), 3);

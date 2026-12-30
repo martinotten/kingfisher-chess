@@ -72,41 +72,29 @@ pub enum Edit {
 }
 
 /// Errors from applying an edit.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum EditError {
     /// The referenced node does not exist.
+    #[error("unknown node {0}")]
     UnknownNode(NodeId),
     /// The root cannot be removed or promoted.
+    #[error("the root cannot be removed")]
     RootNotRemovable,
     /// A tree operation failed.
-    Tree(TreeError),
+    #[error("{0}")]
+    Tree(#[from] TreeError),
     /// A child order is not a permutation of the current children.
+    #[error("invalid child order")]
     InvalidChildren,
     /// A tag name is empty or contains characters PGN does not allow.
+    #[error("invalid tag name: {0}")]
     InvalidTagName(String),
     /// A tag value is invalid for that tag, such as a non-result Result.
+    #[error("invalid tag value: {0}")]
     InvalidTagValue(String),
-}
-
-impl fmt::Display for EditError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnknownNode(id) => write!(f, "unknown node {id}"),
-            Self::RootNotRemovable => f.write_str("the root cannot be removed"),
-            Self::Tree(error) => write!(f, "{error}"),
-            Self::InvalidChildren => f.write_str("invalid child order"),
-            Self::InvalidTagName(name) => write!(f, "invalid tag name: {name}"),
-            Self::InvalidTagValue(value) => write!(f, "invalid tag value: {value}"),
-        }
-    }
-}
-
-impl std::error::Error for EditError {}
-
-impl From<TreeError> for EditError {
-    fn from(error: TreeError) -> Self {
-        Self::Tree(error)
-    }
+    /// Start tags must be changed through `ReplaceStart`.
+    #[error("start tags must be changed with ReplaceStart")]
+    StartTag,
 }
 
 /// A content revision of an editor.

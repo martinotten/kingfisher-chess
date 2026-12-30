@@ -79,6 +79,11 @@ pub(super) fn parse_glyph(word: &str) -> Option<Glyph> {
         "⇆" => 132,
         "⊕" => 138,
         "∆" => 140,
+        "N" => 146,
+        "+/-" => 16,
+        "+/=" => 14,
+        "=/+" => 15,
+        "-/+" => 17,
         _ => return None,
     };
     Some(Glyph(number))
@@ -86,11 +91,7 @@ pub(super) fn parse_glyph(word: &str) -> Option<Glyph> {
 
 /// Parses a PGN numeric glyph token beginning with `$`.
 pub(super) fn parse_dollar_glyph(word: &str) -> Option<Glyph> {
-    let digits = word.strip_prefix('$')?;
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse::<u8>().ok().map(Glyph)
+    word.strip_prefix('$')?.parse::<u8>().ok().map(Glyph)
 }
 
 pub(super) fn is_ep_marker(word: &str) -> bool {
@@ -110,19 +111,65 @@ pub(super) fn parse_step(pos: &Chess, word: &str) -> Option<Step> {
     parse_move(pos, word).map(Step::Move)
 }
 
+enum SanAttempt {
+    Move(Move),
+    Illegal,
+    NotSan,
+}
+
 fn parse_move(pos: &Chess, word: &str) -> Option<Move> {
+    match try_san(pos, word) {
+        SanAttempt::Move(mv) => return Some(mv),
+        SanAttempt::Illegal => return recover_illegal_san(pos, word),
+        SanAttempt::NotSan => {}
+    }
+    if let Some(mv) = lan_to_move(pos, word) {
+        return Some(mv);
+    }
     let candidates = san_candidates(word);
-    for candidate in &candidates {
-        if let Some(mv) = san_to_move(pos, candidate) {
+    for candidate in candidates.iter().skip(1) {
+        if let SanAttempt::Move(mv) = try_san(pos, candidate) {
             return Some(mv);
         }
     }
-    for candidate in &candidates {
+    for candidate in candidates.iter().skip(1) {
         if let Some(mv) = lan_to_move(pos, candidate) {
             return Some(mv);
         }
     }
     None
+}
+
+fn recover_illegal_san(pos: &Chess, word: &str) -> Option<Move> {
+    let candidate = add_pawn_capture(word)?;
+    match try_san(pos, &candidate) {
+        SanAttempt::Move(mv) => Some(mv),
+        SanAttempt::Illegal | SanAttempt::NotSan => None,
+    }
+}
+
+/// Whether a token has the shape of a move, so an illegal one ends the line
+/// instead of being kept as an annotation word.
+pub(super) fn looks_like_move(word: &str) -> bool {
+    let word = word.trim();
+    if word.is_empty() {
+        return false;
+    }
+    if matches!(word, "O-O" | "O-O-O" | "0-0" | "0-0-0")
+        || word.starts_with("O-O")
+        || word.starts_with("0-0")
+    {
+        return true;
+    }
+    let has_digit = word.chars().any(|ch| ch.is_ascii_digit());
+    if word.contains('=') && has_digit {
+        return true;
+    }
+    has_digit
+        && word
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphabetic())
 }
 
 fn san_candidates(word: &str) -> Vec<String> {
@@ -134,10 +181,10 @@ fn san_candidates(word: &str) -> Vec<String> {
     let promoted = with_promotion_equals(word);
     if promoted != word {
         let zero_promoted = promoted.replace('0', "O");
-        candidates.push(promoted);
-        if zero_promoted != word && !candidates.contains(&zero_promoted) {
+        if zero_promoted != promoted {
             candidates.push(zero_promoted);
         }
+        candidates.push(promoted);
     }
     if let Some(added) = add_pawn_capture(word) {
         candidates.push(added);
@@ -177,13 +224,22 @@ fn add_pawn_capture(word: &str) -> Option<String> {
     ))
 }
 
-fn san_to_move(pos: &Chess, candidate: &str) -> Option<Move> {
-    let san = SanPlus::from_str(candidate).ok()?;
-    if san.san == shakmaty::san::San::Null {
-        return None;
+fn try_san(pos: &Chess, candidate: &str) -> SanAttempt {
+    let Ok(san) = SanPlus::from_str(candidate) else {
+        return SanAttempt::NotSan;
+    };
+    match san.san.to_move(pos) {
+        Ok(mv) if pos.is_legal(mv) => SanAttempt::Move(mv),
+        _ => SanAttempt::Illegal,
     }
-    let mv = san.san.to_move(pos).ok()?;
-    pos.is_legal(mv).then_some(mv)
+}
+
+#[cfg(test)]
+fn san_to_move(pos: &Chess, candidate: &str) -> Option<Move> {
+    match try_san(pos, candidate) {
+        SanAttempt::Move(mv) => Some(mv),
+        SanAttempt::Illegal | SanAttempt::NotSan => None,
+    }
 }
 
 fn lan_to_move(pos: &Chess, word: &str) -> Option<Move> {

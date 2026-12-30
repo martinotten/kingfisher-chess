@@ -21,8 +21,9 @@ pub(super) fn format_pgn(tree: &GameTree, options: PgnOptions) -> String {
         options,
         writer: TokenWriter::new(),
     };
-    if root_node.is_some() {
+    if let Some(root_node) = root_node {
         formatter.write_details(root, None, false);
+        write_unread(&mut formatter.writer, root_node.unread());
     }
     formatter.run(vec![Action::Children {
         parent: root,
@@ -69,6 +70,7 @@ fn escape_tag_value(output: &mut String, value: &str) {
 enum Action {
     Children { parent: NodeId, line_start: bool },
     Variation { parent: NodeId, node: NodeId },
+    Unread(NodeId),
     CloseParen,
 }
 
@@ -89,11 +91,13 @@ impl Formatter<'_> {
                     self.writer.open_paren();
                     self.write_details(node, Some(parent), true);
                     actions.push(Action::CloseParen);
+                    actions.push(Action::Unread(node));
                     actions.push(Action::Children {
                         parent: node,
                         line_start: false,
                     });
                 }
+                Action::Unread(node) => self.write_node_unread(node),
                 Action::CloseParen => self.writer.close_paren(),
             }
         }
@@ -108,10 +112,17 @@ impl Formatter<'_> {
             parent: main,
             line_start: false,
         });
+        actions.push(Action::Unread(main));
         if self.options.variations {
             for alt in alternatives.into_iter().rev() {
                 actions.push(Action::Variation { parent, node: alt });
             }
+        }
+    }
+
+    fn write_node_unread(&mut self, node_id: NodeId) {
+        if let Some(node) = self.tree.node(node_id) {
+            write_unread(&mut self.writer, node.unread());
         }
     }
 
@@ -137,7 +148,6 @@ impl Formatter<'_> {
         for comment in node.comments() {
             write_comment(&mut self.writer, comment, options);
         }
-        write_unread(&mut self.writer, node.unread());
     }
 }
 
