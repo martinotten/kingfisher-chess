@@ -82,10 +82,8 @@ fn run_sources(
             }
         }
     }
-    if state.stats.games > 0 {
-        writer.finish(state.cancel)?;
-        finish_writes(connection, request, &state.stats, state.cancel)?;
-    }
+    writer.finish(state.cancel)?;
+    finish_writes(connection, request, &state.stats, state.cancel)?;
     state.finish_progress();
     Ok(ImportSummary {
         bytes_read: state.stats.bytes_read,

@@ -10,7 +10,7 @@ use kingfisher_app::import_games::{
 };
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_domain::game_tree::Outcome;
-use kingfisher_domain::parse_pgn::parse_game;
+use kingfisher_domain::parse_pgn::{parse_game, split_games};
 use tempfile::tempdir;
 
 use super::DuckDbImporter;
@@ -243,6 +243,63 @@ fn more_than_a_quarter_new_positions_are_compacted_into_one_sorted_run() {
     assert_eq!(info_value(&db, "position_runs").as_deref(), Some("1"));
     let hashes = all_position_hashes(&db);
     assert!(hashes.windows(2).all(|pair| pair[0] <= pair[1]));
+}
+
+#[test]
+fn a_repeated_import_compacts_runs_left_by_an_interrupted_import() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("interrupted.duckdb");
+    create_database(&db);
+    let moves = [
+        "1. e4 *",
+        "1. d4 *",
+        "1. c4 *",
+        "1. Nf3 *",
+        "1. g3 *",
+        "1. b3 *",
+        "1. f4 *",
+        "1. Nc3 *",
+        "1. e4 e5 *",
+        "1. d4 d5 *",
+    ];
+    let mut text = String::new();
+    for index in 0..17_usize {
+        let movetext = moves[index % moves.len()];
+        text.push_str(&format!("[White \"W{index}\"]\n\n{movetext}\n\n"));
+    }
+    let file = source(dir.path(), "interrupted.pgn", &text);
+    write_unfinished_runs(&db, &text);
+    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("17"));
+    let mut events = Vec::new();
+    let summary = import(
+        &db,
+        std::slice::from_ref(&file),
+        &Cancel::new(),
+        &mut events,
+    )
+    .unwrap();
+    assert_eq!(summary.games, 0);
+    assert_eq!(summary.skipped_games, 17);
+    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("1"));
+    let hashes = all_position_hashes(&db);
+    assert!(hashes.windows(2).all(|pair| pair[0] <= pair[1]));
+}
+
+fn write_unfinished_runs(db: &Path, text: &str) {
+    let outcome = open_database(db).unwrap();
+    let database = outcome.into_database();
+    let session = database.write_session().unwrap();
+    let mut writer = super::write_batch::BatchWriter::new(session.connection(), db).unwrap();
+    let cancel = Cancel::new();
+    let mut stats = super::write_batch::ImportStats::default();
+    for (index, range) in split_games(text).into_iter().enumerate() {
+        let raw = [super::read_games::RawGame {
+            text: text[range].to_owned(),
+            offset: 0,
+        }];
+        let prepared = super::parse_batch::parse_batch(&raw, index as u64 + 1, &cancel).unwrap();
+        writer.write_batch(&prepared, &cancel, &mut stats).unwrap();
+    }
 }
 
 #[test]

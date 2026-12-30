@@ -268,11 +268,14 @@ impl Generator {
                 break;
             };
             let san = SanPlus::from_move(position.clone(), mv).to_string();
+            let separator = if plies > 0 && plies.is_multiple_of(2) {
+                " "
+            } else {
+                ""
+            };
             if plies.is_multiple_of(2) {
-                if plies > 0 {
-                    writer.write_all(b" ").map_err(|error| error.to_string())?;
-                }
-                write!(writer, "{}. {san}", plies / 2 + 1).map_err(|error| error.to_string())?;
+                write!(writer, "{separator}{}. {san}", plies / 2 + 1)
+                    .map_err(|error| error.to_string())?;
             } else {
                 write!(writer, " {san}").map_err(|error| error.to_string())?;
             }
