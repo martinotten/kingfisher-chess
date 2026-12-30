@@ -13,7 +13,7 @@ use kingfisher_app::open_game::{
 use kingfisher_app::remember_choice::StoreError;
 
 use super::report_problems::{open_error_problem, prompt_problem, store_write_problem};
-use super::start_services::PromptError;
+use super::start_environment::PromptError;
 use super::{ChooserState, ChooserTarget, Workspace};
 use crate::open_game::{ChooserEvent, ChooserRow, GameChooserView};
 use crate::translate_text::{Language, tr};
@@ -69,7 +69,7 @@ impl Workspace {
         let title = tr!(language, "save.dialog.title");
         let prompts = Arc::clone(&self.services.prompts);
         let data_dir = self.services.data_dir.clone();
-        let prompt = super::start_services::NewPathPrompt {
+        let prompt = super::start_environment::NewPathPrompt {
             title,
             directory: &data_dir,
             suggested_name: suggested,

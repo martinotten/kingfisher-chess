@@ -24,7 +24,7 @@ use kingfisher_domain::position_score::Score;
 use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Move, Position};
 
-use super::start_services::{
+use super::start_environment::{
     Launch, NewPathPrompt, PromptError, PromptPaths, Services, SpawnJobs, StartAnalysis,
 };
 use super::{AnalysisControl, Workspace, open_window};

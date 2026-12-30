@@ -1,0 +1,262 @@
+//! Building the understandable choices for save, close and quit decisions.
+
+use kingfisher_app::locate_game::TabIssue;
+use kingfisher_app::save_game::SaveGameError;
+
+use crate::apply_theme::ButtonKind;
+use crate::translate_text::{Language, tr, tr_args};
+
+/// One button in a decision dialog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DialogChoice {
+    /// Stable id the owner reacts to.
+    pub id: &'static str,
+    /// Translated button text.
+    pub label: String,
+    /// Visual weight of the button.
+    pub kind: ButtonKind,
+}
+
+/// What a decision dialog shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DialogSpec {
+    /// Dialog heading.
+    pub title: String,
+    /// Explanation of the problem.
+    pub message: String,
+    /// Choices in display order.
+    pub choices: Vec<DialogChoice>,
+}
+
+impl DialogSpec {
+    fn new(title: String, message: String, choices: Vec<DialogChoice>) -> Self {
+        Self {
+            title,
+            message,
+            choices,
+        }
+    }
+}
+
+fn choice(id: &'static str, label: String, kind: ButtonKind) -> DialogChoice {
+    DialogChoice { id, label, kind }
+}
+
+fn cancel_choice(language: Language) -> DialogChoice {
+    choice(
+        "cancel",
+        tr!(language, "common.cancel").to_owned(),
+        ButtonKind::Quiet,
+    )
+}
+
+/// Builds the understandable choices for a save error that needs a decision.
+pub fn save_error_spec(language: Language, error: &SaveGameError) -> DialogSpec {
+    let title = tr!(language, "save.title").to_owned();
+    match error {
+        SaveGameError::ChangedElsewhere(path) => changed_spec(language, title, path),
+        SaveGameError::ReadOnly(path) => read_only_spec(language, title, path),
+        SaveGameError::AlreadyExists(path) => exists_spec(language, title, path),
+        SaveGameError::EncodingUnsupported(path) => encoding_spec(language, title, path),
+        SaveGameError::UnrepresentableCharacter { path, character } => {
+            character_spec(language, title, path, *character)
+        }
+        SaveGameError::AmbiguousGame { path, index } => missing_spec(
+            language,
+            title,
+            tr_args!(
+                language,
+                "save.error.ambiguous",
+                "path" => path.to_string_lossy(),
+                "index" => (index.saturating_add(1)).to_string()
+            ),
+            path,
+        ),
+        SaveGameError::GameMissing { path, index } => missing_spec(
+            language,
+            title,
+            tr_args!(
+                language,
+                "save.error.gone",
+                "path" => path.to_string_lossy(),
+                "index" => (index.saturating_add(1)).to_string()
+            ),
+            path,
+        ),
+        SaveGameError::Io { path, .. } => io_spec(language, title, path),
+    }
+}
+
+fn changed_spec(language: Language, title: String, path: &std::path::Path) -> DialogSpec {
+    let message = tr_args!(language, "save.error.changed", "path" => path.to_string_lossy());
+    let overwrite = choice(
+        "overwrite",
+        tr!(language, "save.overwrite").to_owned(),
+        ButtonKind::Danger,
+    );
+    let reload = choice(
+        "reload",
+        tr!(language, "save.reload").to_owned(),
+        ButtonKind::Secondary,
+    );
+    DialogSpec::new(
+        title,
+        message,
+        vec![overwrite, reload, cancel_choice(language)],
+    )
+}
+
+fn read_only_spec(language: Language, title: String, path: &std::path::Path) -> DialogSpec {
+    let message = tr_args!(language, "save.error.read_only", "path" => path.to_string_lossy());
+    let save_as = choice(
+        "save_as",
+        tr!(language, "save.save_as").to_owned(),
+        ButtonKind::Primary,
+    );
+    DialogSpec::new(title, message, vec![save_as, cancel_choice(language)])
+}
+
+fn exists_spec(language: Language, title: String, path: &std::path::Path) -> DialogSpec {
+    let message = tr_args!(language, "save.error.exists", "path" => path.to_string_lossy());
+    let replace = choice(
+        "replace",
+        tr!(language, "save.replace").to_owned(),
+        ButtonKind::Danger,
+    );
+    let save_as = choice(
+        "save_as",
+        tr!(language, "save.save_as").to_owned(),
+        ButtonKind::Secondary,
+    );
+    DialogSpec::new(
+        title,
+        message,
+        vec![replace, save_as, cancel_choice(language)],
+    )
+}
+
+fn encoding_spec(language: Language, title: String, path: &std::path::Path) -> DialogSpec {
+    let message = tr_args!(language, "save.error.encoding", "path" => path.to_string_lossy());
+    let convert = choice(
+        "convert_utf8",
+        tr!(language, "save.convert_utf8").to_owned(),
+        ButtonKind::Primary,
+    );
+    let save_as = choice(
+        "save_as",
+        tr!(language, "save.save_as").to_owned(),
+        ButtonKind::Secondary,
+    );
+    DialogSpec::new(
+        title,
+        message,
+        vec![convert, save_as, cancel_choice(language)],
+    )
+}
+
+fn character_spec(
+    language: Language,
+    title: String,
+    path: &std::path::Path,
+    character: char,
+) -> DialogSpec {
+    let message = tr_args!(
+        language,
+        "save.error.unrepresentable",
+        "path" => path.to_string_lossy(),
+        "character" => character.to_string()
+    );
+    let convert = choice(
+        "convert_utf8",
+        tr!(language, "save.convert_utf8").to_owned(),
+        ButtonKind::Primary,
+    );
+    DialogSpec::new(title, message, vec![convert, cancel_choice(language)])
+}
+
+fn missing_spec(
+    language: Language,
+    title: String,
+    message: String,
+    _path: &std::path::Path,
+) -> DialogSpec {
+    let save_as = choice(
+        "save_as",
+        tr!(language, "save.save_as").to_owned(),
+        ButtonKind::Primary,
+    );
+    DialogSpec::new(title, message, vec![save_as, cancel_choice(language)])
+}
+
+fn io_spec(language: Language, title: String, path: &std::path::Path) -> DialogSpec {
+    let message = tr_args!(language, "save.error.io", "path" => path.to_string_lossy());
+    let save_as = choice(
+        "save_as",
+        tr!(language, "save.save_as").to_owned(),
+        ButtonKind::Primary,
+    );
+    DialogSpec::new(title, message, vec![save_as, cancel_choice(language)])
+}
+
+/// Builds the save/discard/cancel dialog for closing a changed tab.
+pub fn close_tab_spec(language: Language, tab_title: &str, issue: Option<&TabIssue>) -> DialogSpec {
+    let title = tr!(language, "close.tab.title").to_owned();
+    let message = match issue {
+        Some(TabIssue::FileMissing { path }) => tr_args!(
+            language,
+            "close.tab.missing",
+            "name" => tab_title,
+            "path" => path.to_string_lossy()
+        ),
+        Some(TabIssue::FileChanged { path }) => tr_args!(
+            language,
+            "close.tab.changed",
+            "name" => tab_title,
+            "path" => path.to_string_lossy()
+        ),
+        Some(TabIssue::FileUnreadable { path }) => tr_args!(
+            language,
+            "close.tab.unreadable",
+            "name" => tab_title,
+            "path" => path.to_string_lossy()
+        ),
+        None => tr_args!(language, "close.tab.unsaved", "name" => tab_title),
+    };
+    let save = choice(
+        "save",
+        tr!(language, "save.save").to_owned(),
+        ButtonKind::Primary,
+    );
+    let discard = choice(
+        "discard",
+        tr!(language, "save.discard").to_owned(),
+        ButtonKind::Danger,
+    );
+    DialogSpec::new(title, message, vec![save, discard, cancel_choice(language)])
+}
+
+/// Builds the one save-all/discard-all/cancel dialog for quitting.
+pub fn quit_spec(language: Language, count: usize, has_issue: bool) -> DialogSpec {
+    let title = tr!(language, "close.quit.title").to_owned();
+    let number = count.to_string();
+    let message = if has_issue {
+        tr_args!(language, "close.quit.issue", "count" => number)
+    } else {
+        tr_args!(language, "close.quit.unsaved", "count" => number)
+    };
+    let save_all = choice(
+        "save_all",
+        tr!(language, "close.save_all").to_owned(),
+        ButtonKind::Primary,
+    );
+    let discard_all = choice(
+        "discard_all",
+        tr!(language, "close.discard_all").to_owned(),
+        ButtonKind::Danger,
+    );
+    DialogSpec::new(
+        title,
+        message,
+        vec![save_all, discard_all, cancel_choice(language)],
+    )
+}

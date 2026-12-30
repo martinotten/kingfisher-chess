@@ -1,6 +1,6 @@
 //! Desktop wiring for Kingfisher.
 
-pub mod build_services;
+pub mod build_window;
 pub mod choose_paths;
 pub mod find_data_dir;
 pub mod run_window;

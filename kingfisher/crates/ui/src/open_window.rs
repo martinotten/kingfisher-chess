@@ -2,14 +2,17 @@
 
 mod analyse_tab;
 mod arrange_window;
+mod choose_save;
 mod close_window;
+mod navigate_window;
 mod open_files;
 mod press_shortcuts;
 mod render_workspace;
 mod report_problems;
 mod restore_session;
+mod save_auto;
 mod save_tab;
-mod start_services;
+mod start_environment;
 mod start_workspace;
 #[cfg(test)]
 mod tests;
@@ -32,7 +35,7 @@ use kingfisher_app::run_engine::EngineBinary;
 use kingfisher_app::save_game::{AutoSave, AutoSaveSetting, SaveRequest};
 
 use self::analyse_tab::ActiveAnalysis;
-pub use self::start_services::{
+pub use self::start_environment::{
     AnalysisControl, Launch, NewPathPrompt, PromptError, PromptPaths, Services, SpawnJobs,
     StartAnalysis, StartupProblem,
 };

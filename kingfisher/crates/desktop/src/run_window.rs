@@ -7,7 +7,7 @@ use gpui::QuitMode;
 use kingfisher_app::open_game::parse_command_line;
 use kingfisher_ui::open_window::{Launch, open_window};
 
-use crate::build_services::build_services;
+use crate::build_window::build_services;
 use crate::find_data_dir::find_data_dir;
 use crate::start_runtime::{start_runtime, stop_runtime};
 

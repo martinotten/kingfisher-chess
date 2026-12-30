@@ -5,7 +5,7 @@ use kingfisher_app::arrange_tabs::{CloseOutcome, PendingGame, TabContent, TabId}
 use kingfisher_app::locate_game::TabIssue;
 use kingfisher_app::save_game::SaveRequest;
 
-use super::arrange_window::tab_display_name;
+use super::navigate_window::tab_display_name;
 use super::report_problems::{prompt_problem, session_write_problem};
 use super::{DialogState, PendingClose, SaveContinuation, SaveTask, Workspace};
 use crate::save_game::{close_tab_spec, quit_spec};

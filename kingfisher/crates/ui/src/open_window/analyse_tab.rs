@@ -15,10 +15,10 @@ use kingfisher_app::run_engine::EngineBinary;
 use shakmaty::Move;
 
 use super::Workspace;
-use super::arrange_window::position_path_of;
+use super::navigate_window::position_path_of;
 use super::report_problems::{analyse_problem, prompt_problem, store_write_problem};
 use super::restore_session::engines_choice;
-use super::start_services::AnalysisControl;
+use super::start_environment::AnalysisControl;
 use crate::analyse_position::{
     AnalysisAccess, AnalysisAction, AnalysisEvent, AnalysisView, EvalBar, build_board_arrows,
     top_score,

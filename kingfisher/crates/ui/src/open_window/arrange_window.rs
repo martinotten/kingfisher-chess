@@ -3,18 +3,18 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Context, Focusable, WeakEntity};
+use gpui::{App, AppContext as _, Context, Focusable};
 use kingfisher_app::analyse_position::PositionPath;
 use kingfisher_app::arrange_tabs::{TabContent, TabId};
 use kingfisher_app::edit_game::{EditedGame, GameOrigin};
 use kingfisher_app::locate_game::OpenedGame;
 use kingfisher_app::restore_session::{apply_activation, apply_check, take_activation, take_check};
-use kingfisher_domain::game_tree::Step;
 
 use super::Workspace;
-use super::report_problems::{issue_problem, path_text};
+use super::navigate_window::{defer_edit_event, position_path_of};
+use super::report_problems::issue_problem;
 use crate::edit_game::{EditGameEvent, EditGameView, GameAccess, GameSnapshot};
-use crate::translate_text::{Language, tr};
+use crate::translate_text::Language;
 
 enum ActiveKind {
     Start,
@@ -225,7 +225,12 @@ impl Workspace {
         Some(snapshot)
     }
 
-    fn on_edit_event(&mut self, tab_id: TabId, event: EditGameEvent, cx: &mut Context<Self>) {
+    pub(super) fn on_edit_event(
+        &mut self,
+        tab_id: TabId,
+        event: EditGameEvent,
+        cx: &mut Context<Self>,
+    ) {
         match event {
             EditGameEvent::PositionChanged => self.on_position_changed(tab_id, cx),
             EditGameEvent::ContentChanged => {
@@ -361,62 +366,5 @@ impl Workspace {
         }
         self.schedule_session(cx);
         cx.notify();
-    }
-}
-
-fn defer_edit_event(
-    weak: WeakEntity<Workspace>,
-    tab_id: TabId,
-    event: EditGameEvent,
-    cx: &mut App,
-) {
-    super::start_workspace::defer_update(cx, weak, move |workspace, cx| {
-        workspace.on_edit_event(tab_id, event, cx);
-    });
-}
-
-pub(super) fn position_path_of(game: &EditedGame) -> Option<PositionPath> {
-    let tree = game.tree();
-    let mut moves = Vec::new();
-    let mut node = game.selected();
-    while let Some(item) = tree.node(node) {
-        if let Some(parent) = item.parent() {
-            match item.step()? {
-                Step::Move(mv) => moves.push(mv),
-                Step::Null => return None,
-            }
-            node = parent;
-        } else {
-            break;
-        }
-    }
-    moves.reverse();
-    let start = tree.start().position().clone();
-    PositionPath::new(start, moves).ok()
-}
-
-pub(super) fn tab_display_name(workspace: &Workspace, tab_id: TabId, language: Language) -> String {
-    let Some(tab) = workspace.tabs.tab(tab_id) else {
-        return String::new();
-    };
-    match tab.title() {
-        kingfisher_app::arrange_tabs::TabTitle::Start => tr!(language, "tabs.start").to_owned(),
-        kingfisher_app::arrange_tabs::TabTitle::NewGame => {
-            tr!(language, "tabs.new_game").to_owned()
-        }
-        kingfisher_app::arrange_tabs::TabTitle::File { path, index } => {
-            let name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default()
-                .to_owned();
-            format!(
-                "{} {} {}",
-                name,
-                tr!(language, "tabs.game_word"),
-                index.saturating_add(1)
-            )
-        }
-        kingfisher_app::arrange_tabs::TabTitle::Database { path, .. } => path_text(&path),
     }
 }

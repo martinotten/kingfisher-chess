@@ -15,7 +15,7 @@ use kingfisher_app::analyse_position::{
     EngineConfig, EngineId, EngineStatus, PositionPath, SearchSettings,
 };
 use kingfisher_app::run_engine::EngineBinary;
-use kingfisher_desktop::build_services::build_services;
+use kingfisher_desktop::build_window::build_services;
 use kingfisher_desktop::start_analysis::LocalAnalysis;
 use kingfisher_desktop::start_runtime::{start_runtime, stop_runtime};
 use kingfisher_engine::run_engine::{EngineTimeouts, UciEngineLauncher};
