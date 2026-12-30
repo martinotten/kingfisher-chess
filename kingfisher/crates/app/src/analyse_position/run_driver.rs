@@ -196,6 +196,7 @@ async fn run_driver(context: DriverContext, mut commands: UnboundedReceiver<Driv
             _ = &mut timer => {
                 let effects = context.apply_event(context.start.elapsed(), Event::Tick);
                 execute_effects(&context, effects);
+                tokio::task::yield_now().await;
             }
         }
     }

@@ -1,37 +1,36 @@
 //! Live analysis of one tab's position with several engines and cached lines.
 
-mod analyse_control;
-mod build_eval_view;
-mod describe_analysis;
+mod build_arrows;
+mod calculate_win_chance;
 mod error;
-mod judge_analysis;
+mod evaluate_bar;
+mod judge_searches;
+mod publish_analysis;
 mod run_driver;
 mod run_engine_job;
-mod store_cache;
+mod send_commands;
+mod store_results;
 #[cfg(test)]
 mod tests;
 
 use std::sync::Arc;
 
-use shakmaty::Chess;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::run_engine::EngineLauncher;
 
-use self::analyse_control::Command;
-use self::judge_analysis::Decision;
+use self::judge_searches::Decision;
 use self::run_driver::{DriverCommand, Shared, send_command, spawn_driver};
+use self::send_commands::Command;
 
-pub use self::build_eval_view::{
-    BarEvaluation, EvalArrow, EvalArrowBrush, EvalLine, arrows_for_lines, build_eval_arrows,
-    evaluate_bar,
-};
-pub use self::describe_analysis::{
-    AnalysisLimit, AnalysisSnapshot, EngineAnalysis, EngineConfig, EngineId, EngineProgram,
-    EngineStatus, LineCount, OptionSetting, SearchSettings, SettingValue, ShownLines,
-};
+pub use self::build_arrows::{EvalArrow, EvalLine, arrows_for_lines, build_eval_arrows};
 pub use self::error::AnalyseError;
+pub use self::evaluate_bar::{BarEvaluation, evaluate_bar};
+pub use self::publish_analysis::{
+    AnalysisSnapshot, EngineAnalysis, EngineConfig, EngineId, EngineStatus, PositionPath,
+    SearchSettings, ShownLines,
+};
 
 /// The live analysis state one tab owns.
 pub struct Analysis {
@@ -44,7 +43,7 @@ impl Analysis {
     pub fn new(
         launcher: Arc<dyn EngineLauncher>,
         runtime: &Handle,
-        position: Chess,
+        position: PositionPath,
         engines: Vec<EngineConfig>,
     ) -> Result<Self, AnalyseError> {
         check_duplicates(&engines)?;
@@ -69,9 +68,9 @@ impl Analysis {
         self.shared.changes.changed().await;
     }
 
-    /// Shows a new position and lets running engines follow it.
-    pub fn navigate(&self, position: Chess) {
-        self.send(Command::Navigate(position));
+    /// Shows the position reached by the path and lets running engines follow.
+    pub fn navigate(&self, position: PositionPath) {
+        self.send(Command::Navigate(Box::new(position)));
     }
 
     /// Turns one engine on or off.

@@ -128,6 +128,7 @@ fn stale_and_mismatched_actor_operations_are_ignored() {
 async fn closed_context_rejects_actor_and_search_work() {
     let shared = test_shared();
     shared.mark_closed();
+    assert!(shared.is_closed());
     let (context, _receiver) = context(Arc::clone(&shared));
     let engine = EngineId::new("a");
     create_actor(

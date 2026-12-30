@@ -3472,7 +3472,9 @@ fn position_path_validates_moves_and_tracks_repetition_history() {
     assert_eq!(looped.position(), empty.position());
     assert_eq!(looped.history().len(), 4);
     assert!(empty.history().is_empty());
-    assert_eq!(empty.start(), &start);
+    let other = other_position();
+    let other_path = path_at(other.clone());
+    assert_eq!(other_path.start(), &other);
     assert!(empty.moves().is_empty());
     let duplicate = PositionPath::new(start.clone(), vec![uci_move(&other_position(), "a1a2")]);
     assert_eq!(duplicate, Err(AnalyseError::IllegalMove));

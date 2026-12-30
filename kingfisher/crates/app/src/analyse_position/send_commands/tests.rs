@@ -22,6 +22,7 @@ fn poisoned_control_and_watch_notifier_behave() {
     let notifier = Notifier::new();
     let mut pending = Box::pin(notifier.changed());
     assert!(pending.as_mut().now_or_never().is_none());
+    drop(pending);
     notifier.notify();
     notifier.notify();
     assert!(Box::pin(notifier.changed()).now_or_never().is_some());

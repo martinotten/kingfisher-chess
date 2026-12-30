@@ -193,3 +193,6 @@ impl Notifier {
         drop(receiver.changed().await);
     }
 }
+
+#[cfg(test)]
+mod tests;
