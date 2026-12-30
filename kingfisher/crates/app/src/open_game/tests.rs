@@ -5,9 +5,10 @@ use std::sync::Mutex;
 
 use kingfisher_domain::game_tree::Outcome;
 use kingfisher_domain::parse_pgn::{ParseNoteKind, split_games};
+use shakmaty::Position;
 
 use super::decode_text::{self, encode_windows_1252};
-use super::index_games::parse_tag_line;
+use super::index_games::summarize_game;
 use super::*;
 use crate::remember_choice::{ChoiceStore, MemoryStore};
 
@@ -93,7 +94,7 @@ impl GameFileReader for FakeReader {
 
 #[test]
 fn file_text_decodes_utf8_with_and_without_bom_and_keeps_format() {
-    let plain = FileText::decode(Path::new("a"), b"1. e4 *\r\n", stamp(1)).unwrap();
+    let plain = FileText::decode(Path::new("a"), b"1. e4 *\r\n".to_vec(), stamp(1)).unwrap();
     assert_eq!(plain.text(), "1. e4 *\r\n");
     assert_eq!(plain.encoding(), TextEncoding::Utf8);
     assert!(!plain.has_bom());
@@ -102,7 +103,7 @@ fn file_text_decodes_utf8_with_and_without_bom_and_keeps_format() {
 
     let mut bytes = vec![0xef, 0xbb, 0xbf];
     bytes.extend_from_slice("Überraschung\r1. e4 *".as_bytes());
-    let bom = FileText::decode(Path::new("a"), &bytes, stamp(2)).unwrap();
+    let bom = FileText::decode(Path::new("a"), bytes, stamp(2)).unwrap();
     assert_eq!(bom.text(), "Überraschung\r1. e4 *");
     assert_eq!(bom.encoding(), TextEncoding::Utf8);
     assert!(bom.has_bom());
@@ -112,13 +113,13 @@ fn file_text_decodes_utf8_with_and_without_bom_and_keeps_format() {
 #[test]
 fn file_text_decodes_windows_1252_and_mixed_line_endings() {
     let bytes = b"[White \"M\xfcller\"]\n\n1. e4 *\r\n2. d4 *\r";
-    let file = FileText::decode(Path::new("legacy"), bytes, stamp(3)).unwrap();
+    let file = FileText::decode(Path::new("legacy"), bytes.to_vec(), stamp(3)).unwrap();
     assert!(file.text().contains("Müller"));
     assert_eq!(file.encoding(), TextEncoding::Windows1252);
     assert!(!file.has_bom());
     assert_eq!(file.line_ending(), LineEnding::Lf);
     let bom = [0xef, 0xbb, 0xbf, 0xff];
-    let decoded = FileText::decode(Path::new("bom-legacy"), &bom, stamp(4)).unwrap();
+    let decoded = FileText::decode(Path::new("bom-legacy"), bom.to_vec(), stamp(4)).unwrap();
     assert!(decoded.has_bom());
     assert_eq!(decoded.encoding(), TextEncoding::Windows1252);
     assert!(decoded.text().contains('ÿ'));
@@ -127,7 +128,7 @@ fn file_text_decodes_windows_1252_and_mixed_line_endings() {
 #[test]
 fn utf16_byte_order_marks_are_refused_with_a_typed_error() {
     for bytes in [&[0xff, 0xfe, 0x41, 0x00][..], &[0xfe, 0xff, 0x00, 0x41][..]] {
-        let error = FileText::decode(Path::new("wide.pgn"), bytes, stamp(0)).unwrap_err();
+        let error = FileText::decode(Path::new("wide.pgn"), bytes.to_vec(), stamp(0)).unwrap_err();
         assert!(matches!(error, OpenGameError::Utf16(_)));
     }
 }
@@ -163,7 +164,7 @@ fn windows_1252_encoding_round_trips_special_characters() {
         bytes
     );
     assert_eq!(
-        FileText::decode(Path::new("x"), &bytes, stamp(0))
+        FileText::decode(Path::new("x"), bytes, stamp(0))
             .unwrap()
             .text(),
         sample
@@ -275,41 +276,96 @@ fn split_slice(source: &str, index: usize) -> &str {
 }
 
 #[test]
-fn header_parser_handles_escapes_and_rejects_damaged_lines() {
-    let summary = parse_tag_line("[Event \"a\\nb\\rc\\td\\\\e\\\"f\"]");
-    assert_eq!(
-        summary,
-        Some(("Event".to_owned(), "a\nb\rc\td\\e\"f".to_owned()))
-    );
-    for bad in [
-        "not a tag",
-        "[ \"no name\"]",
-        "[\"name\"]",
-        "[Event \"unterminated]",
-        "[Event \"x\" trailing]",
-        "[Event \"\\\"",
-    ] {
-        assert_eq!(parse_tag_line(bad), None, "{bad}");
+fn summary_tags_match_the_parsed_game_for_every_domain_fixture() {
+    let corpus = include_str!("../../../domain/tests/fixtures/corpus.jsonl");
+    for line in corpus.lines() {
+        let value: serde_json::Value = serde_json::from_str(line).unwrap();
+        let pgn = value[0].as_str().unwrap();
+        assert_summary_matches_tags(pgn);
     }
-    assert_eq!(
-        parse_tag_line("[White \"A\"]"),
-        Some(("White".into(), "A".into()))
-    );
+    let cases = include_str!("../../../domain/tests/fixtures/cases.json");
+    let root: serde_json::Value = serde_json::from_str(cases).unwrap();
+    for fixture in root["fixtures"].as_array().unwrap() {
+        let pgn = fixture["input"]["pgn"].as_str().unwrap();
+        if split_games(pgn).is_empty() {
+            assert!(
+                kingfisher_domain::parse_pgn::parse_game(pgn)
+                    .tree
+                    .tags()
+                    .is_empty()
+            );
+        } else {
+            assert_summary_matches_tags(pgn);
+        }
+    }
+}
+
+fn assert_summary_matches_tags(pgn: &str) {
+    let ranges = split_games(pgn);
+    assert!(!ranges.is_empty(), "{pgn}");
+    for (index, range) in ranges.iter().enumerate() {
+        let slice = pgn.get(range.clone()).unwrap();
+        let parsed = kingfisher_domain::parse_pgn::parse_game(slice);
+        let summary = summarize_game(pgn, range, index);
+        let tags = parsed.tree.tags();
+        let value = |name: &str| {
+            tags.iter()
+                .rev()
+                .find(|tag| tag.name == name)
+                .map(|tag| tag.value.clone())
+        };
+        assert_eq!(
+            summary.white,
+            value("White").unwrap_or_else(|| "?".into()),
+            "{pgn}"
+        );
+        assert_eq!(
+            summary.black,
+            value("Black").unwrap_or_else(|| "?".into()),
+            "{pgn}"
+        );
+        assert_eq!(
+            summary.event,
+            value("Event").unwrap_or_else(|| "?".into()),
+            "{pgn}"
+        );
+        assert_eq!(
+            summary.date,
+            value("Date").unwrap_or_else(|| "????.??.??".into()),
+            "{pgn}"
+        );
+        assert_eq!(
+            summary.round,
+            value("Round").unwrap_or_else(|| "?".into()),
+            "{pgn}"
+        );
+        let result = value("Result")
+            .and_then(|token| Outcome::from_token(&token))
+            .unwrap_or(Outcome::Unknown);
+        assert_eq!(summary.result, result, "{pgn}");
+    }
 }
 
 #[test]
-fn open_file_reports_empty_and_whitespace_files() {
-    let reader = FakeReader::new();
-    reader.insert("empty.pgn", Vec::new(), stamp(0));
-    assert!(matches!(
-        open_file(&reader, Path::new("empty.pgn")),
-        Err(OpenGameError::Empty(_))
-    ));
-    reader.insert("space.pgn", b" \r\n\t".to_vec(), stamp(0));
-    assert!(matches!(
-        open_file(&reader, Path::new("space.pgn")),
-        Err(OpenGameError::Empty(_))
-    ));
+fn empty_and_whitespace_files_open_as_one_new_game_at_that_path() {
+    for bytes in [Vec::new(), b" \r\n\t".to_vec()] {
+        let reader = FakeReader::new();
+        reader.insert("empty.pgn", bytes, stamp(0));
+        let opened = open_file(&reader, Path::new("empty.pgn")).unwrap();
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened.games()[0].label(), "1. ? – ?");
+        let place = opened.place(0).unwrap();
+        assert_eq!(place.index, 0);
+        assert_eq!(place.key, GameKey::of_text(""));
+        assert_eq!(place.path, PathBuf::from("empty.pgn"));
+        let game = opened.open_game(0).unwrap();
+        assert_eq!(
+            game.tree.start().fen(),
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        );
+        assert!(opened.place(1).is_err());
+        assert!(opened.open_game(1).is_err());
+    }
 }
 
 fn error_reader(name: &str, kind: ErrorKind) -> (FakeReader, String) {
@@ -356,21 +412,31 @@ fn open_file_wraps_other_io_failures_typed() {
 #[test]
 fn pasted_pgn_and_leading_bom_open_the_first_game() {
     let pgn = open_pasted("\u{feff} [Event \"X\"]\n\n1. e4 e5 * ").unwrap();
-    assert_eq!(pgn.tree.main_line().count(), 3);
+    assert_eq!(pgn.len(), 1);
+    assert_eq!(pgn[0].tree.main_line().count(), 3);
     let multi = open_pasted("1. e4 *\n\n1. d4 *").unwrap();
-    assert_eq!(multi.tree.main_line().count(), 2);
+    assert_eq!(multi.len(), 2);
+    assert_eq!(multi[1].tree.main_line().count(), 2);
     let brackets = open_pasted("[Event \"A\"]\n1. e4 *").unwrap();
-    assert_eq!(brackets.tree.tags().len(), 1);
+    assert_eq!(brackets[0].tree.tags().len(), 1);
 }
 
 #[test]
 fn pasted_fen_builds_an_empty_tree_at_that_start() {
     let fen = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
     let position = open_pasted(fen).unwrap();
-    assert_eq!(position.tree.start().fen(), fen);
-    assert!(position.notes.is_empty());
+    assert_eq!(position[0].tree.start().fen(), fen);
+    assert!(position[0].notes.is_empty());
     let with_newline = open_pasted("4k3/8/8/8/8/8/8/4K3 w - - 0 1\n").unwrap();
-    assert_eq!(with_newline.tree.start().fen(), fen);
+    assert_eq!(with_newline[0].tree.start().fen(), fen);
+    let partial = open_pasted("4k3/8/8/8/8/8/8/4K3 w").unwrap();
+    let partial_pos = partial[0].tree.start().position();
+    assert_eq!(partial_pos.turn(), shakmaty::Color::White);
+    assert_eq!(partial_pos.fullmoves().get(), 1);
+    assert_eq!(partial_pos.halfmoves(), 0);
+    let five = open_pasted("4k3/8/8/8/8/8/8/4K3 w - - 3").unwrap();
+    assert_eq!(five[0].tree.start().position().halfmoves(), 3);
+    assert_eq!(five[0].tree.start().position().fullmoves().get(), 1);
 }
 
 #[test]
@@ -561,7 +627,7 @@ fn normalizing_line_endings_replaces_every_style() {
 #[test]
 fn file_stamp_exposes_its_parts_and_compares_content_only() {
     let mut value = stamp(1);
-    assert!(value.has_same_content(FileStamp::new(99, None, [1; 32])));
+    assert!(value.has_same_content(&FileStamp::new(99, None, [1; 32])));
     assert_eq!(value.len(), 7);
     assert!(!value.is_empty());
     assert!(FileStamp::new(0, None, [0; 32]).is_empty());
@@ -569,4 +635,70 @@ fn file_stamp_exposes_its_parts_and_compares_content_only() {
     assert_eq!(value.len(), 1);
     assert_eq!(value.modified_nanos(), Some(2));
     assert_eq!(value.sha256(), [3; 32]);
+}
+
+#[test]
+fn file_urls_handle_windows_drive_paths_but_keep_posix_leading_slashes() {
+    assert_eq!(
+        parse_file_url_for("file:///C:/a.pgn", true).unwrap(),
+        PathBuf::from("C:/a.pgn")
+    );
+    assert_eq!(
+        parse_file_url_for("file:///C:/a.pgn", false).unwrap(),
+        PathBuf::from("/C:/a.pgn")
+    );
+    assert_eq!(
+        parse_file_url_for("file://localhost/C%3A/a.pgn", true).unwrap(),
+        PathBuf::from("C:/a.pgn")
+    );
+    assert_eq!(
+        parse_file_url_for("file:///tmp/a.pgn", true).unwrap(),
+        PathBuf::from("/tmp/a.pgn")
+    );
+}
+
+#[test]
+fn file_urls_handle_unc_only_on_windows() {
+    assert_eq!(
+        parse_file_url_for("file://server/share/a.pgn", true).unwrap(),
+        PathBuf::from("//server/share/a.pgn")
+    );
+    assert!(matches!(
+        parse_file_url_for("file://server/share/a.pgn", false),
+        Err(OpenGameError::UnsupportedUrl(_))
+    ));
+    assert!(matches!(
+        parse_file_url_for("https://example.com/a.pgn", true),
+        Err(OpenGameError::UnsupportedUrl(_))
+    ));
+    let windows_args: Vec<OsString> = ["file:///C:/a.pgn"].iter().map(OsString::from).collect();
+    let parsed = parse_command_line_for(&windows_args, Path::new("/work"), true);
+    assert_eq!(parsed.paths, vec![PathBuf::from("C:/a.pgn")]);
+}
+
+#[test]
+fn canonical_windows_prefixes_are_removed_for_display_and_storage() {
+    let drive = Path::new(r"\\?\C:\games\a.pgn");
+    assert_eq!(
+        clean_canonical_path(drive, true),
+        PathBuf::from(r"C:\games\a.pgn")
+    );
+    let unc = Path::new(r"\\?\UNC\server\share\a.pgn");
+    assert_eq!(
+        clean_canonical_path(unc, true),
+        PathBuf::from(r"\\server\share\a.pgn")
+    );
+    assert_eq!(clean_canonical_path(drive, false), drive.to_path_buf());
+    let plain = Path::new(r"C:\games\a.pgn");
+    assert_eq!(clean_canonical_path(plain, true), plain.to_path_buf());
+}
+
+#[test]
+fn cloned_opened_files_share_one_decoded_text() {
+    let reader = FakeReader::new();
+    reader.insert("games.pgn", two_game_source().into_bytes(), stamp(9));
+    let opened = open_file(&reader, Path::new("games.pgn")).unwrap();
+    let clone = opened.clone();
+    assert!(std::ptr::eq(opened.file(), clone.file()));
+    assert_eq!(clone.len(), opened.len());
 }

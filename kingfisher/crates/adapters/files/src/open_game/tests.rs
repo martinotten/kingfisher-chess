@@ -1,8 +1,7 @@
 use std::fs;
 use std::io;
-use std::time::{Duration, UNIX_EPOCH};
 
-use kingfisher_app::open_game::{FileStamp, GameFileReader, OpenGameError, open_file};
+use kingfisher_app::open_game::{GameFileReader, OpenGameError, open_file};
 use tempfile::tempdir;
 
 use super::*;
@@ -93,11 +92,4 @@ fn io_errors_are_classified_by_kind() {
     ));
     let other = map_error(path, io::Error::from(io::ErrorKind::BrokenPipe));
     assert!(matches!(other, OpenGameError::Io { .. }));
-    assert_eq!(system_time_nanos(UNIX_EPOCH), Some(0));
-    assert_eq!(
-        system_time_nanos(UNIX_EPOCH + Duration::from_nanos(9)),
-        Some(9)
-    );
-    assert_eq!(system_time_nanos(UNIX_EPOCH - Duration::from_secs(1)), None);
-    let _ = FileStamp::new(0, None, [0; 32]);
 }

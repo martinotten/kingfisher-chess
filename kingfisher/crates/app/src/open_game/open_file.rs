@@ -15,12 +15,6 @@ use super::read_file::FileText;
 /// unreadable or non-regular files.
 pub fn open_file(port: &dyn GameFileReader, path: &Path) -> Result<OpenedFile, OpenGameError> {
     let file_bytes = port.read_file(path)?;
-    if file_bytes.bytes.is_empty() {
-        return Err(OpenGameError::Empty(path.to_path_buf()));
-    }
-    let file = FileText::decode(&file_bytes.path, &file_bytes.bytes, file_bytes.stamp)?;
-    if file.text().trim().is_empty() {
-        return Err(OpenGameError::Empty(path.to_path_buf()));
-    }
+    let file = FileText::decode(&file_bytes.path, file_bytes.bytes, file_bytes.stamp)?;
     Ok(OpenedFile::new(file_bytes.path, file))
 }

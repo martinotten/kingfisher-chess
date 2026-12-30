@@ -65,10 +65,16 @@ fn choose_line_ending(crlf: usize, lf: usize, cr: usize) -> LineEnding {
 }
 
 /// Decodes `body` as UTF-8 when valid, otherwise as Windows-1252.
-pub(super) fn decode_body(body: &[u8]) -> (TextEncoding, String) {
-    match std::str::from_utf8(body) {
-        Ok(text) => (TextEncoding::Utf8, text.to_owned()),
-        Err(_) => (TextEncoding::Windows1252, decode_text(body)),
+///
+/// The byte buffer is consumed so a valid UTF-8 file reuses its allocation
+/// instead of being copied.
+pub(super) fn decode_body(body: Vec<u8>) -> (TextEncoding, String) {
+    match String::from_utf8(body) {
+        Ok(text) => (TextEncoding::Utf8, text),
+        Err(error) => {
+            let bytes = error.into_bytes();
+            (TextEncoding::Windows1252, decode_text(&bytes))
+        }
     }
 }
 

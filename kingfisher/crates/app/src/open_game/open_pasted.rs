@@ -14,17 +14,17 @@ pub struct PastedGame {
     pub notes: Vec<ParseNote>,
 }
 
-/// Opens a pasted PGN or FEN.
+/// Opens every pasted game, or a pasted FEN as one empty game.
 ///
-/// A single-line six-field text with a rank separator is tried as a FEN
-/// first; everything else is parsed losslessly as PGN and the first game is
-/// returned.
+/// A FEN with one to six fields is accepted; shakmaty fills the missing
+/// fields with defaults. Everything else is parsed losslessly as PGN and all
+/// games are returned in source order.
 ///
 /// # Errors
 ///
 /// Returns [`OpenGameError::NoGame`] for empty text and
 /// [`OpenGameError::InvalidFen`] for a FEN that shakmaty rejects.
-pub fn open_pasted(text: &str) -> Result<PastedGame, OpenGameError> {
+pub fn open_pasted(text: &str) -> Result<Vec<PastedGame>, OpenGameError> {
     let trimmed = text.trim_start_matches('\u{feff}').trim();
     if trimmed.is_empty() {
         return Err(OpenGameError::NoGame);
@@ -32,19 +32,22 @@ pub fn open_pasted(text: &str) -> Result<PastedGame, OpenGameError> {
     if looks_like_fen(trimmed) {
         let start = StartPosition::from_fen(trimmed)
             .map_err(|_| OpenGameError::InvalidFen(trimmed.to_owned()))?;
-        return Ok(PastedGame {
+        return Ok(vec![PastedGame {
             tree: GameTree::new(start),
             notes: Vec::new(),
-        });
+        }]);
     }
-    let parsed = parse_pgn(trimmed)
+    let games: Vec<PastedGame> = parse_pgn(trimmed)
         .into_iter()
-        .next()
-        .ok_or(OpenGameError::NoGame)?;
-    Ok(PastedGame {
-        tree: parsed.tree,
-        notes: parsed.notes,
-    })
+        .map(|parsed| PastedGame {
+            tree: parsed.tree,
+            notes: parsed.notes,
+        })
+        .collect();
+    if games.is_empty() {
+        return Err(OpenGameError::NoGame);
+    }
+    Ok(games)
 }
 
 fn looks_like_fen(trimmed: &str) -> bool {
@@ -52,5 +55,5 @@ fn looks_like_fen(trimmed: &str) -> bool {
         return false;
     }
     let fields: Vec<&str> = trimmed.split_whitespace().collect();
-    fields.len() == 6 && fields.first().is_some_and(|board| board.contains('/'))
+    (1..=6).contains(&fields.len()) && fields.first().is_some_and(|board| board.contains('/'))
 }

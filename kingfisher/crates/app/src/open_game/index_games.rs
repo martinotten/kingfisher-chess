@@ -2,10 +2,10 @@
 
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use kingfisher_domain::game_tree::{GameTree, Outcome};
-use kingfisher_domain::parse_pgn::split_games;
-use kingfisher_domain::parse_pgn::{ParseNote, parse_game};
+use kingfisher_domain::parse_pgn::{ParseNote, parse_game, read_tags, split_games};
 
 use super::error::OpenGameError;
 use super::read_file::{FileStamp, FileText};
@@ -76,11 +76,31 @@ impl GameSummary {
             self.black
         )
     }
+
+    fn empty(index: usize) -> Self {
+        Self {
+            index,
+            white: "?".to_owned(),
+            black: "?".to_owned(),
+            event: "?".to_owned(),
+            date: "????.??.??".to_owned(),
+            round: "?".to_owned(),
+            result: Outcome::Unknown,
+        }
+    }
 }
 
 /// An indexed PGN file. Listing reads only game headers.
+///
+/// Clones share one decoded text and index, so opening many tabs of the same
+/// file never copies its text.
 #[derive(Clone, Debug)]
 pub struct OpenedFile {
+    inner: Arc<OpenedFileInner>,
+}
+
+#[derive(Debug)]
+struct OpenedFileInner {
     path: PathBuf,
     file: FileText,
     ranges: Vec<Range<usize>>,
@@ -101,45 +121,52 @@ pub struct OpenedGame {
 }
 
 impl OpenedFile {
-    /// Builds an indexed file from decoded text.
+    /// Builds an indexed file from decoded text. A file without games is one
+    /// new game at that path so the user can fill it.
     pub(super) fn new(path: PathBuf, file: FileText) -> Self {
         let ranges = split_games(file.text());
-        let games = ranges
-            .iter()
-            .enumerate()
-            .map(|(index, range)| summarize_game(file.text(), range, index))
-            .collect();
+        let games = if ranges.is_empty() {
+            vec![GameSummary::empty(0)]
+        } else {
+            ranges
+                .iter()
+                .enumerate()
+                .map(|(index, range)| summarize_game(file.text(), range, index))
+                .collect()
+        };
         Self {
-            path,
-            file,
-            ranges,
-            games,
+            inner: Arc::new(OpenedFileInner {
+                path,
+                file,
+                ranges,
+                games,
+            }),
         }
     }
 
     /// Path of the file.
     pub fn path(&self) -> &PathBuf {
-        &self.path
+        &self.inner.path
     }
 
     /// The decoded file with its encoding and line ending format.
-    pub const fn file(&self) -> &FileText {
-        &self.file
+    pub fn file(&self) -> &FileText {
+        &self.inner.file
     }
 
     /// Number of games in the file.
     pub fn len(&self) -> usize {
-        self.games.len()
+        self.inner.games.len()
     }
 
     /// Whether the file contains no games.
     pub fn is_empty(&self) -> bool {
-        self.games.is_empty()
+        self.inner.games.is_empty()
     }
 
     /// Header summaries in file order.
     pub fn games(&self) -> &[GameSummary] {
-        &self.games
+        &self.inner.games
     }
 
     /// The game index after `current`, if any.
@@ -160,19 +187,38 @@ impl OpenedFile {
     ///
     /// Returns [`OpenGameError::GameOutOfRange`] when `index` does not exist.
     pub fn place(&self, index: usize) -> Result<FilePlace, OpenGameError> {
+        if self.inner.ranges.is_empty() {
+            return self.empty_place(index);
+        }
         let range = self
+            .inner
             .ranges
             .get(index)
             .ok_or(OpenGameError::GameOutOfRange {
                 index,
                 count: self.len(),
             })?;
-        let slice = self.file.text().get(range.clone()).unwrap_or("");
+        let slice = self.inner.file.text().get(range.clone()).unwrap_or("");
         Ok(FilePlace {
-            path: self.path.clone(),
+            path: self.inner.path.clone(),
             index,
             key: GameKey::of_text(slice),
-            stamp: self.file.stamp(),
+            stamp: self.inner.file.stamp(),
+        })
+    }
+
+    fn empty_place(&self, index: usize) -> Result<FilePlace, OpenGameError> {
+        if index != 0 {
+            return Err(OpenGameError::GameOutOfRange {
+                index,
+                count: self.len(),
+            });
+        }
+        Ok(FilePlace {
+            path: self.inner.path.clone(),
+            index: 0,
+            key: GameKey::of_text(""),
+            stamp: self.inner.file.stamp(),
         })
     }
 
@@ -183,17 +229,15 @@ impl OpenedFile {
     /// Returns [`OpenGameError::GameOutOfRange`] when `index` does not exist.
     pub fn open_game(&self, index: usize) -> Result<OpenedGame, OpenGameError> {
         let place = self.place(index)?;
-        let range = self
-            .ranges
-            .get(index)
-            .ok_or(OpenGameError::GameOutOfRange {
-                index,
-                count: self.len(),
-            })?;
-        let slice = self.file.text().get(range.clone()).unwrap_or("");
+        let range = self.inner.ranges.get(index);
+        let slice = range
+            .and_then(|range| self.inner.file.text().get(range.clone()))
+            .unwrap_or("");
         let mut parsed = parse_game(slice);
-        for note in &mut parsed.notes {
-            note.offset = note.offset.saturating_add(range.start);
+        if let Some(range) = range {
+            for note in &mut parsed.notes {
+                note.offset = note.offset.saturating_add(range.start);
+            }
         }
         Ok(OpenedGame {
             index,
@@ -204,26 +248,11 @@ impl OpenedFile {
     }
 }
 
-fn summarize_game(text: &str, range: &Range<usize>, index: usize) -> GameSummary {
+pub(super) fn summarize_game(text: &str, range: &Range<usize>, index: usize) -> GameSummary {
     let slice = text.get(range.clone()).unwrap_or("");
-    let mut summary = GameSummary {
-        index,
-        white: "?".to_owned(),
-        black: "?".to_owned(),
-        event: "?".to_owned(),
-        date: "????.??.??".to_owned(),
-        round: "?".to_owned(),
-        result: Outcome::Unknown,
-    };
-    for line in slice.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('%') {
-            continue;
-        }
-        let Some((name, value)) = parse_tag_line(trimmed) else {
-            break;
-        };
-        apply_header(&mut summary, &name, value);
+    let mut summary = GameSummary::empty(index);
+    for tag in read_tags(slice) {
+        apply_header(&mut summary, &tag.name, tag.value);
     }
     summary
 }
@@ -238,47 +267,4 @@ fn apply_header(summary: &mut GameSummary, name: &str, value: String) {
         "Result" => summary.result = Outcome::from_token(&value).unwrap_or(Outcome::Unknown),
         _ => {}
     }
-}
-
-pub(super) fn parse_tag_line(line: &str) -> Option<(String, String)> {
-    let rest = line.strip_prefix('[')?.trim_start();
-    let name_end = rest
-        .find(|ch: char| {
-            !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '+' | '#' | '=' | ':' | '-'))
-        })
-        .unwrap_or(rest.len());
-    let name = rest.get(..name_end)?;
-    if name.is_empty() {
-        return None;
-    }
-    let after_name = rest.get(name_end..)?.trim_start();
-    let quoted = after_name.strip_prefix('"')?;
-    let (value, tail) = read_tag_value(quoted)?;
-    if tail.trim() != "]" {
-        return None;
-    }
-    Some((name.to_owned(), value))
-}
-
-fn read_tag_value(quoted: &str) -> Option<(String, &str)> {
-    let mut value = String::new();
-    let mut escaped = false;
-    for (offset, ch) in quoted.char_indices() {
-        if escaped {
-            value.push(match ch {
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                other => other,
-            });
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            return Some((value, quoted.get(offset + ch.len_utf8()..)?));
-        } else {
-            value.push(ch);
-        }
-    }
-    None
 }

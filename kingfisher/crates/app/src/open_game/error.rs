@@ -15,9 +15,6 @@ pub enum OpenGameError {
     /// The path is not a regular file.
     #[error("path is not a regular file: {}", .0.display())]
     NotAFile(PathBuf),
-    /// The file has no bytes or only whitespace.
-    #[error("file is empty: {}", .0.display())]
-    Empty(PathBuf),
     /// The file could not be read because permission was denied.
     #[error("permission denied: {}", .0.display())]
     PermissionDenied(PathBuf),

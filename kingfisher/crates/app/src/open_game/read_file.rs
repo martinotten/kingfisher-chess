@@ -1,6 +1,7 @@
 //! Decoded PGN text together with everything needed to write it back.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use super::decode_text::{LineEnding, TextEncoding, decode_body, detect_line_ending};
 use super::error::OpenGameError;
@@ -46,7 +47,7 @@ impl FileStamp {
     }
 
     /// Whether both stamps describe the same bytes, ignoring modification time.
-    pub fn has_same_content(self, other: Self) -> bool {
+    pub fn has_same_content(&self, other: &Self) -> bool {
         self.sha256 == other.sha256
     }
 }
@@ -54,7 +55,7 @@ impl FileStamp {
 /// A decoded PGN file with its on-disk format and stamp.
 #[derive(Clone, Debug)]
 pub struct FileText {
-    text: String,
+    text: Arc<String>,
     encoding: TextEncoding,
     bom: bool,
     line_ending: LineEnding,
@@ -71,18 +72,22 @@ impl FileText {
     /// order mark. UTF-16 is refused because an in-place save must keep the
     /// file's bytes and would otherwise have to rewrite unrelated games to
     /// UTF-16.
-    pub fn decode(path: &Path, bytes: &[u8], stamp: FileStamp) -> Result<Self, OpenGameError> {
+    pub fn decode(
+        path: &Path,
+        mut bytes: Vec<u8>,
+        stamp: FileStamp,
+    ) -> Result<Self, OpenGameError> {
         if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
             return Err(OpenGameError::Utf16(path.to_path_buf()));
         }
-        let (bom, body) = match bytes.strip_prefix(&UTF8_BOM) {
-            Some(rest) => (true, rest),
-            None => (false, bytes),
-        };
-        let (encoding, text) = decode_body(body);
+        let bom = bytes.starts_with(&UTF8_BOM);
+        if bom {
+            bytes.drain(..UTF8_BOM.len());
+        }
+        let (encoding, text) = decode_body(bytes);
         let line_ending = detect_line_ending(&text);
         Ok(Self {
-            text,
+            text: Arc::new(text),
             encoding,
             bom,
             line_ending,
@@ -92,7 +97,7 @@ impl FileText {
 
     /// The decoded text without a leading byte order mark.
     pub fn text(&self) -> &str {
-        &self.text
+        self.text.as_str()
     }
 
     /// The encoding of the file.

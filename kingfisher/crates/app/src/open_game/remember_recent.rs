@@ -72,6 +72,9 @@ impl RecentFiles {
     }
 
     /// Entries in display order, with missing files kept but marked unavailable.
+    ///
+    /// This performs one blocking file check per path through `port` and must
+    /// only be called from a background job, never on the UI thread.
     pub fn entries(&self, port: &dyn GameFileReader) -> Vec<RecentEntry> {
         self.paths
             .iter()

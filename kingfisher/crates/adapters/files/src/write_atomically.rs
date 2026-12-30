@@ -4,9 +4,9 @@ use std::fs::{self, File, Metadata, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
 
 use sha2::{Digest, Sha256};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_SYMLINKS: usize = 64;
 
@@ -14,24 +14,7 @@ static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 const MAX_TEMP_ATTEMPTS: usize = 1024;
 
-/// Identity of a file's bytes and metadata for detecting foreign changes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FileStamp {
-    /// Length of the file in bytes.
-    pub len: u64,
-    /// Last modification time reported by the filesystem.
-    pub modified: Option<SystemTime>,
-    /// SHA-256 digest of the file bytes.
-    pub sha256: [u8; 32],
-}
-
-impl FileStamp {
-    /// Whether both stamps describe the same bytes. The time is ignored, because sync tools and
-    /// backups touch files without changing them.
-    pub fn has_same_content(&self, other: &Self) -> bool {
-        self.sha256 == other.sha256
-    }
-}
+pub use kingfisher_app::open_game::FileStamp;
 
 /// What the target is expected to look like before a write.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -231,11 +214,16 @@ fn create_temp(parent: &Path, target: &Path) -> io::Result<(PathBuf, File)> {
 }
 
 fn stamp_from(bytes: &[u8], metadata: &Metadata) -> FileStamp {
-    FileStamp {
-        len: bytes.len() as u64,
-        modified: metadata.modified().ok(),
-        sha256: Sha256::digest(bytes).into(),
-    }
+    FileStamp::new(
+        bytes.len() as u64,
+        metadata.modified().ok().and_then(system_time_nanos),
+        Sha256::digest(bytes).into(),
+    )
+}
+
+fn system_time_nanos(time: SystemTime) -> Option<u64> {
+    let duration = time.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(duration.as_nanos()).ok()
 }
 
 #[cfg(unix)]
@@ -291,10 +279,10 @@ mod tests {
         fs::write(&path, b"abc").unwrap();
         let (bytes, stamp) = read_with_stamp(&path).unwrap();
         assert_eq!(bytes, b"abc");
-        assert_eq!(stamp.len, 3);
-        assert!(stamp.modified.is_some());
+        assert_eq!(stamp.len(), 3);
+        assert!(stamp.modified_nanos().is_some());
         assert_eq!(
-            stamp.sha256,
+            stamp.sha256(),
             [
                 0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae,
                 0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61,
@@ -340,8 +328,7 @@ mod tests {
         let path = dir.path().join("file.txt");
         fs::write(&path, b"old").unwrap();
         let old_stamp = read_with_stamp(&path).unwrap().1;
-        let new_stamp =
-            write_atomically(&path, b"new", Expected::Unchanged(old_stamp.clone())).unwrap();
+        let new_stamp = write_atomically(&path, b"new", Expected::Unchanged(old_stamp)).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"new");
         assert_eq!(read_with_stamp(&path).unwrap().1, new_stamp);
         let error = write_atomically(&path, b"stale", Expected::Unchanged(old_stamp)).unwrap_err();
@@ -357,11 +344,7 @@ mod tests {
     fn unchanged_refuses_a_missing_file() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("file.txt");
-        let gone = FileStamp {
-            len: 0,
-            modified: None,
-            sha256: [0; 32],
-        };
+        let gone = FileStamp::new(0, None, [0; 32]);
         let error = write_atomically(&path, b"x", Expected::Unchanged(gone)).unwrap_err();
         assert!(matches!(error, WriteError::ChangedElsewhere));
         assert!(!path.exists());
@@ -470,11 +453,7 @@ mod tests {
         let blocker = dir.path().join("blocker");
         fs::write(&blocker, b"not a folder").unwrap();
         let target = blocker.join("file.txt");
-        let stamp = FileStamp {
-            len: 0,
-            modified: None,
-            sha256: [0; 32],
-        };
+        let stamp = FileStamp::new(0, None, [0; 32]);
         let error = write_atomically(&target, b"new", Expected::Unchanged(stamp)).unwrap_err();
         assert!(matches!(error, WriteError::Io(_)));
     }
@@ -506,9 +485,9 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("file.txt");
         fs::write(&path, b"old").unwrap();
-        let mut stamp = read_with_stamp(&path).unwrap().1;
-        stamp.modified = Some(SystemTime::UNIX_EPOCH);
-        write_atomically(&path, b"new", Expected::Unchanged(stamp)).unwrap();
+        let stamp = read_with_stamp(&path).unwrap().1;
+        let touched = FileStamp::new(stamp.len(), Some(0), stamp.sha256());
+        write_atomically(&path, b"new", Expected::Unchanged(touched)).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"new");
     }
 
@@ -607,6 +586,18 @@ mod tests {
         let error = write_atomically(&first, b"x", Expected::Any).unwrap_err();
         assert!(
             matches!(error, WriteError::Io(ref inner) if inner.kind() == io::ErrorKind::InvalidInput)
+        );
+    }
+    #[test]
+    fn system_time_nanos_handles_epoch_after_and_before() {
+        assert_eq!(system_time_nanos(std::time::UNIX_EPOCH), Some(0));
+        assert_eq!(
+            system_time_nanos(std::time::UNIX_EPOCH + std::time::Duration::from_nanos(9)),
+            Some(9)
+        );
+        assert_eq!(
+            system_time_nanos(std::time::UNIX_EPOCH - std::time::Duration::from_secs(1)),
+            None
         );
     }
 }

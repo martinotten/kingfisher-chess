@@ -3,9 +3,8 @@
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use kingfisher_app::open_game::{FileBytes, FileStamp, GameFileReader, OpenGameError};
+use kingfisher_app::open_game::{FileBytes, GameFileReader, OpenGameError, clean_canonical_path};
 
 use crate::write_atomically::read_with_stamp;
 
@@ -34,24 +33,15 @@ impl GameFileReader for FileGameReader {
         }
         let (bytes, stamp) = read_with_stamp(&canonical).map_err(|error| map_error(path, error))?;
         Ok(FileBytes {
-            path: canonical,
+            path: clean_canonical_path(&canonical, cfg!(windows)),
             bytes,
-            stamp: FileStamp::new(
-                stamp.len,
-                stamp.modified.and_then(system_time_nanos),
-                stamp.sha256,
-            ),
+            stamp,
         })
     }
 
     fn is_file(&self, path: &Path) -> bool {
         fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
     }
-}
-
-fn system_time_nanos(time: SystemTime) -> Option<u64> {
-    let duration = time.duration_since(UNIX_EPOCH).ok()?;
-    u64::try_from(duration.as_nanos()).ok()
 }
 
 fn map_error(path: &Path, error: io::Error) -> OpenGameError {
