@@ -309,3 +309,38 @@ Tab bar on top; below it the board on the left with the evaluation bar and both 
 panel on the right with the moves and, under it, the live analysis. The board takes the height that is
 left and stays square. Under 900 px width the panel moves below the board. All parts are reachable by
 F6 / Shift+F6, every control by Tab.
+
+### Pages, tabs and side panels
+
+The window has three places for a flow, and each flow has exactly one of them:
+
+| Place | Flows | Lives as long as |
+| --- | --- | --- |
+| **Tab** (`TabContent`) | a game being edited, a game being played, a practice session, a puzzle session | the tab; restored after a restart |
+| **Side panel** of a game tab | moves with analysis, report, position in the database | the active tab |
+| **Page**, chosen in the bar on the left | files, databases, engines, accounts, settings | the page is shown; its state is kept until quit |
+
+- The bar on the left shows "Board" (the tabs) and the pages, each with icon, name and key. Showing a page
+  hides the tabs, it does not close or stop anything except the analysis of the active tab.
+- A tab for playing, practising or puzzles is opened from the start page or from a page, never by turning
+  an existing game tab into something else. A finished game is opened as a new game tab ("Analyse").
+- `ui::<flow>` holds the view of one flow and knows only its app flow, `domain` and shared `ui` modules. It
+  offers `<Flow>View::new(access, …)`, one event enum for what leaves the flow, and one `Command` list.
+- `open_window/<route>.rs` connects it: make the access, run the jobs, handle the events. Ports a flow needs
+  are grouped in one struct per flow inside `Services` (`Services::play: PlayPorts`), so that a new flow
+  adds one field and touches no other.
+- Every view shows four states on purpose: nothing yet (with the action that changes that), working (with
+  progress and cancel when it takes over 300 ms), result, failure (what happened, what to do next).
+
+| View module | Shows | Events that leave the flow |
+| --- | --- | --- |
+| `play_engine` | setup form; board, clocks, moves, takeback, resign, draw reason, engine failure choice | open the finished game for analysis |
+| `review_game` | start form; progress; accuracy, average loss, phases, chart, list of mistakes, opening exit | show a node; apply the edits to the game |
+| `practice_openings` | repertoire overview with due cards, gaps and difficult lines; training board with hints | open a line as a game |
+| `find_games` | game, player and tournament lists with filters, sorting and endless scrolling | open a game |
+| `explore_position` | moves played in the shown position with counts and results; games below | play a move; open a game |
+| `manage_databases` | databases with size and counts; create, import, export, remove, each with progress | show the games of a database |
+| `solve_puzzles` | filter; board, hints, solution, session result | open the puzzle's game position |
+| `browse_files` | folder tree, search, create, rename, remove | open a file |
+| `install_engine` | installed engines with options; add from file or catalogue | – |
+| `connect_account` | accounts, ratings, download with progress | import into a database |
