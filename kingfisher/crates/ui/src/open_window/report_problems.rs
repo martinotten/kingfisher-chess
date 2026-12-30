@@ -195,6 +195,14 @@ pub(super) fn choice_problem(language: Language, problem: &StartupProblem) -> Pr
             ),
             tr!(language, "store.action.choose_folder"),
         ),
+        StartupProblem::ChosenFolderUnavailable(path) => Problem::new(
+            tr_args!(
+                language,
+                "store.error.chosen_folder",
+                "path" => path_text(path)
+            ),
+            tr!(language, "store.action.chosen_folder"),
+        ),
     }
 }
 
@@ -301,8 +309,44 @@ pub(super) fn catalogue_problem(language: Language, error: &CatalogueError) -> P
             tr!(language, "engines.error.checksum").to_owned()
         }
         CatalogueError::Storage => tr!(language, "engines.error.storage").to_owned(),
+        CatalogueError::InvalidInstallPath(detail) => tr_args!(
+            language,
+            "engines.error.install_path",
+            "detail" => detail.clone()
+        ),
+        CatalogueError::UnsafeArchive => tr!(language, "engines.error.unsafe_archive").to_owned(),
+        CatalogueError::ArchiveTooLarge => tr!(language, "engines.error.too_large").to_owned(),
+        CatalogueError::AlreadyInstalled(_) => {
+            tr!(language, "engines.error.already_installed").to_owned()
+        }
+        CatalogueError::MissingEngineBinary(path) => tr_args!(
+            language,
+            "engines.error.missing_binary",
+            "path" => path.clone()
+        ),
+        CatalogueError::Interrupted => tr!(language, "engines.error.interrupted").to_owned(),
     };
     Problem::new(message, tr!(language, "engines.error.action"))
+}
+
+pub(super) fn install_failure_problem(
+    language: Language,
+    failure: &kingfisher_app::install_engine::InstallFailure,
+) -> Problem {
+    use kingfisher_app::install_engine::InstallFailure;
+    match failure {
+        InstallFailure::Download(error) => catalogue_problem(language, error),
+        InstallFailure::Probe(error) => {
+            crate::analyse_position::engine_error_problem(language, error)
+        }
+        InstallFailure::Install(error) => {
+            super::install_engine::installed_error_problem(language, error)
+        }
+        InstallFailure::Interrupted => Problem::new(
+            tr!(language, "engines.error.interrupted").to_owned(),
+            tr!(language, "engines.error.action"),
+        ),
+    }
 }
 
 #[cfg(test)]

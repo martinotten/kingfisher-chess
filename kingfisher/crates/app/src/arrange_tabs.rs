@@ -1,5 +1,6 @@
 //! The open tabs: their content, order, active tab and closed-tab history.
 
+mod arrange_pages;
 mod store_tabs;
 #[cfg(test)]
 mod tests;
@@ -7,6 +8,7 @@ mod tests;
 use std::collections::HashMap;
 
 use crate::locate_game::WriteOrder;
+pub use arrange_pages::{Page, Pages};
 use store_tabs::Tab as StoredTab;
 pub use store_tabs::{PendingGame, Tab, TabContent, TabId, TabTitle};
 
@@ -44,6 +46,8 @@ pub struct Tabs {
     next_id: u64,
     closed: Vec<ClosedTab>,
     file_orders: HashMap<std::path::PathBuf, WriteOrder>,
+    renamed: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+    removed: Vec<std::path::PathBuf>,
 }
 
 impl Default for Tabs {
@@ -61,6 +65,8 @@ impl Tabs {
             next_id: 1,
             closed: Vec::new(),
             file_orders: HashMap::new(),
+            renamed: Vec::new(),
+            removed: Vec::new(),
         };
         tabs.open(TabContent::Start);
         tabs
@@ -166,6 +172,9 @@ impl Tabs {
     /// the new place and save point, all other open and closed tabs of the
     /// same path only get the new file stamp so their game keeps its place.
     pub fn apply_saved(&mut self, tab_id: TabId, saved: &crate::locate_game::SavedUpdate) {
+        let Some(saved) = self.resolve_saved(saved) else {
+            return;
+        };
         let newest = self
             .file_orders
             .get(&saved.place.path)
@@ -176,16 +185,67 @@ impl Tabs {
         }
         for tab in &mut self.tabs {
             if tab.id == tab_id {
-                tab.content.apply_saved(saved, true);
+                tab.content.apply_saved(&saved, true);
             } else if newest {
-                tab.content.apply_saved(saved, false);
+                tab.content.apply_saved(&saved, false);
             }
         }
         if newest {
             for closed in &mut self.closed {
-                closed.content.apply_saved(saved, false);
+                closed.content.apply_saved(&saved, false);
             }
         }
+    }
+
+    fn resolve_saved(
+        &self,
+        saved: &crate::locate_game::SavedUpdate,
+    ) -> Option<crate::locate_game::SavedUpdate> {
+        let mut path = saved.place.path.clone();
+        for (from, to) in &self.renamed {
+            if let Some(remapped) = crate::locate_game::remap_path(&path, from, to) {
+                path = remapped;
+            }
+        }
+        if self.removed.iter().any(|removed| path.starts_with(removed)) {
+            return None;
+        }
+        if path == saved.place.path {
+            return Some(saved.clone());
+        }
+        let mut resolved = saved.clone();
+        resolved.place.path = path;
+        Some(resolved)
+    }
+
+    /// Rewrites every open, closed and ordered file path after a file or folder rename.
+    pub fn rename_path(&mut self, from: &std::path::Path, to: &std::path::Path) {
+        for tab in &mut self.tabs {
+            tab.content.rename_path(from, to);
+        }
+        for closed in &mut self.closed {
+            closed.content.rename_path(from, to);
+        }
+        let orders = std::mem::take(&mut self.file_orders);
+        for (path, order) in orders {
+            let target = crate::locate_game::remap_path(&path, from, to).unwrap_or(path);
+            let slot = self.file_orders.entry(target).or_insert(order);
+            if order > *slot {
+                *slot = order;
+            }
+        }
+        self.renamed.push((from.to_path_buf(), to.to_path_buf()));
+    }
+
+    /// Marks every open and closed tab whose file lies below `removed` as missing.
+    pub fn remove_path(&mut self, removed: &std::path::Path) {
+        for tab in &mut self.tabs {
+            tab.content.mark_missing(removed);
+        }
+        for closed in &mut self.closed {
+            closed.content.mark_missing(removed);
+        }
+        self.removed.push(removed.to_path_buf());
     }
 
     /// Removes all tabs and closed history without reusing tab ids.
@@ -194,6 +254,8 @@ impl Tabs {
         self.active = None;
         self.closed.clear();
         self.file_orders.clear();
+        self.renamed.clear();
+        self.removed.clear();
     }
 
     /// Activates an open tab.

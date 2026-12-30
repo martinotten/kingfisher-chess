@@ -713,3 +713,156 @@ fn start_tab_has_no_file_issue_or_origin() {
     assert!(start.origin().is_none());
     assert!(start.pending_pgn().is_none());
 }
+
+#[test]
+fn renaming_a_file_or_folder_updates_open_pending_closed_and_ordered_tabs() {
+    let mut fixture = fixture();
+    let open_game = fixture.tabs.open_new(file_game("books/a.pgn", 0));
+    let pending_tab = fixture.tabs.open_new(pending("books/pending.pgn", 1, true));
+    let closed_tab = fixture.tabs.open_new(file_game("books/c.pgn", 0));
+    fixture.tabs.close_discard(closed_tab).unwrap();
+    fixture.tabs.rename_path(
+        std::path::Path::new("books"),
+        std::path::Path::new("library"),
+    );
+    let game_path = match fixture
+        .tabs
+        .tab(open_game)
+        .unwrap()
+        .content()
+        .as_game()
+        .unwrap()
+        .origin()
+    {
+        GameOrigin::File(place) => place.path.clone(),
+        _ => panic!("file origin"),
+    };
+    assert_eq!(game_path, PathBuf::from("library/a.pgn"));
+    let pending_path = match &fixture
+        .tabs
+        .tab(pending_tab)
+        .unwrap()
+        .content()
+        .as_pending()
+        .unwrap()
+        .origin
+    {
+        GameOrigin::File(place) => place.path.clone(),
+        _ => panic!("pending file origin"),
+    };
+    assert_eq!(pending_path, PathBuf::from("library/pending.pgn"));
+    let reopened = fixture.tabs.reopen_closed().unwrap();
+    let closed_path = match fixture
+        .tabs
+        .tab(reopened)
+        .unwrap()
+        .content()
+        .as_game()
+        .unwrap()
+        .origin()
+    {
+        GameOrigin::File(place) => place.path.clone(),
+        _ => panic!("closed origin"),
+    };
+    assert_eq!(closed_path, PathBuf::from("library/c.pgn"));
+    fixture.tabs.rename_path(
+        std::path::Path::new("library/a.pgn"),
+        std::path::Path::new("library/renamed.pgn"),
+    );
+    assert_eq!(
+        fixture.tabs.tab(open_game).unwrap().title(),
+        TabTitle::File {
+            path: PathBuf::from("library/renamed.pgn"),
+            index: 0
+        }
+    );
+}
+
+#[test]
+fn removing_a_file_or_folder_marks_matching_open_and_closed_tabs_missing() {
+    let mut fixture = fixture();
+    let open_game = fixture.tabs.open_new(file_game("books/a.pgn", 0));
+    let pending_tab = fixture.tabs.open_new(pending("books/b.pgn", 0, true));
+    let closed_tab = fixture.tabs.open_new(file_game("books/c.pgn", 0));
+    let other = fixture.tabs.open_new(file_game("other.pgn", 0));
+    fixture.tabs.close_discard(closed_tab).unwrap();
+    fixture
+        .tabs
+        .remove_path(std::path::Path::new("books/a.pgn"));
+    assert!(matches!(
+        fixture
+            .tabs
+            .tab(open_game)
+            .unwrap()
+            .content()
+            .as_game()
+            .unwrap()
+            .file_issue(),
+        Some(crate::locate_game::TabIssue::FileMissing { .. })
+    ));
+    assert!(
+        !fixture
+            .tabs
+            .tab(pending_tab)
+            .unwrap()
+            .content()
+            .has_file_issue()
+    );
+    fixture.tabs.remove_path(std::path::Path::new("books"));
+    assert!(
+        fixture
+            .tabs
+            .tab(pending_tab)
+            .unwrap()
+            .content()
+            .has_file_issue()
+    );
+    let reopened = fixture.tabs.reopen_closed().unwrap();
+    assert!(
+        fixture
+            .tabs
+            .tab(reopened)
+            .unwrap()
+            .content()
+            .has_file_issue()
+    );
+    assert!(!fixture.tabs.tab(other).unwrap().content().has_file_issue());
+}
+
+#[test]
+fn late_saves_after_rename_follow_the_new_path_and_removed_paths_are_ignored() {
+    let mut fixture = fixture();
+    let id = fixture.tabs.open_new(file_game("books/a.pgn", 0));
+    fixture.tabs.rename_path(
+        std::path::Path::new("books"),
+        std::path::Path::new("library"),
+    );
+    let saved = SavedUpdate {
+        revision: Revision::from(0),
+        place: file_place("books/a.pgn", 0),
+        order: WriteOrder::new(1),
+    };
+    fixture.tabs.apply_saved(id, &saved);
+    let game = fixture.tabs.tab(id).unwrap().content().as_game().unwrap();
+    let path = match game.origin() {
+        GameOrigin::File(place) => place.path.clone(),
+        _ => panic!("file origin"),
+    };
+    assert_eq!(path, PathBuf::from("library/a.pgn"));
+    assert!(!game.is_unsaved());
+    fixture.tabs.remove_path(std::path::Path::new("library"));
+    let later = SavedUpdate {
+        revision: Revision::from(2),
+        place: file_place("books/a.pgn", 0),
+        order: WriteOrder::new(2),
+    };
+    fixture.tabs.apply_saved(id, &later);
+    let game = fixture.tabs.tab(id).unwrap().content().as_game().unwrap();
+    assert!(matches!(
+        game.file_issue(),
+        Some(crate::locate_game::TabIssue::FileMissing { .. })
+    ));
+    assert!(
+        matches!(game.origin(), GameOrigin::File(place) if place.path == std::path::Path::new("library/a.pgn"))
+    );
+}

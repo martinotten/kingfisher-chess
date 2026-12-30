@@ -3,7 +3,7 @@
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_files::{BrowseError, FileShelf};
 use kingfisher_app::install_engine::{
-    DownloadReceipt, EngineEntry, EngineError as CatalogueError, EngineTarget,
+    DownloadedEngine, EngineEntry, EngineError as CatalogueError, EngineTarget,
 };
 use kingfisher_app::run_engine::EngineId;
 use std::path::{Path, PathBuf};
@@ -178,13 +178,13 @@ pub trait DownloadEngines: Send + Sync {
         cancel: Cancel,
     ) -> Result<Vec<EngineEntry>, CatalogueError>;
 
-    /// Downloads one entry and reports received bytes through `progress`.
-    fn download_archive(
+    /// Downloads and unpacks one entry, reporting received bytes through `progress`.
+    fn download_engine(
         &self,
         entry: &EngineEntry,
         progress: Arc<dyn Fn(u64) + Send + Sync>,
         cancel: Cancel,
-    ) -> Result<DownloadReceipt, CatalogueError>;
+    ) -> Result<DownloadedEngine, CatalogueError>;
 }
 
 /// Opens another root folder for the Files page.
@@ -204,6 +204,8 @@ pub enum StartupProblem {
     ChoiceNewerFormat(u64),
     /// The profile folder could not be created.
     DataFolderUnavailable(PathBuf),
+    /// A remembered Files folder disappeared or cannot be read.
+    ChosenFolderUnavailable(PathBuf),
 }
 
 /// Ports used by opening, editing, saving and restoring games.

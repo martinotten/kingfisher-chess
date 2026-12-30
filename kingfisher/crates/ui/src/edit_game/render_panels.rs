@@ -116,7 +116,11 @@ impl EditGameView {
             .child(
                 div()
                     .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.muted_text)
+                    .text_color(if active {
+                        theme.palette.selection_text
+                    } else {
+                        theme.palette.muted_text
+                    })
                     .child(key),
             )
     }

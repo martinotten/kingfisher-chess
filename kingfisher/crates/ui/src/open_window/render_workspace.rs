@@ -20,11 +20,14 @@ impl Workspace {
     ) -> impl IntoElement {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let board_page = self.page == super::Page::Board;
+        let board_page = self.pages.page() == super::Page::Board;
         let toolbar = board_page.then(|| self.render_toolbar(language, theme, cx));
         let notice = self.render_problem(theme, cx);
         let content = self.render_content(language, cx);
-        let sidebar = self.sidebar_visible.then(|| self.render_sidebar(theme, cx));
+        let sidebar = self
+            .pages
+            .sidebar_visible()
+            .then(|| self.render_sidebar(theme, cx));
         let main = div()
             .id("workspace-main")
             .flex()
@@ -169,7 +172,7 @@ impl Workspace {
     }
 
     fn render_content(&mut self, language: Language, cx: &mut Context<Self>) -> AnyElement {
-        match self.page {
+        match self.pages.page() {
             super::Page::Files => {
                 return div()
                     .size_full()

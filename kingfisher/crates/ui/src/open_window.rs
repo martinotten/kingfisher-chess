@@ -12,6 +12,7 @@ mod install_engine;
 mod navigate_tabs;
 mod navigate_window;
 mod open_files;
+mod ordered_saves;
 mod press_shortcuts;
 mod render_workspace;
 mod report_problems;
@@ -27,13 +28,9 @@ mod tests;
 
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
 
 use crate::browse_files::BrowseFilesView;
-use crate::install_engine::{
-    CatalogueView, DownloadView, InstallEngineEvent, InstallEngineState, InstallEngineView,
-};
+use crate::install_engine::{InstallEngineEvent, InstallEngineState, InstallEngineView};
 use crate::report_problem::Problem;
 use crate::save_game::DecisionDialogView;
 use gpui::{
@@ -41,17 +38,16 @@ use gpui::{
     SharedString, Subscription, Task, TitlebarOptions, Window, WindowHandle, WindowOptions,
     prelude::*, px, size,
 };
-use kingfisher_app::arrange_tabs::{TabId, Tabs};
-use kingfisher_app::browse_files::FileShelf;
-use kingfisher_app::install_engine::InstalledEngines;
+use kingfisher_app::arrange_tabs::{Page, Pages, TabId, Tabs};
+use kingfisher_app::browse_files::FilesSession;
+use kingfisher_app::install_engine::InstallEngineFlow;
 use kingfisher_app::locate_game::OpenedFile;
 use kingfisher_app::remember_window::WindowPlacement;
 use kingfisher_app::restore_session::WriteSession;
-use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::SaveRequest;
 
 use self::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
-pub use self::show_page::Page;
+use self::ordered_saves::OrderedSaves;
 pub use self::start_environment::{
     AnalysisControl, AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
     NewPathPrompt, OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs,
@@ -133,23 +129,16 @@ pub struct Workspace {
     decision_dialog: Entity<DecisionDialogView>,
     browse_view: Entity<BrowseFilesView>,
     install_view: Entity<InstallEngineView>,
-    page: Page,
-    sidebar_visible: bool,
-    file_shelf: Arc<dyn FileShelf>,
-    file_root: PathBuf,
-    catalogue: CatalogueView,
-    download: Option<DownloadView>,
-    catalogue_cancel: Option<Cancel>,
-    download_cancel: Option<Cancel>,
-    download_received: Arc<AtomicU64>,
-    download_poll: Option<Task<()>>,
+    pages: Pages,
+    files: FilesSession,
+    install_flow: InstallEngineFlow,
     chooser: Option<ChooserState>,
     dialogs: Dialogs,
     active: ActivePanel,
     activating: HashSet<TabId>,
     saving: SaveState,
+    saves: OrderedSaves,
     recent: RecentState,
-    engines: InstalledEngines,
     init_done: bool,
     launch_paths: Vec<PathBuf>,
     session: WriteSession,

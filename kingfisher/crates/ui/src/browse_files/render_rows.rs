@@ -4,7 +4,7 @@ use gpui::{Context, Stateful, div, prelude::*, px};
 use kingfisher_app::browse_files::{EntryStatus, FileKind};
 
 use super::{BrowseFilesView, ViewPaint, VisibleRow};
-use crate::translate_text::{Language, tr, tr_args};
+use crate::translate_text::{DateParts, Language, format_date, tr, tr_args};
 
 pub(super) fn kind_label(language: Language, kind: FileKind) -> &'static str {
     match kind {
@@ -29,12 +29,22 @@ fn kind_icon(kind: FileKind, expanded: bool) -> &'static str {
     }
 }
 
+fn date_text(language: Language, row: &VisibleRow) -> String {
+    row.modified
+        .and_then(|time| DateParts::new(time.year(), time.month(), time.day()).ok())
+        .map_or_else(
+            || tr!(language, "files.row.no_date").to_owned(),
+            |date| format_date(language, date),
+        )
+}
+
 fn row_aria(language: Language, row: &VisibleRow) -> String {
     let base = tr_args!(
         language,
         "files.row.label",
         "name" => row.name.clone(),
-        "kind" => kind_label(language, row.kind)
+        "kind" => kind_label(language, row.kind),
+        "date" => date_text(language, row)
     );
     match (row.status, row.game_count) {
         (EntryStatus::Unreadable, _) => {
@@ -136,15 +146,35 @@ impl BrowseFilesView {
                 .debug_selector(|| "file-row-missing".to_owned());
         };
         let theme = paint.theme;
+        let secondary = if row.selected {
+            theme.palette.selection_text
+        } else {
+            theme.palette.muted_text
+        };
+        let date = date_text(paint.language, row);
         let mut element = row_shell(row, index, paint, cx)
             .child(
                 div()
                     .flex_none()
                     .w(px(16.0))
-                    .text_color(theme.palette.muted_text)
+                    .text_color(secondary)
                     .child(kind_icon(row.kind, row.expanded)),
             )
-            .child(div().flex_1().min_w_0().truncate().child(row.name.clone()));
+            .child(div().flex_1().min_w_0().truncate().child(row.name.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(theme.text.xs))
+                    .text_color(secondary)
+                    .child(kind_label(paint.language, row.kind)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(theme.text.xs))
+                    .text_color(secondary)
+                    .child(date),
+            );
         if let Some(badge) = row_badge(row, paint) {
             element = element.child(badge);
         }

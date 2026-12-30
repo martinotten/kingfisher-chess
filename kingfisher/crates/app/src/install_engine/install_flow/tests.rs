@@ -1,0 +1,282 @@
+//! Flow tests for catalogue jobs, downloads, probing and ordered saves.
+
+use super::super::error::EngineError;
+use super::super::install_engines::InstalledEngines;
+use super::super::parse_catalog::EngineEntry;
+use std::path::PathBuf;
+
+use super::describe_download::{
+    DownloadOutcome, DownloadPhase, DownloadStartError, DownloadStep, DownloadedEngine,
+    InstallEngineFlow, InstallFailure, discard_download,
+};
+use crate::allow_network::RequestError;
+use crate::remember_choice::Next;
+use crate::run_engine::{EngineBinary, EngineDescription, EngineError as ProbeError};
+
+fn entry(name: &str, path: &str) -> EngineEntry {
+    EngineEntry {
+        name: name.to_owned(),
+        version: "1".to_owned(),
+        os: "linux".to_owned(),
+        bmi2: false,
+        image: None,
+        download_url: format!("https://example.test/{name}.tar"),
+        path: path.to_owned(),
+        elo: None,
+        download_size: Some(50),
+        checksum: None,
+    }
+}
+
+fn description(name: &str) -> EngineDescription {
+    EngineDescription {
+        name: name.to_owned(),
+        author: "Author".to_owned(),
+        options: Vec::new(),
+    }
+}
+
+fn loaded_flow(entries: Vec<EngineEntry>) -> InstallEngineFlow {
+    let mut flow = InstallEngineFlow::new(InstalledEngines::default());
+    let (job, _cancel) = flow.start_catalogue(true).expect("start catalogue");
+    let result = flow.finish_catalogue(job, Ok(entries));
+    assert!(result.is_some());
+    flow
+}
+
+#[test]
+fn catalogue_jobs_ignore_stale_and_cancelled_results() {
+    let mut flow = InstallEngineFlow::new(InstalledEngines::default());
+    assert!(matches!(
+        flow.start_catalogue(false),
+        Err(EngineError::Request(RequestError::NotAllowed))
+    ));
+    let (first, first_cancel) = flow.start_catalogue(true).expect("start first");
+    let (second, second_cancel) = flow.start_catalogue(true).expect("start second");
+    assert!(first_cancel.is_cancelled());
+    assert!(!second_cancel.is_cancelled());
+    assert!(flow.catalogue_loading());
+    assert!(flow.catalogue_loaded());
+    assert!(
+        flow.finish_catalogue(first, Ok(vec![entry("First", "first")]))
+            .is_none()
+    );
+    assert!(flow.catalogue().is_empty());
+    assert!(flow.is_current_catalogue(second));
+    assert!(
+        flow.finish_catalogue(second, Ok(vec![entry("Second", "second")]))
+            .is_some()
+    );
+    assert!(!flow.catalogue_loading());
+    assert_eq!(flow.catalogue()[0].name, "Second");
+    let (third, third_cancel) = flow.start_catalogue(true).expect("start third");
+    assert!(flow.cancel_catalogue());
+    assert!(third_cancel.is_cancelled());
+    assert!(!flow.cancel_catalogue());
+    assert!(!flow.is_current_catalogue(third));
+    assert!(
+        flow.finish_catalogue(third, Ok(vec![entry("Third", "third")]))
+            .is_none()
+    );
+    assert_eq!(flow.catalogue()[0].name, "Second");
+    let (fourth, _) = flow.start_catalogue(true).expect("start fourth");
+    assert!(flow.abandon_catalogue(fourth));
+    assert!(!flow.abandon_catalogue(fourth));
+    assert_eq!(flow.catalogue_failure(), Some(&EngineError::Interrupted));
+    let (fifth, _) = flow.start_catalogue(true).expect("start fifth");
+    assert!(
+        flow.finish_catalogue(fifth, Err(EngineError::Storage))
+            .is_some()
+    );
+    assert_eq!(flow.catalogue_failure(), Some(&EngineError::Storage));
+    let (sixth, _) = flow.start_catalogue(true).expect("start sixth");
+    assert!(
+        flow.finish_catalogue(sixth, Err(EngineError::Request(RequestError::Cancelled)))
+            .is_some()
+    );
+    assert_eq!(flow.catalogue_failure(), None);
+}
+
+#[test]
+fn downloads_guard_permission_busy_and_missing_entries_and_report_progress() {
+    let mut flow = loaded_flow(vec![entry("Engine", "engine")]);
+    assert_eq!(
+        flow.start_download(false, 0).unwrap_err(),
+        DownloadStartError::NotAllowed
+    );
+    assert_eq!(
+        flow.start_download(true, 4).unwrap_err(),
+        DownloadStartError::MissingEntry
+    );
+    let job = flow.start_download(true, 0).expect("start");
+    assert_eq!(job.id, 2);
+    assert_eq!(job.phase, DownloadPhase::Downloading);
+    assert_eq!(job.total, Some(50));
+    assert_eq!(
+        flow.start_download(true, 0).unwrap_err(),
+        DownloadStartError::Busy
+    );
+    assert!(!flow.report_progress(job.id + 1, 10));
+    assert!(flow.report_progress(job.id, 10));
+    assert!(!flow.report_progress(job.id, 10));
+    assert_eq!(flow.download().expect("active").received, 10);
+    assert!(flow.cancel_download().is_none());
+    let job = flow.start_download(true, 0).expect("start second");
+    assert!(flow.cancel_download().is_none());
+    assert!(job.cancel.is_cancelled());
+    let report = flow.report().expect("report");
+    assert_eq!(report.outcome, DownloadOutcome::Cancelled);
+    assert_eq!(report.bytes, 0);
+}
+
+#[test]
+fn a_finished_download_is_probed_and_added_to_the_engine_list() {
+    let mut flow = loaded_flow(vec![entry("Engine", "engine")]);
+    let job = flow.start_download(true, 0).expect("start");
+    flow.report_progress(job.id, 7);
+    let binary = PathBuf::from("/engines/engine");
+    let step = flow
+        .finish_download(job.id, Ok(DownloadedEngine::new(binary.clone(), 5)))
+        .expect("probe step");
+    let (probe_job, probed_binary, downloaded) = match step {
+        DownloadStep::Probe {
+            job,
+            binary,
+            downloaded,
+        } => (job, binary, downloaded),
+        other => panic!("unexpected step: {other:?}"),
+    };
+    assert_eq!(probe_job.phase, DownloadPhase::Probing);
+    assert_eq!(probed_binary, binary);
+    assert_eq!(downloaded.binary, binary);
+    assert_eq!(downloaded.bytes, 5);
+    assert!(
+        flow.finish_download(job.id, Ok(DownloadedEngine::new(binary.clone(), 5)))
+            .is_none()
+    );
+    assert!(!flow.report_progress(job.id, 99));
+    let outcome = flow
+        .finish_probe(job.id, Ok(description("Stockfish")))
+        .expect("probe result");
+    assert!(outcome.cleanup.is_none());
+    let engine = outcome.result.expect("installed engine");
+    assert_eq!(engine.name(), "Stockfish");
+    assert!(flow.download().is_none());
+    assert_eq!(flow.engines().entries().len(), 1);
+    let report = flow.report().expect("report");
+    assert_eq!(report.bytes, 5);
+    assert_eq!(report.outcome, DownloadOutcome::Installed(engine));
+    assert!(
+        flow.finish_probe(job.id, Ok(description("Again")))
+            .is_none()
+    );
+}
+
+#[test]
+fn failed_downloads_probes_and_interrupted_jobs_report_and_clean_up() {
+    let mut flow = loaded_flow(vec![entry("Engine", "engine")]);
+    let job = flow.start_download(true, 0).expect("start");
+    let step = flow.finish_download(job.id, Err(EngineError::Storage));
+    assert!(matches!(
+        step,
+        Some(DownloadStep::Failed(InstallFailure::Download(
+            EngineError::Storage
+        )))
+    ));
+    assert!(flow.download().is_none());
+    assert!(matches!(
+        flow.report().map(|report| &report.outcome),
+        Some(DownloadOutcome::Failed(InstallFailure::Download(
+            EngineError::Storage
+        )))
+    ));
+    let job = flow.start_download(true, 0).expect("start cancel");
+    let step = flow.finish_download(job.id, Err(EngineError::Request(RequestError::Cancelled)));
+    assert!(matches!(step, Some(DownloadStep::Cancelled)));
+    let job = flow.start_download(true, 0).expect("start interrupt");
+    assert!(!flow.interrupt_download(job.id + 1));
+    assert!(flow.interrupt_download(job.id));
+    assert!(matches!(
+        flow.report().map(|report| &report.outcome),
+        Some(DownloadOutcome::Failed(InstallFailure::Interrupted))
+    ));
+    let job = flow.start_download(true, 0).expect("start probe");
+    let binary = PathBuf::from("/engines/probe");
+    flow.finish_download(job.id, Ok(DownloadedEngine::new(binary, 5)));
+    let outcome = flow
+        .finish_probe(job.id, Err(ProbeError::NotAnEngine))
+        .expect("probe failure");
+    assert!(matches!(
+        outcome.result,
+        Err(InstallFailure::Probe(ProbeError::NotAnEngine))
+    ));
+    let cleanup = outcome.cleanup.expect("cleanup");
+    assert_eq!(cleanup.cleanup_path(), PathBuf::from("/engines/probe"));
+    assert!(!cleanup.cleanup_is_dir());
+    assert_eq!(discard_download(&cleanup), Ok(()));
+    let job = flow.start_download(true, 0).expect("start probe interrupt");
+    flow.finish_download(
+        job.id,
+        Ok(DownloadedEngine::new(PathBuf::from("/tmp/x"), 2)),
+    );
+    assert!(flow.interrupt_probe(job.id + 1).is_none());
+    assert!(flow.interrupt_probe(job.id).is_some());
+    flow.engines_mut()
+        .add(EngineBinary::new("/engines/engine"), "Existing")
+        .expect("existing");
+    let job = flow.start_download(true, 0).expect("start duplicate");
+    flow.finish_download(
+        job.id,
+        Ok(DownloadedEngine::new(PathBuf::from("/engines/engine"), 5)),
+    );
+    let outcome = flow
+        .finish_probe(job.id, Ok(description("Duplicate")))
+        .expect("duplicate result");
+    assert!(matches!(outcome.result, Err(InstallFailure::Install(_))));
+    assert!(outcome.cleanup.is_some());
+}
+
+#[test]
+fn downloaded_files_and_folders_are_removed_or_reported_when_cleanup_fails() {
+    let work = tempfile::tempdir().expect("tempdir");
+    let file = work.path().join("binary");
+    std::fs::write(&file, b"x").expect("write");
+    let download = DownloadedEngine::new(file.clone(), 1);
+    assert_eq!(discard_download(&download), Ok(()));
+    assert_eq!(discard_download(&download), Ok(()));
+    let folder = work.path().join("folder");
+    std::fs::create_dir_all(&folder).expect("folder");
+    std::fs::write(folder.join("file"), b"x").expect("write inner");
+    let download = DownloadedEngine::with_cleanup(folder.join("file"), 1, folder.clone(), true);
+    assert!(download.cleanup_is_dir());
+    assert_eq!(discard_download(&download), Ok(()));
+    assert!(!folder.exists());
+    let directory_as_file = DownloadedEngine::new(folder.clone(), 1);
+    std::fs::create_dir_all(&folder).expect("folder again");
+    assert_eq!(
+        discard_download(&directory_as_file),
+        Err(EngineError::Storage)
+    );
+}
+
+#[test]
+fn engine_saves_are_ordered_and_keep_the_newest_failed_value() {
+    let mut flow = InstallEngineFlow::new(InstalledEngines::default());
+    let first = flow.request_save().expect("first write");
+    assert!(flow.request_save().is_none());
+    flow.engines_mut()
+        .add(EngineBinary::new("/engines/a"), "A")
+        .expect("add");
+    assert!(flow.request_save().is_none());
+    assert!(!flow.save_settled());
+    assert!(matches!(flow.save_finished(true), Next::Write(_)));
+    assert!(!flow.save_settled());
+    assert!(matches!(flow.save_finished(true), Next::Done));
+    assert!(flow.save_settled());
+    let _ = first;
+    let _ = flow.request_save().expect("write again");
+    let failed = flow.save_finished(false);
+    assert!(matches!(failed, Next::Failed(value) if value.entries().len() == 1));
+    assert!(flow.save_settled());
+    assert!(flow.retry_save().is_some());
+}

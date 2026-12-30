@@ -161,7 +161,11 @@ impl Workspace {
 
     fn try_quit(&mut self, cx: &mut Context<Self>) -> bool {
         self.run_route(cx, |ws, cx| {
-            if ws.saving.any_saving() {
+            if ws.saving.any_saving()
+                || !ws.saves.is_settled()
+                || !ws.install_flow.save_settled()
+                || !ws.files.save_settled()
+            {
                 ws.dialogs.push_pending_close(PendingClose::Quit);
                 cx.notify();
                 return false;
@@ -287,10 +291,13 @@ impl Workspace {
     }
 
     pub(super) fn drain_pending_closes(&mut self, cx: &mut Context<Self>) {
-        if !self
-            .dialogs
-            .can_drain(self.saving.any_saving(), self.chooser.is_some())
-        {
+        if !self.dialogs.can_drain(
+            self.saving.any_saving()
+                || !self.saves.is_settled()
+                || !self.install_flow.save_settled()
+                || !self.files.save_settled(),
+            self.chooser.is_some(),
+        ) {
             return;
         }
         self.ask_waiting_question(cx);
@@ -305,10 +312,13 @@ impl Workspace {
                     return;
                 }
             }
-            if !self
-                .dialogs
-                .can_drain(self.saving.any_saving(), self.chooser.is_some())
-            {
+            if !self.dialogs.can_drain(
+                self.saving.any_saving()
+                    || !self.saves.is_settled()
+                    || !self.install_flow.save_settled()
+                    || !self.files.save_settled(),
+                self.chooser.is_some(),
+            ) {
                 return;
             }
         }

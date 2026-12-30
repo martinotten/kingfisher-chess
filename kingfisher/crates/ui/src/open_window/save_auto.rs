@@ -6,7 +6,7 @@ use gpui::Context;
 use kingfisher_app::arrange_tabs::TabId;
 use kingfisher_app::save_game::{AutoSave, AutoSaveEvent, AutoSaveResult, AutoSaveSetting};
 
-use super::report_problems::{job_failure_problem, save_io_problem, store_write_problem};
+use super::report_problems::{job_failure_problem, save_io_problem};
 use super::{JobFailure, SaveContinuation, SaveQuestion, Workspace};
 use crate::translate_text::Language;
 
@@ -15,22 +15,7 @@ impl Workspace {
         let setting = AutoSaveSetting { enabled };
         self.saving.set_auto_enabled(enabled);
         self.sync_start_page(cx);
-        let choices = Arc::clone(&self.services.workspace.choices);
-        self.spawn_job(
-            cx,
-            move || setting.save(choices.as_ref()),
-            |workspace, result, cx| match result {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    let language = Language::current(cx);
-                    workspace.emit_problem(store_write_problem(language, &error), cx);
-                }
-                Err(failure) => {
-                    let language = Language::current(cx);
-                    workspace.emit_problem(job_failure_problem(language, failure), cx);
-                }
-            },
-        );
+        self.save_auto_save_in_order(setting, cx);
         self.arm_timer(cx);
         cx.notify();
     }

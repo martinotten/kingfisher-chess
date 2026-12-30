@@ -9,7 +9,7 @@ use kingfisher_app::run_engine::{
 };
 use kingfisher_app::run_jobs::Cancel;
 
-use super::report_problems::{job_failure_problem, prompt_problem, store_write_problem};
+use super::report_problems::{job_failure_problem, prompt_problem};
 use super::{JobFailure, Workspace};
 use crate::translate_text::{Language, tr};
 
@@ -34,7 +34,8 @@ pub(super) fn settings_of(values: &[OptionValue]) -> SearchSettings {
 
 impl Workspace {
     pub(super) fn engine_configs(&self) -> Vec<EngineConfig> {
-        self.engines
+        self.install_flow
+            .engines()
             .entries()
             .iter()
             .map(|installed| {
@@ -66,7 +67,7 @@ impl Workspace {
             .into_iter()
             .filter(|path| !path.as_os_str().is_empty())
             .map(EngineBinary::new)
-            .filter(|binary| !self.engines.contains_path(binary))
+            .filter(|binary| !self.install_flow.engines().contains_path(binary))
             .collect();
         if candidates.is_empty() {
             return;
@@ -86,13 +87,13 @@ impl Workspace {
                 ProbeBatch { accepted, errors }
             },
             |workspace, result, cx| match result {
-                Ok(batch) => workspace.probe_finished(batch, cx),
+                Ok(batch) => workspace.file_probe_finished(batch, cx),
                 Err(failure) => workspace.engine_job_failed(failure, cx),
             },
         );
     }
 
-    fn probe_finished(&mut self, batch: ProbeBatch, cx: &mut Context<Self>) {
+    fn file_probe_finished(&mut self, batch: ProbeBatch, cx: &mut Context<Self>) {
         let language = Language::current(cx);
         let mut added = false;
         for (_, error) in &batch.errors {
@@ -100,7 +101,12 @@ impl Workspace {
             self.emit_problem(problem, cx);
         }
         for (binary, description) in batch.accepted {
-            if self.engines.add_described(binary, &description).is_ok() {
+            if self
+                .install_flow
+                .engines_mut()
+                .add_described(binary, &description)
+                .is_ok()
+            {
                 added = true;
             }
         }
@@ -125,20 +131,9 @@ impl Workspace {
     }
 
     pub(super) fn persist_engines(&mut self, cx: &mut Context<Self>) {
-        let engines = self.engines.clone();
-        let choices = Arc::clone(&self.services.workspace.choices);
-        self.spawn_job(
-            cx,
-            move || engines.save(choices.as_ref()),
-            |workspace, result, cx| match result {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    let language = Language::current(cx);
-                    workspace.emit_problem(store_write_problem(language, &error), cx);
-                }
-                Err(failure) => workspace.engine_job_failed(failure, cx),
-            },
-        );
+        if let Some(write) = self.install_flow.request_save() {
+            self.start_engine_write(write, cx);
+        }
     }
 }
 

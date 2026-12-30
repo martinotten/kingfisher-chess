@@ -207,6 +207,34 @@ impl RecentState {
         self.recent = recent;
         self.entries = entries;
     }
+
+    pub(super) fn rename_path(&mut self, from: &std::path::Path, to: &std::path::Path) {
+        self.recent.rename_path(from, to);
+        for entry in &mut self.entries {
+            if let Some(renamed) = remap_path(&entry.path, from, to) {
+                entry.path = renamed;
+            }
+        }
+    }
+
+    pub(super) fn mark_removed(&mut self, removed: &std::path::Path) {
+        for entry in &mut self.entries {
+            if entry.path.starts_with(removed) {
+                entry.available = false;
+            }
+        }
+    }
+}
+
+fn remap_path(
+    path: &std::path::Path,
+    from: &std::path::Path,
+    to: &std::path::Path,
+) -> Option<PathBuf> {
+    if path == from {
+        return Some(to.to_path_buf());
+    }
+    path.strip_prefix(from).ok().map(|rest| to.join(rest))
 }
 
 #[cfg(test)]

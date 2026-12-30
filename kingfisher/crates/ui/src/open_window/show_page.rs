@@ -5,56 +5,37 @@ use gpui::{Context, KeyDownEvent, Role, Stateful, div, prelude::*, px};
 use super::Workspace;
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr};
+use kingfisher_app::arrange_tabs::Page;
 
-/// A place in the window chosen from the left bar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Page {
-    /// The tabs, including the board and start page.
-    Board,
-    /// The Files page.
-    Files,
-    /// The Engines page.
-    Engines,
+fn page_title(page: Page, language: Language) -> &'static str {
+    match page {
+        Page::Board => tr!(language, "page.board"),
+        Page::Files => tr!(language, "page.files"),
+        Page::Engines => tr!(language, "page.engines"),
+    }
 }
 
-impl Page {
-    /// All places shown in the left bar in display order.
-    pub const ALL: [Self; 3] = [Self::Board, Self::Files, Self::Engines];
-
-    /// Translated name shown in the bar.
-    pub fn title(self, language: Language) -> &'static str {
-        match self {
-            Self::Board => tr!(language, "page.board"),
-            Self::Files => tr!(language, "page.files"),
-            Self::Engines => tr!(language, "page.engines"),
-        }
+fn page_icon(page: Page) -> &'static str {
+    match page {
+        Page::Board => "♜",
+        Page::Files => "▤",
+        Page::Engines => "⚙",
     }
+}
 
-    /// Icon glyph shown above the name.
-    pub fn icon(self) -> &'static str {
-        match self {
-            Self::Board => "♜",
-            Self::Files => "▤",
-            Self::Engines => "⚙",
-        }
+fn page_key(page: Page) -> &'static str {
+    match page {
+        Page::Board => "Shift+B",
+        Page::Files => "Shift+F",
+        Page::Engines => "Shift+E",
     }
+}
 
-    /// Shortcut displayed next to the name.
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Board => "Shift+B",
-            Self::Files => "Shift+F",
-            Self::Engines => "Shift+E",
-        }
-    }
-
-    /// Stable element id used in debug selectors and accessibility.
-    pub fn debug_id(self) -> &'static str {
-        match self {
-            Self::Board => "sidebar-board",
-            Self::Files => "sidebar-files",
-            Self::Engines => "sidebar-engines",
-        }
+fn page_debug_id(page: Page) -> &'static str {
+    match page {
+        Page::Board => "sidebar-board",
+        Page::Files => "sidebar-files",
+        Page::Engines => "sidebar-engines",
     }
 }
 
@@ -64,7 +45,7 @@ fn sidebar_content(page: Page, title: &str, key: &str, theme: Theme) -> gpui::Di
         .flex_col()
         .items_center()
         .gap(px(2.0))
-        .child(div().text_size(px(theme.text.lg)).child(page.icon()))
+        .child(div().text_size(px(theme.text.lg)).child(page_icon(page)))
         .child(
             div()
                 .whitespace_nowrap()
@@ -83,28 +64,28 @@ fn sidebar_content(page: Page, title: &str, key: &str, theme: Theme) -> gpui::Di
 impl Workspace {
     /// The page currently shown.
     pub fn page(&self) -> Page {
-        self.page
+        self.pages.page()
     }
 
     /// Whether the left bar is visible.
     pub fn sidebar_visible(&self) -> bool {
-        self.sidebar_visible
+        self.pages.sidebar_visible()
     }
 
     /// Shows one place, stopping or starting analysis when Board is left or entered.
     pub(super) fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.page == page {
+        if self.pages.page() == page {
             self.focus_active(cx);
             return;
         }
-        if self.page == Page::Board {
+        if self.pages.page() == Page::Board {
             self.finish_active_comment(cx);
             self.active.analysis = None;
             if let Some((_, view)) = self.active.view.clone() {
                 view.update(cx, |view, cx| view.clear_analysis(cx));
             }
         }
-        self.page = page;
+        self.pages.show(page);
         match page {
             Page::Board => {
                 self.refresh_active_view(cx);
@@ -122,7 +103,8 @@ impl Workspace {
 
     /// Hides or shows the left bar.
     pub(super) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_visible = !self.sidebar_visible;
+        self.pages.toggle_sidebar();
+        self.save_sidebar_in_order(self.pages.sidebar_visible(), cx);
         self.focus_active(cx);
         cx.notify();
     }
@@ -134,11 +116,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let language = Language::current(cx);
-        let active = self.page == page;
-        let title = page.title(language);
-        let key =
-            crate::translate_text::shortcut_text(language, cx.platform_info().is_mac(), page.key());
-        let debug_id = page.debug_id();
+        let active = self.pages.page() == page;
+        let title = page_title(page, language);
+        let key = crate::translate_text::shortcut_text(
+            language,
+            cx.platform_info().is_mac(),
+            page_key(page),
+        );
+        let debug_id = page_debug_id(page);
         let aria = format!("{title} ({key})");
         div()
             .id(debug_id)

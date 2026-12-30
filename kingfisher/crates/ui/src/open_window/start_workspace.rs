@@ -2,11 +2,10 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Task, WeakEntity};
-use kingfisher_app::remember_window::{WindowPlacement, save as save_window_placement};
+use kingfisher_app::remember_window::WindowPlacement;
 use kingfisher_app::restore_session::WriteSession;
 
 use super::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
@@ -69,8 +68,11 @@ impl Workspace {
         let launch_paths = services.workspace.launch.paths.clone();
         let launch_errors = launch_error_texts(&services);
         let startup_problems = services.workspace.startup_problems.clone();
-        let file_shelf = Arc::clone(&services.files.shelf);
-        let file_root = services.files.root.clone();
+        let files = kingfisher_app::browse_files::FilesSession::new(
+            Arc::clone(&services.files.shelf),
+            services.files.root.clone(),
+            services.files.root.clone(),
+        );
         let mut workspace = Self {
             services,
             tabs: kingfisher_app::arrange_tabs::Tabs::new(),
@@ -80,23 +82,18 @@ impl Workspace {
             decision_dialog,
             browse_view,
             install_view,
-            page: super::Page::Board,
-            sidebar_visible: true,
-            file_shelf,
-            file_root,
-            catalogue: super::CatalogueView::default(),
-            download: None,
-            catalogue_cancel: None,
-            download_cancel: None,
-            download_received: Arc::new(AtomicU64::new(0)),
-            download_poll: None,
+            pages: kingfisher_app::arrange_tabs::Pages::new(),
+            files,
+            install_flow: kingfisher_app::install_engine::InstallEngineFlow::new(
+                kingfisher_app::install_engine::InstalledEngines::default(),
+            ),
             chooser: None,
             dialogs: Dialogs::new(),
             active: ActivePanel::new(),
             activating: HashSet::new(),
             saving: SaveState::new(),
+            saves: super::ordered_saves::OrderedSaves::new(),
             recent: RecentState::new(),
-            engines: kingfisher_app::install_engine::InstalledEngines::default(),
             init_done: false,
             launch_paths,
             session: WriteSession::new(),
@@ -190,7 +187,7 @@ impl Workspace {
                 workspace.window_activation_changed(window, cx)
             }),
         );
-        let root = self.file_root.clone();
+        let root = self.files.root().to_path_buf();
         self.browse_view
             .update(cx, |view, cx| view.set_root(root, cx));
     }
@@ -200,7 +197,7 @@ impl Workspace {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        if window.is_window_active() && self.page == super::Page::Files {
+        if window.is_window_active() && self.pages.page() == super::Page::Files {
             self.refresh_files(cx);
         }
     }
@@ -215,28 +212,7 @@ impl Workspace {
     }
 
     fn persist_window_placement(&mut self, placement: WindowPlacement, cx: &mut Context<Self>) {
-        let choices = Arc::clone(&self.services.workspace.choices);
-        self.spawn_job(
-            cx,
-            move || save_window_placement(choices.as_ref(), placement),
-            |workspace, result, cx| match result {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    let language = Language::current(cx);
-                    workspace.emit_problem(
-                        super::report_problems::store_write_problem(language, &error),
-                        cx,
-                    );
-                }
-                Err(failure) => {
-                    let language = Language::current(cx);
-                    workspace.emit_problem(
-                        super::report_problems::job_failure_problem(language, failure),
-                        cx,
-                    );
-                }
-            },
-        );
+        self.save_placement_in_order(placement, cx);
     }
 
     fn next_deadline(&self) -> Option<Duration> {

@@ -2,7 +2,9 @@
 
 mod build_urls;
 mod error;
+mod install_archive;
 mod install_engines;
+mod install_flow;
 mod parse_catalog;
 mod port;
 mod verify_checksum;
@@ -14,9 +16,14 @@ use std::sync::Arc;
 
 pub use build_urls::{ENGINE_CATALOG_BASE_URL, EngineTarget};
 pub use error::EngineError;
+pub use install_archive::{install_archive, installed_cleanup};
 pub use install_engines::{
     INSTALLED_ENGINES_KEY, InstalledEngine, InstalledEngineError, InstalledEngines,
     describe_engine, identify_engine, press_option, stable_engine_id,
+};
+pub use install_flow::{
+    DownloadJob, DownloadOutcome, DownloadPhase, DownloadReport, DownloadStartError, DownloadStep,
+    DownloadedEngine, InstallEngineFlow, InstallFailure, ProbeResult, discard_download,
 };
 pub use parse_catalog::EngineEntry;
 pub use port::{ArchiveRequest, ArchiveSink, CatalogueRequest, EngineHttp};

@@ -50,12 +50,15 @@ impl BrowseFilesView {
                 self.selected_row().is_some(),
             ),
         };
-        Button::new(id, label, kind)
+        let mut button = Button::new(id, label, kind)
             .disabled(!enabled)
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.run_toolbar_action(action, window, cx);
-            }))
-            .render(cx)
+            }));
+        if !enabled {
+            button = button.hint(tr!(language, "files.selection_hint"));
+        }
+        button.render(cx)
     }
 
     fn run_toolbar_action(
@@ -108,6 +111,16 @@ impl BrowseFilesView {
             .child(new_folder)
             .child(rename)
             .child(remove)
+            .when(self.selected_row().is_none(), |row| {
+                row.child(
+                    div()
+                        .id("files-selection-hint")
+                        .debug_selector(|| "files-selection-hint".to_owned())
+                        .text_size(px(theme.text.xs))
+                        .text_color(theme.palette.muted_text)
+                        .child(tr!(paint.language, "files.selection_hint")),
+                )
+            })
     }
 
     fn render_header(&self, paint: ViewPaint, cx: &mut Context<Self>) -> Stateful<gpui::Div> {

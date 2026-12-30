@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use kingfisher_app::analyse_position::{AnalyseError, Analysis, EngineConfig, PositionPath};
 use kingfisher_app::install_engine::{
-    ArchiveSink, DownloadReceipt, EngineCatalogue, EngineEntry, EngineError as CatalogueError,
-    EngineTarget,
+    ArchiveSink, DownloadedEngine, EngineCatalogue, EngineEntry, EngineError as CatalogueError,
+    EngineTarget, install_archive, installed_cleanup,
 };
 use kingfisher_app::run_engine::{EngineBinary, EngineError, EngineLauncher};
 use kingfisher_app::run_jobs::Cancel;
@@ -109,6 +109,7 @@ impl LocalDownloads {
     }
 
     fn archive_path(&self, entry: &EngineEntry) -> PathBuf {
+        let download_dir = self.directory.join("downloads");
         let name = entry
             .name
             .chars()
@@ -132,7 +133,7 @@ impl LocalDownloads {
         } else {
             format!("{name}-{version}.archive")
         };
-        self.directory.join(file)
+        download_dir.join(file)
     }
 }
 
@@ -147,7 +148,7 @@ impl ArchiveSink for ProgressSink {
         self.inner.write(chunk)?;
         let total = self
             .received
-            .fetch_add(chunk.len() as u64, Ordering::SeqCst)
+            .fetch_add(chunk.len() as u64, Ordering::Relaxed)
             .saturating_add(chunk.len() as u64);
         (self.progress)(total);
         Ok(())
@@ -163,20 +164,46 @@ impl DownloadEngines for LocalDownloads {
         self.runtime.block_on(self.catalogue.list(target, &cancel))
     }
 
-    fn download_archive(
+    fn download_engine(
         &self,
         entry: &EngineEntry,
         progress: Arc<dyn Fn(u64) + Send + Sync>,
         cancel: Cancel,
-    ) -> Result<DownloadReceipt, CatalogueError> {
-        let file = ArchiveFileSink::create(&self.archive_path(entry))?;
+    ) -> Result<DownloadedEngine, CatalogueError> {
+        let archive = self.archive_path(entry);
+        if let Some(parent) = archive.parent() {
+            std::fs::create_dir_all(parent).map_err(|_| CatalogueError::Storage)?;
+        }
+        let file = ArchiveFileSink::create(&archive)?;
         let sink = Arc::new(ProgressSink {
             inner: Arc::new(file),
             progress,
             received: AtomicU64::new(0),
         });
-        self.runtime
+        let receipt = match self
+            .runtime
             .block_on(self.catalogue.download(entry, sink, &cancel))
+        {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                let _ = std::fs::remove_file(&archive);
+                return Err(error);
+            }
+        };
+        let binary = match install_archive(&archive, entry, &self.directory, cancel) {
+            Ok(binary) => binary,
+            Err(error) => {
+                let _ = std::fs::remove_file(&archive);
+                return Err(error);
+            }
+        };
+        let (cleanup, cleanup_dir) = installed_cleanup(entry, &binary, &self.directory);
+        Ok(DownloadedEngine::with_cleanup(
+            binary,
+            receipt.bytes,
+            cleanup,
+            cleanup_dir,
+        ))
     }
 }
 
@@ -194,7 +221,7 @@ mod tests {
     use futures_util::future::BoxFuture;
     use kingfisher_app::install_engine::{
         ArchiveRequest, CatalogueRequest, Checksum, EngineCatalogue, EngineEntry,
-        EngineError as CatalogueError, EngineHttp, Verification,
+        EngineError as CatalogueError, EngineHttp,
     };
     use kingfisher_app::run_engine::{
         EngineDescription, EngineError, EngineLog, EngineOption, EngineSession, LineSink,
@@ -401,14 +428,14 @@ mod tests {
     }
 
     #[test]
-    fn downloads_list_catalogue_and_stream_archives_with_progress() {
+    fn downloads_list_catalogue_install_plain_engines_and_clean_up_failed_archives() {
         let runtime = start_runtime().expect("runtime");
         let dir = tempfile::tempdir().expect("tempdir");
         let catalogue = EngineCatalogue::new(Arc::new(FakeHttp));
         let downloads = LocalDownloads::new(
             runtime.handle().clone(),
             catalogue,
-            dir.path().join("archives"),
+            dir.path().join("engines"),
         );
         let entries = downloads
             .list_catalogue(
@@ -420,32 +447,32 @@ mod tests {
         assert_eq!(entries[0].name, "Stockfish");
         let progress = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&progress);
-        let receipt = downloads
-            .download_archive(
-                &entry("Stock fish/1", "17.0"),
+        let mut plain = entry("Stock fish/1", "17.0");
+        plain.download_url = "https://example.test/engine.bin".to_owned();
+        plain.path = "vendor/engine".to_owned();
+        let downloaded = downloads
+            .download_engine(
+                &plain,
                 Arc::new(move |bytes| seen.lock().expect("progress").push(bytes)),
                 Cancel::new(),
             )
             .expect("download");
-        assert_eq!(receipt.bytes, 19);
-        assert!(matches!(
-            receipt.verification,
-            Verification::Unverified { .. }
-        ));
-        assert_eq!(*progress.lock().expect("progress"), vec![9, 19]);
-        let archive = dir
-            .path()
-            .join("archives")
-            .join("Stock_fish_1-17.0.archive");
+        assert_eq!(downloaded.bytes, 19);
+        assert_eq!(downloaded.binary, dir.path().join("engines/vendor/engine"));
         assert_eq!(
-            std::fs::read(&archive).expect("archive"),
+            std::fs::read(&downloaded.binary).expect("binary"),
             b"chunk-one-chunk-two"
         );
-        let no_version = downloads
-            .download_archive(&entry("Bare", ""), Arc::new(|_| {}), Cancel::new())
-            .expect("download bare");
-        assert_eq!(no_version.bytes, 19);
-        assert!(dir.path().join("archives").join("Bare.archive").exists());
+        assert_eq!(*progress.lock().expect("progress"), vec![9, 19]);
+        assert!(
+            !dir.path()
+                .join("engines/downloads/Stock_fish_1-17.0.archive")
+                .exists()
+        );
+        let no_version =
+            downloads.download_engine(&entry("Bare", ""), Arc::new(|_| {}), Cancel::new());
+        assert_eq!(no_version, Err(CatalogueError::UnsafeArchive));
+        assert!(!dir.path().join("engines/downloads/Bare.archive").exists());
         // A directory that cannot hold the archive reports a storage error.
         let blocker = dir.path().join("blocker");
         std::fs::write(&blocker, b"x").expect("blocker");
@@ -455,7 +482,7 @@ mod tests {
             blocker,
         );
         assert_eq!(
-            broken.download_archive(&entry("A", "1"), Arc::new(|_| {}), Cancel::new()),
+            broken.download_engine(&entry("A", "1"), Arc::new(|_| {}), Cancel::new()),
             Err(CatalogueError::Storage)
         );
         assert!(Checksum::parse("not").is_none());

@@ -42,7 +42,7 @@ pub(super) struct ActiveAnalysis {
 
 impl Workspace {
     pub(super) fn start_active_analysis(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
-        if self.active.analysis.is_some() || self.page != super::Page::Board {
+        if self.active.analysis.is_some() || self.pages.page() != super::Page::Board {
             return;
         }
         let Some((view_id, game_view)) = self.active.view.clone() else {

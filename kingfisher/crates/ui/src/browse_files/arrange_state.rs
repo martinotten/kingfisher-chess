@@ -1,6 +1,6 @@
 //! Event and row types shared by the Files page modules.
 
-use kingfisher_app::browse_files::{EntryPath, EntryStatus, FileKind};
+use kingfisher_app::browse_files::{EntryPath, EntryStatus, FileKind, ModifiedTime};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VisibleRow {
@@ -10,6 +10,7 @@ pub(crate) struct VisibleRow {
     pub(crate) depth: usize,
     pub(crate) status: EntryStatus,
     pub(crate) game_count: Option<u64>,
+    pub(crate) modified: Option<ModifiedTime>,
     pub(crate) selected: bool,
     pub(crate) expanded: bool,
 }

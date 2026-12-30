@@ -28,8 +28,8 @@ use kingfisher_app::browse_files::{
     NewFile, NewFolder, RenameEntry,
 };
 use kingfisher_app::install_engine::{
-    DownloadReceipt, EngineEntry, EngineError as CatalogueError, EngineTarget,
-    INSTALLED_ENGINES_KEY, InstalledEngines, Verification, stable_engine_id,
+    DownloadedEngine, EngineEntry, EngineError as CatalogueError, EngineTarget,
+    INSTALLED_ENGINES_KEY, InstalledEngines, stable_engine_id,
 };
 use kingfisher_app::locate_game::FileStamp;
 use kingfisher_app::open_game::{FileBytes, GameFileReader, OpenGameError};
@@ -503,6 +503,7 @@ fn test_entry(path: &str, name: &str, kind: FileKind, children: Vec<FileEntry>) 
         tags: Vec::new(),
         game_count: None,
         status: EntryStatus::Readable,
+        modified: None,
         children,
     }
 }
@@ -632,7 +633,7 @@ impl OpenFileShelf for FakeOpener {
 
 struct FakeDownloads {
     catalogues: Mutex<VecDeque<Result<Vec<EngineEntry>, CatalogueError>>>,
-    downloads: Mutex<VecDeque<Result<DownloadReceipt, CatalogueError>>>,
+    downloads: Mutex<VecDeque<Result<DownloadedEngine, CatalogueError>>>,
     catalogue_calls: Mutex<usize>,
     download_calls: Mutex<usize>,
     last_cancel: Mutex<Option<Cancel>>,
@@ -653,7 +654,7 @@ impl FakeDownloads {
         lock(&self.catalogues).push_back(result);
     }
 
-    fn push_download(&self, result: Result<DownloadReceipt, CatalogueError>) {
+    fn push_download(&self, result: Result<DownloadedEngine, CatalogueError>) {
         lock(&self.downloads).push_back(result);
     }
 
@@ -684,12 +685,12 @@ impl DownloadEngines for FakeDownloads {
             .unwrap_or_else(|| Ok(Vec::new()))
     }
 
-    fn download_archive(
+    fn download_engine(
         &self,
         _entry: &EngineEntry,
         progress: Arc<dyn Fn(u64) + Send + Sync>,
         cancel: Cancel,
-    ) -> Result<DownloadReceipt, CatalogueError> {
+    ) -> Result<DownloadedEngine, CatalogueError> {
         *lock(&self.download_calls) += 1;
         *lock(&self.last_cancel) = Some(cancel.clone());
         if cancel.is_cancelled() {
@@ -698,15 +699,10 @@ impl DownloadEngines for FakeDownloads {
         progress(5);
         lock(&self.downloads)
             .pop_front()
-            .unwrap_or(Ok(DownloadReceipt {
-                bytes: 5,
-                verification: Verification::Unverified {
-                    computed: kingfisher_app::install_engine::Checksum::parse(
-                        "8810ad581e59f2bc3928b261707a71308f7e139eb04820366dc4d5c18d980225",
-                    )
-                    .expect("checksum"),
-                },
-            }))
+            .unwrap_or(Ok(DownloadedEngine::new(
+                PathBuf::from("/downloaded/engine"),
+                5,
+            )))
     }
 }
 
@@ -2592,7 +2588,7 @@ async fn stored_engines_are_loaded_and_an_invalid_list_is_reset_with_a_report(
     draw(&mut visual2);
     assert!(visual2.debug_bounds("workspace-problem").is_some());
     let root2 = handle2.root(cx).expect("root2");
-    assert!(root2.read_with(cx, |ws, _| ws.engines.is_empty()));
+    assert!(root2.read_with(cx, |ws, _| ws.install_flow.engines().is_empty()));
     assert!(root2.read_with(cx, |ws, _| {
         ws.problems
             .iter()
@@ -3619,7 +3615,7 @@ async fn choosing_an_engine_rejects_non_uci_files_and_keeps_the_uci_name(cx: &mu
         handle
             .root(cx)
             .expect("root")
-            .read_with(cx, |ws, _| ws.engines.is_empty())
+            .read_with(cx, |ws, _| ws.install_flow.engines().is_empty())
     );
     let tree = a11y(&mut visual);
     assert!(tree.contains("not a UCI") || tree.contains("not be an engine"));
@@ -4742,7 +4738,7 @@ async fn engine_probe_and_persist_job_failures_are_reported(cx: &mut TestAppCont
     harness.jobs.drop_next_job();
     press_install(&handle, &mut visual, &harness);
     let root = handle.root(cx).expect("root");
-    assert!(root.read_with(cx, |ws, _| ws.engines.is_empty()));
+    assert!(root.read_with(cx, |ws, _| ws.install_flow.engines().is_empty()));
     assert!(root.read_with(cx, |ws, _| {
         ws.problems
             .iter()
@@ -5762,13 +5758,23 @@ async fn engines_page_adds_options_removes_reports_missing_and_catalogues(cx: &m
             .is_some()
     });
     assert!(failed_download);
-    // Remove asks and removes the engine.
-    click_debug(&mut visual, "engine-remove");
-    draw(&mut visual);
-    assert!(visual.debug_bounds("engine-remove-question").is_some());
-    click_debug(&mut visual, "engine-remove-confirm");
-    pump_ui(&mut visual);
-    settle(&mut visual, &harness);
+    // Remove asks and removes engines until none remain.
+    loop {
+        let count = handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, cx| ws.install_view.read(cx).state().engines.len());
+        if count == 0 {
+            break;
+        }
+        draw(&mut visual);
+        click_debug(&mut visual, "engine-remove");
+        draw(&mut visual);
+        assert!(visual.debug_bounds("engine-remove-question").is_some());
+        click_debug(&mut visual, "engine-remove-confirm");
+        pump_ui(&mut visual);
+        settle(&mut visual, &harness);
+    }
     assert!(
         InstalledEngines::load(harness.choices.as_ref())
             .0
@@ -6161,9 +6167,6 @@ async fn engines_page_covers_job_failures_guards_and_empty_versions(cx: &mut Tes
     pump_ui(&mut visual);
     settle(&mut visual, &harness);
     workspace_click(&handle, &mut visual, |ws, cx| {
-        ws.catalogue
-            .entries
-            .push(test_catalogue_entry("Blocked", ""));
         ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::LoadCatalogue, cx);
         ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Download(0), cx);
     });
@@ -6237,7 +6240,7 @@ async fn engines_page_covers_job_failures_guards_and_empty_versions(cx: &mut Tes
 }
 
 #[gpui::test]
-async fn engines_page_polls_progress_guards_downloads_and_cancels_on_permission_off(
+async fn engines_page_installs_downloads_guards_restarts_and_cancels_on_permission_off(
     cx: &mut TestAppContext,
 ) {
     let harness = Harness::new();
@@ -6252,77 +6255,73 @@ async fn engines_page_polls_progress_guards_downloads_and_cancels_on_permission_
     click_debug(&mut visual, "engine-catalogue-load");
     settle(&mut visual, &harness);
     draw(&mut visual);
-    // Start a queued download, then advance the poll timer while it is active.
+    // A queued download is active and a second download request is ignored.
     click_debug(&mut visual, "engine-download-0");
     pump_ui(&mut visual);
-    workspace_click(&handle, &mut visual, |ws, _| {
-        ws.download_received.store(7, Ordering::SeqCst);
-    });
-    visual.executor().advance_clock(Duration::from_millis(60));
-    pump_ui(&mut visual);
-    let received = handle
-        .root(cx)
-        .expect("root")
-        .read_with(cx, |ws, cx| {
-            ws.install_view
-                .read(cx)
-                .state()
-                .download
-                .as_ref()
-                .map(|download| download.received)
-        })
-        .unwrap_or_default();
-    assert_eq!(received, 7);
-    // Another download request while active is ignored.
     workspace_click(&handle, &mut visual, |ws, cx| {
         ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Download(0), cx);
     });
     pump_ui(&mut visual);
     settle(&mut visual, &harness);
     assert_eq!(harness.downloads.download_calls(), 1);
-    // Turning network off cancels a queued download.
+    draw(&mut visual);
+    let installed = handle
+        .root(cx)
+        .expect("root")
+        .read_with(cx, |ws, cx| ws.install_view.read(cx).state().engines.len());
+    assert_eq!(installed, 1);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view
+            .read(cx)
+            .state()
+            .download
+            .as_ref()
+            .and_then(|download| download.message.clone())
+            .is_some()
+    }));
+    // Cancelling and restarting the catalogue makes the older result stale.
+    harness
+        .downloads
+        .push_catalogue(Ok(vec![test_catalogue_entry("First", "1")]));
+    harness
+        .downloads
+        .push_catalogue(Ok(vec![test_catalogue_entry("Second", "2")]));
+    click_debug(&mut visual, "engine-catalogue-load");
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-catalogue-load");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    let entries = handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view.read(cx).state().catalogue.entries.clone()
+    });
+    assert_eq!(entries[0].name, "Second");
+    // Turning network off cancels a queued download and shows it as cancelled.
     draw(&mut visual);
     click_debug(&mut visual, "engine-download-0");
     pump_ui(&mut visual);
     click_debug(&mut visual, "engine-network-allowed");
     pump_ui(&mut visual);
     settle(&mut visual, &harness);
-    assert!(harness.downloads.last_cancel_cancelled());
-    let message = handle
-        .root(cx)
-        .expect("root")
-        .read_with(cx, |ws, cx| {
-            ws.install_view
-                .read(cx)
-                .state()
-                .download
-                .as_ref()
-                .and_then(|download| download.message.clone())
-        })
-        .unwrap_or_default();
-    assert!(message.contains("cancelled"), "{message}");
-    visual.executor().advance_clock(Duration::from_millis(60));
-    pump_ui(&mut visual);
-    // Re-enable network; a job finishing after the view was cleared is ignored.
-    draw(&mut visual);
-    click_debug(&mut visual, "engine-network-allowed");
-    pump_ui(&mut visual);
-    settle(&mut visual, &harness);
-    draw(&mut visual);
-    workspace_click(&handle, &mut visual, |ws, cx| {
-        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Download(0), cx);
+    let message = handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view
+            .read(cx)
+            .state()
+            .download
+            .as_ref()
+            .and_then(|download| download.message.clone())
     });
-    pump_ui(&mut visual);
-    workspace_click(&handle, &mut visual, |ws, _| {
-        ws.download = None;
-    });
-    visual.executor().advance_clock(Duration::from_millis(60));
-    pump_ui(&mut visual);
-    settle(&mut visual, &harness);
     assert!(
-        handle
-            .root(cx)
-            .expect("root")
-            .read_with(cx, |ws, _| { ws.download.is_none() })
+        message
+            .as_deref()
+            .is_some_and(|text| text.contains("cancelled")),
+        "{message:?}"
     );
+    assert!(harness.downloads.last_cancel_cancelled());
 }

@@ -36,6 +36,7 @@ fn entry(path: &str, name: &str, kind: FileKind, children: Vec<FileEntry>) -> Fi
         tags: Vec::new(),
         game_count: None,
         status: EntryStatus::Readable,
+        modified: None,
         children,
     }
 }

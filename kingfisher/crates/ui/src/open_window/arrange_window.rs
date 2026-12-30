@@ -88,7 +88,7 @@ impl Workspace {
         if self.active.view.is_none() {
             self.create_game_view(id, cx);
         }
-        if self.active.analysis.is_none() && self.page == super::Page::Board {
+        if self.active.analysis.is_none() && self.pages.page() == super::Page::Board {
             self.start_active_analysis(id, cx);
         }
     }
@@ -211,9 +211,9 @@ impl Workspace {
             self.decision_dialog.read(cx).focus_handle(cx)
         } else if let Some(chooser) = &self.chooser {
             chooser.view.read(cx).focus_handle(cx)
-        } else if self.page == super::Page::Files {
+        } else if self.pages.page() == super::Page::Files {
             self.browse_view.read(cx).focus_handle(cx)
-        } else if self.page == super::Page::Engines {
+        } else if self.pages.page() == super::Page::Engines {
             self.install_view.read(cx).focus_handle(cx)
         } else if let Some((_, view)) = &self.active.view {
             view.read(cx).focus_handle(cx)

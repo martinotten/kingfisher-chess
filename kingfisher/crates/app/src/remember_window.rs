@@ -106,6 +106,34 @@ fn valid(placement: &WindowPlacement) -> bool {
         && placement.height > 0.0
 }
 
+/// Key of the remembered left-bar visibility.
+pub const SIDEBAR_VISIBLE_KEY: &str = "remember_window.sidebar_visible";
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct SidebarVisible(bool);
+
+impl Default for SidebarVisible {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+/// Reads whether the left bar was visible; missing values default to shown.
+pub fn load_sidebar_visible(store: &dyn ChoiceStore) -> (bool, bool) {
+    let (value, replaced) = Choice::new(SIDEBAR_VISIBLE_KEY, |_: &SidebarVisible| true).read(store);
+    (value.0, replaced)
+}
+
+/// Stores whether the left bar is visible.
+///
+/// # Errors
+///
+/// Returns a [`StoreError`] when the store refuses the write.
+pub fn save_sidebar_visible(store: &dyn ChoiceStore, visible: bool) -> Result<(), StoreError> {
+    Choice::new(SIDEBAR_VISIBLE_KEY, |_: &SidebarVisible| true)
+        .write(store, &SidebarVisible(visible))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,5 +190,15 @@ mod tests {
         assert!(
             !WindowPlacement::new(ScreenBox::new(0.0, 0.0, 800.0, 600.0), false).fits_screens(&[])
         );
+    }
+
+    #[test]
+    fn sidebar_visibility_round_trips_and_defaults_to_visible() {
+        let store = MemoryStore::new();
+        assert_eq!(load_sidebar_visible(&store), (true, false));
+        save_sidebar_visible(&store, false).unwrap();
+        assert_eq!(load_sidebar_visible(&store), (false, false));
+        store.write(SIDEBAR_VISIBLE_KEY, "{").unwrap();
+        assert_eq!(load_sidebar_visible(&store), (true, true));
     }
 }

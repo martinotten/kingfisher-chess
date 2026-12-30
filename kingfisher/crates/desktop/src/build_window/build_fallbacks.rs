@@ -8,7 +8,7 @@ use kingfisher_app::browse_files::{
     BrowseError, EntryPath, FileEntry, FileKind, FileShelf, GameCounter, MoveEntry, NewFile,
     NewFolder, RenameEntry,
 };
-use kingfisher_app::install_engine::{DownloadReceipt, EngineEntry, EngineError, EngineTarget};
+use kingfisher_app::install_engine::{DownloadedEngine, EngineEntry, EngineError, EngineTarget};
 use kingfisher_files::browse_files::DiskShelf;
 use kingfisher_ui::open_window::{DownloadEngines, OpenFileShelf};
 
@@ -74,12 +74,12 @@ impl DownloadEngines for UnavailableDownloads {
         Err(EngineError::Storage)
     }
 
-    fn download_archive(
+    fn download_engine(
         &self,
         _entry: &EngineEntry,
         _progress: Arc<dyn Fn(u64) + Send + Sync>,
         _cancel: kingfisher_app::run_jobs::Cancel,
-    ) -> Result<DownloadReceipt, EngineError> {
+    ) -> Result<DownloadedEngine, EngineError> {
         Err(EngineError::Storage)
     }
 }
@@ -159,7 +159,7 @@ mod tests {
             checksum: None,
         };
         assert_eq!(
-            downloads.download_archive(&entry, Arc::new(|_| {}), Cancel::new()),
+            downloads.download_engine(&entry, Arc::new(|_| {}), Cancel::new()),
             Err(EngineError::Storage)
         );
     }

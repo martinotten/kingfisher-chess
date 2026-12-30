@@ -27,6 +27,8 @@ struct InitData {
     auto_save_replaced: bool,
     engines: InstalledEngines,
     engines_replaced: bool,
+    sidebar_visible: bool,
+    sidebar_replaced: bool,
 }
 
 impl Workspace {
@@ -42,6 +44,8 @@ impl Workspace {
                 let entries = recent.entries(reader.as_ref());
                 let (auto_save, auto_save_replaced) = AutoSaveSetting::load(choices.as_ref());
                 let (engines, engines_replaced) = InstalledEngines::load(choices.as_ref());
+                let (sidebar_visible, sidebar_replaced) =
+                    kingfisher_app::remember_window::load_sidebar_visible(choices.as_ref());
                 InitData {
                     restore,
                     recent,
@@ -51,6 +55,8 @@ impl Workspace {
                     auto_save_replaced,
                     engines,
                     engines_replaced,
+                    sidebar_visible,
+                    sidebar_replaced,
                 }
             },
             |workspace, data, cx| match data {
@@ -72,11 +78,13 @@ impl Workspace {
         self.init_done = true;
         self.saving.auto_save_setting = data.auto_save;
         self.recent.restore(data.recent, data.entries);
-        self.engines = data.engines;
+        self.install_flow.replace_engines(data.engines);
+        self.pages.set_sidebar_visible(data.sidebar_visible);
         let missing: Vec<EngineError> = {
             let reader = self.services.game.reader.as_ref();
             let is_file = |path: &std::path::Path| reader.is_file(path);
-            self.engines
+            self.install_flow
+                .engines()
                 .missing(&is_file)
                 .map(|engine| EngineError::NotFound(engine.binary().path.clone()))
                 .collect()
@@ -95,6 +103,10 @@ impl Workspace {
         }
         if data.engines_replaced {
             let name = tr!(language, "store.name.engines");
+            self.emit_problem(store_reset_problem(language, name), cx);
+        }
+        if data.sidebar_replaced {
+            let name = tr!(language, "store.name.sidebar");
             self.emit_problem(store_reset_problem(language, name), cx);
         }
         self.sync_start_page(cx);

@@ -116,6 +116,111 @@ impl ChoiceStore for MemoryStore {
     }
 }
 
+/// One value ready to be written by the caller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Write<T> {
+    value: T,
+}
+
+impl<T> Write<T> {
+    /// Borrows the value to write.
+    pub fn value(&self) -> &T {
+        &self.value
+    }
+
+    /// Takes the value to write.
+    pub fn into_value(self) -> T {
+        self.value
+    }
+}
+
+/// What follows a finished write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Next<T> {
+    /// The newest waiting value must be written next.
+    Write(Write<T>),
+    /// Nothing is left to write.
+    Done,
+    /// The write failed; this newest value is kept for a later save or retry.
+    Failed(T),
+}
+
+/// Serialises writes of one value so a slow older write cannot overtake a newer one.
+pub struct SaveInOrder<T> {
+    in_flight: Option<T>,
+    waiting: Option<T>,
+    failed: Option<T>,
+}
+
+impl<T: Clone> SaveInOrder<T> {
+    /// Creates a settled state without a pending value.
+    pub fn new() -> Self {
+        Self {
+            in_flight: None,
+            waiting: None,
+            failed: None,
+        }
+    }
+
+    /// Requests writing `value`.
+    ///
+    /// Returns the write to start now, or `None` when a write is in flight; the
+    /// newest requested value waits in that case and replaces an older waiting one.
+    pub fn save(&mut self, value: T) -> Option<Write<T>> {
+        if self.in_flight.is_some() {
+            self.waiting = Some(value);
+            return None;
+        }
+        self.failed = None;
+        self.in_flight = Some(value.clone());
+        Some(Write { value })
+    }
+
+    /// Starts writing the value kept after a failure, if no write is in flight.
+    pub fn retry(&mut self) -> Option<Write<T>> {
+        if self.in_flight.is_some() {
+            return None;
+        }
+        let value = self.failed.take()?;
+        self.in_flight = Some(value.clone());
+        Some(Write { value })
+    }
+
+    /// Ends the running write and selects what to do next.
+    ///
+    /// On success the newest waiting value is returned for writing, or [`Next::Done`].
+    /// On failure the newest requested value is kept and returned as [`Next::Failed`];
+    /// a waiting value is never lost and supersedes the failed older one.
+    pub fn finished(&mut self, succeeded: bool) -> Next<T> {
+        let Some(active) = self.in_flight.take() else {
+            return Next::Done;
+        };
+        if succeeded {
+            return match self.waiting.take() {
+                Some(next) => {
+                    self.in_flight = Some(next.clone());
+                    Next::Write(Write { value: next })
+                }
+                None => Next::Done,
+            };
+        }
+        let kept = self.waiting.take().unwrap_or(active);
+        self.failed = Some(kept.clone());
+        Next::Failed(kept)
+    }
+
+    /// Whether no write is running and no newer value waits.
+    pub fn is_settled(&self) -> bool {
+        self.in_flight.is_none() && self.waiting.is_none()
+    }
+}
+
+impl<T: Clone> Default for SaveInOrder<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -306,5 +411,52 @@ mod tests {
             self.writes.fetch_add(1, Ordering::SeqCst);
             self.inner.write(key, json)
         }
+    }
+
+    #[test]
+    fn ordered_saves_write_a_then_the_newest_waiting_value() {
+        let mut saves = SaveInOrder::new();
+        let first = saves.save("A".to_owned()).expect("start A");
+        assert_eq!(first.value(), "A");
+        assert!(!saves.is_settled());
+        assert!(saves.save("B".to_owned()).is_none());
+        assert!(saves.save("C".to_owned()).is_none());
+        assert_eq!(
+            saves.finished(true),
+            Next::Write(Write {
+                value: "C".to_owned()
+            })
+        );
+        assert!(!saves.is_settled());
+        assert_eq!(saves.finished(true), Next::Done);
+        assert!(saves.is_settled());
+    }
+
+    #[test]
+    fn failed_write_keeps_the_newest_value_while_another_waits() {
+        let mut saves = SaveInOrder::new();
+        assert!(saves.save("A".to_owned()).is_some());
+        assert!(saves.save("B".to_owned()).is_none());
+        assert_eq!(saves.finished(false), Next::Failed("B".to_owned()));
+        assert!(saves.is_settled());
+        let retried = saves.retry().expect("retry newest");
+        assert_eq!(retried.value(), "B");
+        assert_eq!(saves.finished(true), Next::Done);
+        assert!(saves.retry().is_none());
+    }
+
+    #[test]
+    fn failure_of_the_last_value_can_be_retried_or_replaced() {
+        let mut saves = SaveInOrder::new();
+        assert!(saves.save(1).is_some());
+        assert_eq!(saves.finished(false), Next::Failed(1));
+        assert_eq!(saves.finished(false), Next::Done);
+        let retried = saves.retry().expect("retry last");
+        assert_eq!(retried.value(), &1);
+        assert_eq!(saves.finished(false), Next::Failed(1));
+        assert_eq!(saves.save(2).map(Write::into_value), Some(2));
+        assert!(saves.retry().is_none());
+        assert_eq!(saves.finished(true), Next::Done);
+        assert!(saves.is_settled());
     }
 }

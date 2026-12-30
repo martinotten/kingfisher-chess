@@ -33,4 +33,22 @@ pub enum EngineError {
     /// The archive chunk could not be written to the sink.
     #[error("the archive could not be written")]
     Storage,
+    /// The catalogue entry names an unsafe install path.
+    #[error("the engine install path is not valid: {0}")]
+    InvalidInstallPath(String),
+    /// The archive contains an entry that leaves its folder or is a link.
+    #[error("the engine archive contains an unsafe entry")]
+    UnsafeArchive,
+    /// The archive exceeds the entry or size limit.
+    #[error("the engine archive is too large")]
+    ArchiveTooLarge,
+    /// An engine is already installed at this path.
+    #[error("an engine is already installed at {0}")]
+    AlreadyInstalled(std::path::PathBuf),
+    /// The archive did not contain the catalogue's engine binary.
+    #[error("the engine binary {0} is missing from the archive")]
+    MissingEngineBinary(String),
+    /// The background job ended without a result.
+    #[error("the background engine task failed")]
+    Interrupted,
 }

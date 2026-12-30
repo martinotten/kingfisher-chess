@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use kingfisher_app::allow_network::NetworkPermission;
-use kingfisher_app::browse_files::FileShelf;
+use kingfisher_app::browse_files::{self, FileShelf};
 use kingfisher_app::install_engine::{EngineCatalogue, EngineTarget};
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore};
 use kingfisher_app::run_engine::EngineLauncher;
@@ -43,11 +43,8 @@ pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Ser
     let permission = Arc::new(permission);
     let launcher: Arc<dyn EngineLauncher> = Arc::new(UciEngineLauncher::new());
     let start = Instant::now();
-    let file_root = data_dir.join("games");
-    let shelf: Arc<dyn FileShelf> = match DiskShelf::new(&file_root) {
-        Ok(shelf) => Arc::new(shelf),
-        Err(_) => Arc::new(UnavailableShelf),
-    };
+    let default_root = data_dir.join("games");
+    let (file_root, shelf) = open_files_root(&default_root, choices.as_ref(), &mut problems);
     let downloads = downloads_port(&data_dir, &runtime, &permission);
     let target = EngineTarget::current();
     Services {
@@ -86,6 +83,27 @@ pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Ser
     }
 }
 
+fn open_files_root(
+    default_root: &Path,
+    choices: &dyn ChoiceStore,
+    problems: &mut Vec<StartupProblem>,
+) -> (PathBuf, Arc<dyn FileShelf>) {
+    let (remembered, _) = browse_files::load_root(choices);
+    if let Some(root) = remembered {
+        if root.is_dir()
+            && let Ok(shelf) = DiskShelf::new(&root)
+        {
+            return (root, Arc::new(shelf));
+        }
+        problems.push(StartupProblem::ChosenFolderUnavailable(root));
+    }
+    let shelf: Arc<dyn FileShelf> = match DiskShelf::new(default_root) {
+        Ok(shelf) => Arc::new(shelf),
+        Err(_) => Arc::new(UnavailableShelf),
+    };
+    (default_root.to_path_buf(), shelf)
+}
+
 fn downloads_port(
     data_dir: &Path,
     runtime: &Handle,
@@ -97,7 +115,7 @@ fn downloads_port(
             Arc::new(LocalDownloads::new(
                 runtime.clone(),
                 catalogue,
-                data_dir.join("engines").join("downloads"),
+                data_dir.join("engines"),
             ))
         }
         Err(_) => Arc::new(UnavailableDownloads),
@@ -206,6 +224,49 @@ mod tests {
             std::fs::read_to_string(dir.path().join("choices.json")).expect("still there"),
             original
         );
+        stop_runtime(runtime);
+    }
+
+    #[test]
+    fn remembered_files_folder_is_used_after_a_restart() {
+        let dir = tempdir().expect("temp");
+        let chosen = dir.path().join("library");
+        std::fs::create_dir_all(&chosen).expect("chosen");
+        {
+            let (store, _) = kingfisher_files::remember_choice::open(dir.path()).expect("store");
+            browse_files::save_root(&store, &chosen).expect("remember");
+        }
+        let runtime = start_runtime().expect("runtime");
+        let services = build_services(
+            dir.path().to_path_buf(),
+            Launch::default(),
+            runtime.handle().clone(),
+        );
+        assert_eq!(services.files.root, chosen);
+        assert!(services.files.shelf.list().is_ok());
+        stop_runtime(runtime);
+    }
+
+    #[test]
+    fn missing_remembered_folder_is_reported_falls_back_and_stays_remembered() {
+        let dir = tempdir().expect("temp");
+        let gone = dir.path().join("unplugged");
+        {
+            let (store, _) = kingfisher_files::remember_choice::open(dir.path()).expect("store");
+            browse_files::save_root(&store, &gone).expect("remember");
+        }
+        let runtime = start_runtime().expect("runtime");
+        let services = build_services(
+            dir.path().to_path_buf(),
+            Launch::default(),
+            runtime.handle().clone(),
+        );
+        assert_eq!(services.files.root, dir.path().join("games"));
+        assert!(services.workspace.startup_problems.iter().any(
+            |problem| matches!(problem, StartupProblem::ChosenFolderUnavailable(path) if path == &gone)
+        ));
+        let (kept, _) = browse_files::load_root(services.workspace.choices.as_ref());
+        assert_eq!(kept, Some(gone));
         stop_runtime(runtime);
     }
 }

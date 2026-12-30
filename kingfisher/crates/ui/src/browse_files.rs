@@ -193,6 +193,7 @@ impl BrowseFilesView {
                 depth: row.depth,
                 status: row.entry.status,
                 game_count: row.entry.game_count,
+                modified: row.entry.modified,
                 selected: self.browser.selected() == Some(&row.entry.path),
                 expanded: self.browser.is_expanded(&row.entry.path),
             })

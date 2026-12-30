@@ -1,20 +1,16 @@
 //! Connecting the Engines page to the install_engine flow and its jobs.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+mod run_install_jobs;
 
 use gpui::Context;
-use kingfisher_app::allow_network::RequestError;
-use kingfisher_app::install_engine::{
-    DownloadReceipt, EngineEntry, EngineError as CatalogueError, InstalledEngineError,
-};
+use kingfisher_app::install_engine::{EngineEntry, InstalledEngineError};
 use kingfisher_app::run_engine::EngineId;
 use kingfisher_app::run_jobs::Cancel;
+use std::sync::Arc;
 
-use super::report_problems::{catalogue_problem, job_failure_problem, store_write_problem};
-use super::{DownloadView, InstallEngineEvent, InstallEngineState, JobFailure, Workspace};
-use crate::install_engine::EngineRow;
+use super::report_problems::{catalogue_problem, install_failure_problem, job_failure_problem};
+use super::{InstallEngineEvent, InstallEngineState, Workspace};
+use crate::install_engine::{CatalogueView, DownloadView, EngineRow};
 use crate::report_problem::Problem;
 use crate::translate_text::{Language, tr, tr_args};
 
@@ -38,12 +34,22 @@ pub(super) fn installed_error_problem(language: Language, error: &InstalledEngin
     Problem::new(message, tr!(language, "engines.error.action"))
 }
 
+fn entry_title(entry: &EngineEntry) -> String {
+    if entry.version.is_empty() {
+        entry.name.clone()
+    } else {
+        format!("{} {}", entry.name, entry.version)
+    }
+}
+
 impl Workspace {
     pub(super) fn sync_install_engine(&mut self, cx: &mut Context<Self>) {
+        let language = Language::current(cx);
         let reader = Arc::clone(&self.services.game.reader);
         let is_file = |path: &std::path::Path| reader.is_file(path);
         let engines = self
-            .engines
+            .install_flow
+            .engines()
             .entries()
             .iter()
             .map(|engine| EngineRow {
@@ -51,16 +57,67 @@ impl Workspace {
                 missing: engine.path_missing(&is_file),
             })
             .collect();
+        let catalogue = CatalogueView {
+            entries: self.install_flow.catalogue().to_vec(),
+            loading: self.install_flow.catalogue_loading(),
+            loaded: self.install_flow.catalogue_loaded(),
+            failure: self
+                .install_flow
+                .catalogue_failure()
+                .map(|error| catalogue_problem(language, error)),
+        };
+        let download = self.download_view(language);
         let state = InstallEngineState {
             engines,
             network_allowed: self.services.engines.permission.enabled(),
-            catalogue: self.catalogue.clone(),
-            download: self.download.clone(),
+            catalogue,
+            download,
             failure: None,
             notice: None,
         };
         self.install_view
             .update(cx, |view, cx| view.set_state(state, cx));
+    }
+
+    fn download_view(&self, language: Language) -> Option<DownloadView> {
+        if let Some(job) = self.install_flow.download() {
+            return Some(DownloadView {
+                name: entry_title(&job.entry),
+                received: job.received,
+                total: job.total,
+                active: true,
+                failure: None,
+                message: (job.phase == kingfisher_app::install_engine::DownloadPhase::Probing)
+                    .then(|| tr!(language, "engines.download.installing").to_owned()),
+            });
+        }
+        let report = self.install_flow.report()?;
+        let name = entry_title(&report.entry);
+        let mut view = DownloadView {
+            name: name.clone(),
+            received: report.bytes,
+            total: None,
+            active: false,
+            failure: None,
+            message: None,
+        };
+        match &report.outcome {
+            kingfisher_app::install_engine::DownloadOutcome::Installed(_) => {
+                view.message = Some(tr_args!(
+                    language,
+                    "engines.download.done",
+                    "name" => name,
+                    "received" => report.bytes.to_string()
+                ));
+            }
+            kingfisher_app::install_engine::DownloadOutcome::Cancelled => {
+                view.message = Some(tr!(language, "engines.download.cancelled").to_owned());
+            }
+            kingfisher_app::install_engine::DownloadOutcome::Failed(failure) => {
+                view.failure = Some(install_failure_problem(language, failure));
+            }
+        }
+        Some(view)
     }
 
     pub(super) fn on_install_engine_event(
@@ -72,24 +129,24 @@ impl Workspace {
             InstallEngineEvent::AddFromFile => self.prompt_install_engine(cx),
             InstallEngineEvent::Refresh => self.sync_install_engine(cx),
             InstallEngineEvent::Remove(id) => {
-                if self.engines.remove(&id) {
+                if self.install_flow.engines_mut().remove(&id) {
                     self.engines_changed(cx);
                 }
             }
             InstallEngineEvent::Rename { id, name } => {
-                let result = self.engines.rename(&id, &name);
+                let result = self.install_flow.engines_mut().rename(&id, &name);
                 self.apply_engine_change(result, cx);
             }
             InstallEngineEvent::SetOption { id, value } => {
-                let result = self.engines.set_option(&id, value);
+                let result = self.install_flow.engines_mut().set_option(&id, value);
                 self.apply_engine_change(result, cx);
             }
             InstallEngineEvent::ResetOption { id, name } => {
-                let result = self.engines.reset_option(&id, &name);
+                let result = self.install_flow.engines_mut().reset_option(&id, &name);
                 self.apply_engine_change(result, cx);
             }
             InstallEngineEvent::ResetOptions(id) => {
-                let result = self.engines.reset_options(&id);
+                let result = self.install_flow.engines_mut().reset_options(&id);
                 self.apply_engine_change(result, cx);
             }
             InstallEngineEvent::PressButton { id, name } => {
@@ -100,11 +157,7 @@ impl Workspace {
             }
             InstallEngineEvent::LoadCatalogue => self.load_engine_catalogue(cx),
             InstallEngineEvent::Download(index) => self.download_catalogue_entry(index, cx),
-            InstallEngineEvent::CancelDownload => {
-                if let Some(cancel) = self.download_cancel.take() {
-                    cancel.cancel();
-                }
-            }
+            InstallEngineEvent::CancelDownload => self.cancel_download(cx),
         }
     }
 
@@ -130,7 +183,8 @@ impl Workspace {
 
     fn press_engine_button(&mut self, id: &EngineId, name: &str, cx: &mut Context<Self>) {
         let Some(engine) = self
-            .engines
+            .install_flow
+            .engines()
             .entries()
             .iter()
             .find(|engine| engine.id() == id)
@@ -163,190 +217,15 @@ impl Workspace {
     fn set_network_allowed(&mut self, allowed: bool, cx: &mut Context<Self>) {
         let permission = Arc::clone(&self.services.engines.permission);
         permission.set(allowed);
-        if !allowed && let Some(cancel) = self.download_cancel.take() {
-            cancel.cancel();
-        }
-        let choices = Arc::clone(&self.services.workspace.choices);
-        let saved = Arc::clone(&permission);
-        self.spawn_job(
-            cx,
-            move || saved.save(choices.as_ref()),
-            |workspace, result, cx| match result {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    let language = Language::current(cx);
-                    workspace.emit_problem(store_write_problem(language, &error), cx);
-                }
-                Err(failure) => {
-                    let language = Language::current(cx);
-                    workspace.emit_problem(job_failure_problem(language, failure), cx);
-                }
-            },
-        );
-        self.sync_install_engine(cx);
-    }
-
-    fn load_engine_catalogue(&mut self, cx: &mut Context<Self>) {
-        if !self.services.engines.permission.enabled() {
-            let language = Language::current(cx);
-            let error = CatalogueError::Request(RequestError::NotAllowed);
-            self.emit_problem(catalogue_problem(language, &error), cx);
-            return;
-        }
-        if self.catalogue.loading {
-            return;
-        }
-        self.catalogue.loading = true;
-        self.catalogue.loaded = true;
-        self.catalogue.failure = None;
-        let cancel = Cancel::new();
-        self.catalogue_cancel = Some(cancel.clone());
-        self.sync_install_engine(cx);
-        let downloads = Arc::clone(&self.services.engines.downloads);
-        let target = self.services.engines.target.clone();
-        self.spawn_job(
-            cx,
-            move || downloads.list_catalogue(&target, cancel),
-            |workspace, result, cx| workspace.catalogue_finished(result, cx),
-        );
-    }
-
-    fn catalogue_finished(
-        &mut self,
-        result: Result<Result<Vec<EngineEntry>, CatalogueError>, JobFailure>,
-        cx: &mut Context<Self>,
-    ) {
-        self.catalogue_cancel = None;
-        self.catalogue.loading = false;
-        let language = Language::current(cx);
-        match result {
-            Ok(Ok(entries)) => {
-                self.catalogue.entries = entries;
-                self.catalogue.failure = None;
-            }
-            Ok(Err(error)) => {
-                if !matches!(error, CatalogueError::Request(RequestError::Cancelled)) {
-                    let problem = catalogue_problem(language, &error);
-                    self.emit_problem(problem.clone(), cx);
-                    self.catalogue.failure = Some(problem);
-                }
-            }
-            Err(failure) => {
-                let problem = job_failure_problem(language, failure);
-                self.emit_problem(problem.clone(), cx);
-                self.catalogue.failure = Some(problem);
-            }
-        }
-        self.sync_install_engine(cx);
-    }
-
-    fn download_catalogue_entry(&mut self, index: usize, cx: &mut Context<Self>) {
-        if !self.services.engines.permission.enabled() {
-            let language = Language::current(cx);
-            let error = CatalogueError::Request(RequestError::NotAllowed);
-            self.emit_problem(catalogue_problem(language, &error), cx);
-            return;
-        }
-        if self
-            .download
-            .as_ref()
-            .is_some_and(|download| download.active)
-        {
-            return;
-        }
-        let Some(entry) = self.catalogue.entries.get(index).cloned() else {
-            return;
-        };
-        let title = if entry.version.is_empty() {
-            entry.name.clone()
+        let cleanup = if allowed {
+            None
         } else {
-            format!("{} {}", entry.name, entry.version)
+            self.install_flow.cancel_for_permission()
         };
-        let cancel = Cancel::new();
-        let received = Arc::new(AtomicU64::new(0));
-        self.download_cancel = Some(cancel.clone());
-        self.download_received = Arc::clone(&received);
-        self.download = Some(DownloadView::active(title, entry.download_size));
-        self.sync_install_engine(cx);
-        let downloads = Arc::clone(&self.services.engines.downloads);
-        self.spawn_job(
-            cx,
-            move || {
-                let progress = Arc::clone(&received);
-                let update = Arc::new(move |bytes: u64| {
-                    progress.store(bytes, Ordering::SeqCst);
-                });
-                downloads.download_archive(&entry, update, cancel)
-            },
-            |workspace, result, cx| workspace.download_finished(result, cx),
-        );
-        self.spawn_download_poll(cx);
-    }
-
-    fn spawn_download_poll(&mut self, cx: &mut Context<Self>) {
-        self.download_poll = Some(cx.spawn(async move |weak, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(50))
-                .await;
-            while weak
-                .update(cx, |workspace, cx| workspace.tick_download(cx))
-                .unwrap_or(false)
-            {
-                cx.background_executor()
-                    .timer(Duration::from_millis(50))
-                    .await;
-            }
-        }));
-    }
-
-    fn tick_download(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(download) = self.download.as_mut() else {
-            return false;
-        };
-        if !download.active {
-            return false;
+        if let Some(download) = cleanup {
+            self.discard_engine_files(download, cx);
         }
-        let received = self.download_received.load(Ordering::SeqCst);
-        if received != download.received {
-            download.received = received;
-            self.sync_install_engine(cx);
-        }
-        true
-    }
-
-    fn download_finished(
-        &mut self,
-        result: Result<Result<DownloadReceipt, CatalogueError>, JobFailure>,
-        cx: &mut Context<Self>,
-    ) {
-        self.download_cancel = None;
-        let language = Language::current(cx);
-        let Some(download) = self.download.as_mut() else {
-            return;
-        };
-        download.active = false;
-        match result {
-            Ok(Ok(receipt)) => {
-                download.received = receipt.bytes;
-                download.failure = None;
-                download.message = Some(tr_args!(
-                    language,
-                    "engines.download.done",
-                    "name" => download.name.clone(),
-                    "received" => receipt.bytes.to_string()
-                ));
-            }
-            Ok(Err(CatalogueError::Request(RequestError::Cancelled))) => {
-                download.failure = None;
-                download.message = Some(tr!(language, "engines.download.cancelled").to_owned());
-            }
-            Ok(Err(error)) => {
-                download.failure = Some(catalogue_problem(language, &error));
-            }
-            Err(failure) => {
-                download.failure = Some(job_failure_problem(language, failure));
-            }
-        }
+        self.save_permission_in_order(allowed, cx);
         self.sync_install_engine(cx);
     }
 }

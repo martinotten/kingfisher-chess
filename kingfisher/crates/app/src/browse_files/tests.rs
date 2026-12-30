@@ -14,6 +14,7 @@ fn file_at(location: &str, name: &str, kind: FileKind) -> FileEntry {
         tags: Vec::new(),
         game_count: None,
         status: EntryStatus::Readable,
+        modified: None,
         children: Vec::new(),
     }
 }
@@ -26,6 +27,7 @@ fn folder_at(location: &str, name: &str, children: Vec<FileEntry>) -> FileEntry 
         tags: Vec::new(),
         game_count: None,
         status: EntryStatus::Readable,
+        modified: None,
         children,
     }
 }
