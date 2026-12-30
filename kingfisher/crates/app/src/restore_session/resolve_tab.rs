@@ -19,7 +19,6 @@ pub struct ActivateTab {
 pub struct ActivatedTab {
     tab_id: TabId,
     tree: GameTree,
-    origin: GameOrigin,
     orientation: Orientation,
     selected: Vec<usize>,
     unsaved: bool,
@@ -51,7 +50,6 @@ impl ActivateTab {
         ActivatedTab {
             tab_id: self.tab_id,
             tree: parse_game(&pgn).tree,
-            origin,
             orientation,
             selected,
             unsaved,
@@ -109,14 +107,14 @@ pub fn take_activation(
 ///
 /// Returns an error for an unknown tab.
 pub fn apply_activation(tabs: &mut Tabs, result: ActivatedTab) -> Result<bool, ArrangeTabsError> {
-    let still_pending = tabs.tab(result.tab_id).is_some_and(|tab| tab.is_pending());
-    if !still_pending {
-        if tabs.tab(result.tab_id).is_none() {
-            return Err(ArrangeTabsError::UnknownTab(result.tab_id));
-        }
+    let Some(tab) = tabs.tab(result.tab_id) else {
+        return Err(ArrangeTabsError::UnknownTab(result.tab_id));
+    };
+    let Some(pending) = tab.content().as_pending() else {
         return Ok(false);
-    }
-    let mut game = EditedGame::from_restored(result.tree, result.origin, result.unsaved);
+    };
+    let origin = pending.origin.clone();
+    let mut game = EditedGame::from_restored(result.tree, origin, result.unsaved);
     game.set_orientation(result.orientation);
     game.set_file_issue(result.issue);
     game.go_to_path(&result.selected);

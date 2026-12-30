@@ -1124,3 +1124,59 @@ fn closing_the_only_copy_of_a_clean_game_asks_when_its_file_is_missing() {
         CloseOutcome::NeedsDecision(vec![ids[0]])
     );
 }
+
+#[test]
+fn saving_while_another_tab_of_the_file_is_opening_keeps_the_new_stamp() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let path = dir.path().join("opening.pgn");
+    fs::write(&path, TWO_GAMES).unwrap();
+    let opened = open_file(&FileGameReader, &path).unwrap();
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    for index in 0..2 {
+        tabs.open(TabContent::game(EditedGame::from_opened(
+            opened.open_game(index).unwrap(),
+        )));
+    }
+    let session_port = FileSessionPort::new(&profile);
+    WriteSession::new().flush(&session_port, &tabs).unwrap();
+    let restored = restore(&session_port).unwrap();
+    let mut opened_tabs = Tabs::new();
+    let ids = restored.install(&mut opened_tabs).unwrap();
+    let first = take_activation(&mut opened_tabs, ids[0]).unwrap().unwrap();
+    assert!(apply_activation(&mut opened_tabs, first.run(&session_port)).unwrap());
+    let opening = take_activation(&mut opened_tabs, ids[1])
+        .unwrap()
+        .unwrap()
+        .run(&session_port);
+    edit_comment(&mut opened_tabs, ids[0], "x");
+    let saved = saved_game(
+        SaveService::new()
+            .save(
+                &FileSavePort,
+                current_request(&opened_tabs, ids[0]).unwrap(),
+            )
+            .unwrap(),
+    );
+    opened_tabs.apply_saved(ids[0], &saved.update());
+    assert!(apply_activation(&mut opened_tabs, opening).unwrap());
+    edit_comment(&mut opened_tabs, ids[1], "y");
+    WriteSession::new()
+        .flush(&session_port, &opened_tabs)
+        .unwrap();
+    let restored = restore(&session_port).unwrap();
+    assert!(restored.reports().is_empty());
+    let mut final_tabs = Tabs::new();
+    let final_ids = restored.install(&mut final_tabs).unwrap();
+    let _ = activate_tab(&session_port, &mut final_tabs, final_ids[1]);
+    saved_game(
+        SaveService::new()
+            .save(
+                &FileSavePort,
+                current_request(&final_tabs, final_ids[1]).unwrap(),
+            )
+            .unwrap(),
+    );
+}
