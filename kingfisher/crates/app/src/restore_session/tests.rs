@@ -1228,3 +1228,38 @@ fn a_check_with_the_same_content_clears_a_game_issue() {
     assert!(apply_check(&mut tabs, checked).unwrap());
     assert!(!tabs.needs_decision());
 }
+
+#[test]
+fn check_requests_ignore_start_tabs_and_update_pending_tabs() {
+    let port = FakePort::default();
+    port.set_stamp("same.pgn", stamp(1));
+    let mut tabs = Tabs::new();
+    let start = tabs.active().unwrap();
+    assert!(take_check(&tabs, start).unwrap().is_none());
+    let saved = FileStamp::new(10, Some(1), [1; 32]);
+    tabs.clear();
+    let id = tabs.open_new(TabContent::pending(PendingGame {
+        pgn: "1. e4 *".into(),
+        origin: GameOrigin::File(file_place("same.pgn", 0, saved)),
+        orientation: Orientation::White,
+        selected: Vec::new(),
+        unsaved: false,
+        issue: Some(TabIssue::FileMissing {
+            path: PathBuf::from("same.pgn"),
+        }),
+    }));
+    let check = take_check(&tabs, id).unwrap().unwrap();
+    assert_eq!(check.tab_id(), id);
+    let checked = check.run(&port);
+    assert_eq!(checked.tab_id(), id);
+    assert!(checked.issue().is_none());
+    assert!(apply_check(&mut tabs, checked).unwrap());
+    assert!(
+        tabs.tabs()[0]
+            .content()
+            .as_pending()
+            .unwrap()
+            .issue
+            .is_none()
+    );
+}
