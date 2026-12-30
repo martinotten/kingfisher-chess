@@ -185,7 +185,7 @@ fn missing_session_restores_one_start_tab_without_notice() {
         tabs.tab(ids[0]).unwrap().content(),
         TabContent::Start
     ));
-    assert_eq!(tabs.tab(ids[0]).unwrap().title(), &TabTitle::Start);
+    assert_eq!(tabs.tab(ids[0]).unwrap().title(), TabTitle::Start);
     assert_eq!(tabs.active(), Some(ids[0]));
 }
 

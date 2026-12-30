@@ -62,7 +62,7 @@ fn new_tabs_start_with_one_active_start_tab() {
     assert_eq!(fixture.tabs.len(), 1);
     assert!(!fixture.tabs.is_empty());
     assert_eq!(fixture.tabs.active(), Some(fixture.first));
-    assert_eq!(fixture.tabs.active_tab().unwrap().title(), &TabTitle::Start);
+    assert_eq!(fixture.tabs.active_tab().unwrap().title(), TabTitle::Start);
     assert!(matches!(
         fixture.tabs.active_tab().unwrap().content(),
         TabContent::Start
@@ -89,15 +89,28 @@ fn tabs_get_fresh_ids_and_reopened_tabs_never_reuse_an_id() {
     assert_ne!(fixture.first, second);
     assert_ne!(second, third);
     assert_eq!(fixture.tabs.active(), Some(third));
-    fixture
+    let id = fixture.tabs.open_new(file_game("games.pgn", 0));
+    let game = fixture
         .tabs
-        .tab_mut(second)
+        .tab_mut(id)
         .unwrap()
-        .set_title(TabTitle::NewGame);
+        .content_mut()
+        .as_game_mut()
+        .unwrap();
+    game.set_origin(GameOrigin::File(crate::locate_game::FilePlace {
+        path: PathBuf::from("renamed.pgn"),
+        index: 2,
+        key: crate::locate_game::GameKey::of_text("1. e4 *"),
+        stamp: crate::locate_game::FileStamp::new(1, None, [0; 32]),
+    }));
     assert_eq!(
-        fixture.tabs.tab(second).unwrap().title(),
-        &TabTitle::NewGame
+        fixture.tabs.tab(id).unwrap().title(),
+        TabTitle::File {
+            path: PathBuf::from("renamed.pgn"),
+            index: 2
+        }
     );
+    assert_eq!(fixture.tabs.tab(second).unwrap().title(), TabTitle::Start);
     assert_eq!(
         fixture.tabs.close(third).unwrap(),
         CloseOutcome::Closed(vec![third])
@@ -296,14 +309,14 @@ fn opening_an_already_open_file_game_activates_that_tab() {
     assert_ne!(other, first);
     assert_eq!(
         fixture.tabs.tab(first).unwrap().title(),
-        &TabTitle::File {
+        TabTitle::File {
             path: PathBuf::from("games.pgn"),
             index: 0
         }
     );
     assert_eq!(
         fixture.tabs.tab(other).unwrap().title(),
-        &TabTitle::File {
+        TabTitle::File {
             path: PathBuf::from("games.pgn"),
             index: 1
         }

@@ -180,7 +180,8 @@ impl TabContent {
         }
     }
 
-    pub(super) fn title(&self) -> TabTitle {
+    /// Language-free title derived from what the tab shows.
+    pub fn title(&self) -> TabTitle {
         match self {
             Self::Start => TabTitle::Start,
             Self::Game(game) => TabTitle::for_origin(game.origin()),
@@ -192,7 +193,6 @@ impl TabContent {
 /// One open tab.
 pub struct Tab {
     pub(super) id: TabId,
-    pub(super) title: TabTitle,
     pub(super) content: TabContent,
 }
 
@@ -202,14 +202,9 @@ impl Tab {
         self.id
     }
 
-    /// Language-free title of this tab.
-    pub const fn title(&self) -> &TabTitle {
-        &self.title
-    }
-
-    /// Replaces the language-free title.
-    pub fn set_title(&mut self, title: TabTitle) {
-        self.title = title;
+    /// Language-free title derived from the tab's current content.
+    pub fn title(&self) -> TabTitle {
+        self.content.title()
     }
 
     /// What this tab shows.

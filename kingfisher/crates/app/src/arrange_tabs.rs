@@ -31,7 +31,6 @@ pub enum CloseOutcome {
 }
 
 struct ClosedTab {
-    title: TabTitle,
     content: TabContent,
 }
 
@@ -68,9 +67,9 @@ impl Tabs {
         id
     }
 
-    fn push_tab(&mut self, content: TabContent, title: TabTitle) -> TabId {
+    fn push_tab(&mut self, content: TabContent) -> TabId {
         let id = self.next_id();
-        self.tabs.push(StoredTab { id, title, content });
+        self.tabs.push(StoredTab { id, content });
         self.active = Some(id);
         id
     }
@@ -127,8 +126,7 @@ impl Tabs {
     /// Opens `content` as its own new tab even when the same file game is
     /// already open elsewhere.
     pub fn open_new(&mut self, content: TabContent) -> TabId {
-        let title = content.title();
-        self.push_tab(content, title)
+        self.push_tab(content)
     }
 
     fn find_open_file(&self, content: &TabContent) -> Option<TabId> {
@@ -213,7 +211,6 @@ impl Tabs {
 
     fn remember_closed(&mut self, tab: Tab) {
         self.closed.push(ClosedTab {
-            title: tab.title,
             content: tab.content,
         });
         if self.closed.len() > CLOSED_LIMIT {
@@ -301,7 +298,7 @@ impl Tabs {
     pub fn reopen_closed(&mut self) -> Option<TabId> {
         self.closed
             .pop()
-            .map(|closed| self.push_tab(closed.content, closed.title))
+            .map(|closed| self.push_tab(closed.content))
     }
 
     /// Number of tabs available for reopening.
