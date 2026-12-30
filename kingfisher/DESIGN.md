@@ -142,6 +142,21 @@ pub trait ChoiceStore: Send + Sync { fn read(&self, key: &str) -> Option<String>
 pub struct Choice<T>;  // key + validation: Choice::new("save_game.auto_save", |v: &T| bool)
 ```
 
+### Opening, editing and saving a game
+
+- A file on disk is `FileText`: decoded text plus what is needed to write it back byte for byte
+  (encoding, byte order mark, line ending, `FileStamp`). Only the bytes of the changed game change.
+- A tab holds an `EditedGame`: the `Editor`, where the game came from (`GameOrigin`: nothing yet, a
+  file and the game's place in it, a database game) and the `Revision` that was last saved. "Unsaved"
+  is `editor.revision() != saved revision` and nothing else.
+- `save_game` decides (what to write, whether to ask) and gives a finished `SavePlan` to its port. The
+  port never decides. A foreign change, a read-only file or a character the encoding cannot hold is an
+  answer the user can react to, never a silent overwrite.
+- Auto-save and manual save run through the same queue per file, so that two tabs with games of one
+  file never overwrite each other.
+- `arrange_tabs` owns `TabContent` and never looks into it. `restore_session` stores for every tab what
+  is needed to continue, including unsaved changes as PGN, and writes atomically.
+
 ### `run_engine`
 
 ```rust
