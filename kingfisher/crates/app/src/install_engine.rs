@@ -16,7 +16,7 @@ pub use build_urls::{ENGINE_CATALOG_BASE_URL, EngineTarget};
 pub use error::EngineError;
 pub use install_engines::{
     INSTALLED_ENGINES_KEY, InstalledEngine, InstalledEngineError, InstalledEngines,
-    identify_engine, stable_engine_id,
+    describe_engine, identify_engine, press_option, stable_engine_id,
 };
 pub use parse_catalog::EngineEntry;
 pub use port::{ArchiveRequest, ArchiveSink, CatalogueRequest, EngineHttp};

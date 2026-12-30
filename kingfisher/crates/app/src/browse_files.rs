@@ -1,5 +1,6 @@
 //! Folder tree of PGN files and the decisions and state around it.
 
+mod apply_operations;
 mod edit_browser;
 mod error;
 mod filter_entries;
@@ -9,6 +10,7 @@ mod validate_name;
 
 use std::path::{Component, Path, PathBuf};
 
+pub use apply_operations::{create_file, create_folder, list_entries, remove_entry, rename_entry};
 pub use edit_browser::{FileBrowser, FileRow};
 pub use error::BrowseError;
 pub use port::{FileShelf, GameCounter, MoveEntry, NewFile, NewFolder, RenameEntry};

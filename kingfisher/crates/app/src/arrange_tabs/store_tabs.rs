@@ -137,6 +137,38 @@ impl TabContent {
         }
     }
 
+    /// The game origin of an editable or pending game, if this is a game tab.
+    pub fn origin(&self) -> Option<&GameOrigin> {
+        match self {
+            Self::Start => None,
+            Self::Game(game) => Some(game.origin()),
+            Self::Pending(pending) => Some(&pending.origin),
+        }
+    }
+
+    /// The stored PGN of a pending restored game.
+    pub fn pending_pgn(&self) -> Option<&str> {
+        match self {
+            Self::Pending(pending) => Some(&pending.pgn),
+            Self::Start | Self::Game(_) => None,
+        }
+    }
+
+    /// Sets or clears the file issue, returning whether the tab was a game.
+    pub(crate) fn set_file_issue(&mut self, value: Option<TabIssue>) -> bool {
+        match self {
+            Self::Game(game) => {
+                game.set_file_issue(value);
+                true
+            }
+            Self::Pending(pending) => {
+                pending.issue = value;
+                true
+            }
+            Self::Start => false,
+        }
+    }
+
     /// Whether this tab has unsaved edits that need a decision before closing.
     pub fn is_unsaved(&self) -> bool {
         match self {
@@ -165,13 +197,8 @@ impl TabContent {
         }
     }
 
-    pub(super) fn file_place(&self) -> Option<&FilePlace> {
-        let origin = match self {
-            Self::Start => return None,
-            Self::Game(game) => game.origin(),
-            Self::Pending(pending) => &pending.origin,
-        };
-        match origin {
+    pub(crate) fn file_place(&self) -> Option<&FilePlace> {
+        match self.origin()? {
             GameOrigin::File(place) => Some(place),
             _ => None,
         }

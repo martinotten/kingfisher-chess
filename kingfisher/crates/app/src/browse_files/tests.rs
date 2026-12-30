@@ -531,3 +531,146 @@ fn sorting_breaks_case_folded_ties_with_exact_names() {
         .collect();
     assert_eq!(names, ["Case", "case"]);
 }
+
+#[derive(Default)]
+struct RecordingShelf {
+    calls: std::sync::Mutex<Vec<String>>,
+    error: std::sync::Mutex<Option<BrowseError>>,
+}
+
+impl RecordingShelf {
+    fn record(&self, call: String) -> Result<(), BrowseError> {
+        self.calls.lock().expect("calls").push(call);
+        match self.error.lock().expect("error").clone() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().expect("calls").clone()
+    }
+}
+
+impl FileShelf for RecordingShelf {
+    fn list(&self) -> Result<Vec<FileEntry>, BrowseError> {
+        self.record("list".to_owned())?;
+        Ok(vec![file_at("a.pgn", "a", FileKind::Game)])
+    }
+
+    fn count_games(&self, _path: &EntryPath, _count: GameCounter) -> Result<u64, BrowseError> {
+        self.record("count".to_owned())?;
+        Ok(1)
+    }
+
+    fn create_file(&self, request: &NewFile) -> Result<EntryPath, BrowseError> {
+        self.record(format!(
+            "file:{}:{}:{}",
+            request.parent().as_path().display(),
+            request.name().as_str(),
+            request.kind().as_str()
+        ))?;
+        EntryPath::from_path(PathBuf::from(format!("{}.pgn", request.name().as_str())))
+    }
+
+    fn create_folder(&self, request: &NewFolder) -> Result<EntryPath, BrowseError> {
+        self.record(format!(
+            "folder:{}:{}",
+            request.parent().as_path().display(),
+            request.name().as_str()
+        ))?;
+        EntryPath::from_path(PathBuf::from(request.name().as_str()))
+    }
+
+    fn rename(&self, request: &RenameEntry) -> Result<EntryPath, BrowseError> {
+        self.record(format!(
+            "rename:{}:{}",
+            request.path().as_path().display(),
+            request.new_name().as_str()
+        ))?;
+        EntryPath::from_path(PathBuf::from(format!(
+            "{}.pgn",
+            request.new_name().as_str()
+        )))
+    }
+
+    fn move_entry(&self, request: &MoveEntry) -> Result<EntryPath, BrowseError> {
+        self.record("move".to_owned())?;
+        Ok(request.path().clone())
+    }
+
+    fn duplicate(&self, path: &EntryPath) -> Result<EntryPath, BrowseError> {
+        self.record("duplicate".to_owned())?;
+        Ok(path.clone())
+    }
+
+    fn delete(&self, path: &EntryPath) -> Result<(), BrowseError> {
+        self.record(format!("delete:{}", path.as_path().display()))
+    }
+
+    fn set_kind(&self, _path: &EntryPath, _kind: FileKind) -> Result<(), BrowseError> {
+        self.record("kind".to_owned())
+    }
+}
+
+#[test]
+#[allow(
+    clippy::cognitive_complexity,
+    clippy::too_many_lines,
+    reason = "one test checks every validation branch and recorded shelf call"
+)]
+fn list_create_rename_and_remove_validate_before_calling_the_shelf() {
+    let shelf = RecordingShelf::default();
+    let listed = list_entries(&shelf).expect("list");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        create_file(&shelf, EntryPath::root(), " study.pgn ", FileKind::Puzzle).expect("create"),
+        path("study.pgn")
+    );
+    assert_eq!(
+        create_file(&shelf, EntryPath::root(), "", FileKind::Game),
+        Err(BrowseError::EmptyName)
+    );
+    assert_eq!(
+        create_file(&shelf, EntryPath::root(), "study", FileKind::Folder),
+        Err(BrowseError::InvalidKind)
+    );
+    assert_eq!(
+        create_folder(&shelf, path("openings"), " nested ").expect("folder"),
+        path("nested")
+    );
+    assert_eq!(
+        create_folder(&shelf, EntryPath::root(), "bad/name"),
+        Err(BrowseError::InvalidName)
+    );
+    assert_eq!(
+        rename_entry(&shelf, path("study.pgn"), " renamed ", false).expect("rename"),
+        path("renamed.pgn")
+    );
+    assert_eq!(
+        rename_entry(&shelf, path("openings"), "archive", true).expect("rename folder"),
+        path("archive.pgn")
+    );
+    assert_eq!(
+        rename_entry(&shelf, path("a.pgn"), "", false),
+        Err(BrowseError::EmptyName)
+    );
+    remove_entry(&shelf, &path("study.pgn")).expect("remove");
+    assert_eq!(
+        shelf.calls(),
+        vec![
+            "list".to_owned(),
+            "file::study:puzzle".to_owned(),
+            "folder:openings:nested".to_owned(),
+            "rename:study.pgn:renamed".to_owned(),
+            "rename:openings:archive".to_owned(),
+            "delete:study.pgn".to_owned(),
+        ]
+    );
+    *shelf.error.lock().expect("error") = Some(BrowseError::NotFound);
+    assert_eq!(list_entries(&shelf), Err(BrowseError::NotFound));
+    assert_eq!(
+        remove_entry(&shelf, &path("gone.pgn")),
+        Err(BrowseError::NotFound)
+    );
+}
