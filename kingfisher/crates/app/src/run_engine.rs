@@ -13,5 +13,5 @@ pub use error::{EngineError, OptionRejection};
 pub use port::{EngineLauncher, EngineSession, LineSink};
 pub use record_engine_log::{EngineLog, EngineLogDirection, EngineLogEntry};
 pub use request_search::{
-    Clock, MultiPv, Score, ScoreBound, SearchEnd, SearchLimit, SearchLine, SearchRequest, Wdl,
+    Clock, MultiPv, ScoreBound, SearchEnd, SearchLimit, SearchLine, SearchRequest,
 };

@@ -3,10 +3,12 @@ use std::time::Duration;
 
 use shakmaty::Chess;
 
+use kingfisher_domain::position_score::{Score, Wdl};
+
 use super::{
     EngineBinary, EngineDescription, EngineError, EngineLog, EngineLogDirection, EngineOption,
-    LineSink, MultiPv, OptionRejection, OptionValue, Score, ScoreBound, SearchEnd, SearchLimit,
-    SearchLine, SearchRequest, Wdl,
+    LineSink, MultiPv, OptionRejection, OptionValue, ScoreBound, SearchEnd, SearchLimit,
+    SearchLine, SearchRequest,
 };
 
 #[test]

@@ -2,7 +2,7 @@ use shakmaty::san::SanPlus;
 use shakmaty::{Chess, Color, Position};
 
 use super::PgnOptions;
-use super::format_comment::format_comment;
+use super::format_comment;
 use super::write_tokens::TokenWriter;
 use crate::game_tree::{GameTree, Node, NodeId, Step, Tag};
 

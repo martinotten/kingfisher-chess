@@ -1,9 +1,9 @@
 use crate::game_tree::{
     GameTree, Glyph, NodeId, Outcome, StartPosition, Step, Tag, is_escape_unread,
 };
+use crate::read_comment::{extract_markups, replace_shapes};
 
 use super::apply_change::Change;
-use super::format_shapes::{extract_markups, replace_shapes};
 use super::{Edit, EditError, Shape};
 
 #[derive(Clone, Copy)]

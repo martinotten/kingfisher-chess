@@ -2,14 +2,13 @@
 
 mod apply_change;
 mod build_plan;
-mod format_shapes;
 mod run_editor;
 
 use std::fmt;
 
 use crate::game_tree::{Glyph, NodeId, Outcome, RemovedBranch, StartPosition, Step, TreeError};
 
-pub use format_shapes::{Shape, ShapeBrush};
+pub use crate::read_comment::{Shape, ShapeBrush};
 pub use run_editor::Editor;
 
 /// One command changing a tree.
