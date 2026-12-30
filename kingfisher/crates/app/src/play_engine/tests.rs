@@ -3410,6 +3410,8 @@ async fn invalid_core_setup_and_prefix_moves_are_reported() {
         date: "2026.12.30".into(),
         start: StartChoice::Standard,
         book: None,
+        colours: ColourChoice::FirstWhite,
+        first_was_white: true,
     };
     assert!(matches!(
         GameCore::new(
@@ -3437,6 +3439,8 @@ async fn invalid_core_setup_and_prefix_moves_are_reported() {
         date: "2026.12.30".into(),
         start: StartChoice::Standard,
         book: None,
+        colours: ColourChoice::FirstWhite,
+        first_was_white: true,
     };
     let content = StartContent {
         start: create_start::build_start(&StartChoice::Standard)
@@ -3506,6 +3510,8 @@ async fn prepare_start_reports_missing_book_and_panicking_reader() {
         date: "2026.12.30".into(),
         start: StartChoice::OpeningBook,
         book: None,
+        colours: ColourChoice::FirstWhite,
+        first_was_white: true,
     };
     let mut random = RandomSource::seeded(1);
     let error = prepare_start(
@@ -4245,4 +4251,713 @@ async fn white_takeback_removes_the_person_move_and_engine_answer() {
     assert_eq!(game.state(), &GameState::WhoseTurn(Color::White));
     assert_eq!(game.tree().main_line().count(), 1);
     game.close().await;
+}
+
+#[test]
+fn setup_field_validation_checks_each_field_on_its_own() {
+    let mut setup = hvh_setup(timed(60_000, 0));
+    assert!(setup.validate_field(SetupField::FirstClock).is_ok());
+    setup.first.name.clear();
+    assert_eq!(
+        setup.validate_field(SetupField::FirstPlayer).unwrap_err().problem,
+        SetupProblem::EmptyName
+    );
+    assert!(setup.validate_field(SetupField::SecondPlayer).is_ok());
+    setup.first.name = "First".into();
+    setup.second.name.clear();
+    assert_eq!(
+        setup.validate_field(SetupField::SecondPlayer).unwrap_err().problem,
+        SetupProblem::EmptyName
+    );
+    setup.second.name = "Second".into();
+    setup.first.clock = TimeControl::Timed(Vec::new());
+    assert!(matches!(
+        setup.validate_field(SetupField::FirstClock).unwrap_err().problem,
+        SetupProblem::InvalidClock(ClockError::InvalidControl)
+    ));
+    assert!(setup.validate_field(SetupField::SecondClock).is_ok());
+    setup.first.clock = timed(60_000, 0);
+    setup.second.clock = TimeControl::Timed(Vec::new());
+    assert!(matches!(
+        setup.validate_field(SetupField::SecondClock).unwrap_err().problem,
+        SetupProblem::InvalidClock(ClockError::InvalidControl)
+    ));
+    setup.second.clock = timed(60_000, 0);
+    setup.start = StartChoice::Fen("bad".into());
+    assert_eq!(
+        setup.validate_field(SetupField::StartPosition).unwrap_err().problem,
+        SetupProblem::InvalidFen
+    );
+    setup.start = StartChoice::Standard;
+    setup.book = Some(book_setup("book.bin", 0));
+    assert_eq!(
+        setup.validate_field(SetupField::OpeningBook).unwrap_err().problem,
+        SetupProblem::ZeroMaxPlies
+    );
+    setup.book = None;
+    setup.date.clear();
+    assert_eq!(
+        setup.validate_field(SetupField::Date).unwrap_err().problem,
+        SetupProblem::EmptyDate
+    );
+    setup.date = "2026.12.30".into();
+    let engine = || {
+        game_setup(
+            engine_side("Engine", Strength::TimeControl, TimeControl::Unlimited),
+            human_side("Human", timed(60_000, 0)),
+        )
+    };
+    let mut clocks = engine();
+    assert_eq!(
+        clocks.validate_field(SetupField::FirstClock).unwrap_err().problem,
+        SetupProblem::ClockRequiredForTimeControl
+    );
+    assert!(clocks.validate_field(SetupField::SecondClock).is_ok());
+    clocks.first.clock = timed(60_000, 0);
+    clocks.second.clock = TimeControl::Unlimited;
+    assert!(clocks.validate_field(SetupField::FirstClock).is_ok());
+    assert_eq!(
+        clocks.validate_field(SetupField::SecondClock).unwrap_err().problem,
+        SetupProblem::ClockRequiredForTimeControl
+    );
+    let mut bad = hvh_setup(timed(60_000, 0));
+    bad.first.name.clear();
+    bad.second.name.clear();
+    assert_eq!(bad.validate().unwrap_err().field, SetupField::FirstPlayer);
+}
+
+#[test]
+fn clock_text_formats_units_low_time_and_next_visible_change() {
+    use super::describe_clock::{clock_face, format_clock, next_clock_change};
+    assert_eq!(format_clock(Millis(0)), "00:00.0");
+    assert_eq!(format_clock(Millis(999)), "00:00.9");
+    assert_eq!(format_clock(Millis(59_999)), "00:59.9");
+    assert_eq!(format_clock(Millis(60_000)), "01:00");
+    assert_eq!(format_clock(Millis(3_599_000)), "59:59");
+    assert_eq!(format_clock(Millis(3_600_000)), "1:00:00");
+    assert_eq!(format_clock(Millis(3_661_000)), "1:01:01");
+    let low = clock_face(Millis(19_999), true);
+    assert!(low.low && low.active);
+    assert_eq!(low.text, "00:19.9");
+    let normal = clock_face(Millis(20_000), false);
+    assert!(!normal.low && !normal.active);
+    assert_eq!(next_clock_change(Millis(0)), Millis(0));
+    assert_eq!(next_clock_change(Millis(50)), Millis(50));
+    assert_eq!(next_clock_change(Millis(59_950)), Millis(51));
+    assert_eq!(next_clock_change(Millis(59_999)), Millis(100));
+    assert_eq!(next_clock_change(Millis(60_000)), Millis(1));
+    assert_eq!(next_clock_change(Millis(60_500)), Millis(501));
+    assert_eq!(next_clock_change(Millis(61_000)), Millis(1));
+}
+
+#[test]
+fn seconds_text_parses_exactly_and_formats_without_trailing_zeros() {
+    use super::describe_clock::{format_seconds, parse_seconds};
+    for (text, millis) in [
+        ("3", 3_000),
+        ("180", 180_000),
+        ("1.5", 1_500),
+        ("0.05", 50),
+        ("60.001", 60_001),
+        (" 2 ", 2_000),
+    ] {
+        assert_eq!(parse_seconds(text), Ok(Millis(millis)));
+    }
+    for bad in [
+        "", " ", "abc", "1.", ".5", "1.2345", "1,5", "-1", "1.2.3", "1 2",
+    ] {
+        assert_eq!(parse_seconds(bad), Err(SetupProblem::NotANumber), "{bad}");
+    }
+    assert_eq!(
+        parse_seconds("999999999999999999999"),
+        Err(SetupProblem::NumberTooLarge)
+    );
+    assert_eq!(
+        parse_seconds("18446744073709551615"),
+        Err(SetupProblem::NumberTooLarge)
+    );
+    assert_eq!(format_seconds(Millis(180_000)), "180");
+    assert_eq!(format_seconds(Millis(1_500)), "1.5");
+    assert_eq!(format_seconds(Millis(50)), "0.05");
+    assert_eq!(format_seconds(Millis(60_001)), "60.001");
+    assert_eq!(format_seconds(Millis(0)), "0");
+}
+
+#[test]
+fn setup_form_round_trips_settings_and_applies_every_edit() {
+    let settings = PlaySettings {
+        colours: ColourChoice::Random,
+        first: SideSettings {
+            name: "Stockfish".into(),
+            player: PlayerSetting::Engine {
+                binary: EngineBinary::new("/opt/sf"),
+                options: vec![OptionValue::Spin {
+                    name: "Threads".into(),
+                    value: 2,
+                }],
+                strength: StrengthSetting::MoveTimeMillis(250),
+            },
+            clock: ClockSetting::Timed {
+                initial_millis: 90_000,
+                increment_millis: 1_500,
+            },
+        },
+        second: SideSettings {
+            name: "Ada".into(),
+            clock: ClockSetting::Unlimited,
+            ..SideSettings::default()
+        },
+        start: StartChoice::Fen("8/8/8/8/8/8/8/K6k w - - 0 1".into()),
+        book: BookSettings::Enabled {
+            path: PathBuf::from("lines.bin"),
+            max_plies: 12,
+        },
+    };
+    let mut form = SetupForm::from_settings(&settings);
+    assert_eq!(form.first.name, "Stockfish");
+    assert_eq!(form.settings(), Some(settings.clone()));
+    assert_eq!(
+        form.start,
+        StartForm::Fen("8/8/8/8/8/8/8/K6k w - - 0 1".into())
+    );
+    assert_eq!(
+        form.book,
+        BookForm::Enabled {
+            path: "lines.bin".into(),
+            max_plies: "12".into()
+        }
+    );
+    let chess960 = PlaySettings {
+        start: StartChoice::Chess960(518),
+        ..PlaySettings::default()
+    };
+    let form960 = SetupForm::from_settings(&chess960);
+    assert_eq!(
+        form960.start,
+        StartForm::Fen(
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into()
+        )
+    );
+    assert_eq!(
+        SetupForm::default(),
+        SetupForm::from_settings(&PlaySettings::default())
+    );
+    form.apply(SetupEdit::SetColours(ColourChoice::FirstBlack));
+    assert_eq!(form.colours, ColourChoice::FirstBlack);
+    form.apply(SetupEdit::SetSideName(SideSlot::First, "New".into()));
+    assert_eq!(form.first.name, "New");
+    form.apply(SetupEdit::SetStrengthKind(SideSlot::First, StrengthKind::Nodes));
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "500".into()));
+    let PlayerForm::Engine {
+        binary,
+        options,
+        strength,
+    } = &form.first.player
+    else {
+        panic!("engine expected");
+    };
+    assert_eq!(
+        binary.as_ref().map(|item| item.path.as_path()),
+        Some(std::path::Path::new("/opt/sf"))
+    );
+    assert_eq!(options.len(), 1);
+    assert_eq!(strength.kind, StrengthKind::Nodes);
+    assert_eq!(strength.value, "500");
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/opt/sf")),
+    });
+    let PlayerForm::Engine { options, .. } = &form.first.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(options.len(), 1);
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/opt/other")),
+    });
+    let PlayerForm::Engine { options, .. } = &form.first.player else {
+        panic!("engine expected");
+    };
+    assert!(options.is_empty());
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, String::new()));
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::MoveTime,
+    ));
+    let PlayerForm::Engine { strength, .. } = &form.first.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.value, "1000");
+    form.apply(SetupEdit::UsePerson(SideSlot::First));
+    assert_eq!(form.first.player, PlayerForm::Person);
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::Depth,
+    ));
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "9".into()));
+    assert_eq!(form.first.player, PlayerForm::Person);
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: None,
+    });
+    let PlayerForm::Engine { strength, .. } = &form.first.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::Depth);
+    assert_eq!(strength.value, "24");
+    form.apply(SetupEdit::SetClockMode(SideSlot::First, ClockMode::Timed));
+    assert!(matches!(form.first.clock, ClockForm::Timed { .. }));
+    form.apply(SetupEdit::SetClockInitial(SideSlot::First, "10".into()));
+    form.apply(SetupEdit::SetClockIncrement(SideSlot::First, "3".into()));
+    assert_eq!(
+        form.first.clock,
+        ClockForm::Timed {
+            initial_seconds: "10".into(),
+            increment_seconds: "3".into()
+        }
+    );
+    form.apply(SetupEdit::SetClockMode(
+        SideSlot::Second,
+        ClockMode::Timed,
+    ));
+    assert_eq!(
+        form.second.clock,
+        ClockForm::Timed {
+            initial_seconds: "180".into(),
+            increment_seconds: "2".into()
+        }
+    );
+    form.apply(SetupEdit::SetClockMode(
+        SideSlot::Second,
+        ClockMode::Unlimited,
+    ));
+    form.apply(SetupEdit::SetClockInitial(SideSlot::Second, "4".into()));
+    form.apply(SetupEdit::SetClockIncrement(SideSlot::Second, "4".into()));
+    assert_eq!(form.second.clock, ClockForm::Unlimited);
+    form.apply(SetupEdit::SetStartKind(StartKind::Standard));
+    form.apply(SetupEdit::SetStartKind(StartKind::Fen));
+    assert_eq!(form.start, StartForm::Fen(String::new()));
+    form.apply(SetupEdit::SetFen("fen text".into()));
+    assert_eq!(form.start, StartForm::Fen("fen text".into()));
+    form.apply(SetupEdit::SetStartKind(StartKind::Fen));
+    assert_eq!(form.start, StartForm::Fen("fen text".into()));
+    form.apply(SetupEdit::SetStartKind(StartKind::Standard));
+    assert_eq!(form.start, StartForm::Standard);
+    form.apply(SetupEdit::SetFen("ignored".into()));
+    assert_eq!(form.start, StartForm::Standard);
+    form.apply(SetupEdit::SetStartKind(StartKind::OpeningBook));
+    assert_eq!(form.start, StartForm::OpeningBook);
+    form.apply(SetupEdit::SetBookEnabled(false));
+    assert_eq!(form.book, BookForm::Disabled);
+    form.apply(SetupEdit::SetBookPath("ignored".into()));
+    assert_eq!(form.book, BookForm::Disabled);
+    form.apply(SetupEdit::SetBookEnabled(true));
+    assert_eq!(
+        form.book,
+        BookForm::Enabled {
+            path: String::new(),
+            max_plies: "40".into()
+        }
+    );
+    form.apply(SetupEdit::SetBookPath("book.bin".into()));
+    form.apply(SetupEdit::SetBookMaxPlies("8".into()));
+    form.apply(SetupEdit::SetBookEnabled(true));
+    assert_eq!(
+        form.book,
+        BookForm::Enabled {
+            path: "book.bin".into(),
+            max_plies: "8".into()
+        }
+    );
+    form.apply(SetupEdit::SetBookEnabled(false));
+    assert_eq!(form.book, BookForm::Disabled);
+    form.apply(SetupEdit::SetBookPath("ignored".into()));
+    form.apply(SetupEdit::SetBookMaxPlies("ignored".into()));
+    form.apply(SetupEdit::SetStartKind(StartKind::Fen));
+    form.apply(SetupEdit::SetBookEnabled(false));
+    assert_eq!(form.side(SideSlot::First).name, "New");
+}
+
+#[test]
+fn setup_form_explains_every_wrong_field_and_blocks_setup() {
+    let mut form = SetupForm::default();
+    assert!(form.problems().is_empty());
+    assert!(form.setup("2026.12.30".into()).is_ok());
+    assert!(form.settings().is_some());
+    assert!(form.setup(String::new()).is_err());
+
+    form.apply(SetupEdit::SetSideName(SideSlot::First, String::new()));
+    assert_eq!(
+        form.problems(),
+        vec![SetupError::new(SetupField::FirstPlayer, SetupProblem::EmptyName)]
+    );
+    assert!(form.settings().is_none());
+    assert!(form.setup("2026.12.30".into()).is_err());
+    form.apply(SetupEdit::SetSideName(SideSlot::First, "A\nB".into()));
+    assert_eq!(
+        form.problems()[0].problem,
+        SetupProblem::ControlCharacter
+    );
+    form.apply(SetupEdit::SetSideName(SideSlot::First, "Alice".into()));
+
+    form.apply(SetupEdit::SetClockInitial(SideSlot::Second, "x".into()));
+    assert_eq!(
+        form.problems(),
+        vec![SetupError::new(SetupField::SecondClock, SetupProblem::NotANumber)]
+    );
+    form.apply(SetupEdit::SetClockInitial(SideSlot::Second, "0".into()));
+    form.apply(SetupEdit::SetClockIncrement(SideSlot::Second, "0".into()));
+    assert!(matches!(
+        form.problems()[0].problem,
+        SetupProblem::InvalidClock(ClockError::InvalidControl)
+    ));
+    form.apply(SetupEdit::SetClockInitial(SideSlot::Second, "60".into()));
+    assert!(form.problems().is_empty());
+
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: None,
+    });
+    assert_eq!(
+        form.problems(),
+        vec![SetupError::new(
+            SetupField::FirstPlayer,
+            SetupProblem::EmptyEnginePath
+        )]
+    );
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/engine")),
+    });
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "0".into()));
+    assert_eq!(
+        form.problems()[0].problem,
+        SetupProblem::ZeroStrength
+    );
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "x".into()));
+    assert_eq!(form.problems()[0].problem, SetupProblem::NotANumber);
+    form.apply(SetupEdit::SetStrengthValue(
+        SideSlot::First,
+        "999999999999999999999".into(),
+    ));
+    assert_eq!(form.problems()[0].problem, SetupProblem::NumberTooLarge);
+    form.apply(SetupEdit::SetStrengthValue(
+        SideSlot::First,
+        "4294967296".into(),
+    ));
+    assert_eq!(form.problems()[0].problem, SetupProblem::NumberTooLarge);
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::TimeControl,
+    ));
+    assert!(form.problems().is_empty());
+    form.apply(SetupEdit::SetClockMode(
+        SideSlot::First,
+        ClockMode::Unlimited,
+    ));
+    assert_eq!(
+        form.problems(),
+        vec![SetupError::new(
+            SetupField::FirstClock,
+            SetupProblem::ClockRequiredForTimeControl
+        )]
+    );
+    form.apply(SetupEdit::SetClockMode(SideSlot::First, ClockMode::Timed));
+    assert!(form.problems().is_empty());
+
+    form.apply(SetupEdit::SetStartKind(StartKind::Fen));
+    form.apply(SetupEdit::SetFen("bad".into()));
+    assert_eq!(
+        form.problems(),
+        vec![SetupError::new(
+            SetupField::StartPosition,
+            SetupProblem::InvalidFen
+        )]
+    );
+    form.apply(SetupEdit::SetFen("8/8/8/8/8/8/8/K6k w - - 0 1".into()));
+    assert!(form.problems().is_empty());
+
+    form.apply(SetupEdit::SetStartKind(StartKind::OpeningBook));
+    assert_eq!(
+        form.problems(),
+        vec![SetupError::new(
+            SetupField::OpeningBook,
+            SetupProblem::MissingOpeningBook
+        )]
+    );
+    form.apply(SetupEdit::SetBookEnabled(true));
+    form.apply(SetupEdit::SetBookPath("book.bin".into()));
+    assert_eq!(
+        form.problems(),
+        vec![SetupError::new(
+            SetupField::StartPosition,
+            SetupProblem::BookDoesNotDefineStart
+        )]
+    );
+    form.apply(SetupEdit::SetStartKind(StartKind::Standard));
+    form.apply(SetupEdit::SetBookPath(String::new()));
+    assert_eq!(
+        form.problems()[0].problem,
+        SetupProblem::EmptyBookPath
+    );
+    form.apply(SetupEdit::SetBookPath("book.txt".into()));
+    assert_eq!(
+        form.problems()[0].problem,
+        SetupProblem::UnsupportedBookFormat
+    );
+    form.apply(SetupEdit::SetBookPath("book.pgn".into()));
+    assert_eq!(
+        form.problems()[0].problem,
+        SetupProblem::BookIsStartOnly
+    );
+    form.apply(SetupEdit::SetBookMaxPlies("x".into()));
+    assert_eq!(form.problems()[0].problem, SetupProblem::NotANumber);
+    form.apply(SetupEdit::SetBookMaxPlies("0".into()));
+    assert_eq!(form.problems()[0].problem, SetupProblem::ZeroMaxPlies);
+    form.apply(SetupEdit::SetBookMaxPlies(
+        "999999999999999999999".into(),
+    ));
+    assert_eq!(form.problems()[0].problem, SetupProblem::NumberTooLarge);
+    form.apply(SetupEdit::SetBookMaxPlies("4294967296".into()));
+    assert_eq!(form.problems()[0].problem, SetupProblem::NumberTooLarge);
+    form.apply(SetupEdit::SetBookMaxPlies("4".into()));
+    form.apply(SetupEdit::SetStartKind(StartKind::OpeningBook));
+    assert!(form.problems().is_empty());
+    assert!(form.settings().is_some());
+    assert!(form.setup("2026.12.30".into()).is_ok());
+    let mut multiple = form.clone();
+    multiple.apply(SetupEdit::SetSideName(SideSlot::First, String::new()));
+    multiple.apply(SetupEdit::SetClockInitial(SideSlot::Second, "x".into()));
+    multiple.apply(SetupEdit::SetFen("bad".into()));
+    let problems = multiple.problems();
+    assert_eq!(problems.len(), 2);
+    assert_eq!(problems[0].field, SetupField::FirstPlayer);
+    assert_eq!(problems[1].field, SetupField::SecondClock);
+    assert_eq!(
+        super::validate_form::parse_count(" 12 "),
+        Ok(12)
+    );
+    assert_eq!(
+        super::validate_form::parse_count(""),
+        Err(SetupProblem::NotANumber)
+    );
+}
+
+#[tokio::test]
+async fn snapshot_describes_board_moves_material_and_clocks() {
+    let setup = hvh_setup(timed(60_000, 0));
+    let mut game = hvh_game(setup, Timestamp(0)).await;
+    play(&mut game, "e2e4", Timestamp(1000));
+    play(&mut game, "d7d5", Timestamp(2000));
+    play(&mut game, "e4d5", Timestamp(3000));
+    let snap = game.snapshot(Timestamp(3500), false);
+    assert_eq!(snap.state, GameState::WhoseTurn(Color::Black));
+    assert_eq!(snap.white, PlayerSnapshot { name: "White".into(), engine: false });
+    assert_eq!(snap.black, PlayerSnapshot { name: "Black".into(), engine: false });
+    assert_eq!(
+        snap.moves,
+        vec![
+            MoveSnapshot { side: Color::White, number: 1, san: "e4".into() },
+            MoveSnapshot { side: Color::Black, number: 1, san: "d5".into() },
+            MoveSnapshot { side: Color::White, number: 2, san: "exd5".into() },
+        ]
+    );
+    assert_eq!(snap.last_move, Some((shakmaty::Square::E4, shakmaty::Square::D5)));
+    assert_eq!(snap.material, kingfisher_domain::count_material::MaterialPoints(1));
+    let white = snap.white_clock.clone().unwrap();
+    assert_eq!(white.remaining, Millis(58_000));
+    assert_eq!(white.text, "00:58.0");
+    assert!(!white.low && !white.active);
+    let black = snap.black_clock.clone().unwrap();
+    assert_eq!(black.remaining, Millis(58_500));
+    assert_eq!(black.text, "00:58.5");
+    assert!(!black.low && black.active);
+    assert_eq!(snap.next_clock_change, Some(Millis(1)));
+    assert_eq!(snap.bottom, Color::White);
+    assert_eq!(snap.top(), Color::Black);
+    assert_eq!(snap.premove, None);
+    assert!(!snap.premove_allowed);
+    assert!(snap.can_take_back);
+    assert_eq!(snap.resign_side, Some(Color::Black));
+    let flipped = game.snapshot(Timestamp(3500), true);
+    assert_eq!(flipped.bottom, Color::Black);
+    assert_eq!(flipped.top(), Color::White);
+    game.resign(Color::Black, Timestamp(4000)).unwrap();
+    let over = game.snapshot(Timestamp(10_000), false);
+    assert_eq!(
+        over.state,
+        GameState::Over(GameResult::WhiteWins(WinReason::Resignation))
+    );
+    assert_eq!(over.white_clock.unwrap().remaining, Millis(58_000));
+    assert_eq!(over.black_clock.unwrap().remaining, Millis(58_000));
+    assert_eq!(over.next_clock_change, None);
+    assert!(!over.can_take_back);
+    assert_eq!(over.resign_side, None);
+    game.close().await;
+}
+
+#[tokio::test]
+async fn snapshot_marks_low_time_and_freezes_clocks_on_flag_fall() {
+    let setup = hvh_setup(timed(3_000, 1_000));
+    let mut game = hvh_game(setup, Timestamp(0)).await;
+    let before = game.snapshot(Timestamp(0), false);
+    let white = before.white_clock.clone().unwrap();
+    assert_eq!(white.text, "00:03.0");
+    assert!(white.low && white.active);
+    assert_eq!(white.remaining, Millis(3_000));
+    let black_before = before.black_clock.unwrap();
+    assert_eq!(black_before.remaining, Millis(3_000));
+    assert!(!black_before.active);
+    assert_eq!(before.next_clock_change, Some(Millis(1)));
+    game.tick(Timestamp(3_000)).unwrap();
+    let after = game.snapshot(Timestamp(5_000), false);
+    assert_eq!(
+        after.state,
+        GameState::Over(GameResult::BlackWins(WinReason::Timeout))
+    );
+    let white = after.white_clock.unwrap();
+    assert_eq!(white.remaining, Millis(0));
+    assert_eq!(white.text, "00:00.0");
+    assert!(white.low && !white.active);
+    assert_eq!(after.black_clock.unwrap().remaining, Millis(3_000));
+    assert_eq!(after.next_clock_change, None);
+    game.close().await;
+}
+
+#[tokio::test]
+async fn snapshot_of_person_against_engine_uses_person_bottom_and_premove() {
+    let engine = FakeEngine::new();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    engine.push_search(FakeSearch::Wait(rx));
+    let setup = game_setup(
+        engine_side("Stockfish", Strength::Depth(5), timed(60_000, 0)),
+        human_side("Alice", timed(60_000, 0)),
+    );
+    let mut game = TestGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    engine.wait_searches(1).await;
+    let snap = game.snapshot(Timestamp(1500), false);
+    assert_eq!(
+        snap.state,
+        GameState::EngineThinking {
+            side: Color::White,
+            paused: None
+        }
+    );
+    assert_eq!(snap.white, PlayerSnapshot { name: "Stockfish".into(), engine: true });
+    assert_eq!(snap.black, PlayerSnapshot { name: "Alice".into(), engine: false });
+    assert_eq!(snap.bottom, Color::Black);
+    assert!(snap.premove_allowed);
+    assert_eq!(snap.resign_side, Some(Color::Black));
+    let white = snap.white_clock.unwrap();
+    assert_eq!(white.remaining, Millis(58_500));
+    assert!(white.active);
+    assert_eq!(snap.next_clock_change, Some(Millis(1)));
+    game.set_premove(uci("e7e5")).unwrap();
+    assert_eq!(game.snapshot(Timestamp(1500), false).premove, Some(uci("e7e5")));
+    drop(tx);
+    let reply = game.next_background().await.unwrap();
+    game.apply_background(reply, Timestamp(2000)).unwrap();
+    let failed = game.snapshot(Timestamp(3000), true);
+    assert_eq!(
+        failed.state,
+        GameState::EngineThinking {
+            side: Color::White,
+            paused: Some(EngineFailure::Engine(EngineError::Silent))
+        }
+    );
+    assert!(!failed.premove_allowed);
+    assert_eq!(failed.bottom, Color::White);
+    assert_eq!(failed.next_clock_change, None);
+    let white_failed = failed.white_clock.unwrap();
+    assert_eq!(white_failed.remaining, Millis(58_000));
+    assert!(!white_failed.active);
+    game.close().await;
+}
+
+#[tokio::test]
+async fn snapshot_of_two_engines_is_white_bottom_and_rejects_premoves() {
+    let engine = FakeEngine::new();
+    let (_tx, rx) = tokio::sync::oneshot::channel();
+    engine.push_search(FakeSearch::Wait(rx));
+    let setup = game_setup(
+        engine_side("Alpha", Strength::Depth(1), timed(60_000, 0)),
+        engine_side("Beta", Strength::Depth(1), timed(60_000, 0)),
+    );
+    let game = TestGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    engine.wait_searches(1).await;
+    let snap = game.snapshot(Timestamp(500), false);
+    assert!(snap.white.engine && snap.black.engine);
+    assert_eq!(snap.bottom, Color::White);
+    assert!(!snap.premove_allowed);
+    assert_eq!(snap.resign_side, Some(Color::White));
+    game.close().await;
+}
+
+#[tokio::test]
+async fn rematch_keeps_settings_and_swaps_random_colours() {
+    let first = human_side("First", timed(60_000, 0));
+    let second = human_side("Second", timed(30_000, 2_000));
+    let mut setup = game_setup(first.clone(), second.clone());
+    setup.start = StartChoice::Fen("8/8/8/8/8/8/8/K6k w - - 0 1".into());
+    for colours in [ColourChoice::FirstWhite, ColourChoice::FirstBlack] {
+        setup.colours = colours;
+        let game = hvh_game(setup.clone(), Timestamp(0)).await;
+        let rematch = game.rematch_setup("2026.12.31".into());
+        assert_eq!(rematch.colours, colours);
+        assert_eq!(rematch.start, setup.start);
+        assert_eq!(rematch.book, setup.book);
+        assert_eq!(rematch.date, "2026.12.31");
+        let mut random = RandomSource::seeded(1);
+        let before = resolve_setup(setup.clone(), &mut random);
+        let mut random = RandomSource::seeded(1);
+        let after = resolve_setup(rematch, &mut random);
+        assert_eq!(after.white.name, before.white.name);
+        assert_eq!(after.black.name, before.black.name);
+        assert_eq!(after.white.clock, before.white.clock);
+        game.close().await;
+    }
+    for (word, first_white) in [(0, true), (1, false)] {
+        let mut random_setup = setup.clone();
+        random_setup.colours = ColourChoice::Random;
+        let deps = PlayDeps::new(
+            Arc::new(NoopLauncher),
+            Arc::new(FakeBooks::default()),
+            tokio::runtime::Handle::current(),
+            RandomSource::from_rng(FixedRandom::new([word])),
+        );
+        let game = TestGame::start(random_setup, deps, Timestamp(0)).await.unwrap();
+        let before = game.snapshot(Timestamp(0), false);
+        let rematch = game.rematch_setup("2026.12.31".into());
+        assert_eq!(
+            rematch.colours,
+            if first_white {
+                ColourChoice::FirstBlack
+            } else {
+                ColourChoice::FirstWhite
+            }
+        );
+        let mut random = RandomSource::seeded(1);
+        let after = resolve_setup(rematch, &mut random);
+        assert_eq!(after.white.name, before.black.name);
+        assert_eq!(after.black.name, before.white.name);
+        let expected = if first_white {
+            timed(30_000, 2_000)
+        } else {
+            timed(60_000, 0)
+        };
+        assert_eq!(after.white.clock, expected);
+        game.close().await;
+    }
 }

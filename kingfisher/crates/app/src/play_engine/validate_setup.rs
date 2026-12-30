@@ -25,6 +25,38 @@ pub(super) fn validate_setup(setup: &GameSetup) -> Result<(), SetupError> {
     Ok(())
 }
 
+/// Checks one field of `setup` on its own.
+pub(super) fn validate_setup_field(
+    setup: &GameSetup,
+    field: SetupField,
+) -> Result<(), SetupError> {
+    match field {
+        SetupField::FirstPlayer => validate_side(SetupField::FirstPlayer, &setup.first),
+        SetupField::SecondPlayer => validate_side(SetupField::SecondPlayer, &setup.second),
+        SetupField::FirstClock => validate_clock_field(setup, SetupField::FirstClock),
+        SetupField::SecondClock => validate_clock_field(setup, SetupField::SecondClock),
+        SetupField::StartPosition => validate_start(setup),
+        SetupField::OpeningBook => validate_book(setup),
+        SetupField::Date => validate_date(&setup.date),
+    }
+}
+
+fn validate_clock_field(setup: &GameSetup, field: SetupField) -> Result<(), SetupError> {
+    let (clock, other) = match field {
+        SetupField::FirstClock => (&setup.first.clock, &setup.second.player),
+        _ => (&setup.second.clock, &setup.first.player),
+    };
+    validate_clock(field, clock)?;
+    let owner = match field {
+        SetupField::FirstClock => &setup.first.player,
+        _ => &setup.second.player,
+    };
+    if matches!(clock, TimeControl::Unlimited) && (needs_clocks(owner) || needs_clocks(other)) {
+        return Err(clock_needed(field));
+    }
+    Ok(())
+}
+
 fn validate_side(field: SetupField, side: &SideSetup) -> Result<(), SetupError> {
     validate_name(field, &side.name)?;
     match &side.player {

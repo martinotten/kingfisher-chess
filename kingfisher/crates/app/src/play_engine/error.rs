@@ -68,6 +68,12 @@ pub enum SetupProblem {
     /// A fixed depth, node count or move time is zero.
     #[error("the engine strength must be positive")]
     ZeroStrength,
+    /// A form field is not a whole or decimal number.
+    #[error("the value is not a number")]
+    NotANumber,
+    /// A form field is too large for its unit.
+    #[error("the number is too large")]
+    NumberTooLarge,
     /// A clock cannot be used by the clock rules.
     #[error("the clock is invalid: {0}")]
     InvalidClock(ClockError),

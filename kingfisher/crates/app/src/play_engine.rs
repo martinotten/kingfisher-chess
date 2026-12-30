@@ -30,9 +30,12 @@ mod collect_events;
 mod compute_book_hash;
 mod create_game;
 mod create_start;
+mod describe_clock;
 mod describe_game;
 mod describe_setup;
+mod describe_snapshot;
 mod edit_move_tree;
+mod edit_setup;
 mod error;
 mod play_game;
 mod play_move;
@@ -43,6 +46,7 @@ mod run_clock;
 mod run_engine_worker;
 mod run_game;
 mod undo_moves;
+mod validate_form;
 mod validate_setup;
 
 pub use choose_book_move::{choose_book_move, polyglot_book_moves};
@@ -55,9 +59,18 @@ pub use describe_game::{
     EngineFailureChoice, EngineReply, GameEvent, GameResult, GameState, GameUpdate, SearchToken,
     Takeback, WinReason,
 };
+pub use describe_clock::ClockFace;
 pub use describe_setup::{
     BookFormat, BookSetup, ColourChoice, EnginePlayer, GameSetup, SidePlayer, SideSetup,
     StartChoice, Strength,
+};
+pub use describe_snapshot::{
+    EngineChoice, GameSnapshot, MoveSnapshot, PlayScreen, PlaySessionId, PlaySnapshot,
+    PlayerSnapshot,
+};
+pub use edit_setup::{
+    BookForm, ClockForm, ClockMode, PlayerForm, SetupEdit, SetupForm, SideForm, SideSlot,
+    StartForm, StartKind, StrengthForm, StrengthKind,
 };
 pub use error::{BookEntryProblem, BookError, PlayError, SetupError, SetupField, SetupProblem};
 pub use play_game::{PlayDeps, PlayGame};
