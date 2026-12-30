@@ -13,10 +13,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use kingfisher_app::practice_openings::{
-    Color, PositionKey, PracticeError, PracticeStore, ProgressLoad, RepertoireProgress,
-    RepertoireRef,
+    PositionKey, PracticeError, PracticeStore, ProgressLoad, RepertoireProgress, RepertoireRef,
 };
 use kingfisher_domain::parse_pgn::decode_text;
+use shakmaty::Color;
 
 /// Stores progress files atomically inside one profile folder.
 pub struct FilePracticeStore {

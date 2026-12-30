@@ -1,0 +1,19 @@
+//! Journeys through the whole program: real window code, files, jobs and engine processes.
+//!
+//! Each journey starts the program on its own profile, acts through keys and clicks, and checks
+//! what a person would find afterwards: the window and the files. A flow counts as built in only
+//! when a journey uses it.
+
+#![allow(
+    clippy::disallowed_methods,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "journeys seed and read real files and stop at the first broken step"
+)]
+
+mod drive_program;
+mod play_uci_engine;
+
+mod keep_changes_from_outside;
+mod keep_work_when_saving_fails;
+mod resume_after_restart;

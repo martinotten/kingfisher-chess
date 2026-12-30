@@ -9,6 +9,7 @@ allow-indexing-slicing-in-tests = true
 allow-dbg-in-tests = true
 
 disallowed-methods = [
+  { path = "gpui::Window::viewport_size", reason = "a view lays itself out by its own bounds" },
   { path = "std::process::Command::new", reason = "processes start only in engine" },
   { path = "tokio::process::Command::new", reason = "processes start only in engine", allow-invalid = true },
   { path = "tokio::runtime::Runtime::new", reason = "runtimes are created only in desktop", allow-invalid = true },

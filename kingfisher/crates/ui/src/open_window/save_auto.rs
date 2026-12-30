@@ -52,7 +52,10 @@ impl Workspace {
     }
 
     pub(super) fn tick_auto_save(&mut self, cx: &mut Context<Self>) {
-        if !self.saving.auto_save_setting.enabled || !self.init_done {
+        if !self.saving.auto_save_setting.enabled
+            || !self.init_done
+            || self.dialogs.dialog.is_some()
+        {
             return;
         }
         let now = self.services.now();

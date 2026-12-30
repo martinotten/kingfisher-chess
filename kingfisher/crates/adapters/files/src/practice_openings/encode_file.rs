@@ -3,10 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use kingfisher_app::practice_openings::{
-    Color, PROGRESS_VERSION, PracticeError, RepertoireProgress, RepertoireRef,
+    PROGRESS_VERSION, PracticeError, RepertoireProgress, RepertoireRef,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use shakmaty::Color;
 
 const FILE_PREFIX: &str = "practice-openings-";
 const FILE_SUFFIX: &str = ".json";
