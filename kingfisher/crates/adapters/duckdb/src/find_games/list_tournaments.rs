@@ -26,12 +26,21 @@ pub(crate) fn run_tournaments(
 ) -> Result<TournamentPage, FindGamesError> {
     check_cancel(cancel)?;
     let search = open_search(&request.database)?;
+    run_tournaments_with_search(&search, request, cancel)
+}
+
+pub(crate) fn run_tournaments_with_search(
+    search: &SearchDatabase,
+    request: &ListTournamentsRequest,
+    cancel: &Cancel,
+) -> Result<TournamentPage, FindGamesError> {
+    check_cancel(cancel)?;
     crate::filter_games::interruptible(
         &search.connection,
         cancel,
         || {
-            let total = count_tournaments(&search, request, cancel)?;
-            let rows = query_tournaments(&search, request, cancel)?;
+            let total = count_tournaments(search, request, cancel)?;
+            let rows = query_tournaments(search, request, cancel)?;
             let next = rows
                 .last()
                 .filter(|_| rows.len() == request.limit)

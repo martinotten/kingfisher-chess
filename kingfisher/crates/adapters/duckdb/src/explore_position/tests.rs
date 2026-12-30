@@ -577,3 +577,14 @@ fn direct_queries_report_parameter_errors_and_cancellation() {
     );
     assert!(matches!(outcome, Err(ExplorePositionError::Cancelled)));
 }
+
+#[test]
+fn start_scan_uses_workers_only_when_worthwhile() {
+    use super::scan_start::use_parallel_start;
+
+    assert!(!use_parallel_start(0, 1_000));
+    assert!(!use_parallel_start(1, 1_000));
+    assert!(!use_parallel_start(5, 255));
+    assert!(use_parallel_start(2, 256));
+    assert!(use_parallel_start(5, 257));
+}
