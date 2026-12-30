@@ -441,3 +441,11 @@ rule = "Review dates come from one FSRS scheduler."
 users = [
     "app::practice_openings",
 ]
+
+[[shared]]
+module = "domain::compare_position"
+rule = "Two positions are the same for repetition and transposition in one way."
+users = [
+    "app::play_engine",
+    "app::practice_openings",
+]

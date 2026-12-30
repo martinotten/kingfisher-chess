@@ -4,26 +4,30 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use kingfisher_app::practice_openings::{PracticeError, RepertoireProgress};
+use kingfisher_app::practice_openings::{PracticeError, RepertoireProgress, RepertoireRef};
 
 use crate::write_atomically::{Expected, WriteError, write_atomically};
 
 use super::FilePracticeStore;
-use super::encode_file::{encode, progress_path};
+use super::encode_file::{Decoded, decode, encode, progress_path};
 
 pub(super) fn save(
     store: &FilePracticeStore,
-    path: &Path,
-    pgn: &str,
+    repertoire: RepertoireRef<'_>,
     progress: &RepertoireProgress,
 ) -> Result<(), PracticeError> {
     let _guard = store.lock();
+    let target = progress_path(&store.profile_dir, repertoire.path, repertoire.color);
+    if let Ok(bytes) = fs::read(&target)
+        && let Decoded::Newer(_) = decode(&bytes)
+    {
+        return Ok(());
+    }
     fs::create_dir_all(&store.profile_dir).map_err(|source| PracticeError::Write {
         path: store.profile_dir.clone(),
         source,
     })?;
-    let target = progress_path(&store.profile_dir, path);
-    let bytes = encode(path, pgn, progress)?;
+    let bytes = encode(repertoire, progress)?;
     write_atomically(&target, &bytes, Expected::Any)
         .map(|_| ())
         .map_err(|error| map_write_error(&target, error))

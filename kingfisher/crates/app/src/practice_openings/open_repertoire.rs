@@ -2,14 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
-use kingfisher_domain::schedule_review::Timestamp;
 use shakmaty::Color;
 
 use super::error::PracticeError;
 use super::play_session::{PracticeSession, SessionOptions};
-use super::port::{PracticeNotice, PracticeStore};
+use super::port::{PracticeNotice, PracticeStore, RepertoireRef};
 use super::read_repertoire::{PositionKey, Repertoire};
-use super::schedule_progress::RepertoireProgress;
+use super::schedule_progress::{PracticeTime, RepertoireProgress};
 
 /// A repertoire loaded with its stored progress and any storage notice.
 #[derive(Clone, Debug)]
@@ -22,6 +21,7 @@ pub struct OpenedRepertoire {
     pub notice: Option<PracticeNotice>,
     path: PathBuf,
     pgn: String,
+    store_progress: bool,
 }
 
 impl OpenedRepertoire {
@@ -34,8 +34,9 @@ impl OpenedRepertoire {
         path: &Path,
         color: Color,
         store: &dyn PracticeStore,
-        now: Timestamp,
+        time: impl Into<PracticeTime>,
     ) -> Result<Self, PracticeError> {
+        let time = time.into();
         let pgn = store.read_repertoire(path)?;
         let repertoire = Repertoire::from_pgn(&pgn, color);
         let keys: Vec<PositionKey> = repertoire
@@ -43,15 +44,22 @@ impl OpenedRepertoire {
             .iter()
             .map(|card| card.key.clone())
             .collect();
-        let load = store.load_progress(path, &pgn, &keys)?;
+        let reference = RepertoireRef {
+            path,
+            pgn: &pgn,
+            color,
+        };
+        let load = store.load_progress(reference, &keys)?;
+        let store_progress = load.is_writable();
         let mut progress = load.progress;
-        progress.sync(repertoire.cards(), now);
+        progress.sync(repertoire.cards(), time);
         Ok(Self {
             repertoire,
             progress,
             notice: load.notice,
             path: path.to_path_buf(),
             pgn,
+            store_progress,
         })
     }
 
@@ -66,11 +74,21 @@ impl OpenedRepertoire {
     }
 
     /// Starts a session with a copy of the opened repertoire and progress.
-    pub fn start_session(&self, options: SessionOptions, now: Timestamp) -> PracticeSession {
-        PracticeSession::start(self.repertoire.clone(), self.progress.clone(), options, now)
+    pub fn start_session(
+        &self,
+        options: SessionOptions,
+        time: impl Into<PracticeTime>,
+    ) -> PracticeSession {
+        PracticeSession::start(
+            self.repertoire.clone(),
+            self.progress.clone(),
+            options,
+            time,
+        )
     }
 
-    /// Stores `progress` for this repertoire under its path.
+    /// Stores `progress` for this repertoire, unless the stored file belongs
+    /// to a newer version and must stay untouched.
     ///
     /// # Errors
     ///
@@ -80,6 +98,14 @@ impl OpenedRepertoire {
         store: &dyn PracticeStore,
         progress: &RepertoireProgress,
     ) -> Result<(), PracticeError> {
-        store.save_progress(&self.path, &self.pgn, progress)
+        if !self.store_progress {
+            return Ok(());
+        }
+        let reference = RepertoireRef {
+            path: &self.path,
+            pgn: &self.pgn,
+            color: self.repertoire.color(),
+        };
+        store.save_progress(reference, progress)
     }
 }

@@ -1,4 +1,4 @@
-//! Loads stored progress and follows a repertoire whose file was renamed.
+//! Loads stored progress and follows a renamed repertoire file.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -6,7 +6,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use kingfisher_app::practice_openings::{
-    PositionKey, PracticeError, PracticeNotice, ProgressLoad, RepertoireProgress,
+    Color, PositionKey, PracticeError, PracticeNotice, ProgressLoad, RepertoireProgress,
+    RepertoireRef,
 };
 
 use super::FilePracticeStore;
@@ -15,16 +16,21 @@ use super::move_aside::{Reason, quarantine};
 
 pub(super) fn load(
     store: &FilePracticeStore,
-    path: &Path,
-    pgn: &str,
+    repertoire: RepertoireRef<'_>,
     keys: &[PositionKey],
 ) -> Result<ProgressLoad, PracticeError> {
     let _guard = store.lock();
-    let target = progress_path(&store.profile_dir, path);
+    let target = progress_path(&store.profile_dir, repertoire.path, repertoire.color);
     match fs::read(&target) {
-        Ok(bytes) => read_existing(&target, &bytes),
+        Ok(bytes) => read_existing(&target, &bytes, repertoire.color),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            adopt_other_file(store, &target, &content_hash(pgn), keys)
+            let query = CandidateQuery {
+                target: &target,
+                content: &content_hash(repertoire.pgn),
+                color: repertoire.color,
+                keys,
+            };
+            adopt_other_file(store, &query)
         }
         Err(source) => Err(PracticeError::Read {
             path: target,
@@ -33,24 +39,24 @@ pub(super) fn load(
     }
 }
 
-fn read_existing(target: &Path, bytes: &[u8]) -> Result<ProgressLoad, PracticeError> {
+fn read_existing(target: &Path, bytes: &[u8], color: Color) -> Result<ProgressLoad, PracticeError> {
     match decode(bytes) {
-        Decoded::Current { progress, .. } => Ok(ProgressLoad {
+        Decoded::Current {
+            color: stored_color,
+            progress,
+            ..
+        } if stored_color == color => Ok(ProgressLoad {
             progress,
             notice: None,
         }),
-        Decoded::Newer(version) => {
-            let backup = quarantine(target, Reason::Newer(version))?;
-            Ok(ProgressLoad {
-                progress: RepertoireProgress::default(),
-                notice: Some(PracticeNotice::NewerVersion {
-                    path: target.to_path_buf(),
-                    version,
-                    backup,
-                }),
-            })
-        }
-        Decoded::Invalid => {
+        Decoded::Newer(version) => Ok(ProgressLoad {
+            progress: RepertoireProgress::default(),
+            notice: Some(PracticeNotice::NewerVersion {
+                path: target.to_path_buf(),
+                version,
+            }),
+        }),
+        Decoded::Current { .. } | Decoded::Invalid => {
             let backup = quarantine(target, Reason::Unreadable)?;
             Ok(ProgressLoad {
                 progress: RepertoireProgress::default(),
@@ -70,19 +76,21 @@ pub(super) struct Candidate {
     pub(super) overlap: usize,
 }
 
+pub(super) struct CandidateQuery<'a> {
+    pub(super) target: &'a Path,
+    pub(super) content: &'a str,
+    pub(super) color: Color,
+    pub(super) keys: &'a [PositionKey],
+}
+
 pub(super) fn adopt_other_file(
     store: &FilePracticeStore,
-    target: &Path,
-    wanted_content: &str,
-    keys: &[PositionKey],
+    query: &CandidateQuery<'_>,
 ) -> Result<ProgressLoad, PracticeError> {
-    let candidates = match scan_candidates(store, target, wanted_content, keys) {
+    let candidates = match scan_candidates(store, query) {
         Ok(candidates) => candidates,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(ProgressLoad {
-                progress: RepertoireProgress::default(),
-                notice: None,
-            });
+            return Ok(empty_load());
         }
         Err(source) => {
             return Err(PracticeError::Read {
@@ -92,13 +100,10 @@ pub(super) fn adopt_other_file(
         }
     };
     let Some(best) = pick_candidate(candidates) else {
-        return Ok(ProgressLoad {
-            progress: RepertoireProgress::default(),
-            notice: None,
-        });
+        return Ok(empty_load());
     };
     let source_path = best.path.clone();
-    fs::rename(&source_path, target).map_err(|source| PracticeError::Backup {
+    fs::rename(&source_path, query.target).map_err(|source| PracticeError::Backup {
         path: source_path,
         source,
     })?;
@@ -108,13 +113,18 @@ pub(super) fn adopt_other_file(
     })
 }
 
+fn empty_load() -> ProgressLoad {
+    ProgressLoad {
+        progress: RepertoireProgress::default(),
+        notice: None,
+    }
+}
+
 pub(super) fn scan_candidates(
     store: &FilePracticeStore,
-    target: &Path,
-    wanted_content: &str,
-    keys: &[PositionKey],
+    query: &CandidateQuery<'_>,
 ) -> io::Result<Vec<Candidate>> {
-    let wanted: BTreeSet<&PositionKey> = keys.iter().collect();
+    let wanted: BTreeSet<&PositionKey> = query.keys.iter().collect();
     let mut paths: Vec<PathBuf> = Vec::new();
     for entry in fs::read_dir(&store.profile_dir)? {
         let entry = entry?;
@@ -122,7 +132,7 @@ pub(super) fn scan_candidates(
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if path != target && is_progress_file_name(&name) {
+        if path != query.target && is_progress_file_name(&name) {
             paths.push(path);
         }
     }
@@ -132,24 +142,40 @@ pub(super) fn scan_candidates(
         let Ok(bytes) = fs::read(&path) else {
             continue;
         };
-        let Decoded::Current { content, progress } = decode(&bytes) else {
+        let Decoded::Current {
+            source,
+            color: stored_color,
+            content,
+            progress,
+        } = decode(&bytes)
+        else {
             continue;
         };
+        if stored_color != query.color || !old_source_is_gone(&source) {
+            continue;
+        }
         let overlap = progress
             .cards
             .keys()
             .filter(|key| wanted.contains(key))
             .count();
-        if content == wanted_content || overlap > 0 {
+        let smaller = progress.cards.len().min(query.keys.len());
+        let matches_content = content == query.content;
+        let enough_overlap = smaller > 0 && overlap.saturating_mul(2) >= smaller;
+        if matches_content || enough_overlap {
             candidates.push(Candidate {
                 path,
                 progress,
-                matches_content: content == wanted_content,
+                matches_content,
                 overlap,
             });
         }
     }
     Ok(candidates)
+}
+
+fn old_source_is_gone(source: &str) -> bool {
+    !source.is_empty() && fs::symlink_metadata(Path::new(source)).is_err()
 }
 
 pub(super) fn pick_candidate(candidates: Vec<Candidate>) -> Option<Candidate> {

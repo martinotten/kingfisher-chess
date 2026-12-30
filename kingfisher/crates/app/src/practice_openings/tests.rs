@@ -8,6 +8,7 @@ use shakmaty::{Chess, Color, Move, Position};
 
 use super::read_repertoire::synthetic_cards;
 use super::*;
+use crate::practice_openings::{RepertoireRef, UtcOffset};
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
@@ -85,7 +86,7 @@ fn cycles_terminate_when_building_cards_and_coverage() {
 }
 
 #[test]
-fn progress_sync_keeps_unchanged_cards_and_prunes_removed_ones() {
+fn progress_sync_keeps_unchanged_and_temporarily_missing_cards() {
     let rep = repertoire("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6", Color::White);
     let now = Timestamp(1_000_000);
     let mut progress = synced_progress(&rep, now);
@@ -97,8 +98,8 @@ fn progress_sync_keeps_unchanged_cards_and_prunes_removed_ones() {
     let shortened = repertoire("1. e4 e5 2. Nf3", Color::White);
     progress.sync(shortened.cards(), Timestamp(now.0 + 1));
     assert_eq!(progress.card(&first).unwrap().review, saved.review);
-    assert_eq!(progress.cards.len(), shortened.cards().len());
-    assert!(progress.card(&rep.cards()[2].key).is_none());
+    assert_eq!(progress.cards.len(), rep.cards().len());
+    assert!(progress.card(&rep.cards()[2].key).is_some());
     let mut other_position = Chess::default();
     let d4 = other_position
         .legal_moves()
@@ -135,10 +136,11 @@ fn record_review_counts_new_cards_per_day_and_resets_when_clock_moves_back() {
 
 #[test]
 fn day_boundaries_and_card_states_are_derived_without_a_clock() {
-    assert_eq!(day_of(Timestamp(-1)), -1);
-    assert_eq!(day_of(Timestamp(DAY - 1)), 0);
-    assert_eq!(day_of(Timestamp(DAY)), 1);
-    assert_eq!(day_of(Timestamp(DAY + 23 * 60 * 60 * 1000)), 1);
+    let utc = UtcOffset::utc();
+    assert_eq!(day_of(Timestamp(-1), utc), -1);
+    assert_eq!(day_of(Timestamp(DAY - 1), utc), 0);
+    assert_eq!(day_of(Timestamp(DAY), utc), 1);
+    assert_eq!(day_of(Timestamp(DAY + 23 * 60 * 60 * 1000), utc), 1);
     assert!(is_new(&new_card(Timestamp(0))));
     assert!(!is_due(&new_card(Timestamp(0)), Timestamp(100)));
     let mut learned = new_card(Timestamp(0));
@@ -155,7 +157,7 @@ fn reviewed_progress(rep: &Repertoire) -> RepertoireProgress {
     let second = rep.cards()[1].key.clone();
     let third = rep.cards()[2].key.clone();
     progress
-        .record_review(&second, ReviewGrade::Good, now)
+        .record_review(&second, ReviewGrade::Easy, now)
         .unwrap();
     progress
         .record_review(&third, ReviewGrade::Again, Timestamp(100))
@@ -173,7 +175,7 @@ fn stats_count_due_learned_new_and_difficult_lines() {
     let third = rep.cards()[2].key.clone();
     let stats = progress.stats(&rep, Timestamp(1000), DailyLimit(3));
     assert_eq!(stats.total, 3);
-    assert_eq!(stats.learned, 2);
+    assert_eq!(stats.learned, 1);
     assert_eq!(stats.due_today, 0);
     assert_eq!(stats.new_available, 1);
     assert!(stats.next_due.is_some());
@@ -190,13 +192,13 @@ fn stats_count_due_learned_new_and_difficult_lines() {
 fn stats_show_due_cards_and_ignore_cards_without_progress() {
     let rep = repertoire("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6", Color::White);
     let progress = reviewed_progress(&rep);
-    let later = progress.stats(&rep, Timestamp(100_000_000), DailyLimit(5));
+    let later = progress.stats(&rep, Timestamp(100_000_000_000), DailyLimit(5));
     assert_eq!(later.due_today, 2);
     assert_eq!(later.new_available, 1);
     assert!(later.next_due.is_none());
     let mut broken = progress;
     broken.cards.remove(&rep.cards()[0].key);
-    assert_eq!(broken.stats(&rep, Timestamp(0), DailyLimit(20)).learned, 2);
+    assert_eq!(broken.stats(&rep, Timestamp(0), DailyLimit(20)).learned, 1);
 }
 
 #[test]
@@ -561,8 +563,7 @@ impl PracticeStore for MemoryPracticeStore {
 
     fn load_progress(
         &self,
-        _path: &Path,
-        _pgn: &str,
+        _repertoire: RepertoireRef<'_>,
         _keys: &[PositionKey],
     ) -> Result<ProgressLoad, PracticeError> {
         Ok(ProgressLoad {
@@ -573,8 +574,7 @@ impl PracticeStore for MemoryPracticeStore {
 
     fn save_progress(
         &self,
-        _path: &Path,
-        _pgn: &str,
+        _repertoire: RepertoireRef<'_>,
         progress: &RepertoireProgress,
     ) -> Result<(), PracticeError> {
         *self.saved.lock().unwrap() = Some(progress.clone());
@@ -689,10 +689,10 @@ fn stats_choose_the_earliest_future_due_time() {
     let first = rep.cards()[0].key.clone();
     let second = rep.cards()[1].key.clone();
     progress
-        .record_review(&first, ReviewGrade::Good, Timestamp(10))
+        .record_review(&first, ReviewGrade::Easy, Timestamp(10))
         .unwrap();
     progress
-        .record_review(&second, ReviewGrade::Good, Timestamp(1000))
+        .record_review(&second, ReviewGrade::Easy, Timestamp(1000))
         .unwrap();
     let stats = progress.stats(&rep, Timestamp(11), DailyLimit(20));
     assert_eq!(stats.learned, 2);
@@ -813,4 +813,156 @@ fn due_cards_with_equal_due_times_keep_repertoire_order() {
         Timestamp(100 * DAY),
     );
     assert_eq!(current_key(&session), second);
+}
+
+#[test]
+fn hint_levels_select_easy_hard_and_again_review_grades() {
+    let rep = repertoire("1. e4 e5 2. Nf3 *", Color::White);
+    let key = rep.cards()[0].key.clone();
+    let run = |hints: usize| {
+        let mut session = PracticeSession::start(
+            rep.clone(),
+            RepertoireProgress::default(),
+            SessionOptions::default(),
+            Timestamp(0),
+        );
+        for _ in 0..hints {
+            let _ = session.next_hint();
+        }
+        let move_value = rep.cards()[0].expected[0].chess_move;
+        session.answer(&move_value, Timestamp(0)).unwrap();
+        session.progress().card(&key).unwrap().review.clone()
+    };
+    assert_eq!(run(0).state, CardState::Review);
+    assert_eq!(run(1).state, CardState::Learning);
+    assert_eq!(run(2).state, CardState::Learning);
+    let three = run(3);
+    assert_eq!(three.state, CardState::Learning);
+    assert!(three.due < run(1).due);
+}
+
+#[test]
+fn learned_counts_only_scheduler_review_and_relearning_states() {
+    let rep = repertoire("1. e4 *", Color::White);
+    let key = rep.cards()[0].key.clone();
+    let learned = |grade: ReviewGrade| {
+        let mut progress = RepertoireProgress::new();
+        progress.sync(rep.cards(), Timestamp(0));
+        progress.record_review(&key, grade, Timestamp(0)).unwrap();
+        progress.stats(&rep, Timestamp(1), DailyLimit(20)).learned
+    };
+    assert_eq!(learned(ReviewGrade::Good), 0);
+    assert_eq!(learned(ReviewGrade::Again), 0);
+    assert_eq!(learned(ReviewGrade::Easy), 1);
+    let mut relearn = RepertoireProgress::new();
+    relearn.sync(rep.cards(), Timestamp(0));
+    relearn
+        .record_review(&key, ReviewGrade::Easy, Timestamp(0))
+        .unwrap();
+    relearn
+        .record_review(&key, ReviewGrade::Again, Timestamp(1))
+        .unwrap();
+    assert_eq!(relearn.stats(&rep, Timestamp(2), DailyLimit(20)).learned, 1);
+}
+
+#[test]
+fn whole_line_non_due_cards_do_not_change_schedule_and_extra_new_cards_end_line() {
+    let rep = repertoire("1. e4 e5 2. Nf3 Nc6 3. Bb5", Color::White);
+    let mut progress = synced_progress(&rep, Timestamp(0));
+    let second = rep.cards()[1].key.clone();
+    progress
+        .record_review(&second, ReviewGrade::Easy, Timestamp(0))
+        .unwrap();
+    let before = progress.card(&second).unwrap().review.clone();
+    let session_time = Timestamp(DAY);
+    let mut session = PracticeSession::start(
+        rep.clone(),
+        progress,
+        SessionOptions {
+            mode: SessionMode::WholeLines,
+            daily_new_limit: DailyLimit(1),
+            ..SessionOptions::default()
+        },
+        session_time,
+    );
+    let root = rep.cards()[0].key.clone();
+    let root_move = rep.cards()[0].expected[0].chess_move;
+    let outcome = session.answer(&root_move, Timestamp(DAY + 1)).unwrap();
+    assert_eq!(outcome.opponent_move.unwrap().san, "e5");
+    assert_eq!(current_key(&session), second);
+    let second_move = rep.cards()[1].expected[0].chess_move;
+    let outcome = session.answer(&second_move, Timestamp(DAY + 2)).unwrap();
+    assert_eq!(outcome.opponent_move.unwrap().san, "Nc6");
+    assert!(outcome.next.is_none());
+    let after = session.progress().card(&second).unwrap().review.clone();
+    assert_eq!(after, before);
+    let third = rep.cards()[2].key.clone();
+    assert_eq!(session.progress().card(&third).unwrap().reviews, 0);
+    assert_eq!(session.progress().card(&root).unwrap().reviews, 1);
+}
+
+#[test]
+fn local_day_boundaries_follow_the_offset_and_survive_daylight_saving() {
+    let spring_before = Timestamp(1_774_745_940_000);
+    let spring_after = Timestamp(1_774_746_060_000);
+    let autumn_before = Timestamp(1_792_889_940_000);
+    let autumn_after = Timestamp(1_792_890_060_000);
+    let cet = UtcOffset::from_minutes(60).unwrap();
+    let cest = UtcOffset::from_minutes(120).unwrap();
+    assert_eq!(day_of(spring_before, cet), day_of(spring_after, cest));
+    assert_eq!(day_of(autumn_before, cest), day_of(autumn_after, cet));
+    let late = Timestamp(1_774_737_000_000);
+    assert_ne!(day_of(late, cet), day_of(late, cest));
+    assert_eq!(UtcOffset::from_minutes(14 * 60 + 1), None);
+    assert_eq!(UtcOffset::from_minutes(-14 * 60 - 1), None);
+    assert_eq!(cet.minutes(), 60);
+    assert_eq!(
+        PracticeTime::new(spring_before, cet).day(),
+        day_of(spring_before, cet)
+    );
+}
+
+#[test]
+fn daily_new_count_uses_the_local_offset() {
+    let cet = UtcOffset::from_minutes(60).unwrap();
+    let cest = UtcOffset::from_minutes(120).unwrap();
+    let midnight = Timestamp(1_774_740_600_000);
+    let local = PracticeTime::new(midnight, cet);
+    assert_eq!(local.day(), day_of(midnight, cet));
+    assert_ne!(local.day(), day_of(midnight, UtcOffset::utc()));
+    let rep = repertoire("1. e4 *", Color::White);
+    let mut progress = RepertoireProgress::new();
+    progress.sync(rep.cards(), local);
+    let key = rep.cards()[0].key.clone();
+    progress
+        .record_review(&key, ReviewGrade::Good, local)
+        .unwrap();
+    assert_eq!(
+        progress.new_cards_today(PracticeTime::new(midnight, cest)),
+        1
+    );
+    assert_eq!(progress.new_cards_today(PracticeTime::utc(midnight)), 0);
+}
+
+#[test]
+fn many_difficult_cards_share_one_line_search() {
+    let mut pgn = String::new();
+    for file in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+        pgn.push_str(&format!(
+            "[Event \"x\"]\n\n1. {file}3 h6 2. {file}4 h5 *\n\n"
+        ));
+    }
+    let rep = repertoire(&pgn, Color::White);
+    let mut progress = synced_progress(&rep, Timestamp(0));
+    for card in rep.cards().iter().skip(1) {
+        progress.cards.get_mut(&card.key).unwrap().mistakes = 1;
+    }
+    let stats = progress.stats(&rep, Timestamp(1), DailyLimit(20));
+    assert!(!stats.difficult_lines.is_empty());
+    assert!(
+        stats
+            .difficult_lines
+            .iter()
+            .all(|line| !line.line.is_empty())
+    );
 }

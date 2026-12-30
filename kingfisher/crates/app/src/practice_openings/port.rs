@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use shakmaty::Chess;
+use shakmaty::{Chess, Color};
 
 use super::error::PracticeError;
 use super::schedule_progress::RepertoireProgress;
@@ -20,14 +20,12 @@ pub enum PracticeNotice {
         /// Path of the renamed backup file.
         backup: PathBuf,
     },
-    /// The progress file was written by a newer version and kept aside.
+    /// The progress file was written by a newer version and stays untouched.
     NewerVersion {
-        /// Path of the original progress file.
+        /// Path of the progress file.
         path: PathBuf,
         /// Version number found in the file.
         version: u64,
-        /// Path of the renamed backup file.
-        backup: PathBuf,
     },
 }
 
@@ -40,6 +38,24 @@ pub struct ProgressLoad {
     pub notice: Option<PracticeNotice>,
 }
 
+impl ProgressLoad {
+    /// Whether the progress may be written back to storage.
+    pub fn is_writable(&self) -> bool {
+        !matches!(self.notice, Some(PracticeNotice::NewerVersion { .. }))
+    }
+}
+
+/// One repertoire file: its path, decoded PGN and trained colour.
+#[derive(Clone, Copy, Debug)]
+pub struct RepertoireRef<'a> {
+    /// Path of the PGN file.
+    pub path: &'a Path,
+    /// Decoded PGN text.
+    pub pgn: &'a str,
+    /// Colour the repertoire trains.
+    pub color: Color,
+}
+
 /// Reads a repertoire PGN and stores its progress outside the PGN.
 pub trait PracticeStore: Send + Sync {
     /// Reads and decodes the repertoire PGN text at `path`.
@@ -49,28 +65,25 @@ pub trait PracticeStore: Send + Sync {
     /// Returns [`PracticeError::Read`] when the file cannot be read.
     fn read_repertoire(&self, path: &Path) -> Result<String, PracticeError>;
 
-    /// Loads progress for the repertoire at `path` with PGN text `pgn` and
-    /// current card `keys`. An unreadable file is kept aside and reported.
+    /// Loads progress for `repertoire` and its current card `keys`.
     ///
     /// # Errors
     ///
     /// Returns [`PracticeError`] for file system or backup failures.
     fn load_progress(
         &self,
-        path: &Path,
-        pgn: &str,
+        repertoire: RepertoireRef<'_>,
         keys: &[super::read_repertoire::PositionKey],
     ) -> Result<ProgressLoad, PracticeError>;
 
-    /// Replaces the stored progress for the repertoire at `path`.
+    /// Replaces the stored progress for `repertoire`.
     ///
     /// # Errors
     ///
     /// Returns [`PracticeError`] when the progress cannot be encoded or written.
     fn save_progress(
         &self,
-        path: &Path,
-        pgn: &str,
+        repertoire: RepertoireRef<'_>,
         progress: &RepertoireProgress,
     ) -> Result<(), PracticeError>;
 }

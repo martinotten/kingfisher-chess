@@ -8,7 +8,6 @@ use kingfisher_app::practice_openings::PracticeError;
 #[derive(Clone, Copy)]
 pub(super) enum Reason {
     Unreadable,
-    Newer(u64),
 }
 
 pub(super) fn quarantine(path: &Path, reason: Reason) -> Result<PathBuf, PracticeError> {
@@ -30,8 +29,7 @@ fn next_backup_path(path: &Path, reason: Reason) -> PathBuf {
         .and_then(|name| name.to_str())
         .unwrap_or("practice-openings.json");
     let suffix = match reason {
-        Reason::Unreadable => "unreadable".to_owned(),
-        Reason::Newer(version) => format!("newer-v{version}"),
+        Reason::Unreadable => "unreadable",
     };
     let mut number = 1_u64;
     loop {

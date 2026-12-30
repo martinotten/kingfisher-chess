@@ -1,11 +1,12 @@
 //! Selecting due and new cards into the session queue.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
-use kingfisher_domain::schedule_review::Timestamp;
-
-use super::super::read_repertoire::{PositionKey, Repertoire};
-use super::super::schedule_progress::{DailyLimit, RepertoireProgress, is_due, is_new};
+use super::super::read_repertoire::Repertoire;
+use super::super::schedule_progress::{
+    DailyLimit, PracticeTime, RepertoireProgress, is_due, is_new,
+};
+use super::Queued;
 
 pub(super) struct SessionRandom(pub(super) u64);
 
@@ -26,39 +27,54 @@ impl SessionRandom {
 pub(super) fn build_queue(
     repertoire: &Repertoire,
     progress: &RepertoireProgress,
-    now: Timestamp,
+    time: PracticeTime,
     daily_limit: DailyLimit,
-) -> VecDeque<PositionKey> {
-    scan_queue(repertoire, progress, now, daily_limit).0
+) -> VecDeque<Queued> {
+    scan_queue(repertoire, progress, time, daily_limit).0
 }
 
 pub(super) fn scan_queue(
     repertoire: &Repertoire,
     progress: &RepertoireProgress,
-    now: Timestamp,
+    time: PracticeTime,
     daily_limit: DailyLimit,
-) -> (VecDeque<PositionKey>, bool) {
-    let used = progress.new_cards_today(now) as usize;
+) -> (VecDeque<Queued>, bool) {
+    let used = progress.new_cards_today(time) as usize;
     let allowed = daily_limit.0.saturating_sub(used);
     let mut due = Vec::new();
     let mut new = Vec::with_capacity(allowed.min(repertoire.cards().len()));
     let mut complete = true;
+    let by_key: HashMap<&str, _> = progress
+        .cards
+        .iter()
+        .map(|(key, entry)| (key.as_str(), entry))
+        .collect();
     for (order, card) in repertoire.cards().iter().enumerate() {
-        let Some(entry) = progress.cards.get(&card.key) else {
+        let Some(entry) = by_key.get(card.key.as_str()) else {
             complete = false;
             continue;
         };
         if is_new(&entry.review) {
             if new.len() < allowed {
-                new.push(card.key.clone());
+                new.push(Queued {
+                    key: card.key.clone(),
+                    scheduled: true,
+                });
             }
-        } else if is_due(&entry.review, now) {
-            due.push((entry.review.due, order, card.key.clone()));
+        } else if is_due(&entry.review, time.now) {
+            due.push((
+                entry.review.due,
+                order,
+                Queued {
+                    key: card.key.clone(),
+                    scheduled: true,
+                },
+            ));
         }
     }
     due.sort();
     let mut queue = VecDeque::new();
-    queue.extend(due.into_iter().map(|(_, _, key)| key));
+    queue.extend(due.into_iter().map(|(_, _, queued)| queued));
     queue.extend(new);
     (queue, complete)
 }

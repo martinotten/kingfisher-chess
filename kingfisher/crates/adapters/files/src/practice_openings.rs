@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use kingfisher_app::practice_openings::{
-    PositionKey, PracticeError, PracticeStore, ProgressLoad, RepertoireProgress,
+    Color, PositionKey, PracticeError, PracticeStore, ProgressLoad, RepertoireProgress,
+    RepertoireRef,
 };
 use kingfisher_domain::parse_pgn::decode_text;
 
@@ -37,9 +38,9 @@ impl FilePracticeStore {
         &self.profile_dir
     }
 
-    /// The progress file path for a repertoire at `repertoire`.
-    pub fn progress_path(&self, repertoire: &Path) -> PathBuf {
-        encode_file::progress_path(&self.profile_dir, repertoire)
+    /// The progress file path for a repertoire at `path` and `color`.
+    pub fn progress_path(&self, path: &Path, color: Color) -> PathBuf {
+        encode_file::progress_path(&self.profile_dir, path, color)
     }
 
     pub(super) fn lock(&self) -> MutexGuard<'_, ()> {
@@ -60,19 +61,17 @@ impl PracticeStore for FilePracticeStore {
 
     fn load_progress(
         &self,
-        path: &Path,
-        pgn: &str,
+        repertoire: RepertoireRef<'_>,
         keys: &[PositionKey],
     ) -> Result<ProgressLoad, PracticeError> {
-        read_progress::load(self, path, pgn, keys)
+        read_progress::load(self, repertoire, keys)
     }
 
     fn save_progress(
         &self,
-        path: &Path,
-        pgn: &str,
+        repertoire: RepertoireRef<'_>,
         progress: &RepertoireProgress,
     ) -> Result<(), PracticeError> {
-        write_progress::save(self, path, pgn, progress)
+        write_progress::save(self, repertoire, progress)
     }
 }

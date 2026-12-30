@@ -1,39 +1,12 @@
 //! Builds the position graph, cards and transposition handling from a PGN.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fmt;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
+pub(super) use kingfisher_domain::compare_position::PositionKey;
 use kingfisher_domain::game_tree::{GameTree, NodeId, Step};
 use kingfisher_domain::parse_pgn::parse_pgn;
-use serde::{Deserialize, Serialize};
-use shakmaty::fen::Fen;
 use shakmaty::san::SanPlus;
-use shakmaty::{Chess, Color, EnPassantMode, Move, Position};
-
-/// A position identity that ignores move clocks and keeps castling and en passant.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct PositionKey(String);
-
-impl PositionKey {
-    /// Canonical key of a position.
-    pub fn of(position: &Chess) -> Self {
-        let fen = Fen::from_position(position, EnPassantMode::Legal).to_string();
-        let key = fen.split_whitespace().take(4).collect::<Vec<_>>().join(" ");
-        Self(key)
-    }
-
-    /// The canonical FEN-like key text.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for PositionKey {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
+use shakmaty::{Chess, Color, Move, Position};
 
 /// One move expected from a card position.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,10 +119,14 @@ impl Repertoire {
         &self.roots
     }
 
-    pub(super) fn line_san(&self, target: &PositionKey) -> Vec<String> {
-        let mut trace = LineTrace::new(&self.roots);
-        trace.explore(self, target);
-        trace.reconstruct(target)
+    pub(super) fn lines_to(
+        &self,
+        targets: &BTreeSet<PositionKey>,
+    ) -> BTreeMap<PositionKey, Vec<String>> {
+        if targets.is_empty() {
+            return BTreeMap::new();
+        }
+        LineSearch::new(&self.roots, targets).lines(self, targets)
     }
 
     fn add_game(&mut self, tree: &GameTree) {
@@ -246,35 +223,58 @@ fn game_edge(tree: &GameTree, id: NodeId, root_key: &PositionKey) -> Option<Game
     })
 }
 
-struct LineTrace {
-    seen: BTreeSet<PositionKey>,
-    previous: BTreeMap<PositionKey, (PositionKey, String)>,
+struct LineSearch {
+    previous: HashMap<PositionKey, (PositionKey, String)>,
+    seen: HashSet<PositionKey>,
     queue: VecDeque<PositionKey>,
+    targets: BTreeSet<PositionKey>,
+    found: usize,
 }
 
-impl LineTrace {
-    fn new(roots: &[PositionKey]) -> Self {
-        let mut trace = Self {
-            seen: BTreeSet::new(),
-            previous: BTreeMap::new(),
-            queue: VecDeque::new(),
-        };
+impl LineSearch {
+    fn new(roots: &[PositionKey], targets: &BTreeSet<PositionKey>) -> Self {
+        let mut queue = VecDeque::new();
+        let mut seen = HashSet::new();
         for root in roots {
-            trace.seen.insert(root.clone());
-            trace.queue.push_back(root.clone());
+            seen.insert(root.clone());
+            queue.push_back(root.clone());
         }
-        trace
+        Self {
+            previous: HashMap::new(),
+            seen,
+            queue,
+            targets: targets.clone(),
+            found: 0,
+        }
     }
 
-    fn explore(&mut self, repertoire: &Repertoire, target: &PositionKey) {
+    fn lines(
+        mut self,
+        repertoire: &Repertoire,
+        targets: &BTreeSet<PositionKey>,
+    ) -> BTreeMap<PositionKey, Vec<String>> {
         while let Some(key) = self.queue.pop_front() {
-            if &key == target {
-                return;
-            }
-            for edge in repertoire.edges_at(&key) {
-                self.record(&key, edge);
+            if self.visit(repertoire, &key) {
+                break;
             }
         }
+        targets
+            .iter()
+            .map(|target| (target.clone(), self.path_to(target)))
+            .collect()
+    }
+
+    fn visit(&mut self, repertoire: &Repertoire, key: &PositionKey) -> bool {
+        if self.targets.contains(key) {
+            self.found += 1;
+        }
+        if self.found == self.targets.len() {
+            return true;
+        }
+        for edge in repertoire.edges_at(key) {
+            self.record(key, edge);
+        }
+        false
     }
 
     fn record(&mut self, key: &PositionKey, edge: &Edge) {
@@ -286,12 +286,12 @@ impl LineTrace {
         self.queue.push_back(edge.child.clone());
     }
 
-    fn reconstruct(&self, target: &PositionKey) -> Vec<String> {
+    fn path_to(&self, target: &PositionKey) -> Vec<String> {
         let mut line = Vec::new();
-        let mut current = target.clone();
-        while let Some((parent, san)) = self.previous.get(&current) {
+        let mut current = target;
+        while let Some((parent, san)) = self.previous.get(current) {
             line.push(san.clone());
-            current = parent.clone();
+            current = parent;
         }
         line.reverse();
         line
@@ -317,7 +317,7 @@ pub(super) fn synthetic_cards(count: usize) -> Repertoire {
         },
     );
     for index in 0..count {
-        let key = PositionKey(format!("synthetic-{index}"));
+        let key = PositionKey::from_text(format!("synthetic-{index}"));
         let chess_move = synthetic_move();
         let edge = Edge {
             chess_move,
