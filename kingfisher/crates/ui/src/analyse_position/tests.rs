@@ -3,8 +3,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Entity, Modifiers, ParentElement, Styled, TestAppContext, VisualTestContext,
-    px,
+    AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement, Render, Styled,
+    TestAppContext, VisualTestContext, Window, div, px,
 };
 use kingfisher_app::analyse_position::{
     AnalyseError, AnalysisSnapshot, EngineAnalysis, EngineId, EngineStatus, EvalArrow,
@@ -22,6 +22,7 @@ use super::{
 };
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::draw_board::{Orientation, ShapeColor};
+use crate::edit_game::{EditGameView, GameAccess, GameSnapshot};
 use crate::translate_text::{Language, translate};
 
 struct Fixture {
@@ -422,6 +423,144 @@ async fn clicking_and_keyboard_activate_line_moves_with_prefix_moves(cx: &mut Te
     let token = visual.debug_bounds(id).expect("first token bounds");
     visual.simulate_click(token.center(), Modifiers::none());
     assert_eq!(last_line_moves(&fixture).len(), 1);
+}
+
+struct JointWindow {
+    edit: Entity<EditGameView>,
+}
+
+impl Render for JointWindow {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.edit.clone())
+    }
+}
+
+fn open_joint(
+    cx: &mut TestAppContext,
+    snapshot: AnalysisSnapshot,
+    events: Rc<RefCell<Vec<AnalysisEvent>>>,
+) -> (Entity<JointWindow>, &mut VisualTestContext) {
+    cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
+    let state = Rc::new(RefCell::new(snapshot));
+    let error = Rc::new(RefCell::new(None));
+    let gone = Rc::new(Cell::new(false));
+    let access = build_access(&state, &error, &gone);
+    let (root, visual) = cx.add_window_view(move |_, cx| {
+        let analysis = cx.new(move |cx| {
+            let mut view = AnalysisView::new(access, cx);
+            view.set_event_handler(move |event, _| events.borrow_mut().push(event));
+            view
+        });
+        let edit = cx.new(|cx| EditGameView::new(joint_game_access(), cx));
+        edit.update(cx, |view, cx| {
+            view.set_analysis_panel(analysis.into(), cx);
+        });
+        JointWindow { edit }
+    });
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| {
+        window.refresh();
+        window.activate_window();
+    });
+    visual.run_until_parked();
+    (root, visual)
+}
+
+fn joint_game_access() -> GameAccess {
+    let game = Rc::new(RefCell::new(
+        kingfisher_app::edit_game::EditedGame::from_tree(
+            kingfisher_domain::parse_pgn::parse_game("1. e4 e5 *").tree,
+        ),
+    ));
+    let reader = Rc::clone(&game);
+    GameAccess::new(
+        move |_| Some(GameSnapshot::capture(&reader.borrow())),
+        move |_, change| {
+            let mut guard = game.borrow_mut();
+            change(&mut guard);
+            Some(GameSnapshot::capture(&guard))
+        },
+    )
+}
+
+#[gpui::test]
+async fn focused_line_keeps_arrows_from_the_game_view(cx: &mut TestAppContext) {
+    let start = start();
+    let snapshot = AnalysisSnapshot {
+        position: start.clone(),
+        allowed: true,
+        engines: vec![ready_engine(&start)],
+    };
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let (root, visual) = open_joint(cx, snapshot, Rc::clone(&events));
+    let token = visual
+        .debug_bounds("analysis-token-Stockfish 17.1-0-0")
+        .expect("first token bounds");
+    visual.simulate_click(token.center(), Modifiers::none());
+    events.borrow_mut().clear();
+    let selected = |root: &Entity<JointWindow>, visual: &mut VisualTestContext| {
+        root.read_with(visual, |joint, cx| {
+            joint
+                .edit
+                .read(cx)
+                .snapshot()
+                .map(|snapshot| snapshot.selected)
+        })
+    };
+    let before = selected(&root, visual);
+    visual.simulate_keystrokes("right");
+    visual.simulate_keystrokes("enter");
+    assert_eq!(before, selected(&root, visual));
+    let line = events.borrow();
+    assert_eq!(line.len(), 1, "{line:?}");
+    match &line[0] {
+        AnalysisEvent::PlayLine { moves } => assert_eq!(moves.len(), 2),
+        other => panic!("expected PlayLine, got {other:?}"),
+    }
+}
+
+#[gpui::test]
+async fn line_is_one_stop_and_arrow_keys_choose_then_enter_plays(cx: &mut TestAppContext) {
+    let start = start();
+    let snapshot = AnalysisSnapshot {
+        position: start.clone(),
+        allowed: true,
+        engines: vec![ready_engine(&start)],
+    };
+    let (fixture, visual) = open(cx, snapshot);
+    let first = leak("analysis-token-Stockfish 17.1-0-0".to_owned());
+    let bounds = visual.debug_bounds(first).expect("first token bounds");
+    visual.simulate_click(bounds.center(), Modifiers::none());
+    let first_line = ("Stockfish 17.1".to_owned(), 0);
+    let second_line = ("Stockfish 17.1".to_owned(), 1);
+    assert_eq!(focused_line(&fixture, visual), Some(first_line.clone()));
+    visual.update(|window, cx| window.focus_next(cx));
+    assert_eq!(focused_line(&fixture, visual), Some(second_line));
+    visual.update(|window, cx| window.focus_prev(cx));
+    assert_eq!(focused_line(&fixture, visual), Some(first_line));
+    fixture.events.borrow_mut().clear();
+    visual.simulate_keystrokes("right");
+    assert!(fixture.events.borrow().is_empty());
+    visual.simulate_keystrokes("enter");
+    let last = last_line_moves(&fixture);
+    assert_eq!(last.len(), 2);
+    assert_eq!(last.last().map(|mv| mv.to()), Some(Square::E5));
+    fixture.events.borrow_mut().clear();
+    visual.simulate_keystrokes("left");
+    assert!(fixture.events.borrow().is_empty());
+    visual.simulate_keystrokes("enter");
+    assert_eq!(last_line_moves(&fixture).len(), 1);
+}
+
+fn focused_line(fixture: &Fixture, visual: &mut VisualTestContext) -> Option<(String, usize)> {
+    visual.update(|window, cx| {
+        let view = fixture.view.read(cx);
+        view.line_focus.iter().find_map(|(key, handle)| {
+            handle
+                .contains_focused(window, cx)
+                .then(|| (key.engine.as_str().to_owned(), key.index))
+        })
+    })
 }
 
 fn last_line_moves(fixture: &Fixture) -> Vec<Move> {

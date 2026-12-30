@@ -91,7 +91,7 @@ impl AnalysisView {
     }
 
     fn render_engines(
-        &self,
+        &mut self,
         snapshot: &AnalysisSnapshot,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {

@@ -131,7 +131,7 @@ pub(super) fn is_activation(event: &KeyDownEvent) -> bool {
 
 impl AnalysisView {
     pub(crate) fn render_engine_card(
-        &self,
+        &mut self,
         engine: &EngineAnalysis,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {

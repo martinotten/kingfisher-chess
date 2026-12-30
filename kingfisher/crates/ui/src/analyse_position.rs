@@ -12,10 +12,11 @@ mod resolve_error;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{App, Context, Render, Task, Window};
+use gpui::{App, Context, FocusHandle, Render, Task, Window};
 use kingfisher_app::analyse_position::{AnalyseError, AnalysisSnapshot, EngineId};
 use shakmaty::Move;
 
@@ -63,6 +64,12 @@ pub struct Command {
     pub enabled: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct LineKey {
+    engine: EngineId,
+    index: usize,
+}
+
 type AnalysisEventHandler = Rc<dyn Fn(AnalysisEvent, &mut App)>;
 
 /// The live analysis view rendered inside one game tab.
@@ -75,6 +82,8 @@ pub struct AnalysisView {
     event_handler: Option<AnalysisEventHandler>,
     action_error: Option<AnalyseError>,
     draws: u64,
+    line_focus: HashMap<LineKey, FocusHandle>,
+    line_cursors: HashMap<LineKey, usize>,
 }
 
 impl AnalysisView {
@@ -90,6 +99,8 @@ impl AnalysisView {
             event_handler: None,
             action_error: None,
             draws: 0,
+            line_focus: HashMap::new(),
+            line_cursors: HashMap::new(),
         }
     }
 
@@ -115,6 +126,13 @@ impl AnalysisView {
     /// The snapshot currently drawn by the view.
     pub fn snapshot(&self) -> Option<&AnalysisSnapshot> {
         self.displayed.as_ref()
+    }
+
+    /// Whether a principal variation line currently owns keyboard focus.
+    pub fn line_focused(&self, window: &Window, cx: &App) -> bool {
+        self.line_focus
+            .values()
+            .any(|handle| handle.contains_focused(window, cx))
     }
 
     /// The command table with names, keys and enabled states.

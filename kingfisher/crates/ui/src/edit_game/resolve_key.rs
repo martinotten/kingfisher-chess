@@ -100,6 +100,11 @@ impl EditGameView {
         if self.handle_menu_key(event, window, cx) {
             return;
         }
+        if self.analysis_line_focused(window, cx)
+            && matches!(event.keystroke.key.as_str(), "left" | "right")
+        {
+            return;
+        }
         if self.board.read(cx).is_entering() && plain_key(event) {
             return;
         }
@@ -113,6 +118,16 @@ impl EditGameView {
         window.prevent_default();
         cx.stop_propagation();
         self.execute_command(id, window, cx);
+    }
+
+    fn analysis_line_focused(&self, window: &Window, cx: &App) -> bool {
+        let Some(view) = self.analysis_panel.clone() else {
+            return false;
+        };
+        let Ok(panel) = view.downcast::<crate::analyse_position::AnalysisView>() else {
+            return false;
+        };
+        panel.read(cx).line_focused(window, cx)
     }
 
     fn handle_comment_key(

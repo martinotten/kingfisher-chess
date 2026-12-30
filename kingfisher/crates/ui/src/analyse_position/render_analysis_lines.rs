@@ -1,13 +1,14 @@
 //! Reserved line slots, principal variations and failure text of an engine card.
 
-use gpui::{Context, Div, KeyDownEvent, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{
+    Context, Div, FocusHandle, KeyDownEvent, Role, SharedString, Stateful, div, prelude::*, px,
+};
 use kingfisher_app::analyse_position::{EngineAnalysis, EngineStatus, ShownLines};
 use kingfisher_app::run_engine::{EngineError, SearchLine};
 
 use super::format_score::{LineToken, build_line_tokens, format_score};
-use super::render_engine_card::is_activation;
 use super::resolve_error::{engine_error_problem, problem_aria};
-use super::{AnalysisEvent, AnalysisView};
+use super::{AnalysisEvent, AnalysisView, LineKey};
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr, tr_args};
 
@@ -23,15 +24,24 @@ struct LineRowRef<'a> {
 
 #[derive(Clone, Copy)]
 struct TokenRef<'a> {
-    engine: &'a str,
-    line_index: usize,
-    token_index: usize,
+    key: &'a LineKey,
+    index: usize,
     token: &'a LineToken,
+    selected: bool,
+    focus: &'a FocusHandle,
+}
+
+#[derive(Clone, Copy)]
+struct TokenLineRef<'a> {
+    key: &'a LineKey,
+    tokens: &'a [LineToken],
+    cursor: usize,
+    focus: &'a FocusHandle,
 }
 
 impl AnalysisView {
     pub(super) fn render_lines(
-        &self,
+        &mut self,
         engine: &EngineAnalysis,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -59,7 +69,7 @@ impl AnalysisView {
     }
 
     fn line_slot(
-        &self,
+        &mut self,
         engine: &EngineAnalysis,
         index: usize,
         cx: &mut Context<Self>,
@@ -116,23 +126,30 @@ impl AnalysisView {
             )
     }
 
-    fn render_line_row(&self, item: LineRowRef<'_>, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_line_row(&mut self, item: LineRowRef<'_>, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let score_caption = tr!(language, "analysis.stat.score");
-        let score = format_score(language, Some(item.line.score));
-        let score_value = score.clone();
-        let score_aria = tr_args!(
-            language,
-            "analysis.stat.aria",
-            "label" => score_caption,
-            "value" => score_value
-        );
+        let score = line_score(item, language, theme);
         let debug_id = format!("analysis-line-{}-{}", item.engine.id.as_str(), item.index);
-        div()
+        let key = LineKey {
+            engine: item.engine.id.clone(),
+            index: item.index,
+        };
+        let focus = self.ensure_line_focus(&key, cx);
+        let tokens = build_line_tokens(item.engine.lines.position(), &item.line.pv);
+        let cursor = self
+            .line_cursors
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
+            .min(tokens.len().saturating_sub(1));
+        let key_for_handler = key.clone();
+        let line = div()
             .id(debug_id.clone())
             .debug_selector(move || debug_id)
             .role(Role::ListItem)
+            .track_focus(&focus)
+            .tab_index(0)
             .flex()
             .items_center()
             .gap(px(theme.spacing.xs))
@@ -141,27 +158,26 @@ impl AnalysisView {
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .child(
-                div()
-                    .id(SharedString::from(format!(
-                        "analysis-line-score-{}-{}",
-                        item.engine.id.as_str(),
-                        item.index
-                    )))
-                    .role(Role::Group)
-                    .aria_label(score_aria)
-                    .flex_none()
-                    .w(px(62.0))
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.text)
-                    .child(score),
-            )
-            .child(self.token_row(item, cx))
+            .rounded(px(theme.radius.xs))
+            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .on_key_down(cx.listener(move |view, event, window, cx| {
+                if view.key_line(&key_for_handler, event, cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+            .child(score);
+        let line_ref = TokenLineRef {
+            key: &key,
+            tokens: &tokens,
+            cursor,
+            focus: &focus,
+        };
+        line.child(self.token_row(line_ref, cx))
     }
 
-    fn token_row(&self, item: LineRowRef<'_>, cx: &mut Context<Self>) -> Div {
+    fn token_row(&self, line: TokenLineRef<'_>, cx: &mut Context<Self>) -> Div {
         let theme = Theme::current(cx);
-        let tokens = build_line_tokens(item.engine.lines.position(), &item.line.pv);
         let mut row = div()
             .flex()
             .flex_wrap()
@@ -171,13 +187,14 @@ impl AnalysisView {
             .min_w_0()
             .max_h(px(LINE_HEIGHT))
             .overflow_hidden();
-        for (token_index, token) in tokens.iter().enumerate() {
-            row = row.child(self.token_button(
+        for (index, token) in line.tokens.iter().enumerate() {
+            row = row.child(self.token_span(
                 TokenRef {
-                    engine: item.engine.id.as_str(),
-                    line_index: item.index,
-                    token_index,
+                    key: line.key,
+                    index,
                     token,
+                    selected: index == line.cursor,
+                    focus: line.focus,
                 },
                 cx,
             ));
@@ -185,50 +202,151 @@ impl AnalysisView {
         row
     }
 
-    fn token_button(&self, item: TokenRef<'_>, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn token_span(&self, item: TokenRef<'_>, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let token_label = item.token.label.clone();
-        let token_aria = tr_args!(language, "analysis.play_to", "move" => token_label);
         let debug_id = format!(
             "analysis-token-{}-{}-{}",
-            item.engine, item.line_index, item.token_index
+            item.key.engine.as_str(),
+            item.key.index,
+            item.index
         );
-        let click_moves = item.token.moves.clone();
-        let key_moves = item.token.moves.clone();
+        let click_key = item.key.clone();
+        let click_index = item.index;
+        let click_focus = item.focus.clone();
+        let (background, foreground) = if item.selected {
+            (theme.palette.selection, theme.palette.selection_text)
+        } else {
+            (theme.palette.panel, theme.palette.accent_foreground)
+        };
+        let language = Language::current(cx);
+        let token_label = item.token.label.clone();
+        let aria = tr_args!(language, "analysis.play_to", "move" => token_label);
         div()
             .id(SharedString::from(debug_id.clone()))
             .debug_selector(move || debug_id)
             .role(Role::Button)
-            .aria_label(token_aria)
-            .tab_index(0)
+            .aria_label(aria)
             .flex_none()
             .px(px(theme.spacing.xs))
             .py(px(1.0))
             .rounded(px(theme.radius.xs))
             .text_size(px(theme.text.sm))
-            .text_color(theme.palette.accent_foreground)
+            .text_color(foreground)
             .cursor_pointer()
             .hover(move |style| style.bg(theme.palette.panel_hover))
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.play_token(click_moves.clone(), cx);
+            .on_click(cx.listener(move |view, _, window, cx| {
+                window.focus(&click_focus, cx);
+                view.click_line_token(&click_key, click_index, cx);
             }))
-            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
-                view.key_token(&key_moves, event, cx);
-            }))
+            .when(item.selected, |span| span.bg(background))
             .child(item.token.label.clone())
+    }
+
+    fn ensure_line_focus(&mut self, key: &LineKey, cx: &mut Context<Self>) -> FocusHandle {
+        if let Some(handle) = self.line_focus.get(key) {
+            return handle.clone();
+        }
+        let handle = cx.focus_handle().tab_stop(true).tab_index(0);
+        self.line_focus.insert(key.clone(), handle.clone());
+        handle
+    }
+
+    fn key_line(&mut self, key: &LineKey, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if event.keystroke.modifiers.modified() {
+            return false;
+        }
+        match event.keystroke.key.as_str() {
+            "left" => {
+                self.move_line_cursor(key, -1, cx);
+                true
+            }
+            "right" => {
+                self.move_line_cursor(key, 1, cx);
+                true
+            }
+            "enter" | "space" => {
+                self.play_line_at_cursor(key, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn move_line_cursor(&mut self, key: &LineKey, offset: isize, cx: &mut Context<Self>) {
+        let count = self.line_token_count(key);
+        if count == 0 {
+            return;
+        }
+        let last = count.saturating_sub(1) as isize;
+        let cursor = self.line_cursors.entry(key.clone()).or_insert(0);
+        *cursor = (*cursor as isize + offset).clamp(0, last) as usize;
+        cx.notify();
+    }
+
+    fn click_line_token(&mut self, key: &LineKey, index: usize, cx: &mut Context<Self>) {
+        self.line_cursors.insert(key.clone(), index);
+        cx.notify();
+        self.play_line_at_index(key, index, cx);
+    }
+
+    fn play_line_at_cursor(&self, key: &LineKey, cx: &mut Context<Self>) {
+        let index = self.line_cursors.get(key).copied().unwrap_or(0);
+        self.play_line_at_index(key, index, cx);
+    }
+
+    fn play_line_at_index(&self, key: &LineKey, index: usize, cx: &mut Context<Self>) {
+        if let Some(moves) = self.line_token_moves(key, index) {
+            self.play_token(moves, cx);
+        }
+    }
+
+    fn line_token_count(&self, key: &LineKey) -> usize {
+        self.shown_line(key)
+            .map_or(0, |(position, pv)| build_line_tokens(position, pv).len())
+    }
+
+    fn line_token_moves(&self, key: &LineKey, index: usize) -> Option<Vec<shakmaty::Move>> {
+        let (position, pv) = self.shown_line(key)?;
+        build_line_tokens(position, pv)
+            .get(index)
+            .map(|token| token.moves.clone())
+    }
+
+    fn shown_line(&self, key: &LineKey) -> Option<(&shakmaty::Chess, &Vec<shakmaty::Move>)> {
+        let snapshot = self.displayed.as_ref()?;
+        let engine = snapshot.engine(&key.engine)?;
+        let line = engine.lines.lines().get(key.index)?;
+        Some((engine.lines.position(), &line.pv))
     }
 
     fn play_token(&self, moves: Vec<shakmaty::Move>, cx: &mut gpui::App) {
         self.emit_event(AnalysisEvent::PlayLine { moves }, cx);
     }
+}
 
-    fn key_token(&self, moves: &[shakmaty::Move], event: &KeyDownEvent, cx: &mut gpui::App) {
-        if is_activation(event) {
-            self.play_token(moves.to_vec(), cx);
-        }
-    }
+fn line_score(item: LineRowRef<'_>, language: Language, theme: Theme) -> Stateful<Div> {
+    let score_caption = tr!(language, "analysis.stat.score");
+    let score = format_score(language, Some(item.line.score));
+    let score_value = score.clone();
+    let score_aria = tr_args!(
+        language,
+        "analysis.stat.aria",
+        "label" => score_caption,
+        "value" => score_value
+    );
+    div()
+        .id(SharedString::from(format!(
+            "analysis-line-score-{}-{}",
+            item.engine.id.as_str(),
+            item.index
+        )))
+        .role(Role::Group)
+        .aria_label(score_aria)
+        .flex_none()
+        .w(px(62.0))
+        .text_size(px(theme.text.sm))
+        .text_color(theme.palette.text)
+        .child(score)
 }
 
 fn line_area(engine: &EngineAnalysis, cx: &gpui::App) -> Stateful<Div> {
