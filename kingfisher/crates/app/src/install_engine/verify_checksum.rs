@@ -21,7 +21,7 @@ impl Checksum {
         let mut bytes = [0u8; 32];
         for (slot, pair) in bytes.iter_mut().zip(text.as_bytes().as_chunks::<2>().0) {
             let [high, low] = *pair;
-            *slot = (hex_value(high)? << 4) | hex_value(low)?;
+            *slot = hex_value(high)? * 16 + hex_value(low)?;
         }
         Some(Self(bytes))
     }

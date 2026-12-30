@@ -92,7 +92,6 @@ async fn next_chunk<S, B>(
 where
     S: Stream<Item = Result<B, reqwest::Error>> + Unpin,
 {
-    send_request::ensure_allowed(client)?;
     let watch = client.permission.watch();
     let idle = async {
         match timeout {

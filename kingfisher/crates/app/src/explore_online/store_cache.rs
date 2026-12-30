@@ -9,7 +9,7 @@ use super::parse_position::Position;
 pub const DEFAULT_CACHE_CAPACITY: usize = 128;
 
 /// Default time a cached explorer response stays valid.
-pub const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(3 * 60 * 60);
+pub const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(10_800);
 
 struct CacheEntry {
     value: Position,
@@ -40,11 +40,11 @@ impl ExplorerCache {
         let entry = self.entries.get(key)?;
         if now >= entry.expires_at {
             self.entries.remove(key);
-            self.order.retain(|item| item != key);
+            self.order.retain(|item| item.as_str().ne(key));
             return None;
         }
         let value = entry.value.clone();
-        self.order.retain(|item| item != key);
+        self.order.retain(|item| item.as_str().ne(key));
         self.order.push_back(key.to_owned());
         Some(value)
     }

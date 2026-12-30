@@ -562,6 +562,7 @@ fn archive_months_and_parsing_handle_wire_values() {
         None
     );
     assert_eq!(archive_month("not a url"), None);
+    assert_eq!(archive_month("https://api.chess.com/x/0/01"), None);
     let lichess = br#"{"username":"Alice","title":"GM","perfs":{"bullet":{"rating":3100},"blitz":{"rating":3000},"rapid":{"rating":2900},"classical":{"rating":2800},"correspondence":{"rating":2700},"puzzle":{"rating":2600}}}"#;
     let parsed = parse_profile(Provider::Lichess, lichess, None).unwrap();
     assert_eq!(parsed.username, "Alice");
@@ -575,6 +576,9 @@ fn archive_months_and_parsing_handle_wire_values() {
     assert_eq!(nullable.username, "Fallback");
     assert_eq!(nullable.title, None);
     assert_eq!(nullable.ratings, Ratings::default());
+    let blank_title =
+        parse_profile(Provider::Lichess, br#"{"username":"A","title":""}"#, None).unwrap();
+    assert_eq!(blank_title.title, None);
     assert_eq!(
         parse_archives(br#"{"archives":null}"#).unwrap(),
         Vec::<String>::new()
@@ -670,7 +674,10 @@ fn secrets_are_redacted_from_debug_output() {
         code: "auth-code".to_owned(),
         state: "state".to_owned(),
     };
-    assert!(!format!("{callback:?}").contains("auth-code"));
+    let callback_debug = format!("{callback:?}");
+    assert!(!callback_debug.contains("auth-code"));
+    assert!(callback_debug.contains("<redacted>"));
+    assert!(callback_debug.contains("state"));
     let session = AccountSession::new(
         Provider::Lichess,
         profile("Alice"),

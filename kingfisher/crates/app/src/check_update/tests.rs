@@ -162,6 +162,7 @@ fn repository_validates_segments_and_builds_urls() {
         Err(UpdateError::InvalidRepository)
     );
     assert!(Repository::new("o", "r").is_ok());
+    assert!(Repository::new(&"a".repeat(100), "r").is_ok());
 }
 
 #[tokio::test]

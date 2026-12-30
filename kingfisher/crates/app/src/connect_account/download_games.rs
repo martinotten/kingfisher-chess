@@ -20,7 +20,7 @@ use super::resume_download::{
 use super::{AccountSession, DownloadOptions, DownloadReport, map_signed_out};
 
 /// Maximum bytes buffered for one game before failing.
-pub(crate) const MAX_GAME_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_GAME_BYTES: usize = 16_777_216;
 
 /// Buffers complete PGN games, writes them to the sink and checkpoints them.
 pub(crate) struct TrackingSink {
@@ -212,9 +212,6 @@ impl TrackState {
     }
 
     fn flush_game(&mut self, completed: &mut Vec<CompletedGame>) {
-        if !self.seen_event && self.buffer.is_empty() {
-            return;
-        }
         let bytes = std::mem::take(&mut self.buffer);
         let cursor = if self.seen_event {
             self.current_cursor()

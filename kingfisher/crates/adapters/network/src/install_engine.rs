@@ -14,7 +14,7 @@ use crate::allow_network::{HttpClient, Request};
 #[cfg(test)]
 mod tests;
 
-const MAX_CATALOG_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_CATALOG_BYTES: u64 = 4_194_304;
 
 /// Engine catalogue transport backed by the shared HTTP client.
 pub struct EngineClient {

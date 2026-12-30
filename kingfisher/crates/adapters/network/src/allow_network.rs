@@ -24,7 +24,7 @@ pub const USER_AGENT: &str = concat!("Kingfisher/", env!("CARGO_PKG_VERSION"));
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Default maximum response body size.
-pub const DEFAULT_MAX_BYTES: u64 = 8 * 1024 * 1024;
+pub const DEFAULT_MAX_BYTES: u64 = 8_388_608;
 
 /// Default time a stream may wait between two body chunks.
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);

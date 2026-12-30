@@ -17,7 +17,7 @@ use kingfisher_app::connect_account::{
 };
 use kingfisher_app::run_jobs::Cancel;
 
-const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_HEADER_BYTES: usize = 16_384;
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(50);
@@ -161,8 +161,14 @@ async fn accept_loop<A: Acceptor>(
     let mut tasks: JoinSet<Option<CallbackOutcome>> = JoinSet::new();
     let mut retry_at: Option<tokio::time::Instant> = None;
     loop {
-        let far = tokio::time::Instant::now() + Duration::from_secs(3600);
-        let retry_sleep = tokio::time::sleep_until(retry_at.unwrap_or(far));
+        let retry_target = retry_at;
+        let retry_sleep = async move {
+            if let Some(at) = retry_target {
+                tokio::time::sleep_until(at).await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
         tokio::pin!(retry_sleep);
         tokio::select! {
             biased;
@@ -179,7 +185,7 @@ async fn accept_loop<A: Acceptor>(
                     };
                 }
             }
-            () = &mut retry_sleep, if retry_at.is_some() => {
+            () = &mut retry_sleep => {
                 retry_at = None;
             }
             accepted = listener.accept(), if retry_at.is_none() => {
@@ -253,11 +259,11 @@ async fn read_callback(socket: &mut TcpStream) -> Result<Option<CallbackQuery>, 
         }
         let bytes = chunk.get(..read).unwrap_or_default();
         buffer.extend_from_slice(bytes);
-        if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
-            break;
-        }
         if buffer.len() > MAX_HEADER_BYTES {
             return Err(());
+        }
+        if buffer.ends_with(b"\r\n\r\n") {
+            break;
         }
     }
     Ok(parse_callback(&buffer))
@@ -351,6 +357,44 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn exact_header_limit_accepts_a_valid_callback() {
+        let callback = LoopbackServer::new().bind().unwrap();
+        let address = callback.redirect_uri().to_owned();
+        let address: std::net::SocketAddr = address
+            .strip_prefix("http://")
+            .unwrap()
+            .strip_suffix("/callback")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let request = CallbackRequest {
+            expected_state: "expected".to_owned(),
+            page: CallbackPage::new("ok", "failed"),
+        };
+        let task = tokio::spawn(async move { callback.wait(request, Cancel::new()).await });
+        let prefix = b"GET /callback?code=exact&state=expected HTTP/1.1\r\nX-Pad: ";
+        let suffix = b"\r\n\r\n";
+        let mut raw = prefix.to_vec();
+        raw.extend(std::iter::repeat_n(
+            b'a',
+            MAX_HEADER_BYTES - prefix.len() - suffix.len(),
+        ));
+        raw.extend_from_slice(suffix);
+        assert_eq!(raw.len(), MAX_HEADER_BYTES);
+        let mut browser = TcpStream::connect(address).await.unwrap();
+        browser.write_all(&raw).await.unwrap();
+        let mut response = Vec::new();
+        browser.read_to_end(&mut response).await.unwrap();
+        assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200 OK"));
+        let params = tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(params.code, "exact");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn failed_accept_waits_then_accepts_the_next_connection() {
         let inner = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -380,7 +424,11 @@ mod tests {
         tokio::task::yield_now().await;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         tokio::time::advance(ACCEPT_RETRY_DELAY).await;
-        let result = task.await.unwrap().unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
         assert_eq!(result.code, "ok");
         assert_eq!(result.state, "expected");
         assert!(calls.load(Ordering::SeqCst) >= 2);

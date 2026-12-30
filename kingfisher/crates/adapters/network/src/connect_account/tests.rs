@@ -157,6 +157,13 @@ fn page() -> CallbackPage {
     CallbackPage::new("You can close this window.", "Sign-in failed.")
 }
 
+async fn timed<F: std::future::Future>(future: F) -> F::Output {
+    match tokio::time::timeout(Duration::from_secs(2), future).await {
+        Ok(value) => value,
+        Err(_) => panic!("operation timed out"),
+    }
+}
+
 #[tokio::test]
 async fn permission_off_makes_zero_connections_for_all_account_functions() {
     let server = TestServer::start(|_, _| Reply::ok("{}")).await;
@@ -605,7 +612,7 @@ async fn loopback_handles_a_speculative_connection_while_the_callback_arrives() 
     .await;
     assert!(valid.starts_with("HTTP/1.1 200 OK"));
     assert!(valid.contains("You can close this window."));
-    let params = task.await.unwrap().unwrap();
+    let params = timed(task).await.unwrap().unwrap();
     assert_eq!(
         params,
         CallbackParams {
@@ -646,8 +653,19 @@ async fn loopback_ignores_wrong_state_broken_and_oversized_requests() {
     )
     .await;
     assert!(wrong_path.starts_with("HTTP/1.1 400 Bad Request"));
+    let wrong_error = send_raw(
+        address,
+        b"GET /callback?error=access_denied&state=wrong HTTP/1.1\r\nHost: x\r\n\r\n",
+    )
+    .await;
+    assert!(wrong_error.starts_with("HTTP/1.1 400 Bad Request"));
     let huge = vec![b'a'; 17 * 1024];
     let response = send_raw(address, &huge).await;
+    assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
+    let mut padded = b"GET /callback?code=bad&state=expected HTTP/1.1\r\nX-Pad: ".to_vec();
+    padded.extend_from_slice(&vec![b'a'; 17 * 1024]);
+    padded.extend_from_slice(b"\r\n\r\n");
+    let response = send_raw(address, &padded).await;
     assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
     let valid = send_raw(
         address,
@@ -655,7 +673,7 @@ async fn loopback_ignores_wrong_state_broken_and_oversized_requests() {
     )
     .await;
     assert!(valid.starts_with("HTTP/1.1 200 OK"));
-    let params = task.await.unwrap().unwrap();
+    let params = timed(task).await.unwrap().unwrap();
     assert_eq!(params.code, "good");
     assert_eq!(params.state, "expected");
 }
@@ -676,15 +694,13 @@ async fn loopback_maps_denied_and_times_out_whole_sign_in() {
     .await;
     assert!(denied.starts_with("HTTP/1.1 200 OK"));
     assert!(denied.contains("Sign-in failed."));
-    assert_eq!(task.await.unwrap(), Err(AccountError::Denied));
+    assert_eq!(timed(task).await.unwrap(), Err(AccountError::Denied));
 
     let callback = LoopbackServer::with_timeouts(Duration::from_secs(1), Duration::ZERO)
         .bind()
         .unwrap();
     assert_eq!(
-        callback
-            .wait(valid_request("expected"), Cancel::new())
-            .await,
+        timed(callback.wait(valid_request("expected"), Cancel::new())).await,
         Err(AccountError::Request(RequestError::TimedOut))
     );
 
@@ -692,7 +708,7 @@ async fn loopback_maps_denied_and_times_out_whole_sign_in() {
     let cancel = Cancel::new();
     cancel.cancel();
     assert_eq!(
-        callback.wait(valid_request("expected"), cancel).await,
+        timed(callback.wait(valid_request("expected"), cancel)).await,
         Err(AccountError::Request(RequestError::Cancelled))
     );
 }
@@ -720,6 +736,14 @@ fn callback_parser_reads_code_state_and_error_queries() {
     );
     assert_eq!(
         parse_callback(b"GET /callback?code=a HTTP/1.1\r\n\r\n"),
+        None
+    );
+    assert_eq!(
+        parse_callback(b"GET /callback?code=a&state= HTTP/1.1\r\n\r\n"),
+        None
+    );
+    assert_eq!(
+        parse_callback(b"GET /callback?error=&state=b HTTP/1.1\r\n\r\n"),
         None
     );
     assert_eq!(parse_callback(&[0xff, 0xfe]), None);

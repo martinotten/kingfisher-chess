@@ -181,3 +181,61 @@ fn release_candidate(item: &Value, prefix: &str, release_base: &str) -> Option<R
         url,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_links_must_belong_to_the_configured_repository() {
+        let base = "https://github.com/acme/app/releases";
+        assert!(belongs_to_repository(
+            "https://github.com/acme/app/releases/tag/kingfisher-chess-v1",
+            base
+        ));
+        assert!(belongs_to_repository(
+            "https://github.com/acme/app/releases/tag/other",
+            "https://github.com/acme/app/releases/"
+        ));
+        assert!(!belongs_to_repository(
+            "http://github.com/acme/app/releases/tag/x",
+            base
+        ));
+        assert!(!belongs_to_repository(
+            "https://github.com.evil.test/acme/app/releases/tag/x",
+            base
+        ));
+        assert!(!belongs_to_repository(
+            "https://github.com:8443/acme/app/releases/tag/x",
+            base
+        ));
+        assert!(!belongs_to_repository(
+            "https://github.com/other/app/releases/tag/x",
+            base
+        ));
+        assert!(!belongs_to_repository("not a url", base));
+        assert!(!belongs_to_repository(
+            "https://github.com/acme/app/releases/tag/x",
+            "not a base"
+        ));
+    }
+
+    #[test]
+    fn duplicate_releases_keep_the_first_candidate() {
+        let body = br#"[
+            {"tag_name":"kingfisher-chess-v1.0.0","draft":false,"html_url":"https://github.com/acme/app/releases/tag/first"},
+            {"tag_name":"kingfisher-chess-v1.0.0","draft":false,"html_url":"https://github.com/acme/app/releases/tag/second"}
+        ]"#;
+        let release = extract_release(
+            body,
+            "kingfisher-chess-v",
+            "https://github.com/acme/app/releases",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            release.url,
+            "https://github.com/acme/app/releases/tag/first"
+        );
+    }
+}

@@ -133,6 +133,7 @@ mod tests {
         assert_eq!(parse_date("2024.01.00"), None);
         assert_eq!(parse_date("2024.13.01"), None);
         assert_eq!(parse_date("0.01.01"), None);
+        assert_eq!(parse_date("1.01.01"), date(1, 1, 1));
         assert_eq!(parse_date("-1.01.01"), None);
         assert_eq!(parse_date("2024.01.01.1"), None);
         assert_eq!(parse_date("x.01.01"), None);

@@ -40,7 +40,6 @@ pub(super) async fn open_response(
     let mut redirects = 0u32;
     let mut attempts = 1u32;
     loop {
-        ensure_allowed(client)?;
         let response = send_hop(client, request, &state, cancel).await?;
         if let Some(next) = follow_redirect(client, &state, &response)? {
             redirects += 1;
@@ -130,7 +129,6 @@ async fn wait_retry(
     cancel: &Cancel,
     delay: Duration,
 ) -> Result<(), RequestError> {
-    ensure_allowed(client)?;
     let watch = client.permission.watch();
     tokio::select! {
         biased;
@@ -175,7 +173,6 @@ async fn race<F>(
 where
     F: Future<Output = Result<reqwest::Response, reqwest::Error>>,
 {
-    ensure_allowed(client)?;
     let watch = client.permission.watch();
     tokio::select! {
         biased;
@@ -188,16 +185,15 @@ where
     }
 }
 
-pub(super) fn ensure_allowed(client: &HttpClient) -> Result<(), RequestError> {
-    if client.permission.enabled() {
-        Ok(())
-    } else {
-        Err(RequestError::NotAllowed)
-    }
-}
-
 pub(super) async fn wait_disabled(mut watch: PermissionWatch) {
-    while watch.enabled() && watch.changed().await {}
+    loop {
+        if !watch.enabled() {
+            return;
+        }
+        if !watch.changed().await {
+            return;
+        }
+    }
 }
 
 pub(super) fn map_reqwest_error(error: &reqwest::Error) -> RequestError {

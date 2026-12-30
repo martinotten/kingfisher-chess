@@ -16,7 +16,7 @@ use crate::allow_network::{Request, RequestError};
 
 use super::ConnectAccountClient;
 
-const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES: u64 = 268_435_456;
 
 impl AccountHttp for ConnectAccountClient {
     fn fetch_profile(

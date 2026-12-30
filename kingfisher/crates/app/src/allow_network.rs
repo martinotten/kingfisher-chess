@@ -205,6 +205,14 @@ mod tests {
     }
 
     #[test]
+    fn enabled_values_compare_by_their_flag() {
+        assert_eq!(Enabled(true), Enabled(true));
+        assert_ne!(Enabled(true), Enabled(false));
+        assert_ne!(Enabled(false), Enabled(true));
+        assert_eq!(Enabled(false), Enabled(false));
+    }
+
+    #[test]
     fn save_reports_store_errors() {
         struct ReadOnly;
         impl ChoiceStore for ReadOnly {

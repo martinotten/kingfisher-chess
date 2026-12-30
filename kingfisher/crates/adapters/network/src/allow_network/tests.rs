@@ -3,6 +3,7 @@
 #![allow(
     clippy::disallowed_methods,
     clippy::disallowed_types,
+    clippy::excessive_nesting,
     reason = "tests run a local Tokio server and runtime; production runtimes belong to desktop"
 )]
 
@@ -178,11 +179,19 @@ impl TestServer {
 
     /// Waits until at least `count` requests have been recorded.
     pub(crate) async fn wait_for_requests(&self, count: usize) {
-        let mut receiver = self.count.subscribe();
-        while *receiver.borrow_and_update() < count {
-            if receiver.changed().await.is_err() {
-                return;
+        let wait = async {
+            let mut receiver = self.count.subscribe();
+            while *receiver.borrow_and_update() < count {
+                if receiver.changed().await.is_err() {
+                    return;
+                }
             }
+        };
+        if tokio::time::timeout(Duration::from_secs(2), wait)
+            .await
+            .is_err()
+        {
+            panic!("timed out waiting for {count} requests");
         }
     }
 
@@ -365,6 +374,24 @@ fn request(url: &str) -> Request {
     Request::get(url)
 }
 
+async fn send_timed(
+    client: &HttpClient,
+    request: Request,
+    cancel: &Cancel,
+) -> Result<super::Response, RequestError> {
+    match tokio::time::timeout(Duration::from_secs(2), client.send(request, cancel)).await {
+        Ok(result) => result,
+        Err(_) => panic!("send timed out"),
+    }
+}
+
+async fn await_task<T>(task: tokio::task::JoinHandle<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("task timed out")
+        .expect("task panicked")
+}
+
 async fn stream_without_chunks(client: HttpClient) -> Result<(), RequestError> {
     let mut ignore = |_: DownloadProgress, _: &[u8]| Ok(());
     client
@@ -391,8 +418,7 @@ async fn denied_client(server: &TestServer) -> HttpClient {
 async fn permission_off_returns_not_allowed_without_connecting() {
     let server = TestServer::start(|_, _| Reply::ok("x")).await;
     let client = denied_client(&server).await;
-    let error = client
-        .send(request("https://example.test/a"), &Cancel::new())
+    let error = send_timed(&client, request("https://example.test/a"), &Cancel::new())
         .await
         .unwrap_err();
     assert_eq!(error, RequestError::NotAllowed);
@@ -483,7 +509,7 @@ async fn cancelling_in_flight_aborts_the_request() {
     });
     server.wait_for_requests(1).await;
     cancel.cancel();
-    assert_eq!(task.await.unwrap(), Err(RequestError::Cancelled));
+    assert_eq!(await_task(task).await, Err(RequestError::Cancelled));
 }
 
 #[tokio::test]
@@ -501,7 +527,7 @@ async fn withdrawing_permission_in_flight_aborts_the_request() {
     });
     server.wait_for_requests(1).await;
     permission.set(false);
-    assert_eq!(task.await.unwrap(), Err(RequestError::NotAllowed));
+    assert_eq!(await_task(task).await, Err(RequestError::NotAllowed));
 }
 
 #[tokio::test]
@@ -520,8 +546,7 @@ async fn connection_refused_reports_offline() {
     drop(listener);
     let client =
         HttpClient::with_base_url(NetworkPermission::default(), &format!("http://{addr}")).unwrap();
-    let error = client
-        .send(request("https://example.test/a"), &Cancel::new())
+    let error = send_timed(&client, request("https://example.test/a"), &Cancel::new())
         .await
         .unwrap_err();
     assert_eq!(error, RequestError::Offline);
@@ -531,9 +556,7 @@ async fn connection_refused_reports_offline() {
 async fn non_https_urls_and_bad_headers_are_malformed() {
     let client = HttpClient::new(NetworkPermission::default()).unwrap();
     assert_eq!(
-        client
-            .send(request("http://example.test/a"), &Cancel::new())
-            .await,
+        send_timed(&client, request("http://example.test/a"), &Cancel::new()).await,
         Err(RequestError::Malformed)
     );
     let server = TestServer::start(|_, _| Reply::ok("x")).await;
@@ -575,8 +598,7 @@ async fn get_retries_rate_limit_when_retry_after_is_present() {
     })
     .await;
     let client = server.client(NetworkPermission::default());
-    let response = client
-        .send(request("https://example.test/a"), &Cancel::new())
+    let response = send_timed(&client, request("https://example.test/a"), &Cancel::new())
         .await
         .unwrap();
     assert_eq!(response.body(), b"done");
@@ -587,8 +609,7 @@ async fn get_retries_rate_limit_when_retry_after_is_present() {
 async fn rate_limit_without_header_or_after_attempts_is_reported() {
     let server = TestServer::start(|_, _| Reply::status(429).header("Retry-After", "0")).await;
     let client = server.client(NetworkPermission::default());
-    let error = client
-        .send(request("https://example.test/a"), &Cancel::new())
+    let error = send_timed(&client, request("https://example.test/a"), &Cancel::new())
         .await
         .unwrap_err();
     assert_eq!(
@@ -600,8 +621,7 @@ async fn rate_limit_without_header_or_after_attempts_is_reported() {
     assert_eq!(server.requests().len(), 3);
     let server = TestServer::start(|_, _| Reply::status(429)).await;
     let client = server.client(NetworkPermission::default());
-    let error = client
-        .send(request("https://example.test/a"), &Cancel::new())
+    let error = send_timed(&client, request("https://example.test/a"), &Cancel::new())
         .await
         .unwrap_err();
     assert_eq!(error, RequestError::RateLimited { retry_after: None });
@@ -612,13 +632,13 @@ async fn rate_limit_without_header_or_after_attempts_is_reported() {
 async fn non_get_requests_are_never_retried() {
     let server = TestServer::start(|_, _| Reply::status(429).header("Retry-After", "0")).await;
     let client = server.client(NetworkPermission::default());
-    let error = client
-        .send(
-            Request::post("https://example.test/a").body("x"),
-            &Cancel::new(),
-        )
-        .await
-        .unwrap_err();
+    let error = send_timed(
+        &client,
+        Request::post("https://example.test/a").body("x"),
+        &Cancel::new(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(
         error,
         RequestError::RateLimited {
@@ -645,7 +665,7 @@ async fn retry_wait_is_cancelled_and_permission_checked() {
     });
     server.wait_for_requests(1).await;
     cancel.cancel();
-    assert_eq!(task.await.unwrap(), Err(RequestError::Cancelled));
+    assert_eq!(await_task(task).await, Err(RequestError::Cancelled));
 
     let task = tokio::spawn({
         let client = client.clone();
@@ -657,15 +677,14 @@ async fn retry_wait_is_cancelled_and_permission_checked() {
     });
     server.wait_for_requests(2).await;
     permission.set(false);
-    assert_eq!(task.await.unwrap(), Err(RequestError::NotAllowed));
+    assert_eq!(await_task(task).await, Err(RequestError::NotAllowed));
 }
 
 #[tokio::test]
 async fn other_error_statuses_are_reported_without_body() {
     let server = TestServer::start(|_, _| Reply::status(418).body("teapot")).await;
     let client = server.client(NetworkPermission::default());
-    let error = client
-        .send(request("https://example.test/a"), &Cancel::new())
+    let error = send_timed(&client, request("https://example.test/a"), &Cancel::new())
         .await
         .unwrap_err();
     assert_eq!(error, RequestError::Status(418));
@@ -746,8 +765,7 @@ async fn redirects_preserve_method_for_temporary_redirects() {
 async fn redirect_without_location_is_a_status_error() {
     let server = TestServer::start(|_, _| Reply::status(302)).await;
     let client = server.client(NetworkPermission::default());
-    let error = client
-        .send(request("https://example.test/a"), &Cancel::new())
+    let error = send_timed(&client, request("https://example.test/a"), &Cancel::new())
         .await
         .unwrap_err();
     assert_eq!(error, RequestError::Status(302));
@@ -757,28 +775,27 @@ async fn redirect_without_location_is_a_status_error() {
 async fn redirect_loops_and_bad_locations_are_malformed() {
     let server = TestServer::start(|_, _| Reply::status(307).header("Location", "/loop")).await;
     let client = server.client(NetworkPermission::default());
-    let error = client
-        .send(request("https://example.test/loop"), &Cancel::new())
-        .await
-        .unwrap_err();
+    let error = send_timed(
+        &client,
+        request("https://example.test/loop"),
+        &Cancel::new(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error, RequestError::Malformed);
     assert_eq!(server.requests().len(), 11);
     let server =
         TestServer::start(|_, _| Reply::status(307).header("Location", "http://[::1")).await;
     let client = server.client(NetworkPermission::default());
     assert_eq!(
-        client
-            .send(request("https://example.test/a"), &Cancel::new())
-            .await,
+        send_timed(&client, request("https://example.test/a"), &Cancel::new()).await,
         Err(RequestError::Malformed)
     );
     let server =
         TestServer::start(|_, _| Reply::status(307).header("Location", "http://other.test")).await;
     let client = server.client(NetworkPermission::default());
     assert_eq!(
-        client
-            .send(request("https://example.test/a"), &Cancel::new())
-            .await,
+        send_timed(&client, request("https://example.test/a"), &Cancel::new()).await,
         Err(RequestError::Malformed)
     );
     assert_eq!(server.requests().len(), 1);
@@ -854,14 +871,14 @@ async fn stream_can_be_cancelled_or_denied_while_reading() {
     let task = tokio::spawn(stream_with_cancel(client.clone(), cancel.clone()));
     server.wait_for_requests(1).await;
     cancel.cancel();
-    assert_eq!(task.await.unwrap(), Err(RequestError::Cancelled));
+    assert_eq!(await_task(task).await, Err(RequestError::Cancelled));
 
     let permission = NetworkPermission::default();
     let client = server.client(permission.clone());
     let task = tokio::spawn(stream_without_chunks(client.clone()));
     server.wait_for_requests(2).await;
     permission.set(false);
-    assert_eq!(task.await.unwrap(), Err(RequestError::NotAllowed));
+    assert_eq!(await_task(task).await, Err(RequestError::NotAllowed));
 
     let error = server
         .client(NetworkPermission::new(false))
@@ -896,6 +913,11 @@ async fn debug_output_redacts_credentials_and_body() {
     let debug = format!("{response:?}");
     assert!(!debug.contains("secret"));
     assert!(debug.contains("body_len: 11"));
+    let server = TestServer::start(|_, _| Reply::ok("x")).await;
+    let client = server.client(NetworkPermission::default());
+    let debug = format!("{client:?}");
+    assert!(debug.contains("HttpClient"));
+    assert!(debug.contains("allowed: true"));
 }
 
 #[tokio::test]

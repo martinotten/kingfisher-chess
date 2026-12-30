@@ -144,6 +144,29 @@ mod tests {
         assert_eq!(rewritten.origin.port, Some(443));
         let unresolved = prepare_url("https://lichess.org", Some(&base)).unwrap();
         assert_eq!(unresolved.target.as_str(), "http://127.0.0.1:9000/");
+        let local = prepare_url("http://127.0.0.1:9000/local", Some(&base)).unwrap();
+        assert_eq!(local.target.as_str(), "http://127.0.0.1:9000/local");
+        assert_eq!(local.logical.as_str(), "http://127.0.0.1:9000/local");
+        assert!(is_local_http(
+            &Url::parse("http://127.0.0.1:9000/a").unwrap(),
+            Some(&base)
+        ));
+        assert!(!is_local_http(
+            &Url::parse("https://127.0.0.1:9000/a").unwrap(),
+            Some(&base)
+        ));
+        assert!(!is_local_http(
+            &Url::parse("http://localhost:9000/a").unwrap(),
+            Some(&base)
+        ));
+        assert!(!is_local_http(
+            &Url::parse("http://127.0.0.1:9001/a").unwrap(),
+            Some(&base)
+        ));
+        assert!(!is_local_http(
+            &Url::parse("http://127.0.0.1:9000/a").unwrap(),
+            None
+        ));
     }
 
     #[test]
