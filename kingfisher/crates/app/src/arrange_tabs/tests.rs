@@ -410,3 +410,37 @@ fn default_tabs_and_missing_active_accessors_are_safe() {
     let new_id = reopened.open_new(TabContent::Start);
     assert!(new_id.get() > 1);
 }
+
+#[test]
+fn an_older_save_result_does_not_regress_a_newer_saved_game() {
+    let mut fixture = fixture();
+    let id = fixture.tabs.open_new(file_game("games.pgn", 0));
+    let game = fixture
+        .tabs
+        .tab_mut(id)
+        .unwrap()
+        .content_mut()
+        .as_game_mut()
+        .unwrap();
+    game.set_comment(game.selected(), "one").unwrap();
+    let first_revision = game.revision();
+    game.set_comment(game.selected(), "two").unwrap();
+    let second_revision = game.revision();
+    let make_place = |stamp_seed: u8| crate::locate_game::FilePlace {
+        path: PathBuf::from("games.pgn"),
+        index: 0,
+        key: crate::locate_game::GameKey::of_text("1. e4 *"),
+        stamp: crate::locate_game::FileStamp::new(1, None, [stamp_seed; 32]),
+    };
+    let newer = make_place(2);
+    fixture.tabs.apply_saved(id, second_revision, &newer);
+    let older = make_place(1);
+    fixture.tabs.apply_saved(id, first_revision, &older);
+    let game = fixture.tabs.tab(id).unwrap().content().as_game().unwrap();
+    assert_eq!(game.saved_revision(), Some(second_revision));
+    assert!(!game.is_unsaved());
+    let crate::edit_game::GameOrigin::File(place) = game.origin() else {
+        panic!("expected file origin");
+    };
+    assert_eq!(place.stamp, newer.stamp);
+}

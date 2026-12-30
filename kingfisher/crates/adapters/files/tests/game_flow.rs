@@ -13,17 +13,17 @@ use std::sync::Barrier;
 use std::thread;
 use std::time::Duration;
 
-use kingfisher_app::arrange_tabs::{TabContent, TabId, Tabs};
+use kingfisher_app::arrange_tabs::{TabContent, TabId, TabIssue, Tabs};
 use kingfisher_app::edit_game::{DatabasePlace, EditedGame, GameOrigin, Orientation, PlayChoice};
 use kingfisher_app::locate_game::{
     FileStamp, FileText, LineEnding, TextEncoding, encode_text, normalize_line_endings,
 };
 use kingfisher_app::open_game::open_file;
 use kingfisher_app::restore_session::{
-    RestoreSessionError, RestoredSession, TabIssue, restore_with_debounce,
+    RestoreSessionError, WriteSession, apply_activation, restore, take_activation,
 };
 use kingfisher_app::save_game::{
-    AutoSave, AutoSaveEvent, AutoSaveSetting, SaveIo, SaveOutcome, SaveRequest, SaveService,
+    AutoSave, AutoSaveEvent, AutoSaveSetting, SaveOutcome, SaveRequest, SaveService, SavedGame,
 };
 use kingfisher_domain::game_tree::{GameTree, Glyph, Step};
 use kingfisher_domain::parse_pgn::{parse_game, split_games};
@@ -31,6 +31,41 @@ use kingfisher_files::open_game::FileGameReader;
 use kingfisher_files::restore_session::FileSessionPort;
 use kingfisher_files::save_game::FileSavePort;
 use tempfile::tempdir;
+
+fn activate_tab(port: &FileSessionPort, tabs: &mut Tabs, id: TabId) -> Option<TabIssue> {
+    let request = take_activation(tabs, id).unwrap()?;
+    let result = request.run(port);
+    let issue = result.issue().cloned();
+    apply_activation(tabs, result).unwrap();
+    issue
+}
+
+fn edit_comment(tabs: &mut Tabs, id: TabId, text: &str) {
+    let game = tabs
+        .tab_mut(id)
+        .unwrap()
+        .content_mut()
+        .as_game_mut()
+        .unwrap();
+    game.set_comment(game.selected(), text).unwrap();
+}
+
+fn open_tab_for(path: &std::path::Path) -> (Tabs, TabId) {
+    let opened = open_file(&FileGameReader, path).unwrap();
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    let id = tabs.open(TabContent::game(EditedGame::from_opened(
+        opened.open_game(0).unwrap(),
+    )));
+    (tabs, id)
+}
+
+fn game_stamp(tabs: &Tabs, id: TabId) -> FileStamp {
+    match tabs.tab(id).unwrap().content().as_game().unwrap().origin() {
+        GameOrigin::File(place) => place.stamp,
+        other => panic!("unexpected origin {other:?}"),
+    }
+}
 
 struct Rng(u64);
 
@@ -309,7 +344,7 @@ fn session_after_saving_tabs() -> (tempfile::TempDir, FileSessionPort) {
     dirty.go_to_path(&[0]);
     tabs.open(TabContent::game(dirty));
     let session_port = FileSessionPort::new(&profile);
-    let mut session = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let mut session = WriteSession::with_debounce(Duration::from_millis(10));
     session.flush(&session_port, &tabs).unwrap();
     (dir, session_port)
 }
@@ -317,13 +352,13 @@ fn session_after_saving_tabs() -> (tempfile::TempDir, FileSessionPort) {
 #[test]
 fn session_round_trips_real_files_lazily_and_preserves_unsaved_games() {
     let (_dir, session_port) = session_after_saving_tabs();
-    let mut restored = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let restored = restore(&session_port).unwrap();
     assert_eq!(restored.tab_count(), 2);
     assert!(restored.reports().is_empty());
     let mut into = Tabs::new();
-    let ids = restored.install(&session_port, &mut into).unwrap();
+    let ids = restored.install(&mut into).unwrap();
     assert!(into.tab(ids[0]).unwrap().is_pending());
-    restored.activate(&session_port, &mut into, ids[1]).unwrap();
+    let _ = activate_tab(&session_port, &mut into, ids[1]);
     let game = into.tab(ids[1]).unwrap().content().as_game().unwrap();
     assert!(game.is_unsaved());
     assert_eq!(game.orientation(), Orientation::Black);
@@ -339,14 +374,14 @@ fn session_reports_real_files_that_changed_or_vanished() {
     )
     .unwrap();
     fs::remove_file(dir.path().join("second.pgn")).unwrap();
-    let mut restored = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let restored = restore(&session_port).unwrap();
     let reports = restored.reports();
     assert_eq!(reports.len(), 2);
     assert!(matches!(reports[0].issue, TabIssue::FileChanged { .. }));
     assert!(matches!(reports[1].issue, TabIssue::FileMissing { .. }));
     let mut into = Tabs::new();
-    let ids = restored.install(&session_port, &mut into).unwrap();
-    restored.activate(&session_port, &mut into, ids[1]).unwrap();
+    let ids = restored.install(&mut into).unwrap();
+    let _ = activate_tab(&session_port, &mut into, ids[1]);
     let game = into.tab(ids[1]).unwrap().content().as_game().unwrap();
     assert!(game.is_unsaved());
     assert!(game.pgn().contains("unsaved text"));
@@ -364,7 +399,7 @@ fn current_request(tabs: &Tabs, id: TabId) -> Option<SaveRequest> {
 struct CrashRunner {
     tabs: Tabs,
     tab_id: TabId,
-    session: RestoredSession,
+    writer: WriteSession,
     session_port: FileSessionPort,
     auto: AutoSave,
     service: SaveService,
@@ -381,12 +416,12 @@ impl CrashRunner {
         tabs.clear();
         let tab_id = tabs.open(TabContent::game(game));
         let session_port = FileSessionPort::new(profile);
-        let session = restore_with_debounce(&session_port, Duration::from_millis(100)).unwrap();
+        let writer = WriteSession::with_debounce(Duration::from_millis(100));
         let auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(100));
         Self {
             tabs,
             tab_id,
-            session,
+            writer,
             session_port,
             auto,
             service: SaveService::new(),
@@ -399,40 +434,33 @@ impl CrashRunner {
         let game = tab.content_mut().as_game_mut().unwrap();
         game.set_comment(game.selected(), &format!("edit {tick}"))
             .unwrap();
-        let pgn = game.pgn();
-        let revision = game.revision();
-        let place = match game.origin() {
-            GameOrigin::File(place) => place.clone(),
-            _ => panic!("file origin"),
-        };
-        let _ = (place, pgn, revision);
         self.auto.schedule(now);
-        self.session.schedule_save(now);
+        self.writer.schedule_save(now);
     }
 
     fn save_due(&mut self, now: Duration) -> (bool, bool) {
-        let port = FileSavePort;
-        let io = SaveIo {
-            service: &self.service,
-            port: &port,
-        };
-        let tabs = &self.tabs;
         let tab_id = self.tab_id;
-        let event = self
+        let tabs = &self.tabs;
+        let request = self
             .auto
-            .save_due(&io, now, || current_request(tabs, tab_id));
+            .take_save_request(now, || current_request(tabs, tab_id));
         let mut game_written = false;
-        if let Some(AutoSaveEvent::Saved(saved)) = event {
-            let tab = self.tabs.tab_mut(self.tab_id).unwrap();
-            let game = tab.content_mut().as_game_mut().unwrap();
-            game.set_origin(GameOrigin::File(saved.place));
-            game.mark_saved(saved.revision);
-            game_written = true;
+        if let Some(request) = request {
+            let result = request.run(&self.service, &FileSavePort);
+            let event = self.auto.take_result(result);
+            if let AutoSaveEvent::Saved(saved) = event {
+                self.tabs.apply_saved(tab_id, saved.revision, &saved.place);
+                game_written = true;
+            }
         }
-        let session_written = self
-            .session
-            .write_due(&self.session_port, &self.tabs, now)
-            .unwrap();
+        let session_request = self.writer.take_write_request(&self.tabs, now).unwrap();
+        let session_written = match session_request {
+            Some(request) => {
+                let result = request.run(&self.session_port);
+                self.writer.take_write_result(result, now).unwrap()
+            }
+            None => false,
+        };
         (game_written, session_written)
     }
 }
@@ -498,10 +526,10 @@ fn crash_between_writes_loses_at_most_the_debounce_interval() {
             assert_eq!(opened.len(), 1);
         }
     }
-    let mut restored = restore_with_debounce(&runner.session_port, debounce).unwrap();
+    let restored = restore(&runner.session_port).unwrap();
     assert!(restored.notice().is_none());
     let mut fresh = Tabs::new();
-    restored.install(&runner.session_port, &mut fresh).unwrap();
+    restored.install(&mut fresh).unwrap();
 }
 
 fn parallel_save(
@@ -557,15 +585,13 @@ fn auto_save_and_manual_save_of_one_file_are_serialized() {
         scope.spawn(|| parallel_save(&barrier, &service, place_a, pgn_a));
         scope.spawn(|| {
             barrier.wait();
-            let port = FileSavePort;
-            let io = SaveIo {
-                service: &service,
-                port: &port,
-            };
-            let event = auto.save_due(&io, Duration::from_millis(10), || {
-                Some(SaveRequest::in_place(place_b, pgn_b.clone(), revision_b))
-            });
-            assert!(matches!(event, Some(AutoSaveEvent::Saved(_))));
+            let request = auto
+                .take_save_request(Duration::from_millis(10), || {
+                    Some(SaveRequest::in_place(place_b, pgn_b.clone(), revision_b))
+                })
+                .unwrap();
+            let result = request.run(&service, &FileSavePort);
+            assert!(matches!(auto.take_result(result), AutoSaveEvent::Saved(_)));
         });
     });
     let text = fs::read_to_string(&path).unwrap();
@@ -611,14 +637,14 @@ fn session_round_trips_a_non_unicode_file_path_without_losing_unsaved_work() {
     );
     tabs.open(TabContent::game(database_game));
     let session_port = FileSessionPort::new(&profile);
-    let mut session = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let mut session = WriteSession::with_debounce(Duration::from_millis(10));
     session.flush(&session_port, &tabs).unwrap();
     let bytes = fs::read(session_port.path()).unwrap();
     assert!(bytes.len() > 1, "session file must not be an empty line");
-    let mut restored = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let restored = restore(&session_port).unwrap();
     let mut into = Tabs::new();
-    let ids = restored.install(&session_port, &mut into).unwrap();
-    restored.activate(&session_port, &mut into, ids[0]).unwrap();
+    let ids = restored.install(&mut into).unwrap();
+    let _ = activate_tab(&session_port, &mut into, ids[0]);
     let game = into.tab(ids[0]).unwrap().content().as_game().unwrap();
     let GameOrigin::File(place) = game.origin() else {
         panic!("expected a file origin");
@@ -626,7 +652,7 @@ fn session_round_trips_a_non_unicode_file_path_without_losing_unsaved_work() {
     assert_eq!(place.path, path);
     assert!(game.pgn().contains("unsaved in latin path"));
     assert!(game.is_unsaved());
-    restored.activate(&session_port, &mut into, ids[1]).unwrap();
+    let _ = activate_tab(&session_port, &mut into, ids[1]);
     let database = into.tab(ids[1]).unwrap().content().as_game().unwrap();
     let GameOrigin::Database(place) = database.origin() else {
         panic!("expected a database origin");
@@ -653,7 +679,7 @@ fn a_session_encoding_failure_is_an_error_and_leaves_the_old_session_file() {
     let mut tabs = Tabs::new();
     tabs.clear();
     tabs.open(TabContent::game(game));
-    let mut session = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let mut session = WriteSession::with_debounce(Duration::from_millis(10));
     assert!(matches!(
         session.flush(&session_port, &tabs),
         Err(RestoreSessionError::Encode { .. })
@@ -702,7 +728,7 @@ fn session_metadata_is_judged_per_tab_stamp_for_one_file_path() {
     let mut second = EditedGame::from_opened(opened.open_game(1).unwrap());
     let stale = FileStamp::new(actual.len() + 1, actual.modified_nanos(), [9; 32]);
     second.set_origin(GameOrigin::File(FilePlace {
-        path: path.clone(),
+        path,
         index: 1,
         key: GameKey::of_text("1. d4 *"),
         stamp: stale,
@@ -710,18 +736,16 @@ fn session_metadata_is_judged_per_tab_stamp_for_one_file_path() {
     tabs.open(TabContent::game(first));
     tabs.open(TabContent::game(second));
     let session_port = FileSessionPort::new(&profile);
-    let mut session = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let mut session = WriteSession::with_debounce(Duration::from_millis(10));
     session.flush(&session_port, &tabs).unwrap();
-    let restored = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let restored = restore(&session_port).unwrap();
     let reports = restored.reports();
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].index, 1);
     assert!(matches!(reports[0].issue, TabIssue::FileChanged { .. }));
 }
 
-#[test]
-fn saving_one_game_updates_the_stamp_of_every_open_and_closed_tab_of_that_file() {
-    let dir = tempdir().unwrap();
+fn save_first_of_three_games(dir: &tempfile::TempDir) -> (FileSessionPort, Tabs, TabId, SavedGame) {
     let profile = dir.path().join("profile");
     fs::create_dir(&profile).unwrap();
     let path = dir.path().join("shared.pgn");
@@ -743,45 +767,43 @@ fn saving_one_game_updates_the_stamp_of_every_open_and_closed_tab_of_that_file()
         opened.open_game(2).unwrap(),
     )));
     tabs.close(id_c).unwrap();
-    let tab = tabs.tab_mut(id_a).unwrap();
-    let game = tab.content_mut().as_game_mut().unwrap();
-    game.set_comment(game.selected(), "saved first").unwrap();
-    let pgn = game.pgn();
-    let revision = game.revision();
-    let GameOrigin::File(place) = game.origin() else {
-        panic!("file origin");
+    edit_comment(&mut tabs, id_a, "saved first");
+    let saved = {
+        let game = tabs.tab(id_a).unwrap().content().as_game().unwrap();
+        let GameOrigin::File(place) = game.origin() else {
+            panic!("file origin");
+        };
+        let outcome = SaveService::new()
+            .save(
+                &FileSavePort,
+                SaveRequest::in_place(place.clone(), game.pgn(), game.revision()),
+            )
+            .unwrap();
+        let SaveOutcome::Saved(saved) = outcome else {
+            panic!("save needed decision");
+        };
+        saved
     };
-    let place = place.clone();
-    let service = SaveService::new();
-    let outcome = service
-        .save(&FileSavePort, SaveRequest::in_place(place, pgn, revision))
-        .unwrap();
-    let SaveOutcome::Saved(saved) = outcome else {
-        panic!("save needed decision");
-    };
-    tabs.apply_saved(id_a, &saved);
-    let stamp_of = |tabs: &Tabs, id: TabId| match tabs
-        .tab(id)
-        .unwrap()
-        .content()
-        .as_game()
-        .unwrap()
-        .origin()
-    {
-        GameOrigin::File(place) => place.stamp,
-        other => panic!("unexpected origin {other:?}"),
-    };
-    assert_eq!(stamp_of(&tabs, id_b), saved.place.stamp);
-    let reopened = tabs.reopen_closed().unwrap();
-    assert_eq!(stamp_of(&tabs, reopened), saved.place.stamp);
     let session_port = FileSessionPort::new(&profile);
-    let mut session = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
-    session.flush(&session_port, &tabs).unwrap();
-    let mut restored = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    (session_port, tabs, id_b, saved)
+}
+
+#[test]
+fn saving_one_game_updates_the_stamp_of_every_open_and_closed_tab_of_that_file() {
+    let dir = tempdir().unwrap();
+    let (session_port, mut tabs, id_b, saved) = save_first_of_three_games(&dir);
+    let id_a = tabs.tabs()[0].id();
+    tabs.apply_saved(id_a, saved.revision, &saved.place);
+    assert_eq!(game_stamp(&tabs, id_b), saved.place.stamp);
+    let reopened = tabs.reopen_closed().unwrap();
+    assert_eq!(game_stamp(&tabs, reopened), saved.place.stamp);
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    writer.flush(&session_port, &tabs).unwrap();
+    let restored = restore(&session_port).unwrap();
     assert!(restored.reports().is_empty());
     let mut into = Tabs::new();
-    let ids = restored.install(&session_port, &mut into).unwrap();
-    restored.activate(&session_port, &mut into, ids[1]).unwrap();
+    let ids = restored.install(&mut into).unwrap();
+    let _ = activate_tab(&session_port, &mut into, ids[1]);
     let game_b = into.tab(ids[1]).unwrap().content().as_game().unwrap();
     assert!(!game_b.is_unsaved());
 }
@@ -812,20 +834,20 @@ fn a_touched_clean_file_stays_clean_across_two_session_restores() {
     fs::write(&path, b"[Event \"Touch\"]\n\n1. e4 *").unwrap();
     let tabs = clean_session_tabs(&path);
     let session_port = FileSessionPort::new(&profile);
-    let mut session = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let mut session = WriteSession::with_debounce(Duration::from_millis(10));
     session.flush(&session_port, &tabs).unwrap();
     touch_with_different_time(&path);
     for round in 0..2 {
-        let mut restored = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+        let restored = restore(&session_port).unwrap();
         assert!(restored.reports().is_empty(), "round {round}");
         assert!(!restored.tabs()[0].unsaved, "round {round}");
         let mut into = Tabs::new();
-        let ids = restored.install(&session_port, &mut into).unwrap();
+        let ids = restored.install(&mut into).unwrap();
+        let _ = activate_tab(&session_port, &mut into, ids[0]);
         let game = into.tab(ids[0]).unwrap().content().as_game().unwrap();
         assert!(!game.is_unsaved(), "round {round}");
-        let mut writer = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+        let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
         writer.flush(&session_port, &into).unwrap();
-        let _ = &mut writer;
     }
 }
 
@@ -839,27 +861,29 @@ fn a_missing_file_once_does_not_make_a_clean_game_unsaved_forever() {
     fs::write(&path, original).unwrap();
     let tabs = clean_session_tabs(&path);
     let session_port = FileSessionPort::new(&profile);
-    let mut session = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let mut session = WriteSession::with_debounce(Duration::from_millis(10));
     session.flush(&session_port, &tabs).unwrap();
     fs::remove_file(&path).unwrap();
-    let mut restored = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let restored = restore(&session_port).unwrap();
     let reports = restored.reports();
     assert_eq!(reports.len(), 1);
     assert!(matches!(reports[0].issue, TabIssue::FileMissing { .. }));
     assert!(!restored.tabs()[0].unsaved);
     let mut into = Tabs::new();
-    let ids = restored.install(&session_port, &mut into).unwrap();
+    let ids = restored.install(&mut into).unwrap();
+    let _ = activate_tab(&session_port, &mut into, ids[0]);
     let game = into.tab(ids[0]).unwrap().content().as_game().unwrap();
     assert!(!game.is_unsaved());
-    let mut writer = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
     writer.flush(&session_port, &into).unwrap();
     fs::write(&path, original).unwrap();
     touch_with_different_time(&path);
-    let mut again = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let again = restore(&session_port).unwrap();
     assert!(again.reports().is_empty());
     assert!(!again.tabs()[0].unsaved);
     let mut final_tabs = Tabs::new();
-    let final_ids = again.install(&session_port, &mut final_tabs).unwrap();
+    let final_ids = again.install(&mut final_tabs).unwrap();
+    let _ = activate_tab(&session_port, &mut final_tabs, final_ids[0]);
     let final_game = final_tabs
         .tab(final_ids[0])
         .unwrap()
@@ -867,4 +891,165 @@ fn a_missing_file_once_does_not_make_a_clean_game_unsaved_forever() {
         .as_game()
         .unwrap();
     assert!(!final_game.is_unsaved());
+}
+
+#[test]
+fn auto_save_takes_a_sendable_snapshot_on_the_ui_thread_and_writes_in_real_files_off_it() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("auto.pgn");
+    let original = b"[Event \"Auto\"]\n\n1. e4 *";
+    fs::write(&path, original).unwrap();
+    let (mut tabs, id) = open_tab_for(&path);
+    edit_comment(&mut tabs, id, "off the ui thread");
+    let mut auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(10));
+    auto.schedule(Duration::from_millis(0));
+    let request = auto
+        .take_save_request(Duration::from_millis(10), || current_request(&tabs, id))
+        .unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let service = SaveService::new();
+    let main = thread::current().id();
+    let (worker, result) = thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let worker = thread::current().id();
+                (worker, request.run(&service, &FileSavePort))
+            })
+            .join()
+            .unwrap()
+    });
+    assert_ne!(worker, main);
+    let AutoSaveEvent::Saved(saved) = auto.take_result(result) else {
+        panic!("expected saved");
+    };
+    tabs.apply_saved(id, saved.revision, &saved.place);
+    assert!(!tabs.tab(id).unwrap().content().is_unsaved());
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("off the ui thread")
+    );
+}
+
+#[test]
+fn session_snapshots_are_taken_on_the_ui_thread_and_written_off_it_in_real_folders() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let path = dir.path().join("game.pgn");
+    fs::write(&path, b"[Event \"Session\"]\n\n1. d4 *").unwrap();
+    let tabs = clean_session_tabs(&path);
+    let session_port = FileSessionPort::new(&profile);
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    writer.schedule_save(Duration::from_millis(0));
+    let first = writer
+        .take_write_request(&tabs, Duration::from_millis(10))
+        .unwrap()
+        .unwrap();
+    assert!(!session_port.path().exists());
+    let main = thread::current().id();
+    let (worker, result) = thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let worker = thread::current().id();
+                (worker, first.run(&session_port))
+            })
+            .join()
+            .unwrap()
+    });
+    assert_ne!(worker, main);
+    assert!(
+        writer
+            .take_write_result(result, Duration::from_millis(10))
+            .unwrap()
+    );
+    let restored = restore(&session_port).unwrap();
+    assert_eq!(restored.tab_count(), 1);
+}
+
+#[test]
+fn a_session_change_while_a_real_write_runs_stays_pending_and_writes_the_new_text() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let path = dir.path().join("change.pgn");
+    fs::write(&path, b"[Event \"Change\"]\n\n1. e4 *").unwrap();
+    let (mut tabs, id) = open_tab_for(&path);
+    edit_comment(&mut tabs, id, "older write");
+    let session_port = FileSessionPort::new(&profile);
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    writer.schedule_save(Duration::from_millis(0));
+    let first = writer
+        .take_write_request(&tabs, Duration::from_millis(10))
+        .unwrap()
+        .unwrap();
+    edit_comment(&mut tabs, id, "newer work");
+    writer.schedule_save(Duration::from_millis(10));
+    let result = first.run(&session_port);
+    assert!(
+        writer
+            .take_write_result(result, Duration::from_millis(10))
+            .unwrap()
+    );
+    assert!(writer.is_pending());
+    assert!(
+        writer
+            .take_write_request(&tabs, Duration::from_millis(19))
+            .unwrap()
+            .is_none()
+    );
+    let second = writer
+        .take_write_request(&tabs, Duration::from_millis(20))
+        .unwrap()
+        .unwrap();
+    let result = second.run(&session_port);
+    assert!(
+        writer
+            .take_write_result(result, Duration::from_millis(20))
+            .unwrap()
+    );
+    assert!(!writer.is_pending());
+    let restored = restore(&session_port).unwrap();
+    let mut into = Tabs::new();
+    let ids = restored.install(&mut into).unwrap();
+    let _ = activate_tab(&session_port, &mut into, ids[0]);
+    let game = into.tab(ids[0]).unwrap().content().as_game().unwrap();
+    assert!(game.pgn().contains("newer work"));
+    assert!(!game.pgn().contains("older write"));
+}
+
+#[test]
+fn activation_hashes_a_touched_real_file_off_the_ui_thread_and_materializes_it() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let path = dir.path().join("active.pgn");
+    fs::write(&path, b"[Event \"Active\"]\n\n1. e4 *").unwrap();
+    let tabs = clean_session_tabs(&path);
+    let session_port = FileSessionPort::new(&profile);
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    writer.flush(&session_port, &tabs).unwrap();
+    touch_with_different_time(&path);
+    let restored = restore(&session_port).unwrap();
+    assert!(restored.reports().is_empty());
+    let mut into = Tabs::new();
+    let ids = restored.install(&mut into).unwrap();
+    let request = take_activation(&mut into, ids[0]).unwrap().unwrap();
+    assert!(into.tab(ids[0]).unwrap().is_pending());
+    let main = thread::current().id();
+    let (worker, result) = thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let worker = thread::current().id();
+                (worker, request.run(&session_port))
+            })
+            .join()
+            .unwrap()
+    });
+    assert_ne!(worker, main);
+    assert!(result.issue().is_none());
+    assert!(apply_activation(&mut into, result).unwrap());
+    let game = into.tab(ids[0]).unwrap().content().as_game().unwrap();
+    assert!(!game.is_unsaved());
+    assert!(!into.tab(ids[0]).unwrap().is_pending());
 }

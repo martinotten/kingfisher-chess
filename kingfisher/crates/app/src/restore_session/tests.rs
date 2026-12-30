@@ -2,15 +2,18 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread::ThreadId;
 use std::time::Duration;
 
 use kingfisher_domain::parse_pgn::parse_game;
 
 use super::error::{RestoreNotice, RestoreSessionError, SESSION_VERSION};
 use super::port::{FileMeta, QuarantineReason, SessionFilePort};
-use super::restore_tabs::{RestoredSession, restore_with_debounce};
+use super::resolve_tab::{apply_activation, take_activation};
+use super::restore_tabs::restore;
 use super::store_session::{StoredContent, StoredFile, encode_session};
-use crate::arrange_tabs::{PendingGame, TabContent, TabIssue, TabTitle, Tabs};
+use super::write_session::{SESSION_DEBOUNCE_MS, WriteSession};
+use crate::arrange_tabs::{PendingGame, TabContent, TabId, TabIssue, TabTitle, Tabs};
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
 use crate::locate_game::{FilePlace, FileStamp, GameKey};
 
@@ -30,6 +33,8 @@ struct FakePort {
     fail_read: AtomicBool,
     fail_quarantine: AtomicBool,
     fail_write: AtomicBool,
+    write_thread: Mutex<Option<ThreadId>>,
+    hash_thread: Mutex<Option<ThreadId>>,
 }
 
 impl FakePort {
@@ -87,6 +92,7 @@ impl SessionFilePort for FakePort {
     }
 
     fn write_session(&self, bytes: &[u8]) -> Result<(), RestoreSessionError> {
+        *self.write_thread.lock().unwrap() = Some(std::thread::current().id());
         if self.fail_write.load(Ordering::SeqCst) {
             return Err(RestoreSessionError::Io {
                 path: PathBuf::from("tabs.json"),
@@ -113,6 +119,7 @@ impl SessionFilePort for FakePort {
     }
 
     fn file_stamp(&self, path: &Path) -> Result<Option<FileStamp>, RestoreSessionError> {
+        *self.hash_thread.lock().unwrap() = Some(std::thread::current().id());
         self.hash_checks.fetch_add(1, Ordering::SeqCst);
         if self.failing_stamps.lock().unwrap().contains(path) {
             return Err(RestoreSessionError::Io {
@@ -162,6 +169,43 @@ fn store(port: &FakePort, file: &StoredFile) {
     *port.session.lock().unwrap() = Some(encode_session(file).unwrap());
 }
 
+fn write_due(
+    writer: &mut WriteSession,
+    port: &dyn SessionFilePort,
+    tabs: &Tabs,
+    now: Duration,
+) -> Result<bool, RestoreSessionError> {
+    let Some(request) = writer.take_write_request(tabs, now)? else {
+        return Ok(false);
+    };
+    let result = request.run(port);
+    writer.take_write_result(result, now)
+}
+
+fn activate_tab(
+    port: &dyn SessionFilePort,
+    tabs: &mut Tabs,
+    id: TabId,
+) -> Result<Option<TabIssue>, RestoreSessionError> {
+    let Some(request) = take_activation(tabs, id)? else {
+        return Ok(None);
+    };
+    let result = request.run(port);
+    let issue = result.issue().cloned();
+    apply_activation(tabs, result)?;
+    Ok(issue)
+}
+
+fn ensure_active_tab(
+    port: &dyn SessionFilePort,
+    tabs: &mut Tabs,
+) -> Result<(), RestoreSessionError> {
+    if let Some(id) = tabs.active() {
+        let _ = activate_tab(port, tabs, id)?;
+    }
+    Ok(())
+}
+
 fn file_tab(pgn: &str, path: &str, index: usize, stamp_value: FileStamp) -> StoredContent {
     game_content(
         pgn,
@@ -173,12 +217,12 @@ fn file_tab(pgn: &str, path: &str, index: usize, stamp_value: FileStamp) -> Stor
 #[test]
 fn missing_session_restores_one_start_tab_without_notice() {
     let port = FakePort::default();
-    let mut session = restore_with_debounce(&port, Duration::from_millis(100)).unwrap();
+    let session = restore(&port).unwrap();
     assert!(session.notice().is_none());
     assert_eq!(session.tab_count(), 1);
     assert!(session.reports().is_empty());
     let mut tabs = Tabs::new();
-    let ids = session.install(&port, &mut tabs).unwrap();
+    let ids = session.install(&mut tabs).unwrap();
     assert_eq!(ids.len(), 1);
     assert_eq!(tabs.len(), 1);
     assert!(matches!(
@@ -212,26 +256,18 @@ fn round_trip_port() -> (FakePort, Tabs) {
     let dirty = tabs.open(TabContent::game(copy));
     tabs.reorder(dirty, 0).unwrap();
     tabs.activate(first).unwrap();
-    let mut session = restore_with_debounce(&port, Duration::from_millis(100)).unwrap();
+    let mut session = WriteSession::with_debounce(Duration::from_millis(100));
     session.schedule_save(Duration::from_millis(0));
     assert!(session.is_pending());
-    assert!(
-        !session
-            .write_due(&port, &tabs, Duration::from_millis(99))
-            .unwrap()
-    );
-    assert!(
-        session
-            .write_due(&port, &tabs, Duration::from_millis(100))
-            .unwrap()
-    );
+    assert!(!write_due(&mut session, &port, &tabs, Duration::from_millis(99)).unwrap());
+    assert!(write_due(&mut session, &port, &tabs, Duration::from_millis(100)).unwrap());
     (port, tabs)
 }
 
 #[test]
 fn round_trip_restores_order_active_and_unsaved_metadata() {
     let (port, _) = round_trip_port();
-    let restored = restore_with_debounce(&port, Duration::from_millis(100)).unwrap();
+    let restored = restore(&port).unwrap();
     assert_eq!(restored.tab_count(), 3);
     let info = restored.tabs();
     assert_eq!(info[0].title, TabTitle::NewGame);
@@ -251,9 +287,9 @@ fn round_trip_restores_order_active_and_unsaved_metadata() {
 #[test]
 fn round_trip_installs_lazily() {
     let (port, _) = round_trip_port();
-    let mut restored = restore_with_debounce(&port, Duration::from_millis(100)).unwrap();
+    let restored = restore(&port).unwrap();
     let mut into = Tabs::new();
-    let ids = restored.install(&port, &mut into).unwrap();
+    let ids = restored.install(&mut into).unwrap();
     assert_eq!(into.active(), Some(ids[1]));
     assert_eq!(into.len(), 3);
     assert!(into.tab(ids[0]).unwrap().is_pending());
@@ -264,10 +300,10 @@ fn round_trip_installs_lazily() {
 #[test]
 fn round_trip_activation_preserves_orientation_selection_and_tree() {
     let (port, _) = round_trip_port();
-    let mut restored = restore_with_debounce(&port, Duration::from_millis(100)).unwrap();
+    let restored = restore(&port).unwrap();
     let mut into = Tabs::new();
-    let ids = restored.install(&port, &mut into).unwrap();
-    restored.activate(&port, &mut into, ids[0]).unwrap();
+    let ids = restored.install(&mut into).unwrap();
+    let _ = activate_tab(&port, &mut into, ids[0]).unwrap();
     let game = into.tab(ids[0]).unwrap().content().as_game().unwrap();
     assert!(game.is_unsaved());
     assert_eq!(game.orientation(), Orientation::Black);
@@ -292,20 +328,17 @@ fn pending_tabs_keep_their_pgn_when_the_session_is_written_again() {
         active: 0,
     };
     store(&port, &file);
-    let mut session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    let restored = restore(&port).unwrap();
     let mut tabs = Tabs::new();
-    session.install(&port, &mut tabs).unwrap();
+    restored.install(&mut tabs).unwrap();
     assert!(tabs.tab(tabs.tabs()[1].id()).unwrap().is_pending());
+    let mut session = WriteSession::with_debounce(Duration::from_millis(10));
     session.schedule_save(Duration::from_millis(0));
-    assert!(
-        session
-            .write_due(&port, &tabs, Duration::from_millis(10))
-            .unwrap()
-    );
-    let mut again = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    assert!(write_due(&mut session, &port, &tabs, Duration::from_millis(10)).unwrap());
+    let again = restore(&port).unwrap();
     let mut into = Tabs::new();
-    let ids = again.install(&port, &mut into).unwrap();
-    again.activate(&port, &mut into, ids[1]).unwrap();
+    let ids = again.install(&mut into).unwrap();
+    let _ = activate_tab(&port, &mut into, ids[1]).unwrap();
     let game = into.tab(ids[1]).unwrap().content().as_game().unwrap();
     assert_eq!(game.tree(), &parse_game("1. d4 *").tree);
 }
@@ -323,14 +356,14 @@ fn closing_a_pending_tab_and_reopening_keeps_its_game() {
         active: 0,
     };
     store(&port, &file);
-    let mut session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    let restored = restore(&port).unwrap();
     let mut tabs = Tabs::new();
-    let ids = session.install(&port, &mut tabs).unwrap();
+    let ids = restored.install(&mut tabs).unwrap();
     assert!(tabs.tab(ids[1]).unwrap().is_pending());
     tabs.close_discard(ids[1]).unwrap();
     let reopened = tabs.reopen_closed().unwrap();
     assert!(tabs.tab(reopened).unwrap().is_pending());
-    session.activate(&port, &mut tabs, reopened).unwrap();
+    let _ = activate_tab(&port, &mut tabs, reopened).unwrap();
     let game = tabs.tab(reopened).unwrap().content().as_game().unwrap();
     assert_eq!(game.tree(), &parse_game("1. d4 *").tree);
 }
@@ -338,7 +371,7 @@ fn closing_a_pending_tab_and_reopening_keeps_its_game() {
 #[test]
 fn debounce_takes_the_snapshot_when_due_and_stores_current_text() {
     let port = FakePort::default();
-    let mut session = restore_with_debounce(&port, Duration::from_millis(100)).unwrap();
+    let mut session = WriteSession::with_debounce(Duration::from_millis(100));
     let mut tabs = Tabs::new();
     tabs.clear();
     let game = EditedGame::from_tree(parse_game("1. e4 *").tree);
@@ -353,21 +386,13 @@ fn debounce_takes_the_snapshot_when_due_and_stores_current_text() {
         .unwrap();
     game.set_comment(game.selected(), "written when due")
         .unwrap();
-    assert!(
-        !session
-            .write_due(&port, &tabs, Duration::from_millis(99))
-            .unwrap()
-    );
-    assert!(
-        session
-            .write_due(&port, &tabs, Duration::from_millis(100))
-            .unwrap()
-    );
+    assert!(!write_due(&mut session, &port, &tabs, Duration::from_millis(99)).unwrap());
+    assert!(write_due(&mut session, &port, &tabs, Duration::from_millis(100)).unwrap());
     assert_eq!(port.write_count(), 1);
-    let mut restored = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    let restored = restore(&port).unwrap();
     let mut into = Tabs::new();
-    let ids = restored.install(&port, &mut into).unwrap();
-    restored.activate(&port, &mut into, ids[0]).unwrap();
+    let ids = restored.install(&mut into).unwrap();
+    let _ = activate_tab(&port, &mut into, ids[0]).unwrap();
     assert!(
         into.tab(ids[0])
             .unwrap()
@@ -383,38 +408,18 @@ fn debounce_takes_the_snapshot_when_due_and_stores_current_text() {
 #[test]
 fn failed_session_writes_back_off_and_report_only_once_per_streak() {
     let port = FakePort::default();
-    let mut session = restore_with_debounce(&port, Duration::from_millis(100)).unwrap();
+    let mut session = WriteSession::with_debounce(Duration::from_millis(100));
     let tabs = Tabs::new();
     session.schedule_save(Duration::from_millis(0));
     port.fail_write.store(true, Ordering::SeqCst);
-    assert!(
-        session
-            .write_due(&port, &tabs, Duration::from_millis(100))
-            .is_err()
-    );
+    assert!(write_due(&mut session, &port, &tabs, Duration::from_millis(100)).is_err());
     assert!(session.is_pending());
-    assert!(
-        !session
-            .write_due(&port, &tabs, Duration::from_millis(150))
-            .unwrap()
-    );
-    assert!(
-        !session
-            .write_due(&port, &tabs, Duration::from_millis(199))
-            .unwrap()
-    );
-    assert!(
-        session
-            .write_due(&port, &tabs, Duration::from_millis(200))
-            .is_ok()
-    );
+    assert!(!write_due(&mut session, &port, &tabs, Duration::from_millis(150)).unwrap());
+    assert!(!write_due(&mut session, &port, &tabs, Duration::from_millis(199)).unwrap());
+    assert!(write_due(&mut session, &port, &tabs, Duration::from_millis(200)).is_ok());
     assert_eq!(port.write_count(), 0);
     port.fail_write.store(false, Ordering::SeqCst);
-    assert!(
-        session
-            .write_due(&port, &tabs, Duration::from_millis(400))
-            .unwrap()
-    );
+    assert!(write_due(&mut session, &port, &tabs, Duration::from_millis(400)).unwrap());
     assert_eq!(port.write_count(), 1);
     assert!(!session.is_pending());
 }
@@ -422,14 +427,14 @@ fn failed_session_writes_back_off_and_report_only_once_per_streak() {
 #[test]
 fn flush_writes_immediately_and_clears_pending_work() {
     let port = FakePort::default();
-    let mut session = restore_with_debounce(&port, Duration::from_millis(100)).unwrap();
+    let mut session = WriteSession::with_debounce(Duration::from_millis(100));
     let mut tabs = Tabs::new();
     tabs.open_new(TabContent::Start);
     session.schedule_save(Duration::from_millis(0));
     session.flush(&port, &tabs).unwrap();
     assert!(!session.is_pending());
     assert_eq!(port.write_count(), 1);
-    let restored = restore_with_debounce(&port, Duration::from_millis(100)).unwrap();
+    let restored = restore(&port).unwrap();
     assert_eq!(restored.tab_count(), 2);
     assert!(restored.tabs()[1].start);
 }
@@ -444,7 +449,7 @@ fn unreadable_cut_files_are_backed_up_and_open_an_empty_session() {
         b"{\"version\":1,\"tabs\":\"bad\",\"active\":0}".to_vec(),
     ] {
         let port = FakePort::with_session(&bytes);
-        let session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+        let session = restore(&port).unwrap();
         let backup = PathBuf::from("tabs.json.unreadable-1");
         assert_eq!(
             session.notice(),
@@ -466,13 +471,13 @@ fn unreadable_backup_failure_and_session_read_failure_are_typed_errors() {
     let failing_backup = FakePort::with_session(b"bad");
     failing_backup.fail_quarantine.store(true, Ordering::SeqCst);
     assert!(matches!(
-        restore_with_debounce(&failing_backup, Duration::from_millis(0)),
+        restore(&failing_backup),
         Err(RestoreSessionError::Backup { .. })
     ));
     let failing_read = FakePort::default();
     failing_read.fail_read.store(true, Ordering::SeqCst);
     assert!(matches!(
-        restore_with_debounce(&failing_read, Duration::from_millis(0)),
+        restore(&failing_read),
         Err(RestoreSessionError::Io { .. })
     ));
 }
@@ -481,10 +486,10 @@ fn unreadable_backup_failure_and_session_read_failure_are_typed_errors() {
 fn newer_session_files_are_moved_aside_and_replaced_by_this_run() {
     let original = br#"{"version":99,"tabs":[{"future":true}],"active":5}"#.to_vec();
     let port = FakePort::with_session(&original);
-    let mut session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    let restored = restore(&port).unwrap();
     let backup = PathBuf::from("tabs.json.newer-v99-1");
     assert_eq!(
-        session.notice(),
+        restored.notice(),
         Some(&RestoreNotice::NewerVersion {
             version: 99,
             backup: backup.clone()
@@ -496,13 +501,10 @@ fn newer_session_files_are_moved_aside_and_replaced_by_this_run() {
     );
     assert!(port.session_bytes().is_none());
     let mut tabs = Tabs::new();
-    session.install(&port, &mut tabs).unwrap();
+    restored.install(&mut tabs).unwrap();
+    let mut session = WriteSession::with_debounce(Duration::from_millis(10));
     session.schedule_save(Duration::from_millis(0));
-    assert!(
-        session
-            .write_due(&port, &tabs, Duration::from_millis(100))
-            .unwrap()
-    );
+    assert!(write_due(&mut session, &port, &tabs, Duration::from_millis(100)).unwrap());
     assert_eq!(port.write_count(), 1);
     let written = String::from_utf8(port.session_bytes().unwrap()).unwrap();
     assert!(written.contains("\"version\": 1"));
@@ -512,13 +514,13 @@ fn newer_session_files_are_moved_aside_and_replaced_by_this_run() {
 #[test]
 fn damaged_active_and_empty_tab_lists_are_repaired() {
     let port = FakePort::with_session(br#"{"version":1,"tabs":[],"active":99}"#);
-    let session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    let session = restore(&port).unwrap();
     assert_eq!(session.tab_count(), 1);
     assert!(session.tabs()[0].start);
     let port = FakePort::with_session(
         br#"{"version":1,"tabs":[{"title":"A","content":"Start"}],"active":99}"#,
     );
-    let session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    let session = restore(&port).unwrap();
     assert_eq!(session.tab_count(), 1);
 }
 
@@ -552,7 +554,7 @@ fn issue_file() -> StoredFile {
 fn file_metadata_is_checked_without_hashing_at_restore() {
     let port = issue_port();
     store(&port, &issue_file());
-    let session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    let session = restore(&port).unwrap();
     let reports = session.reports();
     assert_eq!(reports.len(), 3);
     assert!(matches!(reports[0].issue, TabIssue::FileChanged { .. }));
@@ -574,12 +576,14 @@ fn activation_hashes_a_time_changed_file_and_clears_a_false_alarm() {
         active: 0,
     };
     store(&port, &file);
-    let mut session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    let session = restore(&port).unwrap();
     assert_eq!(port.hash_checks.load(Ordering::SeqCst), 0);
     assert!(session.reports().is_empty());
     assert!(!session.tabs()[0].unsaved);
     let mut tabs = Tabs::new();
-    let ids = session.install(&port, &mut tabs).unwrap();
+    let ids = session.install(&mut tabs).unwrap();
+    let issue = activate_tab(&port, &mut tabs, ids[0]).unwrap();
+    assert!(issue.is_none());
     assert_eq!(port.hash_checks.load(Ordering::SeqCst), 1);
     let game = tabs.tab(ids[0]).unwrap().content().as_game().unwrap();
     assert!(!game.is_unsaved());
@@ -589,12 +593,12 @@ fn activation_hashes_a_time_changed_file_and_clears_a_false_alarm() {
 fn file_issues_keep_the_unsaved_text_separate_from_unsaved_state() {
     let port = issue_port();
     store(&port, &issue_file());
-    let mut session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    let session = restore(&port).unwrap();
     assert!(!session.tabs()[1].unsaved);
     assert!(session.tabs()[1].issue.is_some());
     let mut tabs = Tabs::new();
-    let ids = session.install(&port, &mut tabs).unwrap();
-    session.activate(&port, &mut tabs, ids[1]).unwrap();
+    let ids = session.install(&mut tabs).unwrap();
+    let _ = activate_tab(&port, &mut tabs, ids[1]).unwrap();
     let game = tabs.tab(ids[1]).unwrap().content().as_game().unwrap();
     assert!(!game.is_unsaved());
     assert_eq!(game.tree(), &parse_game("1. e4 {unsaved text} *").tree);
@@ -636,18 +640,20 @@ fn two_hundred_tabs_restore_lazily_and_hash_nothing_at_restore() {
         port.set_stamp(&format!("f{index}.pgn"), stamp(1));
     }
     store(&port, &many_tabs_file(200));
-    let mut session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    let session = restore(&port).unwrap();
     assert_eq!(session.tab_count(), 200);
     let mut tabs = Tabs::new();
-    let ids = session.install(&port, &mut tabs).unwrap();
+    let ids = session.install(&mut tabs).unwrap();
     assert_eq!(tabs.len(), 200);
     assert_eq!(tabs.active(), Some(ids[100]));
+    assert_only_index_is_loaded(&tabs, &ids, usize::MAX);
+    assert_eq!(port.meta_checks.load(Ordering::SeqCst), 5);
+    assert_eq!(port.hash_checks.load(Ordering::SeqCst), 0);
+    let _ = activate_tab(&port, &mut tabs, ids[100]).unwrap();
     let active = tabs.tab(ids[100]).unwrap().content().as_game().unwrap();
     assert_eq!(active.tree().tags()[0].value, "T100");
     assert_only_index_is_loaded(&tabs, &ids, 100);
-    assert_eq!(port.meta_checks.load(Ordering::SeqCst), 5);
-    assert_eq!(port.hash_checks.load(Ordering::SeqCst), 0);
-    session.activate(&port, &mut tabs, ids[150]).unwrap();
+    let _ = activate_tab(&port, &mut tabs, ids[150]).unwrap();
     let game = tabs.tab(ids[150]).unwrap().content().as_game().unwrap();
     assert_eq!(game.tree().tags()[0].value, "T150");
     assert!(tabs.tab(ids[149]).unwrap().is_pending());
@@ -656,9 +662,9 @@ fn two_hundred_tabs_restore_lazily_and_hash_nothing_at_restore() {
 #[test]
 fn activation_of_unknown_or_new_tabs_and_emptied_tabs_is_handled() {
     let port = FakePort::default();
-    let mut session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    let restored = restore(&port).unwrap();
     let mut tabs = Tabs::new();
-    session.install(&port, &mut tabs).unwrap();
+    restored.install(&mut tabs).unwrap();
     let ghost = {
         let mut other = Tabs::new();
         let mut last = other.open_new(TabContent::Start);
@@ -667,11 +673,11 @@ fn activation_of_unknown_or_new_tabs_and_emptied_tabs_is_handled() {
         }
         last
     };
-    assert!(session.activate(&port, &mut tabs, ghost).is_err());
+    assert!(take_activation(&mut tabs, ghost).is_err());
     tabs.clear();
-    session.ensure_active(&port, &mut tabs).unwrap();
+    ensure_active_tab(&port, &mut tabs).unwrap();
     let fresh = tabs.open_new(TabContent::Start);
-    session.activate(&port, &mut tabs, fresh).unwrap();
+    let _ = activate_tab(&port, &mut tabs, fresh).unwrap();
 }
 
 #[test]
@@ -688,30 +694,31 @@ fn direct_pending_content_can_be_restored_without_a_stored_file() {
         issue: None,
         needs_hash: false,
     }));
-    let mut session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    let mut session = WriteSession::with_debounce(Duration::from_millis(10));
     session.schedule_save(Duration::from_millis(0));
-    assert!(
-        session
-            .write_due(&port, &tabs, Duration::from_millis(10))
-            .unwrap()
-    );
-    let mut restored = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    assert!(write_due(&mut session, &port, &tabs, Duration::from_millis(10)).unwrap());
+    let restored = restore(&port).unwrap();
     let mut into = Tabs::new();
-    let ids = restored.install(&port, &mut into).unwrap();
+    let ids = restored.install(&mut into).unwrap();
+    let _ = activate_tab(&port, &mut into, ids[0]).unwrap();
     let game = into.tab(ids[0]).unwrap().content().as_game().unwrap();
     assert!(game.is_unsaved());
     assert_eq!(game.tree(), &parse_game("1. e4 *").tree);
 }
 
 #[test]
-fn default_restore_uses_the_standard_debounce_and_backoff_caps() {
+fn default_writer_uses_the_standard_debounce_and_backoff_caps() {
     let port = FakePort::default();
-    let mut session = super::restore_tabs::restore(&port).unwrap();
-    let mut tabs = Tabs::new();
-    tabs.clear();
+    let mut session = WriteSession::new();
+    let tabs = Tabs::new();
     session.schedule_save(Duration::from_millis(0));
+    assert!(
+        session
+            .take_write_request(&tabs, Duration::from_millis(SESSION_DEBOUNCE_MS - 1))
+            .unwrap()
+            .is_none()
+    );
     session.flush(&port, &tabs).unwrap();
-    let _: &RestoredSession = &session;
 }
 
 #[test]
@@ -733,26 +740,28 @@ fn activation_of_time_changed_file_reports_missing_and_unreadable() {
         .unwrap()
         .insert(PathBuf::from("broken.pgn"));
     store(&port, &file);
-    let mut session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
+    let restored = restore(&port).unwrap();
     let mut tabs = Tabs::new();
-    let ids = session.install(&port, &mut tabs).unwrap();
+    let ids = restored.install(&mut tabs).unwrap();
+    let issue = activate_tab(&port, &mut tabs, ids[1]).unwrap();
+    assert!(matches!(issue, Some(TabIssue::FileUnreadable { .. })));
     let active = tabs.tab(ids[1]).unwrap().content().as_game().unwrap();
     assert!(!active.is_unsaved());
     port.stamps.lock().unwrap().remove(Path::new("gone.pgn"));
-    session.activate(&port, &mut tabs, ids[0]).unwrap();
+    let _ = activate_tab(&port, &mut tabs, ids[0]).unwrap();
     let missing = tabs.tab(ids[0]).unwrap().content().as_game().unwrap();
     assert!(!missing.is_unsaved());
-    session.ensure_active(&port, &mut tabs).unwrap();
+    ensure_active_tab(&port, &mut tabs).unwrap();
 }
 
 #[test]
-fn install_can_be_called_twice_and_restores_a_start_tab() {
+fn installing_restored_tabs_replaces_existing_tabs_and_restores_a_start_tab() {
     let port = FakePort::default();
-    let mut session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
     let mut tabs = Tabs::new();
-    session.install(&port, &mut tabs).unwrap();
-    let ids = session.install(&port, &mut tabs).unwrap();
+    tabs.open_new(TabContent::Start);
+    let ids = restore(&port).unwrap().install(&mut tabs).unwrap();
     assert_eq!(ids.len(), 1);
+    assert_eq!(tabs.len(), 1);
     assert!(matches!(
         tabs.tab(ids[0]).unwrap().content(),
         TabContent::Start
@@ -760,17 +769,16 @@ fn install_can_be_called_twice_and_restores_a_start_tab() {
 }
 
 #[test]
-fn refresh_of_pending_file_with_failing_hash_reports_unreadable() {
+fn activation_of_a_pending_file_with_failing_hash_reports_unreadable() {
     let port = FakePort::default();
     let saved = FileStamp::new(10, Some(1), [1; 32]);
-    let touched = FileStamp::new(10, Some(2), [1; 32]);
-    port.set_stamp("f.pgn", touched);
     port.failing_stamps
         .lock()
         .unwrap()
         .insert(PathBuf::from("f.pgn"));
-    // metadata succeeds even though hashing the stamp fails
-    let mut pending = PendingGame {
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    let id = tabs.open_new(TabContent::pending(PendingGame {
         pgn: "1. e4 *".into(),
         origin: GameOrigin::File(file_place("f.pgn", 0, saved)),
         orientation: Orientation::White,
@@ -778,10 +786,173 @@ fn refresh_of_pending_file_with_failing_hash_reports_unreadable() {
         unsaved: false,
         issue: None,
         needs_hash: true,
-    };
-    super::restore_tabs::refresh_pending(&mut pending, &port);
+    }));
+    let request = take_activation(&mut tabs, id).unwrap().unwrap();
+    let result = request.run(&port);
     assert!(matches!(
-        pending.issue,
+        result.issue(),
         Some(TabIssue::FileUnreadable { .. })
+    ));
+    assert!(apply_activation(&mut tabs, result).unwrap());
+}
+
+#[test]
+fn session_write_io_does_not_run_on_the_calling_thread() {
+    let port = FakePort::default();
+    let mut session = WriteSession::with_debounce(Duration::from_millis(10));
+    let tabs = Tabs::new();
+    session.schedule_save(Duration::from_millis(0));
+    let request = session
+        .take_write_request(&tabs, Duration::from_millis(10))
+        .unwrap()
+        .unwrap();
+    let main = std::thread::current().id();
+    let result = std::thread::scope(|scope| scope.spawn(|| request.run(&port)).join().unwrap());
+    assert_ne!(*port.write_thread.lock().unwrap(), Some(main));
+    session
+        .take_write_result(result, Duration::from_millis(10))
+        .unwrap();
+}
+
+#[test]
+fn activation_hash_io_does_not_run_on_the_calling_thread() {
+    let port = FakePort::default();
+    let saved = FileStamp::new(10, Some(1), [1; 32]);
+    let touched = FileStamp::new(10, Some(2), [1; 32]);
+    port.set_stamp("same.pgn", touched);
+    let file = StoredFile {
+        version: SESSION_VERSION,
+        tabs: vec![file_tab("1. e4 *", "same.pgn", 0, saved)],
+        active: 0,
+    };
+    store(&port, &file);
+    let restored = restore(&port).unwrap();
+    let mut tabs = Tabs::new();
+    let ids = restored.install(&mut tabs).unwrap();
+    let request = take_activation(&mut tabs, ids[0]).unwrap().unwrap();
+    let main = std::thread::current().id();
+    let result = std::thread::scope(|scope| scope.spawn(|| request.run(&port)).join().unwrap());
+    assert_ne!(*port.hash_thread.lock().unwrap(), Some(main));
+    assert!(apply_activation(&mut tabs, result).unwrap());
+}
+
+#[test]
+fn session_change_during_a_write_keeps_the_writer_pending_for_the_newer_snapshot() {
+    let port = FakePort::default();
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    let game = EditedGame::from_tree(parse_game("1. e4 *").tree);
+    let id = tabs.open(TabContent::game(game));
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    writer.schedule_save(Duration::from_millis(0));
+    let first = writer
+        .take_write_request(&tabs, Duration::from_millis(10))
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.revision(), 1);
+    {
+        let game = tabs
+            .tab_mut(id)
+            .unwrap()
+            .content_mut()
+            .as_game_mut()
+            .unwrap();
+        game.set_comment(game.selected(), "newer work").unwrap();
+    }
+    writer.schedule_save(Duration::from_millis(10));
+    let result = first.run(&port);
+    assert!(
+        writer
+            .take_write_result(result, Duration::from_millis(10))
+            .unwrap()
+    );
+    assert!(writer.is_pending());
+    assert!(
+        writer
+            .take_write_request(&tabs, Duration::from_millis(19))
+            .unwrap()
+            .is_none()
+    );
+    let second = writer
+        .take_write_request(&tabs, Duration::from_millis(20))
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.revision(), 2);
+    let result = second.run(&port);
+    assert!(
+        writer
+            .take_write_result(result, Duration::from_millis(20))
+            .unwrap()
+    );
+    assert!(!writer.is_pending());
+    let written = String::from_utf8(port.session_bytes().unwrap()).unwrap();
+    assert!(written.contains("newer work"));
+}
+
+#[test]
+fn results_of_an_older_or_unknown_request_are_ignored() {
+    let port = FakePort::default();
+    let tabs = Tabs::new();
+    let mut other = WriteSession::with_debounce(Duration::from_millis(10));
+    let foreign_result = other.take_flush_request(&tabs).unwrap().run(&port);
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    writer.schedule_save(Duration::from_millis(0));
+    let request = writer
+        .take_write_request(&tabs, Duration::from_millis(10))
+        .unwrap()
+        .unwrap();
+    let result = request.run(&port);
+    assert!(
+        !writer
+            .take_write_result(foreign_result, Duration::from_millis(10))
+            .unwrap()
+    );
+    assert!(writer.is_pending());
+    assert!(
+        writer
+            .take_write_result(result, Duration::from_millis(10))
+            .unwrap()
+    );
+    assert!(!writer.is_pending());
+}
+
+#[test]
+fn sendable_session_and_activation_requests_are_send() {
+    fn assert_send<T: Send>() {}
+    assert_send::<super::SessionWriteRequest>();
+    assert_send::<super::SessionWriteResult>();
+    assert_send::<super::ActivateTab>();
+    assert_send::<super::ActivatedTab>();
+}
+
+#[test]
+fn flush_snapshot_is_taken_without_io_and_result_clears_pending_work() {
+    let port = FakePort::default();
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(100));
+    let mut tabs = Tabs::new();
+    tabs.open_new(TabContent::Start);
+    writer.schedule_save(Duration::from_millis(0));
+    let request = writer.take_flush_request(&tabs).unwrap();
+    assert_eq!(port.write_count(), 0);
+    let result = request.run(&port);
+    writer
+        .take_write_result(result, Duration::from_millis(0))
+        .unwrap();
+    assert_eq!(port.write_count(), 1);
+    assert!(!writer.is_pending());
+}
+
+#[test]
+fn flush_reports_port_errors_even_after_an_earlier_reported_failure() {
+    let port = FakePort::default();
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(100));
+    let tabs = Tabs::new();
+    writer.schedule_save(Duration::from_millis(0));
+    port.fail_write.store(true, Ordering::SeqCst);
+    assert!(write_due(&mut writer, &port, &tabs, Duration::from_millis(100)).is_err());
+    assert!(write_due(&mut writer, &port, &tabs, Duration::from_millis(200)).is_ok());
+    assert!(matches!(
+        writer.flush(&port, &tabs),
+        Err(RestoreSessionError::Io { .. })
     ));
 }

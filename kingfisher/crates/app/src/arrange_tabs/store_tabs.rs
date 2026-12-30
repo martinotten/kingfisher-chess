@@ -4,8 +4,9 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
+use kingfisher_domain::edit_tree::Revision;
+
 use crate::locate_game::FilePlace;
-use crate::save_game::SavedGame;
 
 /// Identity of one tab. Never reused inside one [`Tabs`](super::Tabs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -190,24 +191,30 @@ impl TabContent {
         }
     }
 
-    pub(super) fn apply_saved(&mut self, saved: &SavedGame, initiating: bool) {
+    pub(super) fn apply_saved(&mut self, revision: Revision, place: &FilePlace, initiating: bool) {
         match self {
             Self::Start => {}
             Self::Game(game) if initiating => {
-                game.set_origin(GameOrigin::File(saved.place.clone()));
-                game.mark_saved(saved.revision);
+                let current = game.revision();
+                let stale = game
+                    .saved_revision()
+                    .is_some_and(|saved_at| revision < saved_at && current != revision);
+                if !stale {
+                    game.set_origin(GameOrigin::File(place.clone()));
+                    game.mark_saved(revision);
+                }
             }
-            Self::Game(game) => update_stamp(game.origin_mut(), saved),
-            Self::Pending(pending) => update_stamp(&mut pending.origin, saved),
+            Self::Game(game) => update_stamp(game.origin_mut(), place),
+            Self::Pending(pending) => update_stamp(&mut pending.origin, place),
         }
     }
 }
 
-fn update_stamp(origin: &mut GameOrigin, saved: &SavedGame) {
+fn update_stamp(origin: &mut GameOrigin, saved: &FilePlace) {
     if let GameOrigin::File(place) = origin
-        && place.path == saved.place.path
+        && place.path == saved.path
     {
-        place.stamp = saved.place.stamp;
+        place.stamp = saved.stamp;
     }
 }
 

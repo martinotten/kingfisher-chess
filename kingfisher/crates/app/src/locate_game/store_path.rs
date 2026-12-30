@@ -14,21 +14,21 @@ enum StoredPath {
     Windows { windows: Vec<u16> },
 }
 
+#[cfg(unix)]
 fn path_has_nul(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        return path.as_os_str().as_bytes().contains(&0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        return path.as_os_str().encode_wide().any(|unit| unit == 0);
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        path.to_string_lossy().contains('\0')
-    }
+    use std::os::unix::ffi::OsStrExt;
+    path.as_os_str().as_bytes().contains(&0)
+}
+
+#[cfg(windows)]
+fn path_has_nul(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str().encode_wide().any(|unit| unit == 0)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn path_has_nul(path: &Path) -> bool {
+    path.to_string_lossy().contains('\0')
 }
 
 impl StoredPath {

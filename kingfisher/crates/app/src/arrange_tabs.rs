@@ -160,12 +160,17 @@ impl Tabs {
     /// Applies a finished save to every tab of that file: the saving tab gets
     /// the new place and save point, all other open and closed tabs of the
     /// same path only get the new file stamp so their game keeps its place.
-    pub fn apply_saved(&mut self, tab_id: TabId, saved: &crate::save_game::SavedGame) {
+    pub fn apply_saved(
+        &mut self,
+        tab_id: TabId,
+        revision: kingfisher_domain::edit_tree::Revision,
+        place: &crate::locate_game::FilePlace,
+    ) {
         for tab in &mut self.tabs {
-            tab.content.apply_saved(saved, tab.id == tab_id);
+            tab.content.apply_saved(revision, place, tab.id == tab_id);
         }
         for closed in &mut self.closed {
-            closed.content.apply_saved(saved, false);
+            closed.content.apply_saved(revision, place, false);
         }
     }
 

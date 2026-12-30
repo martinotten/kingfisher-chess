@@ -136,7 +136,7 @@ pub fn reload_game(
     let index = reload_index(&located, place.index);
     opened
         .open_game(index)
-        .map_err(|error| open_error(&place.path, error))
+        .map_err(|error| open_error(&place.path, &error))
 }
 
 fn reload_index(located: &Located, remembered: usize) -> usize {
@@ -147,11 +147,11 @@ fn reload_index(located: &Located, remembered: usize) -> usize {
     }
 }
 
-pub(super) fn open_error(path: &Path, error: LocateGameError) -> SaveGameError {
+pub(super) fn open_error(path: &Path, error: &LocateGameError) -> SaveGameError {
     match error {
         LocateGameError::GameOutOfRange { index, .. } => SaveGameError::GameMissing {
             path: path.to_path_buf(),
-            index,
+            index: *index,
         },
         LocateGameError::Utf16(_) => SaveGameError::EncodingUnsupported(path.to_path_buf()),
     }

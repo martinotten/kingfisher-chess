@@ -38,6 +38,7 @@ struct FakePort {
     plans: Mutex<Vec<SavePlan>>,
     active: AtomicUsize,
     max_active: AtomicUsize,
+    write_thread: Mutex<Option<std::thread::ThreadId>>,
 }
 
 impl FakePort {
@@ -109,6 +110,7 @@ impl SaveFilePort for FakePort {
     }
 
     fn write_file(&self, plan: &SavePlan) -> Result<WrittenFile, SaveGameError> {
+        *self.write_thread.lock().unwrap() = Some(thread::current().id());
         let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.max_active.fetch_max(active, Ordering::SeqCst);
         for _ in 0..20 {
@@ -938,11 +940,9 @@ impl AutoDriver<'_> {
         now: Duration,
         request: SaveRequest,
     ) -> Option<AutoSaveEvent> {
-        let io = SaveIo {
-            service: self.service,
-            port: self.port,
-        };
-        auto.save_due(&io, now, || Some(request))
+        let request = auto.take_save_request(now, || Some(request))?;
+        let result = request.run(self.service, self.port);
+        Some(auto.take_result(result))
     }
 }
 
@@ -968,17 +968,14 @@ fn auto_save_runs_due_request_through_shared_service() {
     let service = service();
     let mut auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(100));
     auto.schedule(Duration::from_millis(0));
-    let io = SaveIo {
-        service: &service,
-        port: &port,
-    };
     assert!(
-        auto.save_due(&io, Duration::from_millis(99), || Some(request.clone()))
+        auto.take_save_request(Duration::from_millis(99), || Some(request.clone()))
             .is_none()
     );
-    let event = auto
-        .save_due(&io, Duration::from_millis(100), || Some(request))
+    let request = auto
+        .take_save_request(Duration::from_millis(100), || Some(request))
         .unwrap();
+    let event = auto.take_result(request.run(&service, &port));
     let AutoSaveEvent::Saved(saved) = event else {
         panic!("expected saved");
     };
@@ -1137,15 +1134,10 @@ fn auto_save_builds_the_request_from_the_current_game_when_due() {
         game.mark_saved(saved.revision);
         game.revision()
     };
-    let io = SaveIo {
-        service: &service,
-        port: &port,
-    };
-    let event = auto
-        .save_due(&io, Duration::from_millis(100), || {
-            current_request(&tabs, id)
-        })
+    let request = auto
+        .take_save_request(Duration::from_millis(100), || current_request(&tabs, id))
         .unwrap();
+    let event = auto.take_result(request.run(&service, &port));
     assert!(matches!(event, AutoSaveEvent::Saved(saved) if saved.revision == revision));
 }
 
@@ -1392,7 +1384,7 @@ fn save_service_reports_write_io_errors_and_recovers_poisoned_locks() {
 fn open_error_maps_out_of_range_and_other_open_errors() {
     let missing = super::run_save::open_error(
         Path::new("x.pgn"),
-        crate::locate_game::LocateGameError::GameOutOfRange { index: 2, count: 1 },
+        &crate::locate_game::LocateGameError::GameOutOfRange { index: 2, count: 1 },
     );
     assert!(matches!(
         missing,
@@ -1400,7 +1392,105 @@ fn open_error_maps_out_of_range_and_other_open_errors() {
     ));
     let other = super::run_save::open_error(
         Path::new("x.pgn"),
-        crate::locate_game::LocateGameError::Utf16(PathBuf::from("x.pgn")),
+        &crate::locate_game::LocateGameError::Utf16(PathBuf::from("x.pgn")),
     );
     assert!(matches!(other, SaveGameError::EncodingUnsupported(_)));
+}
+
+#[test]
+fn auto_save_io_does_not_run_on_the_calling_thread() {
+    let port = FakePort::default();
+    port.insert("games.pgn", b"[Event \"A\"]\n\n1. e4 *".to_vec());
+    let place = place_for(&port, "games.pgn", 0);
+    let service = service();
+    let mut auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(100));
+    auto.schedule(Duration::from_millis(0));
+    let request = SaveRequest::in_place(
+        place,
+        "[Event \"A\"]\n\n1. e4 e5 *".into(),
+        Revision::from(7),
+    );
+    let request = auto
+        .take_save_request(Duration::from_millis(100), || Some(request))
+        .unwrap();
+    let main = thread::current().id();
+    let result =
+        thread::scope(|scope| scope.spawn(|| request.run(&service, &port)).join().unwrap());
+    let event = auto.take_result(result);
+    assert!(matches!(event, AutoSaveEvent::Saved(_)));
+    assert_ne!(*port.write_thread.lock().unwrap(), Some(main));
+}
+
+fn auto_edit_tabs() -> (FakePort, Tabs, TabId, AutoSave) {
+    let port = FakePort::default();
+    port.insert("games.pgn", b"[Event \"A\"]\n\n1. e4 *".to_vec());
+    let place = place_for(&port, "games.pgn", 0);
+    let opened = OpenedGame {
+        index: 0,
+        tree: parse_game("[Event \"A\"]\n\n1. e4 *").tree,
+        notes: Vec::new(),
+        place,
+    };
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    let id = tabs.open(TabContent::game(EditedGame::from_opened(opened)));
+    let auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(100));
+    (port, tabs, id, auto)
+}
+
+fn edit_comment(tabs: &mut Tabs, id: TabId, text: &str) {
+    let game = tabs
+        .tab_mut(id)
+        .unwrap()
+        .content_mut()
+        .as_game_mut()
+        .unwrap();
+    game.set_comment(game.selected(), text).unwrap();
+}
+
+#[test]
+fn auto_save_change_during_a_write_keeps_newer_work_unsaved_until_it_is_saved() {
+    let (port, mut tabs, id, mut auto) = auto_edit_tabs();
+    let service = service();
+    edit_comment(&mut tabs, id, "first");
+    auto.schedule(Duration::from_millis(0));
+    let first = auto
+        .take_save_request(Duration::from_millis(100), || current_request(&tabs, id))
+        .unwrap();
+    assert_eq!(first.request().revision, Revision::from(1));
+    edit_comment(&mut tabs, id, "second");
+    auto.schedule(Duration::from_millis(100));
+    let result = first.run(&service, &port);
+    let AutoSaveEvent::Saved(saved) = auto.take_result(result) else {
+        panic!("expected saved");
+    };
+    tabs.apply_saved(id, saved.revision, &saved.place);
+    let game = tabs.tab(id).unwrap().content().as_game().unwrap();
+    assert!(game.is_unsaved());
+    assert_eq!(game.saved_revision(), Some(Revision::from(1)));
+    assert!(
+        auto.take_save_request(Duration::from_millis(199), || current_request(&tabs, id))
+            .is_none()
+    );
+    let second = auto
+        .take_save_request(Duration::from_millis(200), || current_request(&tabs, id))
+        .unwrap();
+    assert_eq!(second.request().revision, Revision::from(2));
+    let result = second.run(&service, &port);
+    let AutoSaveEvent::Saved(saved) = auto.take_result(result) else {
+        panic!("expected saved");
+    };
+    tabs.apply_saved(id, saved.revision, &saved.place);
+    let game = tabs.tab(id).unwrap().content().as_game().unwrap();
+    assert!(!game.is_unsaved());
+    assert_eq!(game.saved_revision(), Some(Revision::from(2)));
+    let text = String::from_utf8(port.bytes("games.pgn").unwrap()).unwrap();
+    assert!(text.contains("second"));
+}
+
+#[test]
+fn sendable_auto_save_requests_and_results_are_send() {
+    fn assert_send<T: Send>() {}
+    assert_send::<AutoSaveRequest>();
+    assert_send::<AutoSaveResult>();
 }
