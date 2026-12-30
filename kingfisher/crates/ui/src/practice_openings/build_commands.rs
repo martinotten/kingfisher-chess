@@ -95,7 +95,7 @@ fn can_start(state: Option<&PracticeViewState>) -> bool {
 fn training(state: Option<&PracticeViewState>) -> Option<&PracticeTraining> {
     match state?.screen {
         PracticeScreen::Training(ref training) => Some(training),
-        PracticeScreen::Overview | PracticeScreen::Result(_) => None,
+        PracticeScreen::Overview | PracticeScreen::Loading(_) | PracticeScreen::Result(_) => None,
     }
 }
 
@@ -123,12 +123,10 @@ fn can_next(state: Option<&PracticeViewState>) -> bool {
 }
 
 fn can_overview(state: Option<&PracticeViewState>) -> bool {
-    state.is_some_and(|state| {
-        !matches!(state.screen, PracticeScreen::Overview)
-            && !matches!(
-                state.screen,
-                PracticeScreen::Training(ref training) if training.feedback.is_some()
-            )
+    state.is_some_and(|state| match state.screen {
+        PracticeScreen::Training(ref training) => training.feedback.is_none(),
+        PracticeScreen::Result(_) => true,
+        PracticeScreen::Overview | PracticeScreen::Loading(_) => false,
     })
 }
 

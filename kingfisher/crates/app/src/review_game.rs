@@ -26,13 +26,6 @@ use self::run_searches::{ReviewJob, run_review_job};
 use self::store_state::SharedState;
 
 pub use self::build_report::{GameReport, MoveReport, OpeningExit, PartialReview, PhaseReport};
-/// Runtime builder for running review jobs in tests.
-#[doc(hidden)]
-#[allow(
-    clippy::disallowed_types,
-    reason = "UI tests run the real review flow on a scripted engine runtime"
-)]
-pub use tokio::runtime::Builder as ReviewRuntimeBuilder;
 
 pub use self::describe_review::{
     ReviewEngine, ReviewLimit, ReviewOptions, ReviewRequest, ReviewSettingName, ReviewSettings,

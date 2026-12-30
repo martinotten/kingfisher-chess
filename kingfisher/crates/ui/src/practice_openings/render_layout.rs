@@ -17,7 +17,9 @@ impl PracticeOpeningsView {
         let state = self.state.as_ref();
         let training = state.and_then(|state| match &state.screen {
             PracticeScreen::Training(training) => Some((state, training)),
-            PracticeScreen::Overview | PracticeScreen::Result(_) => None,
+            PracticeScreen::Overview | PracticeScreen::Loading(_) | PracticeScreen::Result(_) => {
+                None
+            }
         });
         let card = training.and_then(|(_, training)| training.card.as_ref());
         let position = card.map_or_else(shakmaty::Chess::default, |card| card.position.clone());

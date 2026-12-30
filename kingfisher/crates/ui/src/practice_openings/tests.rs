@@ -171,7 +171,7 @@ fn overview_with_lists() -> PracticeViewState {
         repertoire_name: "club-repertoire.pgn".to_owned(),
         color: Color::White,
         mode: SessionMode::SinglePositions,
-        stats: PracticeStats {
+        stats: Arc::new(PracticeStats {
             total: 12,
             due_today: 3,
             learned: 7,
@@ -184,26 +184,28 @@ fn overview_with_lists() -> PracticeViewState {
                 lapses: 1,
                 difficulty: 6.5,
             }],
-        },
-        gaps: CoverageReport {
+        }),
+        gaps: Arc::new(CoverageReport {
             gaps: vec![CoverageGap {
                 line: vec!["d4".to_owned(), "d5".to_owned()],
                 opponent_move: "d5".to_owned(),
                 position: key(),
                 games: Some(1_234),
             }],
-        },
+        }),
         notice: None,
         save: PracticeSaveState::Idle,
+        open_error: None,
         screen: PracticeScreen::Overview,
     }
 }
 
 fn overview_without_lists() -> PracticeViewState {
     let mut state = overview_with_lists();
-    state.stats.total = 0;
-    state.stats.difficult_lines.clear();
-    state.gaps.gaps.clear();
+    let stats = Arc::make_mut(&mut state.stats);
+    stats.total = 0;
+    stats.difficult_lines.clear();
+    Arc::make_mut(&mut state.gaps).gaps.clear();
     state
 }
 
@@ -238,7 +240,9 @@ fn training_state(card: Option<CardView>) -> PracticeViewState {
 fn training_mut(state: &mut PracticeViewState) -> &mut PracticeTraining {
     match &mut state.screen {
         PracticeScreen::Training(training) => training,
-        PracticeScreen::Overview | PracticeScreen::Result(_) => panic!("not training"),
+        PracticeScreen::Overview | PracticeScreen::Loading(_) | PracticeScreen::Result(_) => {
+            panic!("not training")
+        }
     }
 }
 
@@ -418,8 +422,9 @@ async fn overview_empty_lists_disable_start_and_p_key_is_ignored(cx: &mut TestAp
 #[gpui::test]
 async fn overview_lists_are_virtualised_and_p_key_emits_start(cx: &mut TestAppContext) {
     let mut state = overview_with_lists();
-    state.stats.total = 100;
-    state.stats.difficult_lines = (0..100)
+    let stats = Arc::make_mut(&mut state.stats);
+    stats.total = 100;
+    stats.difficult_lines = (0..100)
         .map(|index| DifficultLine {
             card: key(),
             line: vec![format!("line-{index}")],
@@ -428,7 +433,7 @@ async fn overview_lists_are_virtualised_and_p_key_emits_start(cx: &mut TestAppCo
             difficulty: 5.0,
         })
         .collect();
-    state.gaps.gaps = (0..100)
+    Arc::make_mut(&mut state.gaps).gaps = (0..100)
         .map(|index| CoverageGap {
             line: vec![format!("gap-{index}")],
             opponent_move: "e5".to_owned(),
@@ -873,7 +878,7 @@ async fn command_table_and_defensive_rows_cover_unavailable_states(cx: &mut Test
 fn result_state() -> PracticeViewState {
     let mut state = overview_with_lists();
     state.save = PracticeSaveState::Saved;
-    let stats = state.stats.clone();
+    let stats = Arc::clone(&state.stats);
     state.screen = PracticeScreen::Result(PracticeResult {
         totals: SessionTotals {
             correct: 12,
@@ -886,6 +891,42 @@ fn result_state() -> PracticeViewState {
         stats,
     });
     state
+}
+
+#[gpui::test]
+async fn loading_screen_and_open_failure_are_visible_and_loading_has_no_actions(
+    cx: &mut TestAppContext,
+) {
+    let mut loading = overview_with_lists();
+    loading.screen = PracticeScreen::Loading(Color::Black);
+    let (fixture, visual) = open(cx, loading);
+    draw(visual);
+    assert!(visual.debug_bounds("practice-loading").is_some());
+    assert!(a11y(visual).contains("Loading Black repertoire…"));
+    let mut loading_white = overview_with_lists();
+    loading_white.screen = PracticeScreen::Loading(Color::White);
+    set_state(&fixture, visual, Some(loading_white));
+    draw(visual);
+    assert!(a11y(visual).contains("Loading White repertoire…"));
+    let commands = fixture
+        .view
+        .read_with(visual, |view, _| view.commands(Language::English));
+    assert!(commands.iter().all(|command| !command.enabled));
+
+    let mut failed = overview_with_lists();
+    failed.open_error = Some(Arc::new(PracticeError::Read {
+        path: PathBuf::from("/data/repertoire.pgn"),
+        source: io::Error::new(io::ErrorKind::NotFound, "missing"),
+    }));
+    set_state(&fixture, visual, Some(failed));
+    draw(visual);
+    assert!(visual.debug_bounds("practice-open-error").is_some());
+    let tree = a11y(visual);
+    assert!(
+        tree.contains("Could not read progress from /data/repertoire.pgn: missing"),
+        "{tree}"
+    );
+    assert!(tree.contains("Reload the repertoire."), "{tree}");
 }
 
 #[gpui::test]
@@ -930,8 +971,10 @@ async fn result_screen_shows_summary_actions_and_list_counts_follow_state(cx: &m
 async fn narrow_black_overview_grid_shows_empty_lines_and_keeps_lists(cx: &mut TestAppContext) {
     let mut state = overview_with_lists();
     state.color = Color::Black;
-    state.stats.difficult_lines[0].line.clear();
-    state.gaps.gaps[0].line.clear();
+    Arc::make_mut(&mut state.stats).difficult_lines[0]
+        .line
+        .clear();
+    Arc::make_mut(&mut state.gaps).gaps[0].line.clear();
     let (fixture, visual) = open(cx, state);
     visual.simulate_resize(size(px(600.0), px(700.0)));
     settle(visual);

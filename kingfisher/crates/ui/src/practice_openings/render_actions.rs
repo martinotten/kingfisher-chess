@@ -71,6 +71,14 @@ impl PracticeOpeningsView {
                 .into_any_element(),
             );
         }
+        if let Some(error) = self
+            .state
+            .as_ref()
+            .and_then(|state| state.open_error.as_ref())
+        {
+            let problem = practice_error_problem(language, error);
+            notices.push(problem_box(cx, "practice-open-error", &problem).into_any_element());
+        }
         if let Some(error) = self.save_failure() {
             notices.push(self.render_save_failure(&error, cx).into_any_element());
         } else if let Some(status) = self.render_save_status(cx) {

@@ -382,7 +382,7 @@ fn third_hint_reveals_the_answer_and_answering_resets_hints() {
 }
 
 #[test]
-fn session_without_cards_and_skip_are_harmless() {
+fn session_without_cards_rejects_answer_and_shown_answer() {
     let rep = repertoire("*", Color::White);
     let mut session = PracticeSession::start(
         rep,
@@ -392,13 +392,19 @@ fn session_without_cards_and_skip_are_harmless() {
     );
     assert!(session.current().is_none());
     assert!(session.next_hint().is_none());
-    assert!(session.skip().is_none());
+    assert!(matches!(
+        session.reveal_answer(PracticeTime::utc(Timestamp(0))),
+        Err(PracticeError::NoCurrentCard)
+    ));
     let wrong = Chess::default().legal_moves().into_iter().next().unwrap();
     assert!(matches!(
         session.answer(&wrong, PracticeTime::utc(Timestamp(0))),
         Err(PracticeError::NoCurrentCard)
     ));
+}
 
+#[test]
+fn session_shown_answer_costs_again_and_repeats_the_card() {
     let line = repertoire("1. e4 e5 2. Nf3", Color::White);
     let mut session = PracticeSession::start(
         line.clone(),
@@ -407,10 +413,15 @@ fn session_without_cards_and_skip_are_harmless() {
         PracticeTime::utc(Timestamp(0)),
     );
     let first = current_key(&session);
-    let next = session.skip().unwrap();
-    assert_eq!(next.key, line.cards()[1].key);
-    assert_eq!(session.progress().card(&first).unwrap().reviews, 0);
-    assert!(session.skip().is_none());
+    session
+        .reveal_answer(PracticeTime::utc(Timestamp(1)))
+        .unwrap();
+    assert_eq!(current_key(&session), line.cards()[1].key);
+    let stored = session.progress().card(&first).unwrap();
+    assert_eq!(stored.reviews, 1);
+    assert_eq!(stored.mistakes, 1);
+    assert_eq!(session.totals().wrong, 1);
+    assert_eq!(session.totals().correct, 0);
 }
 
 #[test]

@@ -7,6 +7,7 @@ mod render_actions;
 mod render_feedback;
 mod render_layout;
 mod render_lists;
+mod render_loading;
 mod render_overview;
 mod render_problem;
 mod render_result;
@@ -203,6 +204,7 @@ impl PracticeOpeningsView {
         };
         match &state.screen {
             PracticeScreen::Overview => self.render_overview(state, window, cx).into_any_element(),
+            PracticeScreen::Loading(color) => self.render_loading(*color, cx).into_any_element(),
             PracticeScreen::Training(training) => self
                 .render_training(training, window, cx)
                 .into_any_element(),

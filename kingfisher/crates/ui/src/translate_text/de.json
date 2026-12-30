@@ -306,7 +306,7 @@
   "review.command.apply": "Auf Partie anwenden",
   "review.command.cancel": "Analyse abbrechen",
   "review.command.resume": "Analyse fortsetzen",
-  "review.command.start": "Neuer Bericht",
+  "review.command.start": "Analyse starten",
   "review.empty.missing": "Der Tab mit dieser Analyse ist geschlossen.",
   "review.engine.choose": "Wähle eine installierte Engine, um die Analyse zu starten.",
   "review.engine.label": "Engine",
@@ -455,5 +455,7 @@
   "review.stat.inaccuracies": "Ungenauigkeiten",
   "review.stat.mistakes": "Fehler",
   "review.stat.blunders": "Grobe Fehler",
-  "practice.line.current": "Linie: {line}"
+  "practice.line.current": "Linie: {line}",
+  "practice.loading": "{color}-Repertoire wird geladen…",
+  "review.command.new_report": "Neuer Bericht"
 }

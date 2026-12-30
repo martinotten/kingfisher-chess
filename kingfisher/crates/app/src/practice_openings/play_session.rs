@@ -190,13 +190,6 @@ impl PracticeSession {
         }
     }
 
-    /// Skips the current card without changing its progress.
-    pub fn skip(&mut self) -> Option<CardView> {
-        self.current = None;
-        self.advance_from_queue();
-        self.current()
-    }
-
     /// Session counters and the current hint level.
     pub fn totals(&self) -> SessionTotals {
         SessionTotals {

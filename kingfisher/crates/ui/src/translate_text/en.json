@@ -306,7 +306,7 @@
   "review.command.apply": "Apply to game",
   "review.command.cancel": "Cancel review",
   "review.command.resume": "Resume review",
-  "review.command.start": "New report",
+  "review.command.start": "Start review",
   "review.empty.missing": "The game tab with this review is closed.",
   "review.engine.choose": "Choose an installed engine to start the review.",
   "review.engine.label": "Engine",
@@ -455,5 +455,7 @@
   "review.stat.inaccuracies": "Inaccuracies",
   "review.stat.mistakes": "Mistakes",
   "review.stat.blunders": "Blunders",
-  "practice.line.current": "Line: {line}"
+  "practice.line.current": "Line: {line}",
+  "practice.loading": "Loading {color} repertoire…",
+  "review.command.new_report": "New report"
 }

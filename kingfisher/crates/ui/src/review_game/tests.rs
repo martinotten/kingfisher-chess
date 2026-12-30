@@ -18,8 +18,8 @@ use gpui::{
 };
 use kingfisher_app::review_game::{
     GameReport, GameReview, MoveReport, PartialReview, PhaseReport, ReviewEngine, ReviewError,
-    ReviewFailure, ReviewLimit, ReviewOptions, ReviewProgress, ReviewRequest, ReviewRuntimeBuilder,
-    ReviewSettings, ReviewSnapshot, ReviewStatus,
+    ReviewFailure, ReviewLimit, ReviewOptions, ReviewProgress, ReviewRequest, ReviewSettings,
+    ReviewSnapshot, ReviewStatus,
 };
 use kingfisher_app::run_engine::{
     BestMove, EngineBinary, EngineDescription, EngineError, EngineLauncher, EngineLog,
@@ -169,7 +169,7 @@ fn review_snapshot(
     pgn: &str,
     scores: impl Fn(usize) -> i32 + Send + Sync + 'static,
 ) -> ReviewSnapshot {
-    let runtime = ReviewRuntimeBuilder::new_current_thread()
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("test runtime");
@@ -463,7 +463,7 @@ async fn start_form_exposes_accessible_controls_and_updates_settings(cx: &mut Te
         "\"label\": \"Depth\"",
         "\"label\": \"Nodes\"",
         "\"label\": \"Compare with opening book\"",
-        "\"label\": \"New report\"",
+        "\"label\": \"Start review\"",
         "\"label\": \"ms\"",
     ] {
         assert!(tree.contains(expected), "missing {expected} in {tree}");
@@ -472,7 +472,9 @@ async fn start_form_exposes_accessible_controls_and_updates_settings(cx: &mut Te
         .view
         .read_with(visual, |view, _| view.commands(Language::English));
     assert_eq!(command(&commands, CommandId::Start).key, "F12");
+    assert_eq!(command(&commands, CommandId::Start).name, "Start review");
     assert!(command(&commands, CommandId::Start).enabled);
+    assert!(!tree.contains("New report"), "{tree}");
     assert_eq!(command(&commands, CommandId::Cancel).key, "Escape");
     assert!(!command(&commands, CommandId::Cancel).enabled);
     assert!(!command(&commands, CommandId::Resume).enabled);

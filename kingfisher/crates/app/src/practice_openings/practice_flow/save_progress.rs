@@ -64,13 +64,12 @@ pub(super) struct InFlightSave {
 impl PracticeFlow {
     /// Takes the next progress write when no other write is running.
     pub fn take_save_request(&mut self) -> Option<PracticeSaveRequest> {
-        if self.in_flight.is_some() || !self.pending_save {
+        if self.in_flight.is_some() || !self.unsaved {
             return None;
         }
         let order = self.next_order;
         self.next_order = self.next_order.saturating_add(1);
         let version = self.progress_version;
-        self.pending_save = false;
         self.in_flight = Some(InFlightSave { order, version });
         self.view.save = PracticeSaveState::Saving;
         Some(PracticeSaveRequest {
@@ -94,16 +93,21 @@ impl PracticeFlow {
             self.view.save = PracticeSaveState::Saving;
             return;
         }
-        self.view.save = match result.outcome {
-            Ok(()) => PracticeSaveState::Saved,
-            Err(error) => PracticeSaveState::Failed(error),
-        };
+        match result.outcome {
+            Ok(()) => {
+                self.unsaved = false;
+                self.view.save = PracticeSaveState::Saved;
+            }
+            Err(error) => {
+                self.view.save = PracticeSaveState::Failed(error);
+                self.cancel_after_save_failure();
+            }
+        }
     }
 
     pub(super) fn retry_save(&mut self) {
         if matches!(self.view.save, PracticeSaveState::Failed(_)) {
             self.view.save = PracticeSaveState::Saving;
-            self.pending_save = true;
         }
     }
 }

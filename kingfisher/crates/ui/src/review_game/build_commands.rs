@@ -43,30 +43,45 @@ pub(super) fn build_commands(
     language: Language,
 ) -> Vec<Command> {
     vec![
-        command(CommandId::Start, language, start_enabled(state)),
-        command(CommandId::Cancel, language, running(state)),
-        command(CommandId::Resume, language, can_resume(state)),
+        command(CommandId::Start, language, state, start_enabled(state)),
+        command(CommandId::Cancel, language, state, running(state)),
+        command(CommandId::Resume, language, state, can_resume(state)),
         command(
             CommandId::ApplyEdits,
             language,
+            state,
             can_apply(state) && !applied,
         ),
-        command(CommandId::InstallEngine, language, no_engines(state)),
-        command(CommandId::DismissError, language, has_error),
+        command(CommandId::InstallEngine, language, state, no_engines(state)),
+        command(CommandId::DismissError, language, state, has_error),
     ]
 }
 
-fn command(id: CommandId, language: Language, enabled: bool) -> Command {
+fn command(
+    id: CommandId,
+    language: Language,
+    state: Option<&ReviewGameState>,
+    enabled: bool,
+) -> Command {
     Command {
         id,
-        name: command_name(id, language),
+        name: command_name(id, language, state),
         key: command_key(id),
         enabled,
     }
 }
 
-fn command_name(id: CommandId, language: Language) -> &'static str {
+fn command_name(
+    id: CommandId,
+    language: Language,
+    state: Option<&ReviewGameState>,
+) -> &'static str {
     match id {
+        CommandId::Start
+            if state.is_some_and(|state| state.snapshot.status == ReviewStatus::Finished) =>
+        {
+            tr!(language, "review.command.new_report")
+        }
         CommandId::Start => tr!(language, "review.command.start"),
         CommandId::Cancel => tr!(language, "review.command.cancel"),
         CommandId::Resume => tr!(language, "review.command.resume"),

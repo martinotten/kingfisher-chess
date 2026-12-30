@@ -27,8 +27,9 @@ pub use self::port::{
     RepertoireRef,
 };
 pub use self::practice_flow::{
-    PracticeAction, PracticeFeedback, PracticeFlow, PracticeResult, PracticeSaveRequest,
-    PracticeSaveResult, PracticeSaveState, PracticeScreen, PracticeTraining, PracticeViewState,
+    PracticeAction, PracticeFeedback, PracticeFlow, PracticeOpenRequest, PracticeOpenResult,
+    PracticeResult, PracticeSaveRequest, PracticeSaveResult, PracticeSaveState, PracticeScreen,
+    PracticeTraining, PracticeViewState,
 };
 pub use self::read_repertoire::{Card, ExpectedMove, Repertoire};
 pub use self::schedule_progress::{

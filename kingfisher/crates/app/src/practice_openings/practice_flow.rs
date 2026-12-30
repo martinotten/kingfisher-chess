@@ -13,8 +13,12 @@ use super::play_session::{
 use super::port::PracticeNotice;
 use super::schedule_progress::{PracticeStats, PracticeTime, RepertoireProgress};
 
+mod open_progress;
+mod run_session;
 mod save_progress;
 
+use self::open_progress::{InFlightOpen, OpenTarget};
+pub use self::open_progress::{PracticeOpenRequest, PracticeOpenResult};
 use self::save_progress::InFlightSave;
 pub use self::save_progress::{PracticeSaveRequest, PracticeSaveResult};
 
@@ -28,13 +32,15 @@ pub struct PracticeViewState {
     /// Card presentation mode.
     pub mode: SessionMode,
     /// Current repertoire statistics.
-    pub stats: PracticeStats,
+    pub stats: Arc<PracticeStats>,
     /// Opponent replies without a repertoire answer.
-    pub gaps: CoverageReport,
+    pub gaps: Arc<CoverageReport>,
     /// Notice about an unreadable or newer progress file.
     pub notice: Option<PracticeNotice>,
     /// Current progress file status.
     pub save: PracticeSaveState,
+    /// Error of the last failed colour open.
+    pub open_error: Option<Arc<PracticeError>>,
     /// Active screen.
     pub screen: PracticeScreen,
 }
@@ -44,6 +50,8 @@ pub struct PracticeViewState {
 pub enum PracticeScreen {
     /// Overview before a session.
     Overview,
+    /// A repertoire is being opened for another colour.
+    Loading(shakmaty::Color),
     /// Board and card training.
     Training(Box<PracticeTraining>),
     /// Final session summary.
@@ -95,7 +103,7 @@ pub struct PracticeResult {
     /// Final session counters.
     pub totals: SessionTotals,
     /// Updated repertoire statistics after the session.
-    pub stats: PracticeStats,
+    pub stats: Arc<PracticeStats>,
 }
 
 /// Current progress file status.
@@ -139,25 +147,32 @@ pub struct PracticeFlow {
     opened: OpenedRepertoire,
     view: PracticeViewState,
     session: Option<PracticeSession>,
-    time: PracticeTime,
     progress_version: u64,
     next_order: u64,
     in_flight: Option<InFlightSave>,
-    pending_save: bool,
+    unsaved: bool,
+    stats_dirty: bool,
+    stats_day: i64,
+    next_open_order: u64,
+    desired_open: Option<OpenTarget>,
+    open_in_flight: Option<InFlightOpen>,
+    previous_view: Option<PracticeViewState>,
 }
 
 impl PracticeFlow {
-    /// Creates the overview flow for an opened repertoire.
+    /// Creates the overview flow for an opened repertoire at `now`.
     pub fn new(
         opened: OpenedRepertoire,
         repertoire_name: impl Into<String>,
-        time: PracticeTime,
+        now: PracticeTime,
     ) -> Self {
         let options = SessionOptions::default();
-        let stats = opened
-            .progress
-            .stats(&opened.repertoire, time, options.daily_new_limit);
-        let gaps = opened.repertoire.coverage(None);
+        let stats = Arc::new(opened.progress.stats(
+            &opened.repertoire,
+            now,
+            options.daily_new_limit,
+        ));
+        let gaps = Arc::new(opened.repertoire.coverage(None));
         let color = opened.repertoire.color();
         let notice = opened.notice.clone();
         Self {
@@ -170,19 +185,26 @@ impl PracticeFlow {
                 gaps,
                 notice,
                 save: PracticeSaveState::Idle,
+                open_error: None,
                 screen: PracticeScreen::Overview,
             },
             session: None,
-            time,
             progress_version: 0,
             next_order: 1,
             in_flight: None,
-            pending_save: false,
+            unsaved: false,
+            stats_dirty: false,
+            stats_day: now.day(),
+            next_open_order: 1,
+            desired_open: None,
+            open_in_flight: None,
+            previous_view: None,
         }
     }
 
-    /// The current display state.
-    pub fn snapshot(&self) -> PracticeViewState {
+    /// The current display state at `now`.
+    pub fn snapshot(&mut self, now: PracticeTime) -> PracticeViewState {
+        self.ensure_stats(now);
         self.view.clone()
     }
 
@@ -191,37 +213,62 @@ impl PracticeFlow {
         &self.opened.progress
     }
 
-    /// Applies one action from the view.
+    /// Whether progress has changed since the last successful write.
+    pub const fn has_unsaved(&self) -> bool {
+        self.unsaved
+    }
+
+    /// Applies one action from the view at `now`.
     ///
     /// # Errors
     ///
     /// Returns [`PracticeError::NoCurrentCard`] or [`PracticeError::UnknownCard`]
     /// when an answer cannot be recorded.
-    pub fn apply(&mut self, action: PracticeAction) -> Result<(), PracticeError> {
+    pub fn apply(
+        &mut self,
+        action: PracticeAction,
+        now: PracticeTime,
+    ) -> Result<(), PracticeError> {
         match action {
-            PracticeAction::SetColor(color) => self.view.color = color,
+            PracticeAction::SetColor(color) => self.change_color(color),
             PracticeAction::SetMode(mode) => self.view.mode = mode,
-            PracticeAction::StartSession => self.start_session(),
+            PracticeAction::StartSession => self.start_session(now),
             PracticeAction::RevealHint => self.reveal_hint(),
-            PracticeAction::ShowAnswer => self.show_answer(),
-            PracticeAction::Answer(played) => self.answer(played)?,
-            PracticeAction::Next => self.next(),
-            PracticeAction::BackToOverview => self.back_to_overview(),
+            PracticeAction::ShowAnswer => self.show_answer(now)?,
+            PracticeAction::Answer(played) => self.answer(played, now)?,
+            PracticeAction::Next => self.next(now),
+            PracticeAction::BackToOverview => self.back_to_overview(now),
             PracticeAction::RetrySave => self.retry_save(),
         }
         Ok(())
     }
 
-    fn start_session(&mut self) {
+    fn ensure_stats(&mut self, now: PracticeTime) {
+        if !self.stats_dirty && self.stats_day == now.day() {
+            return;
+        }
+        let stats = Arc::new(self.opened.progress.stats(
+            &self.opened.repertoire,
+            now,
+            SessionOptions::default().daily_new_limit,
+        ));
+        self.view.stats = Arc::clone(&stats);
+        if let PracticeScreen::Result(result) = &mut self.view.screen {
+            result.stats = stats;
+        }
+        self.stats_dirty = false;
+        self.stats_day = now.day();
+    }
+
+    fn start_session(&mut self, now: PracticeTime) {
+        self.ensure_stats(now);
         let options = SessionOptions {
             mode: self.view.mode,
             ..SessionOptions::default()
         };
-        let session = self.opened.start_session(options, self.time);
+        let session = self.opened.start_session(options, now);
         let totals = session.totals();
-        let stats = session.statistics(self.time);
         self.opened.progress = session.progress().clone();
-        self.view.stats = stats.clone();
         self.session = Some(session);
         self.view.screen = match self.session.as_ref().and_then(PracticeSession::current) {
             Some(card) => PracticeScreen::Training(Box::new(PracticeTraining {
@@ -231,7 +278,10 @@ impl PracticeFlow {
                 hint_level: None,
                 feedback: None,
             })),
-            None => PracticeScreen::Result(PracticeResult { totals, stats }),
+            None => PracticeScreen::Result(PracticeResult {
+                totals,
+                stats: Arc::clone(&self.view.stats),
+            }),
         };
     }
 
@@ -252,117 +302,57 @@ impl PracticeFlow {
         training.totals = session.totals();
     }
 
-    fn show_answer(&mut self) {
+    fn show_answer(&mut self, now: PracticeTime) -> Result<(), PracticeError> {
         let Some(session) = self.session.as_ref() else {
-            return;
+            return Ok(());
         };
-        let PracticeScreen::Training(training) = &mut self.view.screen else {
-            return;
+        let (card_key, show_before_answer, show_after_wrong) = match &self.view.screen {
+            PracticeScreen::Training(training) => {
+                let Some(card) = training.card.as_ref() else {
+                    return Ok(());
+                };
+                (
+                    card.key.clone(),
+                    training.feedback.is_none() && training.hint_level != Some(HintLevel::Three),
+                    matches!(
+                        training.feedback,
+                        Some(PracticeFeedback::Wrong { answer: None, .. })
+                    ),
+                )
+            }
+            PracticeScreen::Overview | PracticeScreen::Loading(_) | PracticeScreen::Result(_) => {
+                return Ok(());
+            }
         };
-        let Some(card) = training.card.as_ref() else {
-            return;
-        };
-        let show_before_answer =
-            training.feedback.is_none() && training.hint_level != Some(HintLevel::Three);
-        let show_after_wrong = matches!(
-            training.feedback,
-            Some(PracticeFeedback::Wrong { answer: None, .. })
-        );
         if !show_before_answer && !show_after_wrong {
-            return;
+            return Ok(());
         }
         let moves: Vec<String> = session
             .repertoire()
-            .expected_moves(&card.key)
+            .expected_moves(&card_key)
             .into_iter()
             .map(|item| item.san)
             .collect();
         if show_before_answer {
-            training.hint = None;
-            training.hint_level = None;
-            training.feedback = Some(PracticeFeedback::AnswerShown { moves });
-        } else if let Some(PracticeFeedback::Wrong { answer, .. }) = &mut training.feedback {
+            let Some(session) = self.session.as_mut() else {
+                return Ok(());
+            };
+            session.reveal_answer(now)?;
+            self.opened.progress = session.progress().clone();
+            let totals = session.totals();
+            if let PracticeScreen::Training(training) = &mut self.view.screen {
+                training.totals = totals;
+                training.hint = None;
+                training.hint_level = None;
+                training.feedback = Some(PracticeFeedback::AnswerShown { moves });
+            }
+            self.mark_progress_changed();
+        } else if let PracticeScreen::Training(training) = &mut self.view.screen
+            && let Some(PracticeFeedback::Wrong { answer, .. }) = &mut training.feedback
+        {
             *answer = Some(moves);
         }
-    }
-
-    fn answer(&mut self, played: Move) -> Result<(), PracticeError> {
-        let Some(session) = self.session.as_mut() else {
-            return Err(PracticeError::NoCurrentCard);
-        };
-        let card = session.current().ok_or(PracticeError::NoCurrentCard)?;
-        let outcome = session.answer(&played, self.time)?;
-        let totals = session.totals();
-        let stats = session.statistics(self.time);
-        self.opened.progress = session.progress().clone();
-        self.view.stats = stats;
-        let feedback = if outcome.correct {
-            PracticeFeedback::Correct {
-                played: outcome.played_san,
-                opponent: outcome.opponent_move.as_ref().map(|item| item.san.clone()),
-            }
-        } else {
-            PracticeFeedback::Wrong {
-                played: outcome.played_san,
-                answer: None,
-            }
-        };
-        if let PracticeScreen::Training(training) = &mut self.view.screen {
-            training.card = Some(card);
-            training.totals = totals;
-            training.hint = None;
-            training.hint_level = None;
-            training.feedback = Some(feedback);
-        }
-        self.mark_progress_changed();
         Ok(())
-    }
-
-    fn next(&mut self) {
-        let Some(session) = self.session.as_mut() else {
-            return;
-        };
-        let feedback = match &self.view.screen {
-            PracticeScreen::Training(training) => training.feedback.clone(),
-            PracticeScreen::Overview | PracticeScreen::Result(_) => return,
-        };
-        let Some(feedback) = feedback else {
-            return;
-        };
-        if matches!(feedback, PracticeFeedback::AnswerShown { .. }) {
-            session.skip();
-        }
-        let card = session.current();
-        let totals = session.totals();
-        let stats = session.statistics(self.time);
-        self.opened.progress = session.progress().clone();
-        self.view.stats = stats.clone();
-        self.view.screen = match card {
-            Some(card) => PracticeScreen::Training(Box::new(PracticeTraining {
-                card: Some(card),
-                totals,
-                hint: None,
-                hint_level: None,
-                feedback: None,
-            })),
-            None => PracticeScreen::Result(PracticeResult { totals, stats }),
-        };
-    }
-
-    fn back_to_overview(&mut self) {
-        self.session = None;
-        self.view.screen = PracticeScreen::Overview;
-        self.view.stats = self.opened.progress.stats(
-            &self.opened.repertoire,
-            self.time,
-            SessionOptions::default().daily_new_limit,
-        );
-    }
-
-    fn mark_progress_changed(&mut self) {
-        self.progress_version = self.progress_version.saturating_add(1);
-        self.pending_save = true;
-        self.view.save = PracticeSaveState::Saving;
     }
 }
 
