@@ -341,9 +341,3 @@ impl PlayGame {
         self.events = None;
     }
 }
-
-impl Drop for PlayGame {
-    fn drop(&mut self) {
-        self.stop_jobs();
-    }
-}

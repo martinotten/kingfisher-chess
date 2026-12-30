@@ -175,6 +175,8 @@ fn invalid_setup_players_and_clocks_name_the_field() {
     let mut setup = hvh_setup(timed(60_000, 0));
     setup.first.name = "  ".into();
     assert_setup_error(&setup, SetupField::FirstPlayer, SetupProblem::EmptyName);
+    setup.first.name = "a".repeat(256);
+    assert!(setup.validate().is_ok());
     setup.first.name = "a".repeat(257);
     assert_eq!(
         setup.validate().unwrap_err().problem,
@@ -523,6 +525,61 @@ fn setting_validators_reject_broken_values() {
     );
 }
 
+#[test]
+fn settings_names_must_be_short_nonempty_and_printable() {
+    for bad in ["  ".to_string(), "a".repeat(257), "bad\nname".to_string()] {
+        let mut side = SideSettings::default();
+        side.name = bad;
+        let loaded = PlaySettings::load(&stored_with(FIRST_PLAYER_KEY, &side));
+        assert_eq!(loaded.replaced, vec![SettingName::FirstPlayer]);
+        assert_eq!(loaded.settings.first.name, "Player");
+    }
+    let mut side = SideSettings::default();
+    side.name = "a".repeat(256);
+    assert!(
+        PlaySettings::load(&stored_with(FIRST_PLAYER_KEY, &side))
+            .replaced
+            .is_empty()
+    );
+}
+
+fn engine_side_with(strength: StrengthSetting) -> SideSettings {
+    let mut side = SideSettings::default();
+    side.player = PlayerSetting::Engine {
+        binary: EngineBinary::new("/engine"),
+        options: Vec::new(),
+        strength,
+    };
+    side
+}
+
+#[test]
+fn settings_accept_positive_engine_strengths_and_reject_zero() {
+    for strength in [
+        StrengthSetting::Depth(5),
+        StrengthSetting::Nodes(1_000),
+        StrengthSetting::MoveTimeMillis(1),
+    ] {
+        let side = engine_side_with(strength);
+        assert!(
+            PlaySettings::load(&stored_with(FIRST_PLAYER_KEY, &side))
+                .replaced
+                .is_empty()
+        );
+    }
+    for strength in [
+        StrengthSetting::Depth(0),
+        StrengthSetting::Nodes(0),
+        StrengthSetting::MoveTimeMillis(0),
+    ] {
+        let side = engine_side_with(strength);
+        assert_eq!(
+            PlaySettings::load(&stored_with(FIRST_PLAYER_KEY, &side)).replaced,
+            vec![SettingName::FirstPlayer]
+        );
+    }
+}
+
 fn stored_with<T: serde::Serialize>(key: &str, value: &T) -> MemoryStore {
     let store = MemoryStore::new();
     store
@@ -806,6 +863,7 @@ fn polyglot_hash_matches_the_known_start_position() {
     let no_castling = position("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1");
     assert_ne!(polyglot_hash(&no_castling), polyglot_hash(&Chess::new()));
     let after_e4_ep = position("rnbqkbnr/pppp1ppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1");
+    assert_eq!(polyglot_hash(&after_e4_ep), 0x452b_1c0b_e774_9481);
     assert_ne!(polyglot_hash(&after_e4_ep), polyglot_hash(&after_e4));
 }
 
@@ -903,6 +961,17 @@ fn polyglot_book_reports_illegal_and_malformed_entries() {
             problem: BookEntryProblem::InvalidPromotion,
             ..
         })
+    ));
+    let second = FakeBooks::with_binary(
+        "book.bin",
+        book_bytes(&[
+            (0, move_data(12, 28, 0), 1),
+            (start, move_data(12, 36, 0), 1),
+        ]),
+    );
+    assert!(matches!(
+        polyglot_book_moves(std::path::Path::new("book.bin"), &Chess::new(), &second),
+        Err(BookError::IllegalMove { entry: 2, .. })
     ));
 }
 
@@ -2213,6 +2282,7 @@ async fn takeback_while_engine_thinks_cancels_and_discards_the_old_reply() {
         game.apply_background(stale_reply(old_token, e5), Timestamp(300)),
         Err(PlayError::StaleBackground { token }) if token == old_token
     ));
+    assert!(game.active_cancel.is_some());
     new_tx
         .send(Ok(search_end(Some(move_at(fen, "d7d5")))))
         .unwrap();
@@ -3004,6 +3074,19 @@ fn pgn_book_reports_invalid_fen_and_null_move_entries() {
     assert!(matches!(
         list_book_starts(&book_setup("null.pgn", 40), &null_move),
         Err(BookError::BrokenEntry {
+            entry: 1,
+            problem: BookEntryProblem::NonMoveStep,
+            ..
+        })
+    ));
+    let null_second = FakeBooks::with_text(
+        "null2.pgn",
+        "[Event \"ok\"]\n\n1. e4 *\n\n[Event \"null\"]\n\n1. -- *\n",
+    );
+    assert!(matches!(
+        list_book_starts(&book_setup("null2.pgn", 40), &null_second),
+        Err(BookError::BrokenEntry {
+            entry: 2,
             problem: BookEntryProblem::NonMoveStep,
             ..
         })
@@ -3572,6 +3655,7 @@ async fn takeback_cancels_a_pending_book_lookup() {
     .unwrap();
     play(&mut game, "e2e4", Timestamp(100));
     game.take_back(Takeback::Last, Timestamp(200)).unwrap();
+    assert!(game.book_pending.is_none());
     let _ = gate.wait();
     game.close().await;
 }
@@ -3680,6 +3764,13 @@ async fn black_engine_clock_request_uses_periods_and_move_counts() {
     .unwrap();
     play(&mut game, "e2e4", Timestamp(0));
     engine.wait_searches(1).await;
+    {
+        let requests = engine.requests();
+        let SearchLimit::Clock(first) = &requests[0].limit else {
+            panic!("clock limit expected");
+        };
+        assert_eq!(first.moves_to_go, Some(2));
+    }
     let event = game.next_background().await.unwrap();
     game.apply_background(event, Timestamp(0)).unwrap();
     play(&mut game, "g1f3", Timestamp(0));
@@ -4099,5 +4190,37 @@ async fn engine_move_object_that_is_illegal_in_the_position_pauses_with_text() {
             ..
         }] if !text.is_empty()
     ));
+    game.close().await;
+}
+
+#[tokio::test]
+async fn white_takeback_removes_the_person_move_and_engine_answer() {
+    let engine = FakeEngine::new();
+    let after_e4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+    engine.push_search(FakeSearch::Immediate(Ok(search_end(Some(move_at(
+        after_e4, "e7e5",
+    ))))));
+    let setup = game_setup(
+        human_side("Human", timed(60_000, 0)),
+        engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
+    );
+    let mut game = TestGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    play(&mut game, "e2e4", Timestamp(10));
+    let event = game.next_background().await.unwrap();
+    game.apply_background(event, Timestamp(20)).unwrap();
+    assert_eq!(game.tree().main_line().count(), 3);
+    let update = game.take_back(Takeback::Last, Timestamp(30)).unwrap();
+    assert_eq!(
+        update.events,
+        vec![GameEvent::MoveTakenBack { plies_removed: 2 }]
+    );
+    assert_eq!(game.state(), &GameState::WhoseTurn(Color::White));
+    assert_eq!(game.tree().main_line().count(), 1);
     game.close().await;
 }
