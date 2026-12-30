@@ -868,7 +868,9 @@ fn polyglot_hash_matches_the_known_start_position() {
     let no_castling = position("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1");
     assert_ne!(polyglot_hash(&no_castling), polyglot_hash(&Chess::new()));
     let after_e4_ep = position("rnbqkbnr/pppp1ppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1");
-    assert_eq!(polyglot_hash(&after_e4_ep), 0x452b_1c0b_e774_9481);
+    // Published test position of the Polyglot book format.
+    let published_ep = position("rnbqkbnr/p1pppppp/8/8/PpP4P/8/1P1PPPP1/RNBQKBNR b KQkq c3 0 3");
+    assert_eq!(polyglot_hash(&published_ep), 0x3c81_23ea_7b06_7637);
     assert_ne!(polyglot_hash(&after_e4_ep), polyglot_hash(&after_e4));
 }
 
@@ -3580,8 +3582,7 @@ async fn human_black_takeback_against_a_white_engine_removes_one_ply() {
 #[tokio::test]
 async fn dropping_a_game_cancels_its_engine_job_and_closes_the_session() {
     let engine = FakeEngine::new();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    engine.push_search(FakeSearch::Wait(rx));
+    engine.push_search(FakeSearch::WaitCancel(Ok(search_end(None))));
     let setup = game_setup(
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
@@ -3595,7 +3596,6 @@ async fn dropping_a_game_cancels_its_engine_job_and_closes_the_session() {
     .unwrap();
     engine.wait_searches(1).await;
     drop(game);
-    tx.send(Ok(search_end(Some(start_move("e2e4"))))).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(1), async {
         while engine.closed_count() == 0 {
             tokio::task::yield_now().await;
