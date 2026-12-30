@@ -10,7 +10,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::*;
 use crate::run_engine::{
-    EngineBinary, EngineDescription, EngineLog, MultiPv, SearchEnd, SearchLimit,
+    BestMove, EngineBinary, EngineDescription, EngineLog, MultiPv, SearchEnd, SearchLimit,
 };
 use crate::run_jobs::{JobSlot, Reporter};
 
@@ -43,7 +43,7 @@ impl EngineSession for StubSession {
             Err(EngineError::Cancelled)
         } else {
             Ok(SearchEnd {
-                best_move: None,
+                best_move: BestMove::None,
                 ponder: None,
             })
         };

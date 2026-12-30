@@ -14,8 +14,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use kingfisher_app::run_engine::{
-    Clock, EngineDescription, EngineError, MultiPv, OptionRejection, OptionValue, ScoreBound,
-    SearchLimit, SearchLine, SearchRequest,
+    BestMove, Clock, EngineDescription, EngineError, MultiPv, OptionRejection, OptionValue,
+    ScoreBound, SearchLimit, SearchLine, SearchRequest,
 };
 use kingfisher_domain::position_score::{Score, Wdl};
 use shakmaty::fen::Fen;
@@ -72,26 +72,43 @@ fn split_word_handles_spacing_and_single_words() {
 fn bestmove_parses_legal_move_and_ponder() {
     let position = start_position();
     let end = parse_bestmove("e2e4 ponder e7e5", &position);
-    assert_eq!(end.best_move, Some(parse_move(&position, "e2e4")));
+    assert_eq!(end.best_move, BestMove::Move(parse_move(&position, "e2e4")));
     assert_eq!(end.ponder, Some(parse_move(&after_e4(), "e7e5")));
 }
 
 #[test]
-fn invalid_bestmove_token_is_not_a_move() {
+fn invalid_bestmove_token_keeps_the_printed_text() {
     let position = start_position();
-    assert_eq!(parse_bestmove("notamove", &position).best_move, None);
+    assert_eq!(
+        parse_bestmove("notamove", &position).best_move,
+        BestMove::Illegal {
+            text: "notamove".into()
+        }
+    );
+    assert_eq!(
+        parse_bestmove("", &position).best_move,
+        BestMove::Illegal {
+            text: String::new()
+        }
+    );
+    assert_eq!(
+        parse_bestmove("e2e5", &position).best_move,
+        BestMove::Illegal {
+            text: "e2e5".into()
+        }
+    );
 }
 
 #[test]
 fn bestmove_without_legal_move_or_ponder_yields_none() {
     let position = start_position();
-    for rest in ["0000", "(none)", "none", "e2e5", ""] {
+    for rest in ["0000", "(none)", "none"] {
         let end = parse_bestmove(rest, &position);
-        assert_eq!(end.best_move, None, "{rest}");
+        assert_eq!(end.best_move, BestMove::None, "{rest}");
         assert_eq!(end.ponder, None, "{rest}");
     }
     let end = parse_bestmove("e2e4 ponder e7e4", &position);
-    assert_eq!(end.best_move, Some(parse_move(&position, "e2e4")));
+    assert_eq!(end.best_move, BestMove::Move(parse_move(&position, "e2e4")));
     assert_eq!(end.ponder, None);
     let end = parse_bestmove("e2e4 e7e5", &position);
     assert_eq!(end.ponder, None);

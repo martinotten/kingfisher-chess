@@ -3,6 +3,7 @@
 pub mod browse_files;
 pub mod export_games;
 pub mod open_game;
+pub mod play_engine;
 pub mod remember_choice;
 pub mod restore_session;
 pub mod save_game;

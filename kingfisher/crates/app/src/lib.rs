@@ -14,6 +14,7 @@ pub mod import_games;
 pub mod install_engine;
 pub mod locate_game;
 pub mod open_game;
+pub mod play_engine;
 pub mod play_sound;
 pub mod probe_tablebase;
 pub mod remember_choice;

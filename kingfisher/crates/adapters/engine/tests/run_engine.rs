@@ -15,8 +15,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use kingfisher_app::run_engine::{
-    EngineBinary, EngineError, EngineLauncher, EngineLog, EngineLogDirection, EngineSession,
-    LineSink, MultiPv, OptionValue, ScoreBound, SearchEnd, SearchLimit, SearchLine, SearchRequest,
+    BestMove, EngineBinary, EngineError, EngineLauncher, EngineLog, EngineLogDirection,
+    EngineSession, LineSink, MultiPv, OptionValue, ScoreBound, SearchEnd, SearchLimit, SearchLine,
+    SearchRequest,
 };
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_domain::position_score::Score;
@@ -399,7 +400,10 @@ async fn search_delivers_typed_white_perspective_lines_and_result() {
     let mut session = open(script).await;
     let (result, lines) = search_collect(&mut session, request(SearchLimit::Infinite)).await;
     let end = result.expect("search");
-    assert_eq!(end.best_move, Some(move_on(&Chess::default(), "e2e4")));
+    assert_eq!(
+        end.best_move,
+        BestMove::Move(move_on(&Chess::default(), "e2e4"))
+    );
     let after_e4 = Chess::default()
         .play(move_on(&Chess::default(), "e2e4"))
         .expect("e4");
@@ -423,7 +427,7 @@ async fn search_delivers_typed_white_perspective_lines_and_result() {
         request_from(Chess::default(), vec![e4], MultiPv::default()),
     )
     .await;
-    assert_eq!(result.unwrap().best_move, None);
+    assert_eq!(result.unwrap().best_move, BestMove::None);
     assert_eq!(lines[0].score, Score::Centipawns(-35));
     assert_eq!(lines[0].wdl.map(|w| (w.win, w.loss)), Some((250, 400)));
     assert_eq!(lines[0].pv.len(), 2);
@@ -442,7 +446,10 @@ async fn search_uses_readyok_barrier_to_ignore_stale_search_lines() {
     let mut session = open(script).await;
     let (result, lines) = search_collect(&mut session, request(SearchLimit::Infinite)).await;
     let end = result.expect("search");
-    assert_eq!(end.best_move, Some(move_on(&Chess::default(), "e2e4")));
+    assert_eq!(
+        end.best_move,
+        BestMove::Move(move_on(&Chess::default(), "e2e4"))
+    );
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].score, Score::Centipawns(10));
     let log = session.log();
@@ -559,16 +566,50 @@ async fn cancel_waits_for_bestmove_after_stop_and_session_can_search_again() {
     }
     cancel.cancel();
     let end = future.await.expect("cancelled search");
-    assert_eq!(end.best_move, Some(move_on(&Chess::default(), "e2e4")));
+    assert_eq!(
+        end.best_move,
+        BestMove::Move(move_on(&Chess::default(), "e2e4"))
+    );
     let (result, _) = search_collect(&mut session, request(SearchLimit::Infinite)).await;
     assert_eq!(
         result.expect("second").best_move,
-        Some(move_on(&Chess::default(), "d2d4"))
+        BestMove::Move(move_on(&Chess::default(), "d2d4"))
     );
     let sent = sent_lines(&log);
     assert!(sent.contains(&"stop".into()));
     assert_eq!(sent.iter().filter(|line| *line == "go infinite").count(), 2);
     session.close().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stop_reporting_a_closed_stdin_ends_as_silent() {
+    let shell = r#"while IFS= read -r line; do
+case "$line" in
+uci) printf 'id name Fake\nuciok\n' ;;
+isready) printf 'readyok\n' ;;
+go*) printf 'info depth 1 score cp 0 pv e2e4\n'; exec 0<&-; exec sleep 30 ;;
+quit) exit 0 ;;
+esac
+done"#;
+    let binary = EngineBinary {
+        path: PathBuf::from("/bin/sh"),
+        arguments: vec!["-c".into(), shell.into()],
+    };
+    let mut session = launcher()
+        .launch(binary, Cancel::new())
+        .await
+        .expect("launch");
+    let cancel = Cancel::new();
+    let (sink, mut receiver) = channel_sink();
+    let mut future = Box::pin(session.search(request(SearchLimit::Infinite), cancel.clone(), sink));
+    tokio::select! {
+        line = receiver.recv() => assert!(line.is_some()),
+        result = &mut future => panic!("finished early: {result:?}"),
+    }
+    cancel.cancel();
+    assert_eq!(future.await, Err(EngineError::Silent));
+    drop(session);
 }
 
 #[tokio::test]
@@ -673,7 +714,10 @@ async fn slow_line_consumer_neither_blocks_the_engine_nor_sees_old_lines() {
         .search(request(SearchLimit::Infinite), Cancel::new(), sink)
         .await
         .expect("search");
-    assert_eq!(end.best_move, Some(move_on(&Chess::default(), "d2d4")));
+    assert_eq!(
+        end.best_move,
+        BestMove::Move(move_on(&Chess::default(), "d2d4"))
+    );
     assert!(started.elapsed() < Duration::from_secs(2));
     let lines = received.lock().expect("lock").clone();
     assert!(lines.len() <= 4, "{lines:?}");
@@ -795,7 +839,7 @@ async fn search_ignores_unknown_engine_lines() {
     let (result, lines) = search_collect(&mut session, request(SearchLimit::Infinite)).await;
     assert_eq!(
         result.expect("search").best_move,
-        Some(move_on(&Chess::default(), "e2e4"))
+        BestMove::Move(move_on(&Chess::default(), "e2e4"))
     );
     assert_eq!(lines.len(), 1);
     session.close().await;
@@ -878,7 +922,7 @@ async fn search_barrier_uses_the_ready_timeout_not_the_handshake_timeout() {
     let (result, lines) = search_collect(&mut session, request(SearchLimit::Infinite)).await;
     assert_eq!(
         result.expect("search").best_move,
-        Some(move_on(&Chess::default(), "e2e4"))
+        BestMove::Move(move_on(&Chess::default(), "e2e4"))
     );
     assert_eq!(lines.len(), 1);
     session.close().await;
@@ -898,7 +942,7 @@ async fn cancel_during_search_barrier_waits_for_readyok_and_skips_go() {
     assert_eq!(
         end,
         SearchEnd {
-            best_move: None,
+            best_move: BestMove::None,
             ponder: None,
         }
     );
@@ -906,7 +950,7 @@ async fn cancel_during_search_barrier_waits_for_readyok_and_skips_go() {
     let (result, _) = search_collect(&mut session, request(SearchLimit::Infinite)).await;
     assert_eq!(
         result.expect("second search").best_move,
-        Some(move_on(&Chess::default(), "e2e4"))
+        BestMove::Move(move_on(&Chess::default(), "e2e4"))
     );
     session.close().await;
 }
@@ -930,7 +974,7 @@ async fn cancel_after_barrier_started_still_returns_empty_search_after_readyok()
     assert_eq!(
         result.expect("cancelled barrier"),
         SearchEnd {
-            best_move: None,
+            best_move: BestMove::None,
             ponder: None,
         }
     );
@@ -994,12 +1038,12 @@ async fn cancel_safe_reading_keeps_a_partial_bestmove_line() {
     let (mut session, result) = task.await.expect("join");
     assert_eq!(
         result.expect("partial line search").best_move,
-        Some(move_on(&Chess::default(), "e2e4"))
+        BestMove::Move(move_on(&Chess::default(), "e2e4"))
     );
     let (second, _) = search_collect(&mut session, request(SearchLimit::Infinite)).await;
     assert_eq!(
         second.expect("second search").best_move,
-        Some(move_on(&Chess::default(), "e2e4"))
+        BestMove::Move(move_on(&Chess::default(), "e2e4"))
     );
     session.close().await;
 }

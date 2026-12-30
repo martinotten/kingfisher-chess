@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use kingfisher_app::run_engine::{EngineError, LineSink, SearchEnd, SearchRequest};
+use kingfisher_app::run_engine::{BestMove, EngineError, LineSink, SearchEnd, SearchRequest};
 use kingfisher_app::run_jobs::Cancel;
 use shakmaty::Chess;
 use tokio::task::JoinHandle;
@@ -77,7 +77,7 @@ impl UciEngineSession {
         if self.send_search_header(&plan, &cancel).await? == BarrierOutcome::Cancelled {
             guard.disarm();
             return Ok(SearchEnd {
-                best_move: None,
+                best_move: BestMove::None,
                 ponder: None,
             });
         }

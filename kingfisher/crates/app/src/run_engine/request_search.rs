@@ -121,11 +121,35 @@ pub struct SearchLine {
     pub pv: Vec<Move>,
 }
 
+/// The best move an engine reported for a search.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BestMove {
+    /// A legal move in the searched position.
+    Move(Move),
+    /// The engine reported that the side to move has no move.
+    None,
+    /// The engine named a token that is not a legal move, with its exact text.
+    Illegal {
+        /// The token exactly as the engine printed it after `bestmove`.
+        text: String,
+    },
+}
+
+impl BestMove {
+    /// Returns the legal move, if the engine named one.
+    pub fn legal(&self) -> Option<Move> {
+        match self {
+            Self::Move(mv) => Some(*mv),
+            Self::None | Self::Illegal { .. } => None,
+        }
+    }
+}
+
 /// The result of one search.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchEnd {
-    /// The best move, or none when the side to move has no reply.
-    pub best_move: Option<Move>,
+    /// The best move, or why the engine named no legal move.
+    pub best_move: BestMove,
     /// The expected reply to the best move, when the engine gave one.
     pub ponder: Option<Move>,
 }

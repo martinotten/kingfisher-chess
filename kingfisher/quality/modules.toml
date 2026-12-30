@@ -159,6 +159,7 @@ roles = ["port", "error", "tests"]
 module = "domain::game_tree"
 rule = "Every node is reachable from its parent and holds the position after its move."
 users = [
+    "app::play_engine",
     "app::edit_game",
     "app::locate_game",
     "app::open_game",
@@ -188,6 +189,7 @@ users = [
 module = "domain::read_comment"
 rule = "Text, arrows, clocks and evaluations of a comment survive reading and writing."
 users = [
+    "app::play_engine",
     "domain::edit_tree",
     "domain::write_pgn",
     "ui::edit_game",
@@ -197,6 +199,7 @@ users = [
 module = "app::run_jobs"
 rule = "A result counts only for the run that asked for it."
 users = [
+    "app::play_engine",
     "app::analyse_position",
     "app::check_update",
     "app::connect_account",
@@ -247,6 +250,7 @@ users = [
 module = "domain::edit_tree"
 rule = "Every edit is one undo step and leaves a valid tree."
 users = [
+    "app::play_engine",
     "app::edit_game",
     "app::locate_game",
     "app::save_game",
@@ -257,6 +261,7 @@ users = [
 module = "domain::parse_pgn"
 rule = "Reading never drops text: what is not understood is kept and reported."
 users = [
+    "app::play_engine",
     "app::locate_game",
     "app::open_game",
     "app::restore_session",
@@ -269,6 +274,7 @@ users = [
 module = "app::remember_choice"
 rule = "A stored choice is validated when read and falls back to its default."
 users = [
+    "app::play_engine",
     "app::allow_network",
     "app::open_game",
     "app::play_sound",
@@ -294,6 +300,7 @@ users = [
 module = "app::run_engine"
 rule = "A search belongs to one engine session and ends with it."
 users = [
+    "app::play_engine",
     "app::analyse_position",
     "engine::run_engine",
     "ui::analyse_position",
