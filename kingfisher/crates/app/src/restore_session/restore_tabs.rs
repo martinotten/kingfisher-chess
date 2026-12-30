@@ -90,9 +90,9 @@ fn check_origin_meta(
     origin: &GameOrigin,
     cache: &mut HashMap<PathBuf, Result<Option<FileMeta>, ()>>,
     port: &dyn SessionFilePort,
-) -> (Option<TabIssue>, bool) {
+) -> Option<TabIssue> {
     let GameOrigin::File(place) = origin else {
-        return (None, false);
+        return None;
     };
     let path = place.path.clone();
     let meta = *cache
@@ -103,11 +103,10 @@ fn check_origin_meta(
         Err(()) => MetaStatus::Unreadable,
     };
     match status {
-        MetaStatus::Matching => (None, false),
-        MetaStatus::Missing => (Some(TabIssue::FileMissing { path }), false),
-        MetaStatus::Changed => (Some(TabIssue::FileChanged { path }), false),
-        MetaStatus::NotChecked => (None, true),
-        MetaStatus::Unreadable => (Some(TabIssue::FileUnreadable { path }), false),
+        MetaStatus::Matching | MetaStatus::NotChecked => None,
+        MetaStatus::Missing => Some(TabIssue::FileMissing { path }),
+        MetaStatus::Changed => Some(TabIssue::FileChanged { path }),
+        MetaStatus::Unreadable => Some(TabIssue::FileUnreadable { path }),
     }
 }
 
@@ -123,7 +122,7 @@ fn build_tabs(tabs: Vec<StoredContent>, port: &dyn SessionFilePort) -> Vec<Resto
                 selected,
                 unsaved,
             } => {
-                let (issue, needs_hash) = check_origin_meta(&origin, &mut cache, port);
+                let issue = check_origin_meta(&origin, &mut cache, port);
                 RestoredTab::Pending(Box::new(PendingGame {
                     pgn,
                     origin,
@@ -131,7 +130,6 @@ fn build_tabs(tabs: Vec<StoredContent>, port: &dyn SessionFilePort) -> Vec<Resto
                     selected,
                     unsaved,
                     issue,
-                    needs_hash,
                 }))
             }
         })

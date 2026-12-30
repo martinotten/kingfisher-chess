@@ -80,10 +80,8 @@ pub struct PendingGame {
     pub selected: Vec<usize>,
     /// Whether the stored PGN had unsaved changes.
     pub unsaved: bool,
-    /// File problem found during restore, if any.
+    /// File problem found during restore or a file check, if any.
     pub issue: Option<TabIssue>,
-    /// Whether the file metadata changed and still needs a content hash.
-    pub needs_hash: bool,
 }
 
 /// What a tab shows. Other flows add their own variants over time.

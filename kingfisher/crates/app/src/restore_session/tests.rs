@@ -9,7 +9,7 @@ use kingfisher_domain::parse_pgn::parse_game;
 
 use super::error::{RestoreNotice, RestoreSessionError, SESSION_VERSION};
 use super::port::{FileMeta, QuarantineReason, SessionFilePort};
-use super::resolve_tab::{apply_activation, take_activation};
+use super::resolve_tab::{apply_activation, apply_check, take_activation, take_check};
 use super::restore_tabs::restore;
 use super::store_session::{StoredContent, StoredFile, encode_session};
 use super::write_session::{SESSION_DEBOUNCE_MS, WriteSession};
@@ -191,9 +191,13 @@ fn activate_tab(
     let Some(request) = take_activation(tabs, id)? else {
         return Ok(None);
     };
-    let result = request.run(port);
-    let issue = result.issue().cloned();
-    apply_activation(tabs, result)?;
+    apply_activation(tabs, request.run())?;
+    let Some(check) = take_check(tabs, id)? else {
+        return Ok(None);
+    };
+    let checked = check.run(port);
+    let issue = checked.issue().cloned();
+    apply_check(tabs, checked)?;
     Ok(issue)
 }
 
@@ -603,7 +607,7 @@ fn file_issues_keep_the_unsaved_text_separate_from_unsaved_state() {
     let game = tabs.tab(ids[1]).unwrap().content().as_game().unwrap();
     assert!(!game.is_unsaved());
     assert_eq!(game.tree(), &parse_game("1. e4 {unsaved text} *").tree);
-    assert_eq!(port.hash_checks.load(Ordering::SeqCst), 0);
+    assert_eq!(port.hash_checks.load(Ordering::SeqCst), 1);
 }
 
 fn many_tabs_file(count: usize) -> StoredFile {
@@ -650,14 +654,20 @@ fn two_hundred_tabs_restore_lazily_and_hash_nothing_at_restore() {
     assert_only_index_is_loaded(&tabs, &ids, usize::MAX);
     assert_eq!(port.meta_checks.load(Ordering::SeqCst), 5);
     assert_eq!(port.hash_checks.load(Ordering::SeqCst), 0);
-    let _ = activate_tab(&port, &mut tabs, ids[100]).unwrap();
+    activate_two_tabs(&port, &mut tabs, &ids);
+}
+
+fn activate_two_tabs(port: &FakePort, tabs: &mut Tabs, ids: &[TabId]) {
+    let _ = activate_tab(port, tabs, ids[100]).unwrap();
     let active = tabs.tab(ids[100]).unwrap().content().as_game().unwrap();
     assert_eq!(active.tree().tags()[0].value, "T100");
-    assert_only_index_is_loaded(&tabs, &ids, 100);
-    let _ = activate_tab(&port, &mut tabs, ids[150]).unwrap();
+    assert_only_index_is_loaded(tabs, ids, 100);
+    assert_eq!(port.hash_checks.load(Ordering::SeqCst), 1);
+    let _ = activate_tab(port, tabs, ids[150]).unwrap();
     let game = tabs.tab(ids[150]).unwrap().content().as_game().unwrap();
     assert_eq!(game.tree().tags()[0].value, "T150");
     assert!(tabs.tab(ids[149]).unwrap().is_pending());
+    assert_eq!(port.hash_checks.load(Ordering::SeqCst), 2);
 }
 
 #[test]
@@ -693,7 +703,6 @@ fn direct_pending_content_can_be_restored_without_a_stored_file() {
         selected: Vec::new(),
         unsaved: true,
         issue: None,
-        needs_hash: false,
     }));
     let mut session = WriteSession::with_debounce(Duration::from_millis(10));
     session.schedule_save(Duration::from_millis(0));
@@ -786,15 +795,15 @@ fn activation_of_a_pending_file_with_failing_hash_reports_unreadable() {
         selected: Vec::new(),
         unsaved: false,
         issue: None,
-        needs_hash: true,
     }));
     let request = take_activation(&mut tabs, id).unwrap().unwrap();
-    let result = request.run(&port);
+    assert!(apply_activation(&mut tabs, request.run()).unwrap());
+    let checked = take_check(&tabs, id).unwrap().unwrap().run(&port);
     assert!(matches!(
-        result.issue(),
+        checked.issue(),
         Some(TabIssue::FileUnreadable { .. })
     ));
-    assert!(apply_activation(&mut tabs, result).unwrap());
+    assert!(apply_check(&mut tabs, checked).unwrap());
 }
 
 #[test]
@@ -831,10 +840,12 @@ fn activation_hash_io_does_not_run_on_the_calling_thread() {
     let mut tabs = Tabs::new();
     let ids = restored.install(&mut tabs).unwrap();
     let request = take_activation(&mut tabs, ids[0]).unwrap().unwrap();
+    assert!(apply_activation(&mut tabs, request.run()).unwrap());
+    let check = take_check(&tabs, ids[0]).unwrap().unwrap();
     let main = std::thread::current().id();
-    let result = std::thread::scope(|scope| scope.spawn(|| request.run(&port)).join().unwrap());
+    let checked = std::thread::scope(|scope| scope.spawn(|| check.run(&port)).join().unwrap());
     assert_ne!(*port.hash_thread.lock().unwrap(), Some(main));
-    assert!(apply_activation(&mut tabs, result).unwrap());
+    assert!(apply_check(&mut tabs, checked).unwrap());
 }
 
 #[test]
@@ -924,6 +935,8 @@ fn sendable_session_and_activation_requests_are_send() {
     assert_send::<super::SessionWriteResult>();
     assert_send::<super::ActivateTab>();
     assert_send::<super::ActivatedTab>();
+    assert_send::<super::CheckTab>();
+    assert_send::<super::CheckedTab>();
 }
 
 #[test]
@@ -1012,16 +1025,22 @@ fn activation_requests_expose_ids_and_apply_once_to_a_changed_file() {
         selected: Vec::new(),
         unsaved: false,
         issue: None,
-        needs_hash: true,
     }));
     let first = take_activation(&mut tabs, id).unwrap().unwrap();
     assert_eq!(first.tab_id(), id);
     let second = take_activation(&mut tabs, id).unwrap().unwrap();
-    let result = first.run(&port);
+    let result = first.run();
     assert_eq!(result.tab_id(), id);
-    assert!(matches!(result.issue(), Some(TabIssue::FileChanged { .. })));
     assert!(apply_activation(&mut tabs, result).unwrap());
-    let late = second.run(&port);
+    let checked = take_check(&tabs, id).unwrap().unwrap();
+    assert_eq!(checked.tab_id(), id);
+    let checked = checked.run(&port);
+    assert!(matches!(
+        checked.issue(),
+        Some(TabIssue::FileChanged { .. })
+    ));
+    assert!(apply_check(&mut tabs, checked).unwrap());
+    let late = second.run();
     assert!(!apply_activation(&mut tabs, late).unwrap());
 }
 
@@ -1037,11 +1056,10 @@ fn activation_requests_resolve_non_file_missing_and_unknown_tab_results() {
         selected: Vec::new(),
         unsaved: false,
         issue: None,
-        needs_hash: true,
     }));
     let request = take_activation(&mut ghost_tabs, ghost).unwrap().unwrap();
-    let result = request.run(&port);
-    assert!(result.issue().is_none());
+    let result = request.run();
+    assert!(take_check(&ghost_tabs, ghost).unwrap().is_none());
     let mut empty = Tabs::new();
     empty.clear();
     assert!(matches!(
@@ -1057,13 +1075,20 @@ fn activation_requests_resolve_non_file_missing_and_unknown_tab_results() {
         selected: Vec::new(),
         unsaved: false,
         issue: None,
-        needs_hash: true,
     }));
     let request = take_activation(&mut missing_tabs, missing)
         .unwrap()
         .unwrap();
-    let result = request.run(&port);
-    assert!(matches!(result.issue(), Some(TabIssue::FileMissing { .. })));
+    assert!(apply_activation(&mut missing_tabs, request.run()).unwrap());
+    let checked = take_check(&missing_tabs, missing)
+        .unwrap()
+        .unwrap()
+        .run(&port);
+    assert!(matches!(
+        checked.issue(),
+        Some(TabIssue::FileMissing { .. })
+    ));
+    assert!(apply_check(&mut missing_tabs, checked).unwrap());
 }
 
 #[test]
@@ -1122,4 +1147,84 @@ fn success_resets_the_failure_streak_and_backoff() {
     assert!(write_due(&mut writer, &port, &tabs, Duration::from_millis(110)).is_err());
     assert!(!write_due(&mut writer, &port, &tabs, Duration::from_millis(129)).unwrap());
     assert!(!write_due(&mut writer, &port, &tabs, Duration::from_millis(130)).unwrap());
+}
+
+#[test]
+fn activation_parses_without_hashing_the_file() {
+    let port = FakePort::default();
+    let saved = FileStamp::new(10, Some(1), [1; 32]);
+    let touched = FileStamp::new(10, Some(2), [1; 32]);
+    port.set_stamp("same.pgn", touched);
+    let file = StoredFile {
+        version: SESSION_VERSION,
+        tabs: vec![file_tab("1. e4 *", "same.pgn", 0, saved)],
+        active: 0,
+    };
+    store(&port, &file);
+    let restored = restore(&port).unwrap();
+    let mut tabs = Tabs::new();
+    let ids = restored.install(&mut tabs).unwrap();
+    let request = take_activation(&mut tabs, ids[0]).unwrap().unwrap();
+    let result = request.run();
+    assert_eq!(port.hash_checks.load(Ordering::SeqCst), 0);
+    assert!(apply_activation(&mut tabs, result).unwrap());
+    let checked = take_check(&tabs, ids[0]).unwrap().unwrap().run(&port);
+    assert_eq!(port.hash_checks.load(Ordering::SeqCst), 1);
+    assert!(checked.issue().is_none());
+    assert!(apply_check(&mut tabs, checked).unwrap());
+}
+
+#[test]
+fn a_stale_file_check_does_not_restore_an_issue_after_a_newer_save() {
+    let port = FakePort::default();
+    port.set_stamp("same.pgn", stamp(1));
+    let saved = FileStamp::new(10, Some(1), [1; 32]);
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    let id = tabs.open_new(TabContent::pending(PendingGame {
+        pgn: "1. e4 *".into(),
+        origin: GameOrigin::File(file_place("same.pgn", 0, saved)),
+        orientation: Orientation::White,
+        selected: Vec::new(),
+        unsaved: false,
+        issue: None,
+    }));
+    let check = take_check(&tabs, id).unwrap().unwrap();
+    let checked = check.run(&port);
+    let newer = crate::locate_game::FilePlace {
+        path: PathBuf::from("same.pgn"),
+        index: 0,
+        key: GameKey::of_text("1. e4 *"),
+        stamp: stamp(2),
+    };
+    let update = crate::locate_game::SavedUpdate {
+        revision: kingfisher_domain::edit_tree::Revision::from(0),
+        place: newer,
+        order: crate::locate_game::WriteOrder::new(1),
+    };
+    tabs.apply_saved(id, &update);
+    assert!(!apply_check(&mut tabs, checked).unwrap());
+}
+
+#[test]
+fn a_check_with_the_same_content_clears_a_game_issue() {
+    let port = FakePort::default();
+    let saved = FileStamp::new(10, Some(1), [1; 32]);
+    port.set_stamp("same.pgn", stamp(1));
+    let mut game = EditedGame::from_restored(
+        parse_game("1. e4 *").tree,
+        GameOrigin::File(file_place("same.pgn", 0, saved)),
+        false,
+    );
+    game.set_file_issue(Some(TabIssue::FileMissing {
+        path: PathBuf::from("same.pgn"),
+    }));
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    let id = tabs.open(TabContent::game(game));
+    assert!(tabs.needs_decision());
+    let checked = take_check(&tabs, id).unwrap().unwrap().run(&port);
+    assert!(checked.issue().is_none());
+    assert!(apply_check(&mut tabs, checked).unwrap());
+    assert!(!tabs.needs_decision());
 }

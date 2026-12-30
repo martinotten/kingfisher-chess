@@ -16,7 +16,10 @@ mod write_tabs;
 
 pub use error::{RestoreNotice, RestoreSessionError, RestoredTabInfo, SESSION_VERSION, TabReport};
 pub use port::{FileMeta, QuarantineReason, SessionFilePort};
-pub use resolve_tab::{ActivateTab, ActivatedTab, apply_activation, take_activation};
+pub use resolve_tab::{
+    ActivateTab, ActivatedTab, CheckTab, CheckedTab, apply_activation, apply_check,
+    take_activation, take_check,
+};
 pub use restore_tabs::{RestoredTabs, restore};
 pub use write_session::{
     SESSION_DEBOUNCE_MS, SessionWriteRequest, SessionWriteResult, WriteSession,

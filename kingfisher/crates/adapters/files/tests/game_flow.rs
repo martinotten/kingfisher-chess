@@ -21,7 +21,8 @@ use kingfisher_app::locate_game::{
 };
 use kingfisher_app::open_game::open_file;
 use kingfisher_app::restore_session::{
-    RestoreSessionError, WriteSession, apply_activation, restore, take_activation,
+    RestoreSessionError, WriteSession, apply_activation, apply_check, restore, take_activation,
+    take_check,
 };
 use kingfisher_app::save_game::{
     AutoSave, AutoSaveEvent, AutoSaveSetting, SaveOutcome, SaveRequest, SaveService, SavedGame,
@@ -35,9 +36,11 @@ use tempfile::tempdir;
 
 fn activate_tab(port: &FileSessionPort, tabs: &mut Tabs, id: TabId) -> Option<TabIssue> {
     let request = take_activation(tabs, id).unwrap()?;
-    let result = request.run(port);
-    let issue = result.issue().cloned();
-    apply_activation(tabs, result).unwrap();
+    apply_activation(tabs, request.run()).unwrap();
+    let check = take_check(tabs, id).unwrap()?;
+    let checked = check.run(port);
+    let issue = checked.issue().cloned();
+    apply_check(tabs, checked).unwrap();
     issue
 }
 
@@ -1042,14 +1045,26 @@ fn activation_hashes_a_touched_real_file_off_the_ui_thread_and_materializes_it()
         scope
             .spawn(|| {
                 let worker = thread::current().id();
-                (worker, request.run(&session_port))
+                (worker, request.run())
             })
             .join()
             .unwrap()
     });
     assert_ne!(worker, main);
-    assert!(result.issue().is_none());
     assert!(apply_activation(&mut into, result).unwrap());
+    let check = take_check(&into, ids[0]).unwrap().unwrap();
+    let (check_worker, checked) = thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let check_worker = thread::current().id();
+                (check_worker, check.run(&session_port))
+            })
+            .join()
+            .unwrap()
+    });
+    assert_ne!(check_worker, main);
+    assert!(checked.issue().is_none());
+    assert!(apply_check(&mut into, checked).unwrap());
     let game = into.tab(ids[0]).unwrap().content().as_game().unwrap();
     assert!(!game.is_unsaved());
     assert!(!into.tab(ids[0]).unwrap().is_pending());
@@ -1151,11 +1166,11 @@ fn saving_while_another_tab_of_the_file_is_opening_keeps_the_new_stamp() {
     let mut opened_tabs = Tabs::new();
     let ids = restored.install(&mut opened_tabs).unwrap();
     let first = take_activation(&mut opened_tabs, ids[0]).unwrap().unwrap();
-    assert!(apply_activation(&mut opened_tabs, first.run(&session_port)).unwrap());
+    assert!(apply_activation(&mut opened_tabs, first.run()).unwrap());
     let opening = take_activation(&mut opened_tabs, ids[1])
         .unwrap()
         .unwrap()
-        .run(&session_port);
+        .run();
     edit_comment(&mut opened_tabs, ids[0], "x");
     let saved = saved_game(
         SaveService::new()
@@ -1211,4 +1226,75 @@ fn a_quit_flush_wins_against_a_slower_older_session_write() {
             .unwrap()
             .contains("newest")
     );
+}
+
+#[test]
+fn a_missing_file_issue_ends_when_the_file_returns_with_the_same_content() {
+    use kingfisher_app::arrange_tabs::CloseOutcome;
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("returns.pgn");
+    let original = b"[Event \"Returns\"]\n\n1. e4 *";
+    fs::write(&path, original).unwrap();
+    let tabs = clean_session_tabs(&path);
+    let session_port = FileSessionPort::new(dir.path());
+    WriteSession::new().flush(&session_port, &tabs).unwrap();
+    fs::remove_file(&path).unwrap();
+    let restored = restore(&session_port).unwrap();
+    let mut into = Tabs::new();
+    let ids = restored.install(&mut into).unwrap();
+    let request = take_activation(&mut into, ids[0]).unwrap().unwrap();
+    assert!(apply_activation(&mut into, request.run()).unwrap());
+    assert_eq!(
+        into.close(ids[0]).unwrap(),
+        CloseOutcome::NeedsDecision(vec![ids[0]])
+    );
+    let check = take_check(&into, ids[0])
+        .unwrap()
+        .unwrap()
+        .run(&session_port);
+    assert!(matches!(check.issue(), Some(TabIssue::FileMissing { .. })));
+    assert!(apply_check(&mut into, check).unwrap());
+    fs::write(&path, original).unwrap();
+    let check = take_check(&into, ids[0])
+        .unwrap()
+        .unwrap()
+        .run(&session_port);
+    assert!(check.issue().is_none());
+    assert!(apply_check(&mut into, check).unwrap());
+    assert!(!into.needs_decision());
+    assert_eq!(
+        into.close(ids[0]).unwrap(),
+        CloseOutcome::Closed(vec![ids[0]])
+    );
+}
+
+#[test]
+fn saving_a_game_clears_its_missing_file_issue() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("saved-again.pgn");
+    let original = b"[Event \"Saved\"]\n\n1. e4 *";
+    fs::write(&path, original).unwrap();
+    let tabs = clean_session_tabs(&path);
+    let session_port = FileSessionPort::new(dir.path());
+    WriteSession::new().flush(&session_port, &tabs).unwrap();
+    fs::remove_file(&path).unwrap();
+    let restored = restore(&session_port).unwrap();
+    let mut into = Tabs::new();
+    let ids = restored.install(&mut into).unwrap();
+    let request = take_activation(&mut into, ids[0]).unwrap().unwrap();
+    assert!(apply_activation(&mut into, request.run()).unwrap());
+    let check = take_check(&into, ids[0])
+        .unwrap()
+        .unwrap()
+        .run(&session_port);
+    assert!(apply_check(&mut into, check).unwrap());
+    assert!(into.needs_decision());
+    edit_comment(&mut into, ids[0], "saved again");
+    let mut request = current_request(&into, ids[0]).unwrap();
+    request = request.overwrite_changed();
+    let saved = saved_game(SaveService::new().save(&FileSavePort, request).unwrap());
+    into.apply_saved(ids[0], &saved.update());
+    assert!(!into.needs_decision());
+    assert!(!into.tab(ids[0]).unwrap().content().needs_decision());
 }
