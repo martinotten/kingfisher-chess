@@ -34,7 +34,7 @@ pub(crate) fn field_name(language: Language, field: SetupField) -> &'static str 
 /// Describes one wrong setup problem.
 pub(crate) fn setup_problem_text(language: Language, problem: &SetupProblem) -> String {
     let text = match problem {
-        SetupProblem::EmptyName => tr!(language, "play.setup.error.empty_name"),
+        SetupProblem::EngineNotInstalled => tr!(language, "play.setup.error.engine_not_installed"),
         SetupProblem::NameTooLong => tr!(language, "play.setup.error.name_too_long"),
         SetupProblem::ControlCharacter => tr!(language, "play.setup.error.control_character"),
         SetupProblem::EmptyEnginePath => tr!(language, "play.setup.error.empty_engine_path"),
@@ -73,6 +73,27 @@ pub(crate) fn setup_error_text(language: Language, error: &SetupError) -> String
         "field" => field,
         "problem" => problem
     )
+}
+
+/// Describes why the last start attempt failed at its field.
+pub(crate) fn setup_failure_text(
+    language: Language,
+    reason: &kingfisher_app::play_engine::StartFailureReason,
+) -> String {
+    use kingfisher_app::play_engine::StartFailureReason;
+    match reason {
+        StartFailureReason::Setup(problem) => setup_problem_text(language, problem),
+        StartFailureReason::Book(fault) => book_fault_text(language, fault),
+        StartFailureReason::Engine { side, error } => {
+            let side = colour_name(language, *side);
+            tr_args!(
+                language,
+                "play.error.engine_start",
+                "side" => side,
+                "reason" => engine_error_message(language, error)
+            )
+        }
+    }
 }
 
 fn engine_error_message(language: Language, error: &EngineError) -> String {
@@ -233,6 +254,10 @@ pub(crate) fn play_error_problem(language: Language, error: &PlayError) -> Probl
             tr!(language, "play.error.edit"),
             tr!(language, "play.error.action.retry"),
         ),
+        PlayError::StartCancelled => fixed(
+            tr!(language, "play.error.start_cancelled"),
+            tr!(language, "play.error.action.retry"),
+        ),
         _ => play_state_error_problem(language, error),
     }
 }
@@ -376,7 +401,7 @@ fn win_reason_text(language: Language, reason: WinReason) -> &'static str {
     }
 }
 
-fn draw_reason_text(language: Language, reason: DrawReason) -> &'static str {
+pub(crate) fn draw_reason_text(language: Language, reason: DrawReason) -> &'static str {
     match reason {
         DrawReason::Stalemate => tr!(language, "play.reason.stalemate"),
         DrawReason::InsufficientMaterial => tr!(language, "play.reason.insufficient_material"),

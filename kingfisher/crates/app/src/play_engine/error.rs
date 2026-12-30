@@ -50,9 +50,9 @@ impl std::fmt::Display for SetupField {
 /// What is wrong with one setup field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum SetupProblem {
-    /// A player name is empty.
-    #[error("the name is empty")]
-    EmptyName,
+    /// The chosen engine binary is no longer in the installed list.
+    #[error("the engine is not installed any more")]
+    EngineNotInstalled,
     /// A player name is longer than 256 characters.
     #[error("the name is longer than 256 characters")]
     NameTooLong,
@@ -239,6 +239,9 @@ pub enum PlayError {
         #[source]
         source: EngineError,
     },
+    /// Starting the game was cancelled before it began.
+    #[error("starting the game was cancelled")]
+    StartCancelled,
     /// The game is still setting up.
     #[error("the game has not started yet")]
     NotStarted,

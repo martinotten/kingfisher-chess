@@ -103,3 +103,56 @@ pub(super) fn format_seconds(millis: Millis) -> String {
     let fraction = format!("{fraction:03}");
     format!("{whole}.{}", fraction.trim_end_matches('0'))
 }
+
+/// Parses decimal minutes into milliseconds, with up to five decimal places.
+pub(super) fn parse_minutes(text: &str) -> Result<Millis, SetupProblem> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || !trimmed.is_ascii() {
+        return Err(SetupProblem::NotANumber);
+    }
+    let (whole_text, fraction_text) = match trimmed.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (trimmed, None),
+    };
+    if whole_text.is_empty() || !whole_text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(SetupProblem::NotANumber);
+    }
+    let fraction = match fraction_text {
+        None => 0_u128,
+        Some(fraction) => parse_minute_fraction(fraction)?,
+    };
+    let whole: u128 = whole_text
+        .parse()
+        .map_err(|_| SetupProblem::NumberTooLarge)?;
+    let millis = whole
+        .checked_mul(60_000)
+        .and_then(|value| value.checked_add(fraction))
+        .ok_or(SetupProblem::NumberTooLarge)?;
+    u64::try_from(millis)
+        .map(Millis)
+        .map_err(|_| SetupProblem::NumberTooLarge)
+}
+
+fn parse_minute_fraction(text: &str) -> Result<u128, SetupProblem> {
+    if text.is_empty() || text.len() > 5 || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(SetupProblem::NotANumber);
+    }
+    let value: u128 = text.parse().map_err(|_| SetupProblem::NotANumber)?;
+    let denominator = 10_u128.pow(text.len() as u32);
+    let scaled = value
+        .checked_mul(60_000)
+        .ok_or(SetupProblem::NumberTooLarge)?;
+    Ok((scaled + denominator / 2) / denominator)
+}
+
+/// Formats milliseconds as decimal minutes without trailing zeros.
+pub(super) fn format_minutes(millis: Millis) -> String {
+    let whole = millis.0 / 60_000;
+    let remainder = millis.0 % 60_000;
+    if remainder == 0 {
+        return whole.to_string();
+    }
+    let scaled = (u128::from(remainder) * 100_000 + 30_000) / 60_000;
+    let fraction = format!("{scaled:05}");
+    format!("{whole}.{}", fraction.trim_end_matches('0'))
+}

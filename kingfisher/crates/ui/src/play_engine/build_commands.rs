@@ -9,6 +9,8 @@ use crate::translate_text::{Language, tr};
 pub enum CommandId {
     /// Start the configured game.
     StartGame,
+    /// Cancel the running start job.
+    CancelStart,
     /// Install an engine from the setup screen.
     InstallEngine,
     /// Flip the board.
@@ -19,6 +21,12 @@ pub enum CommandId {
     Resign,
     /// Abort the game.
     Abort,
+    /// Offer a draw to the other person.
+    OfferDraw,
+    /// Accept the pending draw offer.
+    AcceptDraw,
+    /// Claim a threefold or fifty-move draw.
+    ClaimDraw,
     /// Cancel the queued premove.
     CancelPremove,
     /// Open the finished game for analysis.
@@ -51,12 +59,18 @@ struct CommandSpec {
     name: fn(Language) -> &'static str,
 }
 
-const COMMAND_TABLE: [CommandSpec; 11] = [
+const COMMAND_TABLE: [CommandSpec; 15] = [
     CommandSpec {
         id: CommandId::StartGame,
         slug: "start",
         key: "",
         name: |language| tr!(language, "play.command.start"),
+    },
+    CommandSpec {
+        id: CommandId::CancelStart,
+        slug: "cancel-start",
+        key: "",
+        name: |language| tr!(language, "play.command.cancel_start"),
     },
     CommandSpec {
         id: CommandId::InstallEngine,
@@ -87,6 +101,24 @@ const COMMAND_TABLE: [CommandSpec; 11] = [
         slug: "abort",
         key: "",
         name: |language| tr!(language, "play.command.abort"),
+    },
+    CommandSpec {
+        id: CommandId::OfferDraw,
+        slug: "offer-draw",
+        key: "",
+        name: |language| tr!(language, "play.command.draw"),
+    },
+    CommandSpec {
+        id: CommandId::AcceptDraw,
+        slug: "accept-draw",
+        key: "",
+        name: |language| tr!(language, "play.command.accept_draw"),
+    },
+    CommandSpec {
+        id: CommandId::ClaimDraw,
+        slug: "claim-draw",
+        key: "",
+        name: |language| tr!(language, "play.command.claim_draw"),
     },
     CommandSpec {
         id: CommandId::CancelPremove,
@@ -142,7 +174,7 @@ pub(crate) fn command_slug(id: CommandId) -> &'static str {
 fn game_of(snapshot: Option<&PlaySnapshot>) -> Option<&kingfisher_app::play_engine::GameSnapshot> {
     match snapshot?.screen {
         PlayScreen::Game(ref game) => Some(game),
-        PlayScreen::Setup(_) => None,
+        PlayScreen::Setup(_) | PlayScreen::Starting => None,
     }
 }
 
@@ -167,9 +199,15 @@ pub(crate) fn command_enabled(id: CommandId, snapshot: Option<&PlaySnapshot>) ->
         CommandId::StartGame | CommandId::InstallEngine => {
             snapshot.is_some_and(|item| matches!(item.screen, PlayScreen::Setup(_)))
         }
+        CommandId::CancelStart => {
+            snapshot.is_some_and(|item| matches!(item.screen, PlayScreen::Starting))
+        }
         CommandId::Flip => game.is_some(),
         CommandId::TakeBack => game.is_some_and(|item| item.can_take_back),
         CommandId::Resign | CommandId::Abort => game.is_some_and(|item| item.resign_side.is_some()),
+        CommandId::OfferDraw => game.is_some_and(|item| item.can_offer_draw),
+        CommandId::AcceptDraw => game.is_some_and(|item| item.draw_offer.is_some()),
+        CommandId::ClaimDraw => game.is_some_and(|item| item.claimable_draw.is_some()),
         CommandId::CancelPremove => game.is_some_and(|item| item.premove.is_some()),
         CommandId::Analyse | CommandId::PlayAgain => game.is_some_and(is_over),
         CommandId::RestartEngine | CommandId::EndGame => game.is_some_and(is_paused),

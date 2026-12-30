@@ -63,9 +63,6 @@ fn validate_side(field: SetupField, side: &SideSetup) -> Result<(), SetupError> 
 }
 
 fn validate_name(field: SetupField, name: &str) -> Result<(), SetupError> {
-    if name.trim().is_empty() {
-        return Err(SetupError::new(field, SetupProblem::EmptyName));
-    }
     if name.chars().count() > 256 {
         return Err(SetupError::new(field, SetupProblem::NameTooLong));
     }

@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::run_clock::{ChessClock, ClockError, Millis, Period, TimeControl, Timestamp};
@@ -183,7 +184,7 @@ fn assert_setup_error(setup: &GameSetup, field: SetupField, problem: SetupProble
 fn invalid_setup_players_and_clocks_name_the_field() {
     let mut setup = hvh_setup(timed(60_000, 0));
     setup.first.name = "  ".into();
-    assert_setup_error(&setup, SetupField::FirstPlayer, SetupProblem::EmptyName);
+    assert!(setup.validate().is_ok());
     setup.first.name = "a".repeat(256);
     assert!(setup.validate().is_ok());
     setup.first.name = "a".repeat(257);
@@ -403,7 +404,7 @@ fn default_settings_convert_to_a_valid_3_plus_2_setup() {
     assert_eq!(settings.book, BookSettings::Disabled);
     let setup = settings.to_setup("2026.12.30".into());
     assert!(setup.validate().is_ok());
-    assert_eq!(setup.first.name, "Player");
+    assert!(setup.first.name.is_empty());
     assert_eq!(setup.first.clock, timed(180_000, 2_000));
     assert_eq!(setup.date, "2026.12.30");
 }
@@ -527,23 +528,36 @@ fn setting_validators_reject_broken_values() {
         PlaySettings::load(&stored_with(FIRST_PLAYER_KEY, &settings.first)).replaced,
         vec![SettingName::FirstPlayer]
     );
+    settings.first.player = PlayerSetting::Human;
     settings.first.name.clear();
-    assert_eq!(
-        PlaySettings::load(&stored_with(FIRST_PLAYER_KEY, &settings.first)).replaced,
-        vec![SettingName::FirstPlayer]
+    assert!(
+        PlaySettings::load(&stored_with(FIRST_PLAYER_KEY, &settings.first))
+            .replaced
+            .is_empty()
     );
 }
 
 #[test]
-fn settings_names_must_be_short_nonempty_and_printable() {
-    for bad in ["  ".to_string(), "a".repeat(257), "bad\nname".to_string()] {
+fn settings_names_may_be_empty_but_short_and_printable() {
+    assert!(
+        PlaySettings::load(&stored_with(
+            FIRST_PLAYER_KEY,
+            &SideSettings {
+                name: "  ".into(),
+                ..SideSettings::default()
+            }
+        ))
+        .replaced
+        .is_empty()
+    );
+    for bad in ["a".repeat(257), "bad\nname".to_string()] {
         let side = SideSettings {
             name: bad,
             ..SideSettings::default()
         };
         let loaded = PlaySettings::load(&stored_with(FIRST_PLAYER_KEY, &side));
         assert_eq!(loaded.replaced, vec![SettingName::FirstPlayer]);
-        assert_eq!(loaded.settings.first.name, "Player");
+        assert!(loaded.settings.first.name.is_empty());
     }
     let side = SideSettings {
         name: "a".repeat(256),
@@ -3516,12 +3530,14 @@ async fn prepare_start_reports_missing_book_and_panicking_reader() {
         first_was_white: true,
     };
     let mut random = RandomSource::seeded(1);
-    let error = prepare_start(
-        &resolved,
-        &runtime,
-        Arc::new(FakeBooks::default()),
-        &mut random,
-    )
+    let cancel = Cancel::new();
+    let error = prepare_start(super::create_game::PrepareStart {
+        resolved: &resolved,
+        runtime: &runtime,
+        books: Arc::new(FakeBooks::default()),
+        random: &mut random,
+        cancel: &cancel,
+    })
     .await
     .err()
     .unwrap();
@@ -3534,10 +3550,16 @@ async fn prepare_start_reports_missing_book_and_panicking_reader() {
     ));
     let mut resolved = resolved;
     resolved.book = Some(book_setup("book.pgn", 4));
-    let error = prepare_start(&resolved, &runtime, Arc::new(PanicBooks), &mut random)
-        .await
-        .err()
-        .unwrap();
+    let error = prepare_start(super::create_game::PrepareStart {
+        resolved: &resolved,
+        runtime: &runtime,
+        books: Arc::new(PanicBooks),
+        random: &mut random,
+        cancel: &cancel,
+    })
+    .await
+    .err()
+    .unwrap();
     assert!(matches!(error, PlayError::Book(BookError::Io { .. })));
 }
 
@@ -4260,23 +4282,11 @@ fn setup_field_validation_checks_each_field_on_its_own() {
     let mut setup = hvh_setup(timed(60_000, 0));
     assert!(setup.validate_field(SetupField::FirstClock).is_ok());
     setup.first.name.clear();
-    assert_eq!(
-        setup
-            .validate_field(SetupField::FirstPlayer)
-            .unwrap_err()
-            .problem,
-        SetupProblem::EmptyName
-    );
+    assert!(setup.validate_field(SetupField::FirstPlayer).is_ok());
     assert!(setup.validate_field(SetupField::SecondPlayer).is_ok());
     setup.first.name = "First".into();
     setup.second.name.clear();
-    assert_eq!(
-        setup
-            .validate_field(SetupField::SecondPlayer)
-            .unwrap_err()
-            .problem,
-        SetupProblem::EmptyName
-    );
+    assert!(setup.validate_field(SetupField::SecondPlayer).is_ok());
     setup.second.name = "Second".into();
     setup.first.clock = TimeControl::Timed(Vec::new());
     assert!(matches!(
@@ -4347,7 +4357,7 @@ fn setup_field_validation_checks_each_field_on_its_own() {
         SetupProblem::ClockRequiredForTimeControl
     );
     let mut bad = hvh_setup(timed(60_000, 0));
-    bad.first.name.clear();
+    bad.first.name = "bad\nname".into();
     bad.second.name.clear();
     assert_eq!(bad.validate().unwrap_err().field, SetupField::FirstPlayer);
 }
@@ -4514,7 +4524,7 @@ fn setup_form_round_trips_settings_and_applies_every_edit() {
     let PlayerForm::Engine { strength, .. } = &form.first.player else {
         panic!("engine expected");
     };
-    assert_eq!(strength.value, "1000");
+    assert_eq!(strength.value, "1");
     form.apply(SetupEdit::UsePerson(SideSlot::First));
     assert_eq!(form.first.player, PlayerForm::Person);
     form.apply(SetupEdit::SetStrengthKind(
@@ -4530,8 +4540,8 @@ fn setup_form_round_trips_settings_and_applies_every_edit() {
     let PlayerForm::Engine { strength, .. } = &form.first.player else {
         panic!("engine expected");
     };
-    assert_eq!(strength.kind, StrengthKind::Depth);
-    assert_eq!(strength.value, "24");
+    assert_eq!(strength.kind, StrengthKind::TimeControl);
+    assert!(strength.value.is_empty());
     form.apply(SetupEdit::SetClockMode(SideSlot::First, ClockMode::Timed));
     assert!(matches!(form.first.clock, ClockForm::Timed { .. }));
     form.apply(SetupEdit::SetClockInitial(SideSlot::First, "10".into()));
@@ -4539,7 +4549,7 @@ fn setup_form_round_trips_settings_and_applies_every_edit() {
     assert_eq!(
         form.first.clock,
         ClockForm::Timed {
-            initial_seconds: "10".into(),
+            initial_minutes: "10".into(),
             increment_seconds: "3".into()
         }
     );
@@ -4547,7 +4557,7 @@ fn setup_form_round_trips_settings_and_applies_every_edit() {
     assert_eq!(
         form.second.clock,
         ClockForm::Timed {
-            initial_seconds: "180".into(),
+            initial_minutes: "3".into(),
             increment_seconds: "2".into()
         }
     );
@@ -4611,15 +4621,9 @@ fn setup_form_explains_every_wrong_field_and_blocks_setup() {
     assert!(form.setup(String::new()).is_err());
 
     form.apply(SetupEdit::SetSideName(SideSlot::First, String::new()));
-    assert_eq!(
-        form.problems(),
-        vec![SetupError::new(
-            SetupField::FirstPlayer,
-            SetupProblem::EmptyName
-        )]
-    );
-    assert!(form.settings().is_none());
-    assert!(form.setup("2026.12.30".into()).is_err());
+    assert!(form.problems().is_empty());
+    assert!(form.settings().is_some());
+    assert!(form.setup("2026.12.30".into()).is_ok());
     form.apply(SetupEdit::SetSideName(SideSlot::First, "A\nB".into()));
     assert_eq!(form.problems()[0].problem, SetupProblem::ControlCharacter);
     form.apply(SetupEdit::SetSideName(SideSlot::First, "Alice".into()));
@@ -4627,10 +4631,10 @@ fn setup_form_explains_every_wrong_field_and_blocks_setup() {
     form.apply(SetupEdit::SetClockInitial(SideSlot::Second, "x".into()));
     assert_eq!(
         form.problems(),
-        vec![SetupError::new(
-            SetupField::SecondClock,
-            SetupProblem::NotANumber
-        )]
+        vec![
+            SetupError::new(SetupField::FirstClock, SetupProblem::NotANumber),
+            SetupError::new(SetupField::SecondClock, SetupProblem::NotANumber),
+        ]
     );
     form.apply(SetupEdit::SetClockInitial(SideSlot::Second, "0".into()));
     form.apply(SetupEdit::SetClockIncrement(SideSlot::Second, "0".into()));
@@ -4656,6 +4660,10 @@ fn setup_form_explains_every_wrong_field_and_blocks_setup() {
         side: SideSlot::First,
         binary: Some(EngineBinary::new("/engine")),
     });
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::Depth,
+    ));
     form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "0".into()));
     assert_eq!(form.problems()[0].problem, SetupProblem::ZeroStrength);
     form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "x".into()));
@@ -4679,12 +4687,28 @@ fn setup_form_explains_every_wrong_field_and_blocks_setup() {
         SideSlot::First,
         ClockMode::Unlimited,
     ));
+    let PlayerForm::Engine { strength, .. } = &form.first.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::MoveTime);
+    assert_eq!(strength.value, "1");
+    assert!(form.problems().is_empty());
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::TimeControl,
+    ));
     assert_eq!(
         form.problems(),
-        vec![SetupError::new(
-            SetupField::FirstClock,
-            SetupProblem::ClockRequiredForTimeControl
-        )]
+        vec![
+            SetupError::new(
+                SetupField::FirstClock,
+                SetupProblem::ClockRequiredForTimeControl
+            ),
+            SetupError::new(
+                SetupField::SecondClock,
+                SetupProblem::ClockRequiredForTimeControl
+            ),
+        ]
     );
     form.apply(SetupEdit::SetClockMode(SideSlot::First, ClockMode::Timed));
     assert!(form.problems().is_empty());
@@ -4742,13 +4766,15 @@ fn setup_form_explains_every_wrong_field_and_blocks_setup() {
     assert!(form.settings().is_some());
     assert!(form.setup("2026.12.30".into()).is_ok());
     let mut multiple = form.clone();
-    multiple.apply(SetupEdit::SetSideName(SideSlot::First, String::new()));
-    multiple.apply(SetupEdit::SetClockInitial(SideSlot::Second, "x".into()));
+    multiple.apply(SetupEdit::SetStartKind(StartKind::Fen));
     multiple.apply(SetupEdit::SetFen("bad".into()));
+    multiple.apply(SetupEdit::SetClockInitial(SideSlot::Second, "x".into()));
     let problems = multiple.problems();
-    assert_eq!(problems.len(), 2);
-    assert_eq!(problems[0].field, SetupField::FirstPlayer);
+    assert_eq!(problems.len(), 4);
+    assert_eq!(problems[0].field, SetupField::FirstClock);
     assert_eq!(problems[1].field, SetupField::SecondClock);
+    assert_eq!(problems[2].field, SetupField::StartPosition);
+    assert_eq!(problems[3].field, SetupField::OpeningBook);
     assert_eq!(super::validate_form::parse_count(" 12 "), Ok(12));
     assert_eq!(
         super::validate_form::parse_count(""),
@@ -4780,8 +4806,8 @@ async fn snapshot_describes_board_moves_material_and_clocks() {
         }
     );
     assert_eq!(
-        snap.moves,
-        vec![
+        snap.moves.as_slice(),
+        &[
             MoveSnapshot {
                 side: Color::White,
                 number: 1,
@@ -5025,18 +5051,18 @@ async fn rematch_keeps_settings_and_swaps_random_colours() {
 #[test]
 fn form_defaults_and_all_remembered_strength_and_clock_kinds_convert() {
     let side = SideForm::default();
-    assert_eq!(side.name, "Player");
+    assert!(side.name.is_empty());
     assert_eq!(side.player, PlayerForm::Person);
     assert_eq!(
         side.clock,
         ClockForm::Timed {
-            initial_seconds: "180".into(),
+            initial_minutes: "3".into(),
             increment_seconds: "2".into()
         }
     );
     let strength = StrengthForm::default();
-    assert_eq!(strength.kind, StrengthKind::Depth);
-    assert_eq!(strength.value, "24");
+    assert_eq!(strength.kind, StrengthKind::TimeControl);
+    assert!(strength.value.is_empty());
     for (stored, kind, value, unlimited) in [
         (
             StrengthSetting::TimeControl,
@@ -5054,7 +5080,7 @@ fn form_defaults_and_all_remembered_strength_and_clock_kinds_convert() {
         (
             StrengthSetting::MoveTimeMillis(750),
             StrengthKind::MoveTime,
-            "750",
+            "0.75",
             true,
         ),
     ] {
@@ -5095,7 +5121,7 @@ fn form_defaults_and_all_remembered_strength_and_clock_kinds_convert() {
     }
     for (kind, expected) in [
         (StrengthKind::Nodes, "1000000"),
-        (StrengthKind::MoveTime, "1000"),
+        (StrengthKind::MoveTime, "1"),
         (StrengthKind::Depth, "24"),
     ] {
         let mut form = SetupForm::default();
@@ -5198,6 +5224,406 @@ async fn snapshot_of_prepared_game_is_still_in_setup() {
     assert_eq!(
         game.snapshot(Timestamp(100), false).state,
         GameState::WhoseTurn(Color::White)
+    );
+    game.close().await;
+}
+
+struct SlowLauncher {
+    active: Arc<AtomicUsize>,
+}
+
+impl EngineLauncher for SlowLauncher {
+    fn launch(
+        &self,
+        _engine: EngineBinary,
+        cancel: Cancel,
+    ) -> BoxFuture<'static, Result<Box<dyn EngineSession>, EngineError>> {
+        let active = Arc::clone(&self.active);
+        Box::pin(async move {
+            active.fetch_add(1, Ordering::SeqCst);
+            let _guard = ActiveProcess(Arc::clone(&active));
+            cancel.cancelled().await;
+            Err(EngineError::Cancelled)
+        })
+    }
+}
+
+struct ActiveProcess(Arc<AtomicUsize>);
+
+impl Drop for ActiveProcess {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn engine_choices() -> Vec<EngineChoice> {
+    vec![EngineChoice {
+        name: "Stockfish".into(),
+        binary: EngineBinary::new("/opt/stockfish"),
+    }]
+}
+
+async fn wait_active(active: &AtomicUsize, count: usize) {
+    let wait = async {
+        loop {
+            if active.load(Ordering::SeqCst) == count {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), wait)
+        .await
+        .expect("launcher did not reach expected process count");
+}
+
+#[test]
+fn play_tab_defaults_to_first_engine_or_two_people_without_engines() {
+    let tab = PlayTab::new(PlaySettings::default(), engine_choices());
+    let PlayScreen::Setup(view) = tab.snapshot(Timestamp(0)).screen else {
+        panic!("setup expected");
+    };
+    assert!(matches!(view.form.first.player, PlayerForm::Person));
+    let PlayerForm::Engine { binary, .. } = &view.form.second.player else {
+        panic!("default opponent engine expected");
+    };
+    assert_eq!(binary, &Some(EngineBinary::new("/opt/stockfish")));
+    assert!(view.problems.is_empty());
+
+    let tab = PlayTab::new(PlaySettings::default(), Vec::new());
+    let snapshot = tab.snapshot(Timestamp(0));
+    let PlayScreen::Setup(view) = snapshot.screen else {
+        panic!("setup expected");
+    };
+    assert_eq!(view.form.first.player, PlayerForm::Person);
+    assert_eq!(view.form.second.player, PlayerForm::Person);
+    assert!(snapshot.engines.is_empty());
+
+    let store = MemoryStore::new();
+    let mut stored = PlaySettings::default();
+    stored.first.name = "Alice".into();
+    stored.second.name = "Bob".into();
+    stored.save(&store).unwrap();
+    let (tab, replaced) = PlayTab::load(&store, engine_choices());
+    assert!(replaced.is_empty());
+    let PlayScreen::Setup(view) = tab.snapshot(Timestamp(0)).screen else {
+        panic!("setup expected");
+    };
+    assert_eq!(view.form.second.player, PlayerForm::Person);
+    assert_eq!(view.form.second.name, "Bob");
+}
+
+#[test]
+fn installed_engine_validation_and_engine_names_are_owned_by_the_app() {
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::SetSideName(SideSlot::First, String::new()));
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/missing")),
+    });
+    assert_eq!(
+        form.problems_with(&engine_choices()),
+        vec![SetupError::new(
+            SetupField::FirstPlayer,
+            SetupProblem::EngineNotInstalled
+        )]
+    );
+    assert_eq!(
+        form.setup_for("2026.12.30".into(), &engine_choices())
+            .unwrap_err()[0]
+            .problem,
+        SetupProblem::EngineNotInstalled
+    );
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: None,
+    });
+    assert_eq!(
+        form.problems().as_slice(),
+        [SetupError::new(
+            SetupField::FirstPlayer,
+            SetupProblem::EmptyEnginePath
+        )]
+    );
+    let mut choices = engine_choices();
+    choices[0].name = "  ".into();
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/opt/my-engine")),
+    });
+    choices[0].binary = EngineBinary::new("/opt/my-engine");
+    let setup = form.setup_for("2026.12.30".into(), &choices).unwrap();
+    assert_eq!(setup.first.name, "my-engine");
+    choices[0].name = "Stockfish".into();
+    choices[0].binary = EngineBinary::new("/opt/stockfish");
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/opt/stockfish")),
+    });
+    let setup = form.setup_for("2026.12.30".into(), &choices).unwrap();
+    assert_eq!(setup.first.name, "Stockfish");
+}
+
+#[tokio::test]
+async fn empty_player_names_are_allowed_and_pgn_uses_question_marks() {
+    let mut setup = hvh_setup(timed(60_000, 0));
+    setup.first.name.clear();
+    setup.second.name = "   ".into();
+    assert!(setup.validate().is_ok());
+    let mut game = hvh_game(setup, Timestamp(0)).await;
+    let snap = game.snapshot(Timestamp(0), false);
+    assert!(snap.white.name.is_empty());
+    assert!(snap.black.name.trim().is_empty());
+    play(&mut game, "e2e4", Timestamp(0));
+    play(&mut game, "e7e5", Timestamp(0));
+    assert_eq!(tag(&game, "White").as_deref(), Some("?"));
+    assert_eq!(tag(&game, "Black").as_deref(), Some("?"));
+    game.close().await;
+}
+
+#[tokio::test]
+async fn play_tab_owns_start_snapshot_background_tick_rematch_and_close() {
+    let mut settings = PlaySettings::default();
+    settings.first.clock = ClockSetting::Timed {
+        initial_millis: 60_000,
+        increment_millis: 0,
+    };
+    settings.second.clock = settings.first.clock;
+    let mut tab = PlayTab::new(settings, Vec::new());
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    assert_eq!(tab.snapshot(Timestamp(0)).screen, PlayScreen::Starting);
+    let deps = PlayDeps::new(
+        Arc::new(NoopLauncher),
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    let (game, events) =
+        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
+            .await
+            .unwrap();
+    let finished = tab.finish_start(
+        start.session,
+        Ok(StartedGame { game, events }),
+        Timestamp(0),
+    );
+    assert!(finished.accepted);
+    assert!(finished.close.is_none());
+    assert!(tab.take_events().is_some());
+    assert!(tab.take_events().is_none());
+
+    let mv = start_move("e2e4");
+    tab.apply(&PlayAction::PlayMove(mv), Timestamp(100), "2026.12.30")
+        .unwrap();
+    let PlayScreen::Game(snap) = tab.snapshot(Timestamp(200)).screen else {
+        panic!("game expected");
+    };
+    assert_eq!(snap.moves.len(), 1);
+    assert_eq!(snap.moves[0].san, "e4");
+    let before = tab.snapshot(Timestamp(200));
+    let effects = tab
+        .apply(&PlayAction::Tick, Timestamp(1_100), "2026.12.30")
+        .unwrap();
+    assert!(effects.start.is_none());
+    let PlayScreen::Game(after_tick) = tab.snapshot(Timestamp(1_100)).screen else {
+        panic!("game expected");
+    };
+    assert!(std::sync::Arc::ptr_eq(
+        &before_game(&before).moves,
+        &after_tick.moves
+    ));
+    tab.apply(&PlayAction::Flip, Timestamp(1_100), "2026.12.30")
+        .unwrap();
+    let PlayScreen::Game(flipped) = tab.snapshot(Timestamp(1_100)).screen else {
+        panic!("game expected");
+    };
+    assert_eq!(flipped.bottom, Color::Black);
+    tab.apply(&PlayAction::Resign, Timestamp(1_100), "2026.12.30")
+        .unwrap();
+    let effects = tab
+        .apply(&PlayAction::PlayAgain, Timestamp(1_100), "2026.12.31")
+        .unwrap();
+    assert!(effects.close_game.is_some());
+    let next = effects.start.expect("rematch start");
+    assert_ne!(next.session, start.session);
+    assert_eq!(next.setup.date, "2026.12.31");
+    let effects = tab
+        .apply(&PlayAction::CancelStart, Timestamp(1_200), "2026.12.31")
+        .unwrap();
+    assert!(effects.cancel_start);
+    if let Some(old) = effects.close_game {
+        old.close().await;
+    }
+    let finished = tab.finish_start(
+        next.session,
+        Err(PlayError::StartCancelled),
+        Timestamp(1_200),
+    );
+    assert!(!finished.accepted);
+    let PlayScreen::Setup(view) = tab.snapshot(Timestamp(1_200)).screen else {
+        panic!("setup expected");
+    };
+    assert!(view.failure.is_none());
+    tab.close().await;
+}
+
+fn before_game(snapshot: &PlaySnapshot) -> &GameSnapshot {
+    let PlayScreen::Game(game) = &snapshot.screen else {
+        panic!("game expected");
+    };
+    game
+}
+
+#[tokio::test]
+async fn cancelling_start_returns_to_form_and_stops_slow_launcher() {
+    let mut tab = PlayTab::new(PlaySettings::default(), engine_choices());
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    let active = Arc::new(AtomicUsize::new(0));
+    let launcher = Arc::new(SlowLauncher {
+        active: Arc::clone(&active),
+    });
+    let deps = PlayDeps::new(
+        launcher,
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    let job = tokio::spawn(async move {
+        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel).await
+    });
+    wait_active(&active, 1).await;
+    let effects = tab
+        .apply(&PlayAction::CancelStart, Timestamp(0), "2026.12.30")
+        .unwrap();
+    assert!(effects.cancel_start);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), job)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(result, Err(PlayError::StartCancelled)));
+    assert_eq!(active.load(Ordering::SeqCst), 0);
+    let started = result.map(|(game, events)| StartedGame { game, events });
+    let finished = tab.finish_start(start.session, started, Timestamp(0));
+    assert!(!finished.accepted);
+    let PlayScreen::Setup(view) = tab.snapshot(Timestamp(0)).screen else {
+        panic!("setup expected");
+    };
+    assert!(view.failure.is_none());
+}
+
+#[tokio::test]
+async fn closing_tab_while_starting_stops_slow_launcher() {
+    let mut tab = PlayTab::new(PlaySettings::default(), engine_choices());
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    let active = Arc::new(AtomicUsize::new(0));
+    let launcher = Arc::new(SlowLauncher {
+        active: Arc::clone(&active),
+    });
+    let deps = PlayDeps::new(
+        launcher,
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    let job = tokio::spawn(async move {
+        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel).await
+    });
+    wait_active(&active, 1).await;
+    tab.close().await;
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), job)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(result, Err(PlayError::StartCancelled)));
+    assert_eq!(active.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn start_failures_return_to_the_form_at_the_right_field() {
+    let mut tab = PlayTab::new(PlaySettings::default(), Vec::new());
+    tab.apply(
+        &PlayAction::EditSetup(SetupEdit::UseEngine {
+            side: SideSlot::First,
+            binary: Some(EngineBinary::new("/gone")),
+        }),
+        Timestamp(0),
+        "2026.12.30",
+    )
+    .unwrap();
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    assert!(effects.start.is_none());
+    let PlayScreen::Setup(view) = tab.snapshot(Timestamp(0)).screen else {
+        panic!("setup expected");
+    };
+    let failure = view.failure.expect("start failure");
+    assert_eq!(failure.field, SetupField::FirstPlayer);
+    assert_eq!(
+        failure.reason,
+        StartFailureReason::Setup(SetupProblem::EngineNotInstalled)
+    );
+
+    let mut tab = PlayTab::new(PlaySettings::default(), engine_choices());
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    let deps = PlayDeps::new(
+        Arc::new(NoopLauncher),
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    let error = PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
+        .await
+        .err()
+        .unwrap();
+    let finished = tab.finish_start(start.session, Err(error), Timestamp(0));
+    assert!(!finished.accepted);
+    let PlayScreen::Setup(view) = tab.snapshot(Timestamp(0)).screen else {
+        panic!("setup expected");
+    };
+    let failure = view.failure.expect("engine start failure");
+    assert_eq!(failure.field, SetupField::SecondPlayer);
+    assert!(matches!(
+        failure.reason,
+        StartFailureReason::Engine {
+            side: Color::Black,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn snapshot_exposes_draw_claims_offers_and_abort_question() {
+    let mut game = hvh_game(hvh_setup(timed(600_000, 0)), Timestamp(0)).await;
+    let start = game.snapshot(Timestamp(0), false);
+    assert_eq!(start.claimable_draw, None);
+    assert!(start.can_offer_draw);
+    assert!(!start.abort_asks);
+    play(&mut game, "e2e4", Timestamp(0));
+    assert!(!game.snapshot(Timestamp(0), false).abort_asks);
+    play(&mut game, "e7e5", Timestamp(0));
+    assert!(game.snapshot(Timestamp(0), false).abort_asks);
+    for text in [
+        "g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8",
+    ] {
+        play(&mut game, text, Timestamp(0));
+    }
+    let claimable = game.snapshot(Timestamp(0), false);
+    assert_eq!(
+        claimable.claimable_draw,
+        Some(DrawReason::ThreefoldRepetition)
     );
     game.close().await;
 }

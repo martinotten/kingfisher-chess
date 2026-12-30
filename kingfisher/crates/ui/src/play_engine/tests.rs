@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -14,10 +15,11 @@ use gpui::{
     size,
 };
 use kingfisher_app::play_engine::{
-    BookForm, ClockFace, ClockForm, ClockMode, ColourChoice, EngineChoice, EngineFailure,
-    EngineFailureChoice, GameResult, GameSnapshot, GameState, Millis, MoveSnapshot, PlayError,
-    PlayScreen, PlaySessionId, PlaySnapshot, PlayerForm, PlayerSnapshot, SetupEdit, SetupError,
-    SetupField, SetupForm, SetupProblem, SideSlot, StartForm, StrengthKind, WinReason,
+    BookForm, ClockFace, ClockForm, ClockMode, ColourChoice, DrawReason, EngineChoice,
+    EngineFailure, EngineFailureChoice, GameResult, GameSnapshot, GameState, Millis, MoveSnapshot,
+    PlayError, PlayScreen, PlaySessionId, PlaySnapshot, PlayerForm, PlayerSnapshot, SetupEdit,
+    SetupError, SetupField, SetupForm, SetupProblem, SetupView, SideSlot, StartFailure,
+    StartFailureReason, StartForm, StrengthKind, WinReason,
 };
 use kingfisher_app::run_engine::{EngineBinary, EngineError};
 use kingfisher_domain::count_material::MaterialPoints;
@@ -32,6 +34,7 @@ use super::translate_errors::{
     engine_failure_text, play_error_problem, result_outcome_text, result_reason_text,
     setup_error_text, setup_problem_text,
 };
+use super::{ConfirmDialog, MoveRow};
 use crate::apply_theme::{Theme, ThemeMode, ThemeSettings, apply_theme};
 use crate::draw_board::{BoardGeometry, Orientation as BoardOrientation};
 use crate::translate_text::Language;
@@ -114,13 +117,45 @@ fn apply_action(
     };
     match action {
         PlayAction::EditSetup(edit) => {
-            if let PlayScreen::Setup(form) = &mut snapshot.screen {
-                form.apply(edit.clone());
+            if let PlayScreen::Setup(view) = &mut snapshot.screen {
+                view.form.apply(edit.clone());
+                view.problems = view.form.problems_with(&snapshot.engines);
+                view.failure = None;
             }
         }
         PlayAction::StartGame => {
-            if let Some(game) = state.next_game.take() {
-                snapshot.screen = PlayScreen::Game(game);
+            let mut failure = None;
+            if let PlayScreen::Setup(view) = &mut snapshot.screen {
+                match view.form.setup_for("2026.12.30".into(), &snapshot.engines) {
+                    Ok(_) => {}
+                    Err(mut problems) => {
+                        let first = problems.remove(0);
+                        failure = Some(StartFailure {
+                            field: first.field,
+                            reason: StartFailureReason::Setup(first.problem),
+                        });
+                    }
+                }
+                if let Some(failure) = failure {
+                    view.failure = Some(failure);
+                } else if let Some(game) = state.next_game.take() {
+                    snapshot.screen = PlayScreen::Game(game);
+                } else {
+                    snapshot.screen = PlayScreen::Starting;
+                }
+            }
+        }
+        PlayAction::CancelStart => {
+            if matches!(snapshot.screen, PlayScreen::Starting) {
+                let form = match &snapshot.screen {
+                    PlayScreen::Setup(view) => view.form.clone(),
+                    _ => SetupForm::default(),
+                };
+                snapshot.screen = PlayScreen::Setup(SetupView {
+                    problems: form.problems_with(&snapshot.engines),
+                    form,
+                    failure: None,
+                });
             }
         }
         PlayAction::Flip => {
@@ -134,7 +169,7 @@ fn apply_action(
                 snapshot.screen = PlayScreen::Game(game);
             } else if let PlayScreen::Game(game) = &mut snapshot.screen {
                 game.state = GameState::WhoseTurn(Color::White);
-                game.moves.clear();
+                game.moves = Arc::new(Vec::new());
                 game.premove = None;
                 game.can_take_back = false;
                 game.resign_side = Some(Color::White);
@@ -159,9 +194,10 @@ fn apply_action(
                 }
             }
         }
-        PlayAction::Resign(side) => {
+        PlayAction::Resign => {
             if let PlayScreen::Game(game) = &mut snapshot.screen {
-                game.state = GameState::Over(if *side == Color::White {
+                let side = game.resign_side.unwrap_or(Color::White);
+                game.state = GameState::Over(if side == Color::White {
                     GameResult::BlackWins(WinReason::Resignation)
                 } else {
                     GameResult::WhiteWins(WinReason::Resignation)
@@ -173,6 +209,31 @@ fn apply_action(
         PlayAction::Abort => {
             if let PlayScreen::Game(game) = &mut snapshot.screen {
                 game.state = GameState::Over(GameResult::Aborted);
+                game.resign_side = None;
+                game.next_clock_change = None;
+            }
+        }
+        PlayAction::OfferDraw => {
+            if let PlayScreen::Game(game) = &mut snapshot.screen {
+                game.draw_offer = Some(Color::White);
+                game.can_offer_draw = false;
+            }
+        }
+        PlayAction::AcceptDraw => {
+            if let PlayScreen::Game(game) = &mut snapshot.screen {
+                game.draw_offer = None;
+                game.state = GameState::Over(GameResult::Draw(DrawReason::Agreement));
+                game.resign_side = None;
+                game.next_clock_change = None;
+            }
+        }
+        PlayAction::ClaimDraw => {
+            if let PlayScreen::Game(game) = &mut snapshot.screen {
+                let reason = game
+                    .claimable_draw
+                    .unwrap_or(DrawReason::ThreefoldRepetition);
+                game.claimable_draw = None;
+                game.state = GameState::Over(GameResult::Draw(reason));
                 game.resign_side = None;
                 game.next_clock_change = None;
             }
@@ -270,7 +331,7 @@ fn type_into(visual: &mut VisualTestContext, id: &str, text: &str) {
     let wrapper = bounds(visual, id);
     let target = point(
         wrapper.origin.x + wrapper.size.width / 2.0,
-        wrapper.origin.y + wrapper.size.height - px(16.0),
+        wrapper.origin.y + wrapper.size.height - px(24.0),
     );
     visual.simulate_click(target, Modifiers::none());
     visual.simulate_keystrokes("ctrl-a");
@@ -308,10 +369,16 @@ fn engines() -> Vec<EngineChoice> {
 }
 
 fn setup_snapshot(form: SetupForm) -> PlaySnapshot {
+    let engines = engines();
+    let problems = form.problems_with(&engines);
     PlaySnapshot {
         session: PlaySessionId::new(1),
-        screen: PlayScreen::Setup(form),
-        engines: engines(),
+        screen: PlayScreen::Setup(SetupView {
+            form,
+            problems,
+            failure: None,
+        }),
+        engines,
     }
 }
 
@@ -337,7 +404,7 @@ fn base_game(state: GameState) -> GameSnapshot {
         },
         position: Chess::new(),
         last_move: None,
-        moves: Vec::new(),
+        moves: Arc::new(Vec::new()),
         material: MaterialPoints(0),
         white_clock: None,
         black_clock: None,
@@ -347,6 +414,10 @@ fn base_game(state: GameState) -> GameSnapshot {
         bottom: Color::White,
         can_take_back: false,
         resign_side: active.then_some(Color::White),
+        claimable_draw: None,
+        draw_offer: None,
+        can_offer_draw: active,
+        abort_asks: false,
     }
 }
 
@@ -368,7 +439,7 @@ fn running_game() -> PlaySnapshot {
     game.white.engine = true;
     game.black.name = "Alice".into();
     game.bottom = Color::Black;
-    game.moves = vec![
+    game.moves = Arc::new(vec![
         MoveSnapshot {
             side: Color::White,
             number: 1,
@@ -379,7 +450,7 @@ fn running_game() -> PlaySnapshot {
             number: 1,
             san: "e5".into(),
         },
-    ];
+    ]);
     game.last_move = Some((Square::E2, Square::E4));
     game.material = MaterialPoints(3);
     game.white_clock = Some(ClockFace {
@@ -421,10 +492,13 @@ async fn setup_shows_fields_explains_errors_and_keeps_start_pressable(cx: &mut T
         &tree,
         &[
             "Set up a game",
-            "First side",
-            "Second side",
+            "White",
+            "Black",
             "Colours",
-            "First side is White",
+            "Random colours",
+            "Swap colours",
+            "Clock",
+            "Different clocks",
             "Starting position",
             "Opening book",
             "Start game",
@@ -435,23 +509,25 @@ async fn setup_shows_fields_explains_errors_and_keeps_start_pressable(cx: &mut T
         "play-second-name-wrap",
         "play-first-clock-initial-wrap",
         "play-first-clock-increment-wrap",
-        "play-second-clock-initial-wrap",
-        "play-second-clock-increment-wrap",
         "play-start-game",
     ] {
         assert!(visual.debug_bounds(leak(id)).is_some(), "missing {id}");
     }
+    let button = bounds(visual, "play-start-game");
+    let area = bounds(visual, "play-start-area");
+    assert!(button.size.width < area.size.width);
+    assert!(f32::from(button.size.width) < 220.0);
     type_into(visual, "play-first-name-wrap", "");
-    let form = setup_form(&fixture);
+    assert!(setup_view(&fixture).problems.is_empty());
+    let tree = a11y(visual);
+    assert!(!tree.contains("Enter a name."));
+    type_into(visual, "play-first-clock-initial-wrap", "x");
     assert_eq!(
-        form.problems(),
-        vec![SetupError {
-            field: SetupField::FirstPlayer,
-            problem: SetupProblem::EmptyName
-        }]
+        view_field_problem(&fixture, SetupField::FirstClock),
+        Some(SetupProblem::NotANumber)
     );
     let tree = a11y(visual);
-    assert_contains(&tree, &["Enter a name."]);
+    assert_contains(&tree, &["Enter a number."]);
     fixture.view.read_with(visual, |view, _| {
         assert!(
             view.commands(Language::English)
@@ -459,19 +535,6 @@ async fn setup_shows_fields_explains_errors_and_keeps_start_pressable(cx: &mut T
                 .any(|item| item.id == CommandId::StartGame && item.enabled)
         )
     });
-    click(visual, "play-start-game");
-    assert_eq!(fixture.tab.borrow().actions.len(), 1);
-    assert!(matches!(
-        fixture.tab.borrow().actions[0],
-        PlayAction::EditSetup(SetupEdit::SetSideName(SideSlot::First, _))
-    ));
-    assert_eq!(fixture.tab.borrow().actions.len(), 1);
-    assert!(visual.debug_bounds("play-start-summary").is_some());
-    let tree = a11y(visual);
-    assert_contains(&tree, &["Cannot start yet:", "First side: Enter a name."]);
-    type_into(visual, "play-first-name-wrap", "Alice");
-    assert!(visual.debug_bounds("play-error-first-player").is_none());
-    assert!(visual.debug_bounds("play-start-summary").is_none());
     click(visual, "play-start-game");
     assert!(
         fixture
@@ -481,13 +544,36 @@ async fn setup_shows_fields_explains_errors_and_keeps_start_pressable(cx: &mut T
             .iter()
             .any(|action| matches!(action, PlayAction::StartGame))
     );
+    assert!(visual.debug_bounds("play-start-summary").is_some());
+    assert!(visual.debug_bounds("play-failure-first-clock").is_some());
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &["Cannot start yet:", "First clock: Enter a number."],
+    );
+    type_into(visual, "play-first-clock-initial-wrap", "3");
+    assert!(visual.debug_bounds("play-error-first-clock").is_none());
+    click(visual, "play-start-game");
+    assert!(visual.debug_bounds("play-starting").is_some());
 }
 
 fn setup_form(fixture: &Fixture) -> SetupForm {
+    setup_view(fixture).form
+}
+
+fn view_field_problem(fixture: &Fixture, field: SetupField) -> Option<SetupProblem> {
+    setup_view(fixture)
+        .problems
+        .into_iter()
+        .find(|error| error.field == field)
+        .map(|error| error.problem)
+}
+
+fn setup_view(fixture: &Fixture) -> SetupView {
     let snapshot = fixture.tab.borrow().snapshot.clone().expect("snapshot");
     match snapshot.screen {
-        PlayScreen::Setup(form) => form,
-        PlayScreen::Game(_) => panic!("expected setup"),
+        PlayScreen::Setup(view) => view,
+        PlayScreen::Game(_) | PlayScreen::Starting => panic!("expected setup"),
     }
 }
 
@@ -505,7 +591,7 @@ async fn setup_without_engines_says_so_and_offers_install(cx: &mut TestAppContex
     );
     click(visual, "play-first-engine");
     assert_eq!(
-        field_error(&setup_form(&fixture), SetupField::FirstPlayer),
+        view_field_problem(&fixture, SetupField::FirstPlayer),
         Some(SetupProblem::EmptyEnginePath)
     );
     let tree = a11y(visual);
@@ -519,33 +605,38 @@ async fn setup_without_engines_says_so_and_offers_install(cx: &mut TestAppContex
         "{}",
         a11y(visual)
     );
-    assert!(
-        !fixture
-            .tab
-            .borrow()
-            .actions
-            .iter()
-            .any(|action| matches!(action, PlayAction::StartGame))
-    );
+    assert!(visual.debug_bounds("play-failure-first-player").is_some());
     click(visual, "play-first-person");
     click(visual, "play-start-game");
-    assert!(
+    assert!(visual.debug_bounds("play-starting").is_some());
+    assert_eq!(
         fixture
             .tab
             .borrow()
             .actions
             .iter()
-            .any(|action| matches!(action, PlayAction::StartGame))
+            .filter(|action| matches!(action, PlayAction::StartGame))
+            .count(),
+        2
     );
 }
 
 #[gpui::test]
 async fn setup_controls_apply_edits_and_show_field_problems(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
-    click(visual, "play-colours-first-black");
+    click(visual, "play-colours-swap");
+    assert_eq!(setup_form(&fixture).colours, ColourChoice::FirstBlack);
+    let tree = a11y(visual);
+    assert!(tree.contains("\"label\": \"White\""));
+    assert!(tree.contains("\"label\": \"Black\""));
     click(visual, "play-colours-random");
     assert_eq!(setup_form(&fixture).colours, ColourChoice::Random);
-    click(visual, "play-colours-first-white");
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Player 1", "Player 2"]);
+    type_into(visual, "play-first-name-wrap", "One");
+    click(visual, "play-colours-swap");
+    assert_eq!(setup_form(&fixture).second.name, "One");
+    click(visual, "play-colours-random");
     assert_eq!(setup_form(&fixture).colours, ColourChoice::FirstWhite);
     click(visual, "play-first-engine");
     {
@@ -562,7 +653,6 @@ async fn setup_controls_apply_edits_and_show_field_problems(cx: &mut TestAppCont
     click(visual, "play-first-strength-nodes");
     type_into(visual, "play-first-strength-wrap", "500");
     click(visual, "play-first-strength-time");
-    assert_eq!(setup_form(&fixture).first.name, "Player");
     let form = setup_form(&fixture);
     let PlayerForm::Engine { strength, .. } = &form.first.player else {
         panic!("engine expected");
@@ -570,22 +660,34 @@ async fn setup_controls_apply_edits_and_show_field_problems(cx: &mut TestAppCont
     assert_eq!(strength.kind, StrengthKind::TimeControl);
     click(visual, "play-first-strength-time-per-move");
     type_into(visual, "play-first-strength-wrap", "250");
-    click(visual, "play-second-clock-unlimited");
+    click(visual, "play-clock-first-preset-5-0");
+    let form = setup_form(&fixture);
+    assert_eq!(
+        form.first.clock,
+        ClockForm::Timed {
+            initial_minutes: "5".into(),
+            increment_seconds: "0".into()
+        }
+    );
+    assert_eq!(form.second.clock, form.first.clock);
+    click(visual, "play-different-clocks");
+    assert!(setup_form(&fixture).different_clocks);
+    click(visual, "play-clock-second-preset-none");
     assert_eq!(setup_form(&fixture).second.clock, ClockForm::Unlimited);
-    click(visual, "play-second-clock-timed");
     assert!(matches!(
-        setup_form(&fixture).second.clock,
+        setup_form(&fixture).first.clock,
         ClockForm::Timed { .. }
     ));
+    click(visual, "play-clock-second-preset-3-2");
     type_into(visual, "play-second-clock-initial-wrap", "x");
     assert_eq!(
-        field_error(&setup_form(&fixture), SetupField::SecondClock),
+        view_field_problem(&fixture, SetupField::SecondClock),
         Some(SetupProblem::NotANumber)
     );
     type_into(visual, "play-second-clock-initial-wrap", "0");
     type_into(visual, "play-second-clock-increment-wrap", "0");
     assert!(matches!(
-        field_error(&setup_form(&fixture), SetupField::SecondClock),
+        view_field_problem(&fixture, SetupField::SecondClock),
         Some(SetupProblem::InvalidClock(_))
     ));
     type_into(visual, "play-second-clock-initial-wrap", "60");
@@ -594,7 +696,7 @@ async fn setup_controls_apply_edits_and_show_field_problems(cx: &mut TestAppCont
     assert_eq!(setup_form(&fixture).start, StartForm::Fen(String::new()));
     type_into(visual, "play-fen-wrap", "bad");
     assert_eq!(
-        field_error(&setup_form(&fixture), SetupField::StartPosition),
+        view_field_problem(&fixture, SetupField::StartPosition),
         Some(SetupProblem::InvalidFen)
     );
     type_into(visual, "play-fen-wrap", "8/8/8/8/8/8/8/K6k w - - 0 1");
@@ -603,31 +705,26 @@ async fn setup_controls_apply_edits_and_show_field_problems(cx: &mut TestAppCont
     click(visual, "play-book-enabled");
     type_into(visual, "play-book-path-wrap", "book.txt");
     assert_eq!(
-        field_error(&setup_form(&fixture), SetupField::OpeningBook),
+        view_field_problem(&fixture, SetupField::OpeningBook),
         Some(SetupProblem::UnsupportedBookFormat)
     );
     type_into(visual, "play-book-path-wrap", "book.bin");
     type_into(visual, "play-book-max-plies-wrap", "0");
     assert_eq!(
-        field_error(&setup_form(&fixture), SetupField::OpeningBook),
+        view_field_problem(&fixture, SetupField::OpeningBook),
         Some(SetupProblem::ZeroMaxPlies)
     );
     type_into(visual, "play-book-max-plies-wrap", "40");
     click(visual, "play-start-book");
     assert_eq!(
-        field_error(&setup_form(&fixture), SetupField::StartPosition),
+        view_field_problem(&fixture, SetupField::StartPosition),
         Some(SetupProblem::BookDoesNotDefineStart)
     );
     type_into(visual, "play-book-path-wrap", "book.pgn");
-    assert!(
-        visual.debug_bounds("play-error-start-position").is_none(),
-        "{:?} / {:?}",
-        setup_form(&fixture).book,
-        setup_form(&fixture).problems()
-    );
+    assert!(visual.debug_bounds("play-error-start-position").is_none());
     click(visual, "play-start-fen");
     assert_eq!(
-        field_error(&setup_form(&fixture), SetupField::OpeningBook),
+        view_field_problem(&fixture, SetupField::OpeningBook),
         Some(SetupProblem::BookIsStartOnly)
     );
     click(visual, "play-start-standard");
@@ -635,14 +732,11 @@ async fn setup_controls_apply_edits_and_show_field_problems(cx: &mut TestAppCont
     assert_eq!(setup_form(&fixture).book, BookForm::Disabled);
     click(visual, "play-start-book");
     assert_eq!(
-        field_error(&setup_form(&fixture), SetupField::OpeningBook),
+        view_field_problem(&fixture, SetupField::OpeningBook),
         Some(SetupProblem::MissingOpeningBook)
     );
     click(visual, "play-start-standard");
-    assert_eq!(
-        field_error(&setup_form(&fixture), SetupField::OpeningBook),
-        None
-    );
+    assert_eq!(view_field_problem(&fixture, SetupField::OpeningBook), None);
 }
 
 #[gpui::test]
@@ -678,11 +772,12 @@ async fn setup_unsupported_engine_binary_is_a_field_problem(cx: &mut TestAppCont
     });
     let (fixture, visual) = open(cx, Some(setup_snapshot(form)), OpenOptions::default());
     let tree = a11y(visual);
-    assert_contains(&tree, &["Choose an installed engine."]);
+    assert_contains(&tree, &["This engine is not installed any more."]);
     click(visual, "play-start-game");
     assert!(visual.debug_bounds("play-start-summary").is_some());
+    assert!(visual.debug_bounds("play-failure-first-player").is_some());
     assert!(
-        !fixture
+        fixture
             .tab
             .borrow()
             .actions
@@ -706,9 +801,8 @@ async fn game_shows_board_names_clocks_material_moves_and_status(cx: &mut TestAp
             "01:30",
             "+3",
             "White leads by 3 points",
-            "1. e4",
-            "1... e5",
-            "Move 1. e4",
+            "1. e4 e5",
+            "Move 1. e4 e5",
             "Black to move",
             "Take back",
             "Resign",
@@ -860,7 +954,7 @@ async fn resign_asks_a_question_and_buttons_and_escape_work(cx: &mut TestAppCont
             .borrow()
             .actions
             .iter()
-            .any(|action| matches!(action, PlayAction::Resign(_)))
+            .any(|action| matches!(action, PlayAction::Resign))
     );
     click(visual, "play-resign-cancel");
     assert!(visual.debug_bounds("play-resign-dialog").is_none());
@@ -870,7 +964,7 @@ async fn resign_asks_a_question_and_buttons_and_escape_work(cx: &mut TestAppCont
             .borrow()
             .actions
             .iter()
-            .any(|action| matches!(action, PlayAction::Resign(_)))
+            .any(|action| matches!(action, PlayAction::Resign))
     );
     assert!(focused_is_board(&fixture.view, visual));
     click(visual, "play-resign");
@@ -886,7 +980,7 @@ async fn resign_asks_a_question_and_buttons_and_escape_work(cx: &mut TestAppCont
             .borrow()
             .actions
             .iter()
-            .any(|action| matches!(action, PlayAction::Resign(Color::Black)))
+            .any(|action| matches!(action, PlayAction::Resign))
     );
     assert!(visual.debug_bounds("play-resign-dialog").is_none());
     assert!(focused_is_board(&fixture.view, visual));
@@ -1168,7 +1262,9 @@ async fn setup_tab_order_reaches_all_controls_with_roles_and_labels(cx: &mut Tes
             "\"role\": \"Heading\"",
             "Name of the first side",
             "Name of the second side",
-            "Base time of the first side in seconds",
+            "Base time of the first clock in minutes",
+            "Different clocks",
+            "Random colours",
             "Start game",
         ],
     );
@@ -1204,23 +1300,29 @@ async fn game_tab_order_reaches_board_and_buttons(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn layout_and_command_helpers_cover_wide_stacked_and_commands(_cx: &mut TestAppContext) {
+async fn layout_and_command_helpers_cover_all_sizes_and_commands(_cx: &mut TestAppContext) {
     let theme = Theme::default();
-    for (width, height, stacked, expected) in
-        [(1280.0, 820.0, false, 668.0), (700.0, 600.0, true, 162.0)]
-    {
-        let layout = BoardLayout {
-            width,
-            height,
-            stacked,
-        };
+    for (width, height, stacked, narrow, expected) in [
+        (700.0, 600.0, false, true, 458.0),
+        (640.0, 480.0, false, true, 344.0),
+        (900.0, 600.0, false, true, 464.0),
+        (1280.0, 820.0, false, false, 676.0),
+        (1920.0, 1080.0, false, false, 936.0),
+        (700.0, 820.0, true, false, 676.0),
+    ] {
+        let layout = BoardLayout::for_size(width, height);
+        assert_eq!(layout.stacked, stacked, "{width}x{height}");
+        assert_eq!(layout.narrow, narrow, "{width}x{height}");
         let actual = board_side_for(&layout, &theme);
         assert!((actual - expected).abs() < 0.1, "{actual} vs {expected}");
+        let smaller = width.min(height);
+        assert!(actual >= smaller * 0.55 - 0.1, "{width}x{height}: {actual}");
     }
     let setup = default_setup();
     assert!(command_enabled(CommandId::StartGame, Some(&setup)));
     assert!(command_enabled(CommandId::InstallEngine, Some(&setup)));
     assert!(!command_enabled(CommandId::Flip, Some(&setup)));
+    assert!(!command_enabled(CommandId::CancelStart, Some(&setup)));
     assert_eq!(command_key(CommandId::Flip), "F");
     assert_eq!(
         command_name(CommandId::StartGame, Language::English),
@@ -1230,19 +1332,36 @@ async fn layout_and_command_helpers_cover_wide_stacked_and_commands(_cx: &mut Te
         command_name(CommandId::StartGame, Language::German),
         "Partie starten"
     );
+    let starting = PlaySnapshot {
+        session: PlaySessionId::new(1),
+        screen: PlayScreen::Starting,
+        engines: Vec::new(),
+    };
+    assert!(command_enabled(CommandId::CancelStart, Some(&starting)));
+    assert!(!command_enabled(CommandId::StartGame, Some(&starting)));
     let game = running_game();
     for id in [
         CommandId::Flip,
         CommandId::TakeBack,
         CommandId::Resign,
         CommandId::Abort,
+        CommandId::OfferDraw,
     ] {
         assert!(command_enabled(id, Some(&game)), "{id:?}");
     }
     assert!(!command_enabled(CommandId::CancelPremove, Some(&game)));
-    let over = finished_game(GameResult::Draw(
-        kingfisher_app::play_engine::DrawReason::Agreement,
-    ));
+    assert!(!command_enabled(CommandId::AcceptDraw, Some(&game)));
+    assert!(!command_enabled(CommandId::ClaimDraw, Some(&game)));
+    let mut claim = running_game();
+    if let PlayScreen::Game(item) = &mut claim.screen {
+        item.claimable_draw = Some(DrawReason::ThreefoldRepetition);
+        item.draw_offer = Some(Color::White);
+        item.can_offer_draw = false;
+    }
+    assert!(command_enabled(CommandId::ClaimDraw, Some(&claim)));
+    assert!(command_enabled(CommandId::AcceptDraw, Some(&claim)));
+    assert!(!command_enabled(CommandId::OfferDraw, Some(&claim)));
+    let over = finished_game(GameResult::Draw(DrawReason::Agreement));
     assert!(command_enabled(CommandId::Analyse, Some(&over)));
     assert!(command_enabled(CommandId::PlayAgain, Some(&over)));
     assert!(!command_enabled(CommandId::Resign, Some(&over)));
@@ -1250,26 +1369,55 @@ async fn layout_and_command_helpers_cover_wide_stacked_and_commands(_cx: &mut Te
 }
 
 #[gpui::test]
-async fn responsive_layout_stacks_below_nine_hundred_pixels(cx: &mut TestAppContext) {
+async fn responsive_layout_keeps_board_priority_and_narrow_panel_at_short_height(
+    cx: &mut TestAppContext,
+) {
+    for (width, height) in [
+        (700.0, 600.0),
+        (640.0, 480.0),
+        (900.0, 600.0),
+        (1280.0, 820.0),
+        (1920.0, 1080.0),
+    ] {
+        let (_fixture, visual) = open(
+            cx,
+            Some(running_game()),
+            OpenOptions {
+                dark: false,
+                width,
+                height,
+            },
+        );
+        let board = bounds(visual, "enter-move-hit");
+        let side = f32::from(board.size.width);
+        let smaller = width.min(height);
+        assert!(
+            side >= smaller * 0.55 - 0.2,
+            "{width}x{height}: board {side} < {}",
+            smaller * 0.55
+        );
+        assert!(visual.debug_bounds("play-moves-box").is_some());
+        if height < 700.0 {
+            assert!(
+                visual.debug_bounds("play-game-narrow").is_some(),
+                "{width}x{height} should use narrow right panel"
+            );
+            let panel = bounds(visual, "play-panel");
+            assert!(panel.origin.x > board.origin.x, "{width}x{height}");
+        }
+    }
     let (_fixture, visual) = open(
         cx,
         Some(running_game()),
         OpenOptions {
             dark: false,
             width: 700.0,
-            height: 600.0,
+            height: 820.0,
         },
     );
-    assert!(
-        visual.debug_bounds("play-game-stacked").is_some(),
-        "view={:?} game={:?} stacked={:?} wide={:?} panel={:?}",
-        visual.debug_bounds("play-engine-view"),
-        visual.debug_bounds("play-game"),
-        visual.debug_bounds("play-game-stacked"),
-        visual.debug_bounds("play-game-wide"),
-        visual.debug_bounds("play-panel")
-    );
-    assert!(visual.debug_bounds("play-moves-box").is_some());
+    assert!(visual.debug_bounds("play-game-stacked").is_some());
+    let board = bounds(visual, "enter-move-hit");
+    assert!(f32::from(board.size.width) >= 700.0 * 0.55 - 0.2);
     let (_fixture, visual) = open(cx, Some(running_game()), OpenOptions::default());
     assert!(visual.debug_bounds("play-game-wide").is_some());
 }
@@ -1331,8 +1479,12 @@ fn setup_form_edit_and_error_helpers_cover_every_branch() {
         binary.as_ref().map(|item| item.path.as_path()),
         Some(std::path::Path::new("/b"))
     );
-    assert_eq!(strength.kind, StrengthKind::Depth);
-    assert_eq!(strength.value, "24");
+    assert_eq!(strength.kind, StrengthKind::MoveTime);
+    assert_eq!(strength.value, "1");
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::Nodes,
+    ));
     form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "0".into()));
     assert_eq!(
         field_error(&form, SetupField::FirstPlayer),
@@ -1351,13 +1503,13 @@ fn setup_form_edit_and_error_helpers_cover_every_branch() {
     ] {
         let error = SetupError {
             field,
-            problem: SetupProblem::EmptyName,
+            problem: SetupProblem::NameTooLong,
         };
         assert!(!setup_error_text(Language::English, &error).is_empty());
         assert!(!setup_error_text(Language::German, &error).is_empty());
     }
     for problem in [
-        SetupProblem::EmptyName,
+        SetupProblem::EngineNotInstalled,
         SetupProblem::NameTooLong,
         SetupProblem::ControlCharacter,
         SetupProblem::EmptyEnginePath,
@@ -1482,7 +1634,7 @@ fn error_translation_covers_play_errors_failures_and_results() {
     ];
     let setup_error = SetupError {
         field: SetupField::FirstPlayer,
-        problem: SetupProblem::EmptyName,
+        problem: SetupProblem::NameTooLong,
     };
     let errors = vec![
         PlayError::Setup(setup_error),
@@ -1640,7 +1792,7 @@ async fn setup_action_error_is_shown_dismissed_and_clock_errors_are_handled(
 ) {
     let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
     fixture.tab.borrow_mut().error = Some(PlayError::GameOver);
-    click(visual, "play-colours-first-black");
+    click(visual, "play-colours-swap");
     let tree = a11y(visual);
     assert_contains(&tree, &["The game is already over.", "Dismiss"]);
     click(visual, "play-action-error-dismiss");
@@ -1844,7 +1996,15 @@ async fn direct_view_paths_report_missing_states_and_skip_missing_moves(cx: &mut
     let (fixture, visual) = open(cx, None, OpenOptions::default());
     visual.update(|window, cx| {
         fixture.view.update(cx, |view, cx| {
-            let _ = view.render_setup(cx);
+            let _ = view.render_setup(
+                &SetupView {
+                    form: SetupForm::default(),
+                    problems: Vec::new(),
+                    failure: None,
+                },
+                &[],
+                cx,
+            );
             let _ = view.render_game(window, cx);
             view.sync_board(cx);
             view.focus_board(window, cx);
@@ -1857,7 +2017,15 @@ async fn direct_view_paths_report_missing_states_and_skip_missing_moves(cx: &mut
     draw(visual);
     visual.update(|window, cx| {
         fixture.view.update(cx, |view, cx| {
-            let _ = view.render_setup(cx);
+            let _ = view.render_setup(
+                &SetupView {
+                    form: SetupForm::default(),
+                    problems: Vec::new(),
+                    failure: None,
+                },
+                &[],
+                cx,
+            );
             let _ = view.render_game(window, cx);
             view.sync_board(cx);
             let _ = view.render_move_row(99, cx);
@@ -1872,12 +2040,12 @@ async fn direct_view_paths_report_missing_states_and_skip_missing_moves(cx: &mut
             let _ = view.render_game(window, cx);
             view.sync_board(cx);
             let _ = view.render_move_row(0, cx);
-            view.open_resign(window, cx);
-            view.open_resign(window, cx);
-            view.confirm_resign(window, cx);
-            view.cancel_resign(window, cx);
-            view.cancel_resign(window, cx);
-            view.confirm_resign(window, cx);
+            view.open_dialog(ConfirmDialog::Resign, window, cx);
+            view.open_dialog(ConfirmDialog::Resign, window, cx);
+            view.confirm_dialog(window, cx);
+            view.cancel_dialog(window, cx);
+            view.cancel_dialog(window, cx);
+            view.confirm_dialog(window, cx);
         });
     });
     fixture.tab.borrow_mut().snapshot = None;
@@ -1885,7 +2053,15 @@ async fn direct_view_paths_report_missing_states_and_skip_missing_moves(cx: &mut
     draw(visual);
     visual.update(|window, cx| {
         fixture.view.update(cx, |view, cx| {
-            let _ = view.render_setup(cx);
+            let _ = view.render_setup(
+                &SetupView {
+                    form: SetupForm::default(),
+                    problems: Vec::new(),
+                    failure: None,
+                },
+                &[],
+                cx,
+            );
             let _ = view.render_game(window, cx);
             view.sync_board(cx);
             view.focus_board(window, cx);
@@ -1910,21 +2086,21 @@ async fn settle_and_resign_edge_cases_are_safe(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, Some(active_game()), OpenOptions::default());
     visual.update(|window, cx| {
         fixture.view.update(cx, |view, cx| {
-            view.cancel_resign(window, cx);
-            view.confirm_resign(window, cx);
+            view.cancel_dialog(window, cx);
+            view.confirm_dialog(window, cx);
         });
     });
     assert!(fixture.tab.borrow().actions.is_empty());
     visual.update(|window, cx| {
-        fixture
-            .view
-            .update(cx, |view, cx| view.open_resign(window, cx));
+        fixture.view.update(cx, |view, cx| {
+            view.open_dialog(ConfirmDialog::Resign, window, cx)
+        });
     });
     draw(visual);
     visual.update(|window, cx| {
-        fixture
-            .view
-            .update(cx, |view, cx| view.open_resign(window, cx));
+        fixture.view.update(cx, |view, cx| {
+            view.open_dialog(ConfirmDialog::Resign, window, cx)
+        });
     });
     assert!(visual.debug_bounds("play-resign-dialog").is_some());
 }
@@ -1987,18 +2163,18 @@ async fn actions_cover_disabled_commands_none_snapshots_and_second_engine(cx: &m
     });
     let (fixture, visual) = open(cx, Some(setup_snapshot(form)), OpenOptions::default());
     let tree = a11y(visual);
-    assert_contains(&tree, &["Choose an installed engine."]);
+    assert_contains(&tree, &["This engine is not installed any more."]);
     click(visual, "play-start-game");
     assert!(visual.debug_bounds("play-start-summary").is_some());
     fixture.tab.borrow_mut().error = Some(PlayError::GameOver);
-    click(visual, "play-second-engine");
+    click(visual, "play-second-engine-1");
     assert!(
         fixture
             .view
             .read_with(visual, |view, _| view.action_error.is_some())
     );
     fixture.tab.borrow_mut().snapshot = None;
-    click(visual, "play-colours-first-black");
+    click(visual, "play-colours-swap");
     assert!(
         fixture
             .view
@@ -2085,30 +2261,31 @@ async fn final_game_play_again_resets_move_list_and_input_text_covers_fields(
         }
         let _ = view.focus_handle(cx);
     });
+    click(visual, "play-different-clocks");
     type_into(visual, "play-first-clock-initial-wrap", "30");
     type_into(visual, "play-first-clock-increment-wrap", "1");
     type_into(visual, "play-second-clock-initial-wrap", "45");
     type_into(visual, "play-second-clock-increment-wrap", "3");
     let form = setup_form(&fixture);
-    assert_eq!(form.first.name, "Player");
+    assert!(form.first.name.is_empty());
     assert_eq!(
         form.first.clock,
         ClockForm::Timed {
-            initial_seconds: "30".into(),
+            initial_minutes: "30".into(),
             increment_seconds: "1".into()
         }
     );
     assert_eq!(
         form.second.clock,
         ClockForm::Timed {
-            initial_seconds: "45".into(),
+            initial_minutes: "45".into(),
             increment_seconds: "3".into()
         }
     );
 }
 
 #[gpui::test]
-async fn missing_engine_error_yields_to_a_name_error_on_the_same_side(cx: &mut TestAppContext) {
+async fn missing_engine_error_is_shown_on_the_right_side(cx: &mut TestAppContext) {
     let mut form = SetupForm::default();
     form.apply(SetupEdit::UseEngine {
         side: SideSlot::Second,
@@ -2117,16 +2294,402 @@ async fn missing_engine_error_yields_to_a_name_error_on_the_same_side(cx: &mut T
     form.apply(SetupEdit::SetSideName(SideSlot::Second, String::new()));
     let (fixture, visual) = open(cx, Some(setup_snapshot(form)), OpenOptions::default());
     let tree = a11y(visual);
-    assert_contains(&tree, &["Enter a name."]);
-    assert!(!tree.contains("Choose an installed engine."));
+    assert_contains(&tree, &["This engine is not installed any more."]);
     click(visual, "play-start-game");
     assert!(visual.debug_bounds("play-start-summary").is_some());
+    assert!(visual.debug_bounds("play-failure-second-player").is_some());
     assert!(
-        !fixture
+        fixture
             .tab
             .borrow()
             .actions
             .iter()
             .any(|action| matches!(action, PlayAction::StartGame))
     );
+}
+
+#[gpui::test]
+async fn starting_screen_cancels_and_start_failure_shows_at_field(cx: &mut TestAppContext) {
+    let starting = PlaySnapshot {
+        session: PlaySessionId::new(1),
+        screen: PlayScreen::Starting,
+        engines: engines(),
+    };
+    let (fixture, visual) = open(cx, Some(starting), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &[
+            "Starting the game…",
+            "Preparing the board, engines and opening book.",
+            "Cancel",
+        ],
+    );
+    click(visual, "play-cancel-start");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::CancelStart))
+    );
+    assert!(visual.debug_bounds("play-setup").is_some());
+
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::Second,
+        binary: Some(EngineBinary::new("/engines/stockfish")),
+    });
+    let mut snapshot = setup_snapshot(form);
+    if let PlayScreen::Setup(view) = &mut snapshot.screen {
+        view.failure = Some(StartFailure {
+            field: SetupField::SecondPlayer,
+            reason: StartFailureReason::Engine {
+                side: Color::Black,
+                error: EngineError::Silent,
+            },
+        });
+    }
+    let (_fixture, visual) = open(cx, Some(snapshot), OpenOptions::default());
+    assert!(visual.debug_bounds("play-failure-second-player").is_some());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["The Black engine could not start"]);
+}
+
+#[gpui::test]
+async fn two_people_can_offer_accept_claim_draw_and_confirm_abort(cx: &mut TestAppContext) {
+    let (_fixture, visual) = open(cx, Some(running_game()), OpenOptions::default());
+    click(visual, "play-offer-draw");
+    assert!(visual.debug_bounds("play-draw-dialog").is_some());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Offer a draw?", "Offer draw", "Cancel"]);
+    click(visual, "play-draw-cancel");
+    assert!(visual.debug_bounds("play-draw-dialog").is_none());
+    click(visual, "play-offer-draw");
+    click(visual, "play-draw-confirm");
+    let (fixture, visual) = open(cx, Some(running_game()), OpenOptions::default());
+    click(visual, "play-offer-draw");
+    click(visual, "play-draw-confirm");
+    let snapshot = fixture.tab.borrow().snapshot.clone().unwrap();
+    let PlayScreen::Game(game) = snapshot.screen else {
+        panic!("game expected");
+    };
+    assert_eq!(game.draw_offer, Some(Color::White));
+    let tree = a11y(visual);
+    assert_contains(&tree, &["White offered a draw.", "Accept draw"]);
+    click(visual, "play-accept-draw");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::AcceptDraw))
+    );
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Draw", "Draw agreement"]);
+
+    let mut claim = running_game();
+    if let PlayScreen::Game(game) = &mut claim.screen {
+        game.claimable_draw = Some(DrawReason::ThreefoldRepetition);
+        game.can_offer_draw = false;
+        game.abort_asks = true;
+    }
+    let (fixture, visual) = open(cx, Some(claim), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Claim draw (Threefold repetition)"]);
+    click(visual, "play-claim-draw");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::ClaimDraw))
+    );
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Draw", "Threefold repetition"]);
+
+    let mut abort = running_game();
+    if let PlayScreen::Game(game) = &mut abort.screen {
+        game.abort_asks = true;
+    }
+    let (fixture, visual) = open(cx, Some(abort), OpenOptions::default());
+    click(visual, "play-abort");
+    assert!(visual.debug_bounds("play-abort-dialog").is_some());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Abort the game?", "Both sides have moved."]);
+    click(visual, "play-abort-cancel");
+    assert!(
+        !fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::Abort))
+    );
+    click(visual, "play-abort");
+    click(visual, "play-abort-confirm");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::Abort))
+    );
+}
+
+#[gpui::test]
+async fn empty_player_names_show_translated_placeholders(cx: &mut TestAppContext) {
+    let mut snapshot = active_game();
+    if let PlayScreen::Game(game) = &mut snapshot.screen {
+        game.white.name.clear();
+        game.black.name = "   ".into();
+    }
+    let (_fixture, visual) = open(cx, Some(snapshot), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &[
+            "White player",
+            "Black player",
+            "White player (Player)",
+            "Black player (Player)",
+        ],
+    );
+}
+
+#[gpui::test]
+async fn moves_are_paired_and_black_start_shows_ellipsis(cx: &mut TestAppContext) {
+    let mut snapshot = active_game();
+    if let PlayScreen::Game(game) = &mut snapshot.screen {
+        game.moves = Arc::new(vec![
+            MoveSnapshot {
+                side: Color::Black,
+                number: 1,
+                san: "e5".into(),
+            },
+            MoveSnapshot {
+                side: Color::White,
+                number: 2,
+                san: "Nf3".into(),
+            },
+            MoveSnapshot {
+                side: Color::Black,
+                number: 2,
+                san: "Nc6".into(),
+            },
+            MoveSnapshot {
+                side: Color::White,
+                number: 3,
+                san: "Bb5".into(),
+            },
+        ]);
+    }
+    let (fixture, visual) = open(cx, Some(snapshot), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &["1... e5", "2. Nf3 Nc6", "3. Bb5", "Move 2. Nf3 Nc6"],
+    );
+    assert!(visual.debug_bounds("play-move-0").is_some());
+    assert!(visual.debug_bounds("play-move-1").is_some());
+    assert!(visual.debug_bounds("play-move-2").is_some());
+    fixture.view.update(visual, |view, cx| {
+        view.move_rows.push(MoveRow {
+            number: 9,
+            white: None,
+            black: None,
+        });
+        let _ = view.render_move_row(3, cx);
+    });
+    let mut updated = fixture.tab.borrow().snapshot.clone().unwrap();
+    if let PlayScreen::Game(game) = &mut updated.screen {
+        game.moves = Arc::new(vec![
+            MoveSnapshot {
+                side: Color::White,
+                number: 1,
+                san: "e4".into(),
+            },
+            MoveSnapshot {
+                side: Color::Black,
+                number: 1,
+                san: "e5".into(),
+            },
+            MoveSnapshot {
+                side: Color::White,
+                number: 2,
+                san: "Nf3".into(),
+            },
+            MoveSnapshot {
+                side: Color::Black,
+                number: 2,
+                san: "Nc6".into(),
+            },
+        ]);
+    }
+    fixture
+        .view
+        .update(visual, |view, cx| view.install_snapshot(&updated, cx));
+    draw(visual);
+}
+
+#[gpui::test]
+async fn clock_presets_shared_different_and_engine_strength_defaults(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &[
+            "Minutes",
+            "Increment (seconds)",
+            "1 + 0",
+            "3 + 2",
+            "5 + 0",
+            "10 + 5",
+            "15 + 10",
+        ],
+    );
+    click(visual, "play-second-engine");
+    let PlayerForm::Engine { strength, .. } = &setup_form(&fixture).second.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::TimeControl);
+    assert!(strength.value.is_empty());
+    for (slug, minutes, increment) in [
+        ("1-0", "1", "0"),
+        ("3-2", "3", "2"),
+        ("5-0", "5", "0"),
+        ("10-5", "10", "5"),
+        ("15-10", "15", "10"),
+    ] {
+        click(visual, &format!("play-clock-first-preset-{slug}"));
+        let form = setup_form(&fixture);
+        assert_eq!(
+            form.first.clock,
+            ClockForm::Timed {
+                initial_minutes: minutes.into(),
+                increment_seconds: increment.into()
+            }
+        );
+        assert_eq!(form.second.clock, form.first.clock);
+    }
+    click(visual, "play-clock-first-preset-none");
+    let form = setup_form(&fixture);
+    assert_eq!(form.first.clock, ClockForm::Unlimited);
+    assert_eq!(form.second.clock, ClockForm::Unlimited);
+    let PlayerForm::Engine { strength, .. } = &form.second.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::MoveTime);
+    assert_eq!(strength.value, "1");
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Time per move (seconds)"]);
+    click(visual, "play-second-person");
+    click(visual, "play-second-engine");
+    let PlayerForm::Engine { strength, .. } = &setup_form(&fixture).second.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::MoveTime);
+    assert_eq!(strength.value, "1");
+    click(visual, "play-different-clocks");
+    click(visual, "play-clock-first-preset-3-2");
+    click(visual, "play-clock-second-preset-5-0");
+    let form = setup_form(&fixture);
+    assert_eq!(
+        form.first.clock,
+        ClockForm::Timed {
+            initial_minutes: "3".into(),
+            increment_seconds: "2".into()
+        }
+    );
+    assert_eq!(
+        form.second.clock,
+        ClockForm::Timed {
+            initial_minutes: "5".into(),
+            increment_seconds: "0".into()
+        }
+    );
+    assert!(
+        visual
+            .debug_bounds("play-clock-second-preset-none")
+            .is_some()
+    );
+}
+
+#[gpui::test]
+async fn clock_tick_keeps_400_ply_notation_and_is_fast(cx: &mut TestAppContext) {
+    let mut snapshot = running_game();
+    if let PlayScreen::Game(game) = &mut snapshot.screen {
+        game.moves = Arc::new(ply_moves(400));
+        game.next_clock_change = Some(Millis(100));
+        game.state = GameState::WhoseTurn(Color::White);
+    }
+    let mut tab = TabState::new(Some(snapshot));
+    let mut text_step = 0;
+    tab.tick = Some(Box::new(move |snapshot| {
+        text_step += 1;
+        if let PlayScreen::Game(game) = &mut snapshot.screen {
+            if let Some(clock) = &mut game.white_clock {
+                clock.text = format!("00:12.{text_step}");
+            }
+            game.next_clock_change = Some(Millis(100));
+        }
+    }));
+    let tab = Rc::new(RefCell::new(tab));
+    let fixture = open_existing(cx, Rc::clone(&tab), OpenOptions::default());
+    draw(fixture.visual);
+    let before_rows = fixture
+        .view
+        .read_with(fixture.visual, |view, _| view.move_rows.clone());
+    let before_source = fixture
+        .view
+        .read_with(fixture.visual, |view, _| view.moves_source.clone());
+    assert_eq!(before_rows.len(), 200);
+    let started = std::time::Instant::now();
+    fixture.visual.update(|_, cx| {
+        for _ in 0..20 {
+            fixture.view.update(cx, |view, cx| {
+                view.clock_due(PlaySessionId::new(1), cx);
+            });
+        }
+    });
+    let per_tick = started.elapsed() / 20;
+    eprintln!("play 400-ply clock tick took {per_tick:?}");
+    assert!(
+        per_tick < Duration::from_micros(500),
+        "clock tick took {per_tick:?}"
+    );
+    let after_rows = fixture
+        .view
+        .read_with(fixture.visual, |view, _| view.move_rows.clone());
+    assert_eq!(before_rows, after_rows);
+    fixture.view.read_with(fixture.visual, |view, _| {
+        assert!(std::sync::Arc::ptr_eq(
+            view.moves_source.as_ref().unwrap(),
+            before_source.as_ref().unwrap()
+        ));
+    });
+    let clock = fixture.view.read_with(fixture.visual, |view, cx| {
+        view.white_clock.read(cx).face().cloned()
+    });
+    assert_eq!(clock.unwrap().text, "00:12.20");
+    visual_advance(fixture.visual, Duration::from_millis(100));
+    assert_eq!(tick_count(&tab), 21);
+}
+
+fn ply_moves(count: usize) -> Vec<MoveSnapshot> {
+    (0..count)
+        .map(|index| MoveSnapshot {
+            side: if index % 2 == 0 {
+                Color::White
+            } else {
+                Color::Black
+            },
+            number: (index / 2 + 1) as u32,
+            san: "Nf3".into(),
+        })
+        .collect()
 }

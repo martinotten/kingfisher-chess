@@ -1,6 +1,7 @@
 //! Plain values of the editable setup form.
 
 use super::describe_setup::ColourChoice;
+use super::edit_setup::default_timed_form;
 use crate::run_engine::{EngineBinary, OptionValue};
 
 /// Which of the two configured sides an edit means.
@@ -21,7 +22,7 @@ pub enum StrengthKind {
     Depth,
     /// Fixed number of visited nodes.
     Nodes,
-    /// Fixed time per move in milliseconds.
+    /// Fixed time per move in seconds.
     MoveTime,
 }
 
@@ -32,6 +33,44 @@ pub enum ClockMode {
     Unlimited,
     /// A base time and an increment.
     Timed,
+}
+
+/// One of the common clock presets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClockPreset {
+    /// 1 minute, no increment.
+    OneZero,
+    /// 3 minutes, 2 seconds increment.
+    ThreeTwo,
+    /// 5 minutes, no increment.
+    FiveZero,
+    /// 10 minutes, 5 seconds increment.
+    TenFive,
+    /// 15 minutes, 10 seconds increment.
+    FifteenTen,
+}
+
+impl ClockPreset {
+    /// Base time in whole minutes.
+    pub const fn minutes(self) -> u64 {
+        match self {
+            Self::OneZero => 1,
+            Self::ThreeTwo => 3,
+            Self::FiveZero => 5,
+            Self::TenFive => 10,
+            Self::FifteenTen => 15,
+        }
+    }
+
+    /// Increment in whole seconds.
+    pub const fn increment_seconds(self) -> u64 {
+        match self {
+            Self::OneZero | Self::FiveZero => 0,
+            Self::ThreeTwo => 2,
+            Self::TenFive => 5,
+            Self::FifteenTen => 10,
+        }
+    }
 }
 
 /// The starting position choice edited in the form.
@@ -48,7 +87,7 @@ pub enum StartKind {
 /// Editable values of one side.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SideForm {
-    /// Player name.
+    /// Player name; empty names are allowed.
     pub name: String,
     /// Person or engine.
     pub player: PlayerForm,
@@ -59,9 +98,9 @@ pub struct SideForm {
 impl Default for SideForm {
     fn default() -> Self {
         Self {
-            name: "Player".into(),
+            name: String::new(),
             player: PlayerForm::Person,
-            clock: super::edit_setup::default_timed_form(),
+            clock: default_timed_form(),
         }
     }
 }
@@ -87,16 +126,29 @@ pub enum PlayerForm {
 pub struct StrengthForm {
     /// Search limit kind.
     pub kind: StrengthKind,
-    /// Value text for depth, nodes or milliseconds.
+    /// Value text for depth, nodes or seconds per move.
     pub value: String,
+}
+
+impl StrengthForm {
+    /// The default strength for a side with the given clock.
+    pub fn for_clock(clock: &ClockForm) -> Self {
+        match clock {
+            ClockForm::Timed { .. } => Self {
+                kind: StrengthKind::TimeControl,
+                value: String::new(),
+            },
+            ClockForm::Unlimited => Self {
+                kind: StrengthKind::MoveTime,
+                value: "1".into(),
+            },
+        }
+    }
 }
 
 impl Default for StrengthForm {
     fn default() -> Self {
-        Self {
-            kind: StrengthKind::Depth,
-            value: "24".into(),
-        }
+        Self::for_clock(&default_timed_form())
     }
 }
 
@@ -105,10 +157,10 @@ impl Default for StrengthForm {
 pub enum ClockForm {
     /// No clock.
     Unlimited,
-    /// Timed clock with decimal seconds as text.
+    /// Timed clock with minutes and increment seconds as text.
     Timed {
-        /// Base time in seconds.
-        initial_seconds: String,
+        /// Base time in minutes.
+        initial_minutes: String,
         /// Increment in seconds.
         increment_seconds: String,
     },
@@ -152,6 +204,8 @@ pub struct SetupForm {
     pub start: StartForm,
     /// Opening book.
     pub book: BookForm,
+    /// Whether the two sides have different clocks.
+    pub different_clocks: bool,
 }
 
 /// One change of a setup form field.
@@ -159,6 +213,8 @@ pub struct SetupForm {
 pub enum SetupEdit {
     /// Choose how colours are assigned.
     SetColours(ColourChoice),
+    /// Swap the two sides or their colours.
+    SwapSides,
     /// Change a side's name.
     SetSideName(SideSlot, String),
     /// Make a side a person.
@@ -176,7 +232,16 @@ pub enum SetupEdit {
     SetStrengthValue(SideSlot, String),
     /// Switch a side's clock on or off.
     SetClockMode(SideSlot, ClockMode),
-    /// Change the base time text in seconds.
+    /// Apply a preset clock, or remove the clock with `None`.
+    SetClockPreset {
+        /// Which side changes; both sides when clocks are shared.
+        side: SideSlot,
+        /// The preset to use.
+        preset: Option<ClockPreset>,
+    },
+    /// Choose whether the sides have separate clocks.
+    SetDifferentClocks(bool),
+    /// Change the base time text in minutes.
     SetClockInitial(SideSlot, String),
     /// Change the increment text in seconds.
     SetClockIncrement(SideSlot, String),

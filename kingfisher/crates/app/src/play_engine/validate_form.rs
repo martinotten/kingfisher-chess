@@ -2,13 +2,15 @@
 
 use std::path::PathBuf;
 
-use super::describe_clock::parse_seconds;
+use super::describe_clock::{parse_minutes, parse_seconds};
 use super::describe_form::{
     BookForm, ClockForm, PlayerForm, SetupForm, SideForm, SideSlot, StartForm, StrengthForm,
+    StrengthKind,
 };
 use super::describe_setup::{
     BookSetup, EnginePlayer, GameSetup, SidePlayer, SideSetup, StartChoice, Strength,
 };
+use super::describe_snapshot::EngineChoice;
 use super::error::{SetupError, SetupField, SetupProblem};
 use super::remember_settings::{
     BookSettings, ClockSetting, PlaySettings, PlayerSetting, SideSettings, StrengthSetting,
@@ -35,15 +37,19 @@ struct ParsedForm {
 }
 
 /// Every wrong field of the setup form.
-pub(super) fn form_problems(form: &SetupForm) -> Vec<SetupError> {
-    let mut parsed = parse_form(form);
+pub(super) fn form_problems(form: &SetupForm, engines: Option<&[EngineChoice]>) -> Vec<SetupError> {
+    let mut parsed = parse_form(form, engines);
     parsed.setup.date = PLACEHOLDER_DATE.into();
     collect_problems(&parsed, false)
 }
 
 /// Builds the game setup, returning every wrong field instead of starting.
-pub(super) fn form_setup(form: &SetupForm, date: String) -> Result<GameSetup, Vec<SetupError>> {
-    let mut parsed = parse_form(form);
+pub(super) fn form_setup(
+    form: &SetupForm,
+    date: String,
+    engines: Option<&[EngineChoice]>,
+) -> Result<GameSetup, Vec<SetupError>> {
+    let mut parsed = parse_form(form, engines);
     parsed.setup.date = date;
     let errors = collect_problems(&parsed, true);
     if errors.is_empty() {
@@ -53,9 +59,45 @@ pub(super) fn form_setup(form: &SetupForm, date: String) -> Result<GameSetup, Ve
     }
 }
 
+/// Builds the setup against installed engines and fills engine names.
+pub(super) fn form_setup_for(
+    form: &SetupForm,
+    date: String,
+    engines: &[EngineChoice],
+) -> Result<GameSetup, Vec<SetupError>> {
+    let mut setup = form_setup(form, date, Some(engines))?;
+    fill_engine_names(&mut setup.first, form.side(SideSlot::First), engines);
+    fill_engine_names(&mut setup.second, form.side(SideSlot::Second), engines);
+    Ok(setup)
+}
+
+fn fill_engine_names(side: &mut SideSetup, form: &SideForm, engines: &[EngineChoice]) {
+    if !side.name.trim().is_empty() {
+        return;
+    }
+    let PlayerForm::Engine {
+        binary: Some(binary),
+        ..
+    } = &form.player
+    else {
+        return;
+    };
+    if let Some(choice) = engines.iter().find(|choice| &choice.binary == binary) {
+        let name = choice.name.trim();
+        if !name.is_empty() {
+            side.name = name.to_owned();
+        } else if let Some(stem) = binary.path.file_name() {
+            side.name = stem.to_string_lossy().into_owned();
+        }
+    }
+}
+
 /// The remembered settings, when every field is valid.
-pub(super) fn form_settings(form: &SetupForm) -> Option<PlaySettings> {
-    let mut parsed = parse_form(form);
+pub(super) fn form_settings(
+    form: &SetupForm,
+    engines: Option<&[EngineChoice]>,
+) -> Option<PlaySettings> {
+    let mut parsed = parse_form(form, engines);
     parsed.setup.date = PLACEHOLDER_DATE.into();
     collect_problems(&parsed, false)
         .is_empty()
@@ -77,10 +119,10 @@ fn collect_problems(parsed: &ParsedForm, include_date: bool) -> Vec<SetupError> 
     problems
 }
 
-fn parse_form(form: &SetupForm) -> ParsedForm {
+fn parse_form(form: &SetupForm, engines: Option<&[EngineChoice]>) -> ParsedForm {
     let mut errors = Vec::new();
-    let (first, first_settings) = parse_side(form, SideSlot::First, &mut errors);
-    let (second, second_settings) = parse_side(form, SideSlot::Second, &mut errors);
+    let (first, first_settings) = parse_side(form, SideSlot::First, engines, &mut errors);
+    let (second, second_settings) = parse_side(form, SideSlot::Second, engines, &mut errors);
     let start = parse_start(&form.start);
     let (book, book_settings) = parse_book(&form.book, &mut errors);
     let setup = GameSetup {
@@ -108,11 +150,12 @@ fn parse_form(form: &SetupForm) -> ParsedForm {
 fn parse_side(
     form: &SetupForm,
     slot: SideSlot,
+    engines: Option<&[EngineChoice]>,
     errors: &mut Vec<SetupError>,
 ) -> (SideSetup, SideSettings) {
     let side = form.side(slot);
     let field = side_field(slot);
-    let (player, setting) = parse_player(side, field, errors);
+    let (player, setting) = parse_player(side, field, engines, errors);
     let (clock, clock_setting) = parse_clock(&side.clock, clock_field(slot), errors);
     (
         SideSetup {
@@ -131,6 +174,7 @@ fn parse_side(
 fn parse_player(
     side: &SideForm,
     field: SetupField,
+    engines: Option<&[EngineChoice]>,
     errors: &mut Vec<SetupError>,
 ) -> (SidePlayer, PlayerSetting) {
     let PlayerForm::Engine {
@@ -141,6 +185,13 @@ fn parse_player(
     else {
         return (SidePlayer::Person, PlayerSetting::Human);
     };
+    match (binary, engines) {
+        (None, _) => errors.push(SetupError::new(field, SetupProblem::EmptyEnginePath)),
+        (Some(binary), Some(list)) if !list.iter().any(|choice| &choice.binary == binary) => {
+            errors.push(SetupError::new(field, SetupProblem::EngineNotInstalled));
+        }
+        _ => {}
+    }
     let binary = binary
         .clone()
         .unwrap_or_else(|| EngineBinary::new(PathBuf::new()));
@@ -169,7 +220,6 @@ fn parse_strength(
     form: &StrengthForm,
     field: SetupField,
 ) -> Result<(Strength, StrengthSetting), SetupError> {
-    use super::describe_form::StrengthKind;
     match form.kind {
         StrengthKind::TimeControl => Ok((Strength::TimeControl, StrengthSetting::TimeControl)),
         StrengthKind::Depth => {
@@ -183,10 +233,14 @@ fn parse_strength(
             Ok((Strength::Nodes(nodes), StrengthSetting::Nodes(nodes)))
         }
         StrengthKind::MoveTime => {
-            let millis = parse_positive(&form.value, field)?;
+            let millis =
+                parse_seconds(&form.value).map_err(|problem| SetupError::new(field, problem))?;
+            if millis == Millis(0) {
+                return Err(SetupError::new(field, SetupProblem::ZeroStrength));
+            }
             Ok((
-                Strength::MoveTime(Millis(millis)),
-                StrengthSetting::MoveTimeMillis(millis),
+                Strength::MoveTime(millis),
+                StrengthSetting::MoveTimeMillis(millis.0),
             ))
         }
     }
@@ -206,13 +260,13 @@ fn parse_clock(
     errors: &mut Vec<SetupError>,
 ) -> (TimeControl, ClockSetting) {
     let ClockForm::Timed {
-        initial_seconds,
+        initial_minutes,
         increment_seconds,
     } = form
     else {
         return (TimeControl::Unlimited, ClockSetting::Unlimited);
     };
-    let initial = parse_seconds(initial_seconds);
+    let initial = parse_minutes(initial_minutes);
     let increment = parse_seconds(increment_seconds);
     let (initial, increment) = match (initial, increment) {
         (Ok(initial), Ok(increment)) => (initial, increment),

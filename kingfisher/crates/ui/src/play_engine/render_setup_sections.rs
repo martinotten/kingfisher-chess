@@ -1,13 +1,16 @@
 //! Start position, opening book and start button of the setup form.
 
-use gpui::{App, Context, Div, Role, SharedString, Stateful, WeakEntity, div, prelude::*, px};
+use gpui::{App, Context, Div, Role, Stateful, WeakEntity, div, prelude::*, px};
 use kingfisher_app::play_engine::{
     BookForm, EngineChoice, SetupEdit, SetupError, SetupField, StartForm, StartKind,
 };
 
 use super::PlayEngineView;
 use super::build_commands::CommandId;
-use super::render_setup::{Choice, SetupState, edit_choice, field_error, input_wrap};
+use super::render_setup::{
+    Choice, SetupState, edit_choice, field_feedback, input_wrap, section_card,
+};
+use super::render_setup_sections_book::render_book_fields;
 use super::translate_errors::setup_error_text;
 use crate::apply_theme::{Button, ButtonKind, Checkbox, Theme};
 use crate::translate_text::{Language, tr};
@@ -51,15 +54,12 @@ impl PlayEngineView {
                     .child(hint),
             );
         }
-        if let Some(error) = problem_at(state.problems, SetupField::StartPosition) {
-            section = section.child(field_error(
-                language,
-                theme,
-                SetupField::StartPosition,
-                error,
-            ));
-        }
-        section
+        section.child(field_feedback(
+            language,
+            theme,
+            SetupField::StartPosition,
+            state,
+        ))
     }
 
     pub(super) fn render_book(
@@ -82,36 +82,14 @@ impl PlayEngineView {
         let mut section = section_card(theme, "play-book", tr!(language, "play.setup.book"));
         section = section.child(checkbox);
         if enabled {
-            section = section.child(self.book_fields(cx));
+            section = section.child(render_book_fields(self, cx));
         }
-        if let Some(error) = problem_at(state.problems, SetupField::OpeningBook) {
-            section = section.child(field_error(language, theme, SetupField::OpeningBook, error));
-        }
-        section
-    }
-
-    fn book_fields(&self, cx: &mut Context<Self>) -> Div {
-        let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_end()
-            .gap(px(theme.spacing.sm))
-            .w_full()
-            .child(input_wrap(
-                theme,
-                "play-book-path",
-                tr!(language, "play.setup.book.path_label"),
-                self.inputs.book_path.clone(),
-            ))
-            .child(div().w(px(150.0)).min_w(px(110.0)).child(input_wrap(
-                theme,
-                "play-book-max-plies",
-                tr!(language, "play.setup.book.max_plies_label"),
-                self.inputs.book_max_plies.clone(),
-            )))
+        section.child(field_feedback(
+            language,
+            theme,
+            SetupField::OpeningBook,
+            state,
+        ))
     }
 
     pub(super) fn render_start_area(
@@ -128,8 +106,10 @@ impl PlayEngineView {
             .render(cx);
         let mut area = div()
             .id("play-start-area")
+            .debug_selector(|| "play-start-area".to_owned())
             .flex()
             .flex_col()
+            .items_start()
             .gap(px(theme.spacing.sm))
             .w_full();
         if self.show_start_summary && !problems.is_empty() {
@@ -138,6 +118,7 @@ impl PlayEngineView {
         area.child(start)
     }
 }
+
 fn start_kind_buttons(kind: StartKind, cx: &mut Context<PlayEngineView>) -> Div {
     let language = Language::current(cx);
     let mut row = div()
@@ -213,40 +194,6 @@ fn start_summary(problems: &[SetupError], language: Language, theme: Theme) -> S
         );
     }
     summary
-}
-
-fn problem_at(problems: &[SetupError], field: SetupField) -> Option<&SetupError> {
-    problems.iter().find(|error| error.field == field)
-}
-
-fn section_card(theme: Theme, id: &'static str, title: &'static str) -> Stateful<Div> {
-    let debug_id = format!("play-section-{id}");
-    div()
-        .id(id)
-        .debug_selector(move || debug_id)
-        .role(Role::Group)
-        .aria_label(title.to_owned())
-        .flex()
-        .flex_col()
-        .gap(px(theme.spacing.xs))
-        .w_full()
-        .min_w(px(0.0))
-        .px(px(theme.spacing.sm))
-        .py(px(theme.spacing.xs))
-        .rounded(px(theme.radius.md))
-        .border_1()
-        .border_color(theme.palette.border)
-        .bg(theme.palette.panel)
-        .child(
-            div()
-                .id(SharedString::from(format!("play-heading-{id}")))
-                .role(Role::Heading)
-                .aria_level(3)
-                .aria_label(title.to_owned())
-                .text_size(px(theme.text.sm))
-                .text_color(theme.palette.text)
-                .child(title),
-        )
 }
 
 pub(super) fn engines_banner(

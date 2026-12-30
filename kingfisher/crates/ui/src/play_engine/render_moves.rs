@@ -1,10 +1,9 @@
-//! The virtualised move list with the current move highlighted.
+//! The virtualised move list with paired full-move rows and the last row highlighted.
 
 use gpui::{
     AnyElement, Context, Div, IntoElement, Role, SharedString, Stateful, div, list, prelude::*, px,
 };
-use kingfisher_app::play_engine::{GameSnapshot, MoveSnapshot, PlayScreen};
-use shakmaty::Color;
+use kingfisher_app::play_engine::{GameSnapshot, PlayScreen};
 
 use super::PlayEngineView;
 use crate::apply_theme::Theme;
@@ -79,20 +78,37 @@ impl PlayEngineView {
         let PlayScreen::Game(game) = &snapshot.screen else {
             return div().id("play-move-missing").into_any_element();
         };
-        let Some(mv) = game.moves.get(index) else {
+        let Some(row) = self.move_rows.get(index) else {
             return div().id("play-move-missing").into_any_element();
         };
-        let current = index + 1 == game.moves.len();
-        move_row(mv, index, current, MoveStyle { theme, language })
+        let current = index + 1 == self.move_rows.len() && !game.moves.is_empty();
+        move_row(row, index, current, MoveStyle { theme, language })
     }
 }
 
-fn move_label(mv: &MoveSnapshot, language: Language) -> String {
-    let number = mv.number.to_string();
-    let san = mv.san.clone();
-    match mv.side {
-        Color::White => tr_args!(language, "play.move.white", "number" => number, "san" => san),
-        Color::Black => tr_args!(language, "play.move.black", "number" => number, "san" => san),
+fn row_label(row: &super::MoveRow, language: Language) -> String {
+    let number = row.number.to_string();
+    match (&row.white, &row.black) {
+        (Some(white), Some(black)) => tr_args!(
+            language,
+            "play.move.pair",
+            "number" => number,
+            "white" => white.clone(),
+            "black" => black.clone()
+        ),
+        (Some(white), None) => tr_args!(
+            language,
+            "play.move.pair_white",
+            "number" => number,
+            "white" => white.clone()
+        ),
+        (None, Some(black)) => tr_args!(
+            language,
+            "play.move.pair_black",
+            "number" => number,
+            "black" => black.clone()
+        ),
+        (None, None) => String::new(),
     }
 }
 
@@ -102,10 +118,10 @@ struct MoveStyle {
     language: Language,
 }
 
-fn move_row(mv: &MoveSnapshot, index: usize, current: bool, style: MoveStyle) -> AnyElement {
+fn move_row(row: &super::MoveRow, index: usize, current: bool, style: MoveStyle) -> AnyElement {
     let theme = style.theme;
     let language = style.language;
-    let label = move_label(mv, language);
+    let label = row_label(row, language);
     let aria = tr_args!(language, "play.move.aria", "mv" => label);
     let debug_id = format!("play-move-{index}");
     let background = if current {
@@ -135,6 +151,7 @@ fn move_row(mv: &MoveSnapshot, index: usize, current: bool, style: MoveStyle) ->
         .bg(background)
         .text_size(px(theme.text.sm))
         .text_color(theme.palette.text)
+        .truncate()
         .child(label)
         .into_any_element()
 }

@@ -22,11 +22,11 @@ impl PlayEngineView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.resign_dialog {
+        if self.dialog.is_some() {
             if event.keystroke.key.as_str() == "escape" {
                 window.prevent_default();
                 cx.stop_propagation();
-                self.cancel_resign(window, cx);
+                self.cancel_dialog(window, cx);
             }
             return;
         }

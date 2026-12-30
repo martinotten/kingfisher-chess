@@ -1,15 +1,14 @@
-//! One configured side of the setup form: name, player, strength and clock.
+//! One configured side of the setup form: name, player and strength.
 
-use gpui::{Context, Div, SharedString, Stateful, div, prelude::*, px};
+use gpui::{Context, Div, Role, SharedString, Stateful, div, prelude::*, px};
 use kingfisher_app::play_engine::{
-    ClockForm, EngineChoice, PlayerForm, SetupEdit, SetupError, SideForm, SideSlot, StrengthKind,
+    ColourChoice, PlayerForm, SetupEdit, SideForm, SideSlot, StrengthKind,
 };
 
 use super::PlayEngineView;
-use super::render_setup::{Choice, edit_choice, field_error, input_wrap};
+use super::render_setup::{Choice, SetupState, edit_choice, field_feedback, input_wrap};
 use super::render_side_labels::{
-    clock_buttons, clock_field, clock_increment_id, clock_initial_id, field_label, name_input_id,
-    player_buttons, problem_at, side_field, side_heading, side_heading_row, side_slug,
+    field_label, name_input_id, side_field, side_heading, side_heading_row, side_slug,
     strength_kind_label, strength_slug, strength_value_label,
 };
 use crate::apply_theme::Theme;
@@ -20,8 +19,8 @@ use crate::translate_text::{Language, tr};
 pub(super) struct SideView<'a> {
     pub(super) slot: SideSlot,
     pub(super) side: &'a SideForm,
-    pub(super) problems: &'a [SetupError],
-    pub(super) engines: &'a [EngineChoice],
+    pub(super) colours: ColourChoice,
+    pub(super) state: &'a SetupState<'a>,
 }
 
 impl SideView<'_> {
@@ -39,7 +38,7 @@ impl PlayEngineView {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let slug = view.slug();
-        let heading = side_heading(language, view.slot);
+        let heading = side_heading(language, view.slot, view.colours);
         let debug_id = format!("play-side-{slug}");
         let mut card = div()
             .id(SharedString::from(debug_id.clone()))
@@ -57,7 +56,7 @@ impl PlayEngineView {
             .border_1()
             .border_color(theme.palette.border)
             .bg(theme.palette.panel)
-            .child(side_heading_row(language, view.slot, slug, theme))
+            .child(side_heading_row(language, view.slot, view.colours, theme))
             .child(input_wrap(
                 theme,
                 name_input_id(view.slot),
@@ -65,14 +64,12 @@ impl PlayEngineView {
                 self.inputs.side(view.slot).name.clone(),
             ));
         card = self.side_player(card, &view, cx);
-        if let Some(error) = problem_at(view.problems, side_field(view.slot)) {
-            card = card.child(field_error(language, theme, side_field(view.slot), error));
-        }
-        card = self.side_clock(card, &view, cx);
-        if let Some(error) = problem_at(view.problems, clock_field(view.slot)) {
-            card = card.child(field_error(language, theme, clock_field(view.slot), error));
-        }
-        card
+        card.child(field_feedback(
+            language,
+            theme,
+            side_field(view.slot),
+            view.state,
+        ))
     }
 
     fn side_player(
@@ -110,12 +107,12 @@ impl PlayEngineView {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let slug = view.slug();
-        if view.engines.is_empty() {
+        if view.state.engines.is_empty() {
             let none = tr!(language, "play.setup.engine.none");
             return div().flex().flex_col().child(
                 div()
                     .id(SharedString::from(format!("play-{slug}-engine-none")))
-                    .role(gpui::Role::Label)
+                    .role(Role::Label)
                     .aria_label(none)
                     .text_size(px(theme.text.xs))
                     .text_color(theme.palette.muted_text)
@@ -127,7 +124,7 @@ impl PlayEngineView {
             .flex_wrap()
             .gap(px(theme.spacing.xs))
             .child(field_label(theme, tr!(language, "play.setup.engine")));
-        for (index, choice) in view.engines.iter().enumerate() {
+        for (index, choice) in view.state.engines.iter().enumerate() {
             chips = chips.child(edit_choice(
                 cx,
                 Choice::new(
@@ -189,51 +186,39 @@ impl PlayEngineView {
         }
         area
     }
+}
 
-    fn side_clock(
-        &self,
-        mut card: Stateful<Div>,
-        view: &SideView<'_>,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let timed = matches!(view.side.clock, ClockForm::Timed { .. });
-        card = card.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(theme.spacing.xs))
-                .child(field_label(theme, tr!(language, "play.setup.clock")))
-                .child(clock_buttons(view.slot, timed, cx)),
-        );
-        if timed {
-            card = card.child(self.clock_fields(view.slot, cx));
-        }
-        card
-    }
-
-    fn clock_fields(&self, slot: SideSlot, cx: &mut Context<Self>) -> Div {
-        let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let side = self.inputs.side(slot);
-        div()
-            .flex()
-            .flex_row()
-            .gap(px(theme.spacing.sm))
-            .w_full()
-            .min_w(px(0.0))
-            .child(input_wrap(
-                theme,
-                clock_initial_id(slot),
-                tr!(language, "play.setup.clock.initial"),
-                side.clock_initial.clone(),
-            ))
-            .child(input_wrap(
-                theme,
-                clock_increment_id(slot),
-                tr!(language, "play.setup.clock.increment"),
-                side.clock_increment.clone(),
-            ))
-    }
+fn player_buttons(
+    view: &SideView<'_>,
+    theme: Theme,
+    language: Language,
+    cx: &mut Context<PlayEngineView>,
+) -> Div {
+    let slug = view.slug();
+    let engine = matches!(view.side.player, PlayerForm::Engine { .. });
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(theme.spacing.xs))
+        .child(edit_choice(
+            cx,
+            Choice::new(
+                format!("play-{slug}-person"),
+                tr!(language, "play.setup.player.person"),
+                !engine,
+            ),
+            SetupEdit::UsePerson(view.slot),
+        ))
+        .child(edit_choice(
+            cx,
+            Choice::new(
+                format!("play-{slug}-engine"),
+                tr!(language, "play.setup.player.engine"),
+                engine,
+            ),
+            SetupEdit::UseEngine {
+                side: view.slot,
+                binary: view.state.engines.first().map(|item| item.binary.clone()),
+            },
+        ))
 }

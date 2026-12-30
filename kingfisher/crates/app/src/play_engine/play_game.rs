@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::run_clock::{ClockTimes, Timestamp};
 use shakmaty::uci::UciMove;
-use shakmaty::{Color, Move};
+use shakmaty::{Color, Move, Position};
 use tokio::runtime::Handle;
 
 use crate::run_engine::{EngineLauncher, SearchRequest};
@@ -14,7 +14,7 @@ use tokio::sync::watch;
 
 use super::choose_random::RandomSource;
 use super::collect_events::GameEvents;
-use super::create_game::{WorkerSpawn, launch_sessions, prepare_start};
+use super::create_game::{PrepareStart, WorkerSpawn, launch_sessions, prepare_start};
 use super::describe_game::{
     BackgroundEvent, DrawReason, EngineFailureChoice, GameState, GameUpdate, SearchToken, Takeback,
 };
@@ -76,6 +76,61 @@ pub(super) struct PendingBook {
     pub(super) request: SearchRequest,
 }
 
+async fn close_launched(launched: super::create_game::Launched) {
+    if let Some(white) = launched.white {
+        super::run_engine_worker::close_session_bounded(white).await;
+    }
+    if let Some(black) = launched.black {
+        super::run_engine_worker::close_session_bounded(black).await;
+    }
+}
+
+struct PreparedStart {
+    core: GameCore,
+    launcher: Arc<dyn EngineLauncher>,
+    books: Arc<dyn OpeningBookFiles>,
+    runtime: Handle,
+    random: RandomSource,
+    launched: super::create_game::Launched,
+}
+
+async fn launch_start(
+    setup: GameSetup,
+    deps: PlayDeps,
+    cancel: &Cancel,
+) -> Result<PreparedStart, PlayError> {
+    setup.validate()?;
+    let PlayDeps {
+        launcher,
+        books,
+        runtime,
+        mut random,
+    } = deps;
+    let resolved = resolve_setup(setup, &mut random);
+    let content = prepare_start(PrepareStart {
+        resolved: &resolved,
+        runtime: &runtime,
+        books: Arc::clone(&books),
+        random: &mut random,
+        cancel,
+    })
+    .await?;
+    let core = GameCore::new(resolved, content)?;
+    let launched = launch_sessions(&core, &launcher, cancel).await?;
+    if cancel.is_cancelled() {
+        close_launched(launched).await;
+        return Err(PlayError::StartCancelled);
+    }
+    Ok(PreparedStart {
+        core,
+        launcher,
+        books,
+        runtime,
+        random,
+        launched,
+    })
+}
+
 impl PlayGame {
     /// Validates the setup, reads the book if needed and launches engines.
     ///
@@ -90,17 +145,32 @@ impl PlayGame {
         setup: GameSetup,
         deps: PlayDeps,
     ) -> Result<(Self, GameEvents), PlayError> {
-        setup.validate()?;
-        let PlayDeps {
+        let cancel = Cancel::new();
+        Self::prepare_with_cancel(setup, deps, &cancel).await
+    }
+
+    /// Prepares a game that can be cancelled while books or engines start.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`PlayGame::prepare`], or
+    /// [`PlayError::StartCancelled`].
+    pub async fn prepare_with_cancel(
+        setup: GameSetup,
+        deps: PlayDeps,
+        cancel: &Cancel,
+    ) -> Result<(Self, GameEvents), PlayError> {
+        if cancel.is_cancelled() {
+            return Err(PlayError::StartCancelled);
+        }
+        let PreparedStart {
+            core,
             launcher,
             books,
             runtime,
-            mut random,
-        } = deps;
-        let resolved = resolve_setup(setup, &mut random);
-        let content = prepare_start(&resolved, &runtime, Arc::clone(&books), &mut random).await?;
-        let core = GameCore::new(resolved, content)?;
-        let launched = launch_sessions(&core, &launcher).await?;
+            random,
+            launched,
+        } = launch_start(setup, deps, cancel).await?;
         let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
         let (lifecycle, lifecycle_rx) = tokio::sync::watch::channel(false);
         let spawn = WorkerSpawn {
@@ -140,9 +210,33 @@ impl PlayGame {
         deps: PlayDeps,
         now: Timestamp,
     ) -> Result<(Self, GameEvents), PlayError> {
-        let (mut game, events) = Self::prepare(setup, deps).await?;
+        let cancel = Cancel::new();
+        Self::start_with_cancel(setup, deps, now, &cancel).await
+    }
+
+    /// Prepares and begins a game that can be cancelled while starting.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`PlayGame::start`], or
+    /// [`PlayError::StartCancelled`].
+    pub async fn start_with_cancel(
+        setup: GameSetup,
+        deps: PlayDeps,
+        now: Timestamp,
+        cancel: &Cancel,
+    ) -> Result<(Self, GameEvents), PlayError> {
+        let (mut game, events) = Self::prepare_with_cancel(setup, deps, cancel).await?;
+        if cancel.is_cancelled() {
+            game.abort_start_closing().await;
+            return Err(PlayError::StartCancelled);
+        }
         game.begin(now)?;
         Ok((game, events))
+    }
+
+    async fn abort_start_closing(self) {
+        self.close().await;
     }
 
     /// Starts the clock and enters the first turn.
@@ -301,6 +395,59 @@ impl PlayGame {
     ) -> Result<GameUpdate, PlayError> {
         let result = self.core.resolve_engine_failure(choice, now)?;
         self.process_core_result(result, now)
+    }
+
+    /// The pending draw offer, if any.
+    pub fn draw_offer(&self) -> Option<Color> {
+        self.core.draw_offer
+    }
+
+    /// Offers a draw for the side to move.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed error when a draw offer is not allowed or pending.
+    pub fn offer_draw_now(&mut self, now: Timestamp) -> Result<GameUpdate, PlayError> {
+        let side = self.core.position.turn();
+        self.offer_draw(side, now)
+    }
+
+    /// Accepts the pending draw offer for the other side.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlayError::NoDrawOffer`] when no offer is pending.
+    pub fn accept_draw_now(&mut self, now: Timestamp) -> Result<GameUpdate, PlayError> {
+        let Some(by) = self.core.draw_offer else {
+            return Err(PlayError::NoDrawOffer);
+        };
+        self.accept_draw(!by, now)
+    }
+
+    /// Claims a draw for the side to move.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlayError::DrawNotClaimable`] when nothing can be claimed.
+    pub fn claim_draw_now(&mut self, now: Timestamp) -> Result<GameUpdate, PlayError> {
+        let side = self.core.position.turn();
+        self.claim_draw(side, now)
+    }
+
+    /// Resigns for the side that would resign from the board.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed error when the game is not active.
+    pub fn resign_now(&mut self, now: Timestamp) -> Result<GameUpdate, PlayError> {
+        let Some(side) = self.resign_side() else {
+            return Err(if matches!(self.state(), GameState::Over(_)) {
+                PlayError::GameOver
+            } else {
+                PlayError::NotStarted
+            });
+        };
+        self.resign(side, now)
     }
 
     /// Applies a background reply with the timestamp it arrived at.

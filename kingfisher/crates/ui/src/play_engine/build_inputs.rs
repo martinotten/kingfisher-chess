@@ -16,7 +16,7 @@ pub(super) enum FieldInput {
     FirstName,
     /// Strength value of the first engine.
     FirstStrength,
-    /// Base time of the first clock in seconds.
+    /// Base time of the first clock in minutes.
     FirstClockInitial,
     /// Increment of the first clock in seconds.
     FirstClockIncrement,
@@ -24,7 +24,7 @@ pub(super) enum FieldInput {
     SecondName,
     /// Strength value of the second engine.
     SecondStrength,
-    /// Base time of the second clock in seconds.
+    /// Base time of the second clock in minutes.
     SecondClockInitial,
     /// Increment of the second clock in seconds.
     SecondClockIncrement,
@@ -223,11 +223,11 @@ fn clock_initial_input(
     let (field, label) = match slot {
         SideSlot::First => (
             FieldInput::FirstClockInitial,
-            tr!(language, "play.setup.first_clock_initial"),
+            tr!(language, "play.setup.first_clock_minutes"),
         ),
         SideSlot::Second => (
             FieldInput::SecondClockInitial,
-            tr!(language, "play.setup.second_clock_initial"),
+            tr!(language, "play.setup.second_clock_minutes"),
         ),
     };
     make_input(
@@ -235,7 +235,7 @@ fn clock_initial_input(
         weak,
         field,
         InputText {
-            placeholder: tr!(language, "play.setup.clock.seconds_placeholder"),
+            placeholder: tr!(language, "play.setup.clock.minutes_placeholder"),
             label,
         },
     )
@@ -250,11 +250,11 @@ fn clock_increment_input(
     let (field, label) = match slot {
         SideSlot::First => (
             FieldInput::FirstClockIncrement,
-            tr!(language, "play.setup.first_clock_increment"),
+            tr!(language, "play.setup.first_clock_increment_seconds"),
         ),
         SideSlot::Second => (
             FieldInput::SecondClockIncrement,
-            tr!(language, "play.setup.second_clock_increment"),
+            tr!(language, "play.setup.second_clock_increment_seconds"),
         ),
     };
     make_input(
@@ -332,8 +332,8 @@ fn strength_value(form: &SetupForm, slot: SideSlot) -> String {
 fn clock_initial(form: &SetupForm, slot: SideSlot) -> String {
     match &form.side(slot).clock {
         ClockForm::Timed {
-            initial_seconds, ..
-        } => initial_seconds.clone(),
+            initial_minutes, ..
+        } => initial_minutes.clone(),
         ClockForm::Unlimited => String::new(),
     }
 }

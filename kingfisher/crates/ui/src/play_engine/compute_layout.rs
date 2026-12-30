@@ -1,4 +1,4 @@
-//! Board sizing, the stack breakpoint and the bounds probe of the play view.
+//! Board sizing, layout modes and the bounds probe of the play view.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -8,10 +8,17 @@ use gpui::{App, Bounds, Context, IntoElement, Pixels, WeakEntity, Window, canvas
 use super::PlayEngineView;
 use crate::apply_theme::Theme;
 
-/// Below this width the panel moves below the board.
+/// Below this width the panel moves below the board when height allows.
 pub(super) const STACK_BREAKPOINT: f32 = 900.0;
+/// Narrow width where the panel always goes below the board.
+const STACK_WIDTH: f32 = 600.0;
+/// Below this height the panel sits right with a narrow move list.
+pub(super) const SHORT_HEIGHT: f32 = 700.0;
 const PANEL_MIN_WIDTH: f32 = 320.0;
+pub(super) const NARROW_PANEL_WIDTH: f32 = 210.0;
 pub(super) const PLAYER_ROW_HEIGHT: f32 = 52.0;
+/// The board must keep at least this share of the smaller viewport side.
+pub(super) const BOARD_MIN_SHARE: f32 = 0.55;
 
 /// The measured outer size of the play view.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -22,22 +29,69 @@ pub(super) struct BoardLayout {
     pub height: f32,
     /// Whether the panel sits below the board.
     pub stacked: bool,
+    /// Whether the panel sits right with a narrow move list.
+    pub narrow: bool,
+}
+
+impl BoardLayout {
+    /// Chooses the layout mode for a viewport size.
+    pub(super) fn for_size(width: f32, height: f32) -> Self {
+        let short = height < SHORT_HEIGHT && width >= STACK_WIDTH;
+        let stacked = width < STACK_BREAKPOINT && !short;
+        Self {
+            width,
+            height,
+            stacked,
+            narrow: short,
+        }
+    }
+
+    pub(super) fn padding(self, theme: &Theme) -> f32 {
+        if self.stacked || self.narrow {
+            theme.spacing.md
+        } else {
+            theme.spacing.lg
+        }
+    }
+
+    pub(super) fn gap(self, theme: &Theme) -> f32 {
+        if self.narrow {
+            theme.spacing.sm
+        } else {
+            theme.spacing.lg
+        }
+    }
+
+    fn panel_width(self) -> f32 {
+        if self.narrow {
+            NARROW_PANEL_WIDTH
+        } else {
+            PANEL_MIN_WIDTH
+        }
+    }
 }
 
 /// Picks the largest square board that fits the layout.
 pub(super) fn board_side_for(layout: &BoardLayout, theme: &Theme) -> f32 {
-    if layout.stacked {
-        let outer = theme.spacing.md * 2.0;
-        let by_width = (layout.width - outer).max(160.0);
-        let by_height = (layout.height * 0.27).max(160.0);
-        by_width.min(by_height)
+    let padding = layout.padding(theme);
+    let outer = padding * 2.0;
+    let by_width = if layout.stacked {
+        (layout.width - outer).max(160.0)
     } else {
-        let outer = theme.spacing.lg * 2.0;
-        let by_width = (layout.width - PANEL_MIN_WIDTH - outer - theme.spacing.lg).max(200.0);
-        let overhead = outer + PLAYER_ROW_HEIGHT * 2.0 + theme.spacing.xs * 4.0;
-        let by_height = (layout.height - overhead).max(200.0);
-        by_width.min(by_height)
-    }
+        (layout.width - layout.panel_width() - layout.gap(theme) - outer).max(160.0)
+    };
+    let by_height = if layout.stacked {
+        f32::INFINITY
+    } else {
+        let overhead = PLAYER_ROW_HEIGHT * 2.0 + theme.spacing.xs * 2.0;
+        (layout.height - outer - overhead).max(160.0)
+    };
+    by_width.min(by_height).max(board_floor(layout, theme))
+}
+
+fn board_floor(layout: &BoardLayout, theme: &Theme) -> f32 {
+    let smaller = layout.width.min(layout.height);
+    (smaller * BOARD_MIN_SHARE).max(160.0_f32.max(theme.spacing.md * 2.0))
 }
 
 impl PlayEngineView {
@@ -48,11 +102,7 @@ impl PlayEngineView {
         cx: &mut Context<Self>,
     ) -> BoardLayout {
         let theme = Theme::current(cx);
-        let layout = BoardLayout {
-            width,
-            height,
-            stacked: width < STACK_BREAKPOINT,
-        };
+        let layout = BoardLayout::for_size(width, height);
         let side = board_side_for(&layout, &theme);
         if (self.board_side - side).abs() > 0.5 {
             self.board_side = side;
@@ -70,11 +120,7 @@ impl PlayEngineView {
         let height = own.map_or(f32::from(viewport.height), |bounds| {
             f32::from(bounds.size.height)
         });
-        BoardLayout {
-            width,
-            height,
-            stacked: width < STACK_BREAKPOINT,
-        }
+        BoardLayout::for_size(width, height)
     }
 
     pub(super) fn bounds_probe(&self, weak: WeakEntity<Self>) -> impl IntoElement {

@@ -46,6 +46,7 @@ mod resolve_setup;
 mod run_clock;
 mod run_engine_worker;
 mod run_game;
+mod run_tab;
 mod undo_moves;
 mod validate_form;
 mod validate_setup;
@@ -57,8 +58,8 @@ pub use collect_events::GameEvents;
 pub use compute_book_hash::polyglot_hash;
 pub use describe_clock::ClockFace;
 pub use describe_form::{
-    BookForm, ClockForm, ClockMode, PlayerForm, SetupEdit, SetupForm, SideForm, SideSlot,
-    StartForm, StartKind, StrengthForm, StrengthKind,
+    BookForm, ClockForm, ClockMode, ClockPreset, PlayerForm, SetupEdit, SetupForm, SideForm,
+    SideSlot, StartForm, StartKind, StrengthForm, StrengthKind,
 };
 pub use describe_game::{
     BackgroundEvent, BookFault, BookMove, BookReply, DrawReason, EngineFailure,
@@ -71,7 +72,7 @@ pub use describe_setup::{
 };
 pub use describe_snapshot::{
     EngineChoice, GameSnapshot, MoveSnapshot, PlayScreen, PlaySessionId, PlaySnapshot,
-    PlayerSnapshot,
+    PlayerSnapshot, SetupView, StartFailure, StartFailureReason, StartFailureReason as StartReason,
 };
 pub use error::{BookEntryProblem, BookError, PlayError, SetupError, SetupField, SetupProblem};
 pub use play_game::{PlayDeps, PlayGame};
@@ -82,6 +83,7 @@ pub use remember_settings::{
     StrengthSetting,
 };
 pub use run_clock::{ChessClock, ClockError, ClockTimes, Millis, Period, TimeControl, Timestamp};
+pub use run_tab::{PlayAction, PlayEffects, PlayFinished, PlayStart, PlayTab, StartedGame};
 
 #[cfg(test)]
 mod tests;

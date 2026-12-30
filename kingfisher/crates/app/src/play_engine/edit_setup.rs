@@ -1,12 +1,13 @@
-//! The editable setup form built from remembered settings and edited by fields.
+//! Edits and conversions of the editable setup form.
 
 use super::create_start;
-use super::describe_clock::format_seconds;
+use super::describe_clock::format_minutes;
 use super::describe_form::{
-    BookForm, ClockForm, ClockMode, PlayerForm, SetupEdit, SetupForm, SideForm, SideSlot,
-    StartForm, StartKind, StrengthForm, StrengthKind,
+    BookForm, ClockForm, ClockMode, ClockPreset, PlayerForm, SetupEdit, SetupForm, SideForm,
+    SideSlot, StartForm, StartKind, StrengthForm, StrengthKind,
 };
-use super::describe_setup::{GameSetup, StartChoice};
+use super::describe_setup::{ColourChoice, GameSetup, StartChoice};
+use super::describe_snapshot::EngineChoice;
 use super::error::SetupError;
 use super::remember_settings::{
     BookSettings, ClockSetting, PlaySettings, PlayerSetting, SideSettings, StrengthSetting,
@@ -29,19 +30,36 @@ impl SetupForm {
             second: side_from_settings(&settings.second),
             start: start_from_settings(&settings.start),
             book: book_from_settings(&settings.book),
+            different_clocks: settings.first.clock != settings.second.clock,
         }
+    }
+
+    /// Uses the first installed engine as the default second player.
+    pub fn with_installed_opponent(mut self, engines: &[EngineChoice]) -> Self {
+        if let Some(engine) = engines.first()
+            && matches!(self.second.player, PlayerForm::Person)
+        {
+            self.apply(SetupEdit::UseEngine {
+                side: SideSlot::Second,
+                binary: Some(engine.binary.clone()),
+            });
+        }
+        self
     }
 
     /// Applies one field edit.
     pub fn apply(&mut self, edit: SetupEdit) {
         match edit {
             SetupEdit::SetColours(colours) => self.colours = colours,
+            SetupEdit::SwapSides => self.swap_sides(),
             SetupEdit::SetSideName(slot, name) => self.side_mut(slot).name = name,
             SetupEdit::UsePerson(slot) => self.side_mut(slot).player = PlayerForm::Person,
             SetupEdit::UseEngine { side, binary } => self.use_engine(side, binary),
             SetupEdit::SetStrengthKind(slot, kind) => self.set_strength_kind(slot, kind),
             SetupEdit::SetStrengthValue(slot, value) => self.set_strength_value(slot, value),
             SetupEdit::SetClockMode(slot, mode) => self.set_clock_mode(slot, mode),
+            SetupEdit::SetClockPreset { side, preset } => self.set_clock_preset(side, preset),
+            SetupEdit::SetDifferentClocks(different) => self.set_different_clocks(different),
             SetupEdit::SetClockInitial(slot, value) => self.set_clock_initial(slot, value),
             SetupEdit::SetClockIncrement(slot, value) => self.set_clock_increment(slot, value),
             SetupEdit::SetStartKind(kind) => self.set_start_kind(kind),
@@ -64,9 +82,14 @@ impl SetupForm {
         }
     }
 
-    /// Every wrong field of the form, in display order.
+    /// Every wrong field of the form, ignoring currently installed engines.
     pub fn problems(&self) -> Vec<SetupError> {
-        super::validate_form::form_problems(self)
+        super::validate_form::form_problems(self, None)
+    }
+
+    /// Every wrong field including engines that are no longer installed.
+    pub fn problems_with(&self, engines: &[EngineChoice]) -> Vec<SetupError> {
+        super::validate_form::form_problems(self, Some(engines))
     }
 
     /// Builds the game setup or returns every wrong field.
@@ -75,12 +98,26 @@ impl SetupForm {
     ///
     /// Returns all field problems when any value is missing or wrong.
     pub fn setup(&self, date: String) -> Result<GameSetup, Vec<SetupError>> {
-        super::validate_form::form_setup(self, date)
+        super::validate_form::form_setup(self, date, None)
+    }
+
+    /// Builds the game setup against the installed engines and fills empty
+    /// engine names from the installed engine list.
+    ///
+    /// # Errors
+    ///
+    /// Returns all field problems including missing installed engines.
+    pub fn setup_for(
+        &self,
+        date: String,
+        engines: &[EngineChoice],
+    ) -> Result<GameSetup, Vec<SetupError>> {
+        super::validate_form::form_setup_for(self, date, engines)
     }
 
     /// The remembered settings when every field is valid.
     pub fn settings(&self) -> Option<PlaySettings> {
-        super::validate_form::form_settings(self)
+        super::validate_form::form_settings(self, None)
     }
 
     /// The side form an edit slot refers to.
@@ -98,24 +135,36 @@ impl SetupForm {
         }
     }
 
+    fn swap_sides(&mut self) {
+        match self.colours {
+            ColourChoice::FirstWhite => self.colours = ColourChoice::FirstBlack,
+            ColourChoice::FirstBlack => self.colours = ColourChoice::FirstWhite,
+            ColourChoice::Random => {
+                std::mem::swap(&mut self.first, &mut self.second);
+            }
+        }
+    }
+
     fn use_engine(&mut self, slot: SideSlot, binary: Option<EngineBinary>) {
         let side = self.side_mut(slot);
         if let PlayerForm::Engine {
             binary: current,
             options,
-            ..
+            strength,
         } = &mut side.player
         {
             if *current != binary {
                 *current = binary;
                 options.clear();
+                *strength = StrengthForm::for_clock(&side.clock);
             }
             return;
         }
+        let strength = StrengthForm::for_clock(&side.clock);
         side.player = PlayerForm::Engine {
             binary,
             options: Vec::new(),
-            strength: StrengthForm::default(),
+            strength,
         };
     }
 
@@ -144,24 +193,76 @@ impl SetupForm {
             }
             ClockMode::Timed => {}
         }
+        if !self.different_clocks {
+            self.copy_first_clock();
+            self.adjust_both_strengths();
+        } else {
+            self.adjust_engine_strength(slot);
+        }
+    }
+
+    fn adjust_both_strengths(&mut self) {
+        self.adjust_engine_strength(SideSlot::First);
+        self.adjust_engine_strength(SideSlot::Second);
+    }
+
+    fn adjust_engine_strength(&mut self, slot: SideSlot) {
+        let side = self.side_mut(slot);
+        let PlayerForm::Engine { strength, .. } = &mut side.player else {
+            return;
+        };
+        if strength.kind == StrengthKind::TimeControl && matches!(side.clock, ClockForm::Unlimited)
+        {
+            *strength = StrengthForm::for_clock(&side.clock);
+        }
+    }
+
+    fn set_clock_preset(&mut self, slot: SideSlot, preset: Option<ClockPreset>) {
+        let clock = match preset {
+            None => ClockForm::Unlimited,
+            Some(preset) => ClockForm::Timed {
+                initial_minutes: preset.minutes().to_string(),
+                increment_seconds: preset.increment_seconds().to_string(),
+            },
+        };
+        if self.different_clocks {
+            self.side_mut(slot).clock = clock;
+            self.adjust_engine_strength(slot);
+        } else {
+            self.first.clock = clock.clone();
+            self.second.clock = clock;
+            self.adjust_both_strengths();
+        }
     }
 
     fn set_clock_initial(&mut self, slot: SideSlot, value: String) {
-        if let ClockForm::Timed {
-            initial_seconds, ..
-        } = &mut self.side_mut(slot).clock
-        {
-            *initial_seconds = value;
+        if self.different_clocks {
+            set_initial_minutes(&mut self.side_mut(slot).clock, value);
+        } else {
+            set_initial_minutes(&mut self.first.clock, value.clone());
+            set_initial_minutes(&mut self.second.clock, value);
         }
     }
 
     fn set_clock_increment(&mut self, slot: SideSlot, value: String) {
-        if let ClockForm::Timed {
-            increment_seconds, ..
-        } = &mut self.side_mut(slot).clock
-        {
-            *increment_seconds = value;
+        if self.different_clocks {
+            set_increment_seconds(&mut self.side_mut(slot).clock, value);
+        } else {
+            set_increment_seconds(&mut self.first.clock, value.clone());
+            set_increment_seconds(&mut self.second.clock, value);
         }
+    }
+
+    fn set_different_clocks(&mut self, different: bool) {
+        self.different_clocks = different;
+        if !different {
+            self.copy_first_clock();
+            self.adjust_both_strengths();
+        }
+    }
+
+    fn copy_first_clock(&mut self) {
+        self.second.clock = self.first.clock.clone();
     }
 
     fn set_start_kind(&mut self, kind: StartKind) {
@@ -187,10 +288,28 @@ impl SetupForm {
     }
 }
 
+fn set_initial_minutes(clock: &mut ClockForm, value: String) {
+    if let ClockForm::Timed {
+        initial_minutes, ..
+    } = clock
+    {
+        *initial_minutes = value;
+    }
+}
+
+fn set_increment_seconds(clock: &mut ClockForm, value: String) {
+    if let ClockForm::Timed {
+        increment_seconds, ..
+    } = clock
+    {
+        *increment_seconds = value;
+    }
+}
+
 pub(super) fn default_timed_form() -> ClockForm {
     ClockForm::Timed {
-        initial_seconds: format_seconds(Millis(180_000)),
-        increment_seconds: format_seconds(Millis(2_000)),
+        initial_minutes: "3".into(),
+        increment_seconds: "2".into(),
     }
 }
 
@@ -198,7 +317,7 @@ fn default_strength_value(kind: StrengthKind) -> &'static str {
     match kind {
         StrengthKind::TimeControl | StrengthKind::Depth => "24",
         StrengthKind::Nodes => "1000000",
-        StrengthKind::MoveTime => "1000",
+        StrengthKind::MoveTime => "1",
     }
 }
 
@@ -237,7 +356,7 @@ fn strength_form(strength: StrengthSetting) -> StrengthForm {
         },
         StrengthSetting::MoveTimeMillis(millis) => StrengthForm {
             kind: StrengthKind::MoveTime,
-            value: millis.to_string(),
+            value: super::describe_clock::format_seconds(Millis(millis)),
         },
     }
 }
@@ -249,8 +368,8 @@ fn clock_from_settings(clock: ClockSetting) -> ClockForm {
             initial_millis,
             increment_millis,
         } => ClockForm::Timed {
-            initial_seconds: format_seconds(Millis(initial_millis)),
-            increment_seconds: format_seconds(Millis(increment_millis)),
+            initial_minutes: format_minutes(Millis(initial_millis)),
+            increment_seconds: super::describe_clock::format_seconds(Millis(increment_millis)),
         },
     }
 }

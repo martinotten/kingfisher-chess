@@ -1,11 +1,11 @@
-//! Access closures, actions and leaving events of the play view.
+//! Access closures and events of the play view.
 
 use std::rc::Rc;
 
 use gpui::App;
-use kingfisher_app::play_engine::{EngineFailureChoice, PlayError, PlaySnapshot, SetupEdit};
-use shakmaty::uci::UciMove;
-use shakmaty::{Color, Move};
+use kingfisher_app::play_engine::{PlayError, PlaySnapshot};
+
+pub use kingfisher_app::play_engine::PlayAction;
 
 /// Events the play view reports to its owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,35 +14,6 @@ pub enum PlayEvent {
     OpenAnalysis,
     /// The user asked to install an engine.
     InstallEngine,
-}
-
-/// One change the play view asks its owner to perform.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PlayAction {
-    /// Edit the setup form.
-    EditSetup(SetupEdit),
-    /// Start the prepared game.
-    StartGame,
-    /// Play a person's move.
-    PlayMove(Move),
-    /// Queue a premove for the side not to move.
-    QueuePremove(UciMove),
-    /// Remove the queued premove.
-    CancelPremove,
-    /// Take back the last move.
-    TakeBack,
-    /// Resign for the given side.
-    Resign(Color),
-    /// Abort the game.
-    Abort,
-    /// Decide after an engine failure.
-    ResolveFailure(EngineFailureChoice),
-    /// Let the running clock reach the current time.
-    Tick,
-    /// Flip the board.
-    Flip,
-    /// Start a rematch with the same settings.
-    PlayAgain,
 }
 
 type PlayReader = Rc<dyn Fn(&App) -> Option<PlaySnapshot>>;

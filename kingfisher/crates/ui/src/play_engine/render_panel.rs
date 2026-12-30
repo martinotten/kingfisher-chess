@@ -6,8 +6,10 @@ use shakmaty::Color;
 
 use super::PlayEngineView;
 use super::build_commands::{CommandId, command_slug};
+use super::compute_layout::{BoardLayout, NARROW_PANEL_WIDTH};
 use super::translate_errors::{
-    engine_failure_text, play_error_problem, result_outcome_text, result_reason_text,
+    draw_reason_text, engine_failure_text, play_error_problem, result_outcome_text,
+    result_reason_text,
 };
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::report_problem::{Notice, Problem, aria_label, render_notice};
@@ -17,7 +19,7 @@ impl PlayEngineView {
     pub(super) fn render_panel(
         &self,
         game: &GameSnapshot,
-        stacked: bool,
+        layout: BoardLayout,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
@@ -29,7 +31,6 @@ impl PlayEngineView {
             .aria_label(tr!(language, "play.game.label"))
             .flex()
             .flex_col()
-            .min_w(px(320.0))
             .min_h(px(0.0))
             .gap(px(theme.spacing.xs))
             .p(px(theme.spacing.sm))
@@ -37,11 +38,13 @@ impl PlayEngineView {
             .border_1()
             .border_color(theme.palette.border)
             .bg(theme.palette.panel);
-        if stacked {
-            panel = panel.flex_none();
+        panel = if layout.stacked {
+            panel.flex_none().w_full().min_w(px(0.0))
+        } else if layout.narrow {
+            panel.w(px(NARROW_PANEL_WIDTH)).flex_none().h_full()
         } else {
-            panel = panel.flex_1().h_full();
-        }
+            panel.flex_1().min_w(px(320.0)).h_full()
+        };
         if let Some(error) = self.render_action_error(cx) {
             panel = panel.child(error);
         }
@@ -50,7 +53,35 @@ impl PlayEngineView {
         if let Some(premove) = self.render_premove(game, cx) {
             panel = panel.child(premove);
         }
-        panel.child(self.render_moves(game, stacked, cx))
+        if let Some(offer) = self.render_draw_offer(game, cx) {
+            panel = panel.child(offer);
+        }
+        panel.child(self.render_moves(game, layout.stacked, cx))
+    }
+
+    fn render_draw_offer(
+        &self,
+        game: &GameSnapshot,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let by = game.draw_offer?;
+        let theme = Theme::current(cx);
+        let language = Language::current(cx);
+        let side = tr_args!(
+            language,
+            "play.draw.offered",
+            "side" => super::translate_errors::colour_name(language, by)
+        );
+        Some(
+            div()
+                .id("play-draw-offer")
+                .debug_selector(|| "play-draw-offer".to_owned())
+                .role(Role::Status)
+                .aria_label(side.clone())
+                .text_size(px(theme.text.sm))
+                .text_color(theme.palette.muted_text)
+                .child(side),
+        )
     }
 
     fn render_action_error(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -230,21 +261,67 @@ impl PlayEngineView {
             .items_center()
             .gap(px(theme.spacing.xs))
             .w_full();
-        let active = game.resign_side.is_some();
-        if active {
-            actions = actions
-                .child(self.command_button(CommandId::TakeBack, ButtonKind::Secondary, cx))
-                .child(self.command_button(CommandId::Resign, ButtonKind::Secondary, cx))
-                .child(self.command_button(CommandId::Abort, ButtonKind::Secondary, cx));
-            if game.premove.is_some() {
-                actions = actions.child(self.command_button(
-                    CommandId::CancelPremove,
-                    ButtonKind::Secondary,
-                    cx,
-                ));
-            }
+        if game.resign_side.is_some() {
+            actions = self.render_active_actions(actions, game, cx);
         }
         actions.child(self.command_button(CommandId::Flip, ButtonKind::Quiet, cx))
+    }
+
+    fn render_active_actions(
+        &self,
+        mut actions: Stateful<Div>,
+        game: &GameSnapshot,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        actions = actions
+            .child(self.command_button(CommandId::TakeBack, ButtonKind::Secondary, cx))
+            .child(self.command_button(CommandId::Resign, ButtonKind::Secondary, cx))
+            .child(self.command_button(CommandId::Abort, ButtonKind::Secondary, cx));
+        if let Some(reason) = game.claimable_draw {
+            actions = actions.child(self.claim_draw_button(reason, cx));
+        }
+        if game.can_offer_draw {
+            actions =
+                actions.child(self.command_button(CommandId::OfferDraw, ButtonKind::Secondary, cx));
+        }
+        if game.draw_offer.is_some() {
+            actions = actions.child(self.command_button(
+                CommandId::AcceptDraw,
+                ButtonKind::Secondary,
+                cx,
+            ));
+        }
+        if game.premove.is_some() {
+            actions = actions.child(self.command_button(
+                CommandId::CancelPremove,
+                ButtonKind::Secondary,
+                cx,
+            ));
+        }
+        actions
+    }
+
+    fn claim_draw_button(
+        &self,
+        reason: kingfisher_app::play_engine::DrawReason,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let language = Language::current(cx);
+        let reason = draw_reason_text(language, reason);
+        let label = tr_args!(
+            language,
+            "play.action.claim_draw_reason",
+            "reason" => reason
+        );
+        Button::new(
+            format!("play-{}", command_slug(CommandId::ClaimDraw)),
+            label,
+            ButtonKind::Secondary,
+        )
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.execute_command(CommandId::ClaimDraw, window, cx);
+        }))
+        .render(cx)
     }
 
     fn command_button(

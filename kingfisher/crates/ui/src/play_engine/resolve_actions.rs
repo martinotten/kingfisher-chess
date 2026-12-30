@@ -2,15 +2,15 @@
 
 use gpui::{App, Context, WeakEntity, Window};
 use kingfisher_app::play_engine::{
-    EngineChoice, EngineFailureChoice, GameState, PlayScreen, PlayerForm, SetupEdit, SetupError,
-    SetupField, SetupForm, SetupProblem, SideSlot,
+    EngineFailureChoice, GameState, PlayAction, PlayScreen, SetupEdit,
 };
 use shakmaty::uci::UciMove;
 
+use super::ConfirmDialog;
 use super::PlayEngineView;
 use super::build_commands::CommandId;
 use super::build_inputs::{FieldInput, edit_for};
-use super::connect_play::{PlayAction, PlayEvent};
+use super::connect_play::PlayEvent;
 use crate::enter_move::Intent;
 use crate::translate_text::Language;
 
@@ -92,50 +92,15 @@ impl PlayEngineView {
     }
 
     pub(super) fn start_game(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(snapshot) = self.snapshot.clone() else {
-            return;
-        };
-        let PlayScreen::Setup(ref form) = snapshot.screen else {
-            return;
-        };
-        if !self.setup_problems(form, &snapshot.engines).is_empty() {
-            self.show_start_summary = true;
-            cx.notify();
+        let on_setup = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| matches!(snapshot.screen, PlayScreen::Setup(_)));
+        if !on_setup {
             return;
         }
-        self.show_start_summary = false;
+        self.show_start_summary = true;
         self.send_action(&PlayAction::StartGame, cx);
-    }
-
-    pub(super) fn setup_problems(
-        &self,
-        form: &SetupForm,
-        engines: &[EngineChoice],
-    ) -> Vec<SetupError> {
-        let mut problems = form.problems();
-        for slot in [SideSlot::First, SideSlot::Second] {
-            let PlayerForm::Engine {
-                binary: Some(binary),
-                ..
-            } = &form.side(slot).player
-            else {
-                continue;
-            };
-            if engines.iter().any(|choice| &choice.binary == binary) {
-                continue;
-            }
-            let field = match slot {
-                SideSlot::First => SetupField::FirstPlayer,
-                SideSlot::Second => SetupField::SecondPlayer,
-            };
-            if !problems.iter().any(|error| error.field == field) {
-                problems.push(SetupError {
-                    field,
-                    problem: SetupProblem::EmptyEnginePath,
-                });
-            }
-        }
-        problems
     }
 
     pub(super) fn execute_command(
@@ -150,11 +115,15 @@ impl PlayEngineView {
         }
         match id {
             CommandId::StartGame => self.start_game(window, cx),
+            CommandId::CancelStart => self.send_action(&PlayAction::CancelStart, cx),
             CommandId::InstallEngine => self.emit_event(PlayEvent::InstallEngine, cx),
             CommandId::Flip => self.run_game_action(&PlayAction::Flip, window, cx),
             CommandId::TakeBack => self.run_game_action(&PlayAction::TakeBack, window, cx),
-            CommandId::Resign => self.open_resign(window, cx),
-            CommandId::Abort => self.run_game_action(&PlayAction::Abort, window, cx),
+            CommandId::Resign => self.open_dialog(ConfirmDialog::Resign, window, cx),
+            CommandId::Abort => self.execute_abort(window, cx),
+            CommandId::OfferDraw => self.open_dialog(ConfirmDialog::DrawOffer, window, cx),
+            CommandId::AcceptDraw => self.run_game_action(&PlayAction::AcceptDraw, window, cx),
+            CommandId::ClaimDraw => self.run_game_action(&PlayAction::ClaimDraw, window, cx),
             CommandId::CancelPremove => {
                 self.run_game_action(&PlayAction::CancelPremove, window, cx);
             }
@@ -175,6 +144,22 @@ impl PlayEngineView {
                 );
             }
         }
+    }
+
+    fn execute_abort(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let asks = self.abort_asks();
+        if asks {
+            self.open_dialog(ConfirmDialog::Abort, window, cx);
+        } else {
+            self.run_game_action(&PlayAction::Abort, window, cx);
+        }
+    }
+
+    fn abort_asks(&self) -> bool {
+        matches!(
+            self.snapshot.as_ref().map(|item| &item.screen),
+            Some(PlayScreen::Game(game)) if game.abort_asks
+        )
     }
 
     fn run_game_action(

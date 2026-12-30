@@ -312,7 +312,12 @@ pub(super) async fn launch_configured(
     cancel: &Cancel,
 ) -> Result<Box<dyn EngineSession>, EngineError> {
     let mut session = launcher.launch(binary.clone(), cancel.clone()).await?;
-    match session.configure(options).await {
+    let configured = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(EngineError::Cancelled),
+        result = session.configure(options) => result,
+    };
+    match configured {
         Ok(()) => Ok(session),
         Err(error) => {
             close_session_bounded(session).await;

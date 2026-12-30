@@ -18,8 +18,12 @@ impl PlayEngineView {
             return;
         };
         let state = board_state(game, self.board_side);
+        if self.board_state.as_ref() == Some(&state) {
+            return;
+        }
         self.board
-            .update(cx, |board, cx| board.set_state(state, cx));
+            .update(cx, |board, cx| board.set_state(state.clone(), cx));
+        self.board_state = Some(state);
     }
 
     /// Moves keyboard focus to the board while a game is shown.
