@@ -171,12 +171,11 @@ fn start_kind_buttons(kind: StartKind, cx: &mut Context<PlayEngineView>) -> Div 
 }
 
 fn toggle_book(weak: &WeakEntity<PlayEngineView>, enabled: bool, app: &mut App) {
-    let Some(view) = weak.upgrade() else {
-        return;
-    };
-    view.update(app, |view, cx| {
-        view.apply_edit(SetupEdit::SetBookEnabled(enabled), cx);
-    });
+    if let Some(view) = weak.upgrade() {
+        view.update(app, |view, cx| {
+            view.apply_edit(SetupEdit::SetBookEnabled(enabled), cx);
+        });
+    }
 }
 
 fn start_summary(problems: &[SetupError], language: Language, theme: Theme) -> Stateful<Div> {
@@ -267,12 +266,11 @@ pub(super) fn engines_banner(
         ButtonKind::Secondary,
     )
     .on_click(move |_, _, app| {
-        let Some(view) = weak.upgrade() else {
-            return;
-        };
-        view.update(app, |view, cx| {
-            view.emit_event(super::PlayEvent::InstallEngine, cx);
-        });
+        if let Some(view) = weak.upgrade() {
+            view.update(app, |view, cx| {
+                view.emit_event(super::PlayEvent::InstallEngine, cx);
+            });
+        }
     })
     .render(cx);
     Some(

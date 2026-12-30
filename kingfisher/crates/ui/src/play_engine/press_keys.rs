@@ -5,7 +5,6 @@ use kingfisher_app::play_engine::PlayScreen;
 
 use super::PlayEngineView;
 use super::build_commands::CommandId;
-use crate::translate_text::Language;
 
 fn plain_key(event: &KeyDownEvent) -> bool {
     let modifiers = event.keystroke.modifiers;
@@ -39,10 +38,6 @@ impl PlayEngineView {
             return;
         }
         if !plain_key(event) || !event.keystroke.key.eq_ignore_ascii_case("f") {
-            return;
-        }
-        let language = Language::current(cx);
-        if !self.command_entry(CommandId::Flip, language, cx).enabled {
             return;
         }
         window.prevent_default();

@@ -165,19 +165,18 @@ impl PlayGame {
             let Some(node) = tree.node(id) else {
                 continue;
             };
-            let Some(parent) = node.parent().and_then(|parent| tree.node(parent)) else {
-                continue;
-            };
             let Some(Step::Move(mv)) = node.step() else {
                 continue;
             };
-            let position = parent.position();
-            moves.push(MoveSnapshot {
-                side: position.turn(),
-                number: position.fullmoves().get(),
-                san: SanPlus::from_move(position.clone(), mv).to_string(),
-            });
-            last_move = mv.from().map(|from| (from, mv.to()));
+            if let Some(parent) = node.parent().and_then(|parent| tree.node(parent)) {
+                let position = parent.position();
+                moves.push(MoveSnapshot {
+                    side: position.turn(),
+                    number: position.fullmoves().get(),
+                    san: SanPlus::from_move(position.clone(), mv).to_string(),
+                });
+                last_move = mv.from().map(|from| (from, mv.to()));
+            }
         }
         (moves, last_move)
     }

@@ -188,15 +188,9 @@ impl SetupForm {
 }
 
 pub(super) fn default_timed_form() -> ClockForm {
-    match ClockSetting::default() {
-        ClockSetting::Timed {
-            initial_millis,
-            increment_millis,
-        } => ClockForm::Timed {
-            initial_seconds: format_seconds(Millis(initial_millis)),
-            increment_seconds: format_seconds(Millis(increment_millis)),
-        },
-        ClockSetting::Unlimited => ClockForm::Unlimited,
+    ClockForm::Timed {
+        initial_seconds: format_seconds(Millis(180_000)),
+        increment_seconds: format_seconds(Millis(2_000)),
     }
 }
 

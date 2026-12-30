@@ -105,7 +105,7 @@ pub(super) fn field_error(
         .child(text)
 }
 
-fn field_slug(field: SetupField) -> &'static str {
+pub(super) fn field_slug(field: SetupField) -> &'static str {
     match field {
         SetupField::FirstPlayer => "first-player",
         SetupField::SecondPlayer => "second-player",

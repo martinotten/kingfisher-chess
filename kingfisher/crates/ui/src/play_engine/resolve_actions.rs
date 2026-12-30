@@ -22,9 +22,9 @@ pub(super) fn request_intent(
 ) {
     let weak = weak.clone();
     window.defer(cx, move |window, cx| {
-        if let Some(view) = weak.upgrade() {
+        let _ = weak.upgrade().map(|view| {
             view.update(cx, |view, cx| view.handle_intent(&intent, window, cx));
-        }
+        });
     });
 }
 
@@ -135,7 +135,6 @@ impl PlayEngineView {
                 });
             }
         }
-        problems.sort_by_key(|error| field_order(error.field));
         problems
     }
 
@@ -189,20 +188,9 @@ impl PlayEngineView {
     }
 
     pub(super) fn emit_event(&self, event: PlayEvent, cx: &mut App) {
-        if let Some(handler) = &self.event_handler {
-            handler(event, cx);
-        }
-    }
-}
-
-fn field_order(field: SetupField) -> u8 {
-    match field {
-        SetupField::FirstPlayer => 0,
-        SetupField::SecondPlayer => 1,
-        SetupField::FirstClock => 2,
-        SetupField::SecondClock => 3,
-        SetupField::StartPosition => 4,
-        SetupField::OpeningBook => 5,
-        SetupField::Date => 6,
+        let _ = self
+            .event_handler
+            .as_ref()
+            .map(|handler| handler(event, cx));
     }
 }

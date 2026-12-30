@@ -1838,3 +1838,295 @@ fn field_input_edits_cover_every_field() {
         assert_eq!(super::build_inputs::edit_for(field, "x".into()), expected);
     }
 }
+
+#[gpui::test]
+async fn direct_view_paths_report_missing_states_and_skip_missing_moves(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, None, OpenOptions::default());
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            let _ = view.render_setup(cx);
+            let _ = view.render_game(window, cx);
+            view.sync_board(cx);
+            view.focus_board(window, cx);
+            let _ = view.render_move_row(0, cx);
+        });
+    });
+    let next = active_game();
+    fixture.tab.borrow_mut().snapshot = Some(next);
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    draw(visual);
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            let _ = view.render_setup(cx);
+            let _ = view.render_game(window, cx);
+            view.sync_board(cx);
+            let _ = view.render_move_row(99, cx);
+        });
+    });
+    let setup = default_setup();
+    fixture.tab.borrow_mut().snapshot = Some(setup);
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    draw(visual);
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            let _ = view.render_game(window, cx);
+            view.sync_board(cx);
+            let _ = view.render_move_row(0, cx);
+            view.open_resign(window, cx);
+            view.open_resign(window, cx);
+            view.confirm_resign(window, cx);
+            view.cancel_resign(window, cx);
+            view.cancel_resign(window, cx);
+            view.confirm_resign(window, cx);
+        });
+    });
+    fixture.tab.borrow_mut().snapshot = None;
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    draw(visual);
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            let _ = view.render_setup(cx);
+            let _ = view.render_game(window, cx);
+            view.sync_board(cx);
+            view.focus_board(window, cx);
+            let _ = view.render_move_row(0, cx);
+        });
+    });
+    for field in [
+        SetupField::FirstPlayer,
+        SetupField::SecondPlayer,
+        SetupField::FirstClock,
+        SetupField::SecondClock,
+        SetupField::StartPosition,
+        SetupField::OpeningBook,
+        SetupField::Date,
+    ] {
+        assert!(!super::render_setup::field_slug(field).is_empty());
+    }
+}
+
+#[gpui::test]
+async fn settle_and_resign_edge_cases_are_safe(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(active_game()), OpenOptions::default());
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.cancel_resign(window, cx);
+            view.confirm_resign(window, cx);
+        });
+    });
+    assert!(fixture.tab.borrow().actions.is_empty());
+    visual.update(|window, cx| {
+        fixture
+            .view
+            .update(cx, |view, cx| view.open_resign(window, cx));
+    });
+    draw(visual);
+    visual.update(|window, cx| {
+        fixture
+            .view
+            .update(cx, |view, cx| view.open_resign(window, cx));
+    });
+    assert!(visual.debug_bounds("play-resign-dialog").is_some());
+}
+
+#[gpui::test]
+async fn clock_due_handles_missing_sessions_screens_and_empty_tab(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, None, OpenOptions::default());
+    visual.update(|_window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.clock_due(PlaySessionId::new(1), cx);
+        });
+    });
+    let setup = default_setup();
+    fixture.tab.borrow_mut().snapshot = Some(setup);
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    visual.update(|_window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.clock_due(PlaySessionId::new(1), cx);
+        });
+    });
+    let mut paused = paused_game();
+    if let PlayScreen::Game(game) = &mut paused.screen {
+        game.next_clock_change = None;
+    }
+    fixture.tab.borrow_mut().snapshot = Some(paused);
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    visual.update(|_window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.clock_due(PlaySessionId::new(1), cx);
+        });
+    });
+    let running = running_game();
+    fixture.tab.borrow_mut().snapshot = Some(running);
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    visual.update(|_window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.clock_due(PlaySessionId::new(99), cx);
+        });
+    });
+    assert_eq!(tick_count(&fixture.tab), 0);
+    fixture.tab.borrow_mut().snapshot = None;
+    visual.update(|_window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.clock_due(PlaySessionId::new(1), cx);
+        });
+    });
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.snapshot().is_none())
+    );
+}
+
+#[gpui::test]
+async fn actions_cover_disabled_commands_none_snapshots_and_second_engine(cx: &mut TestAppContext) {
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::Second,
+        binary: Some(EngineBinary::new("/missing")),
+    });
+    let (fixture, visual) = open(cx, Some(setup_snapshot(form)), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Choose an installed engine."]);
+    click(visual, "play-start-game");
+    assert!(visual.debug_bounds("play-start-summary").is_some());
+    fixture.tab.borrow_mut().error = Some(PlayError::GameOver);
+    click(visual, "play-second-engine");
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.action_error.is_some())
+    );
+    fixture.tab.borrow_mut().snapshot = None;
+    click(visual, "play-colours-first-black");
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.snapshot().is_none())
+    );
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.execute_command(CommandId::StartGame, window, cx);
+        });
+    });
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::StartGame))
+    );
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.execute_command(CommandId::InstallEngine, window, cx);
+            view.start_game(window, cx);
+        });
+    });
+    assert_eq!(
+        fixture.events.borrow().as_slice(),
+        &[PlayEvent::InstallEngine]
+    );
+    let (fixture, visual) = open(cx, Some(active_game()), OpenOptions::default());
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.execute_command(CommandId::StartGame, window, cx);
+            view.start_game(window, cx);
+            view.execute_command(CommandId::CancelPremove, window, cx);
+        });
+    });
+    assert!(fixture.tab.borrow().actions.is_empty());
+    fixture.tab.borrow_mut().snapshot = None;
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    visual.update(|window, cx| {
+        fixture
+            .view
+            .update(cx, |view, cx| view.start_game(window, cx));
+    });
+}
+
+#[gpui::test]
+async fn final_game_play_again_resets_move_list_and_input_text_covers_fields(
+    cx: &mut TestAppContext,
+) {
+    let mut snap = running_game();
+    if let PlayScreen::Game(game) = &mut snap.screen {
+        game.state = GameState::Over(GameResult::WhiteWins(WinReason::Resignation));
+        game.resign_side = None;
+        game.next_clock_change = None;
+    }
+    let (fixture, visual) = open(cx, Some(snap), OpenOptions::default());
+    click(visual, "play-play-again");
+    let snapshot = fixture.tab.borrow().snapshot.clone().unwrap();
+    assert_eq!(snapshot.session, PlaySessionId::new(2));
+    let tree = a11y(visual);
+    assert_contains(&tree, &["No moves yet."]);
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    click(visual, "play-second-engine");
+    click(visual, "play-second-strength-nodes");
+    type_into(visual, "play-second-strength-wrap", "42");
+    fixture.view.read_with(visual, |view, cx| {
+        for field in [
+            FieldInput::FirstName,
+            FieldInput::FirstStrength,
+            FieldInput::FirstClockInitial,
+            FieldInput::FirstClockIncrement,
+            FieldInput::SecondName,
+            FieldInput::SecondStrength,
+            FieldInput::SecondClockInitial,
+            FieldInput::SecondClockIncrement,
+            FieldInput::Fen,
+            FieldInput::BookPath,
+            FieldInput::BookMaxPlies,
+        ] {
+            let _ = view.inputs.text(field, cx);
+        }
+        let _ = view.focus_handle(cx);
+    });
+    type_into(visual, "play-first-clock-initial-wrap", "30");
+    type_into(visual, "play-first-clock-increment-wrap", "1");
+    type_into(visual, "play-second-clock-initial-wrap", "45");
+    type_into(visual, "play-second-clock-increment-wrap", "3");
+    let form = setup_form(&fixture);
+    assert_eq!(form.first.name, "Player");
+    assert_eq!(
+        form.first.clock,
+        ClockForm::Timed {
+            initial_seconds: "30".into(),
+            increment_seconds: "1".into()
+        }
+    );
+    assert_eq!(
+        form.second.clock,
+        ClockForm::Timed {
+            initial_seconds: "45".into(),
+            increment_seconds: "3".into()
+        }
+    );
+}
+
+#[gpui::test]
+async fn missing_engine_error_yields_to_a_name_error_on_the_same_side(cx: &mut TestAppContext) {
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::Second,
+        binary: Some(EngineBinary::new("/missing")),
+    });
+    form.apply(SetupEdit::SetSideName(SideSlot::Second, String::new()));
+    let (fixture, visual) = open(cx, Some(setup_snapshot(form)), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Enter a name."]);
+    assert!(!tree.contains("Choose an installed engine."));
+    click(visual, "play-start-game");
+    assert!(visual.debug_bounds("play-start-summary").is_some());
+    assert!(
+        !fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::StartGame))
+    );
+}

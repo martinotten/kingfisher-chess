@@ -45,9 +45,7 @@ impl PlayEngineView {
         if let Some(error) = self.render_action_error(cx) {
             panel = panel.child(error);
         }
-        if let Some(status) = self.render_status(game, cx) {
-            panel = panel.child(status);
-        }
+        panel = panel.child(self.render_status(game, cx));
         panel = panel.child(self.render_actions(game, cx));
         if let Some(premove) = self.render_premove(game, cx) {
             panel = panel.child(premove);
@@ -94,7 +92,7 @@ impl PlayEngineView {
         )
     }
 
-    fn render_status(&self, game: &GameSnapshot, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    fn render_status(&self, game: &GameSnapshot, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         match &game.state {
@@ -103,9 +101,9 @@ impl PlayEngineView {
                 paused: Some(failure),
             } => {
                 let name = side_name(game, *side);
-                Some(self.render_failure(&name, failure, cx))
+                self.render_failure(&name, failure, cx)
             }
-            GameState::Over(result) => Some(self.render_result(*result, game, cx)),
+            GameState::Over(result) => self.render_result(*result, game, cx),
             other => {
                 let text = match other {
                     GameState::SettingUp => tr!(language, "play.status.setting_up").to_owned(),
@@ -124,16 +122,14 @@ impl PlayEngineView {
                     }
                     | GameState::Over(_) => String::new(),
                 };
-                Some(
-                    div()
-                        .id("play-status")
-                        .debug_selector(|| "play-status".to_owned())
-                        .role(Role::Status)
-                        .aria_label(text.clone())
-                        .text_size(px(theme.text.md))
-                        .text_color(theme.palette.text)
-                        .child(text),
-                )
+                div()
+                    .id("play-status")
+                    .debug_selector(|| "play-status".to_owned())
+                    .role(Role::Status)
+                    .aria_label(text.clone())
+                    .text_size(px(theme.text.md))
+                    .text_color(theme.palette.text)
+                    .child(text)
             }
         }
     }

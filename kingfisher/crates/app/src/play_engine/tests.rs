@@ -5021,3 +5021,183 @@ async fn rematch_keeps_settings_and_swaps_random_colours() {
         game.close().await;
     }
 }
+
+#[test]
+fn form_defaults_and_all_remembered_strength_and_clock_kinds_convert() {
+    let side = SideForm::default();
+    assert_eq!(side.name, "Player");
+    assert_eq!(side.player, PlayerForm::Person);
+    assert_eq!(
+        side.clock,
+        ClockForm::Timed {
+            initial_seconds: "180".into(),
+            increment_seconds: "2".into()
+        }
+    );
+    let strength = StrengthForm::default();
+    assert_eq!(strength.kind, StrengthKind::Depth);
+    assert_eq!(strength.value, "24");
+    for (stored, kind, value, unlimited) in [
+        (
+            StrengthSetting::TimeControl,
+            StrengthKind::TimeControl,
+            "",
+            false,
+        ),
+        (StrengthSetting::Depth(12), StrengthKind::Depth, "12", true),
+        (
+            StrengthSetting::Nodes(5000),
+            StrengthKind::Nodes,
+            "5000",
+            true,
+        ),
+        (
+            StrengthSetting::MoveTimeMillis(750),
+            StrengthKind::MoveTime,
+            "750",
+            true,
+        ),
+    ] {
+        let clock = if unlimited {
+            ClockSetting::Unlimited
+        } else {
+            ClockSetting::Timed {
+                initial_millis: 60_000,
+                increment_millis: 0,
+            }
+        };
+        let settings = PlaySettings {
+            first: SideSettings {
+                name: "Engine".into(),
+                player: PlayerSetting::Engine {
+                    binary: EngineBinary::new("/engine"),
+                    options: Vec::new(),
+                    strength: stored,
+                },
+                clock,
+            },
+            start: StartChoice::OpeningBook,
+            book: BookSettings::Enabled {
+                path: PathBuf::from("book.pgn"),
+                max_plies: 10,
+            },
+            ..PlaySettings::default()
+        };
+        let form = SetupForm::from_settings(&settings);
+        assert_eq!(matches!(form.first.clock, ClockForm::Unlimited), unlimited);
+        assert_eq!(form.start, StartForm::OpeningBook);
+        let PlayerForm::Engine { strength: got, .. } = &form.first.player else {
+            panic!("engine expected");
+        };
+        assert_eq!(got.kind, kind);
+        assert_eq!(got.value, value);
+        assert_eq!(form.settings(), Some(settings));
+    }
+    for (kind, expected) in [
+        (StrengthKind::Nodes, "1000000"),
+        (StrengthKind::MoveTime, "1000"),
+        (StrengthKind::Depth, "24"),
+    ] {
+        let mut form = SetupForm::default();
+        form.apply(SetupEdit::UseEngine {
+            side: SideSlot::First,
+            binary: Some(EngineBinary::new("/engine")),
+        });
+        form.apply(SetupEdit::SetStrengthValue(SideSlot::First, String::new()));
+        form.apply(SetupEdit::SetStrengthKind(SideSlot::First, kind));
+        let PlayerForm::Engine { strength, .. } = &form.first.player else {
+            panic!("engine expected");
+        };
+        assert_eq!(strength.value, expected);
+    }
+}
+
+#[test]
+fn setup_form_checks_nodes_and_move_time_strength_values() {
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/engine")),
+    });
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::Nodes,
+    ));
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "100".into()));
+    assert!(form.problems().is_empty());
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "0".into()));
+    assert!(
+        form.problems()
+            .iter()
+            .any(|error| error.field == SetupField::FirstPlayer
+                && error.problem == SetupProblem::ZeroStrength)
+    );
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::MoveTime,
+    ));
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "250".into()));
+    assert!(form.problems().is_empty());
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "x".into()));
+    assert!(
+        form.problems()
+            .iter()
+            .any(|error| error.field == SetupField::FirstPlayer
+                && error.problem == SetupProblem::NotANumber)
+    );
+}
+
+#[tokio::test]
+async fn snapshot_for_person_white_and_engine_black_uses_white_bottom_and_resign() {
+    let engine = FakeEngine::new();
+    let setup = game_setup(
+        human_side("Alice", timed(60_000, 0)),
+        engine_side("Stockfish", Strength::Depth(1), timed(60_000, 0)),
+    );
+    let game = TestGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    let snap = game.snapshot(Timestamp(500), false);
+    assert_eq!(snap.state, GameState::WhoseTurn(Color::White));
+    assert!(!snap.white.engine && snap.black.engine);
+    assert_eq!(snap.bottom, Color::White);
+    assert!(!snap.premove_allowed);
+    assert_eq!(snap.resign_side, Some(Color::White));
+    assert_eq!(game.snapshot(Timestamp(500), true).bottom, Color::Black);
+    let id = std::hint::black_box(7_u64);
+    assert_eq!(PlaySessionId::new(id).get(), 7);
+    game.close().await;
+}
+
+#[tokio::test]
+async fn snapshot_of_prepared_game_is_still_in_setup() {
+    let setup = hvh_setup(timed(60_000, 0));
+    let mut game = TestGame::prepare(
+        setup,
+        PlayDeps::new(
+            Arc::new(NoopLauncher),
+            Arc::new(FakeBooks::default()),
+            tokio::runtime::Handle::current(),
+            RandomSource::seeded(7),
+        ),
+    )
+    .await
+    .unwrap();
+    let snap = game.snapshot(Timestamp(500), false);
+    assert_eq!(snap.state, GameState::SettingUp);
+    assert_eq!(snap.next_clock_change, None);
+    assert_eq!(snap.resign_side, None);
+    assert!(!snap.can_take_back);
+    assert!(!snap.white_clock.unwrap().active);
+    assert!(snap.moves.is_empty());
+    game.begin(Timestamp(100)).unwrap();
+    assert_eq!(
+        game.snapshot(Timestamp(100), false).state,
+        GameState::WhoseTurn(Color::White)
+    );
+    game.close().await;
+}

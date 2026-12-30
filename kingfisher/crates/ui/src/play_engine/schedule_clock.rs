@@ -3,22 +3,22 @@
 use std::time::Duration;
 
 use gpui::Context;
-use kingfisher_app::play_engine::{PlayError, PlayScreen, PlaySessionId, PlaySnapshot};
+use kingfisher_app::play_engine::{GameSnapshot, PlayError, PlayScreen, PlaySessionId};
 
 use super::PlayEngineView;
 use super::connect_play::PlayAction;
 
 impl PlayEngineView {
-    pub(super) fn reschedule_clock(&mut self, snapshot: &PlaySnapshot, cx: &mut Context<Self>) {
-        let PlayScreen::Game(game) = &snapshot.screen else {
-            self.clock_task = None;
-            return;
-        };
+    pub(super) fn reschedule_clock(
+        &mut self,
+        session: PlaySessionId,
+        game: &GameSnapshot,
+        cx: &mut Context<Self>,
+    ) {
         let Some(delay) = game.next_clock_change else {
             self.clock_task = None;
             return;
         };
-        let session = snapshot.session;
         let duration = Duration::from_millis(delay.0);
         let task = cx.spawn(async move |weak, cx| {
             cx.background_executor().timer(duration).await;
@@ -27,7 +27,7 @@ impl PlayEngineView {
         self.clock_task = Some(task);
     }
 
-    fn clock_due(&mut self, session: PlaySessionId, cx: &mut Context<Self>) {
+    pub(super) fn clock_due(&mut self, session: PlaySessionId, cx: &mut Context<Self>) {
         self.clock_task = None;
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;

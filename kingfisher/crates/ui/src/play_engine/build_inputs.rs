@@ -284,10 +284,9 @@ fn make_input(
 
 fn defer_field_change(weak: WeakEntity<PlayEngineView>, field: FieldInput, app: &mut App) {
     app.defer(move |app| {
-        let Some(view) = weak.upgrade() else {
-            return;
-        };
-        view.update(app, |view, cx| view.apply_field(field, cx));
+        if let Some(view) = weak.upgrade() {
+            view.update(app, |view, cx| view.apply_field(field, cx));
+        }
     });
 }
 

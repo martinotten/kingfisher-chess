@@ -155,7 +155,7 @@ impl PlayEngineView {
                     self.pending_focus_board = true;
                 }
                 self.sync_board(cx);
-                self.reschedule_clock(next, cx);
+                self.reschedule_clock(next.session, game, cx);
             }
         }
         cx.notify();

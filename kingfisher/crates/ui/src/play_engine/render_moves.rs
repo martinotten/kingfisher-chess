@@ -70,7 +70,7 @@ impl PlayEngineView {
         area.child(list_box.child(list(self.list_state.clone(), rows).size_full()))
     }
 
-    fn render_move_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_move_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let Some(snapshot) = self.snapshot.as_ref() else {
