@@ -1,7 +1,8 @@
 use shakmaty::{Chess, EnPassantMode};
 
 use super::play_step::same_position;
-use super::store_tree::{GameTree, Node, NodeId, Outcome, ROOT, StartPosition, Step, Tag};
+use super::store_nodes::{Node, NodeId, ROOT};
+use super::store_tree::GameTree;
 
 impl Node {
     pub(crate) fn root(position: &Chess) -> Self {
@@ -41,13 +42,14 @@ impl PartialEq for GameTree {
         self.start == other.start
             && self.tags == other.tags
             && self.outcome == other.outcome
+            && self.movetext_unread == other.movetext_unread
             && same_structure(self, other)
     }
 }
 
 impl Eq for GameTree {}
 
-fn same_structure(left: &GameTree, right: &GameTree) -> bool {
+pub(super) fn same_structure(left: &GameTree, right: &GameTree) -> bool {
     let mut pending = vec![(ROOT, ROOT)];
     while let Some((left_id, right_id)) = pending.pop() {
         let (Some(left_node), Some(right_node)) = (left.node(left_id), right.node(right_id)) else {
@@ -176,16 +178,7 @@ impl GameTree {
         })
     }
 
-    pub(crate) fn set_start_parts(&mut self, start: StartPosition) {
-        self.start = start;
-    }
-
-    pub(crate) fn replace_tags(&mut self, tags: Vec<Tag>, outcome: Outcome) {
-        self.tags = tags;
-        self.outcome = outcome;
-    }
-
-    pub(crate) fn node_step(&self, id: NodeId) -> Option<Step> {
-        self.node(id).and_then(Node::step)
+    pub(crate) fn set_movetext_unread(&mut self, unread: bool) {
+        self.movetext_unread = unread;
     }
 }

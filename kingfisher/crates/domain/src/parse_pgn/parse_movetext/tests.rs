@@ -1,0 +1,148 @@
+use crate::game_tree::{GameTree, Glyph, NodeId, Outcome, StartPosition, Step};
+use crate::parse_pgn::parse_game;
+
+use super::*;
+
+fn same<A: PartialEq<B> + std::fmt::Debug, B: std::fmt::Debug>(actual: A, expected: B) {
+    let equal = actual == expected;
+    assert!(equal, "{actual:?} != {expected:?}");
+    drop(actual);
+    drop(expected);
+}
+
+fn truth(value: bool) {
+    assert!(value);
+}
+
+#[test]
+fn standalone_glyphs_and_unknown_dollar_tokens() {
+    let parsed = parse_game("1. e4 ! $14 $abc *");
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    same(
+        parsed.tree.node(e4).unwrap().glyphs().to_vec(),
+        vec![Glyph(1), Glyph(14)],
+    );
+    same(parsed.tree.node(e4).unwrap().unread(), "$abc");
+    same(parsed.notes.len(), 1);
+    same(parsed.notes[0].offset, 12);
+    same(parsed.tree.outcome(), Outcome::Unknown);
+}
+
+#[test]
+fn move_numbers_glyphs_and_stray_closers_are_ignored() {
+    let parsed = parse_game("1. e4 ) ...!? 1... e5 *");
+    truth(parsed.notes.is_empty());
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    let e5 = parsed.tree.children(e4).unwrap()[0];
+    same(parsed.tree.node(e4).unwrap().step().is_some(), true);
+    same(parsed.tree.node(e5).unwrap().step().is_some(), true);
+    let parsed = parse_game("1. e4 ( ) *");
+    truth(parsed.notes.is_empty());
+}
+
+#[test]
+fn comment_blocks_join_adjacent_lines_and_split_on_blank_lines() {
+    let parsed = parse_game("1. e4 ; first\n; second\n\n; third\n e5 *");
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    same(
+        parsed.tree.node(e4).unwrap().comments().to_vec(),
+        vec!["first\nsecond".to_string(), "third".to_string()],
+    );
+    let parsed = parse_game("1. e4 ; a\n1... e5 *");
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    same(parsed.tree.node(e4).unwrap().comments(), ["a"]);
+}
+
+#[test]
+fn empty_variation_comments_attach_to_preceding_move() {
+    let parsed = parse_game("1. e4 ( {remark} ) e5 *");
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    same(parsed.tree.node(e4).unwrap().comments(), ["remark"]);
+    let parsed = parse_game("1. e4 ( {unclosed}");
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    same(parsed.tree.node(e4).unwrap().comments(), ["unclosed"]);
+}
+
+#[test]
+fn illegal_move_in_nested_variation_keeps_rest_as_unread() {
+    let pgn = "1. e4 (1. d4 d5 2. c4 e6 Ke2 (3. Nf3)) *";
+    let parsed = parse_game(pgn);
+    same(parsed.notes.len(), 1);
+    same(parsed.notes[0].offset, pgn.find("Ke2").unwrap());
+    let root = parsed.tree.root();
+    let d4 = parsed.tree.children(root).unwrap()[1];
+    let d5 = parsed.tree.children(d4).unwrap()[0];
+    let c4 = parsed.tree.children(d5).unwrap()[0];
+    let e6 = parsed.tree.children(c4).unwrap()[0];
+    same(parsed.tree.node(e6).unwrap().unread(), "Ke2 (3. Nf3)");
+    same(parsed.tree.children(e6).unwrap().len(), 0);
+}
+
+#[test]
+fn illegal_move_in_unclosed_variation_and_result_before_close() {
+    let parsed = parse_game("1. e4 (1. d4 Qz9 *");
+    let root = parsed.tree.root();
+    let e4 = parsed.tree.children(root).unwrap()[0];
+    let d4 = parsed.tree.children(root).unwrap()[1];
+    same(parsed.tree.children(e4).unwrap().len(), 0);
+    same(parsed.tree.node(d4).unwrap().unread(), "Qz9");
+    let parsed = parse_game("1. e4 (1. d4 Qz9 1-0)");
+    same(parsed.tree.outcome(), Outcome::WhiteWins);
+    let root = parsed.tree.root();
+    let d4 = parsed.tree.children(root).unwrap()[1];
+    same(parsed.tree.node(d4).unwrap().unread(), "Qz9");
+    let parsed = parse_game("1. e4 Qz9");
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    same(parsed.tree.node(e4).unwrap().unread(), "Qz9");
+    same(parsed.notes.len(), 1);
+}
+
+#[test]
+fn empty_stack_guards_return_without_panicking() {
+    let mut parser =
+        MovetextParser::new("x", 0, Vec::new(), GameTree::new(StartPosition::standard()));
+    parser.stack.clear();
+    let token = Token {
+        start: 0,
+        end: 1,
+        kind: TokenKind::Word("x"),
+    };
+    parser.visit_word(token, "x");
+    truth(!parser.play_step(Step::Null));
+    parser.add_comment("c".into());
+    parser.add_glyph(Glyph(1));
+    parser.add_unread("u");
+    parser.open_variation();
+    parser.close_variation();
+    parser.visit_word(token, "");
+    let token = Token {
+        start: 0,
+        end: 0,
+        kind: TokenKind::Word(""),
+    };
+    parser.visit(token);
+    same(parser.notes.len(), 0);
+    same(parser.tree.tags().len(), 0);
+}
+
+#[test]
+fn attach_pending_ignores_missing_preceding_node() {
+    let mut parser =
+        MovetextParser::new("", 0, Vec::new(), GameTree::new(StartPosition::standard()));
+    parser.stack.push(LineContext {
+        current: NodeId::root(),
+        has_move: false,
+        is_main: false,
+        preceding: NodeId(99),
+        pending: vec!["orphan".into()],
+    });
+    parser.finish_empty_variations();
+    same(parser.tree.children(NodeId::root()).unwrap().len(), 0);
+}
+
+#[test]
+fn append_unread_ignores_missing_node() {
+    let mut tree = GameTree::new(StartPosition::standard());
+    append_unread(&mut tree, NodeId(99), "x");
+    same(tree.children(tree.root()).unwrap().len(), 0);
+}

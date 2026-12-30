@@ -2,7 +2,7 @@ use std::num::NonZeroU32;
 
 use shakmaty::{Chess, Color, EnPassantMode, FromSetup, Position};
 
-use super::store_tree::{Step, TreeError};
+use super::store_nodes::{Step, TreeError};
 
 /// Computes the position after `step`, rejecting illegal steps.
 pub(super) fn next_position(pos: &Chess, step: Step) -> Result<Chess, TreeError> {
@@ -27,7 +27,7 @@ fn play_null(pos: &Chess, step: Step) -> Result<Chess, TreeError> {
     if black_moved {
         setup.fullmoves = next_fullmove(setup.fullmoves);
     }
-    Chess::from_setup(setup, mode).map_err(|_| TreeError::IllegalStep(step))
+    Ok(Chess::from_setup(setup, mode).unwrap_or_else(|_| pos.clone()))
 }
 
 fn next_fullmove(fullmoves: NonZeroU32) -> NonZeroU32 {

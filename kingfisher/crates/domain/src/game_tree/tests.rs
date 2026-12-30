@@ -2,6 +2,17 @@ use shakmaty::{CastlingMode, Chess, Color, Position};
 
 use super::*;
 
+fn same<A: PartialEq<B> + std::fmt::Debug, B: std::fmt::Debug>(actual: A, expected: B) {
+    let equal = actual == expected;
+    assert!(equal, "{actual:?} != {expected:?}");
+    drop(actual);
+    drop(expected);
+}
+
+fn truth(value: bool) {
+    assert!(value);
+}
+
 fn play(tree: &mut GameTree, parent: NodeId, text: &str) -> NodeId {
     let pos = tree.node(parent).unwrap().position().clone();
     let mv = shakmaty::uci::UciMove::from_ascii(text.as_bytes())
@@ -14,13 +25,13 @@ fn play(tree: &mut GameTree, parent: NodeId, text: &str) -> NodeId {
 #[test]
 fn new_tree_has_only_a_root_and_standard_start() {
     let tree = GameTree::new(StartPosition::standard());
-    assert_eq!(tree.root(), NodeId(0));
-    assert_eq!(tree.node(tree.root()).map(Node::is_root), Some(true));
-    assert!(tree.node(tree.root()).is_some_and(|n| n.step().is_none()));
-    assert_eq!(tree.tags(), &[]);
-    assert_eq!(tree.outcome(), Outcome::Unknown);
-    assert_eq!(tree.main_line().collect::<Vec<_>>(), vec![tree.root()]);
-    assert_eq!(tree.depth(tree.root()), Some(0));
+    same(tree.root(), NodeId(0));
+    same(tree.node(tree.root()).map(Node::is_root), Some(true));
+    truth(tree.node(tree.root()).is_some_and(|n| n.step().is_none()));
+    same(tree.tags(), &[]);
+    same(tree.outcome(), Outcome::Unknown);
+    same(tree.main_line().collect::<Vec<_>>(), vec![tree.root()]);
+    same(tree.depth(tree.root()), Some(0));
 }
 
 #[test]
@@ -29,15 +40,15 @@ fn add_step_reuses_existing_child_and_keeps_ids_unique() {
     let root = tree.root();
     let e4 = play(&mut tree, root, "e2e4");
     let again = play(&mut tree, root, "e2e4");
-    assert_eq!(e4, again);
-    assert_eq!(tree.children(root), Some(&[e4][..]));
+    same(e4, again);
+    same(tree.children(root), Some(&[e4][..]));
     let child = tree.node(e4).unwrap();
-    assert_eq!(child.parent(), Some(root));
-    assert!(matches!(child.step(), Some(Step::Move(_))));
-    assert_eq!(child.position().turn(), Color::Black);
-    assert_eq!(tree.path_to(e4), Some(vec![root, e4]));
-    assert_eq!(tree.depth(e4), Some(1));
-    assert_eq!(tree.ply(e4), Some(1));
+    same(child.parent(), Some(root));
+    truth(matches!(child.step(), Some(Step::Move(_))));
+    same(child.position().turn(), Color::Black);
+    same(tree.path_to(e4), Some(vec![root, e4]));
+    same(tree.depth(e4), Some(1));
+    same(tree.ply(e4), Some(1));
 }
 
 #[test]
@@ -48,34 +59,34 @@ fn remove_and_restore_keep_ids_and_never_reuse_them() {
     let e5 = play(&mut tree, e4, "e7e5");
     let d4 = play(&mut tree, root, "d2d4");
     let removed = tree.remove(e4).unwrap();
-    assert_eq!(removed.root(), e4);
-    assert_eq!(removed.parent(), root);
-    assert_eq!(removed.slot(), 0);
-    assert_eq!(removed.len(), 2);
-    assert!(!removed.is_empty());
-    assert!(tree.node(e4).is_none());
-    assert!(tree.node(e5).is_none());
+    same(removed.root(), e4);
+    same(removed.parent(), root);
+    same(removed.slot(), 0);
+    same(removed.len(), 2);
+    truth(!removed.is_empty());
+    truth(tree.node(e4).is_none());
+    truth(tree.node(e5).is_none());
     let restored = tree.restore(removed).unwrap();
-    assert_eq!(restored, e4);
-    assert_eq!(tree.depth(e5), Some(2));
-    assert_eq!(tree.children(root), Some(&[e4, d4][..]));
+    same(restored, e4);
+    same(tree.depth(e5), Some(2));
+    same(tree.children(root), Some(&[e4, d4][..]));
     let next = play(&mut tree, d4, "d7d5");
-    assert!(next != e4 && next != e5 && next != d4);
+    truth(next != e4 && next != e5 && next != d4);
 }
 
 #[test]
 fn remove_rejects_root_and_unknown_nodes() {
     let mut tree = GameTree::new(StartPosition::standard());
     let root = tree.root();
-    assert_eq!(tree.remove(root).unwrap_err(), TreeError::RootNotRemovable);
+    same(tree.remove(root).unwrap_err(), TreeError::RootNotRemovable);
     let missing = NodeId(42);
-    assert_eq!(
+    same(
         tree.remove(missing).unwrap_err(),
-        TreeError::UnknownNode(missing)
+        TreeError::UnknownNode(missing),
     );
-    assert_eq!(
+    same(
         tree.add_step(missing, Step::Null).unwrap_err(),
-        TreeError::UnknownNode(missing)
+        TreeError::UnknownNode(missing),
     );
 }
 
@@ -86,32 +97,32 @@ fn null_move_switches_side_and_clears_en_passant_and_rejects_check() {
     let e4 = play(&mut tree, root, "e2e4");
     let null = tree.add_step(e4, Step::Null).unwrap();
     let pos = tree.node(null).unwrap().position();
-    assert_eq!(pos.turn(), Color::White);
-    assert!(pos.maybe_ep_square().is_none());
-    assert_eq!(pos.halfmoves(), 1);
-    assert_eq!(pos.fullmoves().get(), 2);
+    same(pos.turn(), Color::White);
+    truth(pos.maybe_ep_square().is_none());
+    same(pos.halfmoves(), 1);
+    same(pos.fullmoves().get(), 2);
     let e5 = play(&mut tree, e4, "e7e5");
-    assert!(
+    truth(
         tree.node(e5)
             .unwrap()
             .position()
             .maybe_ep_square()
-            .is_some()
+            .is_some(),
     );
     let null2 = tree.add_step(e5, Step::Null).unwrap();
-    assert!(
+    truth(
         tree.node(null2)
             .unwrap()
             .position()
             .maybe_ep_square()
-            .is_none()
+            .is_none(),
     );
     let check_fen = "4k3/8/8/8/8/8/4r3/4K3 w - - 0 1";
     let mut checked = GameTree::new(StartPosition::from_fen(check_fen).unwrap());
     let root = checked.root();
-    assert_eq!(
+    same(
         checked.add_step(root, Step::Null).unwrap_err(),
-        TreeError::IllegalStep(Step::Null)
+        TreeError::IllegalStep(Step::Null),
     );
     let illegal = checked.add_step(
         root,
@@ -123,34 +134,34 @@ fn null_move_switches_side_and_clears_en_passant_and_rejects_check() {
             promotion: None,
         }),
     );
-    assert!(matches!(illegal, Err(TreeError::IllegalStep(_))));
+    truth(matches!(illegal, Err(TreeError::IllegalStep(_))));
 }
 
 #[test]
 fn start_position_reads_fen_and_detects_castling_modes() {
     let standard = StartPosition::from_fen(INITIAL_FEN).unwrap();
-    assert!(standard.is_standard());
-    assert_eq!(standard.castling_mode(), CastlingMode::Standard);
-    assert_eq!(StartPosition::default(), standard);
+    truth(standard.is_standard());
+    same(standard.castling_mode(), CastlingMode::Standard);
+    same(StartPosition::default(), standard);
     let fen = "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 7";
     let custom = StartPosition::from_fen(fen).unwrap();
-    assert!(!custom.is_standard());
-    assert_eq!(custom.fen(), fen);
-    assert_eq!(custom.position().turn(), Color::Black);
-    assert_eq!(custom.tags_for_writing().len(), 2);
+    truth(!custom.is_standard());
+    same(custom.fen(), fen);
+    same(custom.position().turn(), Color::Black);
+    same(custom.tags_for_writing().len(), 2);
     let chess960 =
         StartPosition::from_fen("bqnbrkrn/pppppppp/8/8/8/8/PPPPPPPP/BQNBRKRN w KQkq - 0 1")
             .unwrap();
-    assert_eq!(chess960.castling_mode(), CastlingMode::Chess960);
-    assert!(StartPosition::from_fen("not a fen").is_err());
-    assert!(StartPosition::from_fen("").is_err());
+    same(chess960.castling_mode(), CastlingMode::Chess960);
+    truth(StartPosition::from_fen("not a fen").is_err());
+    truth(StartPosition::from_fen("").is_err());
     let forced = StartPosition::from_fen_with_mode(INITIAL_FEN, CastlingMode::Chess960).unwrap();
-    assert!(!forced.is_standard());
-    assert!(
+    truth(!forced.is_standard());
+    truth(
         forced
             .tags_for_writing()
             .iter()
-            .any(|tag| tag.name == "Variant")
+            .any(|tag| tag.name == "Variant"),
     );
 }
 
@@ -162,25 +173,25 @@ fn navigation_helpers_follow_tree_links() {
     let e5 = play(&mut tree, e4, "e7e5");
     let c5 = play(&mut tree, e4, "c7c5");
     let d4 = play(&mut tree, root, "d2d4");
-    assert_eq!(tree.main_line().collect::<Vec<_>>(), vec![root, e4, e5]);
-    assert_eq!(tree.variations(e4), Some(&[c5][..]));
-    assert_eq!(tree.variations(e5), Some(&[] as &[NodeId]));
-    assert_eq!(tree.next_sibling(e5), Some(c5));
-    assert_eq!(tree.previous_sibling(c5), Some(e5));
-    assert_eq!(tree.previous_sibling(e5), None);
-    assert_eq!(tree.next_sibling(d4), None);
-    assert_eq!(tree.children(e5), Some(&[][..]));
-    assert_eq!(tree.children(NodeId(99)), None);
-    assert_eq!(tree.next_sibling(NodeId(99)), None);
-    assert_eq!(tree.previous_sibling(NodeId(99)), None);
+    same(tree.main_line().collect::<Vec<_>>(), vec![root, e4, e5]);
+    same(tree.variations(e4), Some(&[c5][..]));
+    same(tree.variations(e5), Some(&[] as &[NodeId]));
+    same(tree.next_sibling(e5), Some(c5));
+    same(tree.previous_sibling(c5), Some(e5));
+    same(tree.previous_sibling(e5), None);
+    same(tree.next_sibling(d4), None);
+    same(tree.children(e5), Some(&[][..]));
+    same(tree.children(NodeId(99)), None);
+    same(tree.next_sibling(NodeId(99)), None);
+    same(tree.previous_sibling(NodeId(99)), None);
     let descendants: Vec<_> = tree.descendants(e4).unwrap().collect();
-    assert_eq!(descendants, vec![e5, c5]);
-    assert_eq!(tree.descendants(root).unwrap().count(), 4);
-    assert!(tree.descendants(NodeId(99)).is_none());
-    assert!(tree.path_to(NodeId(99)).is_none());
-    assert_eq!(
+    same(descendants, vec![e5, c5]);
+    same(tree.descendants(root).unwrap().count(), 4);
+    truth(tree.descendants(NodeId(99)).is_none());
+    truth(tree.path_to(NodeId(99)).is_none());
+    same(
         tree.position_fen(e4).unwrap().split(' ').next(),
-        Some("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR")
+        Some("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR"),
     );
 }
 
@@ -192,10 +203,9 @@ fn attach_checks_slot_conflicts_and_positions() {
     let e5 = play(&mut tree, e4, "e7e5");
     let branch = tree.remove(e4).unwrap();
     let conflict = tree.attach(NodeId(77), 0, branch.clone()).unwrap_err();
-    assert_eq!(conflict, TreeError::UnknownNode(NodeId(77)));
-    let bad_slot = tree.attach(root, 2, branch.clone()).unwrap_err();
-    assert_eq!(bad_slot, TreeError::BranchConflict);
-    let d4_fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    same(conflict, TreeError::UnknownNode(NodeId(77)));
+    let bad_slot = tree.attach(root, 2, branch).unwrap_err();
+    same(bad_slot, TreeError::BranchConflict);
     let mut wrong = GameTree::new(StartPosition::standard());
     let mut lone = GameTree::new(StartPosition::from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").unwrap());
     let king = lone
@@ -210,12 +220,12 @@ fn attach_checks_slot_conflicts_and_positions() {
         )
         .unwrap();
     let branch = lone.remove(king).unwrap();
-    assert_eq!(
+    same(
         wrong.attach(wrong.root(), 0, branch.clone()).unwrap_err(),
-        TreeError::IncompatiblePosition
+        TreeError::IncompatiblePosition,
     );
-    assert_eq!(lone.attach(lone.root(), 0, branch.clone()).unwrap(), king);
-    assert_eq!(
+    same(lone.attach(lone.root(), 0, branch).unwrap(), king);
+    same(
         lone.attach(
             lone.root(),
             0,
@@ -223,15 +233,13 @@ fn attach_checks_slot_conflicts_and_positions() {
                 parent: lone.root(),
                 slot: 0,
                 root: NodeId(88),
-                nodes: vec![]
-            }
+                nodes: vec![],
+            },
         )
         .unwrap_err(),
-        TreeError::BranchConflict
+        TreeError::BranchConflict,
     );
     let _ = e5;
-    let _ = d4_fen;
-    let _ = branch;
 }
 
 #[test]
@@ -242,13 +250,16 @@ fn replace_start_swaps_root_state_and_restores_it() {
     tree.node_mut(e4).unwrap().comments.push("note".into());
     let fen = "8/8/8/8/8/8/4K3/7k w - - 0 1";
     let saved = tree.replace_start(StartPosition::from_fen(fen).unwrap());
-    assert!(tree.node(e4).is_none());
-    assert_eq!(tree.start().fen(), fen);
+    truth(tree.node(e4).is_none());
+    same(tree.start().fen(), fen);
     let restored = tree.swap_root_state(saved);
-    assert_eq!(tree.node(e4).unwrap().comments, ["note"]);
-    assert_eq!(restored.start.fen(), fen);
-    assert!(restored.nodes.is_empty());
-    assert_eq!(saved_nodes_len(&restored), 0);
+    same(
+        tree.node(e4).unwrap().comments().to_vec(),
+        vec!["note".to_string()],
+    );
+    same(restored.start.fen(), fen);
+    truth(restored.nodes.is_empty());
+    same(saved_nodes_len(&restored), 0);
 }
 
 fn saved_nodes_len(state: &store_tree::RootState) -> usize {
@@ -272,27 +283,27 @@ fn errors_display_and_outcomes() {
         ),
     ];
     for (err, text) in errs {
-        assert_eq!(err.to_string(), text);
+        same(err.to_string(), text.to_string());
     }
-    assert!(
+    truth(
         TreeError::IllegalStep(Step::Null)
             .to_string()
-            .contains("illegal step")
+            .contains("illegal step"),
     );
-    assert_eq!(Outcome::from_token("1-0"), Some(Outcome::WhiteWins));
-    assert_eq!(Outcome::from_token("0-1"), Some(Outcome::BlackWins));
-    assert_eq!(Outcome::from_token("1/2-1/2"), Some(Outcome::Draw));
-    assert_eq!(Outcome::from_token("½-½"), Some(Outcome::Draw));
-    assert_eq!(Outcome::from_token("*"), Some(Outcome::Unknown));
-    assert_eq!(Outcome::from_token("x"), None);
-    assert_eq!(Outcome::WhiteWins.as_str(), "1-0");
-    assert_eq!(Outcome::BlackWins.as_str(), "0-1");
-    assert_eq!(Outcome::Draw.as_str(), "1/2-1/2");
-    assert_eq!(Outcome::Unknown.as_str(), "*");
+    same(Outcome::from_token("1-0"), Some(Outcome::WhiteWins));
+    same(Outcome::from_token("0-1"), Some(Outcome::BlackWins));
+    same(Outcome::from_token("1/2-1/2"), Some(Outcome::Draw));
+    same(Outcome::from_token("½-½"), Some(Outcome::Draw));
+    same(Outcome::from_token("*"), Some(Outcome::Unknown));
+    same(Outcome::from_token("x"), None);
+    same(Outcome::WhiteWins.as_str(), "1-0");
+    same(Outcome::BlackWins.as_str(), "0-1");
+    same(Outcome::Draw.as_str(), "1/2-1/2");
+    same(Outcome::Unknown.as_str(), "*");
     let tag = Tag::new("A", "B");
-    assert_eq!((tag.name.as_str(), tag.value.as_str()), ("A", "B"));
-    assert_eq!(NodeId::root().to_string(), "0");
-    assert_eq!(INITIAL_FEN.split(' ').count(), 6);
+    same((tag.name.as_str(), tag.value.as_str()), ("A", "B"));
+    same(NodeId::root().to_string(), "0".to_string());
+    same(INITIAL_FEN.split(' ').count(), 6);
 }
 
 #[test]
@@ -303,7 +314,7 @@ fn trees_compare_structurally_ignoring_ids() {
     let mut second = GameTree::new(StartPosition::standard());
     let sr = second.root();
     let b = play(&mut second, sr, "e2e4");
-    assert_eq!(first, second);
+    same(&first, &second);
     second.node_mut(b).unwrap().comments.push("x".into());
     assert_ne!(first, second);
     let mut third = GameTree::new(StartPosition::standard());
@@ -323,4 +334,152 @@ fn trees_compare_structurally_ignoring_ids() {
     assert_ne!(first, changed_start);
     let _ = a;
     let _ = Chess::new();
+}
+
+#[test]
+fn start_position_error_branches_and_tag_ensuring() {
+    truth(StartPosition::from_fen_with_mode("not a fen", CastlingMode::Standard).is_err());
+    truth(StartPosition::from_fen("8/8/8/8/8/8/8/8 w - - 0 1").is_err());
+    let start = StartPosition::from_fen_with_mode(INITIAL_FEN, CastlingMode::Chess960).unwrap();
+    let mut tags = vec![Tag::new("SetUp", "1"), Tag::new("FEN", INITIAL_FEN)];
+    start.ensure_tags(&mut tags);
+    same(tags.last().map(|tag| tag.name.as_str()), Some("Variant"));
+    let custom = StartPosition::from_fen("8/8/8/8/8/8/4K3/7k w - - 0 1").unwrap();
+    let mut tags = vec![Tag::new("FEN", "old")];
+    custom.ensure_tags(&mut tags);
+    same(tags.len(), 2);
+    same(tags[0].name.as_str(), "SetUp");
+    same(tags[1].name.as_str(), "FEN");
+}
+
+#[test]
+fn root_state_equality_checks_each_field() {
+    let mut tree = GameTree::new(StartPosition::standard());
+    let root = tree.root();
+    let e4 = play(&mut tree, root, "e2e4");
+    let state =
+        tree.replace_start(StartPosition::from_fen("8/8/8/8/8/8/4K3/7k w - - 0 1").unwrap());
+    truth(state == state.clone());
+    let mut changed = state.clone();
+    changed.movetext_unread = true;
+    truth(state != changed);
+    let mut changed = state.clone();
+    changed.start = StartPosition::from_fen("8/8/8/8/8/8/4K3/7k w - - 0 1").unwrap();
+    truth(state != changed);
+    let mut changed = state.clone();
+    changed.root.comments.push("x".into());
+    truth(state != changed);
+    let mut changed = state.clone();
+    changed.nodes.clear();
+    truth(state != changed);
+    let mut changed = state.clone();
+    if let Some((_, node)) = changed.nodes.first_mut() {
+        node.comments.push("different".into());
+    }
+    truth(state != changed);
+    let mut changed = state.clone();
+    if let Some((id, _)) = changed.nodes.first_mut() {
+        *id = NodeId(77);
+    }
+    truth(state != changed);
+    let _ = e4;
+}
+
+#[test]
+fn tree_internal_mutations_and_corruption_branches() {
+    let mut tree = GameTree::new(StartPosition::standard());
+    truth(tree.add_step_distinct(NodeId(99), Step::Null).is_err());
+    let node = Node::root(StartPosition::standard().position());
+    tree.insert_node(NodeId(5), node);
+    same(tree.next_id, 6);
+    tree.insert_node(NodeId(1), Node::root(StartPosition::standard().position()));
+    same(tree.next_id, 6);
+    let state = tree.replace_start(StartPosition::standard());
+    tree.next_id = 1;
+    let swapped = tree.swap_root_state(state);
+    truth(tree.next_id >= 6);
+    let _ = swapped;
+
+    let mut corrupt = GameTree::new(StartPosition::standard());
+    let corrupt_root = corrupt.root();
+    let e4 = play(&mut corrupt, corrupt_root, "e2e4");
+    corrupt
+        .node_mut(corrupt.root())
+        .unwrap()
+        .children
+        .push(NodeId(88));
+    let ids: Vec<_> = corrupt.descendants(corrupt.root()).unwrap().collect();
+    same(ids.len(), 2);
+    corrupt
+        .node_mut(corrupt.root())
+        .unwrap()
+        .children
+        .truncate(1);
+    corrupt.node_mut(e4).unwrap().parent = Some(NodeId(88));
+    same(corrupt.next_sibling(e4), None);
+    same(corrupt.previous_sibling(e4), None);
+    corrupt.node_mut(e4).unwrap().parent = Some(corrupt.root());
+    corrupt.node_mut(corrupt.root()).unwrap().children.clear();
+    same(corrupt.next_sibling(e4), None);
+    same(corrupt.previous_sibling(e4), None);
+    corrupt.nodes.remove(&corrupt.root());
+    let other = GameTree::new(StartPosition::standard());
+    truth(!super::navigate_tree::same_structure(&corrupt, &other));
+}
+#[test]
+fn remove_branch_conflicts_and_attach_checks() {
+    let mut tree = GameTree::new(StartPosition::standard());
+    let root = tree.root();
+    let e4 = play(&mut tree, root, "e2e4");
+    let e5 = play(&mut tree, e4, "e7e5");
+    let mut orphan = Node::root(StartPosition::standard().position());
+    orphan.parent = None;
+    tree.insert_node(NodeId(50), orphan);
+    same(
+        tree.remove(NodeId(50)).unwrap_err(),
+        TreeError::RootNotRemovable,
+    );
+    tree.node_mut(e4).unwrap().parent = Some(NodeId(77));
+    same(tree.remove(e4).unwrap_err(), TreeError::BranchConflict);
+    tree.node_mut(e4).unwrap().parent = Some(root);
+    tree.node_mut(root).unwrap().children.clear();
+    same(tree.remove(e4).unwrap_err(), TreeError::BranchConflict);
+    tree.node_mut(root).unwrap().children.push(e4);
+    let branch = tree.remove(e4).unwrap();
+    same(branch.len(), 2);
+    let err = tree.attach(root, 0, branch.clone()).unwrap();
+    same(err, e4);
+    let conflict = tree.attach(root, 0, branch);
+    same(conflict.unwrap_err(), TreeError::BranchConflict);
+    let missing_root = RemovedBranch {
+        parent: root,
+        slot: 0,
+        root: NodeId(70),
+        nodes: vec![(NodeId(71), Node::root(StartPosition::standard().position()))],
+    };
+    same(
+        tree.attach(root, 0, missing_root).unwrap_err(),
+        TreeError::BranchConflict,
+    );
+    let no_step = RemovedBranch {
+        parent: root,
+        slot: 0,
+        root: NodeId(72),
+        nodes: vec![(NodeId(72), Node::root(StartPosition::standard().position()))],
+    };
+    same(
+        tree.attach(root, 0, no_step).unwrap_err(),
+        TreeError::IncompatiblePosition,
+    );
+    let _ = e5;
+}
+
+#[test]
+fn collect_subtree_skips_missing_child_ids() {
+    let mut tree = GameTree::new(StartPosition::standard());
+    let root = tree.root();
+    let e4 = play(&mut tree, root, "e2e4");
+    tree.node_mut(e4).unwrap().children.push(NodeId(90));
+    let branch = tree.remove(e4).unwrap();
+    same(branch.len(), 1);
 }

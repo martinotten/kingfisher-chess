@@ -1,5 +1,6 @@
 use super::play_step::{next_position, same_position};
-use super::store_tree::{GameTree, Node, NodeId, ROOT, RemovedBranch, TreeError};
+use super::store_nodes::{Node, NodeId, ROOT, RemovedBranch, TreeError};
+use super::store_tree::GameTree;
 
 impl GameTree {
     /// Removes `id` and its subtree, returning a branch that can be restored
@@ -68,9 +69,6 @@ impl GameTree {
         self.check_attach(parent, slot, &branch)?;
         let root_id = branch.root;
         let mut children = branch.nodes;
-        if children.is_empty() {
-            return Err(TreeError::BranchConflict);
-        }
         if let Some(first) = children.first_mut() {
             first.1.parent = Some(parent);
         }

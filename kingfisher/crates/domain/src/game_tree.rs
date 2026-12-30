@@ -7,15 +7,16 @@
 
 mod navigate_tree;
 mod play_step;
+mod read_start;
 mod remove_branch;
+mod store_nodes;
 mod store_tree;
 
 pub use navigate_tree::TreeIter;
-
-pub use store_tree::{
-    GameTree, Glyph, INITIAL_FEN, Node, NodeId, Outcome, RemovedBranch, StartPosition, Step, Tag,
-    TreeError,
-};
+pub use read_start::{INITIAL_FEN, StartPosition};
+pub use store_nodes::{Glyph, Node, NodeId, Outcome, RemovedBranch, Step, Tag, TreeError};
+pub use store_tree::GameTree;
+pub(crate) use store_tree::RootState;
 
 #[cfg(test)]
 mod tests;
