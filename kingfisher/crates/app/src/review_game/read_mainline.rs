@@ -77,6 +77,7 @@ impl MainlineData {
         Some(SearchRequest {
             position: start,
             moves,
+            searchmoves: Vec::new(),
             multipv,
             limit,
         })

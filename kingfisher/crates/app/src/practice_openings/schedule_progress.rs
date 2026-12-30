@@ -58,12 +58,6 @@ pub struct PracticeTime {
     pub offset: UtcOffset,
 }
 
-impl From<Timestamp> for PracticeTime {
-    fn from(now: Timestamp) -> Self {
-        Self::utc(now)
-    }
-}
-
 impl PracticeTime {
     /// Creates a local time from a timestamp and offset.
     pub const fn new(now: Timestamp, offset: UtcOffset) -> Self {
@@ -173,8 +167,7 @@ impl RepertoireProgress {
     }
 
     /// Adds new cards due now and keeps progress of cards missing from the PGN.
-    pub fn sync(&mut self, cards: &[Card], time: impl Into<PracticeTime>) {
-        let time = time.into();
+    pub fn sync(&mut self, cards: &[Card], time: PracticeTime) {
         self.ensure_day(time);
         let mut missing = Vec::new();
         for card in cards {
@@ -208,9 +201,8 @@ impl RepertoireProgress {
         &mut self,
         key: &PositionKey,
         grade: ReviewGrade,
-        time: impl Into<PracticeTime>,
+        time: PracticeTime,
     ) -> Result<ReviewItem, PracticeError> {
-        let time = time.into();
         self.ensure_day(time);
         let entry = self.cards.get_mut(key).ok_or(PracticeError::UnknownCard)?;
         let was_new = entry.review.state == CardState::New;
@@ -227,8 +219,7 @@ impl RepertoireProgress {
     }
 
     /// Number of new cards introduced on `time`'s local day.
-    pub fn new_cards_today(&self, time: impl Into<PracticeTime>) -> u32 {
-        let time = time.into();
+    pub fn new_cards_today(&self, time: PracticeTime) -> u32 {
         if self.daily.day == time.day() {
             self.daily.count
         } else {
@@ -240,10 +231,9 @@ impl RepertoireProgress {
     pub fn stats(
         &self,
         repertoire: &Repertoire,
-        time: impl Into<PracticeTime>,
+        time: PracticeTime,
         daily_limit: DailyLimit,
     ) -> PracticeStats {
-        let time = time.into();
         let used = self.new_cards_today(time);
         let remaining_today = daily_limit.0.saturating_sub(used as usize);
         let mut due_today = 0;

@@ -5,11 +5,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use crate::run_engine::{
-    EngineBinary, EngineError, EngineLauncher, EngineSession, LineSink, MultiPv, OptionValue,
-    SearchEnd, SearchLimit, SearchLine, SearchRequest,
+    BestMove, EngineBinary, EngineError, EngineLauncher, EngineSession, LineSink, MultiPv,
+    OptionValue, SearchEnd, SearchLimit, SearchLine, SearchRequest,
 };
 use crate::run_jobs::{Cancel, Reporter};
 
+use super::build_report::needs_searchmoves;
 use super::error::ReviewFailure;
 use super::read_engine_lines::{PositionEvaluation, build_evaluation};
 use super::read_mainline::MainlineData;
@@ -35,6 +36,7 @@ pub(super) struct ReviewJob {
     pub(super) limit: SearchLimit,
     pub(super) data: MainlineData,
     pub(super) targets: Vec<usize>,
+    pub(super) analyses: BTreeMap<usize, PositionEvaluation>,
 }
 
 enum SessionOutcome {
@@ -91,6 +93,7 @@ async fn run_session(
         limit: job.limit,
         data: &job.data,
         targets: job.targets,
+        analyses: job.analyses,
         cancel,
         reporter,
     };
@@ -147,6 +150,7 @@ struct SearchRun<'a> {
     limit: SearchLimit,
     data: &'a MainlineData,
     targets: Vec<usize>,
+    analyses: BTreeMap<usize, PositionEvaluation>,
     cancel: &'a Cancel,
     reporter: &'a Reporter<ReviewEvent>,
 }
@@ -156,7 +160,7 @@ impl SearchRun<'_> {
         let multipv = two_lines();
         let targets = std::mem::take(&mut self.targets);
         for index in targets.into_iter().rev() {
-            match self.search_position(index, multipv).await {
+            match self.evaluate_position(index, multipv).await {
                 Ok(SearchStep::Continue) => {}
                 Ok(SearchStep::Cancelled) => return SessionOutcome::Cancelled,
                 Err(failure) => return SessionOutcome::Failed(failure),
@@ -165,30 +169,57 @@ impl SearchRun<'_> {
         SessionOutcome::Done
     }
 
-    async fn search_position(
+    async fn evaluate_position(
         &mut self,
         index: usize,
         multipv: MultiPv,
     ) -> Result<SearchStep, ReviewFailure> {
-        let request = self
+        let Some((mut evaluation, _)) = self.search_at(index, Vec::new(), multipv).await? else {
+            return Ok(SearchStep::Cancelled);
+        };
+        self.analyses.insert(index, evaluation.clone());
+        if let Some(played) = needs_searchmoves(self.data, &self.analyses, index) {
+            let Some((restricted, best_move)) =
+                self.search_at(index, vec![played], multipv).await?
+            else {
+                return Ok(SearchStep::Cancelled);
+            };
+            if best_move == BestMove::Move(played)
+                && let Some(line) = restricted.line_for_move(played).cloned()
+            {
+                evaluation = evaluation.with_restricted(line);
+                self.analyses.insert(index, evaluation.clone());
+            }
+        }
+        self.reporter
+            .report(ReviewEvent::Evaluated { index, evaluation });
+        Ok(SearchStep::Continue)
+    }
+
+    async fn search_at(
+        &mut self,
+        index: usize,
+        searchmoves: Vec<shakmaty::Move>,
+        multipv: MultiPv,
+    ) -> Result<Option<(PositionEvaluation, BestMove)>, ReviewFailure> {
+        let mut request = self
             .data
             .search_request(index, self.limit, multipv)
             .ok_or(ReviewFailure::InvalidEvaluation)?;
+        request.searchmoves = searchmoves;
         let position = self
             .data
             .positions
             .get(index)
             .ok_or(ReviewFailure::InvalidEvaluation)?;
-        let evaluation = match search_one(self.session, request, self.cancel).await {
-            SearchResult::Cancelled => return Ok(SearchStep::Cancelled),
-            SearchResult::Failed(failure) => return Err(failure),
+        match search_one(self.session, request, self.cancel).await {
+            SearchResult::Cancelled => Ok(None),
+            SearchResult::Failed(failure) => Err(failure),
             SearchResult::Completed { lines, end } => {
-                build_evaluation(position, &lines, &end.best_move)?
+                let evaluation = build_evaluation(position, &lines, &end.best_move)?;
+                Ok(Some((evaluation, end.best_move)))
             }
-        };
-        self.reporter
-            .report(ReviewEvent::Evaluated { index, evaluation });
-        Ok(SearchStep::Continue)
+        }
     }
 }
 

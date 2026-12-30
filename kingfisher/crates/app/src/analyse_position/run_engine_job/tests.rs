@@ -78,6 +78,7 @@ fn request() -> SearchRequest {
     SearchRequest {
         position: shakmaty::Chess::default(),
         moves: Vec::new(),
+        searchmoves: Vec::new(),
         multipv: MultiPv::default(),
         limit: SearchLimit::Infinite,
     }

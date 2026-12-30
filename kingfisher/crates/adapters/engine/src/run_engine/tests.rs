@@ -419,6 +419,7 @@ fn plan_for(
         &SearchRequest {
             position,
             moves,
+            searchmoves: Vec::new(),
             multipv: MultiPv::new(2).unwrap(),
             limit,
         },
@@ -440,6 +441,45 @@ fn plan_search_formats_position_moves_and_depth_limit() {
     assert_eq!(plan.go, "go depth 12");
     assert_eq!(plan.current.turn(), shakmaty::Color::White);
     assert!(plan.options.is_empty());
+}
+
+#[test]
+fn plan_search_formats_searchmoves_and_rejects_illegal_ones() {
+    let description = EngineDescription::default();
+    let position = start_position();
+    let e4 = parse_move(&position, "e2e4");
+    let plan = plan_search(
+        &description,
+        &SearchRequest {
+            position: position.clone(),
+            moves: Vec::new(),
+            searchmoves: vec![e4],
+            multipv: MultiPv::new(2).unwrap(),
+            limit: SearchLimit::Depth(12),
+        },
+    )
+    .unwrap();
+    assert_eq!(plan.go, "go searchmoves e2e4 depth 12");
+    let illegal = Move::Normal {
+        role: shakmaty::Role::Pawn,
+        from: shakmaty::Square::D2,
+        to: shakmaty::Square::D5,
+        capture: None,
+        promotion: None,
+    };
+    let error = plan_search(
+        &description,
+        &SearchRequest {
+            position,
+            moves: Vec::new(),
+            searchmoves: vec![illegal],
+            multipv: MultiPv::default(),
+            limit: SearchLimit::Infinite,
+        },
+    )
+    .err()
+    .expect("illegal searchmove");
+    assert_eq!(error, EngineError::InvalidRequest);
 }
 
 #[test]
@@ -537,6 +577,7 @@ fn plan_search_encodes_chess960_castling_and_rejects_illegal_moves() {
         &SearchRequest {
             position,
             moves: vec![e4],
+            searchmoves: Vec::new(),
             multipv: MultiPv::default(),
             limit: SearchLimit::Infinite,
         },
@@ -582,6 +623,7 @@ fn plan_search_sets_only_offered_options_and_checks_multipv_limits() {
         &SearchRequest {
             position: start_position(),
             moves: Vec::new(),
+            searchmoves: Vec::new(),
             multipv: MultiPv::new(3).unwrap(),
             limit: SearchLimit::Infinite,
         },
@@ -1151,6 +1193,7 @@ fn plan_errors_do_not_consume_the_description() {
         &SearchRequest {
             position: start_position(),
             moves: Vec::new(),
+            searchmoves: Vec::new(),
             multipv: MultiPv::default(),
             limit: SearchLimit::Infinite,
         },

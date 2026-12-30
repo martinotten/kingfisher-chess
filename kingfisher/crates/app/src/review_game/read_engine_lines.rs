@@ -24,6 +24,7 @@ pub(super) struct EvaluatedLine {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PositionEvaluation {
     pub(super) lines: Vec<EvaluatedLine>,
+    restricted: Option<EvaluatedLine>,
 }
 
 impl PositionEvaluation {
@@ -40,6 +41,24 @@ impl PositionEvaluation {
     /// Best line's moves, the first one is the best move.
     pub(super) fn best_line(&self) -> Option<&EvaluatedLine> {
         self.lines.first()
+    }
+
+    /// The line whose first move is `played`, including a restricted search.
+    pub(super) fn line_for_move(&self, played: Move) -> Option<&EvaluatedLine> {
+        self.lines
+            .iter()
+            .find(|line| line.moves.first() == Some(&played))
+            .or_else(|| {
+                self.restricted
+                    .as_ref()
+                    .filter(|line| line.moves.first() == Some(&played))
+            })
+    }
+
+    /// Attaches the verified played-move line from a restricted search.
+    pub(super) fn with_restricted(mut self, line: EvaluatedLine) -> Self {
+        self.restricted = Some(line);
+        self
     }
 }
 
@@ -58,7 +77,10 @@ pub(super) fn build_evaluation(
     if lines.is_empty() {
         return Err(ReviewFailure::InvalidEvaluation);
     }
-    Ok(PositionEvaluation { lines })
+    Ok(PositionEvaluation {
+        lines,
+        restricted: None,
+    })
 }
 
 fn validate_best_move(position: &Chess, end: &BestMove) -> Result<(), ReviewFailure> {

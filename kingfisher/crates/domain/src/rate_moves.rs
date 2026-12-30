@@ -28,7 +28,7 @@ pub use detect_sacrifice::is_sacrifice;
 pub use grade_game::{GameRating, rate_game};
 pub use grade_move::{
     Annotation, MoveContext, MoveQuality, RankedMove, annotation_for_glyph,
-    annotations_from_glyphs, judge_move,
+    annotations_from_glyphs, judge_move, judge_move_with,
 };
 
 /// One mainline move with everything the rating and chart functions need.

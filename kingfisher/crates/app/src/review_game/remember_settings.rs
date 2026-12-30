@@ -3,8 +3,9 @@
 use crate::remember_choice::{Choice, ChoiceStore, StoreError};
 
 use super::describe_review::{
-    EngineId, ReviewLimit, ReviewOptions, ReviewSettingName, ReviewSettings, ReviewSettingsLoad,
+    ReviewLimit, ReviewOptions, ReviewSettingName, ReviewSettings, ReviewSettingsLoad,
 };
+use super::select_engine::EngineId;
 
 /// Key of the chosen installed engine identifier.
 pub const ENGINE_KEY: &str = "review_game.engine";

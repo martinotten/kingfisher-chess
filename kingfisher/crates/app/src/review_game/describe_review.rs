@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::run_engine::{EngineBinary, OptionValue, SearchLimit};
 
+use super::select_engine::EngineId;
+
 /// How long or how deeply the engine searches each reviewed position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
@@ -55,23 +57,6 @@ impl ReviewLimit {
             Self::Depth { plies } => SearchLimit::Depth(plies),
             Self::Nodes { nodes } => SearchLimit::Nodes(nodes),
         })
-    }
-}
-
-/// Stable identifier of an installed engine chosen for reviews.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct EngineId(String);
-
-impl EngineId {
-    /// Creates an engine identifier from its stable text.
-    pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
-    }
-
-    /// The identifier text.
-    pub fn as_str(&self) -> &str {
-        &self.0
     }
 }
 

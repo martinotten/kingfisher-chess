@@ -8,11 +8,13 @@ mod read_engine_lines;
 mod read_mainline;
 mod remember_settings;
 mod run_searches;
+mod select_engine;
 mod store_state;
 
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tokio::runtime::Handle;
@@ -26,14 +28,15 @@ use self::store_state::SharedState;
 
 pub use self::build_report::{GameReport, MoveReport, OpeningExit, PartialReview, PhaseReport};
 pub use self::describe_review::{
-    EngineId, ReviewEngine, ReviewLimit, ReviewOptions, ReviewRequest, ReviewSettingName,
-    ReviewSettings, ReviewSettingsLoad,
+    ReviewEngine, ReviewLimit, ReviewOptions, ReviewRequest, ReviewSettingName, ReviewSettings,
+    ReviewSettingsLoad,
 };
 pub use self::error::{ReviewError, ReviewFailure};
 pub use self::remember_settings::{
     ADD_EVALUATIONS_KEY, ADD_VARIATION_KEY, COMPARE_WITH_BOOK_KEY, ENGINE_KEY, LIMIT_KEY,
     ONLY_MISTAKES_KEY, OVERWRITE_MARKS_KEY,
 };
+pub use self::select_engine::EngineId;
 pub use self::store_state::{ReviewProgress, ReviewSnapshot, ReviewStatus};
 
 /// State and background job of one whole-game review.
@@ -78,6 +81,7 @@ impl GameReview {
             limit,
             data: data.clone(),
             targets: Vec::new(),
+            analyses: BTreeMap::new(),
         };
         let (generation, targets) = self.shared.begin(request, data);
         self.generation = generation;
@@ -92,23 +96,25 @@ impl GameReview {
     /// Returns [`ReviewError::NothingToContinue`] when no stopped review has
     /// missing positions, or [`ReviewError::InvalidLimit`] for a broken limit.
     pub fn resume(&mut self) -> Result<(), ReviewError> {
-        let Some((generation, request, data, missing)) = self.shared.prepare_resume() else {
+        let Some(plan) = self.shared.prepare_resume() else {
             return Err(ReviewError::NothingToContinue);
         };
-        let limit = request
+        let limit = plan
+            .request
             .limit
             .to_search_limit()
             .ok_or(ReviewError::InvalidLimit)?;
         let job = ReviewJob {
             launcher: Arc::clone(&self.launcher),
-            binary: request.engine.binary,
-            options: request.engine.options,
+            binary: plan.request.engine.binary,
+            options: plan.request.engine.options,
             limit,
-            data,
-            targets: missing,
+            data: plan.data,
+            targets: plan.missing,
+            analyses: plan.analyses,
         };
-        self.generation = generation;
-        self.spawn(generation, job);
+        self.generation = plan.generation;
+        self.spawn(plan.generation, job);
         Ok(())
     }
 

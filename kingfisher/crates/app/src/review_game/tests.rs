@@ -42,6 +42,7 @@ struct FakeLine {
 enum Behavior {
     Reply(Vec<FakeLine>),
     RawLine { score: i32, pv: Vec<Move> },
+    IgnoreSearchmoves,
     Fail(EngineError),
     Hang,
     Lie,
@@ -70,6 +71,7 @@ struct FakeState {
     configured: Vec<Vec<OptionValue>>,
     requests: Vec<SearchRequest>,
     behaviors: VecDeque<Behavior>,
+    restricted_behaviors: VecDeque<Behavior>,
     launch_modes: VecDeque<LaunchMode>,
     configure_modes: VecDeque<ConfigureMode>,
     launch_calls: usize,
@@ -94,6 +96,10 @@ impl FakeEngine {
 
     fn push(&self, behavior: Behavior) {
         self.lock().behaviors.push_back(behavior);
+    }
+
+    fn push_restricted(&self, behavior: Behavior) {
+        self.lock().restricted_behaviors.push_back(behavior);
     }
 
     fn push_launch(&self, mode: LaunchMode) {
@@ -222,49 +228,9 @@ impl EngineSession for FakeSession {
             let behavior = {
                 let mut guard = lock(&state);
                 guard.requests.push(request.clone());
-                guard
-                    .behaviors
-                    .pop_front()
-                    .unwrap_or(Behavior::Reply(Vec::new()))
+                next_behavior(&request, &mut guard)
             };
-            match behavior {
-                Behavior::Fail(error) => Err(error),
-                Behavior::Hang => std::future::pending().await,
-                Behavior::Panic => panic!("fake engine panicked"),
-                Behavior::Lie => Ok(SearchEnd {
-                    best_move: BestMove::Illegal {
-                        text: "e9e9".into(),
-                    },
-                    ponder: None,
-                }),
-                Behavior::Reply(lines) => reply(&request, &lines, &mut on_line),
-                Behavior::RawLine { score, pv } => {
-                    on_line.call(SearchLine {
-                        multipv: MultiPv::new(1).unwrap_or_default(),
-                        depth: 10,
-                        seldepth: 10,
-                        nodes: 100,
-                        nps: 1000,
-                        hashfull: 0,
-                        tbhits: 0,
-                        time: Duration::from_millis(1),
-                        score: Score::Centipawns(score),
-                        bound: crate::run_engine::ScoreBound::Exact,
-                        wdl: None,
-                        pv,
-                    });
-                    let position = request_position(&request);
-                    let best = position
-                        .legal_moves()
-                        .into_iter()
-                        .next()
-                        .map_or(BestMove::None, BestMove::Move);
-                    Ok(SearchEnd {
-                        best_move: best,
-                        ponder: None,
-                    })
-                }
-            }
+            perform_behavior(behavior, &request, &mut on_line).await
         })
     }
 
@@ -282,6 +248,73 @@ impl EngineSession for FakeSession {
             guard.closed += 1;
         })
     }
+}
+
+fn next_behavior(request: &SearchRequest, guard: &mut FakeState) -> Behavior {
+    if request.searchmoves.is_empty() {
+        guard
+            .behaviors
+            .pop_front()
+            .unwrap_or(Behavior::Reply(Vec::new()))
+    } else {
+        guard
+            .restricted_behaviors
+            .pop_front()
+            .unwrap_or(Behavior::IgnoreSearchmoves)
+    }
+}
+
+async fn perform_behavior(
+    behavior: Behavior,
+    request: &SearchRequest,
+    on_line: &mut LineSink,
+) -> Result<SearchEnd, EngineError> {
+    match behavior {
+        Behavior::Fail(error) => Err(error),
+        Behavior::Hang => std::future::pending().await,
+        Behavior::Panic => panic!("fake engine panicked"),
+        Behavior::Lie => Ok(SearchEnd {
+            best_move: BestMove::Illegal {
+                text: "e9e9".into(),
+            },
+            ponder: None,
+        }),
+        Behavior::IgnoreSearchmoves => ignore_searchmoves(request, on_line),
+        Behavior::Reply(lines) => reply(request, &lines, on_line),
+        Behavior::RawLine { score, pv } => raw_line(request, score, pv, on_line),
+    }
+}
+
+fn raw_line(
+    request: &SearchRequest,
+    score: i32,
+    pv: Vec<Move>,
+    on_line: &mut LineSink,
+) -> Result<SearchEnd, EngineError> {
+    on_line.call(SearchLine {
+        multipv: MultiPv::new(1).unwrap_or_default(),
+        depth: 10,
+        seldepth: 10,
+        nodes: 100,
+        nps: 1000,
+        hashfull: 0,
+        tbhits: 0,
+        time: Duration::from_millis(1),
+        score: Score::Centipawns(score),
+        bound: crate::run_engine::ScoreBound::Exact,
+        wdl: None,
+        pv,
+    });
+    let position = request_position(request);
+    let best = position
+        .legal_moves()
+        .into_iter()
+        .next()
+        .map_or(BestMove::None, BestMove::Move);
+    Ok(SearchEnd {
+        best_move: best,
+        ponder: None,
+    })
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -323,6 +356,41 @@ fn make_line(rank: u16, position: &Chess, line: &FakeLine) -> Option<SearchLine>
         bound: crate::run_engine::ScoreBound::Exact,
         wdl: line.wdl,
         pv,
+    })
+}
+
+fn ignore_searchmoves(
+    request: &SearchRequest,
+    on_line: &mut LineSink,
+) -> Result<SearchEnd, EngineError> {
+    let position = request_position(request);
+    let mv = position
+        .legal_moves()
+        .into_iter()
+        .find(|mv| !request.searchmoves.contains(mv));
+    let Some(mv) = mv else {
+        return Ok(SearchEnd {
+            best_move: BestMove::None,
+            ponder: None,
+        });
+    };
+    on_line.call(SearchLine {
+        multipv: MultiPv::default(),
+        depth: 10,
+        seldepth: 10,
+        nodes: 100,
+        nps: 1000,
+        hashfull: 0,
+        tbhits: 0,
+        time: Duration::from_millis(1),
+        score: Score::Centipawns(0),
+        bound: crate::run_engine::ScoreBound::Exact,
+        wdl: None,
+        pv: vec![mv],
+    });
+    Ok(SearchEnd {
+        best_move: BestMove::Move(mv),
+        ponder: None,
     })
 }
 
@@ -479,7 +547,7 @@ async fn report_rates_a_blunder_and_applies_edits_as_one_undo_step() {
     assert_blunder_moves(report);
     assert_blunder_totals(report);
     let requests = engine.requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     for request in &requests {
         assert_eq!(request.multipv.get(), 2);
         assert_eq!(request.limit, SearchLimit::Depth(2));
@@ -602,7 +670,7 @@ async fn engine_crash_keeps_partial_results_and_resume_continues() {
     assert_eq!(done.progress.completed, 3);
     let report = done.report.unwrap();
     assert_eq!(report.moves[0].quality, Some(MoveQuality::Blunder));
-    assert_eq!(engine.requests().len(), 4);
+    assert_eq!(engine.requests().len(), 5);
     assert!(matches!(
         review.resume(),
         Err(ReviewError::NothingToContinue)
@@ -1485,6 +1553,32 @@ async fn played_move_inside_the_search_uses_its_own_line_score() {
     assert_eq!(report.chart.points[0].score, Some(Score::Centipawns(0)));
     assert_eq!(report.rating.white_accuracy.unwrap().value(), 100.0);
     assert_eq!(report.rating.white_centipawn_loss.unwrap().value(), 0.0);
+    assert_eq!(engine.requests().len(), 3);
+    assert!(
+        engine
+            .requests()
+            .iter()
+            .all(|request| request.searchmoves.is_empty())
+    );
+}
+
+#[tokio::test]
+async fn good_move_outside_search_without_loss_needs_no_second_search() {
+    let tree = parsed_tree("1. e4 *");
+    let engine = FakeEngine::new();
+    engine.push(Behavior::Reply(vec![line(0, &["g8f6"])]));
+    engine.push(Behavior::Reply(vec![
+        line(0, &["d2d4"]),
+        line(0, &["g1f3"]),
+    ]));
+    let mut review = GameReview::new(engine.launcher(), &Handle::current());
+    review.start(review_request(&tree)).unwrap();
+    wait_finished(&review).await;
+    let report = review.snapshot().report.unwrap();
+    assert_eq!(report.moves[0].score_after, Some(Score::Centipawns(0)));
+    assert_eq!(report.moves[0].quality, None);
+    assert_eq!(report.moves[0].centipawn_loss.unwrap().value(), 0.0);
+    assert_eq!(engine.requests().len(), 2);
 }
 
 #[tokio::test]
@@ -1577,4 +1671,99 @@ async fn opening_exit_is_reported_after_the_last_named_position() {
                 .contains(&Glyph(146))
         });
     assert!(!has_novelty);
+}
+
+fn e4_move() -> Move {
+    let position = Chess::default();
+    UciMove::from_ascii(b"e2e4")
+        .unwrap()
+        .to_move(&position)
+        .unwrap()
+}
+
+fn outside_line_engine(restricted: Behavior) -> FakeEngine {
+    let engine = FakeEngine::new();
+    engine.push(Behavior::Reply(vec![line(-300, &["g8f6"])]));
+    engine.push(Behavior::Reply(vec![
+        line(100, &["d2d4"]),
+        line(50, &["g1f3"]),
+    ]));
+    engine.push_restricted(restricted);
+    engine
+}
+
+async fn wait_request_count(engine: &FakeEngine, count: usize) {
+    for _ in 0..2000 {
+        if engine.requests().len() >= count {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("engine did not receive {count} requests");
+}
+
+#[tokio::test]
+async fn outside_search_move_is_verified_with_searchmoves() {
+    let tree = parsed_tree("1. e4 *");
+    let engine = outside_line_engine(Behavior::Reply(vec![line(80, &["e2e4"])]));
+    let mut review = GameReview::new(engine.launcher(), &Handle::current());
+    review.start(review_request(&tree)).unwrap();
+    wait_finished(&review).await;
+    let snapshot = review.snapshot();
+    assert_eq!(snapshot.progress.completed, 2);
+    assert_eq!(snapshot.progress.total, 2);
+    let report = snapshot.report.unwrap();
+    assert_eq!(report.moves[0].score_before, Some(Score::Centipawns(100)));
+    assert_eq!(report.moves[0].score_after, Some(Score::Centipawns(80)));
+    assert_eq!(report.moves[0].quality, None);
+    assert_eq!(report.moves[0].centipawn_loss.unwrap().value(), 20.0);
+    assert!(report.moves[0].accuracy.unwrap().value() > 90.0);
+    let requests = engine.requests();
+    assert_eq!(requests.len(), 3);
+    let restricted = &requests[2];
+    assert_eq!(restricted.searchmoves, vec![e4_move()]);
+    assert_eq!(restricted.position, Chess::default());
+    assert!(restricted.moves.is_empty());
+    assert_eq!(restricted.limit, SearchLimit::Depth(2));
+    assert_eq!(restricted.multipv, MultiPv::new(2).unwrap());
+}
+
+#[tokio::test]
+async fn engine_ignoring_searchmoves_falls_back_to_after_search_comparison() {
+    let tree = parsed_tree("1. e4 *");
+    let engine = outside_line_engine(Behavior::Reply(vec![line(500, &["d2d4"])]));
+    let mut review = GameReview::new(engine.launcher(), &Handle::current());
+    review.start(review_request(&tree)).unwrap();
+    wait_finished(&review).await;
+    let report = review.snapshot().report.unwrap();
+    assert_eq!(report.moves[0].score_after, Some(Score::Centipawns(-300)));
+    assert_eq!(report.moves[0].quality, Some(MoveQuality::Blunder));
+    assert_eq!(report.moves[0].centipawn_loss.unwrap().value(), 400.0);
+    assert!(report.moves[0].accuracy.unwrap().value() < 50.0);
+    assert_eq!(engine.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn cancel_during_second_search_resumes_and_verifies_the_move() {
+    let tree = parsed_tree("1. e4 *");
+    let engine = outside_line_engine(Behavior::Hang);
+    engine.push_restricted(Behavior::Reply(vec![line(80, &["e2e4"])]));
+    let mut review = GameReview::new(engine.launcher(), &Handle::current());
+    review.start(review_request(&tree)).unwrap();
+    wait_request_count(&engine, 3).await;
+    assert_eq!(review.snapshot().progress.completed, 1);
+    review.cancel();
+    assert_eq!(review.snapshot().status, ReviewStatus::Cancelled);
+    wait_live_zero(&engine).await;
+    assert!(review.snapshot().can_continue());
+    review.resume().unwrap();
+    wait_finished(&review).await;
+    let snapshot = review.snapshot();
+    assert_eq!(snapshot.progress.completed, 2);
+    let report = snapshot.report.unwrap();
+    assert_eq!(report.moves[0].score_after, Some(Score::Centipawns(80)));
+    assert_eq!(report.moves[0].quality, None);
+    let requests = engine.requests();
+    assert_eq!(requests.len(), 5);
+    assert_eq!(requests[4].searchmoves, vec![e4_move()]);
 }

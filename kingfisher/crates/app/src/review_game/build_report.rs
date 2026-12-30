@@ -21,7 +21,7 @@ mod compute_ratings;
 mod evaluate_move;
 
 pub(super) use self::collect_partial::PartialTracker;
-pub(super) use self::evaluate_move::find_opening_exit;
+pub(super) use self::evaluate_move::{find_opening_exit, needs_searchmoves};
 
 use self::compute_ratings::{aggregate_rating, build_phases};
 

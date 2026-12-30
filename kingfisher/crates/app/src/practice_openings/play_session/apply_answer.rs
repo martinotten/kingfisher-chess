@@ -20,9 +20,9 @@ struct AnswerAttempt {
 impl PracticeSession {
     /// Answers the current card with `played`.
     ///
-    /// Grade table: no hint shows the scheduler `Easy`; one or two hints show
+    /// Grade table: no hint shows the scheduler `Good`; one or two hints show
     /// `Hard`; after hint three showed the full answer a correct move counts as
-    /// `Again` and the card is not learned.
+    /// a wrong answer, is graded `Again` and is repeated later in the session.
     ///
     /// # Errors
     ///
@@ -31,12 +31,11 @@ impl PracticeSession {
     pub fn answer(
         &mut self,
         played: &Move,
-        time: impl Into<PracticeTime>,
+        time: PracticeTime,
     ) -> Result<AnswerOutcome, PracticeError> {
-        let time = time.into();
         let queued = self.current.clone().ok_or(PracticeError::NoCurrentCard)?;
         let attempt = self.prepare_attempt(&queued, played)?;
-        if attempt.correct {
+        if attempt.correct && self.hint < 3 {
             self.apply_correct(queued, attempt, time)
         } else {
             self.apply_wrong(queued, attempt, time)

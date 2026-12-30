@@ -124,9 +124,8 @@ impl PracticeSession {
         repertoire: Repertoire,
         mut progress: RepertoireProgress,
         options: SessionOptions,
-        time: impl Into<PracticeTime>,
+        time: PracticeTime,
     ) -> Self {
-        let time = time.into();
         let (mut queue, complete) =
             scan_queue(&repertoire, &progress, time, options.daily_new_limit);
         if !complete || progress.cards.len() != repertoire.cards().len() {
@@ -207,14 +206,14 @@ impl PracticeSession {
     }
 
     /// Repertoire statistics at `time`.
-    pub fn statistics(&self, time: impl Into<PracticeTime>) -> PracticeStats {
+    pub fn statistics(&self, time: PracticeTime) -> PracticeStats {
         self.progress
             .stats(&self.repertoire, time, self.options.daily_new_limit)
     }
 
     pub(super) fn correct_grade(&self) -> ReviewGrade {
         match self.hint {
-            0 => ReviewGrade::Easy,
+            0 => ReviewGrade::Good,
             1 | 2 => ReviewGrade::Hard,
             _ => ReviewGrade::Again,
         }

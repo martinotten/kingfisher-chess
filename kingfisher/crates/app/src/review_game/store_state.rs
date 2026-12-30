@@ -115,6 +115,15 @@ impl State {
     }
 }
 
+/// Everything needed to continue a stopped review.
+pub(super) struct ResumePlan {
+    pub(super) generation: u64,
+    pub(super) request: ReviewRequest,
+    pub(super) data: MainlineData,
+    pub(super) missing: Vec<usize>,
+    pub(super) analyses: BTreeMap<usize, PositionEvaluation>,
+}
+
 pub(super) struct SharedState {
     state: Mutex<State>,
     changed: watch::Sender<u64>,
@@ -169,7 +178,7 @@ impl SharedState {
     }
 
     /// Builds the plan to continue a stopped review, if any.
-    pub(super) fn prepare_resume(&self) -> Option<(u64, ReviewRequest, MainlineData, Vec<usize>)> {
+    pub(super) fn prepare_resume(&self) -> Option<ResumePlan> {
         let mut state = self.lock();
         if !matches!(
             state.status,
@@ -185,11 +194,18 @@ impl SharedState {
             .copied()
             .filter(|index| !state.analyses.contains_key(index))
             .collect();
+        let analyses = state.analyses.clone();
         state.generation = state.generation.wrapping_add(1);
         state.status = ReviewStatus::Running;
         state.report = None;
         self.touch(&mut state);
-        Some((state.generation, request, data, missing))
+        Some(ResumePlan {
+            generation: state.generation,
+            request,
+            data,
+            missing,
+            analyses,
+        })
     }
 
     /// Applies one worker event when it belongs to the current generation.

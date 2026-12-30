@@ -34,9 +34,8 @@ impl OpenedRepertoire {
         path: &Path,
         color: Color,
         store: &dyn PracticeStore,
-        time: impl Into<PracticeTime>,
+        time: PracticeTime,
     ) -> Result<Self, PracticeError> {
-        let time = time.into();
         let pgn = store.read_repertoire(path)?;
         let repertoire = Repertoire::from_pgn(&pgn, color);
         let keys: Vec<PositionKey> = repertoire
@@ -74,11 +73,7 @@ impl OpenedRepertoire {
     }
 
     /// Starts a session with a copy of the opened repertoire and progress.
-    pub fn start_session(
-        &self,
-        options: SessionOptions,
-        time: impl Into<PracticeTime>,
-    ) -> PracticeSession {
+    pub fn start_session(&self, options: SessionOptions, time: PracticeTime) -> PracticeSession {
         PracticeSession::start(
             self.repertoire.clone(),
             self.progress.clone(),

@@ -193,6 +193,7 @@ fn descriptions_requests_and_lines_hold_typed_values() {
     let request = SearchRequest {
         position: Chess::default(),
         moves: Vec::new(),
+        searchmoves: Vec::new(),
         multipv: MultiPv::default(),
         limit: SearchLimit::Infinite,
     };

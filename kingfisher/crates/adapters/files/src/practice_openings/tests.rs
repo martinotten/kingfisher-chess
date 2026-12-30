@@ -2,8 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use kingfisher_app::practice_openings::{
-    Color, OpenedRepertoire, PracticeError, PracticeNotice, PracticeStore, ProgressLoad,
-    Repertoire, RepertoireProgress, RepertoireRef, ReviewGrade, SessionOptions, Timestamp,
+    Color, OpenedRepertoire, PracticeError, PracticeNotice, PracticeSession, PracticeStore,
+    PracticeTime, ProgressLoad, Repertoire, RepertoireProgress, RepertoireRef, ReviewGrade,
+    SessionOptions, Timestamp,
 };
 use kingfisher_domain::schedule_review::Timestamp as DomainTimestamp;
 use serde_json::Value;
@@ -42,17 +43,36 @@ fn write_pgn(dir: &Path, name: &str, text: &str) -> PathBuf {
 }
 
 fn open(path: &Path, color: Color, store: &FilePracticeStore) -> OpenedRepertoire {
-    OpenedRepertoire::open(path, color, store, T0).unwrap()
+    OpenedRepertoire::open(path, color, store, PracticeTime::utc(T0)).unwrap()
 }
 
 fn save_reviewed(store: &FilePracticeStore, pgn_path: &Path) -> OpenedRepertoire {
     let opened = open(pgn_path, Color::White, store);
-    let mut session = opened.start_session(SessionOptions::default(), T0);
+    let mut session = opened.start_session(SessionOptions::default(), PracticeTime::utc(T0));
     let key = session.current().unwrap().key;
     let expected = opened.repertoire.card(&key).unwrap().expected[0].chess_move;
-    session.answer(&expected, T0).unwrap();
-    opened.save_progress(store, session.progress()).unwrap();
+    session.answer(&expected, PracticeTime::utc(T0)).unwrap();
+    let due = session.progress().card(&key).unwrap().review.due;
+    let mut second = PracticeSession::start(
+        opened.repertoire.clone(),
+        session.progress().clone(),
+        SessionOptions::default(),
+        PracticeTime::utc(due),
+    );
+    let current = second.current().unwrap();
+    assert_eq!(current.key, key);
+    second.answer(&expected, PracticeTime::utc(due)).unwrap();
+    opened.save_progress(store, second.progress()).unwrap();
     open(pgn_path, Color::White, store)
+}
+
+fn reviewed_cards(opened: &OpenedRepertoire) -> usize {
+    opened
+        .progress
+        .cards
+        .values()
+        .filter(|progress| progress.reviews > 0)
+        .count()
 }
 
 fn learned_count(opened: &OpenedRepertoire) -> usize {
@@ -60,7 +80,7 @@ fn learned_count(opened: &OpenedRepertoire) -> usize {
         .progress
         .stats(
             &opened.repertoire,
-            T0,
+            PracticeTime::utc(T0),
             kingfisher_app::practice_openings::DailyLimit::default(),
         )
         .learned
@@ -101,10 +121,10 @@ fn saving_creates_the_profile_folder_and_open_reads_it_back() {
     let opened = open(&pgn_path, Color::White, &store);
     assert!(opened.notice.is_none());
     assert_eq!(opened.repertoire.cards().len(), 2);
-    let mut session = opened.start_session(SessionOptions::default(), T0);
+    let mut session = opened.start_session(SessionOptions::default(), PracticeTime::utc(T0));
     let key = session.current().unwrap().key;
     let expected = opened.repertoire.card(&key).unwrap().expected[0].chess_move;
-    session.answer(&expected, T0).unwrap();
+    session.answer(&expected, PracticeTime::utc(T0)).unwrap();
     opened.save_progress(&store, session.progress()).unwrap();
     let file = store.progress_path(&pgn_path, Color::White);
     assert_eq!(
@@ -124,7 +144,7 @@ fn saving_creates_the_profile_folder_and_open_reads_it_back() {
     assert!(json.get("content").and_then(Value::as_str).is_some());
     let reopened = open(&pgn_path, Color::White, &store);
     assert_eq!(reopened.progress.card(&key).unwrap().reviews, 1);
-    assert_eq!(learned_count(&reopened), 1);
+    assert_eq!(learned_count(&reopened), 0);
 }
 
 #[test]
@@ -214,10 +234,10 @@ fn newer_progress_file_is_left_untouched_and_reported() {
     );
     assert_eq!(fs::read_to_string(&target).unwrap(), original);
     assert_eq!(fs::read_dir(&profile).unwrap().count(), 1);
-    let mut session = opened.start_session(SessionOptions::default(), T0);
+    let mut session = opened.start_session(SessionOptions::default(), PracticeTime::utc(T0));
     let key = session.current().unwrap().key;
     let expected = opened.repertoire.card(&key).unwrap().expected[0].chess_move;
-    session.answer(&expected, T0).unwrap();
+    session.answer(&expected, PracticeTime::utc(T0)).unwrap();
     opened.save_progress(&store, session.progress()).unwrap();
     assert_eq!(fs::read_to_string(&target).unwrap(), original);
     let direct = save_white(&store, &pgn_path, "1. e4 *", session.progress());
@@ -260,10 +280,12 @@ fn each_colour_and_path_has_its_own_progress_file() {
         "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 *",
     );
     let white = open(&pgn_path, Color::White, &store);
-    let mut white_session = white.start_session(SessionOptions::default(), T0);
+    let mut white_session = white.start_session(SessionOptions::default(), PracticeTime::utc(T0));
     while let Some(view) = white_session.current() {
         let expected = white.repertoire.card(&view.key).unwrap().expected[0].chess_move;
-        white_session.answer(&expected, T0).unwrap();
+        white_session
+            .answer(&expected, PracticeTime::utc(T0))
+            .unwrap();
     }
     white
         .save_progress(&store, white_session.progress())
@@ -273,18 +295,20 @@ fn each_colour_and_path_has_its_own_progress_file() {
     let white_file = store.progress_path(&pgn_path, Color::White);
     assert_ne!(black_file, white_file);
     assert_eq!(learned_count(&black), 0);
-    let mut black_session = black.start_session(SessionOptions::default(), T0);
+    let mut black_session = black.start_session(SessionOptions::default(), PracticeTime::utc(T0));
     while let Some(view) = black_session.current() {
         let expected = black.repertoire.card(&view.key).unwrap().expected[0].chess_move;
-        black_session.answer(&expected, T0).unwrap();
+        black_session
+            .answer(&expected, PracticeTime::utc(T0))
+            .unwrap();
     }
     black
         .save_progress(&store, black_session.progress())
         .unwrap();
     let white_again = open(&pgn_path, Color::White, &store);
-    assert_eq!(learned_count(&white_again), 4);
+    assert_eq!(reviewed_cards(&white_again), 4);
     let black_again = open(&pgn_path, Color::Black, &store);
-    assert!(learned_count(&black_again) > 0);
+    assert!(reviewed_cards(&black_again) > 0);
 }
 
 #[test]
@@ -298,19 +322,19 @@ fn a_new_repertoire_does_not_adopt_progress_of_an_existing_other_file() {
     );
     let second_path = write_pgn(dir.path(), "b.pgn", "1. d4 d5 2. c4 e6 3. Nc3 *");
     let first = open(&first_path, Color::White, &store);
-    let mut session = first.start_session(SessionOptions::default(), T0);
+    let mut session = first.start_session(SessionOptions::default(), PracticeTime::utc(T0));
     while let Some(view) = session.current() {
         let expected = first.repertoire.card(&view.key).unwrap().expected[0].chess_move;
-        session.answer(&expected, T0).unwrap();
+        session.answer(&expected, PracticeTime::utc(T0)).unwrap();
     }
     first.save_progress(&store, session.progress()).unwrap();
-    let before = learned_count(&open(&first_path, Color::White, &store));
+    let before = reviewed_cards(&open(&first_path, Color::White, &store));
     assert_eq!(before, 4);
     let second = open(&second_path, Color::White, &store);
-    assert_eq!(learned_count(&second), 0);
+    assert_eq!(reviewed_cards(&second), 0);
     second.save_progress(&store, &second.progress).unwrap();
     assert_eq!(
-        learned_count(&open(&first_path, Color::White, &store)),
+        reviewed_cards(&open(&first_path, Color::White, &store)),
         before
     );
 }
@@ -330,24 +354,24 @@ fn renamed_pgn_follows_content_and_large_overlap_but_not_small_overlap() {
     let renamed = dir.path().join("b.pgn");
     fs::rename(&original, &renamed).unwrap();
     let moved = open(&renamed, Color::White, &store);
-    assert_eq!(moved.progress.card(&root).unwrap().reviews, 1);
+    assert_eq!(moved.progress.card(&root).unwrap().reviews, 2);
     let second_file = store.progress_path(&renamed, Color::White);
     assert!(second_file.exists());
-    assert!(!first_file.exists());
+    assert!(first_file.exists());
 
     fs::remove_file(&renamed).unwrap();
     let subset = write_pgn(dir.path(), "c.pgn", "1. e4 e5 2. Nf3 *");
     let adopted = open(&subset, Color::White, &store);
-    assert_eq!(adopted.progress.card(&root).unwrap().reviews, 1);
+    assert_eq!(adopted.progress.card(&root).unwrap().reviews, 2);
     let third_file = store.progress_path(&subset, Color::White);
     assert!(third_file.exists());
-    assert!(!second_file.exists());
+    assert!(second_file.exists());
 
     fs::remove_file(&subset).unwrap();
     let small = write_pgn(dir.path(), "d.pgn", "1. d4 d5 2. c4 e6 3. Nc3 *");
     let not_adopted = open(&small, Color::White, &store);
     assert_eq!(learned_count(&not_adopted), 0);
-    assert!(!second_file.exists());
+    assert!(second_file.exists());
     assert!(third_file.exists());
 }
 
@@ -385,8 +409,10 @@ fn read_only_progress_is_refused_without_changing_or_leaving_temp_files() {
     let rep = Repertoire::from_pgn("1. e4 *", Color::White);
     let key = rep.cards()[0].key.clone();
     let mut progress = RepertoireProgress::new();
-    progress.sync(rep.cards(), T0);
-    progress.record_review(&key, ReviewGrade::Good, T0).unwrap();
+    progress.sync(rep.cards(), PracticeTime::utc(T0));
+    progress
+        .record_review(&key, ReviewGrade::Good, PracticeTime::utc(T0))
+        .unwrap();
     save_white(&store, &pgn_path, "1. e4 *", &progress).unwrap();
     let file = store.progress_path(&pgn_path, Color::White);
     let before = fs::read(&file).unwrap();
@@ -395,7 +421,11 @@ fn read_only_progress_is_refused_without_changing_or_leaving_temp_files() {
     read_only.set_readonly(true);
     fs::set_permissions(&file, read_only).unwrap();
     progress
-        .record_review(&key, ReviewGrade::Good, DomainTimestamp(T0.0 + 10))
+        .record_review(
+            &key,
+            ReviewGrade::Good,
+            PracticeTime::utc(DomainTimestamp(T0.0 + 10)),
+        )
         .unwrap();
     assert!(matches!(
         save_white(&store, &pgn_path, "1. e4 *", &progress),
@@ -417,7 +447,7 @@ fn storage_failures_are_reported_typed() {
     let pgn_path = write_pgn(dir.path(), "rep.pgn", "1. e4 *");
     let rep = Repertoire::from_pgn("1. e4 *", Color::White);
     let mut progress = RepertoireProgress::new();
-    progress.sync(rep.cards(), T0);
+    progress.sync(rep.cards(), PracticeTime::utc(T0));
     assert!(matches!(
         save_white(&store, &pgn_path, "1. e4 *", &progress),
         Err(PracticeError::Write { .. })
@@ -516,7 +546,7 @@ fn adopting_onto_a_directory_target_reports_backup_error() {
     let store = FilePracticeStore::new(&profile);
     let rep = Repertoire::from_pgn("1. e4 *", Color::White);
     let mut progress = RepertoireProgress::new();
-    progress.sync(rep.cards(), T0);
+    progress.sync(rep.cards(), PracticeTime::utc(T0));
     let old = write_pgn(dir.path(), "old.pgn", "1. e4 *");
     save_white(&store, &old, "1. e4 *", &progress).unwrap();
     fs::remove_file(&old).unwrap();
@@ -546,7 +576,7 @@ fn saving_over_a_directory_target_reports_a_write_error() {
     fs::create_dir(&target).unwrap();
     let rep = Repertoire::from_pgn("1. e4 *", Color::White);
     let mut progress = RepertoireProgress::new();
-    progress.sync(rep.cards(), T0);
+    progress.sync(rep.cards(), PracticeTime::utc(T0));
     assert!(matches!(
         save_white(&store, &pgn_path, "1. e4 *", &progress),
         Err(PracticeError::Write { .. })
@@ -562,7 +592,7 @@ fn progress_with_unknown_future_fields_is_still_read() {
     let pgn_path = write_pgn(dir.path(), "rep.pgn", "1. e4 *");
     let rep = Repertoire::from_pgn("1. e4 *", Color::White);
     let mut progress = RepertoireProgress::new();
-    progress.sync(rep.cards(), T0);
+    progress.sync(rep.cards(), PracticeTime::utc(T0));
     save_white(&store, &pgn_path, "1. e4 *", &progress).unwrap();
     let file = store.progress_path(&pgn_path, Color::White);
     let mut value: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
@@ -591,4 +621,39 @@ fn quarantine_of_a_missing_file_reports_a_backup_error() {
     let missing = dir.path().join("missing.json");
     let result = super::move_aside::quarantine(&missing, super::move_aside::Reason::Unreadable);
     assert!(matches!(result, Err(PracticeError::Backup { .. })));
+}
+
+#[test]
+fn missing_drive_does_not_move_progress() {
+    let dir = tempdir().unwrap();
+    let store = FilePracticeStore::new(dir.path().join("profile"));
+    let usb = dir.path().join("usb");
+    fs::create_dir(&usb).unwrap();
+    let a = write_pgn(&usb, "a.pgn", "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *");
+    let b = write_pgn(dir.path(), "b.pgn", "1. e4 e5 2. Nf3 Nc6 3. Bc4 *");
+    let opened = save_reviewed(&store, &a);
+    let before = learned_count(&opened);
+    let a_file = store.progress_path(&a, Color::White);
+    let a_bytes = fs::read(&a_file).unwrap();
+    fs::rename(&usb, dir.path().join("gone")).unwrap();
+    let other = open(&b, Color::White, &store);
+    assert_eq!(learned_count(&other), before);
+    assert!(a_file.exists());
+    assert_eq!(fs::read(&a_file).unwrap(), a_bytes);
+    fs::rename(dir.path().join("gone"), &usb).unwrap();
+    assert_eq!(learned_count(&open(&a, Color::White, &store)), before);
+}
+
+#[test]
+fn only_missing_source_paths_count_as_gone() {
+    let dir = tempdir().unwrap();
+    let file = write_pgn(dir.path(), "plain", "x");
+    assert!(super::read_progress::old_source_is_gone(
+        dir.path().join("missing").to_string_lossy().as_ref()
+    ));
+    let not_a_directory = file.join("child");
+    assert!(!super::read_progress::old_source_is_gone(
+        not_a_directory.to_string_lossy().as_ref()
+    ));
+    assert!(!super::read_progress::old_source_is_gone(""));
 }

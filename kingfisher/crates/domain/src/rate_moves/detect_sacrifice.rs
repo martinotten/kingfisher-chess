@@ -1,6 +1,6 @@
 //! Whether a move gave up material as a sacrifice.
 
-use shakmaty::{Chess, Color, Position, Square};
+use shakmaty::{Chess, Color, Move, Position, Role, Square};
 
 use crate::count_material::count_material;
 
@@ -9,13 +9,17 @@ const SACRIFICE_POINTS: i32 = 2;
 
 /// Whether `mover`'s move from `before` to `after` sacrificed material.
 ///
-/// The comparison uses the material before the move and the worst material
-/// for the mover after the opponent's best capture exchange, including legal
-/// recaptures. Equal trades and defended pieces are not sacrifices.
+/// A sacrifice loses at least two pawn points after the opponent's best
+/// capture exchange, and some alternative legal move from `before` would have
+/// lost less. A piece that was lost anyway, such as in a fork, is not a
+/// sacrifice.
 pub fn is_sacrifice(before: &Chess, after: &Chess, mover: Color) -> bool {
     let before_points = material_points(before, mover);
     let after_points = worst_after_captures(after, mover);
-    before_points.saturating_sub(after_points) >= SACRIFICE_POINTS
+    if before_points.saturating_sub(after_points) < SACRIFICE_POINTS {
+        return false;
+    }
+    has_saving_alternative(before, mover, before_points)
 }
 
 fn material_points(position: &Chess, mover: Color) -> i32 {
@@ -24,6 +28,16 @@ fn material_points(position: &Chess, mover: Color) -> i32 {
         Color::White => advantage,
         Color::Black => -advantage,
     }
+}
+
+fn has_saving_alternative(before: &Chess, mover: Color, before_points: i32) -> bool {
+    before.legal_moves().into_iter().any(|mv| {
+        let Ok(after) = before.clone().play(mv) else {
+            return false;
+        };
+        let lost = before_points.saturating_sub(worst_after_captures(&after, mover));
+        lost < SACRIFICE_POINTS
+    })
 }
 
 fn worst_after_captures(position: &Chess, mover: Color) -> i32 {
@@ -47,21 +61,31 @@ fn worst_after_captures(position: &Chess, mover: Color) -> i32 {
 }
 
 fn exchange_on_square(position: &Chess, mover: Color, square: Square) -> i32 {
-    let base = material_points(position, mover);
-    let side = position.turn();
-    let mut best = base;
-    for mv in position.legal_moves() {
-        if !mv.is_capture() || mv.to() != square {
-            continue;
-        }
-        if let Ok(next) = position.clone().play(mv) {
-            let value = exchange_on_square(&next, mover, square);
-            if (side == mover && value > best) || (side != mover && value < best) {
-                best = value;
-            }
-        }
+    let Some(capture) = cheapest_capture(position, square) else {
+        return material_points(position, mover);
+    };
+    let Ok(next) = position.clone().play(capture) else {
+        return material_points(position, mover);
+    };
+    exchange_on_square(&next, mover, square)
+}
+
+fn cheapest_capture(position: &Chess, square: Square) -> Option<Move> {
+    position
+        .legal_moves()
+        .into_iter()
+        .filter(|mv| mv.is_capture() && mv.to() == square)
+        .min_by_key(|mv| piece_value(mv.role()))
+}
+
+fn piece_value(role: Role) -> i32 {
+    match role {
+        Role::Pawn => 1,
+        Role::Knight | Role::Bishop => 3,
+        Role::Rook => 5,
+        Role::Queen => 9,
+        Role::King => 100,
     }
-    best
 }
 
 #[cfg(test)]
@@ -103,9 +127,16 @@ mod tests {
                 false,
             ),
             (
-                "piece already lost before",
-                "4k3/3q4/8/8/8/8/7P/4K3 w - - 0 1",
-                "4k3/3q4/8/8/8/8/7P/7K b - - 0 1",
+                "forked rook is lost anyway",
+                "7k/8/8/8/8/5n2/8/4R1K1 w - - 0 1",
+                "7k/8/8/8/8/5n2/8/4R2K b - - 0 1",
+                Color::White,
+                false,
+            ),
+            (
+                "trapped bishop is lost anyway",
+                "7k/8/8/8/8/1n6/1P5K/B7 w - - 0 1",
+                "7k/8/8/8/8/1n5K/1P6/B7 b - - 0 1",
                 Color::White,
                 false,
             ),
@@ -122,5 +153,19 @@ mod tests {
             let after = position(after);
             assert_eq!(is_sacrifice(&before, &after, mover), expected, "{name}");
         }
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test measures exchange search time on a crowded square"
+    )]
+    fn crowded_square_exchange_finishes_with_least_valuable_attackers_first() {
+        let position = position("3r2k1/B7/2n1n3/1Np1pN2/3Q4/2P1P3/8/7K b - - 0 1");
+        let started = std::time::Instant::now();
+        let value = super::exchange_on_square(&position, Color::White, shakmaty::Square::D4);
+        let elapsed = started.elapsed();
+        assert!(elapsed.as_millis() < 200, "exchange took {elapsed:?}");
+        assert!(value < super::material_points(&position, Color::White));
     }
 }

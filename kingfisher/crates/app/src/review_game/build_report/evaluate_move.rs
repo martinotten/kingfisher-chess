@@ -6,8 +6,9 @@ use kingfisher_domain::game_tree::{NodeId, Step};
 use kingfisher_domain::name_opening::find_opening;
 use kingfisher_domain::position_score::Score;
 use kingfisher_domain::rate_moves::{
-    GamePhase, MoveContext, MoveQuality, RankedMove, is_sacrifice, judge_move, rate_move,
+    GamePhase, MoveContext, MoveQuality, RankedMove, is_sacrifice, judge_move_with, rate_move,
 };
+use shakmaty::Move;
 use shakmaty::{Chess, Color, Position};
 
 use super::super::read_engine_lines::{EvaluatedLine, PositionEvaluation};
@@ -91,11 +92,34 @@ fn played_line<'a>(
     let Step::Move(played) = data.steps.get(index)? else {
         return None;
     };
-    analyses
-        .get(&index)?
+    analyses.get(&index)?.line_for_move(*played)
+}
+
+/// Returns the played move when a bad or accuracy-losing mark needs a
+/// same-position search restricted to it.
+pub(crate) fn needs_searchmoves(
+    data: &MainlineData,
+    analyses: &BTreeMap<usize, PositionEvaluation>,
+    index: usize,
+) -> Option<Move> {
+    let Step::Move(played) = data.steps.get(index)? else {
+        return None;
+    };
+    let before = analyses.get(&index)?;
+    if before
         .lines
         .iter()
-        .find(|line| line.moves.first() == Some(played))
+        .any(|line| line.moves.first() == Some(played))
+    {
+        return None;
+    }
+    let report = describe_move(data, analyses, index);
+    let bad = matches!(
+        report.quality,
+        Some(MoveQuality::Dubious | MoveQuality::Mistake | MoveQuality::Blunder)
+    );
+    let loses = report.centipawn_loss.is_some_and(|loss| loss.value() > 0.0);
+    (bad || loses).then_some(*played)
 }
 
 fn judge_position_move(
@@ -122,21 +146,21 @@ fn judge_position_move(
             san: line.sans.first().map(String::as_str),
         })
         .collect();
-    let sacrifice = data
-        .positions
-        .get(index)
-        .zip(data.positions.get(index + 1))
-        .is_some_and(|(earlier, later)| is_sacrifice(earlier, later, report.side));
     let context = MoveContext {
         two_moves_ago,
         previous: before.top_score(),
         current,
         mover: report.side,
         previous_best: &ranked,
-        sacrifice,
+        sacrifice: false,
         played_san: Some(&report.san),
     };
-    judge_move(&context)
+    judge_move_with(&context, || {
+        data.positions
+            .get(index)
+            .zip(data.positions.get(index + 1))
+            .is_some_and(|(earlier, later)| is_sacrifice(earlier, later, report.side))
+    })
 }
 
 pub(crate) fn find_opening_exit(data: &MainlineData) -> Option<super::OpeningExit> {

@@ -100,6 +100,7 @@ fn request(limit: SearchLimit) -> SearchRequest {
     SearchRequest {
         position: Chess::default(),
         moves: Vec::new(),
+        searchmoves: Vec::new(),
         multipv: MultiPv::default(),
         limit,
     }
@@ -109,6 +110,7 @@ fn request_from(position: Chess, moves: Vec<Move>, multipv: MultiPv) -> SearchRe
     SearchRequest {
         position,
         moves,
+        searchmoves: Vec::new(),
         multipv,
         limit: SearchLimit::Infinite,
     }
@@ -436,6 +438,24 @@ async fn search_delivers_typed_white_perspective_lines_and_result() {
         sent_lines(&log)
             .iter()
             .any(|line| line.ends_with("moves e2e4"))
+    );
+    session.close().await;
+}
+
+#[tokio::test]
+async fn search_sends_searchmoves_restriction() {
+    let script = "uci=>send:uciok\nisready=>send:readyok\ngo searchmoves e2e4 movetime 10=>send:info depth 1 score cp 5 pv e2e4|send:bestmove e2e4\nquit=>exit:0";
+    let mut session = open(script).await;
+    let e4 = move_on(&Chess::default(), "e2e4");
+    let mut req = request(SearchLimit::MoveTime(Duration::from_millis(10)));
+    req.searchmoves = vec![e4];
+    let (result, lines) = search_collect(&mut session, req).await;
+    assert_eq!(result.expect("search").best_move, BestMove::Move(e4));
+    assert_eq!(lines.len(), 1);
+    let sent = sent_lines(&session.log());
+    assert!(
+        sent.iter()
+            .any(|line| line == "go searchmoves e2e4 movetime 10")
     );
     session.close().await;
 }

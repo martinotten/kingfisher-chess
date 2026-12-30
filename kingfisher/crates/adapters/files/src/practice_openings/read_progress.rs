@@ -103,7 +103,7 @@ pub(super) fn adopt_other_file(
         return Ok(empty_load());
     };
     let source_path = best.path.clone();
-    fs::rename(&source_path, query.target).map_err(|source| PracticeError::Backup {
+    fs::copy(&source_path, query.target).map_err(|source| PracticeError::Backup {
         path: source_path,
         source,
     })?;
@@ -174,8 +174,14 @@ pub(super) fn scan_candidates(
     Ok(candidates)
 }
 
-fn old_source_is_gone(source: &str) -> bool {
-    !source.is_empty() && fs::symlink_metadata(Path::new(source)).is_err()
+pub(super) fn old_source_is_gone(source: &str) -> bool {
+    if source.is_empty() {
+        return false;
+    }
+    match fs::symlink_metadata(Path::new(source)) {
+        Ok(_) => false,
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
 }
 
 pub(super) fn pick_candidate(candidates: Vec<Candidate>) -> Option<Candidate> {
