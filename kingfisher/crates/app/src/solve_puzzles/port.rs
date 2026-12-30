@@ -1,21 +1,22 @@
 //! The database and session ports of the puzzle flow.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::run_jobs::Cancel;
 
 use super::describe_filter::PuzzleFilter;
 use super::describe_puzzle::{Puzzle, PuzzleDatabaseInfo};
 use super::error::SolvePuzzlesError;
 
-/// One request for the next puzzle in a session's random order.
+/// A request for the next puzzle in a session's random order.
 #[derive(Clone, Copy, Debug)]
 pub struct NextPuzzleQuery<'a> {
-    /// Database to read.
-    pub database: &'a Path,
     /// Filter every returned puzzle must match.
     pub filter: &'a PuzzleFilter,
     /// Seed of the session's random order.
     pub seed: u64,
-    /// Position in the permutation to continue from.
+    /// Position in the shuffled matching list to continue from.
     pub cursor: u64,
 }
 
@@ -28,19 +29,59 @@ pub struct NextPuzzle {
     pub next_cursor: u64,
 }
 
-/// Blocking puzzle database storage.
-pub trait PuzzleDatabasePort: Send + Sync {
-    /// Reads counts, ratings and themes of one database.
-    fn info(&self, database: &Path) -> Result<PuzzleDatabaseInfo, SolvePuzzlesError>;
+/// Answer to one next-puzzle query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NextPuzzleAnswer {
+    /// The next matching puzzle in the shuffled list.
+    Puzzle(NextPuzzle),
+    /// The shuffled list is used up.
+    Exhausted {
+        /// Number of puzzles matching the filter.
+        match_count: u64,
+    },
+}
 
-    /// Returns the next matching puzzle in random order without repeats, or
-    /// `None` when every matching puzzle was offered.
+/// One opened puzzle database with its summary and owned handle.
+pub struct OpenedPuzzleDatabase {
+    /// Summary shown for the database before solving starts.
+    pub info: PuzzleDatabaseInfo,
+    /// Owned handle; dropping it releases the file.
+    pub handle: Arc<dyn PuzzleDatabaseHandle>,
+}
+
+/// One open puzzle database handle.
+pub trait PuzzleDatabaseHandle: Send + Sync {
+    /// Answers the next puzzle query from the handle's current match list.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed database, cancellation or puzzle data error.
     fn next_puzzle(
         &self,
         query: NextPuzzleQuery<'_>,
-    ) -> Result<Option<NextPuzzle>, SolvePuzzlesError>;
+        cancel: &Cancel,
+    ) -> Result<NextPuzzleAnswer, SolvePuzzlesError>;
+}
+
+/// Blocking puzzle database storage.
+pub trait PuzzleDatabasePort: Send + Sync {
+    /// Opens a database read-only and returns its summary and handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed attitude error for missing, unreadable, legacy or newer
+    /// database files.
+    fn open(
+        &self,
+        database: &Path,
+        cancel: &Cancel,
+    ) -> Result<OpenedPuzzleDatabase, SolvePuzzlesError>;
 
     /// Deletes the database file; a missing file is not an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed storage error when the file cannot be removed.
     fn delete_database(&self, database: &Path) -> Result<(), SolvePuzzlesError>;
 }
 
@@ -58,7 +99,7 @@ pub trait PuzzleSessionPort: Send + Sync {
     /// # Errors
     ///
     /// Returns a typed storage error when the file cannot be renamed.
-    fn quarantine_session(&self, database: &Path) -> Result<PathBuf, SolvePuzzlesError>;
+    fn quarantine_session(&self, database: &Path) -> Result<std::path::PathBuf, SolvePuzzlesError>;
 
     /// Atomically replaces the stored session bytes.
     ///

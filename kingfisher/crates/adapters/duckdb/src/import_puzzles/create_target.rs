@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use kingfisher_app::import_puzzles::ImportPuzzlesError;
 
-use super::describe_schema::{map_io_error, map_open_error};
+use super::describe_schema::{MapIo, map_io_error, map_open_error};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 const MAX_ATTEMPTS: usize = 1024;
@@ -44,9 +44,8 @@ impl TargetFile {
     /// Makes the temporary file visible under the target name, never replacing
     /// an existing target.
     pub(crate) fn publish(self) -> Result<(), ImportPuzzlesError> {
-        let file = File::open(&self.path).map_err(|error| map_io_error(&self.target, &error))?;
-        file.sync_all()
-            .map_err(|error| map_io_error(&self.target, &error))?;
+        let file = File::open(&self.path).or_io_error(&self.target)?;
+        file.sync_all().or_io_error(&self.target)?;
         drop(file);
         match fs::hard_link(&self.path, &self.target) {
             Ok(()) => {
@@ -103,7 +102,7 @@ fn reserve_temp(parent: &Path, target: &Path) -> Result<PathBuf, ImportPuzzlesEr
 }
 
 pub(super) fn publish_by_copy(temp: &Path, target: &Path) -> Result<(), ImportPuzzlesError> {
-    let mut source = File::open(temp).map_err(|error| map_io_error(target, &error))?;
+    let mut source = File::open(temp).or_io_error(target)?;
     let mut destination = match OpenOptions::new().write(true).create_new(true).open(target) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -111,8 +110,7 @@ pub(super) fn publish_by_copy(temp: &Path, target: &Path) -> Result<(), ImportPu
         }
         Err(error) => return Err(map_io_error(target, &error)),
     };
-    let copied =
-        copy_and_sync(&mut source, &mut destination).map_err(|error| map_io_error(target, &error));
+    let copied = copy_and_sync(&mut source, &mut destination).or_io_error(target);
     if let Err(error) = copied {
         drop(destination);
         let _removed = fs::remove_file(target);

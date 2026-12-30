@@ -1,6 +1,8 @@
 //! The state of one puzzle session and its plain values.
 
-use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use kingfisher_domain::solve_puzzles::PuzzleLine;
 use serde::{Deserialize, Serialize};
@@ -153,6 +155,7 @@ pub struct PuzzleSession {
     pub(super) seed: u64,
     pub(super) cursor: u64,
     pub(super) results: BTreeMap<PuzzleId, PuzzleOutcome>,
+    pub(super) excluded: Arc<BTreeSet<PuzzleId>>,
 }
 
 impl PuzzleSession {
@@ -164,6 +167,24 @@ impl PuzzleSession {
             seed,
             cursor: 0,
             results: BTreeMap::new(),
+            excluded: Arc::new(BTreeSet::new()),
+        }
+    }
+
+    /// Creates a session with already recorded results and no active puzzle.
+    pub fn with_results(
+        filter: PuzzleFilter,
+        seed: u64,
+        results: BTreeMap<PuzzleId, PuzzleOutcome>,
+    ) -> Self {
+        let excluded = Arc::new(results.keys().cloned().collect());
+        Self {
+            state: PuzzleState::Ended(EndReason::NotStarted),
+            filter,
+            seed,
+            cursor: 0,
+            results,
+            excluded,
         }
     }
 
@@ -197,6 +218,11 @@ impl PuzzleSession {
         &self.results
     }
 
+    /// Identifiers with a recorded result, shared with next requests.
+    pub fn excluded(&self) -> Arc<BTreeSet<PuzzleId>> {
+        Arc::clone(&self.excluded)
+    }
+
     /// The current or last puzzle, if any.
     pub fn current(&self) -> Option<&Puzzle> {
         self.state.attempt().map(Attempt::puzzle)
@@ -211,7 +237,19 @@ impl PuzzleSession {
     }
 
     pub(super) fn record(&mut self, puzzle_id: PuzzleId, outcome: PuzzleOutcome) {
-        self.results.entry(puzzle_id).or_insert(outcome);
+        if let Entry::Vacant(entry) = self.results.entry(puzzle_id.clone()) {
+            entry.insert(outcome);
+            Arc::make_mut(&mut self.excluded).insert(puzzle_id);
+        }
+    }
+
+    /// Clears every recorded result and starts a fresh order with `seed`.
+    pub fn start_over(&mut self, seed: u64) {
+        self.results.clear();
+        self.excluded = Arc::new(BTreeSet::new());
+        self.seed = seed;
+        self.cursor = 0;
+        self.state = PuzzleState::Ended(EndReason::NotStarted);
     }
 
     pub(super) fn begin(

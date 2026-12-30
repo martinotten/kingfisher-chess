@@ -1,34 +1,22 @@
-//! Opens puzzle databases read-only, reusing a connection while the file is
-//! still the same file on disk.
+//! Opens a puzzle database read-only and builds its owned handle.
 
-use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use duckdb::{AccessMode, Config, Connection};
 
-use kingfisher_app::solve_puzzles::SolvePuzzlesError;
+use kingfisher_app::run_jobs::Cancel;
+use kingfisher_app::solve_puzzles::{OpenedPuzzleDatabase, SolvePuzzlesError};
 
 use super::detect_schema::{self, Schema};
+use super::query_handle::DuckDbPuzzleHandle;
+use super::query_info;
 
-/// An open read-only connection together with its detected layout.
-pub(crate) struct OpenedDatabase {
-    pub(crate) connection: Connection,
-    pub(crate) schema: Schema,
-    pub(crate) canonical: PathBuf,
-    pub(crate) identity: FileIdentity,
-}
-
-struct CachedDatabase {
-    connection: Connection,
-    schema: Schema,
-    identity: FileIdentity,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+/// Identity of a database file while its handle is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FileIdentity {
     len: u64,
     modified: Option<u128>,
@@ -38,38 +26,37 @@ pub(crate) struct FileIdentity {
     inode: u64,
 }
 
-type Cache = Mutex<HashMap<PathBuf, CachedDatabase>>;
+/// An open read-only connection together with its detected layout.
+pub(crate) struct OpenedConnection {
+    pub(crate) connection: Connection,
+    pub(crate) schema: Schema,
+    pub(crate) identity: FileIdentity,
+}
 
 const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
 
-fn cache() -> &'static Cache {
-    static CACHE: OnceLock<Cache> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+/// Opens the database, reads its summary and creates its owned handle.
+pub(crate) fn open_database(
+    path: &Path,
+    cancel: &Cancel,
+) -> Result<OpenedPuzzleDatabase, SolvePuzzlesError> {
+    if cancel.is_cancelled() {
+        return Err(SolvePuzzlesError::Cancelled);
+    }
+    let opened = open_connection(path)?;
+    let info = query_info::query_info(&opened.connection, path, opened.schema)?;
+    let handle = Arc::new(DuckDbPuzzleHandle::new(
+        path.to_path_buf(),
+        opened.connection,
+        opened.schema,
+        opened.identity,
+    ));
+    Ok(OpenedPuzzleDatabase { info, handle })
 }
 
-pub(crate) fn open(path: &Path) -> Result<OpenedDatabase, SolvePuzzlesError> {
-    let check = check_path(path)?;
-    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    {
-        let mut guard = lock_cache();
-        if let Some(cached) = guard.get(&canonical)
-            && cached.identity == check
-        {
-            let connection = cached
-                .connection
-                .try_clone()
-                .map_err(|error| map_engine(path, &error))?;
-            let schema = cached.schema;
-            let identity = cached.identity;
-            return Ok(OpenedDatabase {
-                connection,
-                schema,
-                canonical: canonical.clone(),
-                identity,
-            });
-        }
-        let _removed = guard.remove(&canonical);
-    }
+/// Opens one read-only connection after checking the file on disk.
+pub(crate) fn open_connection(path: &Path) -> Result<OpenedConnection, SolvePuzzlesError> {
+    let identity = check_path(path)?;
     let config = Config::default()
         .enable_autoload_extension(false)
         .and_then(|config| config.access_mode(AccessMode::ReadOnly))
@@ -79,35 +66,17 @@ pub(crate) fn open(path: &Path) -> Result<OpenedDatabase, SolvePuzzlesError> {
     let connection =
         Connection::open_with_flags(path, config).map_err(|error| map_engine(path, &error))?;
     let schema = detect_schema::detect(&connection, path)?;
-    let prototype = connection
-        .try_clone()
-        .map_err(|error| map_engine(path, &error))?;
-    lock_cache().insert(
-        canonical.clone(),
-        CachedDatabase {
-            connection,
-            schema,
-            identity: check,
-        },
-    );
-    Ok(OpenedDatabase {
-        connection: prototype,
+    Ok(OpenedConnection {
+        connection,
         schema,
-        canonical,
-        identity: check,
+        identity,
     })
 }
 
-/// Drops a cached connection before the file is deleted or replaced.
-pub(crate) fn forget(path: &Path) {
-    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let _removed = lock_cache().remove(&canonical);
-}
-
-fn check_path(path: &Path) -> Result<FileIdentity, SolvePuzzlesError> {
+/// Metadata identity of `path`, or a typed error when it is not a database.
+pub(crate) fn check_path(path: &Path) -> Result<FileIdentity, SolvePuzzlesError> {
     let metadata = fs::metadata(path).map_err(|error| map_io(path, &error))?;
     if !metadata.is_file() || metadata.len() == 0 {
-        forget(path);
         return Err(SolvePuzzlesError::NotADatabase(path.to_path_buf()));
     }
     let mut header = [0_u8; 16];
@@ -121,6 +90,15 @@ fn check_path(path: &Path) -> Result<FileIdentity, SolvePuzzlesError> {
         Ok(()) | Err(SolvePuzzlesError::DatabaseNotFound(_)) => Ok(identity(path, &metadata)),
         Err(error) => Err(error),
     }
+}
+
+/// Current metadata identity of a database file, if it still exists.
+pub(crate) fn current_identity(path: &Path) -> Result<FileIdentity, SolvePuzzlesError> {
+    let metadata = fs::metadata(path).map_err(|error| map_io(path, &error))?;
+    if !metadata.is_file() || metadata.len() == 0 {
+        return Err(SolvePuzzlesError::NotADatabase(path.to_path_buf()));
+    }
+    Ok(identity(path, &metadata))
 }
 
 fn identity(path: &Path, metadata: &fs::Metadata) -> FileIdentity {
@@ -145,14 +123,13 @@ fn identity(path: &Path, metadata: &fs::Metadata) -> FileIdentity {
     }
 }
 
-fn lock_cache() -> std::sync::MutexGuard<'static, HashMap<PathBuf, CachedDatabase>> {
-    cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+pub(crate) fn map_engine(path: &Path, error: &duckdb::Error) -> SolvePuzzlesError {
+    map_engine_message(path, &error.to_string())
 }
 
-pub(crate) fn map_engine(path: &Path, error: &duckdb::Error) -> SolvePuzzlesError {
-    match crate::open_database::check_source::map_engine_error(path, &error.to_string()) {
+/// Classifies one DuckDB error message with its file path.
+pub(crate) fn map_engine_message(path: &Path, message: &str) -> SolvePuzzlesError {
+    match crate::open_database::check_source::map_engine_error(path, message) {
         crate::open_database::OpenError::NotFound(_) => {
             SolvePuzzlesError::DatabaseNotFound(path.to_path_buf())
         }
@@ -179,10 +156,7 @@ pub(crate) fn map_engine(path: &Path, error: &duckdb::Error) -> SolvePuzzlesErro
 
 pub(crate) fn map_io(path: &Path, error: &io::Error) -> SolvePuzzlesError {
     match error.kind() {
-        io::ErrorKind::NotFound => {
-            forget(path);
-            SolvePuzzlesError::DatabaseNotFound(path.to_path_buf())
-        }
+        io::ErrorKind::NotFound => SolvePuzzlesError::DatabaseNotFound(path.to_path_buf()),
         io::ErrorKind::PermissionDenied => SolvePuzzlesError::ReadOnlyFolder(path.to_path_buf()),
         _ => SolvePuzzlesError::DatabaseFailed(error.to_string()),
     }

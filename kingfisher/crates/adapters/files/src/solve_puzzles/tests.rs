@@ -151,3 +151,23 @@ fn concurrent_session_writers_leave_one_complete_file() {
     assert_eq!(count, 1);
     assert!(path.exists());
 }
+
+#[test]
+fn read_only_target_and_root_like_paths_are_handled() {
+    let profile = tempdir().unwrap();
+    let database = profile.path().join("readonly.duckdb");
+    let files = PuzzleSessionFiles::new(profile.path());
+    files.write_session(&database, b"old").unwrap();
+    let path = files.session_path(&database);
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions.clone()).unwrap();
+    assert!(matches!(
+        files.write_session(&database, b"new"),
+        Err(SolvePuzzlesError::SessionStorage(_))
+    ));
+    assert_eq!(fs::read(&path).unwrap(), b"old");
+    fs::set_permissions(&path, permissions).unwrap();
+    let root_path = files.session_path(Path::new("/"));
+    assert!(root_path.starts_with(files.directory()));
+}

@@ -1,4 +1,4 @@
-//! Reads puzzle counts, rating ranges and theme counts.
+//! Reads puzzle counts, rating ranges and theme counts from an open database.
 
 use std::path::Path;
 
@@ -8,15 +8,17 @@ use kingfisher_app::solve_puzzles::{
     PuzzleDatabaseInfo, Rating, RatingRange, SolvePuzzlesError, ThemeCount,
 };
 
-use super::detect_schema::{Schema, database_error, read_info, table_exists};
-use super::open_database;
+use super::detect_schema::{MapDatabase, Schema, read_info, table_exists};
 
-/// Reads the summary of a puzzle database without modifying it.
-pub(crate) fn query_info(path: &Path) -> Result<PuzzleDatabaseInfo, SolvePuzzlesError> {
-    let opened = open_database::open(path)?;
-    match opened.schema {
-        Schema::Modern => info_modern(&opened.connection, path),
-        Schema::Legacy => info_legacy(&opened.connection, path),
+/// Reads the summary of an open puzzle database.
+pub(crate) fn query_info(
+    connection: &Connection,
+    path: &Path,
+    schema: Schema,
+) -> Result<PuzzleDatabaseInfo, SolvePuzzlesError> {
+    match schema {
+        Schema::Modern => info_modern(connection, path),
+        Schema::Legacy => info_legacy(connection, path),
     }
 }
 
@@ -57,14 +59,13 @@ fn info_legacy(
 ) -> Result<PuzzleDatabaseInfo, SolvePuzzlesError> {
     let count: i64 = connection
         .query_row("SELECT COUNT(*) FROM puzzles;", [], |row| row.get(0))
-        .map_err(|error| database_error(path, &error))?;
-    let puzzle_count = u64::try_from(count.max(0))
-        .map_err(|_| SolvePuzzlesError::DatabaseFailed("invalid puzzle count".to_owned()))?;
+        .or_database_error(path)?;
+    let puzzle_count = u64::try_from(count.max(0)).unwrap_or_default();
     let (min, max) = connection
         .query_row("SELECT MIN(rating), MAX(rating) FROM puzzles;", [], |row| {
             Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?))
         })
-        .map_err(|error| database_error(path, &error))?;
+        .or_database_error(path)?;
     let rating_range = match (puzzle_count > 0, min, max) {
         (true, Some(min), Some(max)) => {
             let min = to_rating(path, min)?;
@@ -101,17 +102,15 @@ fn theme_rows(
     path: &Path,
     sql: &str,
 ) -> Result<Vec<ThemeCount>, SolvePuzzlesError> {
-    let mut statement = connection
-        .prepare(sql)
-        .map_err(|error| database_error(path, &error))?;
+    let mut statement = connection.prepare(sql).or_database_error(path)?;
     let rows = statement
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
         })
-        .map_err(|error| database_error(path, &error))?;
+        .or_database_error(path)?;
     let mut themes = Vec::new();
     for row in rows {
-        let (name, count) = row.map_err(|error| database_error(path, &error))?;
+        let (name, count) = row.or_database_error(path)?;
         let count = u64::try_from(count.max(0)).unwrap_or_default();
         themes.push(ThemeCount { name, count });
     }

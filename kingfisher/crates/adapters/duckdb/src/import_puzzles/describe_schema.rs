@@ -60,9 +60,7 @@ pub(crate) fn create_schema(
     connection: &duckdb::Connection,
     path: &Path,
 ) -> Result<(), ImportPuzzlesError> {
-    connection
-        .execute_batch(SCHEMA_SQL)
-        .map_err(|error| map_database(path, &error))
+    connection.execute_batch(SCHEMA_SQL).or_database_error(path)
 }
 
 /// Writes one metadata value.
@@ -77,17 +75,21 @@ pub(crate) fn write_info(
             "INSERT INTO db_info (name, value) VALUES (?, ?);",
             duckdb::params![name, value],
         )
-        .map_err(|error| map_database(path, &error))
+        .or_database_error(path)
         .map(|_| ())
 }
 
 /// Maps a DuckDB failure to a typed import error.
 pub(crate) fn map_database(path: &Path, error: &duckdb::Error) -> ImportPuzzlesError {
-    match map_engine_error(path, &error.to_string()) {
+    map_database_message(path, &error.to_string())
+}
+
+/// Classifies one DuckDB failure message with its file path.
+pub(crate) fn map_database_message(path: &Path, message: &str) -> ImportPuzzlesError {
+    match map_engine_error(path, message) {
         OpenError::DiskFull(_) => ImportPuzzlesError::DiskFull(path.to_path_buf()),
         OpenError::ReadOnlyFolder(_) => ImportPuzzlesError::ReadOnlyFolder(path.to_path_buf()),
-        OpenError::Locked(_) => ImportPuzzlesError::DatabaseFailed(error.to_string()),
-        _ => ImportPuzzlesError::DatabaseFailed(error.to_string()),
+        _ => ImportPuzzlesError::DatabaseFailed(message.to_owned()),
     }
 }
 
@@ -106,5 +108,35 @@ pub(crate) fn map_open_error(target: &Path, error: &std::io::Error) -> ImportPuz
     match error.kind() {
         std::io::ErrorKind::NotFound => ImportPuzzlesError::MissingFolder(target.to_path_buf()),
         _ => map_io_error(target, error),
+    }
+}
+
+/// Maps DuckDB results with the puzzle database error classifier.
+pub(crate) trait MapDatabase<T> {
+    /// Returns the value or a typed database error.
+    fn or_database_error(self, path: &Path) -> Result<T, ImportPuzzlesError>;
+}
+
+impl<T> MapDatabase<T> for duckdb::Result<T> {
+    fn or_database_error(self, path: &Path) -> Result<T, ImportPuzzlesError> {
+        match self {
+            Ok(value) => Ok(value),
+            Err(error) => Err(map_database(path, &error)),
+        }
+    }
+}
+
+/// Maps filesystem results with the puzzle database error classifier.
+pub(crate) trait MapIo<T> {
+    /// Returns the value or a typed input/output error.
+    fn or_io_error(self, path: &Path) -> Result<T, ImportPuzzlesError>;
+}
+
+impl<T> MapIo<T> for std::io::Result<T> {
+    fn or_io_error(self, path: &Path) -> Result<T, ImportPuzzlesError> {
+        match self {
+            Ok(value) => Ok(value),
+            Err(error) => Err(map_io_error(path, &error)),
+        }
     }
 }

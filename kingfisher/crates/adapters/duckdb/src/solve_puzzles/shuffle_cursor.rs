@@ -26,11 +26,8 @@ fn even_bits(total: u64) -> u32 {
 }
 
 fn half_mask(half: u32) -> u64 {
-    match half {
-        0 => 0,
-        bits if bits >= 64 => u64::MAX,
-        bits => (1_u64 << bits) - 1,
-    }
+    let bits = half.min(63);
+    (1_u64 << bits) - 1
 }
 
 fn feistel(mut value: u64, half: u32, mask: u64, seed: u64) -> u64 {

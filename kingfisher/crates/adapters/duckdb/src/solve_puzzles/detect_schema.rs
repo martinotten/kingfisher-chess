@@ -59,7 +59,7 @@ pub(crate) fn table_exists(
             params![name],
             |row| row.get(0),
         )
-        .map_err(|error| database_error(path, &error))?;
+        .or_database_error(path)?;
     Ok(count > 0)
 }
 
@@ -70,18 +70,29 @@ pub(crate) fn read_info(
 ) -> Result<Option<String>, SolvePuzzlesError> {
     let mut statement = connection
         .prepare("SELECT value FROM db_info WHERE name = ? LIMIT 1;")
-        .map_err(|error| database_error(path, &error))?;
-    let mut rows = statement
-        .query(params![name])
-        .map_err(|error| database_error(path, &error))?;
-    match rows.next().map_err(|error| database_error(path, &error))? {
-        Some(row) => row
-            .get::<_, Option<String>>(0)
-            .map_err(|error| database_error(path, &error)),
+        .or_database_error(path)?;
+    let mut rows = statement.query(params![name]).or_database_error(path)?;
+    match rows.next().or_database_error(path)? {
+        Some(row) => row.get::<_, Option<String>>(0).or_database_error(path),
         None => Ok(None),
     }
 }
 
 pub(crate) fn database_error(path: &std::path::Path, error: &duckdb::Error) -> SolvePuzzlesError {
     super::open_database::map_engine(path, error)
+}
+
+/// Maps one DuckDB result into a typed puzzle database error.
+pub(crate) trait MapDatabase<T> {
+    /// Returns the value or maps the DuckDB error with `path`.
+    fn or_database_error(self, path: &std::path::Path) -> Result<T, SolvePuzzlesError>;
+}
+
+impl<T> MapDatabase<T> for duckdb::Result<T> {
+    fn or_database_error(self, path: &std::path::Path) -> Result<T, SolvePuzzlesError> {
+        match self {
+            Ok(value) => Ok(value),
+            Err(error) => Err(database_error(path, &error)),
+        }
+    }
 }

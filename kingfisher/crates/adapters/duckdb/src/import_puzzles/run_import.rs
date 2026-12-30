@@ -3,13 +3,13 @@
 use duckdb::{Config, Connection};
 use kingfisher_app::import_puzzles::{
     ImportEvent, ImportJob, ImportProgress, ImportPuzzlesError, ImportPuzzlesPort, ImportSummary,
-    InvalidLine,
+    InvalidLine, InvalidLineReason,
 };
 use kingfisher_app::run_jobs::Cancel;
 
 use super::create_target::TargetFile;
-use super::describe_schema::{create_schema, map_database};
-use super::parse_batch::{ParsedLine, PuzzleRow, parse_batch};
+use super::describe_schema::{MapDatabase, create_schema};
+use super::parse_batch::{PuzzleRow, parse_batch};
 use super::read_csv::{CsvStream, RawCsvRecord, parse_fields};
 use super::write_puzzles::PuzzleWriter;
 
@@ -62,25 +62,13 @@ fn write_database(
     let path = target.path();
     let config = Config::default()
         .enable_autoload_extension(false)
-        .map_err(|error| map_database(path, &error))?;
-    let connection =
-        Connection::open_with_flags(path, config).map_err(|error| map_database(path, &error))?;
+        .or_database_error(path)?;
+    let connection = Connection::open_with_flags(path, config).or_database_error(path)?;
     create_schema(&connection, path)?;
     let mut writer = PuzzleWriter::new(&connection, path);
-    let result = import_records(stream, cancel, on_event, &mut writer);
-    match result {
-        Ok(summary) => {
-            if cancel.is_cancelled() {
-                return Err(ImportPuzzlesError::Cancelled);
-            }
-            writer.finish()?;
-            if cancel.is_cancelled() {
-                return Err(ImportPuzzlesError::Cancelled);
-            }
-            Ok(summary)
-        }
-        Err(error) => Err(error),
-    }
+    let summary = import_records(stream, cancel, on_event, &mut writer)?;
+    writer.finish()?;
+    Ok(summary)
 }
 
 struct RunState<'a> {
@@ -99,16 +87,10 @@ impl RunState<'_> {
         }));
     }
 
-    fn report_invalid(&mut self, line: &ParsedLine) {
-        let Err(reason) = &line.outcome else {
-            return;
-        };
+    fn report_invalid(&mut self, line: u64, reason: InvalidLineReason) {
         self.stats.invalid_lines = self.stats.invalid_lines.saturating_add(1);
         if self.stats.invalid_lines <= MAX_INVALID_EVENTS {
-            (self.on_event)(ImportEvent::InvalidLine(InvalidLine {
-                line: line.line,
-                reason: *reason,
-            }));
+            (self.on_event)(ImportEvent::InvalidLine(InvalidLine { line, reason }));
         }
     }
 }
@@ -174,13 +156,9 @@ fn flush_batch(
     batch.clear();
     let mut valid: Vec<PuzzleRow> = Vec::with_capacity(parsed.len());
     for line in parsed {
-        let is_valid = line.outcome.is_ok();
-        if is_valid {
-            if let Ok(row) = &line.outcome {
-                valid.push(row.clone());
-            }
-        } else {
-            state.report_invalid(&line);
+        match line.outcome {
+            Ok(row) => valid.push(row),
+            Err(reason) => state.report_invalid(line.line, reason),
         }
     }
     writer.write_rows(&valid, state.cancel)?;

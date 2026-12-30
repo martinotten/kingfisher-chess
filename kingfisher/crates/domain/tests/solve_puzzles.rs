@@ -130,7 +130,7 @@ fn parses_black_puzzles_and_move_hints() {
 fn judges_listed_moves_alternate_mates_and_wrong_moves() {
     let line = PuzzleLine::parse(START_FEN, "e2e4 e7e5").unwrap();
     let pos = line.position_after(1).unwrap();
-    let expected = line.uci_at(1);
+    let expected = line.move_at(1);
     let listed = parse_move(pos, "e7e5").unwrap();
     assert_eq!(
         judge_move(pos, expected, listed),
@@ -145,13 +145,25 @@ fn judges_listed_moves_alternate_mates_and_wrong_moves() {
     let mate_pos = mate_line.position_after(1).unwrap();
     let alternative = parse_move(mate_pos, "c1c8").unwrap();
     assert_eq!(
-        judge_move(mate_pos, Some("a1a8"), alternative),
+        judge_move(mate_pos, mate_line.move_at(1), alternative),
         MoveJudgement::Correct { checkmate: true }
     );
     let listed_mate = parse_move(mate_pos, "a1a8").unwrap();
     assert_eq!(
-        judge_move(mate_pos, Some("a1a8"), listed_mate),
+        judge_move(mate_pos, mate_line.move_at(1), listed_mate),
         MoveJudgement::Correct { checkmate: true }
     );
     assert_eq!(position(mate_fen).turn(), Color::Black);
+
+    let castle_fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+    let castle = PuzzleLine::parse(castle_fen, "e1g1 e8e7").unwrap();
+    let pos = castle.position_after(0).unwrap();
+    let short = parse_move(pos, "e1g1").unwrap();
+    let long = parse_move(pos, "e1h1").unwrap();
+    assert_eq!(short, long);
+    assert_eq!(short, castle.move_at(0).unwrap());
+    assert_eq!(
+        judge_move(pos, Some(short), long),
+        MoveJudgement::Correct { checkmate: false }
+    );
 }

@@ -23,8 +23,9 @@ use tempfile::tempdir;
 use super::DuckDbPuzzleImporter;
 use super::create_target::TargetFile;
 use super::describe_schema;
+use super::describe_schema::{MapDatabase, MapIo};
 use super::parse_batch::parse_record;
-use super::read_csv::{CsvStream, parse_fields};
+use super::read_csv::{CsvStream, RawCsvRecord, parse_fields};
 
 const HEADER: &str =
     "PuzzleId,FEN,Moves,Rating,RatingDeviation,Popularity,NbPlays,Themes,GameUrl,OpeningTags";
@@ -632,4 +633,207 @@ fn csv_stream_reads_many_lines_across_chunks_and_compacts() {
         assert_eq!(record.bytes, b"abcdefghij");
     }
     assert_eq!(count, 20_000);
+}
+
+#[test]
+fn parser_helpers_cover_cancellation_bad_numbers_and_broken_positions() {
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let record = RawCsvRecord {
+        line: 1,
+        bytes: line("id", START, "e2e4 e7e5", 1200, "").into_bytes(),
+    };
+    assert!(matches!(
+        super::parse_batch::parse_batch(&[record], &cancel),
+        Err(ImportPuzzlesError::Cancelled)
+    ));
+    let record = RawCsvRecord {
+        line: 1,
+        bytes: line("id", START, "e2e4 e7e5", 1200, "").into_bytes(),
+    };
+    assert!(matches!(
+        super::parse_batch::parse_chunk(&[record], &cancel),
+        Err(ImportPuzzlesError::Cancelled)
+    ));
+    let records: Vec<RawCsvRecord> = (0..20)
+        .map(|index| RawCsvRecord {
+            line: index + 1,
+            bytes: line("id", START, "e2e4 e7e5", 1200, "").into_bytes(),
+        })
+        .collect();
+    assert!(matches!(
+        super::parse_batch::parse_parallel(&records, 4, &cancel),
+        Err(ImportPuzzlesError::Cancelled)
+    ));
+
+    let bad_popularity = line("id", START, "e2e4 e7e5", 1200, "").replace(",80,", ",x,");
+    assert_eq!(
+        parse_record(bad_popularity.as_bytes()).unwrap_err(),
+        InvalidLineReason::BadNumber
+    );
+    let bad_position = line("id", "8/8/8/8/8/8/8/8 w - - 0 1", "e2e4 e7e5", 1200, "");
+    assert_eq!(
+        parse_record(bad_position.as_bytes()).unwrap_err(),
+        InvalidLineReason::BrokenFen
+    );
+    let bad_move = line("id", START, "e2e4 e7e7", 1200, "");
+    assert_eq!(
+        parse_record(bad_move.as_bytes()).unwrap_err(),
+        InvalidLineReason::IllegalMove
+    );
+}
+
+#[test]
+fn csv_reader_covers_cancellation_eof_quotes_and_unreadable_paths() {
+    let dir = tempdir().unwrap();
+    let quoted = dir.path().join("quoted-eof.csv");
+    fs::write(&quoted, b"\"abcdef\"").unwrap();
+    let mut stream = CsvStream::open(&quoted).unwrap();
+    let record = stream.next_record(&Cancel::new()).unwrap().unwrap();
+    assert_eq!(record.bytes, b"\"abcdef\"");
+    let cancel = Cancel::new();
+    cancel.cancel();
+    assert!(matches!(
+        stream.next_record(&cancel),
+        Err(ImportPuzzlesError::Cancelled)
+    ));
+    assert!(matches!(
+        CsvStream::open(Path::new("bad\0path")),
+        Err(ImportPuzzlesError::SourceUnreadable(_))
+    ));
+    let mem = CsvStream::open(Path::new("/proc/self/mem"));
+    if let Ok(mut stream) = mem {
+        assert!(stream.next_record(&Cancel::new()).is_err());
+    }
+}
+
+#[test]
+fn writer_reports_cancellation_and_writes_empty_batches_safely() {
+    let dir = tempdir().unwrap();
+    let connection = duckdb::Connection::open_in_memory().unwrap();
+    let path = dir.path().join("writer.duckdb");
+    describe_schema::create_schema(&connection, &path).unwrap();
+    let mut writer = super::write_puzzles::PuzzleWriter::new(&connection, &path);
+    assert_eq!(writer.write_rows(&[], &Cancel::new()), Ok(()));
+    let row = parse_record(line("id", START, "e2e4 e7e5", 1200, "mate mate").as_bytes()).unwrap();
+    let cancel = Cancel::new();
+    cancel.cancel();
+    assert_eq!(
+        writer.write_rows(std::slice::from_ref(&row), &cancel),
+        Err(ImportPuzzlesError::Cancelled)
+    );
+    writer.write_rows(&[row], &Cancel::new()).unwrap();
+    writer.finish().unwrap();
+    let count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM puzzles;", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn schema_message_mapping_and_helpers_cover_error_kinds() {
+    let path = Path::new("/tmp/x.duckdb");
+    assert!(matches!(
+        describe_schema::map_database_message(path, "No space left on device"),
+        ImportPuzzlesError::DiskFull(_)
+    ));
+    assert!(matches!(
+        describe_schema::map_database_message(path, "Permission denied"),
+        ImportPuzzlesError::ReadOnlyFolder(_)
+    ));
+    assert!(matches!(
+        describe_schema::map_database_message(path, "Could not set lock on file"),
+        ImportPuzzlesError::DatabaseFailed(_)
+    ));
+    let io_error: std::io::Result<()> = Err(std::io::Error::other("io"));
+    assert!(matches!(
+        io_error.or_io_error(path),
+        Err(ImportPuzzlesError::DatabaseFailed(_))
+    ));
+    let db_error: duckdb::Result<()> = Err(duckdb::Error::InvalidQuery);
+    assert!(db_error.or_database_error(path).is_err());
+    let directory = tempdir().unwrap();
+    assert!(matches!(
+        TargetFile::prepare(&directory.path().join("bad\0dir").join("db.duckdb")),
+        Err(ImportPuzzlesError::MissingFolder(_) | ImportPuzzlesError::DatabaseFailed(_))
+    ));
+}
+
+#[test]
+fn full_batches_flush_in_the_middle_and_cancel_after_a_progress_event() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("large.csv");
+    let target = dir.path().join("large.duckdb");
+    let mut text = format!("{HEADER}\n");
+    for index in 0..4100 {
+        text.push_str(&line(&format!("p{index}"), START, "e2e4 e7e5", 1200, ""));
+        text.push('\n');
+    }
+    fs::write(&source, text).unwrap();
+    let cancel = Cancel::new();
+    let mut saw_progress = false;
+    let mut on_event = |event: ImportEvent| {
+        if let ImportEvent::Progress(progress) = event {
+            saw_progress = true;
+            if progress.puzzles >= 4096 {
+                cancel.cancel();
+            }
+        }
+    };
+    let request = ImportRequest {
+        source: source.clone(),
+        target: target.clone(),
+    };
+    let result = DuckDbPuzzleImporter::new().import_puzzles(ImportJob {
+        request: &request,
+        cancel: &cancel,
+        on_event: &mut on_event,
+    });
+    assert!(saw_progress);
+    assert!(matches!(result, Err(ImportPuzzlesError::Cancelled)));
+    assert!(!target.exists());
+
+    let cancel = Cancel::new();
+    let mut events = Vec::new();
+    let summary = import(&source, &target, &cancel, &mut events).unwrap();
+    assert_eq!(summary.puzzles, 4100);
+}
+
+#[test]
+fn malformed_fields_and_corrupt_zstd_files_are_rejected() {
+    assert!(parse_fields(b"\"a\"x").is_none());
+    assert!(parse_fields(b"a\"b").is_none());
+    let dir = tempdir().unwrap();
+    let damaged = dir.path().join("damaged.csv.zst");
+    fs::write(&damaged, b"not zstd").unwrap();
+    let result = CsvStream::open(&damaged);
+    match result {
+        Ok(mut stream) => {
+            assert!(stream.next_record(&Cancel::new()).is_err());
+        }
+        Err(error) => assert!(matches!(error, ImportPuzzlesError::DamagedSource(_))),
+    }
+}
+
+#[test]
+fn copy_publish_paths_and_target_errors_are_covered() {
+    let dir = tempdir().unwrap();
+    let temp = dir.path().join("temp.duckdb");
+    let target = dir.path().join("target.duckdb");
+    fs::write(&temp, b"payload").unwrap();
+    super::create_target::publish_by_copy(&temp, &target).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"payload");
+    assert_eq!(
+        super::create_target::publish_by_copy(&temp, &target),
+        Err(ImportPuzzlesError::AlreadyExists(target.clone()))
+    );
+    let source = dir.path().join("source.duckdb");
+    fs::write(&source, b"abcdef").unwrap();
+    let mut from = fs::File::open(&source).unwrap();
+    let mut to = fs::File::create(dir.path().join("copy.duckdb")).unwrap();
+    super::create_target::copy_and_sync(&mut from, &mut to).unwrap();
+    assert!(matches!(
+        TargetFile::prepare(Path::new("/proc/kingfisher-puzzle.duckdb")),
+        Err(ImportPuzzlesError::MissingFolder(_))
+    ));
 }

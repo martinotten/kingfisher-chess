@@ -56,4 +56,7 @@ pub enum SolvePuzzlesError {
     /// A stored puzzle could not be parsed.
     #[error("the puzzle data is not playable")]
     InvalidPuzzle,
+    /// The operation was cancelled.
+    #[error("the operation was cancelled")]
+    Cancelled,
 }

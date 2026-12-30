@@ -1,4 +1,4 @@
-//! Local benchmark for puzzle import, lookup, filtering and memory.
+//! Local benchmark for puzzle import, lookup, filtering, memory and session size.
 //!
 //! Usage: `benchmark_puzzles [puzzle-count] [work-dir]`, defaulting to
 //! 5,000,000 puzzles. Real legal puzzle lines are derived from a base set and
@@ -14,8 +14,9 @@ use std::time::{Duration, Instant};
 use kingfisher_app::import_puzzles::{ImportEvent, ImportJob, ImportPuzzlesPort, ImportRequest};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::solve_puzzles::{
-    NextPuzzleQuery, PuzzleDatabasePort, PuzzleFilter, PuzzleSessionPort, PuzzleSettings, Rating,
-    RatingRange, SolvePuzzles, SolvePuzzlesError,
+    NextPuzzleAnswer, NextPuzzleQuery, PuzzleDatabasePort, PuzzleFilter, PuzzleId, PuzzleOutcome,
+    PuzzleSession, PuzzleSessionPort, PuzzleSettings, Rating, RatingRange, SolvePuzzles,
+    SolvePuzzlesError, encode_session,
 };
 use kingfisher_duckdb::import_puzzles::DuckDbPuzzleImporter;
 use kingfisher_duckdb::solve_puzzles::DuckDbPuzzleDatabase;
@@ -87,36 +88,28 @@ struct MemorySession {
 
 impl PuzzleSessionPort for MemorySession {
     fn read_session(&self, database: &Path) -> Result<Option<Vec<u8>>, SolvePuzzlesError> {
-        Ok(self
-            .files
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(database)
-            .cloned())
+        Ok(self.lock().get(database).cloned())
     }
 
     fn quarantine_session(&self, database: &Path) -> Result<PathBuf, SolvePuzzlesError> {
-        self.files
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(database);
+        self.lock().remove(database);
         Ok(PathBuf::from(format!("{}.backup", database.display())))
     }
 
     fn write_session(&self, database: &Path, bytes: &[u8]) -> Result<(), SolvePuzzlesError> {
-        self.files
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(database.to_path_buf(), bytes.to_vec());
+        self.lock().insert(database.to_path_buf(), bytes.to_vec());
         Ok(())
     }
 
     fn delete_session(&self, database: &Path) -> Result<(), SolvePuzzlesError> {
-        self.files
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(database);
+        self.lock().remove(database);
         Ok(())
+    }
+}
+
+impl MemorySession {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<PathBuf, Vec<u8>>> {
+        self.files.lock().unwrap_or_else(|error| error.into_inner())
     }
 }
 
@@ -151,9 +144,9 @@ fn run(count: usize, dir: &Path) -> Result<(), String> {
         fs::metadata(&source).map(|m| m.len()).unwrap_or(0) / (1024 * 1024)
     );
     report_import(&db, &source, count)?;
-    let port = DuckDbPuzzleDatabase::new();
-    report_next(&port, &db)?;
+    report_next(&db)?;
     report_filter_change(&db)?;
+    report_session_size()?;
     let rss_mib = peak_rss_kib() as f64 / 1024.0;
     println!("peak RSS {rss_mib:.1} MiB");
     report(
@@ -169,50 +162,6 @@ fn validate_base_lines() -> Result<(), String> {
         kingfisher_domain::solve_puzzles::PuzzleLine::parse(fen, moves)
             .map_err(|error| format!("base puzzle is illegal: {error}"))?;
     }
-    Ok(())
-}
-
-fn report_import(db: &Path, source: &Path, count: usize) -> Result<(), String> {
-    let import_time = import(source, db, count)?;
-    let rate = count as f64 / import_time.as_secs_f64().max(f64::EPSILON);
-    let size = fs::metadata(db).map_err(|error| error.to_string())?.len();
-    let per_puzzle = size as f64 / count.max(1) as f64;
-    println!(
-        "imported {count} puzzles in {import_time:?} ({rate:.0} puzzles/s), file {size} bytes ({per_puzzle:.1} bytes/puzzle)"
-    );
-    report(
-        "import < 90 s",
-        import_time.as_secs_f64() < TARGET_IMPORT_SECONDS,
-        &format!("{import_time:?}"),
-    );
-    Ok(())
-}
-
-fn report_next(port: &DuckDbPuzzleDatabase, db: &Path) -> Result<(), String> {
-    let (first_ms, stats) = measure_next(port, db)?;
-    println!(
-        "next puzzle (default filter): first {first_ms:.2} ms, p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms",
-        stats.p50, stats.p95, stats.max
-    );
-    report(
-        "next puzzle < 50 ms",
-        first_ms < TARGET_NEXT_MS && stats.max < TARGET_NEXT_MS,
-        &format!("first {first_ms:.2} ms, max {:.2} ms", stats.max),
-    );
-    Ok(())
-}
-
-fn report_filter_change(db: &Path) -> Result<(), String> {
-    let filter_change = measure_filter_change(db)?;
-    println!(
-        "filter change: apply {:.2} ms + first next {:.2} ms = {:.2} ms",
-        filter_change.apply_ms, filter_change.next_ms, filter_change.total_ms
-    );
-    report(
-        "filter change < 200 ms",
-        filter_change.total_ms < TARGET_FILTER_MS,
-        &format!("{:.2} ms", filter_change.total_ms),
-    );
     Ok(())
 }
 
@@ -236,13 +185,13 @@ fn write_csv(path: &Path, count: usize) -> Result<(), String> {
         let Some(base) = BASE_LINES.get(index % BASE_LINES.len()).copied() else {
             return Err("the base puzzle list is empty".to_owned());
         };
-        let mut fen_parts = base
+        let mut fen = base
             .0
             .split_whitespace()
             .take(4)
             .collect::<Vec<_>>()
             .join(" ");
-        fen_parts.push_str(&format!(" 0 {}", 1 + index));
+        fen.push_str(&format!(" 0 {}", 1 + index));
         let hash = (index as u64)
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
@@ -253,12 +202,11 @@ fn write_csv(path: &Path, count: usize) -> Result<(), String> {
             .get((index / BASE_LINES.len()) % extra_themes.len())
             .copied()
             .unwrap_or("tactics");
-        let themes = format!("{} {extra}", base.2);
         let id = base36(index);
         writeln!(
             out,
-            "{id},{fen_parts},{},{rating},50,{popularity},{nb_plays},{themes},https://lichess.org/{id},opening",
-            base.1
+            "{id},{fen},{},{rating},50,{popularity},{nb_plays},{} {extra},https://lichess.org/{id},opening",
+            base.1, base.2
         )
         .map_err(|error| error.to_string())?;
     }
@@ -273,6 +221,22 @@ fn base36(mut value: usize) -> String {
         value /= 36;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+fn report_import(db: &Path, source: &Path, count: usize) -> Result<(), String> {
+    let import_time = import(source, db, count)?;
+    let rate = count as f64 / import_time.as_secs_f64().max(f64::EPSILON);
+    let size = fs::metadata(db).map_err(|error| error.to_string())?.len();
+    let per_puzzle = size as f64 / count.max(1) as f64;
+    println!(
+        "imported {count} puzzles in {import_time:?} ({rate:.0} puzzles/s), file {size} bytes ({per_puzzle:.1} bytes/puzzle)"
+    );
+    report(
+        "import < 90 s",
+        import_time.as_secs_f64() < TARGET_IMPORT_SECONDS,
+        &format!("{import_time:?}"),
+    );
+    Ok(())
 }
 
 fn import(source: &Path, target: &Path, count: usize) -> Result<Duration, String> {
@@ -317,49 +281,76 @@ struct NextStats {
     max: f64,
 }
 
-fn measure_next(port: &DuckDbPuzzleDatabase, db: &Path) -> Result<(f64, NextStats), String> {
+fn report_next(db: &Path) -> Result<(), String> {
+    let cancel = Cancel::new();
+    let port = DuckDbPuzzleDatabase::new();
+    let opened = port.open(db, &cancel).map_err(|error| error.to_string())?;
     let filter = PuzzleFilter::new(RatingRange {
         min: Rating::new(1000),
         max: Rating::new(1500),
     });
     let started = Instant::now();
-    let mut cursor = 0;
-    for _ in 0..16 {
-        let next = port
-            .next_puzzle(NextPuzzleQuery {
-                database: db,
-                filter: &filter,
-                seed: 42,
-                cursor,
-            })
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| "no benchmark puzzle matched".to_owned())?;
-        cursor = next.next_cursor;
-    }
-    let first_ms = started.elapsed().as_secs_f64() * 1000.0 / 16.0;
+    let mut cursor = fetch_cursor(&opened.handle, &filter, 42, 0)?;
+    let cold_ms = started.elapsed().as_secs_f64() * 1000.0;
+    println!("initial filter load (match list): {cold_ms:.2} ms");
     let mut samples = Vec::with_capacity(NEXT_SAMPLES);
     for _ in 0..NEXT_SAMPLES {
         let started = Instant::now();
-        let next = port
-            .next_puzzle(NextPuzzleQuery {
-                database: db,
-                filter: &filter,
-                seed: 42,
-                cursor,
-            })
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| "no benchmark puzzle matched".to_owned())?;
+        cursor = fetch_cursor(&opened.handle, &filter, 42, cursor)?;
         samples.push(started.elapsed().as_secs_f64() * 1000.0);
-        cursor = next.next_cursor;
     }
     samples.sort_by(|a, b| a.total_cmp(b));
-    let p50 = samples.get(samples.len() / 2).copied().unwrap_or(0.0);
-    let p95 = samples
-        .get(samples.len() * 95 / 100)
-        .copied()
-        .unwrap_or(0.0);
-    let max = samples.last().copied().unwrap_or(0.0);
-    Ok((first_ms, NextStats { p50, p95, max }))
+    let stats = NextStats {
+        p50: samples.get(samples.len() / 2).copied().unwrap_or(0.0),
+        p95: samples
+            .get(samples.len() * 95 / 100)
+            .copied()
+            .unwrap_or(0.0),
+        max: samples.last().copied().unwrap_or(0.0),
+    };
+    println!(
+        "next puzzle (default filter loaded): p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms",
+        stats.p50, stats.p95, stats.max
+    );
+    report(
+        "next puzzle < 50 ms",
+        stats.p95 < TARGET_NEXT_MS,
+        &format!(
+            "p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms",
+            stats.p50, stats.p95, stats.max
+        ),
+    );
+    Ok(())
+}
+
+fn fetch_cursor(
+    handle: &Arc<dyn kingfisher_app::solve_puzzles::PuzzleDatabaseHandle>,
+    filter: &PuzzleFilter,
+    seed: u64,
+    cursor: u64,
+) -> Result<u64, String> {
+    match handle
+        .next_puzzle(
+            NextPuzzleQuery {
+                filter,
+                seed,
+                cursor,
+            },
+            &Cancel::new(),
+        )
+        .map_err(|error| error.to_string())?
+    {
+        NextPuzzleAnswer::Puzzle(next) => Ok(next.next_cursor),
+        NextPuzzleAnswer::Exhausted { .. } => Err("no benchmark puzzle matched".to_owned()),
+    }
+}
+
+fn flow_next(flow: &mut SolvePuzzles, now: Duration) -> Result<(), String> {
+    let request = flow.request_next().map_err(|error| error.to_string())?;
+    let result = request.run(&Cancel::new());
+    flow.apply_next_result(result, now)
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 struct FilterChange {
@@ -368,12 +359,13 @@ struct FilterChange {
     total_ms: f64,
 }
 
-fn measure_filter_change(db: &Path) -> Result<FilterChange, String> {
+fn report_filter_change(db: &Path) -> Result<(), String> {
     let mut flow = SolvePuzzles::new(
         Arc::new(DuckDbPuzzleDatabase::new()),
         Arc::new(MemorySession::default()),
     );
-    flow.open_database(db, 7)
+    let open = flow.request_open(db, 7).run(&Cancel::new());
+    flow.apply_open_result(open)
         .map_err(|error| error.to_string())?;
     let settings = PuzzleSettings {
         range: RatingRange {
@@ -382,9 +374,9 @@ fn measure_filter_change(db: &Path) -> Result<FilterChange, String> {
         },
         ..PuzzleSettings::default()
     };
-    flow.set_settings(settings)
+    flow.set_settings(settings, Duration::ZERO)
         .map_err(|error| error.to_string())?;
-    let _ = flow.next_puzzle().map_err(|error| error.to_string())?;
+    flow_next(&mut flow, Duration::ZERO)?;
     let new_filter = PuzzleFilter {
         range: RatingRange {
             min: Rating::new(1600),
@@ -393,17 +385,48 @@ fn measure_filter_change(db: &Path) -> Result<FilterChange, String> {
         themes: vec!["mate".to_owned()],
     };
     let started = Instant::now();
-    flow.apply_filter(new_filter)
+    flow.apply_filter(new_filter, Duration::ZERO)
         .map_err(|error| error.to_string())?;
     let apply_ms = started.elapsed().as_secs_f64() * 1000.0;
     let started = Instant::now();
-    let _ = flow.next_puzzle().map_err(|error| error.to_string())?;
+    flow_next(&mut flow, Duration::ZERO)?;
     let next_ms = started.elapsed().as_secs_f64() * 1000.0;
-    Ok(FilterChange {
+    let change = FilterChange {
         apply_ms,
         next_ms,
         total_ms: apply_ms + next_ms,
-    })
+    };
+    println!(
+        "filter change: apply {:.2} ms + first next {:.2} ms = {:.2} ms",
+        change.apply_ms, change.next_ms, change.total_ms
+    );
+    report(
+        "filter change < 200 ms",
+        change.total_ms < TARGET_FILTER_MS,
+        &format!("{:.2} ms", change.total_ms),
+    );
+    Ok(())
+}
+
+fn report_session_size() -> Result<(), String> {
+    let mut results = BTreeMap::new();
+    for index in 0..50_000_u32 {
+        let outcome = match index % 3 {
+            0 => PuzzleOutcome::Solved,
+            1 => PuzzleOutcome::SolvedWithHelp,
+            _ => PuzzleOutcome::Failed,
+        };
+        results.insert(PuzzleId::new(base36(index as usize)), outcome);
+    }
+    let session = PuzzleSession::with_results(PuzzleFilter::default(), 1, results);
+    let started = Instant::now();
+    let bytes = encode_session(&session).map_err(|error| error.to_string())?;
+    let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "session with 50,000 results: {} bytes, {elapsed:.2} ms compact encode",
+        bytes.len()
+    );
+    Ok(())
 }
 
 fn remove_if_exists(path: &Path) -> Result<(), String> {

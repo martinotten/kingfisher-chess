@@ -22,7 +22,7 @@ pub(super) fn submit_move(
         return Err(SolvePuzzlesError::NotWaiting);
     };
     let mv = parse_move(&attempt.position, uci).ok_or(SolvePuzzlesError::IllegalMove)?;
-    let expected = attempt.line.uci_at(attempt.played.len());
+    let expected = attempt.line.move_at(attempt.played.len());
     let judgement = judge_move(&attempt.position, expected, mv);
     let next_position = attempt
         .position

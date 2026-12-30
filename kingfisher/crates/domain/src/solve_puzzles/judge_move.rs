@@ -1,7 +1,6 @@
 //! Decides whether a legal move solves the current puzzle step.
 
-use shakmaty::uci::UciMove;
-use shakmaty::{CastlingMode, Chess, Move, Position};
+use shakmaty::{Chess, Move, Position};
 
 /// How a legal move is judged at one puzzle step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,14 +15,13 @@ pub enum MoveJudgement {
 }
 
 /// Judges `mv` in `position` against the listed solution move.
-pub fn judge_move(position: &Chess, expected: Option<&str>, mv: Move) -> MoveJudgement {
+pub fn judge_move(position: &Chess, expected: Option<Move>, mv: Move) -> MoveJudgement {
     let next = position.clone().play(mv).ok();
     let checkmate = next.as_ref().is_some_and(Position::is_checkmate);
     if checkmate {
         return MoveJudgement::Correct { checkmate: true };
     }
-    let uci = UciMove::from_move(mv, CastlingMode::Standard).to_string();
-    if expected.is_some_and(|listed| listed.eq_ignore_ascii_case(&uci)) {
+    if expected == Some(mv) {
         MoveJudgement::Correct { checkmate: false }
     } else {
         MoveJudgement::Wrong

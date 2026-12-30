@@ -54,7 +54,7 @@ fn worker_count() -> usize {
         .min(8)
 }
 
-fn parse_parallel(
+pub(crate) fn parse_parallel(
     raw: &[RawCsvRecord],
     workers: usize,
     cancel: &Cancel,
@@ -81,7 +81,7 @@ fn parse_parallel(
     })
 }
 
-fn parse_chunk(
+pub(crate) fn parse_chunk(
     raw: &[RawCsvRecord],
     cancel: &Cancel,
 ) -> Result<Vec<ParsedLine>, ImportPuzzlesError> {

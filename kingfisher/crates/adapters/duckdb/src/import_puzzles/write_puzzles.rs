@@ -7,7 +7,7 @@ use duckdb::{Connection, params};
 use kingfisher_app::import_puzzles::ImportPuzzlesError;
 use kingfisher_app::run_jobs::Cancel;
 
-use super::describe_schema::{MAX_THEMES, PUZZLE_COLUMNS, map_database, write_info};
+use super::describe_schema::{MAX_THEMES, MapDatabase, PUZZLE_COLUMNS, write_info};
 use super::parse_batch::PuzzleRow;
 
 struct StoredPuzzle {
@@ -56,20 +56,15 @@ impl<'a> PuzzleWriter<'a> {
         let stored = self.prepare_rows(rows)?;
         self.connection
             .execute_batch("BEGIN TRANSACTION;")
-            .map_err(|error| map_database(self.path, &error))?;
-        let result = self.append_rows(&stored, cancel);
-        match result {
-            Ok(()) => {
-                self.connection
-                    .execute_batch("COMMIT;")
-                    .map_err(|error| map_database(self.path, &error))?;
-                self.next_id = self
-                    .next_id
-                    .saturating_add(u32::try_from(stored.len()).unwrap_or(u32::MAX));
-                Ok(())
-            }
-            Err(error) => Err(error),
-        }
+            .or_database_error(self.path)?;
+        self.append_rows(&stored)?;
+        self.connection
+            .execute_batch("COMMIT;")
+            .or_database_error(self.path)?;
+        self.next_id = self
+            .next_id
+            .saturating_add(u32::try_from(stored.len()).unwrap_or(u32::MAX));
+        Ok(())
     }
 
     fn prepare_rows(
@@ -133,19 +128,12 @@ impl<'a> PuzzleWriter<'a> {
         );
     }
 
-    fn append_rows(
-        &self,
-        stored: &[StoredPuzzle],
-        cancel: &Cancel,
-    ) -> Result<(), ImportPuzzlesError> {
+    fn append_rows(&self, stored: &[StoredPuzzle]) -> Result<(), ImportPuzzlesError> {
         let mut appender = self
             .connection
             .appender_with_columns("puzzles", PUZZLE_COLUMNS)
-            .map_err(|error| map_database(self.path, &error))?;
+            .or_database_error(self.path)?;
         for item in stored {
-            if cancel.is_cancelled() {
-                return Err(ImportPuzzlesError::Cancelled);
-            }
             let [m0, m1, m2, m3] = item.masks;
             appender
                 .append_row(params![
@@ -162,11 +150,9 @@ impl<'a> PuzzleWriter<'a> {
                     m2,
                     m3,
                 ])
-                .map_err(|error| map_database(self.path, &error))?;
+                .or_database_error(self.path)?;
         }
-        appender
-            .flush()
-            .map_err(|error| map_database(self.path, &error))
+        appender.flush().or_database_error(self.path)
     }
 
     pub(crate) fn finish(&self) -> Result<(), ImportPuzzlesError> {
@@ -179,7 +165,7 @@ impl<'a> PuzzleWriter<'a> {
                     "INSERT INTO themes (id, name, puzzle_count) VALUES (?, ?, ?);",
                     params![id, name, count],
                 )
-                .map_err(|error| map_database(self.path, &error))?;
+                .or_database_error(self.path)?;
         }
         write_info(
             self.connection,
@@ -208,6 +194,6 @@ impl<'a> PuzzleWriter<'a> {
         )?;
         self.connection
             .execute_batch("CHECKPOINT;")
-            .map_err(|error| map_database(self.path, &error))
+            .or_database_error(self.path)
     }
 }

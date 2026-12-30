@@ -1,6 +1,7 @@
 //! The versioned JSON shape of a stored puzzle session.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use kingfisher_domain::solve_puzzles::PuzzleLine;
 use serde::{Deserialize, Serialize};
@@ -60,10 +61,14 @@ pub(super) enum ParsedSession {
     Unreadable,
 }
 
-/// Encodes a session as pretty JSON with a trailing newline.
-pub(super) fn encode_session(session: &PuzzleSession) -> Result<Vec<u8>, SolvePuzzlesError> {
+/// Encodes a session as compact JSON with a trailing newline.
+///
+/// # Errors
+///
+/// Returns an encoding error when the session cannot be serialized.
+pub fn encode_session(session: &PuzzleSession) -> Result<Vec<u8>, SolvePuzzlesError> {
     let stored = to_stored(session);
-    let mut bytes = serde_json::to_vec_pretty(&stored)
+    let mut bytes = serde_json::to_vec(&stored)
         .map_err(|error| SolvePuzzlesError::SessionFailed(error.to_string()))?;
     bytes.push(b'\n');
     Ok(bytes)
@@ -157,12 +162,14 @@ fn from_stored(stored: StoredSession) -> Option<PuzzleSession> {
             helped,
         } => PuzzleState::Failed(restore_attempt(puzzle, &played, hint, helped)?),
     };
+    let excluded = Arc::new(stored.results.keys().cloned().collect());
     Some(PuzzleSession {
         state,
         filter: stored.filter,
         seed: stored.seed,
         cursor: stored.cursor,
         results: stored.results,
+        excluded,
     })
 }
 
