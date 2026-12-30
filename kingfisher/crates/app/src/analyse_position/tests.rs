@@ -342,6 +342,16 @@ fn enabling_an_engine_while_permission_is_revoked_still_changes_state() {
     let engine = snapshot_engine(&snapshot, "a");
     assert!(engine.enabled);
     assert_eq!(engine.status, EngineStatus::Off);
+    let disabled = command(
+        &mut decision,
+        20,
+        Command::SetEnabled {
+            engine: id("a"),
+            enabled: false,
+        },
+    );
+    assert!(disabled.changed);
+    assert!(!snapshot_engine(&decision.snapshot(), "a").enabled);
 }
 
 #[test]

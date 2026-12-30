@@ -200,3 +200,54 @@ async fn cancelled_search_result_is_ignored() {
     };
     assert!(matches!(attempt.search(request()).await, JobStep::Continue));
 }
+
+#[tokio::test]
+async fn wanted_requires_desired_token_and_neither_cancel() {
+    let (job, _commands, _slot) = test_job(Some(SearchToken(1))).await;
+    let mut session = None;
+    let mut options = SentOptions::default();
+    let attempt = SearchAttempt {
+        job: &job,
+        session: &mut session,
+        options: &mut options,
+        token: SearchToken(1),
+        cancel: Cancel::new(),
+    };
+    assert!(attempt.wanted());
+    let (cancelled_search, _commands2, _slot2) = test_job(Some(SearchToken(2))).await;
+    let mut session2 = None;
+    let mut options2 = SentOptions::default();
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let attempt2 = SearchAttempt {
+        job: &cancelled_search,
+        session: &mut session2,
+        options: &mut options2,
+        token: SearchToken(2),
+        cancel,
+    };
+    assert!(!attempt2.wanted());
+    let (unwanted, _commands3, _slot3) = test_job(None).await;
+    let mut session3 = None;
+    let mut options3 = SentOptions::default();
+    let attempt3 = SearchAttempt {
+        job: &unwanted,
+        session: &mut session3,
+        options: &mut options3,
+        token: SearchToken(3),
+        cancel: Cancel::new(),
+    };
+    assert!(!attempt3.wanted());
+    let (cancelled_job, _commands4, _slot4) = test_job(Some(SearchToken(4))).await;
+    cancelled_job.cancel.cancel();
+    let mut session4 = None;
+    let mut options4 = SentOptions::default();
+    let attempt4 = SearchAttempt {
+        job: &cancelled_job,
+        session: &mut session4,
+        options: &mut options4,
+        token: SearchToken(4),
+        cancel: Cancel::new(),
+    };
+    assert!(!attempt4.wanted());
+}

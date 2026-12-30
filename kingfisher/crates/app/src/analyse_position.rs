@@ -1,5 +1,6 @@
 //! Live analysis of one tab's position with several engines and cached lines.
 
+mod apply_options;
 mod build_arrows;
 mod calculate_win_chance;
 mod error;
