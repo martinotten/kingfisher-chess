@@ -7,6 +7,7 @@ use duckdb::types::Value;
 use kingfisher_app::explore_position::{
     ExplorePositionError, ExplorePositionJob, ExplorePositionRequest, PositionStats,
 };
+use kingfisher_app::filter_games::FoldMode;
 use kingfisher_app::run_jobs::Cancel;
 use shakmaty::Chess;
 
@@ -25,13 +26,20 @@ pub(crate) fn run_explore(
         return Err(ExplorePositionError::Cancelled);
     }
     let search = open_search(&job.request.database)?;
-    let mut accumulator = Accumulator::default();
-    if job.request.position == Chess::new() {
-        run_start(&search, job.request, job.cancel, &mut accumulator)?;
-    } else {
-        run_indexed(&search, job.request, job.cancel, &mut accumulator)?;
-    }
-    Ok(accumulator.finish(&job.request.position))
+    crate::filter_games::interruptible(
+        &search.connection,
+        job.cancel,
+        || {
+            let mut accumulator = Accumulator::default();
+            if job.request.position == Chess::new() {
+                run_start(&search, job.request, job.cancel, &mut accumulator)?;
+            } else {
+                run_indexed(&search, job.request, job.cancel, &mut accumulator)?;
+            }
+            Ok(accumulator.finish(&job.request.position))
+        },
+        || ExplorePositionError::Cancelled,
+    )
 }
 
 fn run_indexed(
@@ -47,7 +55,7 @@ fn run_indexed(
         accumulator,
     };
     let boundary = search.indexed_through();
-    let (sql, params) = index_sql(request, boundary);
+    let (sql, params) = index_sql(request, boundary, search.fold);
     confirm.run_query(search, &sql, &params)?;
     if boundary < search.cutoff {
         let (sql, params) = behind_sql(search, request, boundary);
@@ -56,8 +64,12 @@ fn run_indexed(
     Ok(())
 }
 
-fn index_sql(request: &ExplorePositionRequest, boundary: u32) -> (String, Vec<Value>) {
-    let filter = build_game_filter(&request.filter, "");
+fn index_sql(
+    request: &ExplorePositionRequest,
+    boundary: u32,
+    fold: FoldMode,
+) -> (String, Vec<Value>) {
+    let filter = build_game_filter(&request.filter, "", fold);
     let mut params = vec![
         Value::UInt(crate::store_game::position_hash(&request.position)),
         Value::BigInt(i64::from(boundary)),
@@ -79,7 +91,7 @@ fn behind_sql(
     request: &ExplorePositionRequest,
     boundary: u32,
 ) -> (String, Vec<Value>) {
-    let filter = build_game_filter(&request.filter, "");
+    let filter = build_game_filter(&request.filter, "", search.fold);
     let mut params = vec![
         Value::BigInt(i64::from(boundary)),
         Value::BigInt(i64::from(search.cutoff)),
@@ -170,7 +182,7 @@ fn run_start_nonstandard(
         seen: HashSet::new(),
         accumulator,
     };
-    let filter = build_game_filter(&request.filter, "");
+    let filter = build_game_filter(&request.filter, "", search.fold);
     let mut params = vec![
         Value::UInt(crate::store_game::position_hash(&Chess::new())),
         Value::BigInt(i64::from(search.indexed_through())),
@@ -186,7 +198,7 @@ fn run_start_nonstandard(
     );
     confirm.run_query(search, &sql, &params)?;
     if search.indexed_through() < search.cutoff {
-        let filter = build_game_filter(&request.filter, "");
+        let filter = build_game_filter(&request.filter, "", search.fold);
         let mut params = vec![
             Value::BigInt(i64::from(search.indexed_through())),
             Value::BigInt(i64::from(search.cutoff)),

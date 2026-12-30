@@ -2,6 +2,7 @@
 
 use duckdb::params_from_iter;
 use duckdb::types::Value;
+use kingfisher_app::filter_games::FoldMode;
 use kingfisher_app::find_games::{
     FindGamesError, ListPlayersRequest, PlayerCursor, PlayerPage, PlayerRow, PlayerSort,
 };
@@ -9,7 +10,7 @@ use kingfisher_app::run_jobs::Cancel;
 
 use super::query_page::{check_cancel, comparison_sql, database_error, direction_sql};
 use super::search_database::open_search;
-use crate::filter_games::append_text_terms;
+use crate::filter_games::{TextTerms, append_text_terms};
 
 const NAMES_CTE: &str = "WITH names AS (\
  SELECT white AS name, white_rating AS rating FROM games \
@@ -27,16 +28,23 @@ pub(crate) fn run_players(
 ) -> Result<PlayerPage, FindGamesError> {
     check_cancel(cancel)?;
     let search = open_search(&request.database)?;
-    let total = count_players(&search, request, cancel)?;
-    let rows = query_players(&search, request, cancel)?;
-    let next = rows
-        .last()
-        .filter(|_| rows.len() == request.limit)
-        .map(|row| PlayerCursor {
-            sort_key: row_sort_key(request.sort, row),
-            name: row.name.clone(),
-        });
-    Ok(PlayerPage { rows, total, next })
+    crate::filter_games::interruptible(
+        &search.connection,
+        cancel,
+        || {
+            let total = count_players(&search, request, cancel)?;
+            let rows = query_players(&search, request, cancel)?;
+            let next = rows
+                .last()
+                .filter(|_| rows.len() == request.limit)
+                .map(|row| PlayerCursor {
+                    sort_key: row_sort_key(request.sort, row),
+                    name: row.name.clone(),
+                });
+            Ok(PlayerPage { rows, total, next })
+        },
+        || FindGamesError::Cancelled,
+    )
 }
 
 fn count_players(
@@ -49,7 +57,17 @@ fn count_players(
         Value::BigInt(i64::from(search.cutoff)),
     ];
     let mut clauses = Vec::new();
-    append_request_text(request.text.as_deref(), "name", &mut clauses, &mut params);
+    if let Some(text) = request.text.as_deref() {
+        append_text_terms(
+            TextTerms {
+                text,
+                expression: "name",
+                fold: search.fold,
+            },
+            &mut clauses,
+            &mut params,
+        );
+    }
     let sql = format!(
         "{NAMES_CTE} SELECT COUNT(*) FROM players{};",
         where_sql(&clauses)
@@ -67,7 +85,7 @@ pub(super) fn query_players(
     request: &ListPlayersRequest,
     cancel: &Cancel,
 ) -> Result<Vec<PlayerRow>, FindGamesError> {
-    let (sql, params) = player_rows_sql(search.cutoff, request);
+    let (sql, params) = player_rows_sql(search.cutoff, request, search.fold);
     check_cancel(cancel)?;
     let mut statement = search.connection.prepare(&sql).map_err(database_error)?;
     let mut rows = statement
@@ -88,13 +106,27 @@ pub(super) fn query_players(
     Ok(output)
 }
 
-fn player_rows_sql(cutoff: u32, request: &ListPlayersRequest) -> (String, Vec<Value>) {
+fn player_rows_sql(
+    cutoff: u32,
+    request: &ListPlayersRequest,
+    fold: FoldMode,
+) -> (String, Vec<Value>) {
     let mut params = vec![
         Value::BigInt(i64::from(cutoff)),
         Value::BigInt(i64::from(cutoff)),
     ];
     let mut clauses = Vec::new();
-    append_request_text(request.text.as_deref(), "name", &mut clauses, &mut params);
+    if let Some(text) = request.text.as_deref() {
+        append_text_terms(
+            TextTerms {
+                text,
+                expression: "name",
+                fold,
+            },
+            &mut clauses,
+            &mut params,
+        );
+    }
     append_player_cursor(&mut clauses, &mut params, request);
     let order = player_order(request);
     params.push(Value::BigInt(request.limit as i64));
@@ -156,17 +188,6 @@ pub(crate) fn row_sort_key(sort: PlayerSort, row: &PlayerRow) -> i64 {
         PlayerSort::Name => 0,
         PlayerSort::Rating => i64::from(row.highest_rating.unwrap_or(0)),
         PlayerSort::Games => i64::try_from(row.games).unwrap_or(i64::MAX),
-    }
-}
-
-pub(crate) fn append_request_text(
-    text: Option<&str>,
-    expression: &str,
-    clauses: &mut Vec<String>,
-    params: &mut Vec<Value>,
-) {
-    if let Some(text) = text {
-        append_text_terms(text, expression, clauses, params);
     }
 }
 

@@ -47,6 +47,14 @@ impl FindGamesFlow {
 
     /// Checks `request` and starts a blocking game search job.
     ///
+    /// The first page (`after` is `None`) counts every matching game and
+    /// reports that total in [`FindGamesUpdate::Count`] after the rows. Later
+    /// pages only search until the page is full, report no count, and return
+    /// `total: None`. Each page opens a fresh snapshot: if an import finishes
+    /// between pages, newly imported games can appear on a later page when
+    /// they sort after the cursor, while the games of the first page's order
+    /// are neither duplicated nor skipped.
+    ///
     /// # Errors
     ///
     /// Returns a validation error without starting work.

@@ -10,7 +10,10 @@ use kingfisher_app::run_jobs::Cancel;
 use super::parse_batch::PreparedGame;
 use super::read_games::BatchLimits;
 use super::run_import::map_database_error;
-use crate::open_database::store_schema;
+use crate::open_database::store_schema::{self, HIGHEST_GAME_ID_KEY, SEARCH_FOLD_KEY};
+use kingfisher_app::filter_games::{FoldMode, fold_mode_for_text};
+
+use crate::filter_games::{fold_mode_name, parse_fold_mode};
 use crate::store_game::StoredGame;
 
 /// Counters of one import run.
@@ -57,6 +60,8 @@ pub(crate) struct BatchWriter<'a> {
     next_id: u32,
     known_fingerprints: HashSet<u64>,
     state: WriterState,
+    fold_mode: FoldMode,
+    persisted_fold: Option<FoldMode>,
 }
 
 impl<'a> BatchWriter<'a> {
@@ -82,12 +87,28 @@ impl<'a> BatchWriter<'a> {
             .max(i64::from(indexed_through));
         let next_id = next_game_id(highest)?;
         let known_fingerprints = load_fingerprints(connection, database)?;
+        let stored_fold = connection
+            .query_row(
+                "SELECT value FROM db_info WHERE name = ? LIMIT 1;",
+                params![store_schema::SEARCH_FOLD_KEY],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten();
+        let persisted_fold = stored_fold.as_deref().and_then(parse_fold_mode);
+        let fold_mode = persisted_fold.unwrap_or(if highest > 0 {
+            FoldMode::Full
+        } else {
+            FoldMode::Ascii
+        });
         Ok(Self {
             connection,
             database,
             next_id,
             known_fingerprints,
             state: WriterState::Ready,
+            fold_mode,
+            persisted_fold,
         })
     }
 
@@ -114,24 +135,22 @@ impl<'a> BatchWriter<'a> {
         if accepted.is_empty() {
             return Ok(());
         }
+        let new_fold = self.next_fold(&accepted);
+        let fold_changed = self.persisted_fold != Some(new_fold);
         self.connection
             .execute_batch("BEGIN TRANSACTION;")
             .map_err(|error| map_database_error(self.database, &error))?;
         let result = self.append_games(&accepted, cancel).and_then(|next_id| {
-            let highest = next_id
-                .checked_sub(1)
-                .ok_or_else(|| ImportGamesError::DatabaseFailed("game id overflow".to_owned()))?;
-            store_schema::write_info(
-                self.connection,
-                store_schema::HIGHEST_GAME_ID_KEY,
-                &highest.to_string(),
-            )
-            .map_err(|error| map_database_error(self.database, &error))?;
+            self.write_batch_metadata(next_id, new_fold, fold_changed)?;
             self.commit().map(|()| next_id)
         });
         match result {
             Ok(next_id) => {
                 self.next_id = next_id;
+                self.fold_mode = new_fold;
+                if fold_changed {
+                    self.persisted_fold = Some(new_fold);
+                }
                 for &(_, stored) in &accepted {
                     self.known_fingerprints.insert(stored.fingerprint);
                 }
@@ -140,6 +159,38 @@ impl<'a> BatchWriter<'a> {
             }
             Err(error) => Err(self.abort(error)),
         }
+    }
+
+    fn next_fold(&self, accepted: &[(&PreparedGame, &StoredGame)]) -> FoldMode {
+        let mut fold = self.fold_mode;
+        for &(_, stored) in accepted {
+            fold = fold.max(stored_game_fold_mode(stored));
+            if fold == FoldMode::Full {
+                break;
+            }
+        }
+        fold
+    }
+
+    fn write_batch_metadata(
+        &self,
+        next_id: u32,
+        new_fold: FoldMode,
+        fold_changed: bool,
+    ) -> Result<(), ImportGamesError> {
+        let highest = next_id
+            .checked_sub(1)
+            .ok_or_else(|| ImportGamesError::DatabaseFailed("game id overflow".to_owned()))?;
+        self.write_info(HIGHEST_GAME_ID_KEY, &highest.to_string())?;
+        if fold_changed {
+            self.write_info(SEARCH_FOLD_KEY, fold_mode_name(new_fold))?;
+        }
+        Ok(())
+    }
+
+    fn write_info(&self, key: &str, value: &str) -> Result<(), ImportGamesError> {
+        store_schema::write_info(self.connection, key, value)
+            .map_err(|error| map_database_error(self.database, &error))
     }
 
     fn abort(&mut self, error: ImportGamesError) -> ImportGamesError {
@@ -215,6 +266,27 @@ impl<'a> BatchWriter<'a> {
             }
         }
     }
+}
+
+fn stored_game_fold_mode(stored: &StoredGame) -> FoldMode {
+    let fields = [
+        stored.white.as_deref(),
+        stored.black.as_deref(),
+        stored.event.as_deref(),
+        stored.site.as_deref(),
+        stored.round.as_deref(),
+        stored.date.as_deref(),
+        stored.time_control.as_deref(),
+        stored.movetext.as_deref(),
+    ];
+    let mut mode = FoldMode::Ascii;
+    for value in fields.into_iter().flatten() {
+        mode = mode.max(fold_mode_for_text(value));
+        if mode == FoldMode::Full {
+            break;
+        }
+    }
+    mode
 }
 
 fn load_fingerprints(
@@ -496,5 +568,53 @@ mod tests {
         assert!(next_game_id(i64::MAX).is_err());
         assert!(increment_game_id(u32::MAX).is_err());
         assert_eq!(increment_game_id(7), Ok(8));
+    }
+    #[test]
+    fn imported_games_update_the_stored_fold_mode() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("fold-meta.duckdb");
+        let connection = open_database(&path);
+        let mut stats = ImportStats::default();
+        let mut writer = BatchWriter::new(&connection, &path).unwrap();
+        let ascii = prepared("[White \"Alice\"]\n\n1. e4 *", 1);
+        writer
+            .write_batch(&[ascii], &Cancel::new(), &mut stats)
+            .unwrap();
+        assert_eq!(stored_fold(&connection), "ascii");
+        let mut writer = BatchWriter::new(&connection, &path).unwrap();
+        let strip = prepared("[White \"Müller\"]\n\n1. e4 *", 2);
+        writer
+            .write_batch(&[strip], &Cancel::new(), &mut stats)
+            .unwrap();
+        assert_eq!(stored_fold(&connection), "strip");
+        let mut writer = BatchWriter::new(&connection, &path).unwrap();
+        let full = prepared("[White \"Straße\"]\n\n1. e4 *", 3);
+        writer
+            .write_batch(&[full], &Cancel::new(), &mut stats)
+            .unwrap();
+        assert_eq!(stored_fold(&connection), "full");
+        let writer = BatchWriter::new(&connection, &path).unwrap();
+        assert_eq!(writer.fold_mode, FoldMode::Full);
+        assert_eq!(writer.persisted_fold, Some(FoldMode::Full));
+        connection
+            .execute("DELETE FROM db_info WHERE name = 'search_fold';", [])
+            .unwrap();
+        let mut legacy = BatchWriter::new(&connection, &path).unwrap();
+        assert_eq!(legacy.fold_mode, FoldMode::Full);
+        let extra = prepared("[White \"Bob\"]\n\n1. d4 *", 4);
+        legacy
+            .write_batch(&[extra], &Cancel::new(), &mut stats)
+            .unwrap();
+        assert_eq!(stored_fold(&connection), "full");
+    }
+
+    fn stored_fold(connection: &Connection) -> String {
+        connection
+            .query_row(
+                "SELECT value FROM db_info WHERE name = 'search_fold';",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
     }
 }

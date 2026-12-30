@@ -10,7 +10,17 @@ use super::check_source::{self, FileIdentity};
 use super::error::OpenError;
 use super::store_schema::{self, CURRENT_FORMAT_VERSION};
 
+mod search_database_cache;
+
+pub(crate) use search_database_cache::open_database_for_search;
+
 type Registry = Mutex<HashMap<PathBuf, Weak<PathSlot>>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct FileStamp {
+    len: u64,
+    modified: u128,
+}
 
 struct PathSlot {
     open_lock: Mutex<()>,

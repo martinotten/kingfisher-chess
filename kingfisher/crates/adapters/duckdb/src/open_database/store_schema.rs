@@ -13,6 +13,7 @@ pub const CURRENT_FORMAT_VERSION: u32 = 1;
 pub(crate) const FORMAT_VERSION_KEY: &str = "format_version";
 pub(crate) const POSITIONS_THROUGH_KEY: &str = "positions_through_game";
 pub(crate) const HIGHEST_GAME_ID_KEY: &str = "highest_game_id";
+pub(crate) const SEARCH_FOLD_KEY: &str = "search_fold";
 
 const SCHEMA_SQL: &str = "
 CREATE TABLE db_info (
@@ -89,7 +90,8 @@ pub(crate) fn create_schema(
     write_info(connection, "title", title)?;
     write_info(connection, "description", description)?;
     write_info(connection, POSITIONS_THROUGH_KEY, "0")?;
-    write_info(connection, HIGHEST_GAME_ID_KEY, "0")
+    write_info(connection, HIGHEST_GAME_ID_KEY, "0")?;
+    write_info(connection, SEARCH_FOLD_KEY, "unknown")
 }
 
 /// Writes or replaces one metadata value.

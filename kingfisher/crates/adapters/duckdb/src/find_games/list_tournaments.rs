@@ -2,15 +2,17 @@
 
 use duckdb::params_from_iter;
 use duckdb::types::Value;
+use kingfisher_app::filter_games::FoldMode;
 use kingfisher_app::find_games::{
     FindGamesError, ListTournamentsRequest, TournamentCursor, TournamentPage, TournamentRow,
     TournamentSort,
 };
 use kingfisher_app::run_jobs::Cancel;
 
-use super::list_players::{append_request_text, where_sql};
+use super::list_players::where_sql;
 use super::query_page::{check_cancel, comparison_sql, database_error, direction_sql};
 use super::search_database::{SearchDatabase, open_search};
+use crate::filter_games::{TextTerms, append_text_terms};
 
 const EVENTS_CTE: &str = "WITH events AS (\
  SELECT event AS name, COUNT(*) AS games FROM games \
@@ -24,16 +26,23 @@ pub(crate) fn run_tournaments(
 ) -> Result<TournamentPage, FindGamesError> {
     check_cancel(cancel)?;
     let search = open_search(&request.database)?;
-    let total = count_tournaments(&search, request, cancel)?;
-    let rows = query_tournaments(&search, request, cancel)?;
-    let next = rows
-        .last()
-        .filter(|_| rows.len() == request.limit)
-        .map(|row| TournamentCursor {
-            sort_key: row_sort_key(request.sort, row),
-            name: row.name.clone(),
-        });
-    Ok(TournamentPage { rows, total, next })
+    crate::filter_games::interruptible(
+        &search.connection,
+        cancel,
+        || {
+            let total = count_tournaments(&search, request, cancel)?;
+            let rows = query_tournaments(&search, request, cancel)?;
+            let next = rows
+                .last()
+                .filter(|_| rows.len() == request.limit)
+                .map(|row| TournamentCursor {
+                    sort_key: row_sort_key(request.sort, row),
+                    name: row.name.clone(),
+                });
+            Ok(TournamentPage { rows, total, next })
+        },
+        || FindGamesError::Cancelled,
+    )
 }
 
 fn count_tournaments(
@@ -43,7 +52,12 @@ fn count_tournaments(
 ) -> Result<u64, FindGamesError> {
     let mut params = vec![Value::BigInt(i64::from(search.cutoff))];
     let mut clauses = Vec::new();
-    append_request_text(request.text.as_deref(), "name", &mut clauses, &mut params);
+    append_tournament_text(
+        request.text.as_deref(),
+        search.fold,
+        &mut clauses,
+        &mut params,
+    );
     let sql = format!(
         "{EVENTS_CTE} SELECT COUNT(*) FROM events{};",
         where_sql(&clauses)
@@ -61,7 +75,7 @@ pub(super) fn query_tournaments(
     request: &ListTournamentsRequest,
     cancel: &Cancel,
 ) -> Result<Vec<TournamentRow>, FindGamesError> {
-    let (sql, params) = tournament_rows_sql(search.cutoff, request);
+    let (sql, params) = tournament_rows_sql(search.cutoff, request, search.fold);
     check_cancel(cancel)?;
     let mut statement = search.connection.prepare(&sql).map_err(database_error)?;
     let mut rows = statement
@@ -80,10 +94,14 @@ pub(super) fn query_tournaments(
     Ok(output)
 }
 
-fn tournament_rows_sql(cutoff: u32, request: &ListTournamentsRequest) -> (String, Vec<Value>) {
+fn tournament_rows_sql(
+    cutoff: u32,
+    request: &ListTournamentsRequest,
+    fold: FoldMode,
+) -> (String, Vec<Value>) {
     let mut params = vec![Value::BigInt(i64::from(cutoff))];
     let mut clauses = Vec::new();
-    append_request_text(request.text.as_deref(), "name", &mut clauses, &mut params);
+    append_tournament_text(request.text.as_deref(), fold, &mut clauses, &mut params);
     append_cursor(&mut clauses, &mut params, request);
     let direction = direction_sql(request.direction);
     let order = match request.sort {
@@ -128,5 +146,24 @@ fn row_sort_key(sort: TournamentSort, row: &TournamentRow) -> i64 {
     match sort {
         TournamentSort::Name => 0,
         TournamentSort::Games => i64::try_from(row.games).unwrap_or(i64::MAX),
+    }
+}
+
+fn append_tournament_text(
+    text: Option<&str>,
+    fold: FoldMode,
+    clauses: &mut Vec<String>,
+    params: &mut Vec<Value>,
+) {
+    if let Some(text) = text {
+        append_text_terms(
+            TextTerms {
+                text,
+                expression: "name",
+                fold,
+            },
+            clauses,
+            params,
+        );
     }
 }

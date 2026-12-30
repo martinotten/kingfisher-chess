@@ -103,7 +103,7 @@ async fn hits_progress_count_and_result_are_reported_in_order() {
         matched_ply: Some(0),
     };
     let result = FindGamesResult {
-        total: 1,
+        total: Some(1),
         returned: 1,
         next: Some(GameCursor {
             sort_key: 4,

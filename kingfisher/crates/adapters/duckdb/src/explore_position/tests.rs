@@ -565,6 +565,7 @@ fn direct_queries_report_parameter_errors_and_cancellation() {
     let scan = StartScan {
         request: &request,
         cancel: &cancel,
+        fold: kingfisher_app::filter_games::FoldMode::Ascii,
     };
     let outcome = scan.scan_range(
         &search.connection,

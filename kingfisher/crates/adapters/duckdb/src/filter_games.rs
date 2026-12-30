@@ -1,9 +1,18 @@
 //! Bound SQL predicates shared by database searches.
 
+mod cancel_running_sql;
+mod search_fold_sql;
+
 use duckdb::types::Value;
 use kingfisher_app::filter_games::{
-    GameFilter, LATIN_ACCENTED, LATIN_PLAIN, PlayerColour, PlayerFilter, search_terms,
+    FoldMode, GameFilter, PlayerColour, PlayerFilter, search_terms,
 };
+
+pub(crate) use cancel_running_sql::interruptible;
+pub(crate) use search_fold_sql::{fold_mode_name, normalized_sql, parse_fold_mode, read_fold_mode};
+
+#[cfg(test)]
+mod tests;
 
 /// SQL clauses and their bound parameters in placeholder order.
 #[derive(Clone, Debug, Default)]
@@ -25,10 +34,10 @@ impl FilterSql {
 }
 
 /// Builds every predicate of `filter` against columns with `prefix`.
-pub(crate) fn build_game_filter(filter: &GameFilter, prefix: &str) -> FilterSql {
+pub(crate) fn build_game_filter(filter: &GameFilter, prefix: &str, fold: FoldMode) -> FilterSql {
     let mut sql = FilterSql::default();
     for player in &filter.players {
-        sql.append(player_clause(player, prefix));
+        sql.append(player_clause(player, prefix, fold));
     }
     if let Some(result) = filter.result {
         sql.push(
@@ -62,38 +71,38 @@ pub(crate) fn build_game_filter(filter: &GameFilter, prefix: &str) -> FilterSql 
         );
     }
     if let Some(text) = &filter.text {
-        sql.append(text_clause(text, prefix));
+        sql.append(text_clause(text, prefix, fold));
     }
     sql
 }
 
-fn player_clause(player: &PlayerFilter, prefix: &str) -> FilterSql {
+fn player_clause(player: &PlayerFilter, prefix: &str, fold: FoldMode) -> FilterSql {
     let terms = player.name.as_deref().map(search_terms).unwrap_or_default();
     match player.colour {
         PlayerColour::White => side_player_clause(
-            &format!("{prefix}white"),
-            &format!("{prefix}white_rating"),
+            (&format!("{prefix}white"), &format!("{prefix}white_rating")),
             &terms,
             player.rating,
+            fold,
         ),
         PlayerColour::Black => side_player_clause(
-            &format!("{prefix}black"),
-            &format!("{prefix}black_rating"),
+            (&format!("{prefix}black"), &format!("{prefix}black_rating")),
             &terms,
             player.rating,
+            fold,
         ),
         PlayerColour::Either => {
             let white = side_player_clause(
-                &format!("{prefix}white"),
-                &format!("{prefix}white_rating"),
+                (&format!("{prefix}white"), &format!("{prefix}white_rating")),
                 &terms,
                 player.rating,
+                fold,
             );
             let black = side_player_clause(
-                &format!("{prefix}black"),
-                &format!("{prefix}black_rating"),
+                (&format!("{prefix}black"), &format!("{prefix}black_rating")),
                 &terms,
                 player.rating,
+                fold,
             );
             or_clauses(white, black)
         }
@@ -101,13 +110,13 @@ fn player_clause(player: &PlayerFilter, prefix: &str) -> FilterSql {
 }
 
 fn side_player_clause(
-    name_column: &str,
-    rating_column: &str,
+    (name_column, rating_column): (&str, &str),
     terms: &[String],
     rating: Option<kingfisher_app::filter_games::RatingRange>,
+    fold: FoldMode,
 ) -> FilterSql {
     let mut sql = FilterSql::default();
-    let normalized = normalized_sql(name_column);
+    let normalized = normalized_sql(name_column, fold);
     for term in terms {
         sql.push(
             format!("contains({normalized}, ?)"),
@@ -187,30 +196,45 @@ fn date_max_expr(column: &str) -> String {
     )
 }
 
-pub(crate) fn normalized_sql(expression: &str) -> String {
-    format!("translate(lower(coalesce({expression}, '')), '{LATIN_ACCENTED}', '{LATIN_PLAIN}')")
-}
-
-fn text_clause(text: &str, prefix: &str) -> FilterSql {
-    let combined = format!(
-        "concat_ws(' ', coalesce({prefix}white, ''), coalesce({prefix}black, ''), \
-         coalesce({prefix}event, ''), coalesce({prefix}site, ''), coalesce({prefix}round, ''), \
-         coalesce({prefix}date, ''), coalesce({prefix}time_control, ''), \
-         coalesce({prefix}movetext, ''))"
-    );
+fn text_clause(text: &str, prefix: &str, fold: FoldMode) -> FilterSql {
+    const COLUMNS: [&str; 8] = [
+        "white",
+        "black",
+        "event",
+        "site",
+        "round",
+        "date",
+        "time_control",
+        "movetext",
+    ];
     let mut sql = FilterSql::default();
-    append_text_terms(text, &combined, &mut sql.clauses, &mut sql.params);
+    for term in search_terms(text) {
+        let mut clauses = Vec::with_capacity(COLUMNS.len());
+        let mut params = Vec::with_capacity(COLUMNS.len());
+        for column in COLUMNS {
+            let normalized = normalized_sql(&format!("{prefix}{column}"), fold);
+            clauses.push(format!("contains({normalized}, ?)"));
+            params.push(Value::Text(term.clone()));
+        }
+        sql.push(format!("({})", clauses.join(" OR ")), params);
+    }
     sql
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct TextTerms<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) expression: &'a str,
+    pub(crate) fold: FoldMode,
+}
+
 pub(crate) fn append_text_terms(
-    text: &str,
-    expression: &str,
+    terms: TextTerms<'_>,
     clauses: &mut Vec<String>,
     params: &mut Vec<Value>,
 ) {
-    let normalized = normalized_sql(expression);
-    for term in search_terms(text) {
+    let normalized = normalized_sql(terms.expression, terms.fold);
+    for term in search_terms(terms.text) {
         clauses.push(format!("contains({normalized}, ?)"));
         params.push(Value::Text(term));
     }

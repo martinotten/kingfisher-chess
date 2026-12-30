@@ -168,7 +168,9 @@ pub struct GameFilter {
     pub min_plies: Option<u32>,
     /// Maximum number of plies.
     pub max_plies: Option<u32>,
-    /// Free text matched in players, event, site, round, date, time control and movetext.
+    /// Free text matched in players, event, site, round, date, time control and stored
+    /// movetext. Stored movetext carries comments and notation of games that are more
+    /// than a plain main line; plain main-line moves are not text-searchable.
     pub text: Option<String>,
 }
 

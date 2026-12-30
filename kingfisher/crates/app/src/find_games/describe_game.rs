@@ -51,6 +51,11 @@ pub struct GameOrder {
 }
 
 /// Position after the last row of the previous page.
+///
+/// The cursor is a stable "after this game" point in the chosen order. If an
+/// import finishes between pages, newly added games may appear on a later page
+/// when they sort after the cursor, but existing games of the previous page's
+/// order are neither duplicated nor skipped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GameCursor {
     /// Sort key of the previous last row.
@@ -71,6 +76,7 @@ pub struct FindGamesRequest {
     /// Chosen order; ties are broken by descending id.
     pub order: GameOrder,
     /// Return games strictly after this cursor in the chosen order.
+    /// When `None`, the result also counts all matching games.
     pub after: Option<GameCursor>,
     /// Maximum number of games to return, between 1 and [`MAX_PAGE_SIZE`].
     pub limit: usize,
@@ -123,8 +129,9 @@ pub struct FindGamesProgress {
 /// Result returned after a search job finishes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FindGamesResult {
-    /// Total matching games, ignoring the page cursor.
-    pub total: u64,
+    /// Total matching games when this was the first page (`after` was `None`);
+    /// later pages stop once their rows are full and do not count everything.
+    pub total: Option<u64>,
     /// Page rows emitted through [`FindGamesEvent::Hits`].
     pub returned: usize,
     /// Cursor for the next page when a full page was returned.
@@ -138,6 +145,6 @@ pub enum FindGamesEvent {
     Hits(Vec<GameRow>),
     /// Progress counters for a board condition scan.
     Progress(FindGamesProgress),
-    /// Total matching games, arriving after the page rows.
+    /// Total matching games, arriving after the page rows on the first page.
     Count(u64),
 }

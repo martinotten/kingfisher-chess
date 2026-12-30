@@ -3,6 +3,7 @@
 use duckdb::params_from_iter;
 use duckdb::types::Value;
 use kingfisher_app::explore_position::{ExplorePositionError, ExplorePositionRequest};
+use kingfisher_app::filter_games::FoldMode;
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_domain::game_tree::Outcome;
 use shakmaty::{Chess, Move};
@@ -22,6 +23,7 @@ pub(super) struct IdRange {
 pub(super) struct StartScan<'a> {
     pub(super) request: &'a ExplorePositionRequest,
     pub(super) cancel: &'a Cancel,
+    pub(super) fold: FoldMode,
 }
 
 impl StartScan<'_> {
@@ -32,7 +34,7 @@ impl StartScan<'_> {
         accumulator: &mut Accumulator,
     ) -> Result<(), ExplorePositionError> {
         let legal = ordered_legal_moves(&Chess::new());
-        let filter = build_game_filter(&self.request.filter, "");
+        let filter = build_game_filter(&self.request.filter, "", self.fold);
         let mut params = filter.params;
         let mut clauses = filter.clauses;
         clauses.push("id <= ?".to_owned());
@@ -73,7 +75,12 @@ pub(super) fn run_start_standard(
     if search.indexed_through() == cutoff {
         scan_start_indexed(search, request, cancel, accumulator)?;
     } else if workers <= 1 || cutoff < 256 {
-        StartScan { request, cancel }.scan_range(
+        StartScan {
+            request,
+            cancel,
+            fold: search.fold,
+        }
+        .scan_range(
             &search.connection,
             IdRange {
                 low_exclusive: None,
@@ -95,7 +102,7 @@ fn scan_start_indexed(
     accumulator: &mut Accumulator,
 ) -> Result<(), ExplorePositionError> {
     let legal = ordered_legal_moves(&Chess::new());
-    let filter = build_game_filter(&request.filter, "games.");
+    let filter = build_game_filter(&request.filter, "games.", search.fold);
     let mut params = vec![
         Value::UInt(crate::store_game::position_hash(&Chess::new())),
         Value::BigInt(i64::from(search.cutoff)),
@@ -131,6 +138,7 @@ fn scan_start_parallel(
     workers: usize,
 ) -> Result<Accumulator, ExplorePositionError> {
     let cutoff = search.cutoff;
+    let fold = search.fold;
     let workers = u32::try_from(workers).unwrap_or(1);
     let step = cutoff.div_ceil(workers);
     let database = search.database();
@@ -149,6 +157,7 @@ fn scan_start_parallel(
                 StartScan {
                     request,
                     cancel: &cancel,
+                    fold,
                 }
                 .scan_range(
                     &connection,

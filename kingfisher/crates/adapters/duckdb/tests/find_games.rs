@@ -88,7 +88,7 @@ fn a_search_sees_committed_batches_while_an_import_is_running() {
             on_event: &mut |event| events.push(event),
         })
         .unwrap();
-    assert_eq!(result.total, 4_096);
+    assert_eq!(result.total, Some(4_096));
     assert_eq!(
         events
             .iter()

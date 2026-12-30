@@ -42,6 +42,22 @@ fn names_fold_case_and_accents_and_keep_symbols_literal() {
     assert_eq!(search_terms("magnus carlsen"), ["magnus", "carlsen"]);
     assert_eq!(search_terms("A%_O'Brien"), ["a%_o'brien"]);
     assert_eq!(LATIN_ACCENTED.chars().count(), LATIN_PLAIN.chars().count());
+    assert_eq!(normalize_search_text("Straße"), "strasse");
+    assert_eq!(normalize_search_text("Østergaard"), "ostergaard");
+    assert_eq!(normalize_search_text("Łódź"), "lodz");
+    assert_eq!(normalize_search_text("Æsir œuf"), "aesir oeuf");
+    assert_eq!(normalize_search_text("Άλφα"), "άλφα");
+    assert_eq!(normalize_search_text("Ёлка"), "ёлка");
+}
+
+#[test]
+fn fold_modes_classify_ascii_strip_and_full_text() {
+    assert_eq!(fold_mode_for_text("Carlsen"), FoldMode::Ascii);
+    assert_eq!(fold_mode_for_text("Müller"), FoldMode::Strip);
+    assert_eq!(fold_mode_for_text("Straße"), FoldMode::Full);
+    assert_eq!(fold_mode_for_text("中文"), FoldMode::Full);
+    assert_eq!(fold_mode_for_text("a\u{0301}"), FoldMode::Strip);
+    assert_eq!(normalize_search_text("a\u{0301}"), "a");
 }
 
 #[test]

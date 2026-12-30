@@ -4,6 +4,7 @@ mod list_players;
 mod list_tournaments;
 mod load_game;
 mod query_condition;
+mod query_exact;
 mod query_page;
 mod read_game_row;
 mod search_database;
@@ -11,6 +12,7 @@ mod search_database;
 #[cfg(test)]
 mod tests;
 
+use kingfisher_app::filter_games::BoardCondition;
 use kingfisher_app::find_games::{
     FindGamesError, FindGamesJob, FindGamesPort, FindGamesResult, ListPlayersJob,
     ListTournamentsJob, LoadGameJob, PlayerPage, TournamentPage,
@@ -31,10 +33,18 @@ impl DuckDbFinder {
 impl FindGamesPort for DuckDbFinder {
     fn find_games(&self, mut job: FindGamesJob<'_>) -> Result<FindGamesResult, FindGamesError> {
         let search = search_database::open_search(&job.request.database)?;
-        match &job.request.condition {
-            Some(_) => query_condition::run_condition(&search, &mut job),
-            None => query_page::run_filter_page(&search, job.request, job.cancel, job.on_event),
-        }
+        crate::filter_games::interruptible(
+            &search.connection,
+            job.cancel,
+            || match &job.request.condition {
+                Some(BoardCondition::Exact(target)) => {
+                    query_exact::run_exact(&search, &mut job, target)
+                }
+                Some(condition) => query_condition::run_condition(&search, &mut job, condition),
+                None => query_page::run_filter_page(&search, job.request, job.cancel, job.on_event),
+            },
+            || FindGamesError::Cancelled,
+        )
     }
 
     fn list_players(&self, job: ListPlayersJob<'_>) -> Result<PlayerPage, FindGamesError> {

@@ -91,6 +91,7 @@ fn run(source: &Path, dir: &Path) -> Result<(), String> {
             lookup.cold_ms, lookup.warm_ms
         ),
     );
+    reset_peak_rss();
     measure_search::run(&db)?;
     incremental(source, dir, &db, games)
 }
@@ -301,6 +302,12 @@ fn count(db: &Path, table: &str) -> Result<i64, String> {
             row.get(0)
         })
         .map_err(|e| e.to_string())
+}
+
+fn reset_peak_rss() {
+    if let Err(error) = fs::write("/proc/self/clear_refs", "5") {
+        println!("could not reset peak RSS: {error}");
+    }
 }
 
 fn peak_rss_kib() -> u64 {

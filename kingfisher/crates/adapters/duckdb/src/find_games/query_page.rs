@@ -10,10 +10,9 @@ use kingfisher_app::find_games::{
 };
 use kingfisher_app::run_jobs::Cancel;
 
-use super::read_game_row::game_row;
+use super::read_game_row::{GAME_ROW_COLUMNS, read_game_row};
 use super::search_database::SearchDatabase;
 use crate::filter_games::build_game_filter;
-use crate::store_game::{STORED_ROW_COLUMNS, read_stored_row};
 
 pub(crate) const HIT_BATCH_SIZE: usize = 256;
 
@@ -24,60 +23,55 @@ pub(crate) fn run_filter_page(
     on_event: &mut dyn FnMut(FindGamesEvent),
 ) -> Result<FindGamesResult, FindGamesError> {
     check_cancel(cancel)?;
-    let rows = query_rows(search, request, cancel)?;
+    let keys = query_keys(search, request, cancel, None)?;
     check_cancel(cancel)?;
-    let returned = rows.len();
-    let next = rows.last().map(|row| GameCursor {
-        sort_key: row.1,
-        id: GameId(row.0.id.0),
+    let returned = keys.len();
+    let next = keys.last().map(|(id, sort_key)| GameCursor {
+        sort_key: *sort_key,
+        id: GameId(u64::from(*id)),
     });
-    let hits: Vec<GameRow> = rows.into_iter().map(|(row, _)| row).collect();
+    let mut rows = fetch_rows(search, &keys, cancel)?;
+    let mut hits = Vec::with_capacity(keys.len());
+    for (id, _) in &keys {
+        let row = rows
+            .remove(id)
+            .ok_or_else(|| FindGamesError::DatabaseFailed("page game disappeared".to_owned()))?;
+        hits.push(row);
+    }
     emit_hits(&hits, on_event);
-    let total = query_count(search, request, cancel)?;
-    on_event(FindGamesEvent::Count(total));
-    let next = if returned == request.limit {
-        next
+    let total = if request.after.is_none() {
+        let count = query_count(search, request, cancel, None)?;
+        on_event(FindGamesEvent::Count(count));
+        Some(count)
     } else {
         None
     };
     Ok(FindGamesResult {
         total,
         returned,
-        next,
+        next: if returned == request.limit {
+            next
+        } else {
+            None
+        },
     })
 }
 
-fn query_rows(
+pub(super) fn query_keys(
     search: &SearchDatabase,
     request: &FindGamesRequest,
     cancel: &Cancel,
-) -> Result<Vec<(GameRow, i64)>, FindGamesError> {
-    let keys = query_page_keys(search, request, cancel)?;
-    if keys.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut stored = fetch_page_rows(search, &keys, cancel)?;
-    let mut out = Vec::with_capacity(keys.len());
-    for (id, sort_key) in keys {
-        let row = stored
-            .remove(&id)
-            .ok_or_else(|| FindGamesError::DatabaseFailed("page game disappeared".to_owned()))?;
-        out.push((game_row(id, row, None), sort_key));
-    }
-    Ok(out)
-}
-
-fn query_page_keys(
-    search: &SearchDatabase,
-    request: &FindGamesRequest,
-    cancel: &Cancel,
+    extra: Option<&str>,
 ) -> Result<Vec<(u32, i64)>, FindGamesError> {
-    let mut filter = build_game_filter(&request.filter, "");
+    let mut filter = build_game_filter(&request.filter, "", search.fold);
     let mut params = Vec::new();
     let mut clauses = filter.clauses;
     params.append(&mut filter.params);
     clauses.push("id <= ?".to_owned());
     params.push(Value::BigInt(i64::from(search.cutoff)));
+    if let Some(extra) = extra {
+        clauses.push(extra.to_owned());
+    }
     if let Some(cursor) = request.after {
         append_cursor(&mut clauses, &mut params, request.order, cursor);
     }
@@ -103,15 +97,18 @@ fn query_page_keys(
     Ok(keys)
 }
 
-fn fetch_page_rows(
+pub(super) fn fetch_rows(
     search: &SearchDatabase,
     keys: &[(u32, i64)],
     cancel: &Cancel,
-) -> Result<HashMap<u32, crate::store_game::StoredRow>, FindGamesError> {
+) -> Result<HashMap<u32, GameRow>, FindGamesError> {
+    if keys.is_empty() {
+        return Ok(HashMap::new());
+    }
     let placeholders = std::iter::repeat_n("?", keys.len())
         .collect::<Vec<_>>()
         .join(",");
-    let sql = format!("SELECT id, {STORED_ROW_COLUMNS} FROM games WHERE id IN ({placeholders});");
+    let sql = format!("SELECT id, {GAME_ROW_COLUMNS} FROM games WHERE id IN ({placeholders});");
     let params: Vec<Value> = keys.iter().map(|(id, _)| Value::UInt(*id)).collect();
     let mut statement = search.connection.prepare(&sql).map_err(database_error)?;
     let mut rows = statement
@@ -121,7 +118,7 @@ fn fetch_page_rows(
     while let Some(row) = rows.next().map_err(database_error)? {
         check_cancel(cancel)?;
         let id: u32 = row.get(0).map_err(database_error)?;
-        let value = read_stored_row(row, 1).map_err(database_error)?;
+        let value = read_game_row(row, 1, id, None).map_err(database_error)?;
         stored.insert(id, value);
     }
     Ok(stored)
@@ -131,11 +128,15 @@ pub(super) fn query_count(
     search: &SearchDatabase,
     request: &FindGamesRequest,
     cancel: &Cancel,
+    extra: Option<&str>,
 ) -> Result<u64, FindGamesError> {
-    let mut filter = build_game_filter(&request.filter, "");
+    let mut filter = build_game_filter(&request.filter, "", search.fold);
     let mut params = filter.params;
     filter.clauses.push("id <= ?".to_owned());
     params.push(Value::BigInt(i64::from(search.cutoff)));
+    if let Some(extra) = extra {
+        filter.clauses.push(extra.to_owned());
+    }
     let sql = format!(
         "SELECT COUNT(*) FROM games WHERE {};",
         filter.clauses.join(" AND ")
