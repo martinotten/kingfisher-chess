@@ -105,6 +105,7 @@ impl Editor {
 | `install_engine` | flow | Engine list, detection of options, catalogue download. |
 | `create_database`, `import_games`, `import_old_database`, `find_games`, `explore_position`, `compare_players`, `export_games`, `clean_database` | flows | Game databases. |
 | `practice_openings` | flow | Repertoire training. |
+| `import_puzzles` | flow | A puzzle list becomes a puzzle database. |
 | `solve_puzzles` | flow | Puzzle databases and sessions. |
 | `play_engine` | flow | Games against engines or on one board, clocks, takeback, opening book. |
 | `connect_account` | flow | Lichess and Chess.com accounts, sign-in, game download. |
@@ -228,6 +229,21 @@ one opens read-only with a message, it is never rewritten.
 - Targets for 700,000 games: filter page < 100 ms, exact position with statistics < 300 ms for the
   start position and < 50 ms after ten moves, conditions over all games < 5 s on five cores with first
   hits < 300 ms and progress. Memory below 500 MB. Every search can be cancelled within 100 ms.
+
+#### Puzzles
+
+- `import_puzzles` turns the free Lichess puzzle list (`.csv`, `.csv.zst`) into a puzzle database, with
+  progress, cancel and a report of skipped lines. A cancelled import leaves no half database.
+- `solve_puzzles` owns one session: which puzzle comes next, whether a move is right, hints, result.
+  The first move of a puzzle belongs to the opponent and is played by the program. Any move that mates
+  is right, even if the list names another one; otherwise only the listed move counts.
+- One puzzle gives exactly one result. Wrong move, shown hint or shown solution decide it: solved, solved
+  with help, failed. Going on, repeating or restarting never changes a recorded result.
+- Filter: rating range and themes (all of the chosen ones). Puzzles come in random order without
+  repeats until all matching ones were shown; progressive mode raises or lowers the range with the results.
+- A session survives a restart, per database. Rating and themes may stay hidden until the puzzle ends.
+- Targets for 5 million puzzles: next puzzle < 50 ms, filter change < 200 ms, import < 90 s on five
+  cores, memory < 500 MB. Puzzle databases of the old app are opened read-only without conversion.
 
 Old databases (SQLite and DuckDB with AIX encoded moves) are read by `import_old_database` only. It
 opens them read-only and writes a new file.
