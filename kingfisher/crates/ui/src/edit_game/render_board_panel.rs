@@ -1,7 +1,8 @@
 //! Root layout, bounds probe and board column of the game editor.
 
 use gpui::{
-    Context, Div, IntoElement, Pixels, Role, Stateful, Window, canvas, div, prelude::*, px,
+    Context, Div, IntoElement, Pixels, Role, Stateful, WeakEntity, Window, canvas, div, prelude::*,
+    px,
 };
 use shakmaty::Color;
 
@@ -48,7 +49,14 @@ impl EditGameView {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let viewport = window.viewport_size();
-        let staged = self.stage_layout(viewport, &theme, cx);
+        let own = *self.bounds.borrow();
+        let width = own.map_or(f32::from(viewport.width), |bounds| {
+            f32::from(bounds.size.width)
+        });
+        let height = own.map_or(f32::from(viewport.height), |bounds| {
+            f32::from(bounds.size.height)
+        });
+        let staged = self.stage_layout(width, height, cx);
         let Some(snapshot) = self.snapshot.clone() else {
             return div().id("edit-game-missing");
         };
@@ -71,7 +79,7 @@ impl EditGameView {
             .size_full()
             .bg(theme.palette.background)
             .capture_key_down(cx.listener(Self::on_key_capture))
-            .child(self.bounds_probe())
+            .child(self.bounds_probe(cx.weak_entity()))
             .child(
                 div()
                     .flex()
@@ -83,21 +91,17 @@ impl EditGameView {
             .children(self.render_context_menu(cx))
     }
 
-    fn stage_layout(
-        &mut self,
-        viewport: gpui::Size<Pixels>,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> BoardLayout {
-        let stacked = f32::from(viewport.width) < STACK_BREAKPOINT;
+    fn stage_layout(&mut self, width: f32, height: f32, cx: &mut Context<Self>) -> BoardLayout {
+        let theme = Theme::current(cx);
+        let stacked = width < STACK_BREAKPOINT;
         let eval_space = if self.eval_bar.is_some() { 48.0 } else { 0.0 };
         let layout = BoardLayout {
-            width: f32::from(viewport.width),
-            height: f32::from(viewport.height),
+            width,
+            height,
             stacked,
             eval_space,
         };
-        let side = board_side_for(&layout, theme);
+        let side = board_side_for(&layout, &theme);
         if (self.board_side - side).abs() > 0.5 {
             self.board_side = side;
             self.sync_board(cx);
@@ -202,11 +206,20 @@ impl EditGameView {
         board.child(self.board.clone())
     }
 
-    fn bounds_probe(&self) -> impl IntoElement {
+    pub(super) fn refresh_layout(&mut self, cx: &mut Context<Self>) {
+        self.list_state.remeasure();
+        cx.notify();
+    }
+
+    fn bounds_probe(&self, weak: WeakEntity<EditGameView>) -> impl IntoElement {
         let slot = std::rc::Rc::clone(&self.bounds);
         canvas(
-            move |bounds, _, _| {
-                *slot.borrow_mut() = Some(bounds);
+            move |bounds, window, cx| {
+                let changed = update_bounds(&slot, bounds);
+                if !changed {
+                    return;
+                }
+                schedule_bounds_refresh(weak, window, cx);
             },
             |_, _, _, _| (),
         )
@@ -238,4 +251,25 @@ fn analysis_slot(analysis: Option<gpui::AnyView>) -> Stateful<gpui::Div> {
         .min_w_0()
         .overflow_y_scroll()
         .children(analysis)
+}
+
+fn update_bounds(
+    slot: &std::rc::Rc<std::cell::RefCell<Option<gpui::Bounds<Pixels>>>>,
+    bounds: gpui::Bounds<Pixels>,
+) -> bool {
+    let mut guard = slot.borrow_mut();
+    let current = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let previous = guard.map(|old| (f32::from(old.size.width), f32::from(old.size.height)));
+    *guard = Some(bounds);
+    previous != Some(current)
+}
+
+fn schedule_bounds_refresh(
+    weak: WeakEntity<EditGameView>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    window.defer(cx, move |_window, cx| {
+        drop(weak.update(cx, |view, cx| view.refresh_layout(cx)));
+    });
 }

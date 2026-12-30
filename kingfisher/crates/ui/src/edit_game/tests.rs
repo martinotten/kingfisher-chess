@@ -2,7 +2,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    Entity, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size,
+    Context, Entity, Focusable, IntoElement, Modifiers, MouseButton, Render, TestAppContext,
+    VisualTestContext, Window, point, prelude::*, px, size,
 };
 use kingfisher_app::edit_game::{EditedGame, Orientation};
 use kingfisher_domain::edit_tree::Edit;
@@ -729,6 +730,59 @@ async fn very_long_game_and_huge_comment_stay_virtualised_and_reachable(cx: &mut
         });
         assert!(info.2.is_some(), "index {index} info {info:?}");
     }
+}
+
+struct SizedParent {
+    edit: Entity<EditGameView>,
+    width: f32,
+    height: f32,
+}
+
+impl Render for SizedParent {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        gpui::div().size_full().child(
+            gpui::div()
+                .w(px(self.width))
+                .h(px(self.height))
+                .child(self.edit.clone()),
+        )
+    }
+}
+
+#[gpui::test]
+async fn layout_follows_the_view_bounds_not_the_window(cx: &mut TestAppContext) {
+    cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
+    let game = Rc::new(RefCell::new(EditedGame::from_tree(parse_game(GAME).tree)));
+    let access = test_access(game);
+    let (root, visual) = cx.add_window_view(move |_, cx| {
+        let edit = cx.new(|cx| EditGameView::new(access, cx));
+        SizedParent {
+            edit,
+            width: 420.0,
+            height: 520.0,
+        }
+    });
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    draw(visual);
+    visual.run_until_parked();
+    draw(visual);
+    let board = visual.debug_bounds("enter-move-hit").expect("board bounds");
+    assert!(f32::from(board.size.width) <= 420.0);
+    assert!(f32::from(board.size.height) <= 520.0);
+    root.update(visual, |parent, cx| {
+        parent.width = 300.0;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    draw(visual);
+    visual.run_until_parked();
+    draw(visual);
+    let board = visual
+        .debug_bounds("enter-move-hit")
+        .expect("board bounds after resize");
+    assert!(f32::from(board.size.width) <= 300.0);
 }
 
 fn variation_toggle_point(
