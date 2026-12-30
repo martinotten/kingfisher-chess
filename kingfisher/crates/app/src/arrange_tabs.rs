@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use crate::locate_game::WriteOrder;
 use store_tabs::Tab as StoredTab;
-pub use store_tabs::{PendingGame, Tab, TabContent, TabId, TabIssue, TabTitle};
+pub use store_tabs::{PendingGame, Tab, TabContent, TabId, TabTitle};
 
 /// Maximum number of closed tabs kept for reopening.
 pub const CLOSED_LIMIT: usize = 20;
@@ -257,7 +257,7 @@ impl Tabs {
     /// Returns [`ArrangeTabsError::UnknownTab`] for a closed id.
     pub fn close(&mut self, id: TabId) -> Result<CloseOutcome, ArrangeTabsError> {
         let tab = self.tab(id).ok_or(ArrangeTabsError::UnknownTab(id))?;
-        if tab.content.is_unsaved() {
+        if tab.content.needs_decision() {
             return Ok(CloseOutcome::NeedsDecision(vec![id]));
         }
         let removed = self.remove(id)?;
@@ -288,7 +288,7 @@ impl Tabs {
         let changed: Vec<TabId> = self
             .tabs
             .iter()
-            .filter(|tab| tab.id != keep && tab.content.is_unsaved())
+            .filter(|tab| tab.id != keep && tab.content.needs_decision())
             .map(|tab| tab.id)
             .collect();
         if !changed.is_empty() {
@@ -323,6 +323,12 @@ impl Tabs {
         }
         self.active = Some(keep);
         Ok(others)
+    }
+
+    /// Whether closing the window needs a save or discard decision for any
+    /// open tab. Unsaved edits and unresolved file issues both ask.
+    pub fn needs_decision(&self) -> bool {
+        self.tabs.iter().any(|tab| tab.content.needs_decision())
     }
 
     /// Reopens the most recently closed tab with a fresh id as its own tab,

@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
-use crate::locate_game::{FilePlace, SavedUpdate};
+use crate::locate_game::{FilePlace, SavedUpdate, TabIssue};
 
 /// Identity of one tab. Never reused inside one [`Tabs`](super::Tabs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -25,26 +25,6 @@ impl fmt::Display for TabId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}", self.0)
     }
-}
-
-/// A file problem found when restoring a tab.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TabIssue {
-    /// The file exists but has different content than when the tab was saved.
-    FileChanged {
-        /// Path of the game file.
-        path: PathBuf,
-    },
-    /// The game file no longer exists.
-    FileMissing {
-        /// Path of the vanished game file.
-        path: PathBuf,
-    },
-    /// The game file could not be inspected.
-    FileUnreadable {
-        /// Path that could not be read.
-        path: PathBuf,
-    },
 }
 
 /// Language-free tab title. The UI turns these values into text.
@@ -168,6 +148,16 @@ impl TabContent {
         }
     }
 
+    /// Whether closing this tab needs a save or discard decision: either it
+    /// has unsaved edits or its file is missing, changed or unreadable.
+    pub fn needs_decision(&self) -> bool {
+        match self {
+            Self::Start => false,
+            Self::Game(game) => game.is_unsaved() || game.file_issue().is_some(),
+            Self::Pending(pending) => pending.unsaved || pending.issue.is_some(),
+        }
+    }
+
     pub(super) fn file_place(&self) -> Option<&FilePlace> {
         let origin = match self {
             Self::Start => return None,
@@ -234,6 +224,11 @@ impl Tab {
     /// Mutable access to what this tab shows.
     pub fn content_mut(&mut self) -> &mut TabContent {
         &mut self.content
+    }
+
+    /// Whether closing this tab needs a save or discard decision.
+    pub fn needs_decision(&self) -> bool {
+        self.content.needs_decision()
     }
 
     /// Whether this tab is a lazily restored placeholder whose content has

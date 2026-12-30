@@ -3,8 +3,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::arrange_tabs::{PendingGame, TabContent, TabId, TabIssue, TabTitle, Tabs};
+use crate::arrange_tabs::{PendingGame, TabContent, TabId, TabTitle, Tabs};
 use crate::edit_game::GameOrigin;
+use crate::locate_game::TabIssue;
 
 use super::error::{RestoreNotice, RestoreSessionError, RestoredTabInfo, TabReport};
 use super::port::{FileMeta, QuarantineReason, SessionFilePort};

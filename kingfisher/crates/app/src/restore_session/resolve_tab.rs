@@ -3,8 +3,9 @@
 use kingfisher_domain::game_tree::GameTree;
 use kingfisher_domain::parse_pgn::parse_game;
 
-use crate::arrange_tabs::{ArrangeTabsError, PendingGame, TabContent, TabId, TabIssue, Tabs};
+use crate::arrange_tabs::{ArrangeTabsError, PendingGame, TabContent, TabId, Tabs};
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
+use crate::locate_game::TabIssue;
 
 use super::port::SessionFilePort;
 
@@ -117,6 +118,7 @@ pub fn apply_activation(tabs: &mut Tabs, result: ActivatedTab) -> Result<bool, A
     }
     let mut game = EditedGame::from_restored(result.tree, result.origin, result.unsaved);
     game.set_orientation(result.orientation);
+    game.set_file_issue(result.issue);
     game.go_to_path(&result.selected);
     tabs.replace_content(result.tab_id, TabContent::game(game))?;
     Ok(true)

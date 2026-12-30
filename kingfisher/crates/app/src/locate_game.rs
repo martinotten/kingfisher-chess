@@ -23,6 +23,8 @@ pub use read_text::{LineEnding, TextEncoding, encode_text, normalize_line_ending
 pub(crate) use store_path::{deserialize_path, deserialize_paths, serialize_path, serialize_paths};
 pub use write_order::WriteOrder;
 
+use std::path::PathBuf;
+
 use kingfisher_domain::edit_tree::Revision;
 
 /// A finished save as seen by tabs: content revision, place and write order.
@@ -34,4 +36,24 @@ pub struct SavedUpdate {
     pub place: FilePlace,
     /// Order of this write among writes of the file.
     pub order: WriteOrder,
+}
+
+/// A file problem found when restoring or checking a tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TabIssue {
+    /// The file exists but has different content than when the tab was saved.
+    FileChanged {
+        /// Path of the game file.
+        path: PathBuf,
+    },
+    /// The game file no longer exists.
+    FileMissing {
+        /// Path of the vanished game file.
+        path: PathBuf,
+    },
+    /// The game file could not be inspected.
+    FileUnreadable {
+        /// Path that could not be read.
+        path: PathBuf,
+    },
 }

@@ -13,8 +13,9 @@ use std::sync::Barrier;
 use std::thread;
 use std::time::Duration;
 
-use kingfisher_app::arrange_tabs::{TabContent, TabId, TabIssue, Tabs};
+use kingfisher_app::arrange_tabs::{TabContent, TabId, Tabs};
 use kingfisher_app::edit_game::{DatabasePlace, EditedGame, GameOrigin, Orientation, PlayChoice};
+use kingfisher_app::locate_game::TabIssue;
 use kingfisher_app::locate_game::{
     FileStamp, FileText, LineEnding, TextEncoding, encode_text, normalize_line_endings,
 };
@@ -1100,5 +1101,26 @@ fn saving_after_an_undo_and_then_editing_during_a_save_keeps_the_game_place() {
         service
             .save(&FileSavePort, current_request(&tabs, id).unwrap())
             .unwrap(),
+    );
+}
+
+#[test]
+fn closing_the_only_copy_of_a_clean_game_asks_when_its_file_is_missing() {
+    use kingfisher_app::arrange_tabs::CloseOutcome;
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("missing.pgn");
+    fs::write(&path, TWO_GAMES).unwrap();
+    let tabs = clean_session_tabs(&path);
+    let session_port = FileSessionPort::new(dir.path());
+    WriteSession::new().flush(&session_port, &tabs).unwrap();
+    fs::remove_file(&path).unwrap();
+    let restored = restore(&session_port).unwrap();
+    let mut into = Tabs::new();
+    let ids = restored.install(&mut into).unwrap();
+    let _ = activate_tab(&session_port, &mut into, ids[0]);
+    assert_eq!(
+        into.close(ids[0]).unwrap(),
+        CloseOutcome::NeedsDecision(vec![ids[0]])
     );
 }

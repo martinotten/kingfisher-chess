@@ -3,7 +3,8 @@
 use std::io;
 use std::path::PathBuf;
 
-use crate::arrange_tabs::{ArrangeTabsError, TabIssue, TabTitle};
+use crate::arrange_tabs::{ArrangeTabsError, TabTitle};
+use crate::locate_game::TabIssue;
 
 /// The current session file format version.
 pub const SESSION_VERSION: u64 = 1;

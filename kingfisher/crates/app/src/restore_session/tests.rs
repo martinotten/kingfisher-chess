@@ -13,8 +13,9 @@ use super::resolve_tab::{apply_activation, take_activation};
 use super::restore_tabs::restore;
 use super::store_session::{StoredContent, StoredFile, encode_session};
 use super::write_session::{SESSION_DEBOUNCE_MS, WriteSession};
-use crate::arrange_tabs::{PendingGame, TabContent, TabId, TabIssue, TabTitle, Tabs};
+use crate::arrange_tabs::{PendingGame, TabContent, TabId, TabTitle, Tabs};
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
+use crate::locate_game::TabIssue;
 use crate::locate_game::{FilePlace, FileStamp, GameKey};
 
 fn stamp(seed: u8) -> FileStamp {

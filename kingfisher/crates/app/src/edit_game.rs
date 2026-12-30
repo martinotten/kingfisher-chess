@@ -25,7 +25,7 @@ pub use error::{EditGameError, FenProblem, PositionProblem};
 pub use play_step::PlayChoice;
 pub use read_notation::NotationItem;
 
-use crate::locate_game::{FilePlace, OpenedGame, WriteOrder};
+use crate::locate_game::{FilePlace, OpenedGame, TabIssue, WriteOrder};
 
 /// Which side of the board is at the bottom.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -78,6 +78,7 @@ pub struct EditedGame {
     origin: GameOrigin,
     saved_revision: Option<Revision>,
     saved_order: Option<WriteOrder>,
+    file_issue: Option<TabIssue>,
     orientation: Orientation,
     notation: Mutex<Option<CachedNotation>>,
     pgn_cache: Mutex<Option<CachedPgn>>,
@@ -130,6 +131,7 @@ impl EditedGame {
             origin,
             saved_revision,
             saved_order: None,
+            file_issue: None,
             orientation: Orientation::White,
             notation: Mutex::new(None),
             pgn_cache: Mutex::new(None),
@@ -163,6 +165,16 @@ impl EditedGame {
     /// Order of the newest save applied to this game, if any.
     pub const fn saved_order(&self) -> Option<WriteOrder> {
         self.saved_order
+    }
+
+    /// File problem found while restoring or checking this game's file.
+    pub const fn file_issue(&self) -> Option<&TabIssue> {
+        self.file_issue.as_ref()
+    }
+
+    /// Replaces the file problem of this game.
+    pub fn set_file_issue(&mut self, issue: Option<TabIssue>) {
+        self.file_issue = issue;
     }
 
     /// Replaces the origin after save-as or another flow re-associates it.
@@ -204,6 +216,7 @@ impl EditedGame {
         self.origin = GameOrigin::File(place);
         self.saved_revision = Some(revision);
         self.saved_order = Some(order);
+        self.file_issue = None;
         true
     }
 
