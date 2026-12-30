@@ -1849,3 +1849,110 @@ fn stale_delete_results_and_closed_sessions_for_deleted_database_are_removed() {
     assert_eq!(loaded.settings, settings);
     assert_eq!(flow.filter_epoch, epoch.wrapping_add(1));
 }
+
+#[test]
+fn failed_closed_write_keeps_bytes_pending_and_retries_until_success() {
+    let items = vec![(standard("p1", "e2e4 e7e5", 1200), vec![])];
+    let (mut flow, _db, sessions) = setup(items);
+    let path = "/tmp/closed-retry.duckdb";
+    open_flow(&mut flow, path, 1).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    flow.close_database();
+    *sessions.fail_write.lock().unwrap() = true;
+    let request = flow.take_flush_request().unwrap().expect("first write");
+    assert!(flow.is_session_pending());
+    let result = request.run();
+    assert!(flow.take_session_write_result(result).is_err());
+    assert!(flow.is_session_pending());
+    assert_eq!(flow.closed_sessions.len(), 1);
+    // The next debounced chance before the retry delay does not spin.
+    assert!(
+        flow.take_session_write_request(Duration::ZERO)
+            .unwrap()
+            .is_none()
+    );
+    *sessions.fail_write.lock().unwrap() = false;
+    let retry = flow
+        .take_session_write_request(Duration::from_secs(1))
+        .unwrap()
+        .expect("retry after backoff");
+    let result = retry.run();
+    assert!(flow.take_session_write_result(result).unwrap());
+    assert!(!flow.is_session_pending());
+    assert!(flow.closed_sessions.is_empty());
+    assert!(flow.take_flush_request().unwrap().is_none());
+}
+
+fn progress_items() -> Vec<(Puzzle, Vec<String>)> {
+    vec![(standard("p1", "e2e4 e7e5", 1200), vec![])]
+}
+
+#[test]
+fn reopening_the_same_database_continues_from_pending_progress_in_both_job_orders() {
+    let path = "/tmp/reopen-same.duckdb";
+    // Open job runs before the write job.
+    let (mut flow, _db, _sessions) = setup(progress_items());
+    open_flow(&mut flow, path, 1).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    flow.close_database();
+    let open_request = flow.request_open(Path::new(path), 7);
+    let write_request = flow.take_flush_request().unwrap().expect("pending write");
+    let open_result = open_request.run(&Cancel::new());
+    let write_result = write_request.run();
+    flow.apply_open_result(open_result).unwrap();
+    assert!(matches!(flow.state(), Some(PuzzleState::Waiting(_))));
+    assert_eq!(flow.current().unwrap().id, PuzzleId::new("p1"));
+    assert!(flow.take_session_write_result(write_result).unwrap());
+
+    // Write job runs before the open job.
+    let (mut flow, _db, _sessions) = setup(progress_items());
+    open_flow(&mut flow, path, 1).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    flow.close_database();
+    let write_request = flow.take_flush_request().unwrap().expect("pending write");
+    let open_request = flow.request_open(Path::new(path), 8);
+    let write_result = write_request.run();
+    let open_result = open_request.run(&Cancel::new());
+    assert!(flow.take_session_write_result(write_result).unwrap());
+    flow.apply_open_result(open_result).unwrap();
+    assert!(matches!(flow.state(), Some(PuzzleState::Waiting(_))));
+    assert_eq!(flow.current().unwrap().id, PuzzleId::new("p1"));
+
+    // The write fails, then the open job reads the old file; the pending state
+    // still hands over the newest progress and stays pending for the next save.
+    let (mut flow, _db, sessions) = setup(progress_items());
+    open_flow(&mut flow, path, 1).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    flow.close_database();
+    *sessions.fail_write.lock().unwrap() = true;
+    let write_request = flow.take_flush_request().unwrap().expect("failed write");
+    let open_request = flow.request_open(Path::new(path), 9);
+    let write_result = write_request.run();
+    let open_result = open_request.run(&Cancel::new());
+    flow.apply_open_result(open_result).unwrap();
+    assert!(flow.take_session_write_result(write_result).is_err());
+    assert!(matches!(flow.state(), Some(PuzzleState::Waiting(_))));
+    assert_eq!(flow.current().unwrap().id, PuzzleId::new("p1"));
+    assert!(flow.is_session_pending());
+    *sessions.fail_write.lock().unwrap() = false;
+    let save = flow
+        .take_flush_request()
+        .unwrap()
+        .expect("save restored progress");
+    assert!(flow.take_session_write_result(save.run()).unwrap());
+    assert!(!flow.is_session_pending());
+    let _ = sessions;
+}
+
+#[test]
+fn deleting_the_old_database_does_not_stale_an_in_flight_open() {
+    let (mut flow, _db, _sessions) = setup(progress_items());
+    open_flow(&mut flow, "/tmp/old-open.duckdb", 1).unwrap();
+    let open_request = flow.request_open(Path::new("/tmp/new-open.duckdb"), 2);
+    let delete_request = flow.request_delete().unwrap();
+    let delete_result = delete_request.run(&Cancel::new());
+    flow.apply_delete_result(delete_result).unwrap();
+    flow.apply_open_result(open_request.run(&Cancel::new()))
+        .unwrap();
+    assert_eq!(flow.database(), Some(Path::new("/tmp/new-open.duckdb")));
+}

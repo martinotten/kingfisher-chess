@@ -144,7 +144,17 @@ fn run(count: usize, dir: &Path) -> Result<(), String> {
         fs::metadata(&source).map(|m| m.len()).unwrap_or(0) / (1024 * 1024)
     );
     report_import(&db, &source, count)?;
+    println!(
+        "idle before first filter: VmHWM {} MiB, VmRSS {} MiB",
+        peak_rss_kib() as f64 / 1024.0,
+        status_kib("VmRSS:") as f64 / 1024.0
+    );
     report_next(&db)?;
+    println!(
+        "after widest first next: VmHWM {} MiB, VmRSS {} MiB",
+        peak_rss_kib() as f64 / 1024.0,
+        status_kib("VmRSS:") as f64 / 1024.0
+    );
     report_filter_change(&db)?;
     report_session_size()?;
     let rss_mib = peak_rss_kib() as f64 / 1024.0;
@@ -290,14 +300,18 @@ fn report_next(db: &Path) -> Result<(), String> {
     println!("open database: {open_ms:.2} ms");
     let empty = BTreeSet::new();
     let filter = PuzzleFilter::new(RatingRange {
-        min: Rating::new(1000),
-        max: Rating::new(1500),
+        min: Rating::new(0),
+        max: Rating::new(4000),
     });
     report_default_next(&opened.handle, &filter, &empty)?;
     report_answered_next(&opened.handle, &cancel)?;
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one benchmark report keeps measurement steps together"
+)]
 fn report_default_next(
     handle: &Arc<dyn kingfisher_app::solve_puzzles::PuzzleDatabaseHandle>,
     filter: &PuzzleFilter,
@@ -314,7 +328,12 @@ fn report_default_next(
         },
     )?;
     let cold_ms = started.elapsed().as_secs_f64() * 1000.0;
-    println!("first puzzle (cold filter load, match list): {cold_ms:.2} ms");
+    println!("first puzzle with widest filter (cold match list): {cold_ms:.2} ms");
+    report(
+        "first puzzle widest filter < 500 ms",
+        cold_ms < 500.0,
+        &format!("{cold_ms:.2} ms"),
+    );
     let mut samples = Vec::with_capacity(NEXT_SAMPLES);
     for _ in 0..NEXT_SAMPLES {
         let started = Instant::now();
@@ -561,9 +580,13 @@ fn remove_if_exists(path: &Path) -> Result<(), String> {
 }
 
 fn peak_rss_kib() -> u64 {
+    status_kib("VmHWM:")
+}
+
+fn status_kib(name: &str) -> u64 {
     let text = fs::read_to_string("/proc/self/status").unwrap_or_default();
     for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("VmHWM:")
+        if let Some(rest) = line.strip_prefix(name)
             && let Some(value) = rest.split_whitespace().next()
             && let Ok(kib) = value.parse()
         {

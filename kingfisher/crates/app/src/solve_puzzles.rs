@@ -23,6 +23,7 @@ mod tests;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub use describe_filter::{PuzzleFilter, RatingRange};
 pub use describe_puzzle::{Puzzle, PuzzleDatabaseInfo, PuzzleId, Rating, ThemeCount};
@@ -67,8 +68,11 @@ use write_session::WriteGate;
 
 pub(super) struct ClosedSession {
     pub(super) database: PathBuf,
-    pub(super) session: Option<PuzzleSession>,
+    pub(super) bytes: Option<Vec<u8>>,
     pub(super) writer: SessionWriter,
+    pub(super) retry_at: Option<Duration>,
+    pub(super) attempted_at: Option<Duration>,
+    pub(super) backoff: Duration,
 }
 
 pub(super) struct OpenSession {

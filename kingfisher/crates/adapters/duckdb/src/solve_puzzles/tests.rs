@@ -149,19 +149,16 @@ fn modern_matches_cover_cancellation_themes_and_bad_columns() {
     let path = Path::new("memory.duckdb");
     let cancel = Cancel::new();
     let all = find_matches::modern(&connection, path, &range(1000, 2000), &cancel).unwrap();
-    assert_eq!(all.ids, vec![0, 1, 2]);
+    assert_eq!(all, vec![0, 1, 2]);
     let themed = range(1000, 2000).with_themes(vec!["mate".into()]);
     assert_eq!(
-        find_matches::modern(&connection, path, &themed, &cancel)
-            .unwrap()
-            .ids,
+        find_matches::modern(&connection, path, &themed, &cancel).unwrap(),
         vec![0, 2]
     );
     let missing = range(1000, 2000).with_themes(vec!["nope".into()]);
     assert!(
         find_matches::modern(&connection, path, &missing, &cancel)
             .unwrap()
-            .ids
             .is_empty()
     );
     let high = range(1000, 2000).with_themes(vec!["high".into()]);
@@ -204,19 +201,16 @@ fn legacy_matches_filter_by_rating_and_theme_and_cancel() {
     let path = Path::new("memory.duckdb");
     let cancel = Cancel::new();
     let all = find_matches::legacy(&connection, path, &range(1000, 2000), &cancel).unwrap();
-    assert_eq!(all.ids, vec![10, 20]);
+    assert_eq!(all, vec![10, 20]);
     let mate = range(1000, 1400).with_themes(vec!["mate".into()]);
     assert_eq!(
-        find_matches::legacy(&connection, path, &mate, &cancel)
-            .unwrap()
-            .ids,
+        find_matches::legacy(&connection, path, &mate, &cancel).unwrap(),
         vec![10]
     );
     let missing = range(1000, 2000).with_themes(vec!["none".into()]);
     assert!(
         find_matches::legacy(&connection, path, &missing, &cancel)
             .unwrap()
-            .ids
             .is_empty()
     );
     let stopped = Cancel::new();
@@ -243,12 +237,11 @@ fn legacy_matches_without_theme_tables_are_empty() {
     assert!(
         find_matches::legacy(&bare, path, &themed, &cancel)
             .unwrap()
-            .ids
             .is_empty()
     );
     assert!(matches!(
         find_matches::legacy(&bare, path, &range(1000, 2000), &Cancel::new()),
-        Ok(matches) if matches.ids.is_empty()
+        Ok(ids) if ids.is_empty()
     ));
 }
 

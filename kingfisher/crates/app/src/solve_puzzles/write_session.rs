@@ -235,6 +235,36 @@ impl SessionWriter {
         self.gate.same(&result.gate) && self.in_flight == Some(result.number)
     }
 
+    /// Whether a write request is waiting for its result.
+    pub(super) fn is_writing(&self) -> bool {
+        self.in_flight.is_some()
+    }
+
+    /// Marks a loaded session as having an unsaved restored state.
+    pub(super) fn mark_pending(&mut self) {
+        self.revision = self.revision.saturating_add(1);
+    }
+
+    /// Issues a request for already encoded session bytes.
+    pub(super) fn take_raw_request(
+        &mut self,
+        database: &Path,
+        bytes: &[u8],
+        sessions: Arc<dyn PuzzleSessionPort>,
+    ) -> SessionWriteRequest {
+        self.due_at = None;
+        let number = self.gate.allocate();
+        self.in_flight = Some(number);
+        SessionWriteRequest {
+            revision: self.revision,
+            number,
+            database: database.to_path_buf(),
+            bytes: bytes.to_vec(),
+            sessions,
+            gate: self.gate.clone(),
+        }
+    }
+
     /// Takes in a finished write; only the first failure of a streak returns
     /// an error. The pending change stays and is retried on the next change.
     pub fn take_result(&mut self, result: SessionWriteResult) -> Result<bool, SolvePuzzlesError> {
@@ -327,6 +357,11 @@ impl SessionWriteResult {
     /// Revision that was written.
     pub const fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Whether the port reported a storage failure.
+    pub(super) fn failed(&self) -> bool {
+        self.outcome.is_err()
     }
 }
 

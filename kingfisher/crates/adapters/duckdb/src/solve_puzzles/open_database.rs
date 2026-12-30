@@ -60,6 +60,7 @@ pub(crate) fn open_connection(path: &Path) -> Result<OpenedConnection, SolvePuzz
     let config = Config::default()
         .enable_autoload_extension(false)
         .and_then(|config| config.access_mode(AccessMode::ReadOnly))
+        .and_then(|config| config.threads(16))
         .map_err(|error| {
             SolvePuzzlesError::DatabaseFailed(format!("could not configure DuckDB: {error}"))
         })?;
