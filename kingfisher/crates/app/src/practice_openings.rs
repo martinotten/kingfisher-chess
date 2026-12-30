@@ -12,7 +12,7 @@ mod schedule_progress;
 #[cfg(test)]
 mod tests;
 
-pub use kingfisher_domain::schedule_review::{ReviewGrade, Timestamp};
+pub use kingfisher_domain::practice_openings::schedule_review::{ReviewGrade, Timestamp};
 
 pub use self::error::PracticeError;
 pub use self::find_gaps::{CoverageGap, CoverageReport};

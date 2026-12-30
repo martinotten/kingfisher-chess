@@ -6,7 +6,7 @@ mod select_cards;
 
 use std::collections::{BTreeSet, VecDeque};
 
-use kingfisher_domain::schedule_review::ReviewGrade;
+use kingfisher_domain::practice_openings::schedule_review::ReviewGrade;
 use shakmaty::{Chess, Move};
 
 use self::describe_hint::build_hint;

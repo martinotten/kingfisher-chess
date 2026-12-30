@@ -1,6 +1,6 @@
 //! FSRS scheduling behaviour and comparison with the committed fixture.
 
-use kingfisher_domain::schedule_review::{
+use kingfisher_domain::practice_openings::schedule_review::{
     CardState, Days, ReviewCard, ReviewGrade, ReviewItem, ReviewLog, ReviewParameters, Scheduler,
     Timestamp, date_diff_days, get_fuzz_range, new_card,
 };

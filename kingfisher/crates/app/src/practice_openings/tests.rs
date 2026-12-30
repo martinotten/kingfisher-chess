@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use kingfisher_domain::schedule_review::{CardState, ReviewGrade, Timestamp, new_card};
+use kingfisher_domain::practice_openings::schedule_review::{
+    CardState, ReviewGrade, Timestamp, new_card,
+};
 use shakmaty::san::San;
 use shakmaty::{Chess, Color, Move, Position};
 

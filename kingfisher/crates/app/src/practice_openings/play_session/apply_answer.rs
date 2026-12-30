@@ -3,7 +3,7 @@
 use shakmaty::san::SanPlus;
 use shakmaty::{Move, Position};
 
-use kingfisher_domain::schedule_review::ReviewGrade;
+use kingfisher_domain::practice_openings::schedule_review::ReviewGrade;
 
 use super::super::error::PracticeError;
 use super::super::read_repertoire::ExpectedMove;

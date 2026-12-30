@@ -6,7 +6,7 @@ use kingfisher_app::practice_openings::{
     ProgressLoad, Repertoire, RepertoireProgress, RepertoireRef, ReviewGrade, SessionOptions,
     Timestamp,
 };
-use kingfisher_domain::schedule_review::Timestamp as DomainTimestamp;
+use kingfisher_domain::practice_openings::schedule_review::Timestamp as DomainTimestamp;
 use serde_json::Value;
 use shakmaty::Color;
 use tempfile::tempdir;
