@@ -8,7 +8,7 @@
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use duckdb::{AccessMode, Config, Connection, params};
 use kingfisher_app::create_database::{CreateDatabasePort, CreateDatabaseRequest};
@@ -71,18 +71,26 @@ fn main() {
         args.next()
             .unwrap_or_else(|| "/tmp/opencode/kf-bench".to_owned()),
     );
-    let details = args.any(|arg| arg == "--details");
-    if let Err(error) = run(count, &dir, details) {
+    let flags: Vec<String> = args.collect();
+    let details = flags.iter().any(|flag| flag == "--details");
+    let incremental = flags.iter().any(|flag| flag == "--incremental");
+    if let Err(error) = run(count, &dir, details, incremental) {
         eprintln!("benchmark failed: {error}");
         std::process::exit(1);
     }
 }
 
-fn run(count: usize, dir: &Path, details: bool) -> Result<(), String> {
+fn run(count: usize, dir: &Path, details: bool, incremental: bool) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     let pgn_path = dir.join("games.pgn");
+    let add_path = dir.join("add.pgn");
     let db_path = dir.join("benchmark.duckdb");
-    for path in [&pgn_path, &db_path, &db_path.with_extension("duckdb.wal")] {
+    for path in [
+        &pgn_path,
+        &add_path,
+        &db_path,
+        &db_path.with_extension("duckdb.wal"),
+    ] {
         remove_if_exists(path)?;
     }
     let started = Instant::now();
@@ -99,11 +107,15 @@ fn run(count: usize, dir: &Path, details: bool) -> Result<(), String> {
     let connection = Connection::open(&db_path).map_err(|error| error.to_string())?;
     print_storage_info(&connection)?;
     drop(connection);
-    measure_lookups(&db_path, &lookups)?;
+    let baseline = measure_lookups(&db_path, &lookups)?;
+    if incremental {
+        add_games_benchmark(count, dir, &lookups, &baseline)?;
+    }
     if details {
         details_only(&db_path, dir)?;
     }
     remove_if_exists(&pgn_path)?;
+    remove_if_exists(&add_path)?;
     remove_if_exists(&db_path)?;
     remove_if_exists(&db_path.with_extension("duckdb.wal"))?;
     Ok(())
@@ -185,11 +197,15 @@ struct Generator {
 
 impl Generator {
     fn new() -> Self {
+        Self::with_seed(0x1234_5678_9abc_def0)
+    }
+
+    fn with_seed(seed: u64) -> Self {
         Self {
             names: (0..NAME_POOL)
                 .map(|index| format!("Player {}", index + 1))
                 .collect(),
-            rng: Rng(0x1234_5678_9abc_def0),
+            rng: Rng(seed),
             lookup_hashes: [0_u32; 3],
         }
     }
@@ -252,7 +268,10 @@ impl Generator {
                 break;
             };
             let san = SanPlus::from_move(position.clone(), mv).to_string();
-            if plies % 2 == 0 {
+            if plies.is_multiple_of(2) {
+                if plies > 0 {
+                    writer.write_all(b" ").map_err(|error| error.to_string())?;
+                }
                 write!(writer, "{}. {san}", plies / 2 + 1).map_err(|error| error.to_string())?;
             } else {
                 write!(writer, " {san}").map_err(|error| error.to_string())?;
@@ -315,7 +334,7 @@ fn print_storage_info(connection: &Connection) -> Result<(), String> {
     for table in ["games", "positions"] {
         let sql = format!(
             "SELECT column_name, COUNT(*) AS segments, MIN(compression), MAX(compression)
-             FROM pragma_storage_info('{table}') GROUP BY column_name ORDER BY column_id;"
+             FROM pragma_storage_info('{table}') GROUP BY column_name ORDER BY MIN(column_id);"
         );
         let mut statement = connection
             .prepare(&sql)
@@ -338,7 +357,8 @@ fn print_storage_info(connection: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-fn measure_lookups(db_path: &Path, lookups: &Lookups) -> Result<(), String> {
+fn measure_lookups(db_path: &Path, lookups: &Lookups) -> Result<Vec<Duration>, String> {
+    let mut warm_times = Vec::new();
     for (slot, plies) in LOOKUP_PLIES.iter().enumerate() {
         let Some(&hash) = lookups.hashes.get(slot) else {
             continue;
@@ -355,8 +375,52 @@ fn measure_lookups(db_path: &Path, lookups: &Lookups) -> Result<(), String> {
         }
         let warm = warm_start.elapsed() / repeats;
         println!("lookup after {plies:2} plies: cold {cold:?}, warm {warm:?}, candidates {count}");
+        warm_times.push(warm);
         drop(connection);
     }
+    Ok(warm_times)
+}
+
+fn add_games_benchmark(
+    count: usize,
+    dir: &Path,
+    lookups: &Lookups,
+    baseline: &[Duration],
+) -> Result<(), String> {
+    let added = 1000_usize;
+    let add_path = dir.join("add.pgn");
+    let db_path = dir.join("benchmark.duckdb");
+    generate_added_pgn(added, &add_path)?;
+    let request = ImportRequest {
+        database: db_path.clone(),
+        sources: vec![add_path],
+    };
+    let start = Instant::now();
+    let summary = import_and_print(&request)?;
+    let elapsed = start.elapsed();
+    println!(
+        "incremental import of {added} games into {count}: {:.3} s ({:.0} games/s), new {}, skipped {}",
+        elapsed.as_secs_f64(),
+        added as f64 / elapsed.as_secs_f64().max(f64::EPSILON),
+        summary.games,
+        summary.skipped_games
+    );
+    let after = measure_lookups(&db_path, lookups)?;
+    for (before, now) in baseline.iter().zip(after) {
+        let ratio = now.as_secs_f64() / before.as_secs_f64().max(f64::EPSILON);
+        println!("lookup slowdown after incremental import: {ratio:.2}x ({before:?} -> {now:?})");
+    }
+    Ok(())
+}
+
+fn generate_added_pgn(count: usize, path: &Path) -> Result<(), String> {
+    let file = File::create(path).map_err(|error| error.to_string())?;
+    let mut writer = BufWriter::with_capacity(1024 * 1024, file);
+    let mut generator = Generator::with_seed(0x0fed_cba9_8765_4321);
+    for game in 0..count {
+        generator.write_game(&mut writer, game)?;
+    }
+    writer.flush().map_err(|error| error.to_string())?;
     Ok(())
 }
 

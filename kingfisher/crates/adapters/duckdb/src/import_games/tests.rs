@@ -30,6 +30,14 @@ fn source(dir: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
+fn distinct_games(count: usize) -> String {
+    let mut text = String::new();
+    for index in 0..count {
+        text.push_str(&format!("[White \"P{index}\"]\n\n1. e4 *\n\n"));
+    }
+    text
+}
+
 fn import(
     database: &Path,
     sources: &[PathBuf],
@@ -53,6 +61,25 @@ fn scalar(database: &Path, sql: &str) -> i64 {
     let database = outcome.into_database();
     let connection = database.connection().unwrap();
     connection.query_row(sql, [], |row| row.get(0)).unwrap()
+}
+
+fn info_value(database: &Path, name: &str) -> Option<String> {
+    let outcome = open_database(database).unwrap();
+    let database = outcome.into_database();
+    let connection = database.connection().unwrap();
+    store_schema::read_info(&connection, name).unwrap()
+}
+
+fn all_position_hashes(database: &Path) -> Vec<u32> {
+    let outcome = open_database(database).unwrap();
+    let database = outcome.into_database();
+    let connection = database.connection().unwrap();
+    let mut statement = connection.prepare("SELECT hash FROM positions;").unwrap();
+    statement
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<Vec<u32>, _>>()
+        .unwrap()
 }
 
 fn exported_pgn(database: &Path) -> Vec<String> {
@@ -156,6 +183,65 @@ fn assert_sorted_hashes(db: &Path) {
         .collect::<Result<Vec<u32>, _>>()
         .unwrap();
     assert!(!hashes.is_empty());
+    assert!(hashes.windows(2).all(|pair| pair[0] <= pair[1]));
+}
+
+#[test]
+fn a_small_import_appends_one_sorted_run_and_keeps_the_run_count() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("runs.duckdb");
+    create_database(&db);
+    let first = source(dir.path(), "first.pgn", &distinct_games(10));
+    let mut events = Vec::new();
+    import(&db, &[first], &Cancel::new(), &mut events).unwrap();
+    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("1"));
+    let second = source(dir.path(), "second.pgn", "[White \"C\"]\n\n1. c4 c5 *\n");
+    import(&db, &[second], &Cancel::new(), &mut events).unwrap();
+    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("2"));
+}
+
+#[test]
+fn more_than_sixteen_runs_are_compacted_into_one_sorted_run() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("compact-runs.duckdb");
+    create_database(&db);
+    let mut events = Vec::new();
+    let first = source(dir.path(), "base.pgn", &distinct_games(100));
+    import(&db, &[first], &Cancel::new(), &mut events).unwrap();
+    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("1"));
+    for index in 1..=15_u32 {
+        let pgn = format!("[White \"P{index}\"]\n\n1. d4 *");
+        let file = source(dir.path(), &format!("game-{index}.pgn"), &pgn);
+        import(&db, &[file], &Cancel::new(), &mut events).unwrap();
+        assert_eq!(
+            info_value(&db, "position_runs").as_deref(),
+            Some((index + 1).to_string().as_str()),
+            "after {index} extra imports"
+        );
+    }
+    let last = source(dir.path(), "game-16.pgn", "[White \"P16\"]\n\n1. c4 *");
+    import(&db, &[last], &Cancel::new(), &mut events).unwrap();
+    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("1"));
+    let hashes = all_position_hashes(&db);
+    assert!(hashes.windows(2).all(|pair| pair[0] <= pair[1]));
+}
+
+#[test]
+fn more_than_a_quarter_new_positions_are_compacted_into_one_sorted_run() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("compact-ratio.duckdb");
+    create_database(&db);
+    let mut events = Vec::new();
+    let first = source(dir.path(), "small.pgn", "1. e4 *");
+    import(&db, &[first], &Cancel::new(), &mut events).unwrap();
+    let second = source(
+        dir.path(),
+        "bigger.pgn",
+        "[White \"B\"]\n\n1. d4 d5 2. c4 e6 *",
+    );
+    import(&db, &[second], &Cancel::new(), &mut events).unwrap();
+    assert_eq!(info_value(&db, "position_runs").as_deref(), Some("1"));
+    let hashes = all_position_hashes(&db);
     assert!(hashes.windows(2).all(|pair| pair[0] <= pair[1]));
 }
 

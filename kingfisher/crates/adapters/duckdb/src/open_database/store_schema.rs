@@ -11,6 +11,8 @@ use super::error::OpenError;
 pub const CURRENT_FORMAT_VERSION: u32 = 1;
 
 pub(crate) const FORMAT_VERSION_KEY: &str = "format_version";
+pub(crate) const POSITION_RUNS_KEY: &str = "position_runs";
+pub(crate) const POSITION_ROWS_KEY: &str = "position_rows";
 
 const SCHEMA_SQL: &str = "
 CREATE TABLE db_info (

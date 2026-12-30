@@ -36,7 +36,14 @@ pub(crate) struct BatchWriter<'a> {
     connection: &'a Connection,
     database: &'a Path,
     next_id: u32,
+    position_runs: u64,
+    position_rows: u64,
+    initial_rows: u64,
 }
+
+const MAX_POSITION_RUNS: u64 = 16;
+
+type PositionRow = (u32, u32, u8);
 
 impl<'a> BatchWriter<'a> {
     pub(crate) fn new(
@@ -51,10 +58,14 @@ impl<'a> BatchWriter<'a> {
             )
             .map_err(|error| map_database_error(database, &error))?;
         let next_id = next_game_id(max_id)?;
+        let (position_runs, position_rows) = load_position_stats(connection, database)?;
         Ok(Self {
             connection,
             database,
             next_id,
+            position_runs,
+            position_rows,
+            initial_rows: position_rows,
         })
     }
 
@@ -77,11 +88,16 @@ impl<'a> BatchWriter<'a> {
         self.connection
             .execute_batch("BEGIN TRANSACTION;")
             .map_err(|error| map_database_error(self.database, &error))?;
-        let result = self.append_accepted(&accepted, cancel);
+        let result = self.append_transaction(&accepted, cancel);
         match result {
-            Ok(next_id) => {
+            Ok((next_id, added)) => {
+                let runs = self.position_runs.saturating_add(1);
+                let rows = self.position_rows.saturating_add(added);
+                self.update_stats(runs, rows)?;
                 self.commit()?;
                 self.next_id = next_id;
+                self.position_runs = runs;
+                self.position_rows = rows;
                 stats.games = stats.games.saturating_add(accepted.len() as u64);
                 Ok(())
             }
@@ -90,6 +106,33 @@ impl<'a> BatchWriter<'a> {
                 Err(error)
             }
         }
+    }
+
+    fn append_transaction(
+        &self,
+        accepted: &[&PreparedGame],
+        cancel: &Cancel,
+    ) -> Result<(u32, u64), ImportGamesError> {
+        let (next_id, mut positions) = self.append_games(accepted, cancel)?;
+        positions.sort_unstable_by_key(|row| row.0);
+        append_position_rows(self.connection, self.database, &positions, cancel)?;
+        Ok((next_id, positions.len() as u64))
+    }
+
+    fn update_stats(&self, runs: u64, rows: u64) -> Result<(), ImportGamesError> {
+        store_schema::write_info(
+            self.connection,
+            store_schema::POSITION_RUNS_KEY,
+            &runs.to_string(),
+        )
+        .and_then(|()| {
+            store_schema::write_info(
+                self.connection,
+                store_schema::POSITION_ROWS_KEY,
+                &rows.to_string(),
+            )
+        })
+        .map_err(|error| map_database_error(self.database, &error))
     }
 
     fn select_new<'b>(
@@ -136,11 +179,11 @@ impl<'a> BatchWriter<'a> {
         Ok(existing)
     }
 
-    fn append_accepted(
+    fn append_games(
         &self,
         accepted: &[&PreparedGame],
         cancel: &Cancel,
-    ) -> Result<u32, ImportGamesError> {
+    ) -> Result<(u32, Vec<PositionRow>), ImportGamesError> {
         let mut next_id = self.next_id;
         let mut assignments = Vec::with_capacity(accepted.len());
         {
@@ -160,20 +203,25 @@ impl<'a> BatchWriter<'a> {
                 .flush()
                 .map_err(|error| map_database_error(self.database, &error))?;
         }
-        let mut positions = store_schema::position_appender(self.connection)
-            .map_err(|error| map_database_error(self.database, &error))?;
+        let mut positions = Vec::new();
         for (id, game) in assignments {
             for position in &game.stored.positions {
-                check_cancel(cancel)?;
-                positions
-                    .append_row((position.hash, id, position.next_move))
-                    .map_err(|error| map_database_error(self.database, &error))?;
+                positions.push((position.hash, id, position.next_move));
             }
         }
-        positions
-            .flush()
-            .map_err(|error| map_database_error(self.database, &error))?;
-        Ok(next_id)
+        Ok((next_id, positions))
+    }
+
+    pub(crate) fn finish(&mut self, cancel: &Cancel) -> Result<(), ImportGamesError> {
+        if cancel.is_cancelled() {
+            return Err(ImportGamesError::Cancelled);
+        }
+        let added = self.position_rows.saturating_sub(self.initial_rows);
+        if needs_rewrite(self.position_runs, self.position_rows, added) {
+            sort_positions(self.connection, self.database, cancel)?;
+            self.position_runs = 1;
+        }
+        Ok(())
     }
 
     fn commit(&self) -> Result<(), ImportGamesError> {
@@ -185,6 +233,51 @@ impl<'a> BatchWriter<'a> {
     fn rollback(&self) {
         drop(self.connection.execute_batch("ROLLBACK;"));
     }
+}
+
+fn load_position_stats(
+    connection: &Connection,
+    database: &Path,
+) -> Result<(u64, u64), ImportGamesError> {
+    let runs = store_schema::read_info(connection, store_schema::POSITION_RUNS_KEY)
+        .map_err(|error| map_database_error(database, &error))?;
+    let rows = store_schema::read_info(connection, store_schema::POSITION_ROWS_KEY)
+        .map_err(|error| map_database_error(database, &error))?;
+    if let (Some(runs), Some(rows)) = (runs, rows)
+        && let (Ok(runs), Ok(rows)) = (runs.parse::<u64>(), rows.parse::<u64>())
+    {
+        return Ok((runs, rows));
+    }
+    let existing: i64 = connection
+        .query_row("SELECT COUNT(*) FROM positions;", [], |row| row.get(0))
+        .map_err(|error| map_database_error(database, &error))?;
+    let rows = u64::try_from(existing).map_err(|_| ImportGamesError::DatabaseFailed)?;
+    Ok((u64::from(rows > 0), rows))
+}
+
+fn needs_rewrite(runs: u64, total_rows: u64, added_rows: u64) -> bool {
+    runs > 1
+        && (runs > MAX_POSITION_RUNS
+            || u128::from(added_rows).saturating_mul(4) > u128::from(total_rows))
+}
+
+fn append_position_rows(
+    connection: &Connection,
+    database: &Path,
+    positions: &[PositionRow],
+    cancel: &Cancel,
+) -> Result<(), ImportGamesError> {
+    let mut appender = store_schema::position_appender(connection)
+        .map_err(|error| map_database_error(database, &error))?;
+    for &(hash, game_id, next_move) in positions {
+        check_cancel(cancel)?;
+        appender
+            .append_row((hash, game_id, next_move))
+            .map_err(|error| map_database_error(database, &error))?;
+    }
+    appender
+        .flush()
+        .map_err(|error| map_database_error(database, &error))
 }
 
 fn check_cancel(cancel: &Cancel) -> Result<(), ImportGamesError> {
@@ -250,6 +343,8 @@ pub(crate) fn sort_positions(
                  SELECT hash, game_id, next_move FROM positions ORDER BY hash;
              DROP TABLE positions;
              ALTER TABLE positions_sorted RENAME TO positions;
+             DELETE FROM db_info WHERE name = 'position_runs';
+             INSERT INTO db_info (name, value) VALUES ('position_runs', '1');
              COMMIT;",
         )
         .map_err(|error| {
