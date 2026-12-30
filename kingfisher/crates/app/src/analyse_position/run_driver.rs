@@ -86,16 +86,23 @@ impl Shared {
     }
 
     pub(super) fn mark_closed(&self) {
-        let mut registry = self.lock_actors();
-        if registry.closed {
-            return;
-        }
-        registry.closed = true;
-        registry.actors.clear();
+        let actors = {
+            let mut registry = self.lock_actors();
+            if registry.closed {
+                return;
+            }
+            registry.closed = true;
+            std::mem::take(&mut registry.actors)
+        };
+        // Drop the handles after releasing the actor map lock so cancelling
+        // their job slots never runs while the map is locked.
+        drop(actors);
     }
 
     fn remove_actor(&self, id: &EngineId) {
-        let _removed = self.lock_actors().actors.remove(id);
+        let removed = self.lock_actors().actors.remove(id);
+        // Cancel the job slot outside the actor map lock for the same reason.
+        drop(removed);
     }
 
     fn remove_actor_if(&self, id: &EngineId, actor: ActorId) {
@@ -111,6 +118,7 @@ impl Shared {
                 None
             }
         };
+        // Cancelling the job slot must not run while the actor map is locked.
         drop(removed);
     }
 

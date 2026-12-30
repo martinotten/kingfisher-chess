@@ -12,6 +12,7 @@ use crate::run_engine::{
 };
 use crate::run_jobs::{Cancel, Reporter};
 
+use super::apply_options::SentOptions;
 use super::send_commands::{ActorCommand, ActorControl, ActorEvent, SearchToken};
 
 pub(super) const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -41,6 +42,7 @@ enum JobStep {
 struct SearchAttempt<'a> {
     job: &'a EngineJob,
     session: &'a mut Option<Box<dyn EngineSession>>,
+    options: &'a mut SentOptions,
     token: SearchToken,
     cancel: Cancel,
 }
@@ -59,15 +61,9 @@ impl SearchAttempt<'_> {
         let result = self
             .job
             .launcher
-            .launch(self.job.binary.clone(), self.cancel.clone())
+            .launch(self.job.binary.clone(), self.job.cancel.clone())
             .await;
         if self.job.cancel.is_cancelled() {
-            if let Ok(session) = result {
-                close_session(Some(session)).await;
-            }
-            return Phase::Aborted;
-        }
-        if !self.wanted() {
             if let Ok(session) = result {
                 close_session(Some(session)).await;
             }
@@ -83,12 +79,22 @@ impl SearchAttempt<'_> {
     }
 
     async fn configure(&mut self, options: &[OptionValue]) -> Phase {
-        let cancel = self.cancel.clone();
+        let plan = {
+            let Some(session) = self.session.as_ref() else {
+                return Phase::Aborted;
+            };
+            self.options.plan(session.description(), options)
+        };
+        if plan.commands.is_empty() {
+            self.options.commit(plan);
+            return Phase::Ready;
+        }
+        let cancel = self.job.cancel.clone();
         let configured = {
             let Some(session) = self.session.as_mut() else {
                 return Phase::Aborted;
             };
-            let configure = session.configure(options);
+            let configure = session.configure(&plan.commands);
             tokio::pin!(configure);
             tokio::select! {
                 biased;
@@ -101,7 +107,10 @@ impl SearchAttempt<'_> {
                 close_session(self.session.take()).await;
                 Phase::Aborted
             }
-            Some(Ok(())) => Phase::Ready,
+            Some(Ok(())) => {
+                self.options.commit(plan);
+                Phase::Ready
+            }
             Some(Err(error)) => Phase::Failed(error),
         }
     }
@@ -148,6 +157,7 @@ impl SearchAttempt<'_> {
 /// Runs one engine actor until it is cancelled or fails.
 pub(super) async fn run_engine_job(mut job: EngineJob) {
     let mut session = None;
+    let mut options = SentOptions::default();
     loop {
         let command = tokio::select! {
             biased;
@@ -157,7 +167,7 @@ pub(super) async fn run_engine_job(mut job: EngineJob) {
         let Some(command) = command else {
             break;
         };
-        match handle_command(&job, &mut session, command).await {
+        match handle_command(&job, &mut session, &mut options, command).await {
             JobStep::Continue => {}
             JobStep::Exit => break,
             JobStep::Failed(error) => {
@@ -172,16 +182,15 @@ pub(super) async fn run_engine_job(mut job: EngineJob) {
 async fn handle_command(
     job: &EngineJob,
     session: &mut Option<Box<dyn EngineSession>>,
+    options: &mut SentOptions,
     command: ActorCommand,
 ) -> JobStep {
     let token = command.token;
     let cancel = job.cancel.child();
-    if !job.control.begin(token, cancel.clone()) {
-        return JobStep::Continue;
-    }
     let mut attempt = SearchAttempt {
         job,
         session,
+        options,
         token,
         cancel,
     };
@@ -191,7 +200,13 @@ async fn handle_command(
         Phase::Ready => match attempt.configure(&command.options).await {
             Phase::Aborted => JobStep::Continue,
             Phase::Failed(error) => JobStep::Failed(error),
-            Phase::Ready => attempt.search(command.request).await,
+            Phase::Ready => {
+                if !job.control.begin(token, attempt.cancel.clone()) {
+                    JobStep::Continue
+                } else {
+                    attempt.search(command.request).await
+                }
+            }
         },
     };
     job.control.finish(token);

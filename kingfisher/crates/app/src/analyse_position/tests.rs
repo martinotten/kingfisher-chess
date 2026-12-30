@@ -20,9 +20,9 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::run_engine::{
-    EngineBinary, EngineDescription, EngineError, EngineLauncher, EngineLog, EngineSession,
-    LineSink, MultiPv, OptionRejection, OptionValue, Score, ScoreBound, SearchEnd, SearchLimit,
-    SearchLine, SearchRequest, Wdl,
+    EngineBinary, EngineDescription, EngineError, EngineLauncher, EngineLog, EngineOption,
+    EngineSession, LineSink, MultiPv, OptionRejection, OptionValue, Score, ScoreBound, SearchEnd,
+    SearchLimit, SearchLine, SearchRequest, Wdl,
 };
 use crate::run_jobs::Cancel;
 
@@ -81,6 +81,10 @@ fn config(name: &str) -> EngineConfig {
         EngineBinary::new(engine_path(name)),
         SearchSettings::default(),
     )
+}
+
+fn config_with_settings(name: &str, settings: SearchSettings) -> EngineConfig {
+    EngineConfig::new(id(name), EngineBinary::new(engine_path(name)), settings)
 }
 
 fn path_at(position: Chess) -> PositionPath {
@@ -1862,6 +1866,9 @@ impl FakeFault {
 struct FakeScript {
     launch_fault: Option<FakeFault>,
     launch_waits_cancel: bool,
+    launch_delay: Duration,
+    configure_delay: Duration,
+    description_options: Vec<EngineOption>,
     reject_option: Option<(String, OptionRejection)>,
     configure_hangs: bool,
     silent_on_cancel: bool,
@@ -1996,6 +2003,13 @@ impl EngineLauncher for FakeLauncher {
             if script.panic_launch {
                 panic!("scripted launcher panic");
             }
+            if !script.launch_delay.is_zero() {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(EngineError::Cancelled),
+                    _ = tokio::time::sleep(script.launch_delay) => {}
+                }
+            }
             if script.launch_waits_cancel {
                 cancel.cancelled().await;
                 return Err(EngineError::Cancelled);
@@ -2006,7 +2020,11 @@ impl EngineLauncher for FakeLauncher {
             if let Some(fault) = script.launch_fault {
                 return Err(fault.error(&engine.path));
             }
-            Ok(Box::new(FakeSession::new(state, engine.path)) as Box<dyn EngineSession>)
+            Ok(Box::new(FakeSession::new(
+                state,
+                engine.path,
+                script.description_options,
+            )) as Box<dyn EngineSession>)
         })
     }
 }
@@ -2019,7 +2037,7 @@ struct FakeSession {
 }
 
 impl FakeSession {
-    fn new(state: Arc<FakeState>, path: PathBuf) -> Self {
+    fn new(state: Arc<FakeState>, path: PathBuf, options: Vec<EngineOption>) -> Self {
         {
             let mut inner = state.lock();
             inner.created += 1;
@@ -2032,7 +2050,7 @@ impl FakeSession {
             description: EngineDescription {
                 name,
                 author: "test".into(),
-                options: Vec::new(),
+                options,
             },
             log: EngineLog::new(4),
         }
@@ -2054,6 +2072,9 @@ impl EngineSession for FakeSession {
         Box::pin(async move {
             let script = state.script_for(&path);
             state.lock().configures.push((path, options.clone()));
+            if !script.configure_delay.is_zero() {
+                tokio::time::sleep(script.configure_delay).await;
+            }
             if script.configure_hangs {
                 std::future::pending::<()>().await;
             }
@@ -2317,7 +2338,7 @@ async fn several_engines_stream_and_turning_one_off_ends_its_process() {
     {
         let inner = state.lock();
         assert_eq!(inner.launches.len(), 2);
-        assert_eq!(inner.configures.len(), 2);
+        assert_eq!(inner.configures.len(), 0);
         assert_eq!(inner.searches.len(), 2);
     }
     state.emit("a", vec![start_line(1, 5, 35)]);
@@ -2826,7 +2847,15 @@ async fn dropping_during_configure_bounds_a_hanging_close() {
             ..FakeScript::default()
         },
     );
-    let analysis = analysis_with(&state, vec![config("a")], start_position());
+    let settings = SearchSettings {
+        options: vec![spin("Threads", 2)],
+        ..SearchSettings::default()
+    };
+    let analysis = analysis_with(
+        &state,
+        vec![config_with_settings("a", settings)],
+        start_position(),
+    );
     analysis.set_engine_enabled(&id("a"), true).unwrap();
     wait_snapshot(&analysis, |snapshot| {
         snapshot
@@ -3811,4 +3840,315 @@ async fn the_same_engine_in_two_tabs_has_two_independent_processes() {
     wait_no_actors(&second_shared).await;
     assert_no_live(&first_state);
     assert_no_live(&second_state);
+}
+
+async fn close_and_assert_clean(analysis: Analysis, state: &FakeState) {
+    let shared = Arc::clone(&analysis.shared);
+    drop(analysis);
+    settle().await;
+    wait_no_actors(&shared).await;
+    assert_no_live(state);
+}
+
+async fn start_with_settings(state: &Arc<FakeState>, settings: SearchSettings) -> Analysis {
+    let analysis = analysis_with(
+        state,
+        vec![config_with_settings("a", settings)],
+        start_position(),
+    );
+    analysis.set_engine_enabled(&id("a"), true).unwrap();
+    wait_snapshot(&analysis, |snapshot| {
+        snapshot
+            .engine(&id("a"))
+            .is_some_and(|engine| engine.enabled)
+    })
+    .await;
+    advance(100).await;
+    wait_request(state, "a", |request| request.position == start_position()).await;
+    analysis
+}
+
+async fn browse_twenty_changes(analysis: &Analysis) -> Chess {
+    let mut last = other_position();
+    for index in 0..20 {
+        last = if index % 2 == 0 {
+            other_position()
+        } else {
+            third_position()
+        };
+        analysis.navigate(path_at(last.clone()));
+        wait_snapshot(analysis, |snapshot| snapshot.position == last).await;
+        advance(200).await;
+    }
+    last
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_start_and_configure_survive_fast_browsing() {
+    let state = Arc::new(FakeState::default());
+    state.set_script(
+        "a",
+        FakeScript {
+            launch_delay: Duration::from_secs(5),
+            configure_delay: Duration::from_secs(5),
+            description_options: vec![EngineOption::Spin {
+                name: "Threads".into(),
+                default: 1,
+                min: 1,
+                max: 64,
+            }],
+            ..FakeScript::default()
+        },
+    );
+    let settings = SearchSettings {
+        options: vec![spin("Threads", 2)],
+        ..SearchSettings::default()
+    };
+    let analysis = analysis_with(
+        &state,
+        vec![config_with_settings("a", settings)],
+        start_position(),
+    );
+    analysis.set_engine_enabled(&id("a"), true).unwrap();
+    wait_snapshot(&analysis, |snapshot| {
+        snapshot
+            .engine(&id("a"))
+            .is_some_and(|engine| engine.enabled)
+    })
+    .await;
+    advance(100).await;
+    let last = browse_twenty_changes(&analysis).await;
+    assert_eq!(state.lock().launches.len(), 1);
+    assert!(state.lock().searches.is_empty());
+    assert!(state.lock().configures.is_empty());
+    advance(1000).await;
+    advance(5000).await;
+    wait_request(&state, "a", |request| request.position == last).await;
+    assert_eq!(state.lock().launches.len(), 1);
+    assert_eq!(state.lock().searches.len(), 1);
+    assert_eq!(state.lock().configures.len(), 1);
+    close_and_assert_clean(analysis, &state).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn equal_settings_configure_the_session_once_across_ten_positions() {
+    let state = Arc::new(FakeState::default());
+    let settings = SearchSettings {
+        options: vec![spin("Threads", 2)],
+        ..SearchSettings::default()
+    };
+    let analysis = start_with_settings(&state, settings).await;
+    wait_for(&state, |state| state.lock().configures.len() == 1).await;
+    for index in 0..10 {
+        let position = if index % 2 == 0 {
+            other_position()
+        } else {
+            third_position()
+        };
+        analysis.navigate(path_at(position.clone()));
+        wait_snapshot(&analysis, |snapshot| snapshot.position == position).await;
+        advance(100).await;
+        wait_request(&state, "a", |request| request.position == position).await;
+    }
+    assert_eq!(state.lock().configures.len(), 1);
+    assert_eq!(state.lock().launches.len(), 1);
+    assert_eq!(state.lock().searches.len(), 11);
+    close_and_assert_clean(analysis, &state).await;
+}
+
+fn engine_defaults() -> Vec<EngineOption> {
+    vec![
+        EngineOption::Spin {
+            name: "Threads".into(),
+            default: 1,
+            min: 1,
+            max: 64,
+        },
+        EngineOption::Spin {
+            name: "Hash".into(),
+            default: 16,
+            min: 1,
+            max: 1024,
+        },
+        EngineOption::Combo {
+            name: "Style".into(),
+            default: "Solid".into(),
+            choices: vec!["Solid".into(), "Active".into()],
+        },
+    ]
+}
+
+fn engine_with_defaults() -> Arc<FakeState> {
+    let state = Arc::new(FakeState::default());
+    state.set_script(
+        "a",
+        FakeScript {
+            description_options: engine_defaults(),
+            ..FakeScript::default()
+        },
+    );
+    state
+}
+
+#[tokio::test(start_paused = true)]
+async fn removed_option_resets_to_the_engine_default() {
+    let state = engine_with_defaults();
+    let initial = SearchSettings {
+        options: vec![spin("Threads", 2), spin("Hash", 64)],
+        ..SearchSettings::default()
+    };
+    let analysis = start_with_settings(&state, initial).await;
+    let reduced = SearchSettings {
+        options: vec![spin("Threads", 2)],
+        ..SearchSettings::default()
+    };
+    analysis.set_settings(&id("a"), reduced.clone()).unwrap();
+    wait_engine_settings(&analysis, "a", &reduced).await;
+    advance(100).await;
+    wait_for(&state, |state| state.lock().configures.len() == 2).await;
+    assert_eq!(state.lock().configures[0].1.len(), 2);
+    assert_eq!(state.lock().configures[1].1, vec![spin("Hash", 16)]);
+    close_and_assert_clean(analysis, &state).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn changed_options_send_only_differences_and_removing_all_resets_changed_ones() {
+    let state = engine_with_defaults();
+    let initial = SearchSettings {
+        options: vec![spin("Threads", 2), spin("Hash", 64)],
+        ..SearchSettings::default()
+    };
+    let analysis = start_with_settings(&state, initial).await;
+    let changed = SearchSettings {
+        options: vec![spin("Threads", 5), combo("Style", "Solid")],
+        ..SearchSettings::default()
+    };
+    analysis.set_settings(&id("a"), changed.clone()).unwrap();
+    wait_engine_settings(&analysis, "a", &changed).await;
+    advance(100).await;
+    wait_for(&state, |state| state.lock().configures.len() == 2).await;
+    let second = state.lock().configures[1].1.clone();
+    assert!(second.contains(&spin("Threads", 5)));
+    assert!(second.contains(&combo("Style", "Solid")));
+    assert!(second.contains(&spin("Hash", 16)));
+    let removed = SearchSettings::default();
+    analysis.set_settings(&id("a"), removed.clone()).unwrap();
+    wait_engine_settings(&analysis, "a", &removed).await;
+    advance(100).await;
+    wait_for(&state, |state| state.lock().configures.len() == 3).await;
+    let third = state.lock().configures[2].1.clone();
+    assert_eq!(third, vec![spin("Threads", 1)]);
+    close_and_assert_clean(analysis, &state).await;
+}
+
+fn option_description() -> EngineDescription {
+    EngineDescription {
+        name: "test".into(),
+        author: "test".into(),
+        options: vec![
+            EngineOption::Check {
+                name: "Check".into(),
+                default: false,
+            },
+            EngineOption::Spin {
+                name: "Spin".into(),
+                default: 1,
+                min: 1,
+                max: 10,
+            },
+            EngineOption::Combo {
+                name: "Combo".into(),
+                default: "Solid".into(),
+                choices: vec!["Solid".into(), "Active".into()],
+            },
+            EngineOption::String {
+                name: "String".into(),
+                default: "base".into(),
+            },
+            EngineOption::Button {
+                name: "Button".into(),
+            },
+        ],
+    }
+}
+
+fn option_wanted() -> Vec<OptionValue> {
+    vec![
+        OptionValue::Check {
+            name: "Check".into(),
+            value: true,
+        },
+        OptionValue::Spin {
+            name: "Spin".into(),
+            value: 2,
+        },
+        OptionValue::Spin {
+            name: "Spin".into(),
+            value: 4,
+        },
+        OptionValue::Combo {
+            name: "Combo".into(),
+            value: "Active".into(),
+        },
+        OptionValue::String {
+            name: "String".into(),
+            value: "set".into(),
+        },
+        OptionValue::Button {
+            name: "Button".into(),
+        },
+        OptionValue::Spin {
+            name: "Unknown".into(),
+            value: 3,
+        },
+    ]
+}
+
+#[test]
+fn option_plan_sends_each_option_once_with_the_last_duplicate() {
+    let description = option_description();
+    let mut sent = super::apply_options::SentOptions::default();
+    let plan = sent.plan(&description, &option_wanted());
+    assert_eq!(plan.commands.len(), 6);
+    assert!(!plan.commands.contains(&spin("Spin", 2)));
+    assert!(plan.commands.contains(&spin("Spin", 4)));
+    sent.commit(plan);
+    assert!(
+        sent.plan(&description, &option_wanted())
+            .commands
+            .is_empty()
+    );
+}
+
+#[test]
+fn option_plan_resets_defaults_and_forgets_unknown_options() {
+    let description = option_description();
+    let mut sent = super::apply_options::SentOptions::default();
+    let plan = sent.plan(&description, &option_wanted());
+    sent.commit(plan);
+    let reset = sent.plan(&description, &[]);
+    assert_eq!(
+        reset.commands,
+        vec![
+            OptionValue::Check {
+                name: "Check".into(),
+                value: false
+            },
+            combo("Combo", "Solid"),
+            spin("Spin", 1),
+            text("String", "base"),
+        ]
+    );
+    sent.commit(reset);
+    assert!(sent.plan(&description, &[]).commands.is_empty());
+    let readded = sent.plan(
+        &description,
+        &[
+            OptionValue::Button {
+                name: "Button".into(),
+            },
+            spin("Unknown", 5),
+        ],
+    );
+    assert_eq!(readded.commands.len(), 2);
 }
