@@ -449,7 +449,7 @@ impl CrashRunner {
             let result = request.run(&self.service, &FileSavePort);
             let event = self.auto.take_result(result);
             if let AutoSaveEvent::Saved(saved) = event {
-                self.tabs.apply_saved(tab_id, saved.revision, &saved.place);
+                self.tabs.apply_saved(tab_id, &saved.update());
                 game_written = true;
             }
         }
@@ -793,7 +793,7 @@ fn saving_one_game_updates_the_stamp_of_every_open_and_closed_tab_of_that_file()
     let dir = tempdir().unwrap();
     let (session_port, mut tabs, id_b, saved) = save_first_of_three_games(&dir);
     let id_a = tabs.tabs()[0].id();
-    tabs.apply_saved(id_a, saved.revision, &saved.place);
+    tabs.apply_saved(id_a, &saved.update());
     assert_eq!(game_stamp(&tabs, id_b), saved.place.stamp);
     let reopened = tabs.reopen_closed().unwrap();
     assert_eq!(game_stamp(&tabs, reopened), saved.place.stamp);
@@ -922,7 +922,7 @@ fn auto_save_takes_a_sendable_snapshot_on_the_ui_thread_and_writes_in_real_files
     let AutoSaveEvent::Saved(saved) = auto.take_result(result) else {
         panic!("expected saved");
     };
-    tabs.apply_saved(id, saved.revision, &saved.place);
+    tabs.apply_saved(id, &saved.update());
     assert!(!tabs.tab(id).unwrap().content().is_unsaved());
     assert!(
         fs::read_to_string(&path)
@@ -1052,4 +1052,53 @@ fn activation_hashes_a_touched_real_file_off_the_ui_thread_and_materializes_it()
     let game = into.tab(ids[0]).unwrap().content().as_game().unwrap();
     assert!(!game.is_unsaved());
     assert!(!into.tab(ids[0]).unwrap().is_pending());
+}
+
+fn saved_game(outcome: SaveOutcome) -> SavedGame {
+    match outcome {
+        SaveOutcome::Saved(saved) => saved,
+        SaveOutcome::NeedsDecision(error) => panic!("save needed a decision: {error:?}"),
+    }
+}
+
+const TWO_GAMES: &str = "[Event \"A\"]\n\n1. e4 *\n\n[Event \"B\"]\n\n1. d4 *\n";
+
+#[test]
+fn saving_after_an_undo_and_then_editing_during_a_save_keeps_the_game_place() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("undo.pgn");
+    fs::write(&path, TWO_GAMES).unwrap();
+    let opened = open_file(&FileGameReader, &path).unwrap();
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    let id = tabs.open(TabContent::game(EditedGame::from_opened(
+        opened.open_game(0).unwrap(),
+    )));
+    let service = SaveService::new();
+    edit_comment(&mut tabs, id, "one");
+    edit_comment(&mut tabs, id, "two");
+    let saved = saved_game(
+        service
+            .save(&FileSavePort, current_request(&tabs, id).unwrap())
+            .unwrap(),
+    );
+    tabs.apply_saved(id, &saved.update());
+    assert!(
+        tabs.tab_mut(id)
+            .unwrap()
+            .content_mut()
+            .as_game_mut()
+            .unwrap()
+            .undo()
+    );
+    let running = current_request(&tabs, id).unwrap();
+    let saved = saved_game(service.save(&FileSavePort, running).unwrap());
+    edit_comment(&mut tabs, id, "three");
+    tabs.apply_saved(id, &saved.update());
+    assert!(tabs.tab(id).unwrap().content().is_unsaved());
+    saved_game(
+        service
+            .save(&FileSavePort, current_request(&tabs, id).unwrap())
+            .unwrap(),
+    );
 }

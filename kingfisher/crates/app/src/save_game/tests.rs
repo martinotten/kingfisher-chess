@@ -1464,7 +1464,7 @@ fn auto_save_change_during_a_write_keeps_newer_work_unsaved_until_it_is_saved() 
     let AutoSaveEvent::Saved(saved) = auto.take_result(result) else {
         panic!("expected saved");
     };
-    tabs.apply_saved(id, saved.revision, &saved.place);
+    tabs.apply_saved(id, &saved.update());
     let game = tabs.tab(id).unwrap().content().as_game().unwrap();
     assert!(game.is_unsaved());
     assert_eq!(game.saved_revision(), Some(Revision::from(1)));
@@ -1480,7 +1480,7 @@ fn auto_save_change_during_a_write_keeps_newer_work_unsaved_until_it_is_saved() 
     let AutoSaveEvent::Saved(saved) = auto.take_result(result) else {
         panic!("expected saved");
     };
-    tabs.apply_saved(id, saved.revision, &saved.place);
+    tabs.apply_saved(id, &saved.update());
     let game = tabs.tab(id).unwrap().content().as_game().unwrap();
     assert!(!game.is_unsaved());
     assert_eq!(game.saved_revision(), Some(Revision::from(2)));

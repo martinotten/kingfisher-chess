@@ -4,9 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
-use kingfisher_domain::edit_tree::Revision;
-
-use crate::locate_game::FilePlace;
+use crate::locate_game::{FilePlace, SavedUpdate};
 
 /// Identity of one tab. Never reused inside one [`Tabs`](super::Tabs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -191,21 +189,14 @@ impl TabContent {
         }
     }
 
-    pub(super) fn apply_saved(&mut self, revision: Revision, place: &FilePlace, initiating: bool) {
+    pub(super) fn apply_saved(&mut self, saved: &SavedUpdate, initiating: bool) {
         match self {
             Self::Start => {}
             Self::Game(game) if initiating => {
-                let current = game.revision();
-                let stale = game
-                    .saved_revision()
-                    .is_some_and(|saved_at| revision < saved_at && current != revision);
-                if !stale {
-                    game.set_origin(GameOrigin::File(place.clone()));
-                    game.mark_saved(revision);
-                }
+                let _ = game.apply_saved_place(saved.revision, saved.place.clone(), saved.order);
             }
-            Self::Game(game) => update_stamp(game.origin_mut(), place),
-            Self::Pending(pending) => update_stamp(&mut pending.origin, place),
+            Self::Game(game) => game.update_file_stamp(&saved.place),
+            Self::Pending(pending) => update_stamp(&mut pending.origin, &saved.place),
         }
     }
 }

@@ -4,6 +4,9 @@ mod store_tabs;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
+
+use crate::locate_game::WriteOrder;
 use store_tabs::Tab as StoredTab;
 pub use store_tabs::{PendingGame, Tab, TabContent, TabId, TabIssue, TabTitle};
 
@@ -40,6 +43,7 @@ pub struct Tabs {
     active: Option<TabId>,
     next_id: u64,
     closed: Vec<ClosedTab>,
+    file_orders: HashMap<std::path::PathBuf, WriteOrder>,
 }
 
 impl Default for Tabs {
@@ -56,6 +60,7 @@ impl Tabs {
             active: None,
             next_id: 1,
             closed: Vec::new(),
+            file_orders: HashMap::new(),
         };
         tabs.open(TabContent::Start);
         tabs
@@ -160,17 +165,26 @@ impl Tabs {
     /// Applies a finished save to every tab of that file: the saving tab gets
     /// the new place and save point, all other open and closed tabs of the
     /// same path only get the new file stamp so their game keeps its place.
-    pub fn apply_saved(
-        &mut self,
-        tab_id: TabId,
-        revision: kingfisher_domain::edit_tree::Revision,
-        place: &crate::locate_game::FilePlace,
-    ) {
-        for tab in &mut self.tabs {
-            tab.content.apply_saved(revision, place, tab.id == tab_id);
+    pub fn apply_saved(&mut self, tab_id: TabId, saved: &crate::locate_game::SavedUpdate) {
+        let newest = self
+            .file_orders
+            .get(&saved.place.path)
+            .is_none_or(|last| saved.order > *last);
+        if newest {
+            self.file_orders
+                .insert(saved.place.path.clone(), saved.order);
         }
-        for closed in &mut self.closed {
-            closed.content.apply_saved(revision, place, false);
+        for tab in &mut self.tabs {
+            if tab.id == tab_id {
+                tab.content.apply_saved(saved, true);
+            } else if newest {
+                tab.content.apply_saved(saved, false);
+            }
+        }
+        if newest {
+            for closed in &mut self.closed {
+                closed.content.apply_saved(saved, false);
+            }
         }
     }
 
@@ -179,6 +193,7 @@ impl Tabs {
         self.tabs.clear();
         self.active = None;
         self.closed.clear();
+        self.file_orders.clear();
     }
 
     /// Activates an open tab.

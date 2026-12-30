@@ -5,7 +5,7 @@ use kingfisher_domain::parse_pgn::parse_game;
 
 use super::*;
 use crate::edit_game::{DatabasePlace, EditedGame, GameOrigin, Orientation};
-use crate::locate_game::{FilePlace, FileStamp, GameKey};
+use crate::locate_game::{FilePlace, FileStamp, GameKey, SavedUpdate, WriteOrder};
 
 struct Fixture {
     tabs: Tabs,
@@ -432,17 +432,25 @@ fn an_older_save_result_does_not_regress_a_newer_saved_game() {
         key: crate::locate_game::GameKey::of_text("1. e4 *"),
         stamp: crate::locate_game::FileStamp::new(1, None, [stamp_seed; 32]),
     };
-    let newer = make_place(2);
-    fixture.tabs.apply_saved(id, second_revision, &newer);
-    let older = make_place(1);
-    fixture.tabs.apply_saved(id, first_revision, &older);
+    let newer = SavedUpdate {
+        revision: second_revision,
+        place: make_place(2),
+        order: WriteOrder::new(2),
+    };
+    fixture.tabs.apply_saved(id, &newer);
+    let older = SavedUpdate {
+        revision: first_revision,
+        place: make_place(1),
+        order: WriteOrder::new(1),
+    };
+    fixture.tabs.apply_saved(id, &older);
     let game = fixture.tabs.tab(id).unwrap().content().as_game().unwrap();
     assert_eq!(game.saved_revision(), Some(second_revision));
     assert!(!game.is_unsaved());
     let crate::edit_game::GameOrigin::File(place) = game.origin() else {
         panic!("expected file origin");
     };
-    assert_eq!(place.stamp, newer.stamp);
+    assert_eq!(place.stamp, newer.place.stamp);
 }
 
 #[test]
@@ -457,8 +465,11 @@ fn applying_a_saved_place_updates_a_pending_tab_of_the_same_path() {
     };
     fixture.tabs.apply_saved(
         pending_id,
-        kingfisher_domain::edit_tree::Revision::from(1),
-        &place,
+        &SavedUpdate {
+            revision: kingfisher_domain::edit_tree::Revision::from(1),
+            place: place.clone(),
+            order: WriteOrder::new(1),
+        },
     );
     let pending = fixture
         .tabs
@@ -495,8 +506,11 @@ fn applying_a_saved_place_ignores_other_paths_origins_and_start_tabs() {
     };
     fixture.tabs.apply_saved(
         other_pending,
-        kingfisher_domain::edit_tree::Revision::from(1),
-        &place,
+        &SavedUpdate {
+            revision: kingfisher_domain::edit_tree::Revision::from(1),
+            place: place.clone(),
+            order: WriteOrder::new(1),
+        },
     );
     let other = fixture
         .tabs
@@ -552,9 +566,14 @@ fn saving_an_undone_older_revision_still_marks_it_saved() {
     let id = fixture.tabs.open_new(file_game("games.pgn", 0));
     let first_revision = edit_comment_revision(&mut fixture.tabs, id, "first");
     let second_revision = edit_comment_revision(&mut fixture.tabs, id, "second");
-    fixture
-        .tabs
-        .apply_saved(id, second_revision, &file_place_for(2, 2));
+    fixture.tabs.apply_saved(
+        id,
+        &SavedUpdate {
+            revision: second_revision,
+            place: file_place_for(2, 2),
+            order: WriteOrder::new(1),
+        },
+    );
     let game = fixture
         .tabs
         .tab_mut(id)
@@ -565,7 +584,14 @@ fn saving_an_undone_older_revision_still_marks_it_saved() {
     assert!(game.undo());
     assert_eq!(game.revision(), first_revision);
     let first_place = file_place_for(1, 1);
-    fixture.tabs.apply_saved(id, first_revision, &first_place);
+    fixture.tabs.apply_saved(
+        id,
+        &SavedUpdate {
+            revision: first_revision,
+            place: first_place.clone(),
+            order: WriteOrder::new(2),
+        },
+    );
     let game = fixture.tabs.tab(id).unwrap().content().as_game().unwrap();
     assert_eq!(game.saved_revision(), Some(first_revision));
     assert!(!game.is_unsaved());

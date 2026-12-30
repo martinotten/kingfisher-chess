@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::locate_game::{
-    FilePlace, FileStamp, FileText, LocateGameError, Located, OpenedFile, OpenedGame, locate_game,
+    FilePlace, FileStamp, FileText, LocateGameError, Located, OpenedFile, OpenedGame, WriteOrder,
+    locate_game,
 };
 
 use super::build_save::{PlanResult, PrepareInputs, PreparedSave, prepare};
@@ -19,6 +20,7 @@ use super::save_request::SaveRequest;
 pub struct SaveService {
     pub(super) known: Mutex<HashMap<PathBuf, FileStamp>>,
     pub(super) locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+    pub(super) orders: Mutex<HashMap<PathBuf, WriteOrder>>,
 }
 
 impl SaveService {
@@ -42,6 +44,20 @@ impl SaveService {
 
     fn record_stamp(&self, path: &Path, stamp: FileStamp) {
         lock_or_recover(&self.known).insert(path.to_path_buf(), stamp);
+    }
+
+    fn next_order(&self, planned: &Path, written: &Path) -> WriteOrder {
+        let mut orders = lock_or_recover(&self.orders);
+        let previous = [planned, written]
+            .into_iter()
+            .filter_map(|path| orders.get(path))
+            .max()
+            .copied()
+            .unwrap_or_default();
+        let next = WriteOrder::new(previous.get().saturating_add(1));
+        orders.insert(planned.to_path_buf(), next);
+        orders.insert(written.to_path_buf(), next);
+        next
     }
 
     /// Saves one snapshot through the per-file queue.
@@ -101,9 +117,14 @@ fn write_prepared(
                 key: prepared.key,
                 stamp: written.stamp,
             };
+            let order = service.next_order(&prepared.plan.path, &written.path);
             service.record_stamp(&written.path, written.stamp);
             service.record_stamp(&prepared.plan.path, written.stamp);
-            Ok(SaveOutcome::Saved(SavedGame { revision, place }))
+            Ok(SaveOutcome::Saved(SavedGame {
+                revision,
+                place,
+                order,
+            }))
         }
         Err(error) if error.needs_decision() => Ok(SaveOutcome::NeedsDecision(error)),
         Err(error) => Err(error),
