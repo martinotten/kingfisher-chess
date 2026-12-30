@@ -1,13 +1,26 @@
 //! End conditions, draws, resignation, abort and engine-failure decisions.
 
 use kingfisher_domain::run_clock::Timestamp;
-use shakmaty::{Color, Position};
+use std::collections::HashMap;
+
+use shakmaty::{Chess, Color, Position};
 
 use super::describe_game::{
     DrawReason, EngineFailure, EngineFailureChoice, GameEvent, GameResult, GameState, WinReason,
 };
 use super::error::PlayError;
-use super::run_game::{current_count, CoreResult, GameCore};
+use super::run_game::{CoreResult, GameCore};
+
+/// Canonical key of a position for repetition detection.
+pub(super) fn key_of(position: &Chess) -> String {
+    let fen =
+        shakmaty::fen::Fen::from_position(position, shakmaty::EnPassantMode::Legal).to_string();
+    fen.split_whitespace().take(4).collect::<Vec<_>>().join(" ")
+}
+
+pub(super) fn current_count(position: &Chess, counts: &HashMap<String, u32>) -> u32 {
+    counts.get(&key_of(position)).copied().unwrap_or(0)
+}
 
 pub(super) fn win_for(side: Color, reason: WinReason) -> GameResult {
     match side {
@@ -28,10 +41,7 @@ impl GameCore {
         self.finish_game(result, out)
     }
 
-    pub(super) fn check_automatic_end(
-        &mut self,
-        out: &mut CoreResult,
-    ) -> Result<bool, PlayError> {
+    pub(super) fn check_automatic_end(&mut self, out: &mut CoreResult) -> Result<bool, PlayError> {
         let Some(result) = self.automatic_result() else {
             return Ok(false);
         };

@@ -37,6 +37,7 @@ mod choose_book_move;
 mod choose_book_start;
 mod choose_random;
 mod compute_book_hash;
+mod create_game;
 mod create_start;
 mod describe_game;
 mod describe_setup;
@@ -49,7 +50,7 @@ mod remember_settings;
 mod resolve_setup;
 mod run_engine_worker;
 mod run_game;
-mod take_back;
+mod undo_moves;
 mod validate_setup;
 
 pub use choose_book_move::{choose_book_move, polyglot_book_moves};
@@ -58,8 +59,8 @@ pub use choose_random::RandomSource;
 pub use compute_book_hash::polyglot_hash;
 pub use describe_game::{
     BackgroundEvent, BookFault, BookMove, BookReply, DrawReason, EngineFailure,
-    EngineFailureChoice, EngineReply, GameEvent, GameResult, GameState, GameUpdate,
-    SearchToken, Takeback, WinReason,
+    EngineFailureChoice, EngineReply, GameEvent, GameResult, GameState, GameUpdate, SearchToken,
+    Takeback, WinReason,
 };
 pub use describe_setup::{
     BookFormat, BookSetup, ColourChoice, EnginePlayer, GameSetup, SidePlayer, SideSetup,
@@ -69,11 +70,11 @@ pub use error::{BookEntryProblem, BookError, PlayError, SetupError, SetupField, 
 pub use play_game::{PlayDeps, PlayGame};
 pub use port::OpeningBookFiles;
 pub use remember_settings::{
-    BookSettings, ClockSetting, PlayerSetting, PlaySettings, SettingName, SettingsLoad,
-    SideSettings, StrengthSetting, BOOK_KEY, COLOURS_KEY, FIRST_PLAYER_KEY, SECOND_PLAYER_KEY,
-    START_KEY,
+    BOOK_KEY, BookSettings, COLOURS_KEY, ClockSetting, FIRST_PLAYER_KEY, PlaySettings,
+    PlayerSetting, SECOND_PLAYER_KEY, START_KEY, SettingName, SettingsLoad, SideSettings,
+    StrengthSetting,
 };
-pub use run_game::validate;
+pub use validate_setup::validate;
 
 #[cfg(test)]
 mod tests;

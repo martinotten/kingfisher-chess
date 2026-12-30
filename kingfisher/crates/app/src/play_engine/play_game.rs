@@ -1,6 +1,5 @@
 //! The async facade owning one game, its engine workers and book job.
 
-use std::io;
 use std::sync::Arc;
 
 use kingfisher_domain::run_clock::{ClockTimes, Timestamp};
@@ -8,23 +7,20 @@ use shakmaty::uci::UciMove;
 use shakmaty::{Color, Move};
 use tokio::runtime::Handle;
 
-use crate::run_engine::{EngineLauncher, EngineSession, SearchRequest};
+use crate::run_engine::{EngineLauncher, SearchRequest};
 use crate::run_jobs::{Cancel, JobSlot, Updates};
 
-use super::choose_book_start::list_book_starts;
 use super::choose_random::RandomSource;
-use super::create_start;
+use super::create_game::{WorkerSpawn, launch_sessions, prepare_start};
 use super::describe_game::{
     BackgroundEvent, BookReply, DrawReason, EngineFailureChoice, GameState, GameUpdate,
     SearchToken, Takeback,
 };
-use super::describe_setup::{GameSetup, SidePlayer, StartChoice};
-use super::error::{BookError, PlayError, SetupError, SetupField, SetupProblem};
+use super::describe_setup::GameSetup;
+use super::error::PlayError;
 use super::port::OpeningBookFiles;
-use super::resolve_setup::{resolve_setup, ResolvedSetup, StartContent};
-use super::run_engine_worker::{
-    close_session_bounded, launch_configured, EngineWorker, WorkerSetup,
-};
+use super::resolve_setup::resolve_setup;
+use super::run_engine_worker::EngineWorker;
 use super::run_game::GameCore;
 
 /// Everything the outside world provides to start and run one game.
@@ -77,17 +73,6 @@ pub(super) struct PendingBook {
     pub(super) request: SearchRequest,
 }
 
-struct Launched {
-    white: Option<Box<dyn EngineSession>>,
-    black: Option<Box<dyn EngineSession>>,
-}
-
-struct WorkerSpawn<'a> {
-    core: &'a GameCore,
-    launcher: &'a Arc<dyn EngineLauncher>,
-    runtime: &'a Handle,
-}
-
 impl PlayGame {
     /// Validates the setup, reads the book if needed and launches engines.
     ///
@@ -107,8 +92,7 @@ impl PlayGame {
             mut random,
         } = deps;
         let resolved = resolve_setup(setup, &mut random);
-        let content =
-            prepare_start(&resolved, &runtime, Arc::clone(&books), &mut random).await?;
+        let content = prepare_start(&resolved, &runtime, Arc::clone(&books), &mut random).await?;
         let core = GameCore::new(resolved, content)?;
         let launched = launch_sessions(&core, &launcher).await?;
         let spawn = WorkerSpawn {
@@ -116,16 +100,8 @@ impl PlayGame {
             launcher: &launcher,
             runtime: &runtime,
         };
-        let white_worker = spawn.optional(Color::White, launched.white)?;
-        let black_worker = match spawn.optional(Color::Black, launched.black) {
-            Ok(worker) => worker,
-            Err(error) => {
-                if let Some(worker) = white_worker {
-                    worker.close().await;
-                }
-                return Err(error);
-            }
-        };
+        let white_worker = spawn.optional(Color::White, launched.white);
+        let black_worker = spawn.optional(Color::Black, launched.black);
         Ok(Self {
             core,
             books,
@@ -232,11 +208,7 @@ impl PlayGame {
     ///
     /// Returns a typed error when there is nothing to take back or the target
     /// ply is outside the removable history.
-    pub fn take_back(
-        &mut self,
-        amount: Takeback,
-        now: Timestamp,
-    ) -> Result<GameUpdate, PlayError> {
+    pub fn take_back(&mut self, amount: Takeback, now: Timestamp) -> Result<GameUpdate, PlayError> {
         let result = self.core.take_back(amount, now)?;
         self.process_core_result(result, now)
     }
@@ -365,101 +337,3 @@ impl Drop for PlayGame {
         self.stop_jobs();
     }
 }
-
-impl WorkerSpawn<'_> {
-    fn optional(
-        &self,
-        side: Color,
-        session: Option<Box<dyn EngineSession>>,
-    ) -> Result<Option<EngineWorker>, PlayError> {
-        let Some(session) = session else {
-            return Ok(None);
-        };
-        let SidePlayer::Engine(engine) = self.core.side_player(side) else {
-            return Err(PlayError::History);
-        };
-        Ok(Some(EngineWorker::spawn(
-            self.runtime,
-            WorkerSetup {
-                side,
-                launcher: Arc::clone(self.launcher),
-                binary: engine.binary.clone(),
-                options: engine.options.clone(),
-                session,
-            },
-        )))
-    }
-}
-
-async fn prepare_start(
-    resolved: &ResolvedSetup,
-    runtime: &Handle,
-    books: Arc<dyn OpeningBookFiles>,
-    random: &mut RandomSource,
-) -> Result<StartContent, PlayError> {
-    if !matches!(resolved.start, StartChoice::OpeningBook) {
-        return Ok(create_start::build_start(&resolved.start)?);
-    }
-    let Some(book) = resolved.book.clone() else {
-        return Err(SetupError::new(
-            SetupField::OpeningBook,
-            SetupProblem::MissingOpeningBook,
-        )
-        .into());
-    };
-    let path = book.path.clone();
-    let starts = runtime
-        .spawn_blocking(move || list_book_starts(&book, &*books))
-        .await
-        .map_err(|_| BookError::Io {
-            path: path.clone(),
-            source: io::Error::other("opening book job failed"),
-        })??;
-    let index = random.below(starts.len() as u64);
-    let selected = usize::try_from(index)
-        .ok()
-        .and_then(|index| starts.into_iter().nth(index))
-        .ok_or_else(|| BookError::Empty(path))?;
-    Ok(StartContent {
-        start: selected.start,
-        moves: selected.moves,
-    })
-}
-
-async fn launch_sessions(
-    core: &GameCore,
-    launcher: &Arc<dyn EngineLauncher>,
-) -> Result<Launched, PlayError> {
-    let white = launch_side(core, launcher, Color::White).await?;
-    let black = match launch_side(core, launcher, Color::Black).await {
-        Ok(session) => session,
-        Err(error) => {
-            if let Some(session) = white {
-                close_session_bounded(session).await;
-            }
-            return Err(error);
-        }
-    };
-    Ok(Launched { white, black })
-}
-
-async fn launch_side(
-    core: &GameCore,
-    launcher: &Arc<dyn EngineLauncher>,
-    side: Color,
-) -> Result<Option<Box<dyn EngineSession>>, PlayError> {
-    let SidePlayer::Engine(engine) = core.side_player(side) else {
-        return Ok(None);
-    };
-    let cancel = Cancel::new();
-    let session = launch_configured(
-        launcher.as_ref(),
-        &engine.binary,
-        &engine.options,
-        &cancel,
-    )
-    .await
-    .map_err(|source| PlayError::EngineStart { side, source })?;
-    Ok(Some(session))
-}
-

@@ -4,10 +4,11 @@ use kingfisher_domain::edit_tree::Edit;
 use kingfisher_domain::run_clock::Timestamp;
 use shakmaty::{Color, Position};
 
-use super::describe_setup::SidePlayer;
+use super::check_game_end::key_of;
 use super::describe_game::{GameEvent, GameState, Takeback};
+use super::describe_setup::SidePlayer;
 use super::error::PlayError;
-use super::run_game::{key_of, CoreResult, GameCore};
+use super::run_game::{CoreResult, GameCore};
 
 impl GameCore {
     pub(super) fn take_back(
@@ -39,9 +40,7 @@ impl GameCore {
         out.events.push(GameEvent::MoveTakenBack {
             plies_removed: remove,
         });
-        if !self.check_automatic_end(&mut out)? {
-            self.enter_turn(now, &mut out);
-        }
+        self.enter_turn(now, &mut out);
         Ok(out)
     }
 

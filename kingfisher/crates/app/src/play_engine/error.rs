@@ -4,6 +4,7 @@ use std::io;
 use std::path::PathBuf;
 
 use kingfisher_domain::edit_tree::EditError;
+use kingfisher_domain::game_tree::TreeError;
 use kingfisher_domain::run_clock::ClockError;
 use shakmaty::Color;
 use thiserror::Error;
@@ -47,7 +48,7 @@ impl std::fmt::Display for SetupField {
 }
 
 /// What is wrong with one setup field.
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum SetupProblem {
     /// A player name is empty.
     #[error("the name is empty")]
@@ -115,6 +116,12 @@ pub struct SetupError {
 impl SetupError {
     pub(super) fn new(field: SetupField, problem: SetupProblem) -> Self {
         Self { field, problem }
+    }
+}
+
+impl From<TreeError> for SetupError {
+    fn from(_: TreeError) -> Self {
+        Self::new(SetupField::StartPosition, SetupProblem::InvalidFen)
     }
 }
 

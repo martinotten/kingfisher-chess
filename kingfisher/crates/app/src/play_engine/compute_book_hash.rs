@@ -54,18 +54,14 @@ fn square_index(square: Square) -> usize {
     usize::from(square.file() as u8) + 8 * usize::from(square.rank() as u8)
 }
 
-fn key_at(index: usize) -> u64 {
+pub(super) fn key_at(index: usize) -> u64 {
     if index >= KEY_COUNT {
         return 0;
     }
-    let Some(start) = index.checked_mul(8) else {
-        return 0;
-    };
-    let Some(chunk) = TABLE.get(start..start.saturating_add(8)) else {
-        return 0;
-    };
-    let Ok(bytes) = <[u8; 8]>::try_from(chunk) else {
-        return 0;
-    };
-    u64::from_le_bytes(bytes)
+    let (chunks, _) = TABLE.as_chunks::<8>();
+    chunks
+        .get(index)
+        .copied()
+        .map(u64::from_le_bytes)
+        .unwrap_or(0)
 }

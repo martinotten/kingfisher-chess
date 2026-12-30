@@ -27,7 +27,11 @@ fn reads_utf8_text_and_measures_polyglot_files() {
         book.read_polyglot_chunk(&bin_path, 8, 2).unwrap(),
         vec![9, 10]
     );
-    assert!(book.read_polyglot_chunk(&bin_path, 0, 0).unwrap().is_empty());
+    assert!(
+        book.read_polyglot_chunk(&bin_path, 0, 0)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -35,7 +39,10 @@ fn missing_paths_report_not_found_for_every_operation() {
     let dir = tempdir().unwrap();
     let missing = dir.path().join("missing.pgn");
     let book = FileOpeningBook;
-    assert!(matches!(book.read_text(&missing), Err(BookError::NotFound(_))));
+    assert!(matches!(
+        book.read_text(&missing),
+        Err(BookError::NotFound(_))
+    ));
     assert!(matches!(
         book.polyglot_len(&missing),
         Err(BookError::NotFound(_))
@@ -98,9 +105,38 @@ fn a_socket_is_not_a_regular_file() {
     let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     let error = FileOpeningBook.polyglot_len(&path).unwrap_err();
     assert!(matches!(error, BookError::NotAFile(_)));
-    assert!(matches!(map_io(Path::new("x"), std::io::Error::from(std::io::ErrorKind::NotFound)), BookError::NotFound(_)));
     assert!(matches!(
-        map_io(Path::new("x"), std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+        map_io(
+            Path::new("x"),
+            std::io::Error::from(std::io::ErrorKind::NotFound)
+        ),
+        BookError::NotFound(_)
+    ));
+    assert!(matches!(
+        map_io(
+            Path::new("x"),
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied)
+        ),
         BookError::PermissionDenied(_)
     ));
+}
+
+#[test]
+fn seeking_beyond_the_supported_range_reports_io_error() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("book.bin");
+    fs::write(&path, [1_u8; 16]).unwrap();
+    let error = FileOpeningBook
+        .read_polyglot_chunk(&path, u64::MAX, 1)
+        .unwrap_err();
+    assert!(matches!(error, BookError::Io { .. }));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_readable_metadata_file_whose_read_fails_reports_io_error() {
+    let error = FileOpeningBook
+        .read_text(Path::new("/proc/self/mem"))
+        .unwrap_err();
+    assert!(matches!(error, BookError::Io { .. }));
 }

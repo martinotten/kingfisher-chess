@@ -59,27 +59,33 @@ pub fn polyglot_book_moves(
             size,
         });
     }
-    let count = size / RECORD_BYTES;
-    let hash = polyglot_hash(position);
-    let start = lower_bound(path, files, count, hash)?;
-    if start >= count {
+    let lookup = Lookup {
+        path,
+        files,
+        count: size / RECORD_BYTES,
+        hash: polyglot_hash(position),
+    };
+    let start = lower_bound(&lookup)?;
+    if start >= lookup.count {
         return Ok(Vec::new());
     }
-    collect_moves(path, files, count, start, hash, position)
+    collect_moves(&lookup, start, position)
 }
 
-fn lower_bound(
-    path: &Path,
-    files: &dyn OpeningBookFiles,
+struct Lookup<'a> {
+    path: &'a Path,
+    files: &'a dyn OpeningBookFiles,
     count: u64,
     hash: u64,
-) -> Result<u64, BookError> {
+}
+
+fn lower_bound(lookup: &Lookup<'_>) -> Result<u64, BookError> {
     let mut low = 0;
-    let mut high = count;
+    let mut high = lookup.count;
     while low < high {
         let middle = low + (high - low) / 2;
-        let record = read_record(path, files, middle)?;
-        if record.key < hash {
+        let record = read_record(lookup.path, lookup.files, middle)?;
+        if record.key < lookup.hash {
             low = middle + 1;
         } else {
             high = middle;
@@ -89,25 +95,22 @@ fn lower_bound(
 }
 
 fn collect_moves(
-    path: &Path,
-    files: &dyn OpeningBookFiles,
-    count: u64,
+    lookup: &Lookup<'_>,
     start: u64,
-    hash: u64,
     position: &Chess,
 ) -> Result<Vec<BookMove>, BookError> {
-    let first = read_record(path, files, start)?;
-    if first.key != hash {
+    let first = read_record(lookup.path, lookup.files, start)?;
+    if first.key != lookup.hash {
         return Ok(Vec::new());
     }
     let mut moves = Vec::new();
     let mut index = start;
-    while index < count {
-        let record = read_record(path, files, index)?;
-        if record.key != hash {
+    while index < lookup.count {
+        let record = read_record(lookup.path, lookup.files, index)?;
+        if record.key != lookup.hash {
             break;
         }
-        let mv = decode_move(path, index, record.move_data, position)?;
+        let mv = decode_move(lookup.path, index, record.move_data, position)?;
         moves.push(BookMove {
             mv,
             weight: record.weight,
@@ -128,7 +131,7 @@ fn read_record(
     files: &dyn OpeningBookFiles,
     index: u64,
 ) -> Result<RawRecord, BookError> {
-    let offset = index.checked_mul(RECORD_BYTES).ok_or_else(|| broken(path, index))?;
+    let offset = index * RECORD_BYTES;
     let bytes = files.read_polyglot_chunk(path, offset, RECORD_LEN)?;
     if bytes.len() != RECORD_LEN {
         return Err(broken(path, index));
@@ -222,12 +225,14 @@ pub(super) fn select_weighted(moves: &[BookMove], random: &mut RandomSource) -> 
             .map(|item| item.mv);
     }
     let mut target = random.below(total);
-    for item in moves {
+    let selected = moves.iter().find(|item| {
         let weight = u64::from(item.weight);
         if target < weight {
-            return Some(item.mv);
+            true
+        } else {
+            target = target.saturating_sub(weight);
+            false
         }
-        target = target.saturating_sub(weight);
-    }
-    moves.last().map(|item| item.mv)
+    });
+    selected.map(|item| item.mv)
 }

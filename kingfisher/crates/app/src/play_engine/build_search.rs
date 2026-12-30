@@ -76,7 +76,7 @@ fn to_duration(millis: Millis) -> Duration {
     Duration::from_millis(millis.0)
 }
 
-fn active_period(control: &TimeControl, completed: u32) -> (Millis, Option<u32>) {
+pub(super) fn active_period(control: &TimeControl, completed: u32) -> (Millis, Option<u32>) {
     let TimeControl::Timed(periods) = control else {
         return (Millis(0), None);
     };

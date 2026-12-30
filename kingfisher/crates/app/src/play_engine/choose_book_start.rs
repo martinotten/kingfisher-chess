@@ -29,12 +29,10 @@ pub fn choose_book_start(
     files: &dyn OpeningBookFiles,
     random: &mut RandomSource,
 ) -> Result<BookStart, BookError> {
-    let starts = list_book_starts(book, files)?;
-    let index = random.below(starts.len() as u64);
-    usize::try_from(index)
-        .ok()
-        .and_then(|index| starts.into_iter().nth(index))
-        .ok_or_else(|| BookError::Empty(book.path.clone()))
+    let mut starts = list_book_starts(book, files)?;
+    let len = starts.len();
+    let index = usize::try_from(random.below(len as u64) % len as u64).unwrap_or(0);
+    Ok(starts.swap_remove(index))
 }
 
 /// Reads and validates every line or position of a PGN or EPD book.
@@ -103,9 +101,10 @@ fn main_line_moves(
         .and_then(|children| children.first())
         .copied()
     {
-        let Some(step) = tree.node(child).and_then(|node| node.step()) else {
-            break;
-        };
+        let step = tree
+            .node(child)
+            .and_then(|node| node.step())
+            .unwrap_or(Step::Null);
         match step {
             Step::Move(mv) => moves.push(mv),
             Step::Null => {

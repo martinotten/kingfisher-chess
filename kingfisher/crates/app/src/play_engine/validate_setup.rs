@@ -12,6 +12,15 @@ use super::describe_setup::{
 };
 use super::error::{SetupError, SetupField, SetupProblem};
 
+/// Checks a setup through the same validator as [`GameSetup::validate`].
+///
+/// # Errors
+///
+/// Returns a [`SetupError`] naming the first field that is invalid.
+pub fn validate(setup: &GameSetup) -> Result<(), SetupError> {
+    validate_setup(setup)
+}
+
 /// Checks all fields of `setup`, naming the first wrong one.
 pub(super) fn validate_setup(setup: &GameSetup) -> Result<(), SetupError> {
     validate_side(SetupField::FirstPlayer, &setup.first)?;
@@ -97,7 +106,7 @@ fn validate_start(setup: &GameSetup) -> Result<(), SetupError> {
         StartChoice::Standard => Ok(()),
         StartChoice::Fen(text) => StartPosition::from_fen(text)
             .map(|_| ())
-            .map_err(|_| create_start::invalid_fen()),
+            .map_err(Into::into),
         StartChoice::Chess960(number) => create_start::chess960_fen(*number).map(|_| ()),
         StartChoice::OpeningBook => validate_book_start(setup),
     }
@@ -192,4 +201,3 @@ fn needs_clocks(player: &SidePlayer) -> bool {
 fn clock_needed(field: SetupField) -> SetupError {
     SetupError::new(field, SetupProblem::ClockRequiredForTimeControl)
 }
-

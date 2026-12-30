@@ -35,12 +35,14 @@ pub(super) struct EngineWorker {
     _slot: JobSlot<EngineReply>,
 }
 
+struct SearchCommand {
+    token: SearchToken,
+    request: SearchRequest,
+    cancel: Cancel,
+}
+
 enum EngineCommand {
-    Search {
-        token: SearchToken,
-        request: SearchRequest,
-        cancel: Cancel,
-    },
+    Search(Box<SearchCommand>),
     Shutdown,
 }
 
@@ -61,12 +63,6 @@ struct WorkerJob {
 struct SearchOutcome {
     reply: Option<EngineReply>,
     stop: bool,
-}
-
-struct SearchTask {
-    token: SearchToken,
-    request: SearchRequest,
-    cancel: Cancel,
 }
 
 impl EngineWorker {
@@ -113,47 +109,37 @@ impl EngineWorker {
         cancel: Cancel,
     ) -> bool {
         self.commands
-            .send(EngineCommand::Search {
+            .send(EngineCommand::Search(Box::new(SearchCommand {
                 token,
                 request,
                 cancel,
-            })
+            })))
             .is_ok()
     }
 
     /// Stops the worker and waits a bounded time for its session to close.
     pub(super) async fn close(mut self) {
         drop(self.commands.send(EngineCommand::Shutdown));
-        let _ = tokio::time::timeout(CLOSE_TIMEOUT, async {
-            if *self.closed.borrow() {
-                return;
-            }
-            loop {
-                if self.closed.changed().await.is_err() || *self.closed.borrow() {
-                    return;
-                }
-            }
-        })
-        .await;
+        if !*self.closed.borrow() {
+            drop(tokio::time::timeout(CLOSE_TIMEOUT, wait_closed(&mut self.closed)).await);
+        }
+    }
+}
+
+async fn wait_closed(closed: &mut watch::Receiver<bool>) {
+    while closed.changed().await.is_ok() {
+        if *closed.borrow() {
+            return;
+        }
     }
 }
 
 async fn run_worker(mut job: WorkerJob, reporter: Reporter<EngineReply>, cancel: Cancel) {
     while let Some(command) = next_command(&mut job.commands, &cancel).await {
-        let EngineCommand::Search {
-            token,
-            request,
-            cancel: search_cancel,
-        } = command
-        else {
+        let EngineCommand::Search(command) = command else {
             break;
         };
-        let task = SearchTask {
-            token,
-            request,
-            cancel: search_cancel,
-        };
-        let outcome = handle_search(&mut job, task, &cancel).await;
+        let outcome = handle_search(&mut job, *command, &cancel).await;
         if let Some(reply) = outcome.reply {
             reporter.report(reply);
         }
@@ -176,66 +162,91 @@ async fn next_command(
     }
 }
 
-async fn handle_search(job: &mut WorkerJob, task: SearchTask, job_cancel: &Cancel) -> SearchOutcome {
+struct SearchOutcomeData {
+    token: SearchToken,
+    cancelled: bool,
+    result: Result<SearchEnd, EngineError>,
+}
+
+async fn handle_search(
+    job: &mut WorkerJob,
+    command: SearchCommand,
+    job_cancel: &Cancel,
+) -> SearchOutcome {
     let side = job.context.side;
-    if job.session.is_none() {
-        match ensure_session(job, job_cancel).await {
-            SessionState::Ready => {}
-            SessionState::Stopped => {
-                return SearchOutcome {
-                    reply: None,
-                    stop: true,
-                };
-            }
-            SessionState::Failed(error) => {
+    let mut session = match job.session.take() {
+        Some(session) => session,
+        None => match launch_session(job, job_cancel).await {
+            Ok(session) => session,
+            Err(error) => {
                 return SearchOutcome {
                     reply: Some(EngineReply {
                         side,
-                        token: task.token,
+                        token: command.token,
                         result: Err(error),
                     }),
                     stop: false,
                 };
             }
-        }
-    }
-    let Some(session) = job.session.as_mut() else {
-        return SearchOutcome {
-            reply: None,
-            stop: true,
-        };
-    };
-    let Some(result) = run_one_search(session, task.request, task.cancel.clone(), job_cancel).await
-    else {
-        return SearchOutcome {
-            reply: None,
-            stop: true,
-        };
-    };
-    if task.cancel.is_cancelled() {
-        if result.is_err() {
-            close_slot_session(&mut job.session).await;
-        }
-        return SearchOutcome {
-            reply: None,
-            stop: false,
-        };
-    }
-    match result {
-        Ok(end) => SearchOutcome {
-            reply: Some(EngineReply {
-                side,
-                token: task.token,
-                result: Ok(end),
-            }),
-            stop: false,
         },
-        Err(error) => {
-            close_slot_session(&mut job.session).await;
+    };
+    let result = run_one_search(
+        &mut session,
+        command.request,
+        command.cancel.clone(),
+        job_cancel,
+    )
+    .await;
+    let Some(result) = result else {
+        close_session_bounded(session).await;
+        return SearchOutcome {
+            reply: None,
+            stop: true,
+        };
+    };
+    let data = SearchOutcomeData {
+        token: command.token,
+        cancelled: command.cancel.is_cancelled(),
+        result,
+    };
+    finish_search(job, session, data).await
+}
+
+async fn finish_search(
+    job: &mut WorkerJob,
+    session: Box<dyn EngineSession>,
+    data: SearchOutcomeData,
+) -> SearchOutcome {
+    let side = job.context.side;
+    if data.cancelled {
+        if data.result.is_err() {
+            close_session_bounded(session).await;
+        } else {
+            job.session = Some(session);
+        }
+        return SearchOutcome {
+            reply: None,
+            stop: false,
+        };
+    }
+    match data.result {
+        Ok(end) => {
+            job.session = Some(session);
             SearchOutcome {
                 reply: Some(EngineReply {
                     side,
-                    token: task.token,
+                    token: data.token,
+                    result: Ok(end),
+                }),
+                stop: false,
+            }
+        }
+        Err(error) => {
+            close_session_bounded(session).await;
+            SearchOutcome {
+                reply: Some(EngineReply {
+                    side,
+                    token: data.token,
                     result: Err(error),
                 }),
                 stop: false,
@@ -244,30 +255,19 @@ async fn handle_search(job: &mut WorkerJob, task: SearchTask, job_cancel: &Cance
     }
 }
 
-enum SessionState {
-    Ready,
-    Stopped,
-    Failed(EngineError),
-}
-
-async fn ensure_session(job: &mut WorkerJob, cancel: &Cancel) -> SessionState {
-    let launched = tokio::select! {
+async fn launch_session(
+    job: &mut WorkerJob,
+    cancel: &Cancel,
+) -> Result<Box<dyn EngineSession>, EngineError> {
+    tokio::select! {
         biased;
-        _ = cancel.cancelled() => None,
+        _ = cancel.cancelled() => Err(EngineError::Cancelled),
         result = launch_configured(
             &*job.context.launcher,
             &job.context.binary,
             &job.context.options,
             cancel,
-        ) => Some(result),
-    };
-    match launched {
-        None => SessionState::Stopped,
-        Some(Err(error)) => SessionState::Failed(error),
-        Some(Ok(session)) => {
-            job.session = Some(session);
-            SessionState::Ready
-        }
+        ) => result,
     }
 }
 
@@ -293,11 +293,7 @@ async fn run_one_search(
             result = &mut future => break result,
         }
     };
-    if stopping {
-        None
-    } else {
-        Some(result)
-    }
+    if stopping { None } else { Some(result) }
 }
 
 /// Launches an engine session with cancel support and applies its options.
@@ -327,4 +323,3 @@ async fn close_slot_session(session: &mut Option<Box<dyn EngineSession>>) {
         close_session_bounded(open).await;
     }
 }
-

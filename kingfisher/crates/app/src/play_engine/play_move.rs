@@ -5,9 +5,10 @@ use shakmaty::san::SanPlus;
 use shakmaty::uci::UciMove;
 use shakmaty::{Color, Move, Position};
 
+use super::check_game_end::key_of;
 use super::describe_game::{EngineFailure, EngineReply, GameEvent, GameState};
 use super::error::PlayError;
-use super::run_game::{key_of, CoreResult, GameCore, Premove};
+use super::run_game::{CoreResult, GameCore, Premove};
 
 impl GameCore {
     pub(super) fn player_move(
@@ -18,7 +19,9 @@ impl GameCore {
         match &self.state {
             GameState::SettingUp => return Err(PlayError::NotStarted),
             GameState::Over(_) => return Err(PlayError::GameOver),
-            GameState::EngineThinking { paused: Some(_), .. } => {
+            GameState::EngineThinking {
+                paused: Some(_), ..
+            } => {
                 return Err(PlayError::EnginePaused);
             }
             GameState::EngineThinking { .. } => return Err(PlayError::NotPlayersTurn),
@@ -63,10 +66,19 @@ impl GameCore {
                         self.resolve_premove_and_turn(now, &mut out)?;
                     }
                 }
-                Some(mv) => self.fail_engine(side, EngineFailure::IllegalMove(mv), now, &mut out),
-                None => self.fail_engine(side, EngineFailure::NoMove, now, &mut out),
+                Some(mv) => {
+                    let failed = self.fail_engine(side, EngineFailure::IllegalMove(mv), now);
+                    out.events.extend(failed.events);
+                }
+                None => {
+                    let failed = self.fail_engine(side, EngineFailure::NoMove, now);
+                    out.events.extend(failed.events);
+                }
             },
-            Err(error) => self.fail_engine(side, EngineFailure::Engine(error), now, &mut out),
+            Err(error) => {
+                let failed = self.fail_engine(side, EngineFailure::Engine(error), now);
+                out.events.extend(failed.events);
+            }
         }
         Ok(out)
     }
@@ -79,10 +91,6 @@ impl GameCore {
     ) -> Result<bool, PlayError> {
         let side = self.position.turn();
         let at = self.effective_now(now);
-        if self.clock.flagged(at).is_some() {
-            self.end_on_timeout(out)?;
-            return Ok(true);
-        }
         let remaining = self.press_clock(side, at, out)?;
         let Some(remaining) = remaining else {
             return Ok(true);
@@ -123,33 +131,38 @@ impl GameCore {
         out: &mut CoreResult,
     ) -> Result<(), PlayError> {
         if let Some(premove) = self.premove.take() {
-            let rejected = premove.color != self.position.turn();
-            if rejected {
-                out.events
-                    .push(GameEvent::PremoveRejected { premove: premove.mv });
-            } else {
-                match premove.mv.to_move(&self.position) {
-                    Ok(mv) => {
-                        let ended = self.play_legal_move(mv, now, out)?;
-                        if ended {
-                            return Ok(());
-                        }
-                    }
-                    Err(_) => out
-                        .events
-                        .push(GameEvent::PremoveRejected { premove: premove.mv }),
-                }
+            let played =
+                premove.color == self.position.turn() && self.try_premove(premove.mv, now, out)?;
+            if played {
+                return Ok(());
             }
         }
         self.enter_turn(now, out);
         Ok(())
     }
 
+    fn try_premove(
+        &mut self,
+        premove: UciMove,
+        now: Timestamp,
+        out: &mut CoreResult,
+    ) -> Result<bool, PlayError> {
+        match premove.to_move(&self.position) {
+            Ok(mv) => self.play_legal_move(mv, now, out),
+            Err(_) => {
+                out.events.push(GameEvent::PremoveRejected { premove });
+                Ok(false)
+            }
+        }
+    }
+
     pub(super) fn set_premove(&mut self, premove: UciMove) -> Result<CoreResult, PlayError> {
         match &self.state {
             GameState::SettingUp => return Err(PlayError::NotStarted),
             GameState::Over(_) => return Err(PlayError::GameOver),
-            GameState::EngineThinking { paused: Some(_), .. } => {
+            GameState::EngineThinking {
+                paused: Some(_), ..
+            } => {
                 return Err(PlayError::EnginePaused);
             }
             _ => {}
@@ -181,7 +194,9 @@ impl GameCore {
         match &self.state {
             GameState::SettingUp => return Err(PlayError::NotStarted),
             GameState::Over(_) => return Err(PlayError::GameOver),
-            GameState::EngineThinking { paused: Some(_), .. } => return Ok(out),
+            GameState::EngineThinking {
+                paused: Some(_), ..
+            } => return Ok(out),
             _ => {}
         }
         if self.clock.flagged(self.effective_now(now)).is_some() {
@@ -189,8 +204,6 @@ impl GameCore {
         }
         Ok(out)
     }
-
-
 }
 
 fn remaining_for(times: ClockTimes, side: Color) -> Option<Millis> {

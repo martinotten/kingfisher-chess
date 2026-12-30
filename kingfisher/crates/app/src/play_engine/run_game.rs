@@ -10,10 +10,11 @@ use shakmaty::{Chess, Color, Move, Position};
 
 use crate::run_engine::SearchRequest;
 
+use super::check_game_end::{current_count, key_of};
 use super::describe_game::{
     BookFault, DrawReason, EngineFailure, GameEvent, GameResult, GameState, SearchToken,
 };
-use super::describe_setup::{BookFormat, BookSetup, GameSetup, SidePlayer};
+use super::describe_setup::{BookFormat, BookSetup, SidePlayer};
 use super::edit_move_tree::format_time_control_tag;
 use super::error::{PlayError, SetupError};
 use super::resolve_setup::{ResolvedSetup, StartContent};
@@ -68,15 +69,17 @@ impl CoreResult {
 /// Work the async facade must start or cancel.
 #[derive(Debug)]
 pub(super) enum Effect {
-    StartSearch {
-        token: SearchToken,
-        side: Color,
-        request: SearchRequest,
-        book: Option<BookQuery>,
-    },
-    CancelSearch {
-        token: SearchToken,
-    },
+    StartSearch(Box<StartSearch>),
+    CancelSearch { token: SearchToken },
+}
+
+/// The data needed to start one engine search or its book lookup.
+#[derive(Debug)]
+pub(super) struct StartSearch {
+    pub(super) token: SearchToken,
+    pub(super) side: Color,
+    pub(super) request: SearchRequest,
+    pub(super) book: Option<BookQuery>,
 }
 
 /// The Polyglot lookup needed before an engine search.
@@ -88,10 +91,7 @@ pub(super) struct BookQuery {
 
 impl GameCore {
     /// Creates a game in [`GameState::SettingUp`] with its tree and clocks.
-    pub(super) fn new(
-        setup: ResolvedSetup,
-        content: StartContent,
-    ) -> Result<Self, PlayError> {
+    pub(super) fn new(setup: ResolvedSetup, content: StartContent) -> Result<Self, PlayError> {
         let book = setup
             .book
             .clone()
@@ -254,17 +254,17 @@ impl GameCore {
         self.state = GameState::EngineThinking { side, paused: None };
         let request = self.build_search_request(side, now);
         let book = self.book_query();
-        out.effects.push(Effect::StartSearch {
+        out.effects.push(Effect::StartSearch(Box::new(StartSearch {
             token,
             side,
             request,
             book,
-        });
+        })));
     }
 
     fn book_query(&self) -> Option<BookQuery> {
         let book = self.book.clone()?;
-        if self.moves.len() >= usize::try_from(book.max_plies).ok()? {
+        if self.moves.len() >= usize::try_from(book.max_plies).unwrap_or(usize::MAX) {
             return None;
         }
         Some(BookQuery {
@@ -278,15 +278,16 @@ impl GameCore {
         side: Color,
         failure: EngineFailure,
         now: Timestamp,
-        out: &mut CoreResult,
-    ) {
+    ) -> CoreResult {
         self.active_token = None;
         self.state = GameState::EngineThinking {
             side,
             paused: Some(failure.clone()),
         };
         self.paused_at = Some(now);
+        let mut out = CoreResult::new();
         out.events.push(GameEvent::EngineFailed { side, failure });
+        out
     }
 
     pub(super) fn fail_engine_book(
@@ -302,21 +303,19 @@ impl GameCore {
             self.end_on_timeout(&mut out)?;
             return Ok(out);
         }
-        self.fail_engine(side, EngineFailure::Book(fault), now, &mut out);
+        let failed = self.fail_engine(side, EngineFailure::Book(fault), now);
+        out.events.extend(failed.events);
         Ok(out)
     }
 
-    pub(super) fn expect_engine_token(
-        &self,
-        token: SearchToken,
-    ) -> Result<Color, PlayError> {
+    pub(super) fn expect_engine_token(&self, token: SearchToken) -> Result<Color, PlayError> {
         match &self.state {
             GameState::SettingUp => Err(PlayError::NotStarted),
             GameState::Over(_) => Err(PlayError::GameOver),
             GameState::WhoseTurn(_) => Err(PlayError::NotEngineTurn),
-            GameState::EngineThinking { paused: Some(_), .. } => {
-                Err(PlayError::EnginePaused)
-            }
+            GameState::EngineThinking {
+                paused: Some(_), ..
+            } => Err(PlayError::EnginePaused),
             GameState::EngineThinking { side, paused: None } => {
                 if self.active_token == Some(token) {
                     Ok(*side)
@@ -345,10 +344,8 @@ impl GameCore {
     }
 
     pub(super) fn set_initial_tags(&mut self) -> Result<(), PlayError> {
-        let time_control = format_time_control_tag(
-            &self.setup.white.clock,
-            &self.setup.black.clock,
-        );
+        let time_control =
+            format_time_control_tag(&self.setup.white.clock, &self.setup.black.clock);
         let white = self.setup.white.name.clone();
         let black = self.setup.black.name.clone();
         let date = self.setup.date.clone();
@@ -364,7 +361,9 @@ impl GameCore {
             name: "Date".into(),
             value: date,
         })?;
-        self.edit(Edit::SetOutcome(kingfisher_domain::game_tree::Outcome::Unknown))?;
+        self.edit(Edit::SetOutcome(
+            kingfisher_domain::game_tree::Outcome::Unknown,
+        ))?;
         self.edit(Edit::SetTag {
             name: "TimeControl".into(),
             value: time_control,
@@ -389,23 +388,4 @@ impl GameCore {
         out.events.push(GameEvent::GameOver { result });
         Ok(())
     }
-}
-
-/// Canonical key of a position for repetition detection.
-pub(super) fn key_of(position: &Chess) -> String {
-    let fen = shakmaty::fen::Fen::from_position(position, shakmaty::EnPassantMode::Legal)
-        .to_string();
-    fen.split_whitespace()
-        .take(4)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-pub(super) fn current_count(position: &Chess, counts: &HashMap<String, u32>) -> u32 {
-    counts.get(&key_of(position)).copied().unwrap_or(0)
-}
-
-/// Checks a setup through the same validator as [`GameSetup::validate`].
-pub fn validate(setup: &GameSetup) -> Result<(), SetupError> {
-    super::validate_setup::validate_setup(setup)
 }

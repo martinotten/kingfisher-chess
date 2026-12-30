@@ -244,7 +244,6 @@ impl GameUpdate {
         Self { events }
     }
 
-
     pub(super) fn extend(&mut self, other: Self) {
         self.events.extend(other.events);
     }
@@ -287,4 +286,3 @@ pub enum BackgroundEvent {
     /// An engine search finished.
     Engine(EngineReply),
 }
-

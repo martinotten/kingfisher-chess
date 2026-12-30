@@ -6,18 +6,18 @@ use std::sync::Arc;
 use kingfisher_domain::run_clock::Timestamp;
 use shakmaty::Color;
 
-use crate::run_engine::{SearchEnd, SearchRequest};
+use crate::run_engine::SearchEnd;
 use crate::run_jobs::Cancel;
 
 use super::choose_book_move::{polyglot_book_moves, select_weighted};
 use super::describe_game::{
-    BackgroundEvent, BookFault, BookReply, EngineFailure, EngineReply, GameUpdate, GameState,
+    BackgroundEvent, BookFault, BookReply, EngineFailure, EngineReply, GameState, GameUpdate,
     SearchToken,
 };
 use super::error::PlayError;
 use super::play_game::{PendingBook, PlayGame};
 use super::run_engine_worker::EngineWorker;
-use super::run_game::{BookQuery, CoreResult, Effect};
+use super::run_game::{BookQuery, CoreResult, Effect, StartSearch};
 
 impl PlayGame {
     pub(super) fn process_core_result(
@@ -29,90 +29,102 @@ impl PlayGame {
         let mut queue: VecDeque<Effect> = effects.into_iter().collect();
         let mut update = GameUpdate::with(events);
         while let Some(effect) = queue.pop_front() {
-            match effect {
-                Effect::CancelSearch { token } => self.cancel_search(token),
-                Effect::StartSearch {
-                    token,
-                    side,
-                    request,
-                    book,
-                } => {
-                    if let Some(query) = book {
-                        self.start_book_query(token, side, request, query);
-                    } else if let Some(failed) = self.send_engine(side, token, request, now) {
-                        update.extend(self.process_core_result(failed, now)?);
-                    }
-                }
-            }
+            self.handle_effect(effect, now, &mut update)?;
         }
         Ok(update)
     }
 
-    fn start_book_query(
+    fn handle_effect(
         &mut self,
-        token: SearchToken,
-        side: Color,
-        request: SearchRequest,
-        query: BookQuery,
-    ) {
+        effect: Effect,
+        now: Timestamp,
+        update: &mut GameUpdate,
+    ) -> Result<(), PlayError> {
+        match effect {
+            Effect::CancelSearch { token } => {
+                self.cancel_search(token);
+            }
+            Effect::StartSearch(start) => {
+                let failed = self.dispatch_start_search(*start, now)?;
+                if let Some(failed) = failed {
+                    update.extend(self.process_core_result(failed, now)?);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn dispatch_start_search(
+        &mut self,
+        mut start: StartSearch,
+        now: Timestamp,
+    ) -> Result<Option<CoreResult>, PlayError> {
+        match start.book.take() {
+            Some(query) => {
+                self.start_book_query(start, query);
+                Ok(None)
+            }
+            None => Ok(self.send_engine(start, now)),
+        }
+    }
+
+    fn start_book_query(&mut self, start: StartSearch, query: BookQuery) {
         let books = Arc::clone(&self.books);
         let path = query.book.path;
         let position = query.position;
         let runtime = self.runtime.clone();
-        let updates = self.book_slot.start_blocking(&runtime, move |cancel, reporter| {
-            let result = polyglot_book_moves(&path, &position, &*books);
-            if !cancel.is_cancelled() {
-                reporter.report(BookReply { token, result });
-            }
-        });
+        let token = start.token;
+        let updates = self
+            .book_slot
+            .start_blocking(&runtime, move |cancel, reporter| {
+                let result = polyglot_book_moves(&path, &position, &*books);
+                if !cancel.is_cancelled() {
+                    reporter.report(BookReply { token, result });
+                }
+            });
         self.book_updates = Some(updates);
         self.book_pending = Some(PendingBook {
             token,
-            side,
-            request,
+            side: start.side,
+            request: start.request,
         });
     }
 
     fn cancel_search(&mut self, token: SearchToken) {
-        if let Some((active, cancel)) = self.active_cancel.take() {
-            if active == token {
-                cancel.cancel();
-            } else {
-                self.active_cancel = Some((active, cancel));
-            }
+        let matches_active = self
+            .active_cancel
+            .as_ref()
+            .is_some_and(|(active, _)| *active == token);
+        if matches_active && let Some((_, cancel)) = self.active_cancel.take() {
+            cancel.cancel();
         }
-        if self
+        let matches_book = self
             .book_pending
             .as_ref()
-            .is_some_and(|pending| pending.token == token)
-        {
+            .is_some_and(|pending| pending.token == token);
+        if matches_book {
             self.book_slot.cancel();
             self.book_updates = None;
             self.book_pending = None;
         }
     }
 
-    fn send_engine(
-        &mut self,
-        side: Color,
-        token: SearchToken,
-        request: SearchRequest,
-        now: Timestamp,
-    ) -> Option<CoreResult> {
+    fn send_engine(&mut self, start: StartSearch, now: Timestamp) -> Option<CoreResult> {
         let cancel = Cancel::new();
-        let worker = match side {
+        let worker = match start.side {
             Color::White => self.white_worker.as_ref(),
             Color::Black => self.black_worker.as_ref(),
         };
-        let sent = worker.is_some_and(|worker| worker.search(token, request, cancel.clone()));
+        let sent =
+            worker.is_some_and(|worker| worker.search(start.token, start.request, cancel.clone()));
         if sent {
-            self.active_cancel = Some((token, cancel));
+            self.active_cancel = Some((start.token, cancel));
             return None;
         }
-        let mut failed = CoreResult::new();
-        self.core
-            .fail_engine(side, EngineFailure::Unavailable, now, &mut failed);
-        Some(failed)
+        Some(
+            self.core
+                .fail_engine(start.side, EngineFailure::Unavailable, now),
+        )
     }
 
     pub(super) async fn next_background_impl(&mut self) -> Option<BackgroundEvent> {
@@ -153,39 +165,55 @@ impl PlayGame {
         now: Timestamp,
     ) -> Result<GameUpdate, PlayError> {
         self.book_updates = None;
-        let pending = self.book_pending.take();
-        let Some(pending) = pending.filter(|pending| pending.token == reply.token) else {
+        let Some(pending) = self
+            .book_pending
+            .take()
+            .filter(|pending| pending.token == reply.token)
+        else {
             return Err(PlayError::StaleBackground { token: reply.token });
         };
         match reply.result {
             Err(error) => {
-                let result = self
-                    .core
-                    .fail_engine_book(reply.token, BookFault::from(error), now)?;
+                let fault = BookFault::from(error);
+                let result = self.core.fail_engine_book(reply.token, fault, now)?;
                 self.process_core_result(result, now)
             }
             Ok(moves) if moves.is_empty() => {
-                let failed = self.send_engine(pending.side, pending.token, pending.request, now);
-                match failed {
+                let start = StartSearch {
+                    token: pending.token,
+                    side: pending.side,
+                    request: pending.request,
+                    book: None,
+                };
+                match self.send_engine(start, now) {
                     Some(result) => self.process_core_result(result, now),
                     None => Ok(GameUpdate::default()),
                 }
             }
-            Ok(moves) => {
-                let Some(mv) = select_weighted(&moves, &mut self.random) else {
-                    return Err(PlayError::History);
-                };
-                let reply = EngineReply {
-                    side: pending.side,
-                    token: pending.token,
-                    result: Ok(SearchEnd {
-                        best_move: Some(mv),
-                        ponder: None,
-                    }),
-                };
-                self.apply_engine_reply(reply, now)
-            }
+            Ok(moves) => self.apply_book_move(&pending, &moves, now),
         }
+    }
+
+    fn apply_book_move(
+        &mut self,
+        pending: &PendingBook,
+        moves: &[super::describe_game::BookMove],
+        now: Timestamp,
+    ) -> Result<GameUpdate, PlayError> {
+        let Some(mv) = select_weighted(moves, &mut self.random) else {
+            return Err(PlayError::History);
+        };
+        self.apply_engine_reply(
+            EngineReply {
+                side: pending.side,
+                token: pending.token,
+                result: Ok(SearchEnd {
+                    best_move: Some(mv),
+                    ponder: None,
+                }),
+            },
+            now,
+        )
     }
 
     fn apply_engine_reply(

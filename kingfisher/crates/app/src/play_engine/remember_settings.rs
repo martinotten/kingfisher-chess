@@ -92,10 +92,11 @@ impl Default for StrengthSetting {
 }
 
 /// The stored choice of player for one side.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlayerSetting {
     /// A person moving on the board.
+    #[default]
     Human,
     /// An engine with its binary, options and strength.
     Engine {
@@ -106,12 +107,6 @@ pub enum PlayerSetting {
         /// How deeply or how long the engine searches.
         strength: StrengthSetting,
     },
-}
-
-impl Default for PlayerSetting {
-    fn default() -> Self {
-        Self::Human
-    }
 }
 
 /// The remembered settings of one side.
@@ -313,7 +308,9 @@ fn book_choice() -> Choice<BookSettings> {
 }
 
 fn side_settings_valid(settings: &SideSettings) -> bool {
-    name_valid(&settings.name) && settings.clock.is_valid() && player_setting_valid(&settings.player)
+    name_valid(&settings.name)
+        && settings.clock.is_valid()
+        && player_setting_valid(&settings.player)
 }
 
 fn name_valid(name: &str) -> bool {

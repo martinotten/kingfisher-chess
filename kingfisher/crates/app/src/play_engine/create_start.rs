@@ -46,45 +46,53 @@ fn chess960_back_rank(mut index: usize) -> Result<[char; 8], SetupError> {
     index /= 4;
     let queen = index % 6;
     index /= 6;
-    let (knight_one, knight_two) = KNIGHT_PAIRS.get(index).copied().ok_or_else(|| {
-        SetupError::new(SetupField::StartPosition, SetupProblem::Chess960OutOfRange)
-    })?;
+    let (knight_one, knight_two) = KNIGHT_PAIRS.get(index).copied().ok_or(SetupError::new(
+        SetupField::StartPosition,
+        SetupProblem::Chess960OutOfRange,
+    ))?;
     place(&mut board, light_bishop * 2 + 1, 'B');
     place(&mut board, dark_bishop * 2, 'B');
     let mut free: Vec<usize> = (0..8).collect();
     free.retain(|file| board.get(*file) == Some(&' '));
     let queen_square = free.remove(queen);
     place(&mut board, queen_square, 'Q');
-    let low_square = free
-        .get(knight_one)
-        .copied()
-        .ok_or_else(missing_square)?;
-    let high_square = free
-        .get(knight_two)
-        .copied()
-        .ok_or_else(missing_square)?;
+    let low_square = free.get(knight_one).copied().ok_or(SetupError::new(
+        SetupField::StartPosition,
+        SetupProblem::Chess960OutOfRange,
+    ))?;
+    let high_square = free.get(knight_two).copied().ok_or(SetupError::new(
+        SetupField::StartPosition,
+        SetupProblem::Chess960OutOfRange,
+    ))?;
     place(&mut board, low_square, 'N');
     place(&mut board, high_square, 'N');
     let rest: Vec<usize> = free
         .into_iter()
         .filter(|file| board.get(*file) == Some(&' '))
         .collect();
-    let first = rest.first().copied().ok_or_else(missing_square)?;
-    let second = rest.get(1).copied().ok_or_else(missing_square)?;
-    let third = rest.get(2).copied().ok_or_else(missing_square)?;
+    let first = rest.first().copied().ok_or(SetupError::new(
+        SetupField::StartPosition,
+        SetupProblem::Chess960OutOfRange,
+    ))?;
+    let second = rest.get(1).copied().ok_or(SetupError::new(
+        SetupField::StartPosition,
+        SetupProblem::Chess960OutOfRange,
+    ))?;
+    let third = rest.get(2).copied().ok_or(SetupError::new(
+        SetupField::StartPosition,
+        SetupProblem::Chess960OutOfRange,
+    ))?;
     place(&mut board, first, 'R');
     place(&mut board, second, 'K');
     place(&mut board, third, 'R');
     Ok(board)
 }
 
-fn missing_square() -> SetupError {
-    SetupError::new(SetupField::StartPosition, SetupProblem::Chess960OutOfRange)
-}
-
 fn place(board: &mut [char; 8], file: usize, piece: char) {
-    if let Some(slot) = board.get_mut(file) {
-        *slot = piece;
+    for (index, slot) in board.iter_mut().enumerate() {
+        if index == file {
+            *slot = piece;
+        }
     }
 }
 
@@ -92,11 +100,10 @@ fn place(board: &mut [char; 8], file: usize, piece: char) {
 pub(super) fn build_start(choice: &StartChoice) -> Result<StartContent, SetupError> {
     let start = match choice {
         StartChoice::Standard => StartPosition::standard(),
-        StartChoice::Fen(text) => StartPosition::from_fen(text).map_err(|_| invalid_fen())?,
+        StartChoice::Fen(text) => StartPosition::from_fen(text)?,
         StartChoice::Chess960(number) => {
             let fen = chess960_fen(*number)?;
-            StartPosition::from_fen_with_mode(&fen, CastlingMode::Chess960)
-                .map_err(|_| invalid_fen())?
+            StartPosition::from_fen_with_mode(&fen, CastlingMode::Chess960)?
         }
         StartChoice::OpeningBook => {
             return Err(SetupError::new(
@@ -109,8 +116,4 @@ pub(super) fn build_start(choice: &StartChoice) -> Result<StartContent, SetupErr
         start,
         moves: Vec::new(),
     })
-}
-
-pub(super) fn invalid_fen() -> SetupError {
-    SetupError::new(SetupField::StartPosition, SetupProblem::InvalidFen)
 }

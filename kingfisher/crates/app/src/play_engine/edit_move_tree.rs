@@ -21,10 +21,10 @@ impl GameCore {
             return Ok(());
         };
         let comment = set_clock("", Some(Duration::from_millis(clock.0)));
-        if comment.is_empty() {
-            return Ok(());
-        }
-        self.edit(Edit::SetComment { node, text: comment })
+        self.edit(Edit::SetComment {
+            node,
+            text: comment,
+        })
     }
 
     pub(super) fn set_result_tags(&mut self, result: GameResult) -> Result<(), PlayError> {
@@ -79,11 +79,7 @@ pub(super) fn format_time_control_tag(white: &TimeControl, black: &TimeControl) 
 fn format_control(control: &TimeControl) -> String {
     match control {
         TimeControl::Unlimited => "-".into(),
-        TimeControl::Timed(periods) => periods
-            .iter()
-            .map(period_tag)
-            .collect::<Vec<_>>()
-            .join(":"),
+        TimeControl::Timed(periods) => periods.iter().map(period_tag).collect::<Vec<_>>().join(":"),
     }
 }
 
