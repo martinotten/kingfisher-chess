@@ -178,7 +178,7 @@ pub(super) fn find_brace_end(text: &str, content_start: usize) -> (usize, bool) 
         }
         if ch == '\n' && boundary_after_newline(text, pos) {
             let end = if text.get(..pos).is_some_and(|before| before.ends_with('\r')) {
-                pos - 1
+                pos.saturating_sub(1)
             } else {
                 pos
             };
@@ -190,7 +190,7 @@ pub(super) fn find_brace_end(text: &str, content_start: usize) -> (usize, bool) 
 }
 
 fn boundary_after_newline(text: &str, newline: usize) -> bool {
-    let mut pos = newline + 1;
+    let mut pos = newline.saturating_add(1);
     let mut saw_blank = false;
     while let Some(ch) = text.get(pos..).and_then(|rest| rest.chars().next()) {
         if ch == '\n' {
@@ -208,7 +208,7 @@ fn boundary_after_newline(text: &str, newline: usize) -> bool {
                 return false;
             }
             saw_blank = true;
-            pos = line_end + 1;
+            pos = line_end.saturating_add(1);
             continue;
         }
         return saw_blank && starts_tag_line(text, pos);

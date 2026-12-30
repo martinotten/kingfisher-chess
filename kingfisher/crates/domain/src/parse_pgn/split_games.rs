@@ -166,9 +166,7 @@ impl<'a> GameScanner<'a> {
     }
 
     fn finish_game(&mut self) {
-        if let Some(start) = self.start.take()
-            && self.end > start
-        {
+        if let Some(start) = self.start.take() {
             self.ranges.push(start..self.end);
         }
         self.has_movetext = false;
@@ -222,18 +220,18 @@ fn scan_tag(text: &str, start: usize) -> Option<usize> {
     }
     let after = rest.get(1..)?.trim_start_matches([' ', '\t']);
     let first = after.chars().next()?;
-    if first == '"' || first == ']' || first == '\n' || first == '\r' {
+    if matches!(first, '"' | ']' | '\n' | '\r') {
+        return None;
+    }
+    let line_end = rest.find('\n').unwrap_or(rest.len());
+    if !rest.get(..line_end).unwrap_or("").contains('"') {
         return None;
     }
     let quote = rest.find('"')?;
-    let line_end = rest.find('\n').unwrap_or(rest.len());
-    if quote > line_end {
-        return None;
-    }
-    let mut pos = start + quote + 1;
+    let mut pos = start.saturating_add(quote).saturating_add(1);
     let mut escaped = false;
     while let Some(ch) = text.get(pos..).and_then(|tail| tail.chars().next()) {
-        pos += ch.len_utf8();
+        pos = pos.saturating_add(ch.len_utf8());
         if escaped {
             escaped = false;
             continue;

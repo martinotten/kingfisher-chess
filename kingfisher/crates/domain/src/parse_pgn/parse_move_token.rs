@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use shakmaty::san::SanPlus;
 use shakmaty::uci::UciMove;
-use shakmaty::{Chess, Move, Position, Role};
+use shakmaty::{Chess, Move, Role};
 
 use crate::game_tree::{Glyph, Step};
 
@@ -12,17 +12,23 @@ pub(super) fn strip_move_number(word: &str) -> &str {
         .char_indices()
         .find(|(_, ch)| !ch.is_ascii_digit())
         .map_or(word.len(), |(index, _)| index);
+    if digits_end == 0 {
+        return strip_leading_dots(word);
+    }
     let after_digits = word.get(digits_end..).unwrap_or("");
-    if digits_end > 0 {
-        if after_digits.starts_with(['.', '…']) {
-            return after_digits.trim_start_matches(['.', '…']);
-        }
-        return word;
+    if after_digits.starts_with(['.', '…']) {
+        after_digits.trim_start_matches(['.', '…'])
+    } else {
+        word
     }
+}
+
+fn strip_leading_dots(word: &str) -> &str {
     if word.starts_with(['.', '…']) {
-        return word.trim_start_matches(['.', '…']);
+        word.trim_start_matches(['.', '…'])
+    } else {
+        word
     }
-    word
 }
 
 /// Splits annotation glyphs glued to the end of a move token.
@@ -229,8 +235,8 @@ fn try_san(pos: &Chess, candidate: &str) -> SanAttempt {
         return SanAttempt::NotSan;
     };
     match san.san.to_move(pos) {
-        Ok(mv) if pos.is_legal(mv) => SanAttempt::Move(mv),
-        _ => SanAttempt::Illegal,
+        Ok(mv) => SanAttempt::Move(mv),
+        Err(_) => SanAttempt::Illegal,
     }
 }
 

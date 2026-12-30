@@ -74,6 +74,28 @@ fn remove_and_restore_keep_ids_and_never_reuse_them() {
 }
 
 #[test]
+fn removed_branch_reports_slot_and_emptiness() {
+    let mut tree = GameTree::new(StartPosition::standard());
+    let root = tree.root();
+    let e4 = play(&mut tree, root, "e2e4");
+    let d4 = play(&mut tree, root, "d2d4");
+    let branch = tree.remove(d4).unwrap();
+    same(branch.slot(), 1);
+    truth(!branch.is_empty());
+    same(branch.parent(), root);
+    truth(tree.node(e4).is_some());
+    let empty = RemovedBranch {
+        parent: root,
+        slot: 7,
+        root: NodeId(9),
+        nodes: Vec::new(),
+    };
+    truth(empty.is_empty());
+    same(empty.slot(), 7);
+    same(empty.len(), 0);
+}
+
+#[test]
 fn remove_rejects_root_and_unknown_nodes() {
     let mut tree = GameTree::new(StartPosition::standard());
     let root = tree.root();

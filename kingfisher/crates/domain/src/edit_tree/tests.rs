@@ -479,6 +479,33 @@ mod edit_details {
     }
 
     #[test]
+    fn push_undo_keeps_two_entries_at_the_exact_byte_limit() {
+        let mut editor = Editor::new(standard());
+        let root = editor.tree().root();
+        let first_len = MAX_HISTORY_BYTES - 128;
+        let first = "x".repeat(first_len);
+        editor
+            .apply(Edit::SetComment {
+                node: root,
+                text: first,
+            })
+            .unwrap();
+        editor
+            .apply(Edit::SetComment {
+                node: root,
+                text: "small".into(),
+            })
+            .unwrap();
+        truth(editor.undo());
+        same(
+            editor.tree().node(root).unwrap().comments()[0].len(),
+            first_len,
+        );
+        truth(editor.undo());
+        same(editor.tree().node(root).unwrap().comments().len(), 0);
+    }
+
+    #[test]
     fn merging_requires_the_caller_to_ask_each_time() {
         let mut editor = Editor::new(standard());
         let root = editor.tree().root();

@@ -55,6 +55,15 @@ fn scan_tag_recognises_tags_with_escaped_quotes() {
     same(scan_tag("[A \"x\"", 0), Some(6));
     same(scan_tag("[A \"\"", 0), Some(5));
     same(scan_tag("[A \"x\"y]", 0), Some(8));
+    same(scan_tag("[Event \"A\"] tail", 0), Some(11));
+    same(scan_tag("[A \"x]y\"] tail", 0), Some(9));
+    let escaped = "[A \"a\\\"b\"] tail";
+    same(scan_tag(escaped, 0), Some(escaped.find(']').unwrap() + 1));
+    same(scan_tag("[\"\"]", 0), None);
+    same(scan_tag("[]]", 0), None);
+    same(scan_tag("[] \"x\"]", 0), None);
+    same(scan_tag("[\n\"]", 0), None);
+    same(scan_tag("[\r\"]", 0), None);
     same(scan_tag("", 0), None);
     truth(scan_tag("[A \"x\\", 0).is_some());
     truth(scan_tag("[A \"x", 0).is_some());
@@ -91,6 +100,9 @@ fn scanner_treats_invalid_bracket_text_as_movetext() {
     same(split_games(text), one(text.len()));
     let text = "[junk\n1. e4 *";
     same(split_games(text).len(), 1);
+    let text = "1. e4 [Event \"x\"] 1-0";
+    same(split_games(text), one(text.len()));
+    same(split_games("1. e4 1-0 %x"), vec![0..9, 10..12]);
 }
 
 #[test]

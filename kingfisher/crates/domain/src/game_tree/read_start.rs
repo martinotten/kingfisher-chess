@@ -59,7 +59,8 @@ impl StartPosition {
             .clone()
             .into_position::<Chess>(mode)
             .map_err(|_| TreeError::InvalidFen(trimmed.to_owned()))?;
-        let standard = mode == CastlingMode::Standard && parsed.as_setup() == &initial_setup();
+        let standard =
+            mode == CastlingMode::Standard && parsed.as_setup() == &shakmaty::Setup::initial();
         Ok(Self {
             fen: if standard {
                 INITIAL_FEN.to_owned()
@@ -135,8 +136,4 @@ impl Default for StartPosition {
     fn default() -> Self {
         Self::standard()
     }
-}
-
-fn initial_setup() -> shakmaty::Setup {
-    shakmaty::Setup::initial()
 }

@@ -541,3 +541,19 @@ fn pawn_capture_without_x_and_annotation_words_still_parse() {
     );
     same(parsed.notes.len(), 3);
 }
+
+#[test]
+fn byte_order_mark_offsets_and_leading_escapes_are_preserved() {
+    let pgn = "\u{feff}1. e4 Xx5 *";
+    let parsed = parse_game(pgn);
+    same(parsed.notes.len(), 1);
+    same(parsed.notes[0].offset, pgn.find("Xx5").unwrap());
+    let escape_pgn = "% escape\n1. e4 *";
+    let escape_tree = only_tree(escape_pgn);
+    same(
+        escape_tree.node(escape_tree.root()).unwrap().unread(),
+        "% escape\n",
+    );
+    let written = write_pgn(&escape_tree, PgnOptions::default());
+    same(only_tree(&written), escape_tree);
+}

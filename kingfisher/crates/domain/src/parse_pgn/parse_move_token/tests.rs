@@ -248,3 +248,16 @@ fn compact_lan_accepts_expected_lengths_and_separators() {
     same(compact_lan("abc"), None);
     same(compact_lan("abcdefg"), None);
 }
+
+#[test]
+fn looks_like_move_classifies_castling_and_words() {
+    for word in [
+        "O-O", "O-O-O", "0-0", "0-0-0", "O-O+", "O-O-O#", "0-0+", "0-0-0#", "e4", "Nf3", "Xx5",
+        "Qz9", "e8=Q", "d9",
+    ] {
+        truth(looks_like_move(word));
+    }
+    for word in ["", "D", "Book", "max", "=", "=/", "+/-", "$300"] {
+        truth(!looks_like_move(word));
+    }
+}
