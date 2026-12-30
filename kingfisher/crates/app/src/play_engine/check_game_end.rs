@@ -1,6 +1,6 @@
 //! End conditions, draws, resignation, abort and engine-failure decisions.
 
-use kingfisher_domain::run_clock::Timestamp;
+use super::run_clock::Timestamp;
 use std::collections::HashMap;
 
 use shakmaty::{Chess, Color, Position};
@@ -8,6 +8,7 @@ use shakmaty::{Chess, Color, Position};
 use super::describe_game::{
     DrawReason, EngineFailure, EngineFailureChoice, GameEvent, GameResult, GameState, WinReason,
 };
+use super::describe_setup::SidePlayer;
 use super::error::PlayError;
 use super::run_game::{CoreResult, GameCore};
 
@@ -30,7 +31,11 @@ pub(super) fn win_for(side: Color, reason: WinReason) -> GameResult {
 }
 
 impl GameCore {
-    pub(super) fn end_on_timeout(&mut self, out: &mut CoreResult) -> Result<(), PlayError> {
+    pub(super) fn end_on_timeout(
+        &mut self,
+        now: Timestamp,
+        out: &mut CoreResult,
+    ) -> Result<(), PlayError> {
         let loser = self.position.turn();
         let winner = !loser;
         let result = if self.position.has_insufficient_material(winner) {
@@ -38,14 +43,18 @@ impl GameCore {
         } else {
             win_for(winner, WinReason::Timeout)
         };
-        self.finish_game(result, out)
+        self.finish_game(result, now, out)
     }
 
-    pub(super) fn check_automatic_end(&mut self, out: &mut CoreResult) -> Result<bool, PlayError> {
+    pub(super) fn check_automatic_end(
+        &mut self,
+        now: Timestamp,
+        out: &mut CoreResult,
+    ) -> Result<bool, PlayError> {
         let Some(result) = self.automatic_result() else {
             return Ok(false);
         };
-        self.finish_game(result, out)?;
+        self.finish_game(result, now, out)?;
         Ok(true)
     }
 
@@ -68,54 +77,89 @@ impl GameCore {
         None
     }
 
-    pub(super) fn resign(&mut self, side: Color) -> Result<CoreResult, PlayError> {
+    pub(super) fn resign(&mut self, side: Color, now: Timestamp) -> Result<CoreResult, PlayError> {
         self.require_active()?;
         let mut out = CoreResult::new();
-        self.finish_game(win_for(!side, WinReason::Resignation), &mut out)?;
+        if self.flag_fallen(now) {
+            self.end_on_timeout(now, &mut out)?;
+            return Ok(out);
+        }
+        self.finish_game(win_for(!side, WinReason::Resignation), now, &mut out)?;
         Ok(out)
     }
 
-    pub(super) fn abort(&mut self) -> Result<CoreResult, PlayError> {
+    pub(super) fn abort(&mut self, now: Timestamp) -> Result<CoreResult, PlayError> {
         self.require_active()?;
         let mut out = CoreResult::new();
-        self.finish_game(GameResult::Aborted, &mut out)?;
+        if self.flag_fallen(now) {
+            self.end_on_timeout(now, &mut out)?;
+            return Ok(out);
+        }
+        self.finish_game(GameResult::Aborted, now, &mut out)?;
         Ok(out)
     }
 
-    pub(super) fn offer_draw(&mut self, side: Color) -> Result<CoreResult, PlayError> {
+    pub(super) fn offer_draw(
+        &mut self,
+        side: Color,
+        now: Timestamp,
+    ) -> Result<CoreResult, PlayError> {
         self.require_active()?;
+        let mut out = CoreResult::new();
+        if self.flag_fallen(now) {
+            self.end_on_timeout(now, &mut out)?;
+            return Ok(out);
+        }
+        if self.is_engine(side) || self.is_engine(!side) {
+            return Err(PlayError::DrawOfferNotAllowed);
+        }
         if self.draw_offer.is_some() {
             return Err(PlayError::DrawOfferPending);
         }
         self.draw_offer = Some(side);
-        let mut out = CoreResult::new();
         out.events.push(GameEvent::DrawOffered { by: side });
         Ok(out)
     }
 
-    pub(super) fn accept_draw(&mut self, side: Color) -> Result<CoreResult, PlayError> {
+    pub(super) fn accept_draw(
+        &mut self,
+        side: Color,
+        now: Timestamp,
+    ) -> Result<CoreResult, PlayError> {
         self.require_active()?;
+        let mut out = CoreResult::new();
+        if self.flag_fallen(now) {
+            self.end_on_timeout(now, &mut out)?;
+            return Ok(out);
+        }
         match self.draw_offer {
             None => Err(PlayError::NoDrawOffer),
             Some(by) if by == side => Err(PlayError::CannotAcceptOwnDrawOffer),
             Some(_) => {
-                let mut out = CoreResult::new();
-                self.finish_game(GameResult::Draw(DrawReason::Agreement), &mut out)?;
+                self.finish_game(GameResult::Draw(DrawReason::Agreement), now, &mut out)?;
                 Ok(out)
             }
         }
     }
 
-    pub(super) fn claim_draw(&mut self, side: Color) -> Result<CoreResult, PlayError> {
+    pub(super) fn claim_draw(
+        &mut self,
+        side: Color,
+        now: Timestamp,
+    ) -> Result<CoreResult, PlayError> {
         self.require_active()?;
+        let mut out = CoreResult::new();
+        if self.flag_fallen(now) {
+            self.end_on_timeout(now, &mut out)?;
+            return Ok(out);
+        }
         if side != self.position.turn() {
             return Err(PlayError::NotSideToMove { side });
         }
         let Some(reason) = self.claimable_draw() else {
             return Err(PlayError::DrawNotClaimable);
         };
-        let mut out = CoreResult::new();
-        self.finish_game(GameResult::Draw(reason), &mut out)?;
+        self.finish_game(GameResult::Draw(reason), now, &mut out)?;
         Ok(out)
     }
 
@@ -135,16 +179,19 @@ impl GameCore {
         match choice {
             EngineFailureChoice::End => {
                 let reason = end_reason(&failure);
-                self.finish_game(win_for(!side, reason), &mut out)?;
+                self.finish_game(win_for(!side, reason), now, &mut out)?;
             }
             EngineFailureChoice::Restart => {
-                if let Some(paused_at) = self.paused_at.take() {
-                    let paused = now.0.saturating_sub(paused_at.0);
-                    self.clock_offset = self.clock_offset.saturating_add(paused);
-                }
+                let paused_at = self.paused_at.take().unwrap_or(now);
+                let paused = now.0.saturating_sub(paused_at.0);
+                self.clock_offset = self.clock_offset.saturating_add(paused);
+                let SidePlayer::Engine(engine) = self.side_player(side).clone() else {
+                    return Err(PlayError::History);
+                };
                 self.active_token = None;
                 out.events.push(GameEvent::EngineRestarted { side });
-                self.start_engine_search(side, now, &mut out);
+                let effect = self.start_engine_search(side, &engine, now);
+                out.effects.push(effect);
             }
         }
         Ok(out)
@@ -161,7 +208,7 @@ impl GameCore {
 
 fn end_reason(failure: &EngineFailure) -> WinReason {
     match failure {
-        EngineFailure::NoMove | EngineFailure::IllegalMove(_) => WinReason::IllegalMove,
+        EngineFailure::NoMove | EngineFailure::IllegalMove { .. } => WinReason::IllegalMove,
         EngineFailure::Engine(_) | EngineFailure::Book(_) | EngineFailure::Unavailable => {
             WinReason::Abandonment
         }

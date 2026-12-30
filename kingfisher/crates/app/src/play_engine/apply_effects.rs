@@ -3,20 +3,18 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use kingfisher_domain::run_clock::Timestamp;
+use super::run_clock::Timestamp;
 use shakmaty::Color;
 
-use crate::run_engine::SearchEnd;
+use crate::run_engine::{BestMove, SearchEnd};
 use crate::run_jobs::Cancel;
 
 use super::choose_book_move::{polyglot_book_moves, select_weighted};
 use super::describe_game::{
-    BackgroundEvent, BookFault, BookReply, EngineFailure, EngineReply, GameState, GameUpdate,
-    SearchToken,
+    BackgroundEvent, BookFault, BookReply, EngineFailure, EngineReply, GameUpdate, SearchToken,
 };
 use super::error::PlayError;
 use super::play_game::{PendingBook, PlayGame};
-use super::run_engine_worker::EngineWorker;
 use super::run_game::{BookQuery, CoreResult, Effect, StartSearch};
 
 impl PlayGame {
@@ -74,15 +72,19 @@ impl PlayGame {
         let position = query.position;
         let runtime = self.runtime.clone();
         let token = start.token;
-        let updates = self
-            .book_slot
-            .start_blocking(&runtime, move |cancel, reporter| {
-                let result = polyglot_book_moves(&path, &position, &*books);
-                if !cancel.is_cancelled() {
-                    reporter.report(BookReply { token, result });
-                }
-            });
-        self.book_updates = Some(updates);
+        let events = self.events.clone();
+        drop(
+            self.book_slot
+                .start_blocking(&runtime, move |cancel, reporter| {
+                    let result = polyglot_book_moves(&path, &position, &*books);
+                    if !cancel.is_cancelled()
+                        && let Some(events) = events
+                    {
+                        let _sent = events.send(BackgroundEvent::Book(BookReply { token, result }));
+                    }
+                    drop(reporter);
+                }),
+        );
         self.book_pending = Some(PendingBook {
             token,
             side: start.side,
@@ -104,7 +106,6 @@ impl PlayGame {
             .is_some_and(|pending| pending.token == token);
         if matches_book {
             self.book_slot.cancel();
-            self.book_updates = None;
             self.book_pending = None;
         }
     }
@@ -127,27 +128,6 @@ impl PlayGame {
         )
     }
 
-    pub(super) async fn next_background_impl(&mut self) -> Option<BackgroundEvent> {
-        let active = matches!(
-            self.core.state(),
-            GameState::EngineThinking { paused: None, .. }
-        );
-        if !active && self.book_updates.is_none() {
-            return None;
-        }
-        let Self {
-            book_updates,
-            white_worker,
-            black_worker,
-            ..
-        } = self;
-        tokio::select! {
-            reply = next_book(book_updates) => Some(BackgroundEvent::Book(reply)),
-            reply = next_worker(white_worker) => Some(BackgroundEvent::Engine(reply)),
-            reply = next_worker(black_worker) => Some(BackgroundEvent::Engine(reply)),
-        }
-    }
-
     pub(super) fn apply_background_impl(
         &mut self,
         event: BackgroundEvent,
@@ -164,7 +144,6 @@ impl PlayGame {
         reply: BookReply,
         now: Timestamp,
     ) -> Result<GameUpdate, PlayError> {
-        self.book_updates = None;
         let Some(pending) = self
             .book_pending
             .take()
@@ -208,7 +187,7 @@ impl PlayGame {
                 side: pending.side,
                 token: pending.token,
                 result: Ok(SearchEnd {
-                    best_move: Some(mv),
+                    best_move: BestMove::Move(mv),
                     ponder: None,
                 }),
             },
@@ -230,25 +209,5 @@ impl PlayGame {
         }
         let result = self.core.engine_reply(reply, now)?;
         self.process_core_result(result, now)
-    }
-}
-
-async fn next_book(updates: &mut Option<crate::run_jobs::Updates<BookReply>>) -> BookReply {
-    match updates {
-        Some(updates) => match updates.next().await {
-            Some(reply) => reply,
-            None => std::future::pending().await,
-        },
-        None => std::future::pending().await,
-    }
-}
-
-async fn next_worker(worker: &mut Option<EngineWorker>) -> EngineReply {
-    match worker {
-        Some(worker) => match worker.updates.next().await {
-            Some(reply) => reply,
-            None => std::future::pending().await,
-        },
-        None => std::future::pending().await,
     }
 }

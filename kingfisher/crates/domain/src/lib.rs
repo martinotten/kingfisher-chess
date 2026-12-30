@@ -8,6 +8,5 @@ pub mod parse_pgn;
 pub mod position_score;
 pub mod rate_moves;
 pub mod read_comment;
-pub mod run_clock;
 pub mod schedule_review;
 pub mod write_pgn;

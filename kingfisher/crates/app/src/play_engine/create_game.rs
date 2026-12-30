@@ -12,6 +12,7 @@ use crate::run_jobs::Cancel;
 use super::choose_book_start::list_book_starts;
 use super::choose_random::RandomSource;
 use super::create_start;
+use super::describe_game::BackgroundEvent;
 use super::describe_setup::{SidePlayer, StartChoice};
 use super::error::{BookError, PlayError, SetupError, SetupField, SetupProblem};
 use super::port::OpeningBookFiles;
@@ -20,6 +21,7 @@ use super::run_engine_worker::{
     EngineWorker, WorkerSetup, close_session_bounded, launch_configured,
 };
 use super::run_game::GameCore;
+use tokio::sync::mpsc::UnboundedSender;
 
 pub(super) struct Launched {
     pub(super) white: Option<Box<dyn EngineSession>>,
@@ -30,6 +32,7 @@ pub(super) struct WorkerSpawn<'a> {
     pub(super) core: &'a GameCore,
     pub(super) launcher: &'a Arc<dyn EngineLauncher>,
     pub(super) runtime: &'a Handle,
+    pub(super) events: &'a UnboundedSender<BackgroundEvent>,
 }
 
 impl WorkerSpawn<'_> {
@@ -50,6 +53,7 @@ impl WorkerSpawn<'_> {
                 binary: engine.binary.clone(),
                 options: engine.options.clone(),
                 session,
+                events: self.events.clone(),
             },
         ))
     }

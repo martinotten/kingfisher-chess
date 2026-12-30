@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
+use super::run_clock::{Millis, Period, TimeControl};
 use kingfisher_domain::game_tree::StartPosition;
-use kingfisher_domain::run_clock::{Millis, Period, TimeControl};
 use serde::{Deserialize, Serialize};
 
 use crate::remember_choice::{Choice, ChoiceStore, StoreError};

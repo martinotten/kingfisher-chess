@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
+use super::run_clock::{Millis, Period, TimeControl};
 use kingfisher_domain::edit_tree::Edit;
 use kingfisher_domain::game_tree::{NodeId, Outcome};
 use kingfisher_domain::read_comment::set_clock;
-use kingfisher_domain::run_clock::{Millis, Period, TimeControl};
 
 use super::describe_game::{GameResult, WinReason};
 use super::error::PlayError;

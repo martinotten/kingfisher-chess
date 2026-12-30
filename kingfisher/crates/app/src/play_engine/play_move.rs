@@ -1,16 +1,27 @@
 //! Player moves, engine replies, premoves and the per-move pipeline.
 
-use kingfisher_domain::run_clock::{ClockError, ClockTimes, Millis, Timestamp};
+use super::run_clock::{ClockError, ClockTimes, Millis, Timestamp};
 use shakmaty::san::SanPlus;
 use shakmaty::uci::UciMove;
 use shakmaty::{Color, Move, Position};
 
 use super::check_game_end::key_of;
 use super::describe_game::{EngineFailure, EngineReply, GameEvent, GameState};
+use crate::run_engine::BestMove;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MoveEnd {
+    Continue,
+    Ended,
+}
 use super::error::PlayError;
 use super::run_game::{CoreResult, GameCore, Premove};
 
 impl GameCore {
+    pub(super) fn premove(&self) -> Option<UciMove> {
+        self.premove.map(|premove| premove.mv)
+    }
+
     pub(super) fn player_move(
         &mut self,
         mv: Move,
@@ -29,14 +40,13 @@ impl GameCore {
         }
         let mut out = CoreResult::new();
         if self.flag_fallen(now) {
-            self.end_on_timeout(&mut out)?;
+            self.end_on_timeout(now, &mut out)?;
             return Ok(out);
         }
         if !self.position.is_legal(mv) {
             return Err(PlayError::IllegalMove);
         }
-        let ended = self.play_legal_move(mv, now, &mut out)?;
-        if !ended {
+        if self.play_legal_move(mv, now, &mut out)? == MoveEnd::Continue {
             self.resolve_premove_and_turn(now, &mut out)?;
         }
         Ok(out)
@@ -54,23 +64,32 @@ impl GameCore {
         let mut out = CoreResult::new();
         if self.flag_fallen(now) {
             self.active_token = None;
-            self.end_on_timeout(&mut out)?;
+            self.end_on_timeout(now, &mut out)?;
             return Ok(out);
         }
         self.active_token = None;
         match reply.result {
             Ok(end) => match end.best_move {
-                Some(mv) if self.position.is_legal(mv) => {
-                    let ended = self.play_legal_move(mv, now, &mut out)?;
-                    if !ended {
+                BestMove::Move(mv) if self.position.is_legal(mv) => {
+                    if self.play_legal_move(mv, now, &mut out)? == MoveEnd::Continue {
                         self.resolve_premove_and_turn(now, &mut out)?;
                     }
                 }
-                Some(mv) => {
-                    let failed = self.fail_engine(side, EngineFailure::IllegalMove(mv), now);
+                BestMove::Move(mv) => {
+                    let failed = self.fail_engine(
+                        side,
+                        EngineFailure::IllegalMove {
+                            text: mv.to_string(),
+                        },
+                        now,
+                    );
                     out.events.extend(failed.events);
                 }
-                None => {
+                BestMove::Illegal { text } => {
+                    let failed = self.fail_engine(side, EngineFailure::IllegalMove { text }, now);
+                    out.events.extend(failed.events);
+                }
+                BestMove::None => {
                     let failed = self.fail_engine(side, EngineFailure::NoMove, now);
                     out.events.extend(failed.events);
                 }
@@ -88,12 +107,11 @@ impl GameCore {
         mv: Move,
         now: Timestamp,
         out: &mut CoreResult,
-    ) -> Result<bool, PlayError> {
+    ) -> Result<MoveEnd, PlayError> {
         let side = self.position.turn();
-        let at = self.effective_now(now);
-        let remaining = self.press_clock(side, at, out)?;
+        let remaining = self.press_clock(side, now, out)?;
         let Some(remaining) = remaining else {
-            return Ok(true);
+            return Ok(MoveEnd::Ended);
         };
         let mut next = self.position.clone();
         let san = SanPlus::from_move_and_play_unchecked(&mut next, mv).to_string();
@@ -104,21 +122,28 @@ impl GameCore {
         let node = self.play_tree_node(mv)?;
         self.set_move_clock(node, remaining)?;
         self.moves.push(super::run_game::MoveRecord { mv, node });
-        self.draw_offer = None;
+        if self.draw_offer.is_some_and(|offerer| offerer != side) {
+            self.draw_offer = None;
+        }
         out.events.push(GameEvent::MovePlayed { side, mv, san });
-        self.check_automatic_end(out)
+        if self.check_automatic_end(now, out)? {
+            Ok(MoveEnd::Ended)
+        } else {
+            Ok(MoveEnd::Continue)
+        }
     }
 
     fn press_clock(
         &mut self,
         side: Color,
-        at: Timestamp,
+        now: Timestamp,
         out: &mut CoreResult,
     ) -> Result<Option<Option<Millis>>, PlayError> {
+        let at = self.effective_now(now);
         match self.clock.press(side, at) {
             Ok(()) => Ok(Some(remaining_for(self.clock.remaining(at), side))),
             Err(ClockError::TimeExpired { .. }) => {
-                self.end_on_timeout(out)?;
+                self.end_on_timeout(now, out)?;
                 Ok(None)
             }
             Err(error) => Err(PlayError::Clock(error)),
@@ -130,12 +155,11 @@ impl GameCore {
         now: Timestamp,
         out: &mut CoreResult,
     ) -> Result<(), PlayError> {
-        if let Some(premove) = self.premove.take() {
-            let played =
-                premove.color == self.position.turn() && self.try_premove(premove.mv, now, out)?;
-            if played {
-                return Ok(());
-            }
+        if let Some(premove) = self.premove.take()
+            && premove.color == self.position.turn()
+            && self.try_premove(premove.mv, now, out)? == MoveEnd::Ended
+        {
+            return Ok(());
         }
         self.enter_turn(now, out);
         Ok(())
@@ -146,12 +170,12 @@ impl GameCore {
         premove: UciMove,
         now: Timestamp,
         out: &mut CoreResult,
-    ) -> Result<bool, PlayError> {
+    ) -> Result<MoveEnd, PlayError> {
         match premove.to_move(&self.position) {
             Ok(mv) => self.play_legal_move(mv, now, out),
             Err(_) => {
                 out.events.push(GameEvent::PremoveRejected { premove });
-                Ok(false)
+                Ok(MoveEnd::Continue)
             }
         }
     }
@@ -170,8 +194,12 @@ impl GameCore {
         if !matches!(premove, UciMove::Normal { .. }) {
             return Err(PlayError::InvalidPremove);
         }
+        let turn = self.position.turn();
+        if !self.is_engine(turn) || self.is_engine(!turn) {
+            return Err(PlayError::PremoveNotAllowed);
+        }
         self.premove = Some(Premove {
-            color: !self.position.turn(),
+            color: !turn,
             mv: premove,
         });
         Ok(CoreResult::new())
@@ -200,7 +228,7 @@ impl GameCore {
             _ => {}
         }
         if self.clock.flagged(self.effective_now(now)).is_some() {
-            self.end_on_timeout(&mut out)?;
+            self.end_on_timeout(now, &mut out)?;
         }
         Ok(out)
     }

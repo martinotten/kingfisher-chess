@@ -2,34 +2,31 @@
 
 use std::time::Duration;
 
-use kingfisher_domain::run_clock::{Millis, TimeControl, Timestamp};
+use super::run_clock::{Millis, TimeControl, Timestamp};
 use shakmaty::{Color, Position};
 
 use crate::run_engine::{Clock, MultiPv, SearchLimit, SearchRequest};
 
-use super::describe_setup::Strength;
+use super::describe_setup::{EnginePlayer, Strength};
 use super::run_game::GameCore;
 
 impl GameCore {
-    pub(super) fn build_search_request(&self, side: Color, now: Timestamp) -> SearchRequest {
+    pub(super) fn build_search_request(
+        &self,
+        side: Color,
+        engine: &EnginePlayer,
+        now: Timestamp,
+    ) -> SearchRequest {
         SearchRequest {
             position: self.start.position().clone(),
             moves: self.moves.iter().map(|record| record.mv).collect(),
             multipv: MultiPv::default(),
-            limit: self.search_limit(side, now),
+            limit: self.search_limit(side, engine, now),
         }
     }
 
-    fn search_limit(&self, side: Color, now: Timestamp) -> SearchLimit {
-        let player = match side {
-            Color::White => &self.setup.white.player,
-            Color::Black => &self.setup.black.player,
-        };
-        let strength = match player {
-            super::describe_setup::SidePlayer::Engine(engine) => engine.strength,
-            super::describe_setup::SidePlayer::Person => Strength::Depth(1),
-        };
-        match strength {
+    fn search_limit(&self, side: Color, engine: &EnginePlayer, now: Timestamp) -> SearchLimit {
+        match engine.strength {
             Strength::TimeControl => SearchLimit::Clock(self.clock_limit(side, now)),
             Strength::Depth(depth) => SearchLimit::Depth(depth),
             Strength::Nodes(nodes) => SearchLimit::Nodes(nodes),
@@ -45,8 +42,8 @@ impl GameCore {
         let (black_increment, black_moves_to_go) =
             active_period(&self.setup.black.clock, black_moves);
         let moves_to_go = match side {
-            Color::White => white_moves_to_go.or(black_moves_to_go),
-            Color::Black => black_moves_to_go.or(white_moves_to_go),
+            Color::White => white_moves_to_go,
+            Color::Black => black_moves_to_go,
         };
         Clock {
             white: times.white.map_or(Duration::ZERO, to_duration),

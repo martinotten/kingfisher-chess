@@ -6,11 +6,13 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 
+use super::describe_game::BackgroundEvent;
 use crate::run_engine::{
     EngineBinary, EngineError, EngineLauncher, EngineSession, LineSink, OptionValue, SearchEnd,
     SearchRequest,
 };
-use crate::run_jobs::{Cancel, JobSlot, Reporter, Updates};
+use crate::run_jobs::{Cancel, JobSlot, Reporter};
+use tokio::sync::mpsc::UnboundedSender;
 
 use super::describe_game::{EngineReply, SearchToken};
 use shakmaty::Color;
@@ -25,11 +27,11 @@ pub(super) struct WorkerSetup {
     pub(super) binary: EngineBinary,
     pub(super) options: Vec<OptionValue>,
     pub(super) session: Box<dyn EngineSession>,
+    pub(super) events: UnboundedSender<BackgroundEvent>,
 }
 
 /// A live engine worker owned by one game.
 pub(super) struct EngineWorker {
-    pub(super) updates: Updates<EngineReply>,
     commands: mpsc::UnboundedSender<EngineCommand>,
     closed: watch::Receiver<bool>,
     _slot: JobSlot<EngineReply>,
@@ -51,6 +53,7 @@ struct WorkerContext {
     launcher: Arc<dyn EngineLauncher>,
     binary: EngineBinary,
     options: Vec<OptionValue>,
+    events: UnboundedSender<BackgroundEvent>,
 }
 
 struct WorkerJob {
@@ -74,6 +77,7 @@ impl EngineWorker {
             binary,
             options,
             session,
+            events,
         } = setup;
         let (commands, commands_rx) = mpsc::unbounded_channel();
         let (closed_tx, closed) = watch::channel(false);
@@ -82,6 +86,7 @@ impl EngineWorker {
             launcher,
             binary,
             options,
+            events,
         };
         let job = WorkerJob {
             context,
@@ -90,11 +95,10 @@ impl EngineWorker {
             closed: closed_tx,
         };
         let mut slot = JobSlot::new();
-        let updates = slot.start(runtime, move |cancel, reporter| {
+        let _updates = slot.start(runtime, move |cancel, reporter| {
             run_worker(job, reporter, cancel)
         });
         Self {
-            updates,
             commands,
             closed,
             _slot: slot,
@@ -141,7 +145,15 @@ async fn run_worker(mut job: WorkerJob, reporter: Reporter<EngineReply>, cancel:
         };
         let outcome = handle_search(&mut job, *command, &cancel).await;
         if let Some(reply) = outcome.reply {
-            reporter.report(reply);
+            reporter.report(reply.clone());
+            if job
+                .context
+                .events
+                .send(BackgroundEvent::Engine(reply))
+                .is_err()
+            {
+                break;
+            }
         }
         if outcome.stop {
             break;

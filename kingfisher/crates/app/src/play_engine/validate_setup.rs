@@ -1,7 +1,7 @@
 //! Validating every field of a game setup before anything starts.
 
+use super::run_clock::{ChessClock, Millis, TimeControl, Timestamp};
 use kingfisher_domain::game_tree::StartPosition;
-use kingfisher_domain::run_clock::{ChessClock, Millis, TimeControl, Timestamp};
 use shakmaty::Color;
 
 use crate::run_engine::OptionValue;
@@ -11,15 +11,6 @@ use super::describe_setup::{
     BookFormat, EnginePlayer, GameSetup, SidePlayer, SideSetup, StartChoice, Strength,
 };
 use super::error::{SetupError, SetupField, SetupProblem};
-
-/// Checks a setup through the same validator as [`GameSetup::validate`].
-///
-/// # Errors
-///
-/// Returns a [`SetupError`] naming the first field that is invalid.
-pub fn validate(setup: &GameSetup) -> Result<(), SetupError> {
-    validate_setup(setup)
-}
 
 /// Checks all fields of `setup`, naming the first wrong one.
 pub(super) fn validate_setup(setup: &GameSetup) -> Result<(), SetupError> {
@@ -89,9 +80,7 @@ pub(super) fn validate_clock(field: SetupField, control: &TimeControl) -> Result
         .map_err(|problem| SetupError::new(field, SetupProblem::InvalidClock(problem)))
 }
 
-pub(super) fn validate_control(
-    control: &TimeControl,
-) -> Result<(), kingfisher_domain::run_clock::ClockError> {
+pub(super) fn validate_control(control: &TimeControl) -> Result<(), super::run_clock::ClockError> {
     ChessClock::start(
         control.clone(),
         TimeControl::Unlimited,

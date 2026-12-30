@@ -154,9 +154,12 @@ pub enum EngineFailure {
     /// The engine reported that the side to move has no move.
     #[error("the engine reported no move")]
     NoMove,
-    /// The engine returned a move that is not legal.
-    #[error("the engine returned an illegal move: {0}")]
-    IllegalMove(Move),
+    /// The engine returned a move token that is not legal, with the exact text.
+    #[error("the engine returned an illegal move: {text}")]
+    IllegalMove {
+        /// The token exactly as the engine printed it.
+        text: String,
+    },
     /// The engine process crashed, stayed silent or rejected an option.
     #[error(transparent)]
     Engine(#[from] EngineError),

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::error::SetupError;
-use kingfisher_domain::run_clock::{Millis, TimeControl};
+use super::run_clock::{Millis, TimeControl};
 use serde::{Deserialize, Serialize};
 
 /// How the two configured sides are assigned to White and Black.

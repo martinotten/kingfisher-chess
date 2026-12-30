@@ -1,7 +1,7 @@
 //! Taking moves back, restoring position, repetition, tree, clocks and turn.
 
+use super::run_clock::Timestamp;
 use kingfisher_domain::edit_tree::Edit;
-use kingfisher_domain::run_clock::Timestamp;
 use shakmaty::{Color, Position};
 
 use super::check_game_end::key_of;
@@ -31,6 +31,7 @@ impl GameCore {
         self.draw_offer = None;
         self.paused_at = None;
         self.clock_offset = 0;
+        self.frozen_clock = None;
         for record in removed.iter().rev() {
             self.edit(Edit::Delete(record.node))?;
         }
@@ -60,12 +61,10 @@ impl GameCore {
                 }
                 Ok(total.saturating_sub(target))
             }
-            Takeback::Last => {
-                let available = total.saturating_sub(self.prefix_plies);
-                let pair = wants_pair(self, human_colour(self));
-                let wanted = if pair { 2 } else { 1 };
-                Ok(wanted.min(available))
-            }
+            Takeback::Last => match human_colour(self) {
+                Some(person) => person_last_move(self, person, total),
+                None => Ok(1.min(total.saturating_sub(self.prefix_plies))),
+            },
         }
     }
 
@@ -95,9 +94,21 @@ fn human_colour(core: &GameCore) -> Option<Color> {
     }
 }
 
-fn wants_pair(core: &GameCore, human: Option<Color>) -> bool {
-    match human {
-        Some(colour) => core.position.turn() == colour,
-        None => false,
+fn person_last_move(core: &GameCore, person: Color, total: usize) -> Result<usize, PlayError> {
+    let start_turn = core.start.position().turn();
+    let Some(index) = (core.prefix_plies..total)
+        .rev()
+        .find(|index| mover_at(start_turn, *index) == person)
+    else {
+        return Err(PlayError::NothingToTakeBack);
+    };
+    Ok(total.saturating_sub(index))
+}
+
+fn mover_at(start_turn: Color, index: usize) -> Color {
+    if index.is_multiple_of(2) {
+        start_turn
+    } else {
+        !start_turn
     }
 }

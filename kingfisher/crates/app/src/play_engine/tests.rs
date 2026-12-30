@@ -8,18 +8,16 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use super::run_clock::{ChessClock, ClockError, Millis, Period, TimeControl, Timestamp};
 use futures_util::future::BoxFuture;
 use kingfisher_domain::game_tree::{StartPosition, Step};
-use kingfisher_domain::run_clock::{
-    ChessClock, ClockError, Millis, Period, TimeControl, Timestamp,
-};
 use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Color, Move, Position};
 
 use crate::remember_choice::{ChoiceStore, MemoryStore};
 use crate::run_engine::{
-    EngineBinary, EngineError, EngineLauncher, EngineSession, OptionValue, SearchEnd, SearchLimit,
-    SearchRequest,
+    BestMove, EngineBinary, EngineError, EngineLauncher, EngineSession, OptionValue, SearchEnd,
+    SearchLimit, SearchRequest,
 };
 use crate::run_jobs::Cancel;
 
@@ -74,6 +72,45 @@ impl rand::RngCore for FixedRandom {
     fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand::Error> {
         self.fill_bytes(dest);
         Ok(())
+    }
+}
+
+struct TestGame {
+    game: PlayGame,
+    events: GameEvents,
+}
+
+impl TestGame {
+    async fn start(setup: GameSetup, deps: PlayDeps, now: Timestamp) -> Result<Self, PlayError> {
+        let (game, events) = crate::play_engine::PlayGame::start(setup, deps, now).await?;
+        Ok(Self { game, events })
+    }
+
+    async fn prepare(setup: GameSetup, deps: PlayDeps) -> Result<Self, PlayError> {
+        let (game, events) = crate::play_engine::PlayGame::prepare(setup, deps).await?;
+        Ok(Self { game, events })
+    }
+
+    async fn next_background(&mut self) -> Option<BackgroundEvent> {
+        self.events.next().await
+    }
+
+    async fn close(self) {
+        self.game.close().await;
+    }
+}
+
+impl std::ops::Deref for TestGame {
+    type Target = PlayGame;
+
+    fn deref(&self) -> &Self::Target {
+        &self.game
+    }
+}
+
+impl std::ops::DerefMut for TestGame {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.game
     }
 }
 
@@ -1125,7 +1162,7 @@ impl EngineSession for FakeSession {
                     .searches
                     .pop_front()
                     .unwrap_or(FakeSearch::Immediate(Ok(SearchEnd {
-                        best_move: None,
+                        best_move: BestMove::None,
                         ponder: None,
                     })))
             };
@@ -1202,14 +1239,14 @@ fn deps(launcher: Arc<dyn EngineLauncher>, books: Arc<FakeBooks>, seed: u64) -> 
     )
 }
 
-async fn hvh_game(setup: GameSetup, now: Timestamp) -> PlayGame {
+async fn hvh_game(setup: GameSetup, now: Timestamp) -> TestGame {
     let deps = PlayDeps::new(
         Arc::new(NoopLauncher),
         Arc::new(FakeBooks::default()),
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    PlayGame::start(setup, deps, now).await.unwrap()
+    TestGame::start(setup, deps, now).await.unwrap()
 }
 
 fn tag(game: &PlayGame, name: &str) -> Option<String> {
@@ -1239,7 +1276,7 @@ async fn prepare_stays_in_setup_and_begin_starts_the_clock() {
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    let mut game = PlayGame::prepare(setup, deps).await.unwrap();
+    let mut game = TestGame::prepare(setup, deps).await.unwrap();
     assert_eq!(game.state(), &GameState::SettingUp);
     assert_eq!(game.claimable_draw(), None);
     assert_eq!(
@@ -1254,7 +1291,10 @@ async fn prepare_stays_in_setup_and_begin_starts_the_clock() {
         game.tick(Timestamp(1)),
         Err(PlayError::NotStarted)
     ));
-    assert!(matches!(game.abort(), Err(PlayError::NotStarted)));
+    assert!(matches!(
+        game.abort(Timestamp(0)),
+        Err(PlayError::NotStarted)
+    ));
     game.begin(Timestamp(100)).unwrap();
     assert_eq!(game.state(), &GameState::WhoseTurn(Color::White));
     assert!(matches!(
@@ -1368,7 +1408,7 @@ async fn movement_after_over_and_wrong_state_inputs_are_typed_errors() {
         game.tick(Timestamp(1_000)),
         Ok(ref update) if update.events.is_empty()
     ));
-    game.resign(Color::White).unwrap();
+    game.resign(Color::White, Timestamp(0)).unwrap();
     assert!(matches!(
         game.make_move(start_move("e2e4"), Timestamp(2_000)),
         Err(PlayError::GameOver)
@@ -1411,7 +1451,7 @@ async fn checkmate_stalemate_and_insufficient_material_end_the_game() {
     );
 }
 
-async fn hvh_game_begin(setup: &GameSetup) -> PlayGame {
+async fn hvh_game_begin(setup: &GameSetup) -> TestGame {
     let engine = NoopLauncher;
     let books = FakeBooks::default();
     let deps = PlayDeps::new(
@@ -1420,7 +1460,7 @@ async fn hvh_game_begin(setup: &GameSetup) -> PlayGame {
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    let mut game = PlayGame::prepare(setup.clone(), deps).await.unwrap();
+    let mut game = TestGame::prepare(setup.clone(), deps).await.unwrap();
     let _ = game.begin(Timestamp(0)).unwrap();
     game
 }
@@ -1436,10 +1476,10 @@ async fn threefold_and_fifty_move_draws_are_claimed_by_the_side_to_move() {
     assert_eq!(game.state(), &GameState::WhoseTurn(Color::White));
     assert_eq!(game.claimable_draw(), Some(DrawReason::ThreefoldRepetition));
     assert!(matches!(
-        game.claim_draw(Color::Black),
+        game.claim_draw(Color::Black, Timestamp(0)),
         Err(PlayError::NotSideToMove { side: Color::Black })
     ));
-    let update = game.claim_draw(Color::White).unwrap();
+    let update = game.claim_draw(Color::White, Timestamp(0)).unwrap();
     assert_eq!(
         update.events,
         vec![GameEvent::GameOver {
@@ -1456,7 +1496,7 @@ async fn threefold_and_fifty_move_draws_are_claimed_by_the_side_to_move() {
     )
     .unwrap();
     assert_eq!(game.claimable_draw(), Some(DrawReason::FiftyMoveRule));
-    game.claim_draw(Color::Black).unwrap();
+    game.claim_draw(Color::Black, Timestamp(0)).unwrap();
     assert_eq!(
         game.state(),
         &GameState::Over(GameResult::Draw(DrawReason::FiftyMoveRule))
@@ -1490,85 +1530,148 @@ async fn fivefold_and_seventy_five_move_draws_end_automatically() {
 #[tokio::test]
 async fn resignation_abort_and_draw_agreement_end_with_their_reasons() {
     let mut game = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
-    game.offer_draw(Color::White).unwrap();
+    game.offer_draw(Color::White, Timestamp(0)).unwrap();
     assert!(matches!(
-        game.offer_draw(Color::Black),
+        game.offer_draw(Color::Black, Timestamp(0)),
         Err(PlayError::DrawOfferPending)
     ));
     assert!(matches!(
-        game.accept_draw(Color::White),
+        game.accept_draw(Color::White, Timestamp(0)),
         Err(PlayError::CannotAcceptOwnDrawOffer)
     ));
-    game.accept_draw(Color::Black).unwrap();
+    game.accept_draw(Color::Black, Timestamp(0)).unwrap();
     assert_eq!(
         game.state(),
         &GameState::Over(GameResult::Draw(DrawReason::Agreement))
     );
     let mut game = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
     assert!(matches!(
-        game.accept_draw(Color::Black),
+        game.accept_draw(Color::Black, Timestamp(0)),
         Err(PlayError::NoDrawOffer)
     ));
-    game.resign(Color::Black).unwrap();
+    game.resign(Color::Black, Timestamp(0)).unwrap();
     assert_eq!(
         game.state(),
         &GameState::Over(GameResult::WhiteWins(WinReason::Resignation))
     );
     let mut game = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
-    game.abort().unwrap();
+    game.abort(Timestamp(0)).unwrap();
     assert_eq!(game.state(), &GameState::Over(GameResult::Aborted));
     assert_eq!(tag(&game, "Result").as_deref(), Some("*"));
     assert_eq!(tag(&game, "Termination").as_deref(), Some("Abandoned"));
 }
 
 #[tokio::test]
-async fn a_move_declines_a_pending_draw_offer() {
+async fn an_opponents_move_declines_a_pending_draw_offer() {
     let mut game = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
+    game.offer_draw(Color::White, Timestamp(0)).unwrap();
     play(&mut game, "e2e4", Timestamp(0));
-    game.offer_draw(Color::Black).unwrap();
     play(&mut game, "e7e5", Timestamp(0));
     assert!(matches!(
-        game.accept_draw(Color::White),
+        game.accept_draw(Color::White, Timestamp(0)),
         Err(PlayError::NoDrawOffer)
     ));
 }
 
 #[tokio::test]
 async fn premoves_play_after_the_opponent_move_and_illegal_ones_are_reported() {
-    let mut game = hvh_game(hvh_setup(timed(60_000, 1_000)), Timestamp(0)).await;
+    let engine = FakeEngine::new();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    engine.push_search(FakeSearch::Wait(rx));
+    engine.push_search(FakeSearch::WaitCancel(Ok(search_end(None))));
+    let setup = game_setup(
+        engine_side("Engine", Strength::Depth(5), timed(60_000, 1_000)),
+        human_side("Human", timed(60_000, 1_000)),
+    );
+    let mut game = TestGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    engine.wait_searches(1).await;
     game.set_premove(uci("e7e5")).unwrap();
     assert_eq!(game.premove(), Some(uci("e7e5")));
-    let update = game.make_move(start_move("e2e4"), Timestamp(100)).unwrap();
-    assert_eq!(update.events.len(), 2);
-    assert_eq!(game.state(), &GameState::WhoseTurn(Color::White));
-    assert_eq!(game.premove(), None);
-    let tree = game.tree();
-    assert_eq!(tree.main_line().count(), 3);
-    assert_eq!(game.clock_times(Timestamp(100)).black, Some(Millis(61_000)));
-    game.set_premove(uci("e7e4")).unwrap();
-    let update = game.make_move(start_move("d2d4"), Timestamp(200)).unwrap();
+    tx.send(Ok(search_end(Some(start_move("e2e4"))))).unwrap();
+    let event = game.next_background().await.unwrap();
+    let update = game.apply_background(event, Timestamp(100)).unwrap();
     assert_eq!(
         update.events,
         vec![
             GameEvent::MovePlayed {
                 side: Color::White,
-                mv: start_move("d2d4"),
-                san: "d4".into(),
+                mv: start_move("e2e4"),
+                san: "e4".into(),
+            },
+            GameEvent::MovePlayed {
+                side: Color::Black,
+                mv: move_at(
+                    "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+                    "e7e5"
+                ),
+                san: "e5".into(),
+            },
+        ]
+    );
+    assert_eq!(game.premove(), None);
+    assert_eq!(game.tree().main_line().count(), 3);
+    assert_eq!(game.clock_times(Timestamp(100)).black, Some(Millis(61_000)));
+    assert!(matches!(
+        game.state(),
+        GameState::EngineThinking {
+            side: Color::White,
+            paused: None
+        }
+    ));
+    game.set_premove(uci("d7d5")).unwrap();
+    game.cancel_premove().unwrap();
+    assert_eq!(game.premove(), None);
+    game.close().await;
+}
+
+#[tokio::test]
+async fn an_illegal_premove_is_rejected_and_can_be_cancelled() {
+    let engine = FakeEngine::new();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    engine.push_search(FakeSearch::Wait(rx));
+    engine.push_search(FakeSearch::WaitCancel(Ok(search_end(None))));
+    let setup = game_setup(
+        engine_side("Engine", Strength::Depth(5), timed(60_000, 1_000)),
+        human_side("Human", timed(60_000, 1_000)),
+    );
+    let mut game = TestGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    engine.wait_searches(1).await;
+    game.set_premove(uci("d7d4")).unwrap();
+    tx.send(Ok(search_end(Some(start_move("e2e4"))))).unwrap();
+    let event = game.next_background().await.unwrap();
+    let update = game.apply_background(event, Timestamp(100)).unwrap();
+    assert_eq!(
+        update.events,
+        vec![
+            GameEvent::MovePlayed {
+                side: Color::White,
+                mv: start_move("e2e4"),
+                san: "e4".into(),
             },
             GameEvent::PremoveRejected {
-                premove: uci("e7e4")
+                premove: uci("d7d4"),
             },
         ]
     );
     assert_eq!(game.state(), &GameState::WhoseTurn(Color::Black));
     assert!(matches!(game.cancel_premove(), Err(PlayError::NoPremove)));
-    game.set_premove(uci("e7e5")).unwrap();
-    game.cancel_premove().unwrap();
-    assert_eq!(game.premove(), None);
     assert!(matches!(
         game.set_premove(UciMove::Null),
         Err(PlayError::InvalidPremove)
     ));
+    game.close().await;
 }
 
 #[tokio::test]
@@ -1658,7 +1761,7 @@ async fn a_book_start_keeps_its_prefix_through_takeback() {
     let mut setup = hvh_setup(timed(60_000, 0));
     setup.start = StartChoice::OpeningBook;
     setup.book = Some(book_setup("book.pgn", 40));
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         deps(Arc::new(NoopLauncher), Arc::new(books), 3),
         Timestamp(0),
@@ -1698,7 +1801,10 @@ async fn a_book_start_keeps_its_prefix_through_takeback() {
 
 fn search_end(best: Option<Move>) -> SearchEnd {
     SearchEnd {
-        best_move: best,
+        best_move: match best {
+            Some(mv) => BestMove::Move(mv),
+            None => BestMove::None,
+        },
         ponder: None,
     }
 }
@@ -1735,7 +1841,7 @@ async fn engine_search_uses_strength_and_clock_and_reply_plays_move() {
         name: "Threads".into(),
         value: 2,
     }]);
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -1802,7 +1908,7 @@ async fn engine_strength_depth_nodes_and_movetime_map_to_search_limits() {
             engine_side("Engine", strength, TimeControl::Unlimited),
             human_side("Human", TimeControl::Unlimited),
         );
-        let game = PlayGame::start(
+        let game = TestGame::start(
             setup,
             engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
             Timestamp(0),
@@ -1827,14 +1933,14 @@ async fn engine_strength_depth_nodes_and_movetime_map_to_search_limits() {
 async fn engine_no_move_pauses_and_ending_records_illegal_move() {
     let engine = FakeEngine::new();
     engine.push_search(FakeSearch::Immediate(Ok(SearchEnd {
-        best_move: None,
+        best_move: BestMove::None,
         ponder: None,
     })));
     let setup = game_setup(
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -1881,14 +1987,14 @@ async fn engine_no_move_pauses_and_ending_records_illegal_move() {
 async fn engine_reply_while_paused_is_rejected() {
     let engine = FakeEngine::new();
     engine.push_search(FakeSearch::Immediate(Ok(SearchEnd {
-        best_move: None,
+        best_move: BestMove::None,
         ponder: None,
     })));
     let setup = game_setup(
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -1911,7 +2017,7 @@ async fn engine_reply_while_paused_is_rejected() {
 async fn engine_failure_restart_plays_on_and_later_silence_can_end() {
     let engine = FakeEngine::new();
     engine.push_search(FakeSearch::Immediate(Ok(SearchEnd {
-        best_move: None,
+        best_move: BestMove::None,
         ponder: None,
     })));
     engine.push_search(FakeSearch::Immediate(Ok(search_end(Some(start_move(
@@ -1922,7 +2028,7 @@ async fn engine_failure_restart_plays_on_and_later_silence_can_end() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -1962,21 +2068,19 @@ async fn engine_failure_restart_plays_on_and_later_silence_can_end() {
 }
 
 #[tokio::test]
-async fn engine_illegal_move_pauses_and_ending_records_rules_infraction() {
-    let illegal = Move::Normal {
-        role: shakmaty::Role::Pawn,
-        from: shakmaty::Square::E2,
-        capture: None,
-        to: shakmaty::Square::E5,
-        promotion: None,
-    };
+async fn engine_illegal_move_text_pauses_and_ending_records_rules_infraction() {
     let engine = FakeEngine::new();
-    engine.push_search(FakeSearch::Immediate(Ok(search_end(Some(illegal)))));
+    engine.push_search(FakeSearch::Immediate(Ok(SearchEnd {
+        best_move: BestMove::Illegal {
+            text: "e2e5".into(),
+        },
+        ponder: None,
+    })));
     let setup = game_setup(
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -1989,8 +2093,8 @@ async fn engine_illegal_move_pauses_and_ending_records_rules_infraction() {
         update.events.as_slice(),
         [GameEvent::EngineFailed {
             side: Color::White,
-            failure: EngineFailure::IllegalMove(mv)
-        }] if *mv == illegal
+            failure: EngineFailure::IllegalMove { text }
+        }] if text == "e2e5"
     ));
     let update = game
         .resolve_engine_failure(EngineFailureChoice::End, Timestamp(100))
@@ -2013,7 +2117,7 @@ async fn engine_move_at_the_flag_deadline_times_out_without_moving() {
         engine_side("Engine", Strength::TimeControl, timed(1_000, 0)),
         human_side("Human", timed(1_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -2048,7 +2152,7 @@ async fn clock_tick_timeout_cancels_the_running_engine_search() {
         engine_side("Engine", Strength::TimeControl, timed(1_000, 0)),
         human_side("Human", timed(1_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -2085,7 +2189,7 @@ async fn takeback_while_engine_thinks_cancels_and_discards_the_old_reply() {
         human_side("Human", timed(10_000, 0)),
         engine_side("Engine", Strength::Depth(5), timed(10_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -2133,7 +2237,7 @@ async fn engine_failure_freezes_and_resumes_the_clock() {
         engine_side("Engine", Strength::TimeControl, timed(1_000, 0)),
         human_side("Human", timed(1_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -2175,7 +2279,7 @@ async fn crashed_engine_restarts_with_a_new_session_and_succeeds() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -2205,7 +2309,7 @@ async fn restart_launch_failure_pauses_again_until_the_game_is_ended() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -2250,7 +2354,7 @@ async fn premove_after_an_engine_reply_starts_the_next_search() {
         human_side("Human", timed(60_000, 0)),
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -2295,7 +2399,7 @@ async fn an_illegal_premove_after_an_engine_move_is_reported() {
         human_side("Human", timed(60_000, 0)),
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -2338,7 +2442,7 @@ async fn polyglot_book_plays_an_engine_move_without_starting_a_search() {
         human_side("Human", timed(60_000, 0)),
     );
     setup.book = Some(book_setup("book.bin", 1));
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(books), 7),
         Timestamp(0),
@@ -2382,7 +2486,7 @@ async fn polyglot_book_chains_until_the_ply_limit_then_searches() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
     );
     setup.book = Some(book_setup("book.bin", 2));
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(books), 7),
         Timestamp(0),
@@ -2412,7 +2516,7 @@ async fn broken_polyglot_book_pauses_the_engine_move() {
         human_side("Human", timed(60_000, 0)),
     );
     setup.book = Some(book_setup("book.bin", 5));
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(books), 7),
         Timestamp(0),
@@ -2451,7 +2555,7 @@ async fn illegal_polyglot_move_pauses_and_can_end_the_game() {
         human_side("Human", timed(60_000, 0)),
     );
     setup.book = Some(book_setup("book.bin", 5));
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(books), 7),
         Timestamp(0),
@@ -2487,7 +2591,7 @@ async fn engine_start_configure_failures_name_the_side_and_close_sessions() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let error = PlayGame::start(
+    let error = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -2510,7 +2614,7 @@ async fn engine_start_configure_failures_name_the_side_and_close_sessions() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
     );
-    let error = PlayGame::start(
+    let error = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -2542,14 +2646,14 @@ async fn closing_one_game_stops_its_engine_without_touching_another() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let game_a = PlayGame::start(
+    let game_a = TestGame::start(
         setup.clone(),
         engine_deps(&engine_a, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
     )
     .await
     .unwrap();
-    let mut game_b = PlayGame::start(
+    let mut game_b = TestGame::start(
         setup,
         engine_deps(&engine_b, Arc::new(FakeBooks::default()), 8),
         Timestamp(0),
@@ -2586,7 +2690,7 @@ async fn closing_a_game_with_a_hanging_engine_close_stays_bounded() {
         human_side("Human", timed(60_000, 0)),
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
     );
-    let game = PlayGame::start(
+    let game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -2799,12 +2903,12 @@ fn engine_option_with_empty_or_control_name_is_rejected() {
 }
 
 #[test]
-fn public_validate_wrapper_reports_valid_and_invalid_setups() {
+fn setup_validate_method_reports_valid_and_invalid_setups() {
     let setup = hvh_setup(timed(60_000, 0));
-    assert!(super::validate(&setup).is_ok());
+    assert!(setup.validate().is_ok());
     let mut bad = setup;
     bad.date.clear();
-    assert_eq!(super::validate(&bad).unwrap_err().field, SetupField::Date);
+    assert_eq!(bad.validate().unwrap_err().field, SetupField::Date);
 }
 
 #[test]
@@ -2949,25 +3053,25 @@ fn assert_over_turn_errors(game: &mut PlayGame) {
     ));
     assert!(matches!(game.cancel_premove(), Err(PlayError::GameOver)));
     assert!(matches!(
-        game.offer_draw(Color::White),
+        game.offer_draw(Color::White, Timestamp(0)),
         Err(PlayError::GameOver)
     ));
 }
 
 fn assert_over_result_errors(game: &mut PlayGame) {
     assert!(matches!(
-        game.accept_draw(Color::White),
+        game.accept_draw(Color::White, Timestamp(0)),
         Err(PlayError::GameOver)
     ));
     assert!(matches!(
-        game.claim_draw(Color::White),
+        game.claim_draw(Color::White, Timestamp(0)),
         Err(PlayError::GameOver)
     ));
     assert!(matches!(
-        game.resign(Color::White),
+        game.resign(Color::White, Timestamp(0)),
         Err(PlayError::GameOver)
     ));
-    assert!(matches!(game.abort(), Err(PlayError::GameOver)));
+    assert!(matches!(game.abort(Timestamp(0)), Err(PlayError::GameOver)));
 }
 
 #[tokio::test]
@@ -2977,7 +3081,7 @@ async fn engine_without_a_worker_pauses_and_all_wrong_inputs_fail() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let mut game = PlayGame::prepare(
+    let mut game = TestGame::prepare(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
     )
@@ -3034,7 +3138,7 @@ async fn engine_replies_in_wrong_game_states_are_rejected() {
         ),
         Err(PlayError::NotEngineTurn)
     ));
-    noop.resign(Color::White).unwrap();
+    noop.resign(Color::White, Timestamp(0)).unwrap();
     assert!(matches!(
         noop.apply_background(
             wrong_engine_reply(SearchToken::new(1), Color::White),
@@ -3047,7 +3151,7 @@ async fn engine_replies_in_wrong_game_states_are_rejected() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let mut setup_game = PlayGame::prepare(
+    let mut setup_game = TestGame::prepare(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
     )
@@ -3070,7 +3174,7 @@ async fn engine_replies_with_the_wrong_side_or_token_are_stale() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -3096,27 +3200,55 @@ async fn engine_replies_with_the_wrong_side_or_token_are_stale() {
 #[tokio::test]
 async fn premove_can_deliver_checkmate_and_stop_the_game() {
     let fen = "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR w KQkq - 0 1";
-    let mut setup = hvh_setup(timed(60_000, 0));
+    let engine = FakeEngine::new();
+    engine.push_search(FakeSearch::Immediate(Ok(search_end(Some(move_at(
+        fen, "a2a3",
+    ))))));
+    let mut setup = game_setup(
+        engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
+        human_side("Human", timed(60_000, 0)),
+    );
     setup.start = StartChoice::Fen(fen.into());
-    let mut game = hvh_game(setup, Timestamp(0)).await;
+    let mut game = TestGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    engine.wait_searches(1).await;
     game.set_premove(uci("d8h4")).unwrap();
-    play(&mut game, "a2a3", Timestamp(100));
+    let event = game.next_background().await.unwrap();
+    game.apply_background(event, Timestamp(100)).unwrap();
     assert_eq!(
         game.state(),
         &GameState::Over(GameResult::BlackWins(WinReason::Checkmate))
     );
     assert_eq!(game.tree().main_line().count(), 3);
+    game.close().await;
 }
 
 #[tokio::test]
 async fn premove_timeout_wins_for_the_side_that_moved() {
+    let engine = FakeEngine::new();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    engine.push_search(FakeSearch::Wait(rx));
     let setup = game_setup(
-        human_side("White", timed(1_000, 0)),
-        human_side("Black", timed(0, 1)),
+        engine_side("Engine", Strength::Depth(5), timed(1_000, 0)),
+        human_side("Human", timed(0, 1)),
     );
-    let mut game = hvh_game(setup, Timestamp(0)).await;
+    let mut game = TestGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    engine.wait_searches(1).await;
     game.set_premove(uci("e7e5")).unwrap();
-    let update = game.make_move(start_move("e2e4"), Timestamp(100)).unwrap();
+    tx.send(Ok(search_end(Some(start_move("e2e4"))))).unwrap();
+    let event = game.next_background().await.unwrap();
+    let update = game.apply_background(event, Timestamp(100)).unwrap();
     assert_eq!(
         update.events,
         vec![
@@ -3131,6 +3263,7 @@ async fn premove_timeout_wins_for_the_side_that_moved() {
         ]
     );
     assert_eq!(game.tree().main_line().count(), 2);
+    game.close().await;
 }
 
 #[tokio::test]
@@ -3153,10 +3286,10 @@ async fn clock_press_from_the_wrong_side_is_a_typed_error() {
 async fn a_claim_without_a_claimable_draw_is_rejected() {
     let mut game = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
     assert!(matches!(
-        game.claim_draw(Color::White),
+        game.claim_draw(Color::White, Timestamp(0)),
         Err(PlayError::DrawNotClaimable)
     ));
-    game.resign(Color::White).unwrap();
+    game.resign(Color::White, Timestamp(0)).unwrap();
     assert_eq!(game.claimable_draw(), None);
 }
 
@@ -3214,7 +3347,7 @@ async fn invalid_core_setup_and_prefix_moves_are_reported() {
 #[tokio::test]
 async fn begin_with_an_invalid_clock_is_a_setup_error() {
     let setup = hvh_setup(timed(60_000, 0));
-    let mut game = PlayGame::prepare(
+    let mut game = TestGame::prepare(
         setup,
         PlayDeps::new(
             Arc::new(NoopLauncher),
@@ -3303,7 +3436,7 @@ async fn book_error_at_the_flag_deadline_times_out() {
         human_side("Human", timed(1_000, 0)),
     );
     setup.book = Some(book_setup("book.bin", 5));
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(books), 7),
         Timestamp(0),
@@ -3336,7 +3469,7 @@ async fn human_black_takeback_against_a_white_engine_removes_one_ply() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -3366,7 +3499,7 @@ async fn dropping_a_game_cancels_its_engine_job_and_closes_the_session() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let game = PlayGame::start(
+    let game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -3426,7 +3559,7 @@ async fn takeback_cancels_a_pending_book_lookup() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
     );
     setup.book = Some(book_setup("book.bin", 5));
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         PlayDeps::new(
             engine.arc(),
@@ -3447,7 +3580,6 @@ async fn takeback_cancels_a_pending_book_lookup() {
 #[tokio::test]
 async fn book_reply_without_a_pending_lookup_is_stale() {
     let mut game = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
-    assert!(game.next_background().await.is_none());
     let event = BackgroundEvent::Book(BookReply {
         token: SearchToken::new(1),
         result: Ok(Vec::new()),
@@ -3470,7 +3602,7 @@ async fn an_empty_polyglot_result_falls_back_to_the_engine() {
         human_side("Human", timed(60_000, 0)),
     );
     setup.book = Some(book_setup("book.bin", 5));
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(books), 7),
         Timestamp(0),
@@ -3496,7 +3628,7 @@ async fn engine_search_cancelled_with_error_closes_its_session() {
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
         human_side("Human", timed(60_000, 0)),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -3504,7 +3636,7 @@ async fn engine_search_cancelled_with_error_closes_its_session() {
     .await
     .unwrap();
     engine.wait_searches(1).await;
-    game.resign(Color::White).unwrap();
+    game.resign(Color::White, Timestamp(0)).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(1), async {
         while engine.closed_count() == 0 {
             tokio::task::yield_now().await;
@@ -3540,7 +3672,7 @@ async fn black_engine_clock_request_uses_periods_and_move_counts() {
         human_side("White", timed(30_000, 0)),
         engine_side("Engine", Strength::TimeControl, black_clock),
     );
-    let mut game = PlayGame::start(
+    let mut game = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -3597,13 +3729,6 @@ fn active_period_handles_limits_open_ended_and_exhausted_controls() {
 }
 
 #[tokio::test]
-async fn person_fallback_search_request_uses_depth_one() {
-    let game = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
-    let request = game.core.build_search_request(Color::White, Timestamp(0));
-    assert!(matches!(request.limit, SearchLimit::Depth(1)));
-}
-
-#[tokio::test]
 async fn black_engine_launch_failure_with_a_human_white_has_no_session_to_close() {
     let engine = FakeEngine::new();
     engine.push_launch(Err(EngineError::NotFound(PathBuf::from("/missing"))));
@@ -3611,7 +3736,7 @@ async fn black_engine_launch_failure_with_a_human_white_has_no_session_to_close(
         human_side("Human", timed(60_000, 0)),
         engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
     );
-    let error = PlayGame::start(
+    let error = TestGame::start(
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
@@ -3665,7 +3790,7 @@ async fn empty_book_fallback_without_a_worker_reports_unavailable() {
         human_side("Human", timed(60_000, 0)),
     );
     setup.book = Some(book_setup("book.bin", 5));
-    let mut game = PlayGame::prepare(setup, engine_deps(&engine, Arc::new(books), 7))
+    let mut game = TestGame::prepare(setup, engine_deps(&engine, Arc::new(books), 7))
         .await
         .unwrap();
     game.white_worker = None;
@@ -3678,6 +3803,302 @@ async fn empty_book_fallback_without_a_worker_reports_unavailable() {
             failure: EngineFailure::Unavailable,
             ..
         }]
+    ));
+    game.close().await;
+}
+
+#[tokio::test]
+async fn premove_is_refused_on_own_turn_hvh_and_engine_vs_engine() {
+    let mut hvh = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
+    assert!(hvh.set_premove(uci("e7e5")).is_err());
+    let own_engine = FakeEngine::new();
+    let mut own_turn = TestGame::start(
+        game_setup(
+            human_side("Human", timed(60_000, 0)),
+            engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
+        ),
+        engine_deps(&own_engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    assert!(own_turn.set_premove(uci("e2e4")).is_err());
+    own_turn.close().await;
+    let engine = FakeEngine::new();
+    engine.push_search(FakeSearch::WaitCancel(Ok(search_end(None))));
+    engine.push_search(FakeSearch::WaitCancel(Ok(search_end(None))));
+    let game = TestGame::start(
+        game_setup(
+            engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
+            engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
+        ),
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    let mut game = game;
+    assert!(game.set_premove(uci("e2e4")).is_err());
+}
+
+#[tokio::test]
+async fn finished_game_freezes_the_clock() {
+    let mut game = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
+    game.tick(Timestamp(5_000)).unwrap();
+    game.resign(Color::White, Timestamp(5_000)).unwrap();
+    assert_eq!(
+        game.clock_times(Timestamp(5_000)),
+        game.clock_times(Timestamp(50_000))
+    );
+}
+
+#[tokio::test]
+async fn draw_offer_survives_the_offerers_own_move() {
+    let mut game = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
+    game.offer_draw(Color::White, Timestamp(0)).unwrap();
+    play(&mut game, "e2e4", Timestamp(10));
+    game.accept_draw(Color::Black, Timestamp(0)).unwrap();
+}
+
+#[tokio::test]
+async fn draw_offer_against_an_engine_is_refused() {
+    let engine = FakeEngine::new();
+    engine.push_search(FakeSearch::WaitCancel(Ok(search_end(None))));
+    let mut game = TestGame::start(
+        game_setup(
+            human_side("Human", timed(60_000, 0)),
+            engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
+        ),
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    assert!(game.offer_draw(Color::White, Timestamp(0)).is_err());
+    assert!(game.offer_draw(Color::Black, Timestamp(0)).is_err());
+    game.close().await;
+}
+
+#[tokio::test]
+async fn takeback_last_needs_a_person_move_against_an_engine() {
+    let engine = FakeEngine::new();
+    engine.push_search(FakeSearch::Immediate(Ok(search_end(Some(start_move(
+        "e2e4",
+    ))))));
+    let game = TestGame::start(
+        game_setup(
+            engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
+            human_side("Human", timed(60_000, 0)),
+        ),
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    let mut game = game;
+    let event = game.next_background().await.unwrap();
+    game.apply_background(event, Timestamp(10)).unwrap();
+    assert!(matches!(
+        game.take_back(Takeback::Last, Timestamp(20)),
+        Err(PlayError::NothingToTakeBack)
+    ));
+    game.close().await;
+}
+
+#[tokio::test]
+async fn black_clock_request_does_not_borrow_white_moves_to_go() {
+    let engine = FakeEngine::new();
+    let after_e4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+    engine.push_search(FakeSearch::WaitCancel(Ok(search_end(None))));
+    let white_clock = TimeControl::Timed(vec![
+        Period {
+            moves: Some(5),
+            time: Millis(30_000),
+            increment: Millis(0),
+        },
+        Period {
+            moves: None,
+            time: Millis(30_000),
+            increment: Millis(0),
+        },
+    ]);
+    let setup = game_setup(
+        human_side("White", white_clock),
+        engine_side("Engine", Strength::TimeControl, timed(10_000, 0)),
+    );
+    let mut game = TestGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    play(&mut game, "e2e4", Timestamp(0));
+    engine.wait_searches(1).await;
+    let SearchLimit::Clock(clock) = engine.requests().pop().unwrap().limit else {
+        panic!("clock limit expected");
+    };
+    assert_eq!(clock.moves_to_go, None);
+    let _ = after_e4;
+    game.close().await;
+}
+
+#[tokio::test]
+async fn the_event_stream_runs_beside_inputs_and_ends_on_close() {
+    let engine = FakeEngine::new();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    engine.push_search(FakeSearch::Wait(rx));
+    engine.push_search(FakeSearch::WaitCancel(Ok(search_end(None))));
+    let setup = game_setup(
+        human_side("Human", timed(60_000, 0)),
+        engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
+    );
+    let (mut game, mut events) = PlayGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    let waiter = tokio::spawn(async move {
+        let event = events.next().await;
+        (events, event)
+    });
+    tokio::task::yield_now().await;
+    play(&mut game, "e2e4", Timestamp(100));
+    game.set_premove(uci("g1f3")).unwrap();
+    engine.wait_searches(1).await;
+    let after_e4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+    tx.send(Ok(search_end(Some(move_at(after_e4, "e7e5")))))
+        .unwrap();
+    let (mut events, event) = waiter.await.unwrap();
+    let event = event.unwrap();
+    let update = game.apply_background(event, Timestamp(200)).unwrap();
+    assert_eq!(update.events.len(), 2);
+    assert!(matches!(
+        game.state(),
+        GameState::EngineThinking {
+            side: Color::Black,
+            paused: None
+        }
+    ));
+    game.close().await;
+    assert!(events.next().await.is_none());
+}
+
+#[tokio::test]
+async fn the_event_stream_ends_when_a_game_is_dropped() {
+    let TestGame { game, mut events } = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
+    drop(game);
+    assert!(events.next().await.is_none());
+}
+
+#[tokio::test]
+async fn actions_after_the_flag_fell_end_in_timeout() {
+    let mut offer = hvh_game(hvh_setup(timed(1_000, 0)), Timestamp(0)).await;
+    let update = offer.offer_draw(Color::White, Timestamp(1_000)).unwrap();
+    assert_eq!(
+        update.events,
+        vec![GameEvent::GameOver {
+            result: GameResult::BlackWins(WinReason::Timeout)
+        }]
+    );
+    let mut resign = hvh_game(hvh_setup(timed(1_000, 0)), Timestamp(0)).await;
+    resign.resign(Color::White, Timestamp(1_000)).unwrap();
+    assert_eq!(
+        resign.state(),
+        &GameState::Over(GameResult::BlackWins(WinReason::Timeout))
+    );
+    let mut abort = hvh_game(hvh_setup(timed(1_000, 0)), Timestamp(0)).await;
+    abort.abort(Timestamp(1_000)).unwrap();
+    assert_eq!(
+        abort.state(),
+        &GameState::Over(GameResult::BlackWins(WinReason::Timeout))
+    );
+    let mut accept = hvh_game(hvh_setup(timed(1_000, 0)), Timestamp(0)).await;
+    accept.offer_draw(Color::White, Timestamp(0)).unwrap();
+    accept.accept_draw(Color::Black, Timestamp(1_000)).unwrap();
+    assert_eq!(
+        accept.state(),
+        &GameState::Over(GameResult::BlackWins(WinReason::Timeout))
+    );
+    let mut claim = hvh_game(hvh_setup(timed(1_000, 0)), Timestamp(0)).await;
+    claim.claim_draw(Color::White, Timestamp(1_000)).unwrap();
+    assert_eq!(
+        claim.state(),
+        &GameState::Over(GameResult::BlackWins(WinReason::Timeout))
+    );
+}
+
+#[tokio::test]
+async fn black_takeback_removes_the_person_move_and_engine_answer() {
+    let engine = FakeEngine::new();
+    engine.push_search(FakeSearch::Immediate(Ok(search_end(Some(start_move(
+        "e2e4",
+    ))))));
+    let nf3 = move_at(
+        "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+        "g1f3",
+    );
+    engine.push_search(FakeSearch::Immediate(Ok(search_end(Some(nf3)))));
+    engine.push_search(FakeSearch::WaitCancel(Ok(search_end(None))));
+    let setup = game_setup(
+        engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
+        human_side("Human", timed(60_000, 0)),
+    );
+    let mut game = TestGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    let event = game.next_background().await.unwrap();
+    game.apply_background(event, Timestamp(10)).unwrap();
+    play(&mut game, "e7e5", Timestamp(20));
+    let event = game.next_background().await.unwrap();
+    game.apply_background(event, Timestamp(30)).unwrap();
+    assert_eq!(game.tree().main_line().count(), 4);
+    let update = game.take_back(Takeback::Last, Timestamp(40)).unwrap();
+    assert_eq!(
+        update.events,
+        vec![GameEvent::MoveTakenBack { plies_removed: 2 }]
+    );
+    assert_eq!(game.state(), &GameState::WhoseTurn(Color::Black));
+    assert_eq!(game.tree().main_line().count(), 2);
+    game.close().await;
+}
+
+#[tokio::test]
+async fn engine_move_object_that_is_illegal_in_the_position_pauses_with_text() {
+    let engine = FakeEngine::new();
+    let illegal = Move::Normal {
+        role: shakmaty::Role::Pawn,
+        from: shakmaty::Square::E2,
+        capture: None,
+        to: shakmaty::Square::E5,
+        promotion: None,
+    };
+    engine.push_search(FakeSearch::Immediate(Ok(search_end(Some(illegal)))));
+    let setup = game_setup(
+        engine_side("Engine", Strength::Depth(5), timed(60_000, 0)),
+        human_side("Human", timed(60_000, 0)),
+    );
+    let mut game = TestGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    let event = game.next_background().await.unwrap();
+    let update = game.apply_background(event, Timestamp(100)).unwrap();
+    assert!(matches!(
+        update.events.as_slice(),
+        [GameEvent::EngineFailed {
+            failure: EngineFailure::IllegalMove { text },
+            ..
+        }] if !text.is_empty()
     ));
     game.close().await;
 }

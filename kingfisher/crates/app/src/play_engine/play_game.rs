@@ -2,19 +2,21 @@
 
 use std::sync::Arc;
 
-use kingfisher_domain::run_clock::{ClockTimes, Timestamp};
+use super::run_clock::{ClockTimes, Timestamp};
 use shakmaty::uci::UciMove;
 use shakmaty::{Color, Move};
 use tokio::runtime::Handle;
 
 use crate::run_engine::{EngineLauncher, SearchRequest};
-use crate::run_jobs::{Cancel, JobSlot, Updates};
+use crate::run_jobs::{Cancel, JobSlot};
+use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::watch;
 
 use super::choose_random::RandomSource;
+use super::collect_events::GameEvents;
 use super::create_game::{WorkerSpawn, launch_sessions, prepare_start};
 use super::describe_game::{
-    BackgroundEvent, BookReply, DrawReason, EngineFailureChoice, GameState, GameUpdate,
-    SearchToken, Takeback,
+    BackgroundEvent, DrawReason, EngineFailureChoice, GameState, GameUpdate, SearchToken, Takeback,
 };
 use super::describe_setup::GameSetup;
 use super::error::PlayError;
@@ -60,10 +62,11 @@ pub struct PlayGame {
     pub(super) random: RandomSource,
     pub(super) white_worker: Option<EngineWorker>,
     pub(super) black_worker: Option<EngineWorker>,
-    pub(super) book_slot: JobSlot<BookReply>,
-    pub(super) book_updates: Option<Updates<BookReply>>,
+    pub(super) book_slot: JobSlot<()>,
     pub(super) book_pending: Option<PendingBook>,
     pub(super) active_cancel: Option<(SearchToken, Cancel)>,
+    pub(super) events: Option<UnboundedSender<BackgroundEvent>>,
+    pub(super) lifecycle: watch::Sender<bool>,
 }
 
 /// A book lookup waiting for its reply.
@@ -83,7 +86,10 @@ impl PlayGame {
     ///
     /// Returns a typed error naming the setup field, book failure or engine
     /// side that prevented the game from being prepared.
-    pub async fn prepare(setup: GameSetup, deps: PlayDeps) -> Result<Self, PlayError> {
+    pub async fn prepare(
+        setup: GameSetup,
+        deps: PlayDeps,
+    ) -> Result<(Self, GameEvents), PlayError> {
         setup.validate()?;
         let PlayDeps {
             launcher,
@@ -95,25 +101,33 @@ impl PlayGame {
         let content = prepare_start(&resolved, &runtime, Arc::clone(&books), &mut random).await?;
         let core = GameCore::new(resolved, content)?;
         let launched = launch_sessions(&core, &launcher).await?;
+        let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (lifecycle, lifecycle_rx) = tokio::sync::watch::channel(false);
         let spawn = WorkerSpawn {
             core: &core,
             launcher: &launcher,
             runtime: &runtime,
+            events: &events_tx,
         };
         let white_worker = spawn.optional(Color::White, launched.white);
         let black_worker = spawn.optional(Color::Black, launched.black);
-        Ok(Self {
-            core,
-            books,
-            runtime,
-            random,
-            white_worker,
-            black_worker,
-            book_slot: JobSlot::new(),
-            book_updates: None,
-            book_pending: None,
-            active_cancel: None,
-        })
+        let events = GameEvents::new(events_rx, lifecycle_rx);
+        Ok((
+            Self {
+                core,
+                books,
+                runtime,
+                random,
+                white_worker,
+                black_worker,
+                book_slot: JobSlot::new(),
+                book_pending: None,
+                active_cancel: None,
+                events: Some(events_tx),
+                lifecycle,
+            },
+            events,
+        ))
     }
 
     /// Prepares and begins a game with its clock running at `now`.
@@ -125,10 +139,10 @@ impl PlayGame {
         setup: GameSetup,
         deps: PlayDeps,
         now: Timestamp,
-    ) -> Result<Self, PlayError> {
-        let mut game = Self::prepare(setup, deps).await?;
+    ) -> Result<(Self, GameEvents), PlayError> {
+        let (mut game, events) = Self::prepare(setup, deps).await?;
         game.begin(now)?;
-        Ok(game)
+        Ok((game, events))
     }
 
     /// Starts the clock and enters the first turn.
@@ -218,9 +232,9 @@ impl PlayGame {
     /// # Errors
     ///
     /// Returns a typed error when the game is not active.
-    pub fn resign(&mut self, side: Color) -> Result<GameUpdate, PlayError> {
-        let result = self.core.resign(side)?;
-        self.process_core_result(result, Timestamp(0))
+    pub fn resign(&mut self, side: Color, now: Timestamp) -> Result<GameUpdate, PlayError> {
+        let result = self.core.resign(side, now)?;
+        self.process_core_result(result, now)
     }
 
     /// Offers a draw for `side`.
@@ -229,9 +243,9 @@ impl PlayGame {
     ///
     /// Returns a typed error when a draw offer is pending or the game is not
     /// active.
-    pub fn offer_draw(&mut self, side: Color) -> Result<GameUpdate, PlayError> {
-        let result = self.core.offer_draw(side)?;
-        self.process_core_result(result, Timestamp(0))
+    pub fn offer_draw(&mut self, side: Color, now: Timestamp) -> Result<GameUpdate, PlayError> {
+        let result = self.core.offer_draw(side, now)?;
+        self.process_core_result(result, now)
     }
 
     /// Accepts the opponent's pending draw offer.
@@ -239,9 +253,9 @@ impl PlayGame {
     /// # Errors
     ///
     /// Returns a typed error when there is no offer from the other side.
-    pub fn accept_draw(&mut self, side: Color) -> Result<GameUpdate, PlayError> {
-        let result = self.core.accept_draw(side)?;
-        self.process_core_result(result, Timestamp(0))
+    pub fn accept_draw(&mut self, side: Color, now: Timestamp) -> Result<GameUpdate, PlayError> {
+        let result = self.core.accept_draw(side, now)?;
+        self.process_core_result(result, now)
     }
 
     /// Claims a threefold repetition or fifty-move draw.
@@ -249,9 +263,9 @@ impl PlayGame {
     /// # Errors
     ///
     /// Returns a typed error when no claim is available for `side`.
-    pub fn claim_draw(&mut self, side: Color) -> Result<GameUpdate, PlayError> {
-        let result = self.core.claim_draw(side)?;
-        self.process_core_result(result, Timestamp(0))
+    pub fn claim_draw(&mut self, side: Color, now: Timestamp) -> Result<GameUpdate, PlayError> {
+        let result = self.core.claim_draw(side, now)?;
+        self.process_core_result(result, now)
     }
 
     /// Aborts the game before a result is decided.
@@ -259,9 +273,9 @@ impl PlayGame {
     /// # Errors
     ///
     /// Returns a typed error when the game is not active.
-    pub fn abort(&mut self) -> Result<GameUpdate, PlayError> {
-        let result = self.core.abort()?;
-        self.process_core_result(result, Timestamp(0))
+    pub fn abort(&mut self, now: Timestamp) -> Result<GameUpdate, PlayError> {
+        let result = self.core.abort(now)?;
+        self.process_core_result(result, now)
     }
 
     /// Lets the clock reach `now`, ending the game when a flag fell.
@@ -287,11 +301,6 @@ impl PlayGame {
     ) -> Result<GameUpdate, PlayError> {
         let result = self.core.resolve_engine_failure(choice, now)?;
         self.process_core_result(result, now)
-    }
-
-    /// Waits for the next book lookup or engine search reply.
-    pub async fn next_background(&mut self) -> Option<BackgroundEvent> {
-        self.next_background_impl().await
     }
 
     /// Applies a background reply with the timestamp it arrived at.
@@ -323,12 +332,13 @@ impl PlayGame {
     }
 
     fn stop_jobs(&mut self) {
+        self.lifecycle.send_replace(true);
         if let Some((_, cancel)) = self.active_cancel.take() {
             cancel.cancel();
         }
         self.book_slot.cancel();
-        self.book_updates = None;
         self.book_pending = None;
+        self.events = None;
     }
 }
 

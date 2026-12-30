@@ -6,9 +6,9 @@ use shakmaty::Chess;
 use kingfisher_domain::position_score::{Score, Wdl};
 
 use super::{
-    EngineBinary, EngineDescription, EngineError, EngineLog, EngineLogDirection, EngineOption,
-    LineSink, MultiPv, OptionRejection, OptionValue, ScoreBound, SearchEnd, SearchLimit,
-    SearchLine, SearchRequest,
+    BestMove, EngineBinary, EngineDescription, EngineError, EngineLog, EngineLogDirection,
+    EngineOption, LineSink, MultiPv, OptionRejection, OptionValue, ScoreBound, SearchEnd,
+    SearchLimit, SearchLine, SearchRequest,
 };
 
 #[test]
@@ -198,10 +198,20 @@ fn descriptions_requests_and_lines_hold_typed_values() {
     };
     assert_eq!(request.multipv.get(), 1);
     let end = SearchEnd {
-        best_move: None,
+        best_move: BestMove::Illegal {
+            text: "e2e5".into(),
+        },
         ponder: None,
     };
-    assert_eq!(end.best_move, None);
+    assert_eq!(end.best_move.legal(), None);
+    assert_eq!(
+        SearchEnd {
+            best_move: BestMove::None,
+            ponder: None,
+        }
+        .best_move,
+        BestMove::None
+    );
     let line = SearchLine {
         multipv: MultiPv::default(),
         depth: 1,

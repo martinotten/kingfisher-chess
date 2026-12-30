@@ -3,9 +3,9 @@
 use std::io;
 use std::path::PathBuf;
 
+use super::run_clock::ClockError;
 use kingfisher_domain::edit_tree::EditError;
 use kingfisher_domain::game_tree::TreeError;
-use kingfisher_domain::run_clock::ClockError;
 use shakmaty::Color;
 use thiserror::Error;
 
@@ -257,6 +257,12 @@ pub enum PlayError {
     /// A premove is not a normal move.
     #[error("the premove is not a normal move")]
     InvalidPremove,
+    /// A premove needs a person waiting for an engine's move.
+    #[error("a premove is only for a person waiting for an engine move")]
+    PremoveNotAllowed,
+    /// A draw offer needs two people at the board.
+    #[error("an engine cannot answer a draw offer")]
+    DrawOfferNotAllowed,
     /// No premove is queued.
     #[error("there is no premove")]
     NoPremove,

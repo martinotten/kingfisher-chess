@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 
+use super::run_clock::{ChessClock, ClockTimes, Timestamp};
 use kingfisher_domain::edit_tree::{Edit, Editor, PlayPlace};
 use kingfisher_domain::game_tree::{GameTree, NodeId, StartPosition, Step};
-use kingfisher_domain::run_clock::{ChessClock, ClockTimes, Timestamp};
 use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Color, Move, Position};
 
@@ -14,7 +14,7 @@ use super::check_game_end::{current_count, key_of};
 use super::describe_game::{
     BookFault, DrawReason, EngineFailure, GameEvent, GameResult, GameState, SearchToken,
 };
-use super::describe_setup::{BookFormat, BookSetup, SidePlayer};
+use super::describe_setup::{BookFormat, BookSetup, EnginePlayer, SidePlayer};
 use super::edit_move_tree::format_time_control_tag;
 use super::error::{PlayError, SetupError};
 use super::resolve_setup::{ResolvedSetup, StartContent};
@@ -36,6 +36,7 @@ pub(super) struct GameCore {
     pub(super) active_token: Option<SearchToken>,
     pub(super) paused_at: Option<Timestamp>,
     pub(super) clock_offset: u64,
+    pub(super) frozen_clock: Option<ClockTimes>,
     pub(super) book: Option<BookSetup>,
 }
 
@@ -127,6 +128,7 @@ impl GameCore {
             active_token: None,
             paused_at: None,
             clock_offset: 0,
+            frozen_clock: None,
             book,
         };
         core.set_initial_tags()?;
@@ -173,7 +175,7 @@ impl GameCore {
         self.clock_offset = 0;
         self.paused_at = None;
         let mut out = CoreResult::new();
-        if !self.check_automatic_end(&mut out)? {
+        if !self.check_automatic_end(now, &mut out)? {
             self.enter_turn(now, &mut out);
         }
         Ok(out)
@@ -193,6 +195,9 @@ impl GameCore {
     }
 
     pub(super) fn clock_times(&self, now: Timestamp) -> ClockTimes {
+        if let Some(times) = self.frozen_clock {
+            return times;
+        }
         let at = if self.state == GameState::SettingUp {
             Timestamp(0)
         } else {
@@ -210,10 +215,6 @@ impl GameCore {
 
     pub(super) fn is_engine(&self, side: Color) -> bool {
         matches!(self.side_player(side), SidePlayer::Engine(_))
-    }
-
-    pub(super) fn premove(&self) -> Option<UciMove> {
-        self.premove.map(|premove| premove.mv)
     }
 
     pub(super) fn claimable_draw(&self) -> Option<DrawReason> {
@@ -236,30 +237,35 @@ impl GameCore {
 
     pub(super) fn enter_turn(&mut self, now: Timestamp, out: &mut CoreResult) {
         let side = self.position.turn();
-        if self.is_engine(side) {
-            self.start_engine_search(side, now, out);
-        } else {
-            self.state = GameState::WhoseTurn(side);
+        match self.side_player(side) {
+            SidePlayer::Engine(engine) => {
+                let engine = engine.clone();
+                let effect = self.start_engine_search(side, &engine, now);
+                out.effects.push(effect);
+            }
+            SidePlayer::Person => {
+                self.state = GameState::WhoseTurn(side);
+            }
         }
     }
 
     pub(super) fn start_engine_search(
         &mut self,
         side: Color,
+        engine: &EnginePlayer,
         now: Timestamp,
-        out: &mut CoreResult,
-    ) {
+    ) -> Effect {
         let token = self.next_token();
         self.active_token = Some(token);
         self.state = GameState::EngineThinking { side, paused: None };
-        let request = self.build_search_request(side, now);
+        let request = self.build_search_request(side, engine, now);
         let book = self.book_query();
-        out.effects.push(Effect::StartSearch(Box::new(StartSearch {
+        Effect::StartSearch(Box::new(StartSearch {
             token,
             side,
             request,
             book,
-        })));
+        }))
     }
 
     fn book_query(&self) -> Option<BookQuery> {
@@ -300,7 +306,7 @@ impl GameCore {
         let mut out = CoreResult::new();
         if self.flag_fallen(now) {
             self.active_token = None;
-            self.end_on_timeout(&mut out)?;
+            self.end_on_timeout(now, &mut out)?;
             return Ok(out);
         }
         let failed = self.fail_engine(side, EngineFailure::Book(fault), now);
@@ -374,8 +380,10 @@ impl GameCore {
     pub(super) fn finish_game(
         &mut self,
         result: GameResult,
+        now: Timestamp,
         out: &mut CoreResult,
     ) -> Result<(), PlayError> {
+        self.frozen_clock = Some(self.clock.remaining(self.effective_now(now)));
         self.state = GameState::Over(result);
         self.premove = None;
         self.draw_offer = None;

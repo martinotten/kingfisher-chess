@@ -1,6 +1,6 @@
 //! Chess clock behaviour, time controls, late moves and takebacks.
 
-use kingfisher_domain::run_clock::{
+use kingfisher_app::play_engine::{
     ChessClock, ClockError, ClockTimes, Millis, Period, TimeControl, Timestamp,
 };
 use proptest::prelude::*;
