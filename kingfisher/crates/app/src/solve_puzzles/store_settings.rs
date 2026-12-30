@@ -1,0 +1,79 @@
+//! Remembered settings of the puzzle flow.
+
+use serde::{Deserialize, Serialize};
+
+use crate::remember_choice::{Choice, ChoiceStore, StoreError};
+
+use super::describe_filter::{PuzzleFilter, RatingRange};
+
+/// Key under which the puzzle settings are stored.
+pub const SETTINGS_KEY: &str = "solve_puzzles.settings";
+
+/// Remembered puzzle settings; they belong only to solving puzzles.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PuzzleSettings {
+    /// Rating range of offered puzzles.
+    pub range: RatingRange,
+    /// Themes every offered puzzle must carry.
+    pub themes: Vec<String>,
+    /// Adjust the rating range after every result.
+    pub progressive: bool,
+    /// Hide the rating until a puzzle ends.
+    pub hide_rating: bool,
+}
+
+impl Default for PuzzleSettings {
+    fn default() -> Self {
+        Self {
+            range: RatingRange::default(),
+            themes: Vec::new(),
+            progressive: false,
+            hide_rating: false,
+        }
+    }
+}
+
+impl PuzzleSettings {
+    /// The filter described by the current settings.
+    pub fn filter(&self) -> PuzzleFilter {
+        PuzzleFilter {
+            range: self.range,
+            themes: self.themes.clone(),
+        }
+    }
+
+    /// Whether the settings describe a usable filter.
+    pub fn is_valid(&self) -> bool {
+        self.filter().is_valid()
+    }
+
+    /// Reads the settings from `store`, replacing an invalid value by the
+    /// default and reporting that replacement once.
+    pub fn load(store: &dyn ChoiceStore) -> SettingsLoad {
+        let (settings, replaced) = settings_choice().read(store);
+        SettingsLoad { settings, replaced }
+    }
+
+    /// Stores the settings under their key.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store or validation error.
+    pub fn save(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        settings_choice().write(store, self)
+    }
+}
+
+/// Result of reading remembered puzzle settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsLoad {
+    /// Loaded settings with invalid values replaced by defaults.
+    pub settings: PuzzleSettings,
+    /// Whether a stored value was replaced.
+    pub replaced: bool,
+}
+
+fn settings_choice() -> Choice<PuzzleSettings> {
+    Choice::new(SETTINGS_KEY, PuzzleSettings::is_valid)
+}

@@ -9,4 +9,5 @@ pub mod position_score;
 pub mod rate_moves;
 pub mod read_comment;
 pub mod schedule_review;
+pub mod solve_puzzles;
 pub mod write_pgn;
