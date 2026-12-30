@@ -20,6 +20,7 @@ impl GameCore {
         SearchRequest {
             position: self.start.position().clone(),
             moves: self.moves.iter().map(|record| record.mv).collect(),
+            searchmoves: Vec::new(),
             multipv: MultiPv::default(),
             limit: self.search_limit(side, engine, now),
         }

@@ -1,0 +1,44 @@
+//! Explore what was played after one chess position.
+
+mod describe_request;
+mod error;
+mod port;
+mod validate_request;
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+
+use crate::run_jobs::Cancel;
+
+pub use describe_request::{ExplorePositionRequest, MoveStats, PositionStats};
+pub use error::ExplorePositionError;
+pub use port::{ExplorePositionJob, ExplorePositionPort};
+
+/// Explores positions in a database.
+pub struct ExplorePositionFlow {
+    port: Arc<dyn ExplorePositionPort>,
+}
+
+impl ExplorePositionFlow {
+    /// Creates a flow over `port`.
+    pub fn new(port: Arc<dyn ExplorePositionPort>) -> Self {
+        Self { port }
+    }
+
+    /// Checks the request and asks the database what was played here.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation or database error, including cancellation.
+    pub fn explore(
+        &self,
+        request: &ExplorePositionRequest,
+        cancel: &Cancel,
+    ) -> Result<PositionStats, ExplorePositionError> {
+        validate_request::validate_request(request)?;
+        self.port
+            .explore_position(ExplorePositionJob { request, cancel })
+    }
+}

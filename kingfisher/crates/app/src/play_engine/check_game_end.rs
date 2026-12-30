@@ -3,6 +3,7 @@
 use super::run_clock::Timestamp;
 use std::collections::HashMap;
 
+use kingfisher_domain::compare_position::PositionKey;
 use shakmaty::{Chess, Color, Position};
 
 use super::describe_game::{
@@ -14,9 +15,7 @@ use super::run_game::{CoreResult, GameCore};
 
 /// Canonical key of a position for repetition detection.
 pub(super) fn key_of(position: &Chess) -> String {
-    let fen =
-        shakmaty::fen::Fen::from_position(position, shakmaty::EnPassantMode::Legal).to_string();
-    fen.split_whitespace().take(4).collect::<Vec<_>>().join(" ")
+    PositionKey::of(position).to_string()
 }
 
 pub(super) fn current_count(position: &Chess, counts: &HashMap<String, u32>) -> u32 {

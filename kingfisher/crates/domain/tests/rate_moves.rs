@@ -7,8 +7,8 @@ use kingfisher_domain::rate_moves::{
     INITIAL_EVAL, MoveContext, MoveQuality, PlotValue, RankedMove, RatedMove, TerminalKind,
     annotation_for_glyph, annotations_from_glyphs, build_chart_series, calculate_accuracy,
     calculate_centipawn_loss, calculate_win_chance, count_majors_and_minors, detect_game_phases,
-    gradient_offset, harmonic_mean, has_sparse_backrank, judge_move, mean, measure_mixedness,
-    mixedness_region_score, normalize_score, rate_game, rate_move,
+    gradient_offset, harmonic_mean, has_sparse_backrank, judge_move, judge_move_with, mean,
+    measure_mixedness, mixedness_region_score, normalize_score, rate_game, rate_move,
 };
 use proptest::prelude::*;
 use shakmaty::{CastlingMode, Chess, Color, PositionError, fen::Fen};
@@ -143,6 +143,39 @@ fn unusual_moves_are_graded_as_blunder_mistake_or_dubious() {
         let context = empty_context(None, score(value), mover);
         assert_eq!(judge_move(&context), expected, "{value}");
     }
+}
+
+#[test]
+fn judge_move_with_asks_for_sacrifice_only_when_the_grade_depends_on_it() {
+    let bad = empty_context(Some(score(0)), score(-500), Color::White);
+    let called = std::cell::Cell::new(false);
+    assert_eq!(
+        judge_move_with(&bad, || {
+            called.set(true);
+            true
+        }),
+        Some(MoveQuality::Blunder)
+    );
+    assert!(!called.get());
+    let best = [candidate(500, "Rxh7"), candidate(0, "Nf3")];
+    let good = MoveContext {
+        two_moves_ago: Some(score(100)),
+        previous: Some(score(100)),
+        current: score(500),
+        mover: Color::White,
+        previous_best: &best,
+        sacrifice: false,
+        played_san: Some("Rxh7"),
+    };
+    let called = std::cell::Cell::new(false);
+    assert_eq!(
+        judge_move_with(&good, || {
+            called.set(true);
+            true
+        }),
+        Some(MoveQuality::Brilliant)
+    );
+    assert!(called.get());
 }
 
 #[test]

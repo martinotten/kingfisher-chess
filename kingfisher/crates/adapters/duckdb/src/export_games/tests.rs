@@ -1,18 +1,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use duckdb::Connection;
+use duckdb::{Connection, params};
 use kingfisher_app::export_games::{
     ExportGamesError, ExportGamesPort, ExportJob, ExportQuery, ExportSelection, GameId,
 };
-use kingfisher_app::import_games::{ImportGamesPort, ImportJob, ImportRequest};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_domain::parse_pgn::parse_pgn;
 use tempfile::tempdir;
 
 use super::DuckDbExporter;
-use crate::import_games::DuckDbImporter;
 use crate::open_database::store_schema;
+use crate::store_game;
 
 fn create_database(path: &Path) {
     let connection = Connection::open(path).unwrap();
@@ -23,20 +22,40 @@ fn create_database(path: &Path) {
 fn imported(dir: &Path, name: &str, pgn: &str) -> PathBuf {
     let database = dir.join(name);
     create_database(&database);
-    let source = dir.join(format!("{name}.pgn"));
-    fs::write(&source, pgn).unwrap();
-    let request = ImportRequest {
-        database: database.clone(),
-        sources: vec![source],
-    };
-    let mut on_event = |_| {};
-    DuckDbImporter::new()
-        .import_games(ImportJob {
-            request: &request,
-            cancel: &Cancel::new(),
-            on_event: &mut on_event,
-        })
-        .unwrap();
+    let connection = Connection::open(&database).unwrap();
+    let mut appender = store_schema::game_appender(&connection).unwrap();
+    for (index, parsed) in parse_pgn(pgn).into_iter().enumerate() {
+        let stored = store_game::encode_parsed_tree(&parsed.tree).unwrap();
+        let id = u32::try_from(index + 1).unwrap();
+        appender
+            .append_row(params![
+                id,
+                stored.fingerprint,
+                stored.white,
+                stored.white_rating,
+                stored.white_title,
+                stored.black,
+                stored.black_rating,
+                stored.black_title,
+                stored.event,
+                stored.site,
+                stored.round,
+                stored.date,
+                stored.date_key,
+                stored.result(),
+                stored.time_control,
+                stored.ply_count,
+                stored.start_fen,
+                stored.moves,
+                stored.tag_names,
+                stored.tag_values,
+                stored.movetext,
+            ])
+            .unwrap();
+    }
+    appender.flush().unwrap();
+    drop(appender);
+    connection.execute_batch("CHECKPOINT;").unwrap();
     database
 }
 

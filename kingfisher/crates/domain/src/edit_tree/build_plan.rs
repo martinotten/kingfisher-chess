@@ -37,6 +37,7 @@ pub(super) fn build_plan(
     match edit {
         Edit::Play { step, place } => play_placed::plan_play(tree, selected, step, place),
         Edit::SetComment { node, text } => plan_set_comment(tree, node, &text),
+        Edit::SetComments { node, comments } => plan_set_comments(tree, node, comments),
         Edit::ToggleGlyph { node, glyph } => plan_toggle_glyph(tree, node, glyph),
         Edit::SetShapes { node, shapes } => plan_set_shapes(tree, node, &shapes),
         Edit::Promote(node) => plan_promote(tree, node),
@@ -85,6 +86,24 @@ fn plan_set_comment(tree: &GameTree, node: NodeId, text: &str) -> Result<Planned
     let node_ref = require_node(tree, node)?;
     let comments = replacement_comments(node_ref.comments(), text);
     if comments == node_ref.comments() {
+        return Ok(Planned::keep(Vec::new()));
+    }
+    let mut plan = Planned::keep(vec![Change::Comments {
+        node,
+        starting: false,
+        comments,
+    }]);
+    plan.merge_node = Some(node);
+    Ok(plan)
+}
+
+fn plan_set_comments(
+    tree: &GameTree,
+    node: NodeId,
+    comments: Vec<String>,
+) -> Result<Planned, EditError> {
+    let node_ref = require_node(tree, node)?;
+    if node_ref.comments() == comments {
         return Ok(Planned::keep(Vec::new()));
     }
     let mut plan = Planned::keep(vec![Change::Comments {

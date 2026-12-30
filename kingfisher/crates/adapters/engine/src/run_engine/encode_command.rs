@@ -28,11 +28,12 @@ pub(super) fn plan_search(
     request: &SearchRequest,
 ) -> Result<SearchPlan, EngineError> {
     let current = apply_moves(&request.position, &request.moves)?;
+    validate_searchmoves(&current, &request.searchmoves)?;
     let options = search_options(description, request)?;
     Ok(SearchPlan {
         options,
         position: position_command(request),
-        go: go_command(request.limit),
+        go: go_command(request),
         current,
     })
 }
@@ -43,6 +44,14 @@ fn apply_moves(start: &Chess, moves: &[Move]) -> Result<Chess, EngineError> {
         current = current.play(*mv).map_err(|_| EngineError::InvalidRequest)?;
     }
     Ok(current)
+}
+
+fn validate_searchmoves(current: &Chess, searchmoves: &[Move]) -> Result<(), EngineError> {
+    if searchmoves.iter().all(|mv| current.is_legal(*mv)) {
+        Ok(())
+    } else {
+        Err(EngineError::InvalidRequest)
+    }
 }
 
 fn search_options(
@@ -92,19 +101,40 @@ fn position_command(request: &SearchRequest) -> String {
     command
 }
 
-fn go_command(limit: SearchLimit) -> String {
+fn go_command(request: &SearchRequest) -> String {
+    // Stockfish treats every token after `searchmoves` as another move, so
+    // the limit must come before the move restriction.
+    let mut command = String::from("go ");
+    command.push_str(&limit_command(request.limit));
+    append_searchmoves(&mut command, request);
+    command
+}
+
+fn append_searchmoves(command: &mut String, request: &SearchRequest) {
+    if request.searchmoves.is_empty() {
+        return;
+    }
+    command.push_str(" searchmoves");
+    let mode = request.position.castles().mode();
+    for mv in &request.searchmoves {
+        command.push(' ');
+        command.push_str(&UciMove::from_move(*mv, mode).to_string());
+    }
+}
+
+fn limit_command(limit: SearchLimit) -> String {
     match limit {
-        SearchLimit::Infinite => "go infinite".to_string(),
-        SearchLimit::Depth(depth) => format!("go depth {depth}"),
-        SearchLimit::Nodes(nodes) => format!("go nodes {nodes}"),
-        SearchLimit::MoveTime(time) => format!("go movetime {}", millis(time)),
+        SearchLimit::Infinite => "infinite".to_string(),
+        SearchLimit::Depth(depth) => format!("depth {depth}"),
+        SearchLimit::Nodes(nodes) => format!("nodes {nodes}"),
+        SearchLimit::MoveTime(time) => format!("movetime {}", millis(time)),
         SearchLimit::Clock(clock) => clock_command(clock),
     }
 }
 
 fn clock_command(clock: Clock) -> String {
     let mut command = format!(
-        "go wtime {} btime {} winc {} binc {}",
+        "wtime {} btime {} winc {} binc {}",
         millis(clock.white),
         millis(clock.black),
         millis(clock.white_increment),

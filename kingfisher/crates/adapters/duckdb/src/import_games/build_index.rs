@@ -387,25 +387,13 @@ mod tests {
     }
 
     #[test]
-    fn registering_the_arrow_function_again_reports_a_typed_failure() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("registered.duckdb");
-        let connection = connection_with_schema(&path);
-        connection
-            .register_table_function::<ArrowVTab>("arrow")
-            .unwrap();
-        let result = append_rows(&connection, &path, &[(1, 0, 1)], &Cancel::new());
-        assert!(result.is_ok() || matches!(result, Err(ImportGamesError::DatabaseFailed(_))));
-    }
-
-    #[test]
-    fn append_cancel_and_parallel_worker_paths_are_covered() {
+    fn cancelling_parallel_replay_stops_workers_and_append_writes_nothing() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("parallel.duckdb");
         let connection = connection_with_schema(&path);
         let cancel = Cancel::new();
         cancel.cancel();
-        let games: Vec<IndexGame> = (1..=32)
+        let games: Vec<IndexGame> = (1..=64)
             .map(|id| IndexGame {
                 id,
                 moves: Vec::new(),
@@ -415,12 +403,16 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            replay_chunk(&games, &cancel),
+            replay_games(&games, &cancel),
             Err(ImportGamesError::Cancelled)
         );
         assert_eq!(
             append_rows(&connection, &path, &[(1, 0, 1)], &cancel),
             Err(ImportGamesError::Cancelled)
         );
+        let count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM positions;", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
     }
 }

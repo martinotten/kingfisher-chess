@@ -12,6 +12,8 @@ pub const CURRENT_FORMAT_VERSION: u32 = 1;
 
 pub(crate) const FORMAT_VERSION_KEY: &str = "format_version";
 pub(crate) const POSITIONS_THROUGH_KEY: &str = "positions_through_game";
+pub(crate) const HIGHEST_GAME_ID_KEY: &str = "highest_game_id";
+pub(crate) const SEARCH_FOLD_KEY: &str = "search_fold";
 
 const SCHEMA_SQL: &str = "
 CREATE TABLE db_info (
@@ -87,7 +89,9 @@ pub(crate) fn create_schema(
     )?;
     write_info(connection, "title", title)?;
     write_info(connection, "description", description)?;
-    write_info(connection, POSITIONS_THROUGH_KEY, "0")
+    write_info(connection, POSITIONS_THROUGH_KEY, "0")?;
+    write_info(connection, HIGHEST_GAME_ID_KEY, "0")?;
+    write_info(connection, SEARCH_FOLD_KEY, "unknown")
 }
 
 /// Writes or replaces one metadata value.
@@ -112,28 +116,27 @@ pub(crate) fn read_info(connection: &Connection, name: &str) -> duckdb::Result<O
 
 /// Reads and validates the format version of an opened database.
 pub(crate) fn read_format_version(connection: &Connection, path: &Path) -> Result<u32, OpenError> {
-    let has_info =
-        table_exists(connection, "db_info").map_err(|error| engine_error(path, &error))?;
-    if !has_info {
-        return Err(OpenError::OlderFormat(path.to_path_buf()));
-    }
-    let value = read_info(connection, FORMAT_VERSION_KEY)
-        .map_err(|error| engine_error(path, &error))?
-        .ok_or_else(|| OpenError::OlderFormat(path.to_path_buf()))?;
+    let value = connection
+        .query_row(
+            "SELECT value FROM db_info WHERE name = ? LIMIT 1;",
+            params![FORMAT_VERSION_KEY],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .map_err(|error| {
+            let message = error.to_string();
+            if (message.contains("db_info") && message.contains("does not exist"))
+                || message.contains("Query returned no rows")
+            {
+                OpenError::OlderFormat(path.to_path_buf())
+            } else {
+                engine_error(path, &error)
+            }
+        })?;
+    let value = value.ok_or_else(|| OpenError::OlderFormat(path.to_path_buf()))?;
     value
         .trim()
         .parse::<u32>()
         .map_err(|_| OpenError::InvalidFormat(path.to_path_buf()))
-}
-
-/// Checks whether a table exists in the main schema.
-pub(crate) fn table_exists(connection: &Connection, name: &str) -> duckdb::Result<bool> {
-    let count: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ?;",
-        params![name],
-        |row| row.get(0),
-    )?;
-    Ok(count > 0)
 }
 
 /// Reads a metadata counter, treating missing or unreadable values as zero.
@@ -151,4 +154,9 @@ pub(crate) fn game_appender(connection: &Connection) -> duckdb::Result<Appender<
 /// Maps a DuckDB engine failure to an open error with the given file.
 pub(crate) fn engine_error(path: &Path, error: &duckdb::Error) -> OpenError {
     map_engine_error(path, &error.to_string())
+}
+
+#[cfg(test)]
+pub(crate) fn position_appender_for_test(connection: &Connection) -> duckdb::Result<Appender<'_>> {
+    connection.appender_with_columns("positions", &["hash", "next_move", "game_id"])
 }

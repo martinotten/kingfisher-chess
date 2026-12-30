@@ -337,21 +337,6 @@ mod tests {
     }
 
     #[test]
-    fn copy_open_failure_is_mapped() {
-        let dir = tempfile::tempdir().unwrap();
-        let temp = dir.path().join("temp.duckdb");
-        fs::write(&temp, b"new").unwrap();
-        let target = dir.path().join("target.duckdb");
-        let mut source = File::open(&temp).unwrap();
-        let mut destination = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
-            .unwrap();
-        assert!(io::copy(&mut source, &mut destination).is_ok());
-    }
-
-    #[test]
     fn temporary_file_creation_gives_up_after_all_attempts() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("target.duckdb");

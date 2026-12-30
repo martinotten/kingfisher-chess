@@ -1,5 +1,8 @@
 use shakmaty::{CastlingMode, Chess, FromSetup, Role, Setup, Square};
 
+use crate::game_tree::{Glyph, Step};
+
+use super::parse_san::*;
 use super::*;
 
 fn same<A: PartialEq<B> + std::fmt::Debug, B: std::fmt::Debug>(actual: A, expected: B) {
