@@ -17,7 +17,6 @@ use super::{
     Command, CommandId, EditGameEvent, EditGameView, GameAccess, GameSnapshot, PendingScroll,
     board_orientation,
 };
-use crate::analyse_position::EvalBar;
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::draw_board::{BoardGeometry, Orientation as BoardOrientation, ShapeColor};
 use crate::enter_move::{Intent, Premove};
@@ -876,6 +875,16 @@ async fn missing_tab_renders_empty_state_and_handles_noops(cx: &mut TestAppConte
     });
 }
 
+struct DummyEvalBar;
+
+impl Render for DummyEvalBar {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        gpui::div()
+            .debug_selector(|| "eval-bar".to_owned())
+            .size(px(40.0))
+    }
+}
+
 #[gpui::test]
 async fn eval_bar_is_placed_beside_the_board(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, GAME);
@@ -885,7 +894,7 @@ async fn eval_bar_is_placed_beside_the_board(cx: &mut TestAppContext) {
             .read_with(visual, |view, _| view.snapshot().is_some())
     );
     fixture.view.update(visual, |view, cx| {
-        let bar = cx.new(|_| EvalBar::new(BoardOrientation::WhiteBottom));
+        let bar = cx.new(|_| DummyEvalBar);
         view.set_eval_bar(bar.into(), cx);
     });
     draw(visual);
