@@ -4,6 +4,7 @@ mod describe_request;
 mod error;
 mod port;
 mod report_update;
+mod state;
 
 use std::sync::Arc;
 
@@ -17,6 +18,7 @@ pub use describe_request::{
 pub use error::ImportGamesError;
 pub use port::{ImportEvent, ImportGamesPort, ImportJob};
 pub use report_update::ImportUpdate;
+pub use state::ImportGamesState;
 
 /// Starts import jobs and owns their state.
 pub struct ImportGamesFlow {

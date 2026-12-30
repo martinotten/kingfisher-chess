@@ -16,6 +16,7 @@ pub mod find_games;
 pub mod import_games;
 pub mod install_engine;
 pub mod locate_game;
+pub mod manage_databases;
 pub mod open_game;
 pub mod play_engine;
 pub mod play_sound;

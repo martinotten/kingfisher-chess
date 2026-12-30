@@ -3,6 +3,7 @@
 mod describe_request;
 mod error;
 mod port;
+mod state;
 mod validate_request;
 
 #[cfg(test)]
@@ -15,6 +16,7 @@ use crate::run_jobs::Cancel;
 pub use describe_request::{ExplorePositionRequest, MoveStats, PositionStats};
 pub use error::ExplorePositionError;
 pub use port::{ExplorePositionJob, ExplorePositionPort};
+pub use state::ExplorePositionState;
 
 /// Explores positions in a database.
 pub struct ExplorePositionFlow {

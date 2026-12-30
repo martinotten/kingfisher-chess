@@ -5,6 +5,7 @@ mod describe_lists;
 mod error;
 mod port;
 mod report_update;
+mod state;
 mod validate_request;
 
 #[cfg(test)]
@@ -27,6 +28,7 @@ pub use describe_lists::{
 pub use error::FindGamesError;
 pub use port::{FindGamesJob, FindGamesPort, ListPlayersJob, ListTournamentsJob, LoadGameJob};
 pub use report_update::FindGamesUpdate;
+pub use state::{FindGamesState, FindGamesTab, MAX_LOADED_ROWS};
 
 use kingfisher_domain::game_tree::GameTree;
 

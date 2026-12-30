@@ -1,0 +1,176 @@
+//! Window-independent state of one database import.
+
+use super::describe_request::{Damage, ImportProgress, ImportRequest, ImportSummary};
+use super::error::ImportGamesError;
+use super::report_update::ImportUpdate;
+
+/// Everything the import page shows for the active import.
+#[derive(Clone, Debug, Default)]
+pub struct ImportGamesState {
+    request: Option<ImportRequest>,
+    progress: ImportProgress,
+    damaged: Vec<Damage>,
+    summary: Option<ImportSummary>,
+    error: Option<ImportGamesError>,
+    running: bool,
+    generation: u64,
+}
+
+impl ImportGamesState {
+    /// Creates an idle import state.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Creation request of the active import.
+    pub fn request(&self) -> Option<&ImportRequest> {
+        self.request.as_ref()
+    }
+
+    /// Latest progress counters.
+    pub fn progress(&self) -> ImportProgress {
+        self.progress
+    }
+
+    /// Damaged games reported so far.
+    pub fn damaged(&self) -> &[Damage] {
+        &self.damaged
+    }
+
+    /// Final summary, when the import finished successfully.
+    pub fn summary(&self) -> Option<ImportSummary> {
+        self.summary
+    }
+
+    /// Last error of the current import.
+    pub fn error(&self) -> Option<&ImportGamesError> {
+        self.error.as_ref()
+    }
+
+    /// Whether the current import is still running.
+    pub fn is_running(&self) -> bool {
+        self.running
+    }
+
+    /// Current generation.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Starts a fresh import state. Old updates are ignored from now on.
+    pub fn begin(&mut self, request: ImportRequest) -> (u64, ImportRequest) {
+        self.generation = self.generation.wrapping_add(1);
+        self.request = Some(request.clone());
+        self.progress = ImportProgress::default();
+        self.damaged.clear();
+        self.summary = None;
+        self.error = None;
+        self.running = true;
+        (self.generation, request)
+    }
+
+    /// Applies a job update for `generation`.
+    pub fn apply_update(&mut self, generation: u64, update: ImportUpdate) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        match update {
+            ImportUpdate::Progress(progress) => self.progress = progress,
+            ImportUpdate::Damaged(damage) => {
+                if self.damaged.len() < 1_000 {
+                    self.damaged.push(damage);
+                }
+            }
+            ImportUpdate::Finished(result) => {
+                self.running = false;
+                match result {
+                    Ok(summary) => {
+                        self.summary = Some(summary);
+                        self.error = None;
+                    }
+                    Err(error) => {
+                        self.error = Some(error);
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Marks a cancelled job as stopped without an error.
+    pub fn cancelled(&mut self, generation: u64) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        self.running = false;
+        true
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "state test covers the update sequence in one place"
+)]
+mod tests {
+    use super::*;
+    use crate::import_games::{DamageKind, ImportPhase};
+    use std::path::PathBuf;
+
+    fn request() -> ImportRequest {
+        ImportRequest {
+            database: PathBuf::from("/tmp/a.duckdb"),
+            sources: vec![PathBuf::from("/tmp/a.pgn")],
+        }
+    }
+
+    #[test]
+    fn progress_damage_summary_and_stale_updates_are_handled() {
+        let mut state = ImportGamesState::new();
+        let (old, first) = state.begin(request());
+        assert_eq!(first, request());
+        let (new, _) = state.begin(request());
+        assert_ne!(old, new);
+        assert!(!state.apply_update(old, ImportUpdate::Progress(ImportProgress::default())));
+        let progress = ImportProgress {
+            bytes_read: 12,
+            games: 3,
+            damaged_games: 1,
+            phase: ImportPhase::Reading,
+        };
+        assert!(state.apply_update(new, ImportUpdate::Progress(progress)));
+        let damage = Damage {
+            source: PathBuf::from("/tmp/a.pgn"),
+            game: 2,
+            byte_offset: 10,
+            kind: DamageKind::IllegalMove,
+        };
+        assert!(state.apply_update(new, ImportUpdate::Damaged(damage.clone())));
+        assert_eq!(state.damaged(), [damage]);
+        let summary = ImportSummary {
+            bytes_read: 12,
+            games: 3,
+            skipped_games: 0,
+            damaged_games: 1,
+        };
+        assert!(state.apply_update(new, ImportUpdate::Finished(Ok(summary))));
+        assert_eq!(state.summary(), Some(summary));
+        assert!(!state.is_running());
+        assert!(state.error().is_none());
+    }
+
+    #[test]
+    fn cancel_and_failure_end_running_state() {
+        let mut state = ImportGamesState::new();
+        let (generation, _) = state.begin(request());
+        assert!(state.cancelled(generation));
+        assert!(!state.is_running());
+        let (generation, _) = state.begin(request());
+        assert!(state.apply_update(
+            generation,
+            ImportUpdate::Finished(Err(ImportGamesError::Cancelled))
+        ));
+        assert_eq!(state.error(), Some(&ImportGamesError::Cancelled));
+        assert!(!state.is_running());
+    }
+}
