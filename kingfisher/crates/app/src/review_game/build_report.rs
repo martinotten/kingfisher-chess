@@ -96,15 +96,11 @@ pub struct GameReport {
     pub opening_left: Option<OpeningExit>,
     /// Per-move report.
     pub moves: Vec<MoveReport>,
-    edits: Vec<Edit>,
+    /// Edits that write the report into the game.
+    pub edits: Vec<Edit>,
 }
 
 impl GameReport {
-    /// The edits that write the report into the game.
-    pub fn edits(&self) -> &[Edit] {
-        &self.edits
-    }
-
     /// Applies all edits as one undo step when the editor still has the
     /// revision this report was made for.
     ///

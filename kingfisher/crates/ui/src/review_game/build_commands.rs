@@ -117,7 +117,7 @@ fn can_apply(state: Option<&ReviewGameState>) -> bool {
             .snapshot
             .report
             .as_ref()
-            .is_some_and(|report| !report.edits().is_empty())
+            .is_some_and(|report| !report.edits.is_empty())
     })
 }
 
