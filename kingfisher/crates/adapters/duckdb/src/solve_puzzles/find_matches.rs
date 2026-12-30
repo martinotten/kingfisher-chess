@@ -25,7 +25,7 @@ pub(crate) fn modern(
         return Ok(Vec::new());
     };
     let [r0, r1, r2, r3] = required;
-    let sql = format!("SELECT id FROM puzzles WHERE {FILTER_SQL} ORDER BY id;");
+    let sql = format!("SELECT id FROM puzzles WHERE {FILTER_SQL};");
     let mut statement = connection.prepare(&sql).or_database_error(path)?;
     let mut arrow = statement
         .query_arrow(params![
@@ -56,6 +56,7 @@ pub(crate) fn modern(
         };
         ids.extend_from_slice(array.values().as_ref());
     }
+    ids.sort_unstable();
     Ok(ids)
 }
 
