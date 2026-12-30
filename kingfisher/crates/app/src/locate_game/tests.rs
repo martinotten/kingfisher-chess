@@ -293,3 +293,12 @@ fn locating_on_an_empty_file_requires_index_zero_and_an_empty_key() {
     assert_eq!(locate_game("", &place(0, other_key)), Located::Missing);
     assert_eq!(locate_game("", &place(1, empty_key)), Located::Missing);
 }
+
+#[test]
+fn write_order_keeps_its_value_and_compares_in_rising_order() {
+    let first = WriteOrder::new(1);
+    let second = WriteOrder::new(2);
+    assert_eq!(first.get(), 1);
+    assert_eq!(second.get(), 2);
+    assert!(first < second);
+}
