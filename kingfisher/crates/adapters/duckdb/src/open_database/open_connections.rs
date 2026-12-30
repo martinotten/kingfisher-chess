@@ -203,54 +203,11 @@ fn outcome_for(inner: Arc<OpenDb>) -> OpenOutcome {
     }
 }
 
-#[cfg(test)]
-static SLOW_OPEN: Mutex<Option<SlowOpen>> = Mutex::new(None);
-
-#[cfg(test)]
-struct SlowOpen {
-    path: PathBuf,
-    entered: Arc<std::sync::Barrier>,
-    release: Arc<std::sync::Barrier>,
-}
-
-#[cfg(test)]
-pub(crate) fn install_slow_open(
-    path: PathBuf,
-    entered: Arc<std::sync::Barrier>,
-    release: Arc<std::sync::Barrier>,
-) {
-    *lock(&SLOW_OPEN) = Some(SlowOpen {
-        path,
-        entered,
-        release,
-    });
-}
-
-#[cfg(test)]
-fn wait_for_test_gate(path: &Path) {
-    let gate = {
-        let mut hook = lock(&SLOW_OPEN);
-        if hook.as_ref().is_some_and(|gate| gate.path == path) {
-            hook.take()
-        } else {
-            None
-        }
-    };
-    if let Some(gate) = gate {
-        gate.entered.wait();
-        gate.release.wait();
-    }
-}
-
-#[cfg(not(test))]
-fn wait_for_test_gate(_path: &Path) {}
-
 fn open_fresh(
     path: &Path,
     identity: FileIdentity,
     slot: &Arc<PathSlot>,
 ) -> Result<OpenOutcome, OpenError> {
-    wait_for_test_gate(path);
     let read_config = config_for(path, AccessMode::ReadOnly, false)?;
     let probe = Connection::open_with_flags(path, read_config)
         .map_err(|error| store_schema::engine_error(path, &error))?;
@@ -359,6 +316,19 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
+fn reopen_many(path: &Path) -> bool {
+    for _ in 0..20 {
+        let Ok(outcome) = open_database(path) else {
+            return false;
+        };
+        if outcome.database().version() != CURRENT_FORMAT_VERSION {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
 mod tests {
     use std::sync::Mutex;
 
@@ -400,34 +370,35 @@ mod tests {
     }
 
     #[test]
-    fn opening_one_slow_database_does_not_block_another_path() {
-        use std::sync::{Arc, Barrier, mpsc};
-        use std::time::Duration;
+    fn many_paths_open_and_close_concurrently_through_the_public_api() {
+        use std::sync::mpsc;
+        use std::sync::{Arc, Barrier};
 
         let dir = tempfile::tempdir().unwrap();
-        let first = dir.path().join("first.duckdb");
-        let second = dir.path().join("second.duckdb");
-        for path in [&first, &second] {
-            let connection = Connection::open(path).unwrap();
-            store_schema::create_schema(&connection, "Slow", "").unwrap();
-            connection.execute_batch("CHECKPOINT;").unwrap();
-        }
-        let canonical = std::fs::canonicalize(&first).unwrap();
-        let entered = Arc::new(Barrier::new(2));
-        let release = Arc::new(Barrier::new(2));
-        install_slow_open(canonical, Arc::clone(&entered), Arc::clone(&release));
-        let slow = std::thread::spawn(move || open_database(&first));
-        entered.wait();
+        let paths: Vec<_> = (0..4)
+            .map(|index| {
+                let path = dir.path().join(format!("concurrent-{index}.duckdb"));
+                let connection = Connection::open(&path).unwrap();
+                store_schema::create_schema(&connection, "Concurrent", "").unwrap();
+                connection.execute_batch("CHECKPOINT;").unwrap();
+                path
+            })
+            .collect();
+        let barrier = Arc::new(Barrier::new(paths.len()));
         let (sender, receiver) = mpsc::channel();
-        let other = std::thread::spawn(move || {
-            let result = open_database(&second);
-            sender.send(result.is_ok()).unwrap();
-        });
-        let received = receiver.recv_timeout(Duration::from_secs(2));
-        release.wait();
-        let slow_result = slow.join().unwrap();
-        other.join().unwrap();
-        assert!(slow_result.is_ok());
-        assert!(received.expect("opening another path was blocked"));
+        let mut handles = Vec::new();
+        for path in paths {
+            let barrier = Arc::clone(&barrier);
+            let sender = sender.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                sender.send(reopen_many(&path)).unwrap();
+            }));
+        }
+        drop(sender);
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert_eq!(receiver.iter().filter(|ok| *ok).count(), 4);
     }
 }

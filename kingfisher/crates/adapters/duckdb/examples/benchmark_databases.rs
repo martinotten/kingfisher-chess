@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use duckdb::{AccessMode, Config, Connection, params};
 use kingfisher_app::create_database::{CreateDatabasePort, CreateDatabaseRequest};
+use kingfisher_app::export_games::ExportGamesPort;
 use kingfisher_app::import_games::{
     ImportEvent, ImportGamesPort, ImportJob, ImportRequest, ImportSummary,
 };
@@ -24,6 +25,8 @@ use shakmaty::{Chess, Position};
 
 const NAME_POOL: usize = 20_000;
 const PLIES: usize = 80;
+const TARGET_GAMES_PER_SECOND: f64 = 20_000.0;
+const TARGET_BYTES_PER_GAME: f64 = 250.0;
 const LOOKUP_PLIES: [usize; 3] = [1, 10, 20];
 static EVENTS: [&str; 6] = [
     "Open Championship",
@@ -104,6 +107,7 @@ fn run(count: usize, dir: &Path, details: bool, incremental: bool) -> Result<(),
     );
     import_benchmark(count, &pgn_path, &db_path)?;
     report_file_size(&db_path, count)?;
+    benchmark_export(count, &db_path)?;
     let connection = Connection::open(&db_path).map_err(|error| error.to_string())?;
     print_storage_info(&connection)?;
     drop(connection);
@@ -146,6 +150,13 @@ fn import_benchmark(count: usize, pgn_path: &Path, db_path: &Path) -> Result<(),
         summary.damaged_games
     );
     println!("peak RSS {:.1} MiB", peak_rss_kib() as f64 / 1024.0);
+    let rate = count as f64 / elapsed.as_secs_f64().max(f64::EPSILON);
+    let target = if rate >= TARGET_GAMES_PER_SECOND {
+        "held"
+    } else {
+        "missed"
+    };
+    println!("target import >= {TARGET_GAMES_PER_SECOND:.0} games/s: {target} ({rate:.0} games/s)");
     Ok(())
 }
 
@@ -153,9 +164,46 @@ fn report_file_size(db_path: &Path, count: usize) -> Result<(), String> {
     let file_size = fs::metadata(db_path)
         .map_err(|error| error.to_string())?
         .len();
+    let per_game = file_size as f64 / count.max(1) as f64;
+    println!("file size {file_size} bytes ({per_game:.1} bytes/game)");
+    let target = if per_game <= TARGET_BYTES_PER_GAME {
+        "held"
+    } else {
+        "missed"
+    };
     println!(
-        "file size {file_size} bytes ({:.1} bytes/game)",
-        file_size as f64 / count.max(1) as f64
+        "target size <= {TARGET_BYTES_PER_GAME:.0} bytes/game incl. positions: {target} ({per_game:.1})"
+    );
+    Ok(())
+}
+
+fn benchmark_export(_count: usize, db_path: &Path) -> Result<(), String> {
+    let query = kingfisher_app::export_games::ExportQuery {
+        database: db_path.to_path_buf(),
+        selection: kingfisher_app::export_games::ExportSelection::All,
+    };
+    let mut bytes = 0_u64;
+    let mut games = 0_u64;
+    let started = Instant::now();
+    let mut write_game = |pgn: &str| {
+        bytes = bytes.saturating_add(pgn.len() as u64);
+        games = games.saturating_add(1);
+        Ok(())
+    };
+    kingfisher_duckdb::export_games::DuckDbExporter::new()
+        .export_games(kingfisher_app::export_games::ExportJob {
+            query: &query,
+            cancel: &Cancel::new(),
+            write_game: &mut write_game,
+        })
+        .map_err(|error| error.to_string())?;
+    let elapsed = started.elapsed().as_secs_f64().max(f64::EPSILON);
+    println!(
+        "export time {:.2} s ({:.0} games/s), games {}, bytes {}",
+        elapsed,
+        games as f64 / elapsed,
+        games,
+        bytes
     );
     Ok(())
 }
