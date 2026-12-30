@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
 
 [lints]
 workspace = true
@@ -15,8 +16,18 @@ shakmaty.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
+process-wrap.workspace = true
 kingfisher-app.workspace = true
 kingfisher-domain.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[[bin]]
+name = "scripted_engine"
+path = "tests/scripted_engine/main.rs"
+test = false
+
+[[test]]
+name = "run_engine"
+path = "tests/run_engine.rs"
