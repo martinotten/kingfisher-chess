@@ -21,13 +21,14 @@ use std::rc::Rc;
 
 use gpui::{
     AnyView, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
-    Pixels, Render, Subscription, UniformListScrollHandle, Window, div, prelude::*,
+    ListAlignment, ListState, Pixels, Render, Subscription, Window, div, prelude::*, px,
 };
 use kingfisher_app::edit_game::{EditedGame, Orientation};
 use kingfisher_domain::game_tree::NodeId;
 
 use self::read_notation_lines::{NotationRow, build_rows};
 use self::read_shapes::board_shapes;
+use self::render_notation_row::ROW_HEIGHT;
 use self::resolve_intent::request_intent;
 use crate::apply_theme::EmptyState;
 use crate::draw_board::Orientation as BoardOrientation;
@@ -81,7 +82,7 @@ pub struct EditGameView {
     board_side: f32,
     list_focus: FocusHandle,
     menu_focus: FocusHandle,
-    list_scroll: UniformListScrollHandle,
+    list_state: ListState,
     collapsed: HashSet<NodeId>,
     collapsed_version: u64,
     rows: Vec<NotationRow>,
@@ -117,7 +118,7 @@ impl EditGameView {
             board_side: 480.0,
             list_focus: cx.focus_handle().tab_stop(true).tab_index(0),
             menu_focus: cx.focus_handle().tab_stop(true).tab_index(0),
-            list_scroll: UniformListScrollHandle::new(),
+            list_state: ListState::new(0, ListAlignment::Top, px(180.0)),
             collapsed: HashSet::new(),
             collapsed_version: 0,
             rows: Vec::new(),
@@ -254,6 +255,8 @@ impl EditGameView {
         self.rows_version = Some((snapshot.revision.get(), self.collapsed_version));
         self.rows = rows;
         self.row_index = index;
+        self.list_state
+            .reset_with_uniform_height(self.rows.len(), px(ROW_HEIGHT));
     }
 
     fn reveal_selected(&mut self) {
@@ -286,8 +289,7 @@ impl EditGameView {
         let Some(row) = selected.and_then(|node| self.row_index.get(&node).copied()) else {
             return;
         };
-        self.list_scroll
-            .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+        self.list_state.scroll_to_reveal_item(row);
     }
 
     pub(crate) fn toggle_collapsed(&mut self, node: NodeId, cx: &mut Context<Self>) {

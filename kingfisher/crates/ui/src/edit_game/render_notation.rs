@@ -1,8 +1,6 @@
 //! The move list panel with toolbar, virtualised rows and comment editor.
 
-use std::ops::Range;
-
-use gpui::{Context, Div, Stateful, div, prelude::*, px, uniform_list};
+use gpui::{Context, Div, Stateful, div, list, prelude::*, px};
 
 use super::{CommandId, EditGameView, GameSnapshot};
 use crate::apply_theme::{Button, ButtonKind, Theme, panel_header};
@@ -36,8 +34,7 @@ impl EditGameView {
         let language = Language::current(cx);
         let theme = Theme::current(cx);
         let header = self.render_notation_header(snapshot, language, cx);
-        let rows =
-            cx.processor(|view, range: Range<usize>, _, cx| view.render_notation_rows(range, cx));
+        let rows = cx.processor(|view, index: usize, _, cx| view.render_notation_item(index, cx));
         let list = div()
             .id("edit-notation-list-box")
             .debug_selector(|| "edit-notation-list-box".to_owned())
@@ -47,11 +44,7 @@ impl EditGameView {
             .min_h_0()
             .min_w_0()
             .w_full()
-            .child(
-                uniform_list("edit-notation-list", self.rows.len(), rows)
-                    .size_full()
-                    .track_scroll(&self.list_scroll),
-            );
+            .child(list(self.list_state.clone(), rows).size_full());
         let mut panel = div()
             .id("edit-notation-panel")
             .debug_selector(|| "edit-notation-panel".to_owned())

@@ -2,11 +2,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    Entity, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
+    Entity, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size,
 };
 use kingfisher_app::edit_game::{EditedGame, Orientation};
 use kingfisher_domain::edit_tree::Edit;
-use kingfisher_domain::game_tree::{Glyph, NodeId, Step};
+use kingfisher_domain::game_tree::{GameTree, Glyph, NodeId, StartPosition, Step};
 use kingfisher_domain::parse_pgn::parse_game;
 use shakmaty::Square;
 use shakmaty::san::SanPlus;
@@ -34,8 +34,12 @@ struct Fixture {
 }
 
 fn open<'a>(cx: &'a mut TestAppContext, pgn: &str) -> (Fixture, &'a mut VisualTestContext) {
+    open_edited(cx, EditedGame::from_tree(parse_game(pgn).tree))
+}
+
+fn open_edited(cx: &mut TestAppContext, game: EditedGame) -> (Fixture, &mut VisualTestContext) {
     cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
-    let game = Rc::new(RefCell::new(EditedGame::from_tree(parse_game(pgn).tree)));
+    let game = Rc::new(RefCell::new(game));
     let access = test_access(Rc::clone(&game));
     let events = Rc::new(RefCell::new(Vec::new()));
     let events_handle = Rc::clone(&events);
@@ -618,6 +622,113 @@ async fn finish_comment_after_node_removal_closes_without_panicking(cx: &mut Tes
         .update(visual, |view, cx| view.finish_comment(cx));
     assert!(visual.debug_bounds("edit-comment-editor").is_none());
     assert!(fixture.game.borrow().tree().node(e4).is_none());
+}
+
+#[gpui::test]
+async fn long_comment_is_one_row_with_all_text(cx: &mut TestAppContext) {
+    let text = "This is a long comment that would previously be split at fifty-six characters and cut off with an ellipsis when the panel is narrow, and now it must stay available as one wrapping row.";
+    let pgn = format!("1. e4 {{{text}}} e5 *");
+    let (fixture, visual) = open(cx, &pgn);
+    let rows = fixture.view.read_with(visual, |view, _| view.rows.clone());
+    let comments: Vec<_> = rows
+        .iter()
+        .filter(|row| matches!(row.kind, RowKind::Comment(_)))
+        .collect();
+    assert_eq!(comments.len(), 1);
+    let RowKind::Comment(body) = &comments[0].kind else {
+        panic!("comment row");
+    };
+    assert_eq!(body, text);
+}
+
+#[gpui::test]
+async fn comment_wraps_to_the_real_panel_width_without_cutting_text(cx: &mut TestAppContext) {
+    let text = "A comment with enough words to wrap over several lines in a narrow panel and never be cut off with an ellipsis anywhere in the text.";
+    let pgn = format!("1. e4 {{{text}}} e5 *");
+    let (fixture, visual) = open(cx, &pgn);
+    visual.simulate_resize(size(px(260.0), px(600.0)));
+    visual.run_until_parked();
+    draw(visual);
+    let comment_row = fixture
+        .view
+        .read_with(visual, |view, _| {
+            view.rows
+                .iter()
+                .position(|row| matches!(row.kind, RowKind::Comment(_)))
+        })
+        .expect("comment row");
+    let bounds = fixture
+        .view
+        .read_with(visual, |view, _| {
+            view.list_state.bounds_for_item(comment_row)
+        })
+        .expect("comment bounds");
+    assert!(f32::from(bounds.size.height) > 28.0);
+    let tree = visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("a11y tree");
+    assert!(tree.contains(text), "comment text is not accessible");
+}
+
+fn long_game_with_huge_comment(moves: usize) -> EditedGame {
+    let mut tree = GameTree::new(StartPosition::standard());
+    let mut parent = tree.root();
+    for _ in 0..moves {
+        let Ok(child) = tree.add_step(parent, Step::Null) else {
+            break;
+        };
+        parent = child;
+    }
+    let mut game = EditedGame::from_tree(tree);
+    let comment = "lorem ipsum dolor sit amet ".repeat(4000);
+    drop(game.apply(Edit::SetComment {
+        node: parent,
+        text: comment,
+    }));
+    game
+}
+
+#[gpui::test]
+async fn very_long_game_and_huge_comment_stay_virtualised_and_reachable(cx: &mut TestAppContext) {
+    let game = long_game_with_huge_comment(20_000);
+    let (fixture, visual) = open_edited(cx, game);
+    let (rows, comment_row) = fixture.view.read_with(visual, |view, _| {
+        (
+            view.rows.len(),
+            view.rows
+                .iter()
+                .position(|row| matches!(row.kind, RowKind::Comment(_))),
+        )
+    });
+    assert_eq!(rows, 10_002);
+    assert!(comment_row.is_some());
+    focus_board(visual);
+    visual.simulate_keystrokes("end");
+    visual.run_until_parked();
+    draw(visual);
+    let last_row = fixture.view.read_with(visual, |view, _| view.rows.len());
+    assert_eq!(last_row, 10_002);
+    if let Some(index) = comment_row {
+        fixture.view.update(visual, |view, cx| {
+            view.list_state.scroll_to(gpui::ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.0),
+            });
+            cx.notify();
+        });
+        for _ in 0..4 {
+            visual.run_until_parked();
+            draw(visual);
+        }
+        let info = fixture.view.read_with(visual, |view, _| {
+            (
+                view.list_state.logical_scroll_top().item_ix,
+                view.list_state.item_count(),
+                view.list_state.bounds_for_item(index),
+            )
+        });
+        assert!(info.2.is_some(), "index {index} info {info:?}");
+    }
 }
 
 fn variation_toggle_point(

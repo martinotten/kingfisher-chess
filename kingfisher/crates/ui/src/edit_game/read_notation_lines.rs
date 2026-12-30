@@ -7,9 +7,6 @@ use kingfisher_domain::game_tree::{Glyph, NodeId, Outcome};
 use kingfisher_domain::read_comment::comment_text;
 use shakmaty::Color;
 
-/// Maximum characters on one rendered comment or unread line.
-const LINE_CHARS: usize = 56;
-
 /// One drawable line of the move list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct NotationRow {
@@ -173,25 +170,24 @@ impl<'a> RowBuilder<'a> {
         if normalized.is_empty() {
             return;
         }
-        for line in wrap_text(&normalized, LINE_CHARS) {
-            self.rows.push(NotationRow {
-                kind: RowKind::Comment(line),
-                depth,
-                node: Some(node),
-                collapsed: false,
-            });
-        }
+        self.rows.push(NotationRow {
+            kind: RowKind::Comment(normalized),
+            depth,
+            node: Some(node),
+            collapsed: false,
+        });
     }
 
     fn push_unread(&mut self, node: NodeId, depth: usize, text: &str) {
-        for line in wrap_text(text, LINE_CHARS) {
-            self.rows.push(NotationRow {
-                kind: RowKind::Unread(line),
-                depth,
-                node: Some(node),
-                collapsed: false,
-            });
+        if text.is_empty() {
+            return;
         }
+        self.rows.push(NotationRow {
+            kind: RowKind::Unread(text.to_owned()),
+            depth,
+            node: Some(node),
+            collapsed: false,
+        });
     }
 }
 
@@ -200,53 +196,4 @@ fn skip_variation(item: &NotationItem, depth: usize) -> Option<usize> {
         NotationItem::VariationEnd { depth: end } if *end == depth => None,
         _ => Some(depth),
     }
-}
-
-/// Wraps text into lines of at most `limit` characters, keeping words whole.
-pub(super) fn wrap_text(text: &str, limit: usize) -> Vec<String> {
-    let limit = limit.max(1);
-    let mut lines = Vec::new();
-    for raw in text.split('\n') {
-        wrap_paragraph(raw, limit, &mut lines);
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
-    }
-    lines
-}
-
-fn wrap_paragraph(paragraph: &str, limit: usize, lines: &mut Vec<String>) {
-    let mut current = String::new();
-    for word in paragraph.split_whitespace() {
-        for part in split_long_word(word, limit) {
-            if current.is_empty() {
-                current = part;
-            } else if current.chars().count() + 1 + part.chars().count() <= limit {
-                current.push(' ');
-                current.push_str(&part);
-            } else {
-                lines.push(std::mem::take(&mut current));
-                current = part;
-            }
-        }
-    }
-    if !current.is_empty() {
-        lines.push(current);
-    }
-}
-
-fn split_long_word(word: &str, limit: usize) -> Vec<String> {
-    let chars: Vec<char> = word.chars().collect();
-    if chars.len() <= limit {
-        return vec![word.to_owned()];
-    }
-    let mut parts = Vec::new();
-    let mut start = 0usize;
-    while start < chars.len() {
-        let end = (start + limit).min(chars.len());
-        let part: String = chars.get(start..end).unwrap_or_default().iter().collect();
-        parts.push(part);
-        start = end;
-    }
-    parts
 }

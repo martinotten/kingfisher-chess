@@ -1,7 +1,8 @@
 //! One virtualised row of the move list.
 
 use gpui::{
-    Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Role, Stateful, div, prelude::*, px,
+    AnyElement, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Role, Stateful, div,
+    prelude::*, px,
 };
 use kingfisher_domain::game_tree::{Glyph, NodeId, Outcome};
 use shakmaty::Color;
@@ -54,14 +55,10 @@ struct CellLook {
 }
 
 impl EditGameView {
-    pub(crate) fn render_notation_rows(
-        &mut self,
-        range: std::ops::Range<usize>,
-        cx: &mut Context<Self>,
-    ) -> Vec<Stateful<Div>> {
-        range
-            .filter_map(|index| self.render_notation_row(index, cx))
-            .collect()
+    pub(crate) fn render_notation_item(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        self.render_notation_row(index, cx)
+            .map(IntoElement::into_any_element)
+            .unwrap_or_else(|| div().id("edit-notation-row-empty").into_any_element())
     }
 
     fn render_notation_row(&self, index: usize, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -71,11 +68,9 @@ impl EditGameView {
         let base = div()
             .id(format!("edit-notation-row-{index}"))
             .debug_selector(move || format!("edit-notation-row-{index}"))
-            .h(px(ROW_HEIGHT))
             .w_full()
+            .min_w_0()
             .flex()
-            .flex_none()
-            .items_center()
             .pl(px(theme.spacing.sm + row.depth as f32 * theme.spacing.lg));
         Some(match &row.kind {
             RowKind::VariationStart => self.variation_start_row(base, row, cx),
@@ -124,7 +119,10 @@ impl EditGameView {
                 view.key_toggle_variation(node, event, cx);
             }))
             .child(if collapsed { "▸" } else { "▾" });
-        base.child(toggle)
+        base.h(px(ROW_HEIGHT))
+            .items_center()
+            .flex_none()
+            .child(toggle)
     }
 
     fn key_toggle_variation(&mut self, node: NodeId, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -141,7 +139,8 @@ impl EditGameView {
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let mut row = base
-            .flex()
+            .h(px(ROW_HEIGHT))
+            .flex_none()
             .items_center()
             .gap(px(theme.spacing.xs))
             .role(Role::Group);
@@ -293,13 +292,19 @@ fn comment_row(base: Stateful<Div>, text: &str, language: Language, theme: Theme
     base.role(Role::ListItem)
         .debug_selector(|| "edit-notation-comment".to_owned())
         .aria_label(aria)
+        .min_h(px(ROW_HEIGHT))
+        .flex_none()
+        .items_start()
+        .py(px(2.0))
         .text_size(px(theme.text.sm))
         .text_color(theme.palette.muted_text)
         .child(
             div()
-                .pl(px(36.0))
+                .flex_1()
                 .min_w_0()
-                .truncate()
+                .pl(px(36.0))
+                .pr(px(theme.spacing.sm))
+                .whitespace_normal()
                 .italic()
                 .child(text.to_owned()),
         )
@@ -316,12 +321,16 @@ fn result_row(
     base.debug_selector(|| "edit-notation-result".to_owned())
         .role(Role::Status)
         .aria_label(label.clone())
+        .h(px(ROW_HEIGHT))
+        .flex_none()
+        .items_center()
         .text_size(px(theme.text.sm))
         .text_color(theme.palette.muted_text)
         .child(
             div()
                 .pl(px(36.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
+                .whitespace_normal()
                 .child(label),
         )
 }
@@ -331,9 +340,21 @@ fn unread_row(base: Stateful<Div>, text: &str, language: Language, theme: Theme)
     base.debug_selector(|| "edit-notation-unread".to_owned())
         .role(Role::Alert)
         .aria_label(label.clone())
+        .min_h(px(ROW_HEIGHT))
+        .flex_none()
+        .items_start()
+        .py(px(2.0))
         .rounded(px(theme.radius.xs))
         .bg(theme.palette.danger_surface)
         .text_size(px(theme.text.sm))
         .text_color(theme.palette.danger)
-        .child(div().pl(px(theme.spacing.sm)).truncate().child(label))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .pl(px(theme.spacing.sm))
+                .pr(px(theme.spacing.sm))
+                .whitespace_normal()
+                .child(label),
+        )
 }
