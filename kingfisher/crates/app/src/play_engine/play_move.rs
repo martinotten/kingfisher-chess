@@ -222,9 +222,6 @@ impl GameCore {
         match &self.state {
             GameState::SettingUp => return Err(PlayError::NotStarted),
             GameState::Over(_) => return Err(PlayError::GameOver),
-            GameState::EngineThinking {
-                paused: Some(_), ..
-            } => return Ok(out),
             _ => {}
         }
         if self.clock.flagged(self.effective_now(now)).is_some() {
