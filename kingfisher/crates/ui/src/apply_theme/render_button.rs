@@ -70,7 +70,7 @@ fn colours(theme: &Theme, kind: ButtonKind) -> ButtonColors {
         },
         ButtonKind::Danger => ButtonColors {
             background: palette.danger,
-            hover: palette.danger,
+            hover: palette.danger_hover,
             text: palette.danger_text,
             border: palette.danger,
         },

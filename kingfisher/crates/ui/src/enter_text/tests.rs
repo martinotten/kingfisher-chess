@@ -1,7 +1,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{EntityInputHandler, Modifiers as GpuiModifiers, MouseButton, TestAppContext};
+use gpui::{
+    AppContext, EntityInputHandler, InteractiveElement, IntoElement, Modifiers as GpuiModifiers,
+    MouseButton, ParentElement, Styled, TestAppContext,
+};
 
 use super::edit_field::TextEditor;
 use super::read_positions::{
@@ -1017,4 +1020,228 @@ async fn gpui_text_input_ime_requests_mismatch_and_disabled_selection(cx: &mut T
             assert_eq!(view.editor().selection(), 0..0);
         });
     });
+}
+
+fn draw_text(visual: &mut gpui::VisualTestContext) {
+    visual.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+}
+
+struct EscapeDialogView {
+    dialog: gpui::Entity<crate::apply_theme::Dialog>,
+    field: gpui::Entity<TextInputView>,
+}
+
+impl gpui::Render for EscapeDialogView {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        gpui::div()
+            .id("escape-dialog-root")
+            .size_full()
+            .child(self.dialog.clone())
+    }
+}
+
+fn escape_dialog_fixture(
+    cx: &mut TestAppContext,
+) -> (
+    gpui::Entity<EscapeDialogView>,
+    gpui::Entity<TextInputView>,
+    Rc<RefCell<usize>>,
+    gpui::VisualTestContext,
+) {
+    install_theme(cx);
+    let closed = Rc::new(RefCell::new(0usize));
+    let closed_for_dialog = Rc::clone(&closed);
+    let (view, visual) = cx.add_window_view(move |_, cx| {
+        let field = cx.new(|cx| TextInputView::new(cx, "Text", "Comment", false));
+        let content_field = field.clone();
+        let dialog = cx.new(|cx| {
+            crate::apply_theme::Dialog::new(cx, "escape-dialog", "Edit")
+                .on_close(move |_, _| *closed_for_dialog.borrow_mut() += 1)
+                .content(move |_, _| content_field.clone().into_any_element())
+        });
+        EscapeDialogView { dialog, field }
+    });
+    let visual = visual.clone();
+    let field = visual.read(|cx| view.read(cx).field.clone());
+    (view, field, closed, visual)
+}
+
+fn focus_dialog_field(view: &gpui::Entity<EscapeDialogView>, visual: &mut gpui::VisualTestContext) {
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.field.update(cx, |field, cx| field.focus(window, cx));
+        });
+    });
+}
+
+#[gpui::test]
+async fn gpui_text_input_escape_propagates_to_dialog(cx: &mut TestAppContext) {
+    let (view, _field, closed, mut visual) = escape_dialog_fixture(cx);
+    focus_dialog_field(&view, &mut visual);
+    visual.simulate_keystrokes("escape");
+    assert_eq!(*closed.borrow(), 1);
+}
+
+#[gpui::test]
+async fn gpui_text_input_escape_cancels_ime_composition_before_dialog(cx: &mut TestAppContext) {
+    let (view, field, closed, mut visual) = escape_dialog_fixture(cx);
+    focus_dialog_field(&view, &mut visual);
+    visual.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.replace_and_mark_text_in_range(None, "あ", None, window, cx);
+        });
+    });
+    assert!(visual.read(|cx| field.read(cx).editor().marked_range().is_some()));
+    visual.simulate_keystrokes("escape");
+    assert_eq!(*closed.borrow(), 0);
+    assert!(visual.read(|cx| field.read(cx).editor().marked_range().is_none()));
+}
+
+#[gpui::test]
+async fn gpui_text_input_setters_update_placeholder_validation_and_disabled(
+    cx: &mut TestAppContext,
+) {
+    let (view, log, mut visual) = fixture(cx, false, |view| view);
+    visual.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_placeholder("Neuer Platzhalter", cx);
+            view.set_validation(Some("Required".into()), cx);
+            view.set_disabled(true, cx);
+        });
+    });
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| window.refresh());
+    let tree = visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("tree");
+    assert!(tree.contains("Neuer Platzhalter"), "{tree}");
+    assert!(tree.contains("Required"), "{tree}");
+    focus(&view, &mut visual);
+    visual.simulate_input("x");
+    assert_eq!(visual.read(|cx| view.read(cx).text()), "");
+    visual.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_disabled(false, cx);
+            view.set_validation(None, cx);
+        });
+    });
+    visual.simulate_input("x");
+    assert_eq!(visual.read(|cx| view.read(cx).text()), "x");
+    assert_eq!(log.borrow().changes.last().map(String::as_str), Some("x"));
+}
+
+fn set_platform(cx: &mut TestAppContext, os: gpui::OperatingSystem) {
+    cx.set_platform_info(gpui::PlatformInfo {
+        os,
+        target: gpui::PlatformTarget::Native,
+    });
+}
+
+#[gpui::test]
+async fn gpui_text_input_mac_shortcuts_use_cmd_for_lines_and_alt_for_words(
+    cx: &mut TestAppContext,
+) {
+    cx.set_platform_info(gpui::PlatformInfo {
+        os: gpui::OperatingSystem::Mac,
+        target: gpui::PlatformTarget::Native,
+    });
+    let (view, _log, mut visual) = fixture(cx, true, |view| view);
+    focus(&view, &mut visual);
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_text("hello world\nsecond", cx);
+            view.set_selected_text_range(11..11, window, cx);
+        });
+    });
+    visual.simulate_keystrokes("cmd-left");
+    assert_eq!(visual.read(|cx| view.read(cx).editor().cursor()), 0);
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_selected_text_range(11..11, window, cx)
+        });
+    });
+    visual.simulate_keystrokes("cmd-right");
+    assert_eq!(visual.read(|cx| view.read(cx).editor().cursor()), 11);
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_selected_text_range(11..11, window, cx)
+        });
+    });
+    visual.simulate_keystrokes("alt-left");
+    assert_eq!(visual.read(|cx| view.read(cx).editor().cursor()), 6);
+}
+
+#[gpui::test]
+async fn gpui_text_input_windows_linux_shortcuts_use_ctrl_for_words(cx: &mut TestAppContext) {
+    let (view, _log, mut visual) = fixture(cx, true, |view| view);
+    set_platform(cx, gpui::OperatingSystem::Linux);
+    focus(&view, &mut visual);
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_text("hello world\nsecond", cx);
+            view.set_selected_text_range(11..11, window, cx);
+        });
+    });
+    visual.simulate_keystrokes("ctrl-left");
+    assert_eq!(visual.read(|cx| view.read(cx).editor().cursor()), 6);
+    visual.simulate_keystrokes("alt-left");
+    assert_eq!(visual.read(|cx| view.read(cx).editor().cursor()), 5);
+    visual.simulate_keystrokes("ctrl-right");
+    assert_eq!(visual.read(|cx| view.read(cx).editor().cursor()), 11);
+}
+
+#[gpui::test]
+async fn gpui_text_input_multiline_submits_on_shift_and_cmd_enter(cx: &mut TestAppContext) {
+    let (view, log, mut visual) = fixture(cx, true, |view| view);
+    focus(&view, &mut visual);
+    visual.simulate_input("line");
+    visual.simulate_keystrokes("shift-enter");
+    assert_eq!(visual.read(|cx| view.read(cx).text()), "line");
+    visual.simulate_keystrokes("cmd-enter");
+    assert_eq!(visual.read(|cx| view.read(cx).text()), "line");
+    assert_eq!(log.borrow().submits, vec!["line", "line"]);
+    visual.simulate_keystrokes("enter");
+    assert_eq!(visual.read(|cx| view.read(cx).text()), "line\n");
+}
+
+#[gpui::test]
+async fn gpui_text_input_long_single_line_scrolls_to_keep_caret_visible(cx: &mut TestAppContext) {
+    install_theme(cx);
+    struct NarrowInput {
+        field: gpui::Entity<TextInputView>,
+    }
+    impl gpui::Render for NarrowInput {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::div()
+                .id("narrow-root")
+                .w(gpui::px(180.0))
+                .child(self.field.clone())
+        }
+    }
+    let (view, visual) = cx.add_window_view(|_, cx| NarrowInput {
+        field: cx.new(|cx| TextInputView::new(cx, "Type", "Long", false)),
+    });
+    let field = visual.read(|cx| view.read(cx).field.clone());
+    visual.update(|window, cx| {
+        field.update(cx, |field, cx| field.focus(window, cx));
+    });
+    visual.simulate_input(&"a".repeat(80));
+    draw_text(visual);
+    assert!(visual.read(|cx| field.read(cx).scroll_x) > 0.0);
+    visual.simulate_keystrokes("home");
+    draw_text(visual);
+    assert_eq!(visual.read(|cx| field.read(cx).scroll_x), 0.0);
+    visual.simulate_keystrokes("end");
+    draw_text(visual);
+    assert!(visual.read(|cx| field.read(cx).scroll_x) > 0.0);
 }

@@ -1,16 +1,20 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{Focusable, Modifiers as GpuiModifiers, MouseButton, TestAppContext};
+use gpui::{
+    AppContext, Focusable, InteractiveElement, Modifiers as GpuiModifiers, MouseButton,
+    ParentElement, Styled, TestAppContext,
+};
 use shakmaty::{CastlingMode, Chess, Move, Role, Square, fen::Fen, uci::UciMove};
 
 use super::render_enter_move::EnterMoveView;
 use super::resolve_intent::{
-    EntryValidation, Intent, KeyInput, Modifiers, MoveInput, MoveMachine, PointerButton, Premove,
+    EntryValidation, Intent, KeyInput, KeyResult, Modifiers, MoveInput, MoveMachine, PointerButton,
+    Premove, ShapePreview,
 };
-use super::{describe_square, square_name};
+use super::{BoardState, describe_square, square_name};
 use crate::apply_theme::{ThemeSettings, apply_theme};
-use crate::draw_board::{BoardGeometry, Coordinates, Orientation, ShapeColor};
+use crate::draw_board::{Arrow, BoardGeometry, Circle, Coordinates, Orientation, ShapeColor};
 use crate::translate_text::Language;
 
 fn sq(name: &str) -> Square {
@@ -83,6 +87,11 @@ fn right_gesture(
 
 fn key(machine: &mut MoveMachine, input: KeyInput) -> Option<Intent> {
     machine.handle(MoveInput::Key(input))
+}
+
+fn start_cursor(machine: &mut MoveMachine) {
+    assert_eq!(key(machine, KeyInput::Space), None);
+    assert!(machine.cursor_mode());
 }
 
 fn type_text(machine: &mut MoveMachine, text: &str) {
@@ -550,6 +559,7 @@ fn escape_cancels_selection_promotion_shapes_and_typed_text() {
 fn keyboard_cursor_clamps_at_white_orientation_edges() {
     let position = start();
     let mut machine = MoveMachine::new(&position).with_cursor(sq("a1"));
+    start_cursor(&mut machine);
     assert_eq!(key(&mut machine, KeyInput::Left), None);
     assert_eq!(machine.cursor(), sq("a1"));
     assert_eq!(key(&mut machine, KeyInput::Down), None);
@@ -560,6 +570,7 @@ fn keyboard_cursor_clamps_at_white_orientation_edges() {
 fn keyboard_cursor_moves_in_white_orientation() {
     let position = start();
     let mut machine = MoveMachine::new(&position).with_cursor(sq("a1"));
+    start_cursor(&mut machine);
     assert_eq!(key(&mut machine, KeyInput::Right), None);
     assert_eq!(machine.cursor(), sq("b1"));
     assert_eq!(key(&mut machine, KeyInput::Up), None);
@@ -577,6 +588,7 @@ fn keyboard_cursor_follows_black_orientation() {
     let mut machine = MoveMachine::new(&position)
         .with_orientation(Orientation::BlackBottom)
         .with_cursor(sq("a1"));
+    start_cursor(&mut machine);
     assert_eq!(machine.orientation(), Orientation::BlackBottom);
     let _ = key(&mut machine, KeyInput::Left);
     assert_eq!(machine.cursor(), sq("b1"));
@@ -592,6 +604,7 @@ fn keyboard_cursor_follows_black_orientation() {
 fn keyboard_enter_selects_and_plays_a_move() {
     let position = start();
     let mut machine = MoveMachine::new(&position).with_cursor(sq("e2"));
+    start_cursor(&mut machine);
     assert_eq!(key(&mut machine, KeyInput::Enter), None);
     assert_eq!(machine.selected(), Some(sq("e2")));
     assert_eq!(machine.destinations(), vec![sq("e3"), sq("e4")]);
@@ -607,6 +620,7 @@ fn keyboard_enter_selects_and_plays_a_move() {
 fn keyboard_enter_toggles_selection_and_reselects_own_piece() {
     let position = start();
     let mut machine = MoveMachine::new(&position).with_cursor(sq("e2"));
+    start_cursor(&mut machine);
     let _ = key(&mut machine, KeyInput::Enter);
     assert_eq!(key(&mut machine, KeyInput::Enter), None);
     assert_eq!(machine.selected(), None);
@@ -620,6 +634,7 @@ fn keyboard_enter_toggles_selection_and_reselects_own_piece() {
 fn keyboard_cursor_on_empty_or_opponent_square_does_not_select() {
     let position = start();
     let mut machine = MoveMachine::new(&position).with_cursor(sq("e4"));
+    start_cursor(&mut machine);
     assert_eq!(key(&mut machine, KeyInput::Enter), None);
     assert_eq!(machine.selected(), None);
     let mut black = MoveMachine::new(&position).with_cursor(sq("e7"));
@@ -832,6 +847,7 @@ fn all_piece_announcements_are_translated() {
 fn cursor_announcement_follows_cursor_and_square_names() {
     let position = from_fen("4k3/8/8/8/4P3/8/8/4K3 w - - 0 1");
     let mut machine = MoveMachine::new(&position).with_cursor(sq("e4"));
+    start_cursor(&mut machine);
     assert_eq!(square_name(sq("e4")), "e4");
     assert_eq!(
         machine.cursor_announcement(Language::English),
@@ -996,7 +1012,7 @@ async fn gpui_board_keyboard_announces_square_and_plays_move(cx: &mut TestAppCon
     });
     fixture
         .visual
-        .simulate_keystrokes("right right right right up");
+        .simulate_keystrokes("enter right right right right up");
     assert_eq!(
         fixture
             .visual
@@ -1096,6 +1112,7 @@ async fn gpui_board_promotion_panel_chooses_by_keyboard_and_click(cx: &mut TestA
 fn keyboard_enter_on_promotion_pawn_opens_and_confirms_promotion() {
     let position = from_fen("k7/4P3/8/8/8/8/8/4K3 w - - 0 1");
     let mut machine = MoveMachine::new(&position).with_cursor(sq("e7"));
+    start_cursor(&mut machine);
     assert_eq!(key(&mut machine, KeyInput::Enter), None);
     assert_eq!(key(&mut machine, KeyInput::Up), None);
     assert_eq!(key(&mut machine, KeyInput::Enter), None);
@@ -1115,6 +1132,7 @@ fn keyboard_premove_queues_when_enabled() {
     let mut machine = MoveMachine::new(&position)
         .with_premove(true)
         .with_cursor(sq("e2"));
+    start_cursor(&mut machine);
     assert_eq!(key(&mut machine, KeyInput::Enter), None);
     assert_eq!(key(&mut machine, KeyInput::Up), None);
     assert_eq!(key(&mut machine, KeyInput::Up), None);
@@ -1252,6 +1270,7 @@ async fn gpui_board_ignores_other_buttons_and_forwards_navigation_keys(cx: &mut 
 fn keyboard_confirm_on_illegal_target_clears_selection() {
     let position = start();
     let mut machine = MoveMachine::new(&position).with_cursor(sq("e2"));
+    start_cursor(&mut machine);
     assert_eq!(key(&mut machine, KeyInput::Enter), None);
     assert_eq!(key(&mut machine, KeyInput::Up), None);
     assert_eq!(key(&mut machine, KeyInput::Up), None);
@@ -1265,8 +1284,502 @@ fn keyboard_confirm_on_illegal_target_clears_selection() {
 fn keyboard_select_then_press_another_piece_reselects() {
     let position = start();
     let mut machine = MoveMachine::new(&position).with_cursor(sq("e2"));
+    start_cursor(&mut machine);
     let _ = key(&mut machine, KeyInput::Enter);
     let _ = key(&mut machine, KeyInput::Right);
     let _ = key(&mut machine, KeyInput::Enter);
     assert_eq!(machine.selected(), Some(sq("f2")));
+}
+
+#[test]
+fn arrow_home_and_end_propagate_outside_cursor_mode() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position);
+    for key in [
+        KeyInput::Left,
+        KeyInput::Right,
+        KeyInput::Up,
+        KeyInput::Down,
+        KeyInput::Home,
+        KeyInput::End,
+    ] {
+        assert_eq!(machine.press_key(key), KeyResult::Propagated);
+    }
+    assert_eq!(machine.cursor(), sq("a1"));
+}
+
+#[test]
+fn enter_starts_cursor_mode_and_escape_leaves_it() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position).with_cursor(sq("e4"));
+    assert_eq!(
+        machine.press_key(KeyInput::Enter),
+        KeyResult::Consumed(None)
+    );
+    assert!(machine.cursor_mode());
+    assert_eq!(machine.press_key(KeyInput::Up), KeyResult::Consumed(None));
+    assert_eq!(machine.cursor(), sq("e5"));
+    assert_eq!(
+        machine.press_key(KeyInput::Escape),
+        KeyResult::Consumed(None)
+    );
+    assert!(!machine.cursor_mode());
+    assert_eq!(machine.press_key(KeyInput::Up), KeyResult::Propagated);
+}
+
+#[test]
+fn space_starts_cursor_mode_and_selects_inside_it() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position);
+    assert_eq!(
+        machine.press_key(KeyInput::Space),
+        KeyResult::Consumed(None)
+    );
+    assert!(machine.cursor_mode());
+    assert_eq!(
+        machine.press_key(KeyInput::Space),
+        KeyResult::Consumed(None)
+    );
+    assert_eq!(machine.selected(), Some(sq("a1")));
+    assert_eq!(
+        machine.press_key(KeyInput::Enter),
+        KeyResult::Consumed(None)
+    );
+    assert_eq!(machine.selected(), None);
+}
+
+#[test]
+fn read_only_board_rejects_pointer_shape_and_typed_input() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position).with_read_only(true);
+    assert!(machine.read_only());
+    let _ = click(&mut machine, "e2");
+    assert_eq!(machine.selected(), None);
+    assert_eq!(
+        right_gesture(&mut machine, "e2", "e4", Modifiers::default()),
+        None
+    );
+    assert!(machine.shape_preview().is_none());
+    type_text(&mut machine, "e4");
+    assert_eq!(machine.typed(), "");
+}
+
+#[test]
+fn read_only_board_allows_cursor_mode_navigation() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position).with_read_only(true);
+    assert_eq!(
+        machine.press_key(KeyInput::Enter),
+        KeyResult::Consumed(None)
+    );
+    assert!(machine.cursor_mode());
+    assert_eq!(
+        machine.press_key(KeyInput::Right),
+        KeyResult::Consumed(None)
+    );
+    assert_eq!(machine.cursor(), sq("b1"));
+    assert_eq!(
+        machine.press_key(KeyInput::Escape),
+        KeyResult::Consumed(None)
+    );
+    assert!(!machine.cursor_mode());
+    assert_eq!(machine.press_key(KeyInput::Left), KeyResult::Propagated);
+}
+
+#[test]
+fn read_only_cursor_mode_ignores_home_text_and_other_keys() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position).with_read_only(true);
+    assert_eq!(
+        machine.press_key(KeyInput::Space),
+        KeyResult::Consumed(None)
+    );
+    assert_eq!(machine.press_key(KeyInput::Home), KeyResult::Consumed(None));
+    assert_eq!(
+        machine.press_key(KeyInput::Character('x')),
+        KeyResult::Propagated
+    );
+}
+
+#[test]
+fn space_after_typed_text_keeps_editing_mode() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position);
+    type_text(&mut machine, "e");
+    assert_eq!(
+        machine.press_key(KeyInput::Space),
+        KeyResult::Consumed(None)
+    );
+    assert!(!machine.cursor_mode());
+    assert_eq!(machine.typed(), "e");
+}
+
+#[test]
+fn home_and_end_are_consumed_inside_cursor_mode() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position).with_cursor(sq("e4"));
+    start_cursor(&mut machine);
+    assert_eq!(machine.press_key(KeyInput::Home), KeyResult::Consumed(None));
+    assert_eq!(machine.press_key(KeyInput::End), KeyResult::Consumed(None));
+    assert_eq!(machine.cursor(), sq("e4"));
+}
+
+#[test]
+fn right_button_preview_tracks_the_drawn_shape() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position);
+    let _ = machine.handle(MoveInput::PointerDown {
+        square: Some(sq("e2")),
+        button: PointerButton::Right,
+        modifiers: Modifiers::default(),
+    });
+    assert_eq!(
+        machine.shape_preview(),
+        Some(ShapePreview::Circle {
+            square: sq("e2"),
+            color: ShapeColor::Green
+        })
+    );
+    machine.handle(MoveInput::PointerMove {
+        square: Some(sq("e4")),
+    });
+    assert_eq!(
+        machine.shape_preview(),
+        Some(ShapePreview::Arrow {
+            from: sq("e2"),
+            to: sq("e4"),
+            color: ShapeColor::Green
+        })
+    );
+    machine.handle(MoveInput::PointerMove { square: None });
+    assert_eq!(machine.shape_preview(), None);
+    machine.handle(MoveInput::PointerMove {
+        square: Some(sq("e4")),
+    });
+    assert_eq!(
+        machine.handle(MoveInput::PointerUp {
+            square: Some(sq("e4"))
+        }),
+        Some(Intent::DrawArrow {
+            from: sq("e2"),
+            to: sq("e4"),
+            color: ShapeColor::Green
+        })
+    );
+    assert_eq!(machine.shape_preview(), None);
+}
+
+#[test]
+fn drag_tracks_the_hovered_target_inside_and_outside_the_board() {
+    let position = start();
+    let mut machine = MoveMachine::new(&position);
+    let _ = press(&mut machine, "e2");
+    machine.handle(MoveInput::PointerMove {
+        square: Some(sq("e4")),
+    });
+    assert!(machine.is_dragging());
+    assert_eq!(machine.drag_target(), Some(sq("e4")));
+    machine.handle(MoveInput::PointerMove { square: None });
+    assert_eq!(machine.drag_target(), None);
+    assert!(machine.is_dragging());
+    assert_eq!(machine.handle(MoveInput::PointerUp { square: None }), None);
+    assert!(!machine.is_dragging());
+    assert_eq!(machine.selected(), None);
+}
+
+fn draw(visual: &mut gpui::VisualTestContext) {
+    visual.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+}
+
+fn rich_state(position: &Chess) -> BoardState {
+    let mut state = BoardState::new(position);
+    state.last_move = Some((sq("e1"), sq("g1")));
+    state.orientation = Orientation::BlackBottom;
+    state.side = 320.0;
+    state.coordinates = Coordinates::Outside;
+    state.premove_allowed = true;
+    state.circles = vec![Circle::new(sq("e5"), ShapeColor::Yellow)];
+    state.arrows = vec![
+        Arrow::new(sq("g1"), sq("f3"), ShapeColor::Green)
+            .opacity(0.5)
+            .width(0.2),
+        Arrow::new(sq("h4"), sq("e1"), ShapeColor::Engine)
+            .opacity(0.3)
+            .width(0.12),
+    ];
+    state
+}
+
+#[gpui::test]
+async fn gpui_board_state_sets_everything_in_one_call(cx: &mut TestAppContext) {
+    let position = from_fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1");
+    let mut fixture = view_fixture(cx, position.clone());
+    let state = rich_state(&position);
+    fixture.visual.update(|_, cx| {
+        fixture
+            .view
+            .update(cx, |view, cx| view.set_state(state.clone(), cx));
+    });
+    assert_eq!(
+        fixture.visual.read(|cx| fixture.view.read(cx).state()),
+        state
+    );
+    draw(&mut fixture.visual);
+    let hit = fixture.visual.debug_bounds("enter-move-hit").expect("hit");
+    let geometry = BoardGeometry::for_board(320.0, Orientation::BlackBottom, Coordinates::Outside);
+    assert!((f32::from(hit.size.width) - geometry.outer_side()).abs() < 0.5);
+}
+
+#[gpui::test]
+async fn gpui_board_read_only_blocks_input(cx: &mut TestAppContext) {
+    let position = from_fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1");
+    let mut fixture = view_fixture(cx, position.clone());
+    let mut state = rich_state(&position);
+    state.read_only = true;
+    fixture.visual.update(|_, cx| {
+        fixture
+            .view
+            .update(cx, |view, cx| view.set_state(state, cx));
+    });
+    draw(&mut fixture.visual);
+    let geometry = BoardGeometry::for_board(320.0, Orientation::BlackBottom, Coordinates::Outside);
+    let e2 = center_for(&mut fixture, "e2", geometry);
+    fixture.visual.simulate_click(e2, GpuiModifiers::default());
+    assert_eq!(
+        fixture
+            .visual
+            .read(|cx| fixture.view.read(cx).machine().selected()),
+        None
+    );
+    fixture.visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| view.focus(window, cx));
+    });
+    fixture.visual.simulate_input("e4");
+    assert_eq!(
+        fixture
+            .visual
+            .read(|cx| fixture.view.read(cx).machine().typed().to_owned()),
+        ""
+    );
+}
+
+struct ParentKeyView {
+    board: gpui::Entity<EnterMoveView>,
+    log: Rc<RefCell<Vec<String>>>,
+}
+
+impl gpui::Render for ParentKeyView {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let log = Rc::clone(&self.log);
+        gpui::div()
+            .id("parent-key-root")
+            .size_full()
+            .on_key_down(cx.listener(move |_, event: &gpui::KeyDownEvent, _, _| {
+                log.borrow_mut().push(event.keystroke.key.clone());
+            }))
+            .child(self.board.clone())
+    }
+}
+
+#[gpui::test]
+async fn gpui_board_propagates_navigation_keys_outside_cursor_mode(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        apply_theme(cx, ThemeSettings::default(), false);
+        Language::English.apply(cx);
+    });
+    let position = start();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let (view, visual) = cx.add_window_view({
+        let log = Rc::clone(&log);
+        move |_, cx| ParentKeyView {
+            board: cx.new(|cx| EnterMoveView::new(cx, &position).side(400.0)),
+            log: Rc::clone(&log),
+        }
+    });
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.board.update(cx, |board, cx| board.focus(window, cx));
+        });
+    });
+    visual.simulate_keystrokes("left home end");
+    assert_eq!(*log.borrow(), vec!["left", "home", "end"]);
+    log.borrow_mut().clear();
+    visual.simulate_keystrokes("enter left");
+    assert!(log.borrow().is_empty());
+    assert!(visual.read(|cx| view.read(cx).board.read(cx).machine().cursor_mode()));
+    visual.simulate_keystrokes("escape right");
+    assert_eq!(*log.borrow(), vec!["right"]);
+    assert!(!visual.read(|cx| view.read(cx).board.read(cx).machine().cursor_mode()));
+}
+
+#[gpui::test]
+async fn gpui_board_drag_ghost_follows_pointer_and_release_outside_ends_drag(
+    cx: &mut TestAppContext,
+) {
+    let mut fixture = view_fixture(cx, start());
+    let e2 = center_of(&mut fixture, "e2");
+    let hit = fixture.visual.debug_bounds("enter-move-hit").expect("hit");
+    fixture
+        .visual
+        .simulate_mouse_down(e2, MouseButton::Left, GpuiModifiers::default());
+    draw(&mut fixture.visual);
+    let outside = gpui::point(
+        hit.origin.x + gpui::px(450.0),
+        hit.origin.y + gpui::px(100.0),
+    );
+    fixture
+        .visual
+        .simulate_mouse_move(outside, Some(MouseButton::Left), GpuiModifiers::default());
+    draw(&mut fixture.visual);
+    assert!(
+        fixture
+            .visual
+            .read(|cx| fixture.view.read(cx).machine().is_dragging())
+    );
+    assert_eq!(
+        fixture
+            .visual
+            .read(|cx| fixture.view.read(cx).machine().drag_target()),
+        None
+    );
+    let marker = fixture
+        .visual
+        .debug_bounds("enter-move-ghost-center")
+        .expect("ghost marker");
+    assert!((marker.origin.x - outside.x).abs() < gpui::px(1.0));
+    assert!((marker.origin.y - outside.y).abs() < gpui::px(1.0));
+    fixture
+        .visual
+        .simulate_mouse_up(outside, MouseButton::Left, GpuiModifiers::default());
+    draw(&mut fixture.visual);
+    assert!(
+        !fixture
+            .visual
+            .read(|cx| fixture.view.read(cx).machine().is_dragging())
+    );
+    assert_eq!(
+        fixture
+            .visual
+            .read(|cx| fixture.view.read(cx).machine().selected()),
+        None
+    );
+    assert!(fixture.intents.borrow().is_empty());
+}
+
+#[gpui::test]
+async fn gpui_board_space_starts_cursor_mode_and_idle_mouse_move_is_ignored(
+    cx: &mut TestAppContext,
+) {
+    let mut fixture = view_fixture(cx, start());
+    let e2 = center_of(&mut fixture, "e2");
+    fixture
+        .visual
+        .simulate_mouse_move(e2, None, GpuiModifiers::default());
+    assert_eq!(
+        fixture
+            .visual
+            .read(|cx| fixture.view.read(cx).machine().selected()),
+        None
+    );
+    fixture.visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| view.focus(window, cx));
+    });
+    fixture.visual.simulate_keystrokes("space");
+    assert!(
+        fixture
+            .visual
+            .read(|cx| fixture.view.read(cx).machine().cursor_mode())
+    );
+}
+
+#[gpui::test]
+async fn gpui_board_without_intent_handler_consumes_moves(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        apply_theme(cx, ThemeSettings::default(), false);
+        Language::English.apply(cx);
+    });
+    let position = start();
+    let (view, visual) =
+        cx.add_window_view(move |_, cx| EnterMoveView::new(cx, &position).side(400.0));
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| view.focus(window, cx));
+    });
+    visual.simulate_keystrokes("enter right enter");
+    assert!(visual.read(|cx| view.read(cx).machine().cursor_mode()));
+}
+
+#[gpui::test]
+async fn gpui_board_status_is_a_zero_size_live_region(cx: &mut TestAppContext) {
+    let mut fixture = view_fixture(cx, start());
+    let board_before = fixture
+        .visual
+        .debug_bounds("enter-move-hit")
+        .expect("hit")
+        .size;
+    click_gpui(&mut fixture, "e2");
+    let board_after = fixture
+        .visual
+        .debug_bounds("enter-move-hit")
+        .expect("hit")
+        .size;
+    assert_eq!(board_before, board_after);
+    let status = fixture
+        .visual
+        .debug_bounds("enter-move-status")
+        .expect("status");
+    assert_eq!(f32::from(status.size.height), 0.0);
+    fixture.visual.simulate_accessibility_activation();
+    fixture.visual.update(|window, _| window.refresh());
+    let tree = fixture
+        .visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("tree");
+    assert!(tree.contains("2 legal destinations"), "{tree}");
+}
+
+#[gpui::test]
+async fn gpui_board_entry_area_has_reserved_space_and_toggles_visibility(cx: &mut TestAppContext) {
+    let mut fixture = view_fixture(cx, start());
+    let board_before = fixture
+        .visual
+        .debug_bounds("enter-move-hit")
+        .expect("hit")
+        .size;
+    let reserved = fixture
+        .visual
+        .debug_bounds("enter-move-field-space")
+        .expect("field space");
+    assert!((f32::from(reserved.size.height) - 60.0).abs() < 0.1);
+    assert!(fixture.visual.debug_bounds("enter-move-entry").is_none());
+    fixture.visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| view.focus(window, cx));
+    });
+    fixture.visual.simulate_input("e");
+    assert!(fixture.visual.debug_bounds("enter-move-entry").is_some());
+    assert_eq!(
+        board_before,
+        fixture
+            .visual
+            .debug_bounds("enter-move-hit")
+            .expect("hit")
+            .size
+    );
+    fixture.visual.simulate_keystrokes("escape");
+    assert!(fixture.visual.debug_bounds("enter-move-entry").is_none());
+    fixture.visual.simulate_keystrokes("enter");
+    assert!(fixture.visual.debug_bounds("enter-move-entry").is_some());
+    assert_eq!(
+        board_before,
+        fixture
+            .visual
+            .debug_bounds("enter-move-hit")
+            .expect("hit")
+            .size
+    );
 }

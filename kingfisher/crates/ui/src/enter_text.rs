@@ -7,6 +7,7 @@ mod read_positions;
 mod render_text_element;
 mod render_text_input;
 mod resolve_input_requests;
+mod resolve_text_keys;
 
 pub use edit_field::TextEditor;
 pub use render_text_input::TextInputView;

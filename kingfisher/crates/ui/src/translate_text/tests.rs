@@ -349,10 +349,38 @@ fn dates_are_validated() {
 }
 
 #[test]
-fn language_codes_and_the_global_setting_work() {
-    assert_eq!(Language::default(), Language::English);
+fn language_codes_and_locale_detection_work() {
+    assert_eq!(
+        Language::detect_from_locale("de_DE.UTF-8"),
+        Language::German
+    );
+    assert_eq!(Language::detect_from_locale("de-AT"), Language::German);
+    assert_eq!(
+        Language::detect_from_locale("en_US.UTF-8"),
+        Language::English
+    );
+    assert_eq!(Language::detect_from_locale("fr_FR"), Language::English);
+    assert_eq!(Language::detect_from_locale(""), Language::English);
     assert_eq!(Language::English.code(), "en");
     assert_eq!(Language::German.code(), "de");
+}
+
+#[test]
+fn locale_preference_skips_empty_values_and_falls_back() {
+    assert_eq!(
+        super::preferred_locale(["".to_owned(), "de_DE.UTF-8".to_owned(), "en".to_owned()]),
+        "de_DE.UTF-8"
+    );
+    assert_eq!(super::preferred_locale(["".to_owned(), String::new()]), "");
+}
+
+#[test]
+fn language_settings_serialise() {
+    let json = serde_json::to_string(&Language::German).expect("serialises");
+    assert_eq!(
+        serde_json::from_str::<Language>(&json).expect("deserialises"),
+        Language::German
+    );
 }
 
 #[gpui::test]

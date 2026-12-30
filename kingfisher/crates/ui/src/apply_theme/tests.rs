@@ -234,6 +234,12 @@ fn assert_status_pairs(p: &Palette) {
         "accent_text/accent_hover",
     );
     assert_contrast(p.danger_text, p.danger, 4.5, "danger_text/danger");
+    assert_contrast(
+        p.danger_text,
+        p.danger_hover,
+        4.5,
+        "danger_text/danger_hover",
+    );
     assert_contrast(p.success_text, p.success, 4.5, "success_text/success");
     assert_contrast(
         p.selection_text,
@@ -830,12 +836,13 @@ fn dialog_fixture(
     install_theme(cx);
     let (view, visual) = cx.add_window_view(|_, cx| {
         let dialog = cx.new(|cx| {
-            let action = Button::new("dialog-action", "Apply", ButtonKind::Primary)
-                .on_click(|_, _, _| {})
-                .render(cx);
             Dialog::new(cx, "dialog", "Confirm")
                 .on_close(move |_, _| *closed.borrow_mut() += 1)
-                .child(action)
+                .content(|_, cx| {
+                    Button::new("dialog-action", "Apply", ButtonKind::Primary)
+                        .render(cx)
+                        .into_any_element()
+                })
         });
         DialogView { dialog }
     });
@@ -872,6 +879,55 @@ async fn dialog_traps_focus_on_tab_and_shift_tab(cx: &mut TestAppContext) {
             "shift-tab stayed inside"
         );
     }
+}
+
+fn focus_inside_opener_dialog(
+    view: &Entity<OpenerDialogView>,
+    visual: &mut gpui::VisualTestContext,
+) -> bool {
+    visual.update(|window, cx| {
+        let handle = view.read(cx).dialog.read(cx).focus_handle(cx);
+        window
+            .focused(cx)
+            .is_some_and(|focused| handle.contains(&focused, window))
+    })
+}
+
+#[gpui::test]
+async fn dialog_wraps_focus_at_both_ends_with_an_opener_present(cx: &mut TestAppContext) {
+    install_theme(cx);
+    let closed = Rc::new(RefCell::new(0usize));
+    let closed_log = Rc::clone(&closed);
+    let (view, visual) = cx.add_window_view(move |_, cx| {
+        let dialog = cx.new(|cx| {
+            Dialog::new(cx, "wrap-dialog", "Confirm")
+                .on_close(move |_, _| *closed_log.borrow_mut() += 1)
+                .content(|_, cx| {
+                    Button::new("wrap-action", "Apply", ButtonKind::Primary)
+                        .render(cx)
+                        .into_any_element()
+                })
+        });
+        OpenerDialogView { dialog }
+    });
+    let opener = visual.debug_bounds("opener").expect("opener");
+    visual.simulate_click(opener.center(), Modifiers::default());
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.dialog
+                .update(cx, |dialog, cx| dialog.focus(window, cx));
+        });
+    });
+    for _ in 0..6 {
+        visual.simulate_keystrokes("tab");
+        assert!(focus_inside_opener_dialog(&view, visual));
+    }
+    for _ in 0..6 {
+        visual.simulate_keystrokes("shift-tab");
+        assert!(focus_inside_opener_dialog(&view, visual));
+    }
+    visual.simulate_keystrokes("escape");
+    assert_eq!(*closed.borrow(), 1);
 }
 
 #[gpui::test]
@@ -1281,4 +1337,196 @@ async fn progress_bar_handles_non_finite_fraction(cx: &mut TestAppContext) {
         }
     }
     let (_view, _visual) = cx.add_window_view(|_, _| ProgressView);
+}
+
+#[gpui::test]
+async fn dialog_content_survives_repainting(cx: &mut TestAppContext) {
+    install_theme(cx);
+    struct PersistentDialogView {
+        dialog: Entity<Dialog>,
+    }
+    impl Render for PersistentDialogView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("persistent-root")
+                .size_full()
+                .child(self.dialog.clone())
+        }
+    }
+    let (_view, visual) = cx.add_window_view(|_, cx| PersistentDialogView {
+        dialog: cx.new(|cx| {
+            Dialog::new(cx, "persistent", "Confirm").content(|_, cx| {
+                Button::new("dialog-action", "Apply", ButtonKind::Primary)
+                    .on_click(|_, _, _| {})
+                    .render(cx)
+                    .into_any_element()
+            })
+        }),
+    });
+    assert!(visual.debug_bounds("dialog-action").is_some());
+    draw(visual);
+    draw(visual);
+    assert!(visual.debug_bounds("dialog-action").is_some());
+}
+
+#[test]
+fn theme_settings_serialise_with_defaults() {
+    let settings = ThemeSettings {
+        mode: ThemeMode::Dark,
+        accent: Accent::Teal,
+        base_font_size: 18.0,
+    };
+    let json = serde_json::to_string(&settings).expect("serialises");
+    assert!(json.contains("dark"));
+    assert!(json.contains("teal"));
+    let decoded: ThemeSettings = serde_json::from_str(&json).expect("deserialises");
+    assert_eq!(decoded, settings);
+    let defaults: ThemeSettings = serde_json::from_str("{}").expect("defaults");
+    assert_eq!(defaults, ThemeSettings::default());
+    let mode: ThemeMode = serde_json::from_str("\"system\"").expect("mode");
+    assert_eq!(mode, ThemeMode::System);
+    let accent: Accent = serde_json::from_str("\"violet\"").expect("accent");
+    assert_eq!(accent, Accent::Violet);
+}
+
+#[test]
+fn danger_button_has_a_distinct_hover_token_with_contrast() {
+    for resolved in [ResolvedTheme::Light, ResolvedTheme::Dark] {
+        let palette = palette_for(resolved, Accent::Blue);
+        assert_ne!(palette.danger_hover, palette.danger);
+        assert!(contrast_ratio(palette.danger_text, palette.danger_hover) >= 4.5);
+    }
+}
+
+#[gpui::test]
+async fn select_shows_default_and_custom_placeholders(cx: &mut TestAppContext) {
+    install_theme(cx);
+    struct PlaceholderSelectView {
+        select: Entity<Select>,
+        custom: Entity<Select>,
+    }
+    impl Render for PlaceholderSelectView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("placeholder-select-root")
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(self.select.clone())
+                .child(self.custom.clone())
+        }
+    }
+    let (_view, visual) = cx.add_window_view(|_, cx| PlaceholderSelectView {
+        select: cx.new(|cx| Select::new(cx, "placeholder-select", "Engine", Vec::new())),
+        custom: cx.new(|cx| {
+            Select::new(cx, "placeholder-select-2", "Engine two", Vec::new())
+                .placeholder("Choose engine")
+        }),
+    });
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| window.refresh());
+    let tree = visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("tree");
+    assert!(tree.contains("Select…"), "{tree}");
+    assert!(tree.contains("Choose engine"), "{tree}");
+}
+
+struct OpenerDialogView {
+    dialog: Entity<Dialog>,
+}
+
+impl Render for OpenerDialogView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let opener = button("opener", "Open", ButtonKind::Primary, |_, _, _| {}).render(cx);
+        div()
+            .id("opener-dialog-root")
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(opener)
+            .child(self.dialog.clone())
+    }
+}
+
+#[gpui::test]
+async fn dialog_returns_focus_to_opener_and_primary_action_works_with_enter(
+    cx: &mut TestAppContext,
+) {
+    install_theme(cx);
+    let applied = Rc::new(RefCell::new(0usize));
+    let closed = Rc::new(RefCell::new(0usize));
+    let closed_log = Rc::clone(&closed);
+    let applied_for_closure = Rc::clone(&applied);
+    let (view, visual) = cx.add_window_view(move |_, cx| {
+        let applied_button = Rc::clone(&applied_for_closure);
+        let dialog = cx.new(|cx| {
+            Dialog::new(cx, "opener-dialog", "Confirm")
+                .on_close(move |_, _| *closed_log.borrow_mut() += 1)
+                .content(move |_, cx| {
+                    let applied = Rc::clone(&applied_button);
+                    Button::new("dialog-action", "Apply", ButtonKind::Primary)
+                        .on_click(move |_, _, _| *applied.borrow_mut() += 1)
+                        .render(cx)
+                        .into_any_element()
+                })
+        });
+        OpenerDialogView { dialog }
+    });
+    let opener_bounds = visual.debug_bounds("opener").expect("opener bounds");
+    visual.simulate_click(opener_bounds.center(), Modifiers::default());
+    let opener_focus = visual
+        .update(|window, cx| window.focused(cx))
+        .expect("opener focused");
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.dialog
+                .update(cx, |dialog, cx| dialog.focus(window, cx));
+        });
+    });
+    assert!(visual.update(|window, cx| {
+        let handle = view.read(cx).dialog.read(cx).focus_handle(cx);
+        handle.contains_focused(window, cx)
+    }));
+    visual.simulate_keystrokes("tab tab enter");
+    assert_eq!(*applied.borrow(), 1);
+    visual.simulate_keystrokes("escape");
+    assert_eq!(*closed.borrow(), 1);
+    let restored = visual
+        .update(|window, cx| window.focused(cx))
+        .expect("focus restored");
+    assert_eq!(restored, opener_focus);
+}
+
+#[gpui::test]
+async fn dialog_body_scrolls_when_content_exceeds_the_window(cx: &mut TestAppContext) {
+    install_theme(cx);
+    struct TallDialogView {
+        dialog: Entity<Dialog>,
+    }
+    impl Render for TallDialogView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("tall-dialog-root")
+                .size_full()
+                .child(self.dialog.clone())
+        }
+    }
+    let (_view, visual) = cx.add_window_view(|_, cx| TallDialogView {
+        dialog: cx.new(|cx| {
+            Dialog::new(cx, "tall-dialog", "Tall").content(|_, _| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(gpui::px(8.0))
+                    .children(
+                        (0..80).map(|index| div().h(gpui::px(24.0)).child(format!("row {index}"))),
+                    )
+                    .into_any_element()
+            })
+        }),
+    });
+    let body = visual.debug_bounds("dialog-body").expect("body bounds");
+    assert!(f32::from(body.size.height) < 1080.0);
+    assert!(f32::from(body.size.height) > 100.0);
 }

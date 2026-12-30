@@ -1,9 +1,9 @@
 //! The custom GPUI element that paints text, selection and the cursor.
 
 use gpui::{
-    App, Bounds, Element, ElementId, ElementInputHandler, Entity, GlobalElementId, Hsla,
-    InspectorElementId, LayoutId, PaintQuad, Pixels, SharedString, Style, StyledText, TextLayout,
-    TextRun, Window, fill, px, relative, size,
+    App, Bounds, ContentMask, Element, ElementId, ElementInputHandler, Entity, GlobalElementId,
+    Hsla, InspectorElementId, LayoutId, PaintQuad, Pixels, SharedString, Style, StyledText,
+    TextLayout, TextRun, TextStyleRefinement, WhiteSpace, Window, fill, px, relative, size,
 };
 
 use super::render_text_input::TextInputView;
@@ -24,6 +24,7 @@ pub(super) struct RequestLayout {
     styled: StyledText,
     display_text: SharedString,
     is_placeholder: bool,
+    is_multiline: bool,
 }
 
 pub(super) struct Prepaint {
@@ -31,6 +32,7 @@ pub(super) struct Prepaint {
     selection: Vec<PaintQuad>,
     display_text: SharedString,
     is_placeholder: bool,
+    scroll_x: f32,
 }
 
 fn selection_quad(
@@ -83,6 +85,107 @@ fn selection_rects(
     rects
 }
 
+fn horizontal_scroll(
+    layout: &TextLayout,
+    text: &str,
+    cursor: usize,
+    placement: (Bounds<Pixels>, f32),
+) -> f32 {
+    let (bounds, previous) = placement;
+    let text_len = text.len();
+    let width = f32::from(bounds.size.width);
+    if width <= 0.0 {
+        return 0.0;
+    }
+    let caret = layout
+        .position_for_index(cursor.min(text_len))
+        .map(|position| f32::from(position.x - bounds.origin.x))
+        .unwrap_or(0.0);
+    let end = layout
+        .position_for_index(text_len)
+        .map(|position| f32::from(position.x - bounds.origin.x))
+        .unwrap_or(caret);
+    let max_scroll = (end - width + 2.0).max(0.0);
+    let mut scroll = previous.clamp(0.0, max_scroll);
+    if caret < scroll {
+        scroll = caret;
+    } else if caret > scroll + width - 2.0 {
+        scroll = caret - width + 2.0;
+    }
+    scroll.clamp(0.0, max_scroll)
+}
+
+fn request_styled_layout(
+    styled: &mut StyledText,
+    is_multiline: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> LayoutId {
+    if is_multiline {
+        return <StyledText as Element>::request_layout(styled, None, None, window, cx).0;
+    }
+    window.with_text_style(
+        Some(TextStyleRefinement {
+            white_space: Some(WhiteSpace::Nowrap),
+            ..Default::default()
+        }),
+        |window| <StyledText as Element>::request_layout(styled, None, None, window, cx).0,
+    )
+}
+
+fn prepaint_styled(
+    styled: &mut StyledText,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut state = ();
+    <StyledText as Element>::prepaint(styled, None, None, bounds, &mut state, window, cx);
+}
+
+struct Marks {
+    cursor: usize,
+    selection: std::ops::Range<usize>,
+    placeholder: bool,
+}
+
+fn prepaint_marks(
+    layout: &TextLayout,
+    text: &str,
+    marks: Marks,
+    theme: Theme,
+) -> (Option<PaintQuad>, Vec<PaintQuad>) {
+    let Marks {
+        cursor,
+        selection,
+        placeholder,
+    } = marks;
+    let line_height = layout.line_height();
+    let cursor = if placeholder || !selection.is_empty() {
+        None
+    } else {
+        layout
+            .position_for_index(cursor.min(text.len()))
+            .map(|position| {
+                fill(
+                    Bounds::new(position, size(px(1.0), line_height)),
+                    theme.palette.text,
+                )
+            })
+    };
+    let rects = if placeholder {
+        Vec::new()
+    } else {
+        selection_rects(
+            layout,
+            text,
+            selection,
+            (line_height, theme.palette.selection.opacity(0.35)),
+        )
+    };
+    (cursor, rects)
+}
+
 impl Element for TextInputElement {
     type RequestLayoutState = RequestLayout;
     type PrepaintState = Prepaint;
@@ -105,6 +208,7 @@ impl Element for TextInputElement {
         let theme = Theme::current(cx);
         let input = self.input.read(cx);
         let style = window.text_style();
+        let is_multiline = input.editor.is_multiline();
         let is_placeholder = input.editor.text().is_empty();
         let display_text = if is_placeholder {
             input.placeholder.clone()
@@ -130,8 +234,7 @@ impl Element for TextInputElement {
             }]
         };
         let mut styled = StyledText::new(display_text.clone()).with_runs(runs);
-        let (styled_layout_id, _) =
-            <StyledText as Element>::request_layout(&mut styled, None, None, window, cx);
+        let styled_layout_id = request_styled_layout(&mut styled, is_multiline, window, cx);
         let mut container_style = Style::default();
         container_style.size.width = relative(1.).into();
         let layout_id = window.request_layout(container_style, [styled_layout_id], cx);
@@ -141,6 +244,7 @@ impl Element for TextInputElement {
                 styled,
                 display_text,
                 is_placeholder,
+                is_multiline,
             },
         )
     }
@@ -154,50 +258,49 @@ impl Element for TextInputElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let mut styled_state = ();
-        <StyledText as Element>::prepaint(
-            &mut request_layout.styled,
-            None,
-            None,
-            bounds,
-            &mut styled_state,
-            window,
-            cx,
-        );
+        prepaint_styled(&mut request_layout.styled, bounds, window, cx);
         let theme = Theme::current(cx);
-        let input = self.input.read(cx);
-        let selection = input.editor.selection();
-        let cursor = input.editor.cursor();
-        let is_placeholder = request_layout.is_placeholder;
-        let layout = request_layout.styled.layout().clone();
-        let line_height = layout.line_height();
-        let cursor = if is_placeholder || !selection.is_empty() {
-            None
-        } else {
-            layout
-                .position_for_index(cursor.min(input.editor.text().len()))
-                .map(|position| {
-                    fill(
-                        Bounds::new(position, size(px(1.0), line_height)),
-                        theme.palette.text,
-                    )
-                })
-        };
-        let rects = if is_placeholder {
-            Vec::new()
-        } else {
-            selection_rects(
-                &layout,
-                input.editor.text(),
-                selection,
-                (line_height, theme.palette.selection.opacity(0.35)),
+        let (cursor_byte, selection, text, previous_scroll) = {
+            let input = self.input.read(cx);
+            (
+                input.editor.cursor(),
+                input.editor.selection(),
+                SharedString::from(input.editor.text()),
+                input.scroll_x,
             )
         };
+        let is_placeholder = request_layout.is_placeholder;
+        let is_multiline = request_layout.is_multiline;
+        let scroll_x = if is_multiline || is_placeholder {
+            0.0
+        } else {
+            let layout = request_layout.styled.layout().clone();
+            horizontal_scroll(&layout, &text, cursor_byte, (bounds, previous_scroll))
+        };
+        if scroll_x > 0.0 {
+            let shifted = Bounds::new(
+                gpui::point(bounds.origin.x - px(scroll_x), bounds.origin.y),
+                bounds.size,
+            );
+            prepaint_styled(&mut request_layout.styled, shifted, window, cx);
+        }
+        let layout = request_layout.styled.layout().clone();
+        let (cursor, rects) = prepaint_marks(
+            &layout,
+            &text,
+            Marks {
+                cursor: cursor_byte,
+                selection,
+                placeholder: is_placeholder,
+            },
+            theme,
+        );
         Prepaint {
             cursor,
             selection: rects,
             display_text: request_layout.display_text.clone(),
             is_placeholder,
+            scroll_x,
         }
     }
 
@@ -217,35 +320,39 @@ impl Element for TextInputElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        for quad in prepaint.selection.drain(..) {
-            window.paint_quad(quad);
-        }
-        let mut styled_state = ();
-        let mut styled_prepaint = ();
-        <StyledText as Element>::paint(
-            &mut request_layout.styled,
-            None,
-            None,
-            bounds,
-            &mut styled_state,
-            &mut styled_prepaint,
-            window,
-            cx,
-        );
-        if focus_handle.is_focused(window)
-            && let Some(cursor) = prepaint.cursor.take()
-        {
-            window.paint_quad(cursor);
-        }
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            for quad in prepaint.selection.drain(..) {
+                window.paint_quad(quad);
+            }
+            let mut styled_state = ();
+            let mut styled_prepaint = ();
+            <StyledText as Element>::paint(
+                &mut request_layout.styled,
+                None,
+                None,
+                bounds,
+                &mut styled_state,
+                &mut styled_prepaint,
+                window,
+                cx,
+            );
+            if focus_handle.is_focused(window)
+                && let Some(cursor) = prepaint.cursor.take()
+            {
+                window.paint_quad(cursor);
+            }
+        });
         let layout = request_layout.styled.layout().clone();
         let cache = CachedLayout {
             text: prepaint.display_text.clone(),
             placeholder: prepaint.is_placeholder,
             layout,
         };
+        let scroll_x = prepaint.scroll_x;
         self.input.update(cx, |input, _| {
             input.last_layout = Some(cache);
             input.last_bounds = Some(bounds);
+            input.scroll_x = scroll_x;
         });
     }
 }

@@ -36,6 +36,7 @@ impl MoveMachine {
             return;
         }
         self.shape_from = square.map(|square| (square, shape_colour(modifiers)));
+        self.shape_to = square;
     }
 
     fn left_down(&mut self, square: Option<Square>) -> Option<Intent> {
@@ -86,19 +87,26 @@ impl MoveMachine {
     }
 
     pub(super) fn pointer_move(&mut self, square: Option<Square>) {
-        if let (Some(from), Some(square)) = (self.pressed, square)
-            && square != from
-        {
-            self.dragging = true;
+        if self.shape_from.is_some() {
+            self.shape_to = square;
+            return;
+        }
+        if let Some(from) = self.pressed {
+            self.drag_target = square;
+            if square != Some(from) {
+                self.dragging = true;
+            }
         }
     }
 
     pub(super) fn pointer_up(&mut self, square: Option<Square>) -> Option<Intent> {
         if let Some((from, colour)) = self.shape_from.take() {
+            self.shape_to = None;
             return shape_intent(from, square, colour);
         }
         let from = self.pressed.take()?;
         self.dragging = false;
+        self.drag_target = None;
         let Some(to) = square else {
             self.clear_selection();
             return None;

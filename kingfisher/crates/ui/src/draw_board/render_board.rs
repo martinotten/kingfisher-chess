@@ -106,7 +106,6 @@ pub struct GhostPiece {
     /// Vertical pixel offset from the square origin.
     pub offset_y: f32,
 }
-
 impl GhostPiece {
     /// Creates a ghost on a square.
     pub fn new(square: Square, piece: Piece) -> Self {
@@ -117,7 +116,6 @@ impl GhostPiece {
             offset_y: 0.0,
         }
     }
-
     /// Moves the ghost by a pixel offset.
     pub fn offset(mut self, x: f32, y: f32) -> Self {
         if x.is_finite() {
@@ -129,7 +127,6 @@ impl GhostPiece {
         self
     }
 }
-
 pub(crate) fn geometry_for(
     side: f32,
     orientation: Orientation,
@@ -137,7 +134,6 @@ pub(crate) fn geometry_for(
 ) -> BoardGeometry {
     BoardGeometry::for_board(side, orientation, coordinates)
 }
-
 /// A board element drawing a shakmaty position with highlights and shapes.
 pub struct Board {
     id: SharedString,
@@ -147,6 +143,9 @@ pub struct Board {
     coordinates: Coordinates,
     last_move: Option<(Square, Square)>,
     selected: Option<Square>,
+    drop_target: Option<Square>,
+    cursor: Option<Square>,
+    dimmed: Option<Square>,
     destinations: Rc<[Square]>,
     circles: Rc<[Circle]>,
     arrows: Rc<[Arrow]>,
@@ -154,7 +153,6 @@ pub struct Board {
     side: f32,
     label: Option<SharedString>,
 }
-
 impl Board {
     /// Creates a board for a position with the default size and white at the bottom.
     pub fn from_position(id: impl Into<SharedString>, position: &Chess) -> Self {
@@ -172,6 +170,9 @@ impl Board {
             coordinates: Coordinates::Off,
             last_move: None,
             selected: None,
+            drop_target: None,
+            cursor: None,
+            dimmed: None,
             destinations: Rc::from([]),
             circles: Rc::from([]),
             arrows: Rc::from([]),
@@ -208,6 +209,24 @@ impl Board {
     /// Highlights a selected square.
     pub fn selected(mut self, square: Option<Square>) -> Self {
         self.selected = square;
+        self
+    }
+
+    /// Highlights the square a dragged piece is currently over.
+    pub fn drop_target(mut self, square: Option<Square>) -> Self {
+        self.drop_target = square;
+        self
+    }
+
+    /// Shows the keyboard cursor outline on a square.
+    pub fn cursor(mut self, square: Option<Square>) -> Self {
+        self.cursor = square;
+        self
+    }
+
+    /// Dims the piece on the given square while it is being dragged.
+    pub fn dimmed(mut self, square: Option<Square>) -> Self {
+        self.dimmed = square;
         self
     }
 
@@ -252,6 +271,8 @@ impl Board {
             check: self.check,
             last_move: self.last_move,
             selected: self.selected,
+            drop_target: self.drop_target,
+            cursor: self.cursor,
             destinations: Rc::clone(&self.destinations),
             circles: Rc::clone(&self.circles),
             arrows: Rc::clone(&self.arrows),
@@ -269,35 +290,36 @@ impl Board {
             };
             let image = piece_image(piece);
             let debug = format!("{}-piece-{}", self.id, square_name(square));
+            let dimmed = self.dimmed == Some(square);
             let element = img(ImageSource::Image(image))
                 .id(ElementId::from(format!("{}-piece-{square}", self.id)))
                 .debug_selector(move || debug)
                 .absolute()
                 .left(px(rect.x))
                 .top(px(rect.y))
-                .size(px(rect.width));
+                .size(px(rect.width))
+                .when(dimmed, |element| element.opacity(0.35));
             pieces.push(element.into_any_element());
         }
-        if let Some(ghost) = self.ghost
-            && let Some(rect) = geometry.square_rect(ghost.square)
-        {
-            let image = piece_image(ghost.piece);
-            pieces.push(
-                img(ImageSource::Image(image))
-                    .id(ElementId::from(format!("{}-ghost", self.id)))
-                    .debug_selector({
-                        let id = self.id.to_string();
-                        move || format!("{id}-ghost")
-                    })
-                    .absolute()
-                    .left(px(rect.x + ghost.offset_x))
-                    .top(px(rect.y + ghost.offset_y))
-                    .size(px(rect.width))
-                    .opacity(0.65)
-                    .into_any_element(),
-            );
-        }
         pieces
+    }
+
+    fn render_ghost(&self, geometry: BoardGeometry) -> Option<gpui::AnyElement> {
+        let ghost = self.ghost?;
+        let rect = geometry.square_rect(ghost.square)?;
+        let image = piece_image(ghost.piece);
+        let debug = format!("{}-ghost", self.id);
+        Some(
+            img(ImageSource::Image(image))
+                .id(ElementId::from(format!("{}-ghost", self.id)))
+                .debug_selector(move || debug)
+                .absolute()
+                .left(px(rect.x + ghost.offset_x))
+                .top(px(rect.y + ghost.offset_y))
+                .size(px(rect.width))
+                .opacity(0.75)
+                .into_any_element(),
+        )
     }
 }
 
@@ -306,6 +328,33 @@ fn square_name(square: Square) -> String {
     let file = (b'a' + raw % 8) as char;
     let rank = raw / 8 + 1;
     format!("{file}{rank}")
+}
+
+fn board_canvas(
+    geometry: BoardGeometry,
+    theme: Theme,
+    scene: Scene,
+    shapes: bool,
+) -> gpui::Canvas<()> {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let painter = Painter {
+                scene: &scene,
+                theme,
+                geometry,
+                origin: bounds.origin,
+            };
+            if shapes {
+                painter.paint_shapes(window);
+            } else {
+                painter.paint_background(window);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
 }
 
 impl Board {
@@ -319,24 +368,13 @@ impl Board {
             SharedString::from(crate::translate_text::tr!(language, "board.label"))
         });
         let debug_id = self.id.to_string();
-        let scene = self.scene();
-        let canvas = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let painter = Painter {
-                    scene: &scene,
-                    theme,
-                    geometry,
-                    origin: bounds.origin,
-                };
-                painter.paint(window);
-            },
-        )
-        .absolute()
-        .inset_0()
-        .size_full();
+        let background_scene = self.scene();
+        let shape_scene = background_scene.clone();
+        let background_canvas = board_canvas(geometry, theme, background_scene, false);
+        let shape_canvas = board_canvas(geometry, theme, shape_scene, true);
         let labels = render_coordinates(&self.id, geometry, self.coordinates, &theme);
         let pieces = self.render_pieces(geometry);
+        let ghost = self.render_ghost(geometry);
         div()
             .id(self.id.clone())
             .debug_selector(move || debug_id)
@@ -344,9 +382,10 @@ impl Board {
             .aria_label(label)
             .relative()
             .size(px(outer))
-            .overflow_hidden()
-            .child(canvas)
+            .child(background_canvas)
             .children(pieces)
+            .child(shape_canvas)
+            .children(ghost)
             .children(labels)
     }
 }

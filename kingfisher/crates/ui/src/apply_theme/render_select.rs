@@ -9,6 +9,7 @@ use gpui::{
 
 use super::Theme;
 use super::render_control::{MIN_HIT_SIZE, focus_ring};
+use crate::translate_text::{Language, tr};
 
 /// One option in a select menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +40,7 @@ pub struct Select {
     selected: Option<usize>,
     active: usize,
     open: bool,
+    placeholder: Option<SharedString>,
     focus_handle: FocusHandle,
     on_select: Option<SelectHandler>,
 }
@@ -58,9 +60,16 @@ impl Select {
             selected: None,
             active: 0,
             open: false,
+            placeholder: None,
             focus_handle: cx.focus_handle().tab_stop(true),
             on_select: None,
         }
+    }
+
+    /// Sets the placeholder shown while no option is selected.
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.placeholder = Some(placeholder.into());
+        self
     }
 
     /// Sets the selected option index.
@@ -141,11 +150,20 @@ impl Select {
         }
     }
 
-    fn current_label(&self) -> SharedString {
+    fn has_selection(&self) -> bool {
+        self.selected
+            .is_some_and(|index| index < self.options.len())
+    }
+
+    fn current_label(&self, language: Language) -> SharedString {
         self.selected
             .and_then(|index| self.options.get(index))
             .map(|option| option.label.clone())
-            .unwrap_or_default()
+            .unwrap_or_else(|| {
+                self.placeholder
+                    .clone()
+                    .unwrap_or_else(|| SharedString::from(tr!(language, "select.placeholder")))
+            })
     }
 
     fn render_option(&self, index: usize, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -188,11 +206,13 @@ impl Select {
 }
 
 impl Select {
-    fn render_trigger(&self, theme: Theme) -> Stateful<Div> {
+    fn render_trigger(&self, theme: Theme, language: Language) -> Stateful<Div> {
+        let label = self.current_label(language);
         div()
             .id((ElementId::from(self.id.clone()), "trigger"))
             .role(Role::Button)
             .aria_label(self.label.clone())
+            .aria_value(label.clone())
             .flex()
             .items_center()
             .justify_between()
@@ -203,9 +223,13 @@ impl Select {
             .border_1()
             .border_color(theme.palette.border)
             .bg(theme.palette.panel)
-            .text_color(theme.palette.text)
+            .text_color(if self.has_selection() {
+                theme.palette.text
+            } else {
+                theme.palette.muted_text
+            })
             .text_size(px(theme.text.md))
-            .child(self.current_label())
+            .child(label)
             .child("▾")
     }
 
@@ -237,6 +261,7 @@ impl Focusable for Select {
 impl Render for Select {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
+        let language = Language::current(cx);
         let debug_id = self.id.to_string();
         let mut root = div()
             .id(self.id.clone())
@@ -252,7 +277,7 @@ impl Render for Select {
             .rounded(px(theme.radius.sm))
             .focus(focus_ring(theme))
             .cursor_pointer()
-            .child(self.render_trigger(theme))
+            .child(self.render_trigger(theme, language))
             .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)))
             .on_key_down(cx.listener(Self::on_key_down));
         if self.open {

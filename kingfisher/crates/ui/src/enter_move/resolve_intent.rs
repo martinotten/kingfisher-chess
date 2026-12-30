@@ -1,155 +1,16 @@
 //! The plain board-input state machine that turns events into intents.
 
-use shakmaty::{Chess, Move, Position, Role, Square};
+use shakmaty::{Chess, Move, Position, Square};
 
 use super::read_entry::validate;
 use super::read_legal_moves::{castle_king_destination, move_from};
 use crate::draw_board::{Orientation, ShapeColor};
 use crate::translate_text::Language;
 
-/// Keyboard modifiers relevant to shape colour selection.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Modifiers {
-    /// Shift modifier.
-    pub shift: bool,
-    /// Alt modifier.
-    pub alt: bool,
-    /// Control modifier.
-    pub ctrl: bool,
-    /// Command or Windows modifier.
-    pub meta: bool,
-}
-
-/// Which pointer button produced an event.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PointerButton {
-    /// Primary button.
-    Left,
-    /// Secondary button.
-    Right,
-}
-
-/// A key or character event.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeyInput {
-    /// Cursor left.
-    Left,
-    /// Cursor right.
-    Right,
-    /// Cursor up.
-    Up,
-    /// Cursor down.
-    Down,
-    /// Enter or select.
-    Enter,
-    /// Escape or cancel.
-    Escape,
-    /// Delete the last typed character.
-    Backspace,
-    /// A typed character.
-    Character(char),
-}
-
-/// One input event accepted by [`MoveMachine`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MoveInput {
-    /// A pointer button went down on a square or outside the board.
-    PointerDown {
-        /// The square under the pointer, if any.
-        square: Option<Square>,
-        /// The pressed button.
-        button: PointerButton,
-        /// Modifiers held at the press.
-        modifiers: Modifiers,
-    },
-    /// The pointer moved to a square or off the board.
-    PointerMove {
-        /// The square under the pointer, if any.
-        square: Option<Square>,
-    },
-    /// A pointer button went up on a square or outside the board.
-    PointerUp {
-        /// The square under the pointer, if any.
-        square: Option<Square>,
-    },
-    /// A keyboard event.
-    Key(KeyInput),
-    /// A promotion button was chosen in the user interface.
-    PickPromotion(Role),
-}
-
-/// A queued premove value; its legality is decided elsewhere.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Premove {
-    /// Origin square.
-    pub from: Square,
-    /// Destination square.
-    pub to: Square,
-    /// Promotion role when a pawn reaches the last rank.
-    pub promotion: Option<Role>,
-}
-
-impl Premove {
-    /// Creates a premove value.
-    pub fn new(from: Square, to: Square, promotion: Option<Role>) -> Self {
-        Self {
-            from,
-            to,
-            promotion,
-        }
-    }
-}
-
-/// A pending promotion choice.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PromotionChoice {
-    /// Origin square.
-    pub from: Square,
-    /// Destination square.
-    pub to: Square,
-    /// All legal promotion roles, queen first.
-    pub options: Vec<Role>,
-    /// Currently highlighted role.
-    pub selected: Role,
-}
-
-/// The outcome the machine emits to the surrounding view.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Intent {
-    /// A legal move was completed.
-    Move(Move),
-    /// A premove was queued as a value.
-    QueuePremove(Premove),
-    /// A circle was drawn.
-    DrawCircle {
-        /// The circled square.
-        square: Square,
-        /// The shape colour.
-        color: ShapeColor,
-    },
-    /// An arrow was drawn.
-    DrawArrow {
-        /// Start square.
-        from: Square,
-        /// End square.
-        to: Square,
-        /// The shape colour.
-        color: ShapeColor,
-    },
-}
-
-/// The live validation state of typed move entry.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum EntryValidation {
-    /// Nothing was typed.
-    Empty,
-    /// The text is a prefix of at least one legal move.
-    Incomplete,
-    /// The text names a legal move.
-    Valid(Move),
-    /// The text cannot become a legal move.
-    Invalid,
-}
+pub use super::read_input_events::{
+    EntryValidation, Intent, KeyInput, KeyResult, Modifiers, MoveInput, PointerButton, Premove,
+    PromotionChoice, ShapePreview,
+};
 
 /// The pure input state machine for a board.
 pub struct MoveMachine {
@@ -158,11 +19,15 @@ pub struct MoveMachine {
     pub(super) orientation: Orientation,
     pub(super) allow_premove: bool,
     pub(super) cursor: Square,
+    pub(super) cursor_mode: bool,
+    pub(super) read_only: bool,
     pub(super) selected: Option<Square>,
     pub(super) pressed: Option<Square>,
     pub(super) dragging: bool,
+    pub(super) drag_target: Option<Square>,
     pub(super) promotion: Option<PromotionChoice>,
     pub(super) shape_from: Option<(Square, ShapeColor)>,
+    pub(super) shape_to: Option<Square>,
     pub(super) typed: String,
     pub(super) premoves: Vec<Premove>,
 }
@@ -176,11 +41,15 @@ impl MoveMachine {
             orientation: Orientation::WhiteBottom,
             allow_premove: false,
             cursor: Square::A1,
+            cursor_mode: false,
+            read_only: false,
             selected: None,
             pressed: None,
             dragging: false,
+            drag_target: None,
             promotion: None,
             shape_from: None,
+            shape_to: None,
             typed: String::new(),
             premoves: Vec::new(),
         }
@@ -204,6 +73,12 @@ impl MoveMachine {
         self
     }
 
+    /// Makes the board read-only, blocking moves, shapes and typed entry.
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
     /// The current position.
     pub fn position(&self) -> &Chess {
         &self.position
@@ -222,6 +97,40 @@ impl MoveMachine {
     /// The keyboard cursor square.
     pub fn cursor(&self) -> Square {
         self.cursor
+    }
+
+    /// Whether the board cursor mode is active.
+    pub fn cursor_mode(&self) -> bool {
+        self.cursor_mode
+    }
+
+    /// Whether the board rejects edits.
+    pub fn read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// The square a dragged piece is currently over.
+    pub fn drag_target(&self) -> Option<Square> {
+        self.drag_target
+    }
+
+    /// Whether a pointer press or shape drawing is in progress.
+    pub fn is_tracking_pointer(&self) -> bool {
+        self.pressed.is_some() || self.shape_from.is_some()
+    }
+
+    /// The right-button shape being previewed.
+    pub fn shape_preview(&self) -> Option<ShapePreview> {
+        let (from, color) = self.shape_from?;
+        let to = self.shape_to?;
+        if to == from {
+            Some(ShapePreview::Circle {
+                square: from,
+                color,
+            })
+        } else {
+            Some(ShapePreview::Arrow { from, to, color })
+        }
     }
 
     /// The selected square, if a piece is picked up.
@@ -276,6 +185,9 @@ impl MoveMachine {
         self.clear_selection();
         self.promotion = None;
         self.shape_from = None;
+        self.shape_to = None;
+        self.drag_target = None;
+        self.cursor_mode = false;
         self.typed.clear();
     }
 
@@ -287,6 +199,11 @@ impl MoveMachine {
     /// Enables or disables premove queueing.
     pub fn set_allow_premove(&mut self, allow: bool) {
         self.allow_premove = allow;
+    }
+
+    /// Enables or disables read-only mode.
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
     }
 
     /// Squares a selected piece may move to.
@@ -310,6 +227,17 @@ impl MoveMachine {
     /// Handles one input event and returns an emitted intent.
     pub fn handle(&mut self, input: MoveInput) -> Option<Intent> {
         match input {
+            MoveInput::Key(key) => match self.press_key(key) {
+                KeyResult::Consumed(intent) => intent,
+                KeyResult::Propagated => None,
+            },
+            MoveInput::PointerDown { .. }
+            | MoveInput::PointerMove { .. }
+            | MoveInput::PointerUp { .. }
+                if self.read_only =>
+            {
+                None
+            }
             MoveInput::PointerDown {
                 square,
                 button,
@@ -320,9 +248,16 @@ impl MoveMachine {
                 None
             }
             MoveInput::PointerUp { square } => self.pointer_up(square),
-            MoveInput::Key(key) => self.handle_key(key),
             MoveInput::PickPromotion(role) => self.pick_promotion(role),
         }
+    }
+
+    /// Handles a key and reports whether the board consumed it.
+    pub fn press_key(&mut self, key: KeyInput) -> KeyResult {
+        if self.read_only {
+            return self.press_read_only_key(key);
+        }
+        self.press_editable_key(key)
     }
 }
 
@@ -331,12 +266,15 @@ impl MoveMachine {
         self.selected = None;
         self.pressed = None;
         self.dragging = false;
+        self.drag_target = None;
     }
 
     pub(super) fn clear_move_state(&mut self) {
         self.clear_selection();
         self.promotion = None;
         self.shape_from = None;
+        self.shape_to = None;
+        self.drag_target = None;
     }
 
     pub(super) fn has_active_move_state(&self) -> bool {

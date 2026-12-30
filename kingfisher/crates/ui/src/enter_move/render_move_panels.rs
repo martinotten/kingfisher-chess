@@ -1,6 +1,7 @@
-//! Typed move entry and status lines for the board input view.
+//! Typed move entry and screen-reader status for the board input view.
 
 use gpui::{Div, Role, SharedString, Stateful, div, prelude::*, px};
+use shakmaty::Role as ChessRole;
 
 use super::resolve_intent::{EntryValidation, MoveMachine};
 use crate::apply_theme::Theme;
@@ -22,6 +23,25 @@ fn validation_message(validation: EntryValidation, language: Language) -> Option
         EntryValidation::Incomplete => Some(tr!(language, "move.entry.incomplete")),
         EntryValidation::Empty | EntryValidation::Valid(_) => None,
     }
+}
+
+fn validation_row(
+    message: &'static str,
+    validation: EntryValidation,
+    theme: Theme,
+) -> Stateful<Div> {
+    let colour = if validation == EntryValidation::Invalid {
+        theme.palette.danger
+    } else {
+        theme.palette.muted_text
+    };
+    div()
+        .id("enter-move-validation")
+        .role(Role::Alert)
+        .aria_label(message)
+        .text_size(px(theme.text.sm))
+        .text_color(colour)
+        .child(message)
 }
 
 /// Renders the typed move field with live validation.
@@ -67,64 +87,30 @@ pub(crate) fn render_entry(
         .children(message.map(|message| validation_row(message, validation, theme)))
 }
 
-fn validation_row(
-    message: &'static str,
-    validation: EntryValidation,
-    theme: Theme,
-) -> Stateful<Div> {
-    let colour = if validation == EntryValidation::Invalid {
-        theme.palette.danger
-    } else {
-        theme.palette.muted_text
-    };
-    div()
-        .id("enter-move-validation")
-        .role(Role::Alert)
-        .aria_label(message)
-        .text_size(px(theme.text.sm))
-        .text_color(colour)
-        .child(message)
-}
-
-/// Renders selection, destination and premove status text.
-pub(crate) fn render_status(
-    machine: &MoveMachine,
-    language: Language,
-    theme: Theme,
-) -> Option<Stateful<Div>> {
+/// The screen-reader description of selection and premove status.
+pub(crate) fn status_description(machine: &MoveMachine, language: Language) -> String {
     let destinations = machine.destinations();
-    let mut lines: Vec<SharedString> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
     if machine.selected().is_some() && !destinations.is_empty() {
-        lines.push(SharedString::from(tr_plural!(
+        lines.push(tr_plural!(
             language,
             "move.destinations.one",
             "move.destinations.other",
             destinations.len() as u64
-        )));
+        ));
     }
     if !machine.premoves().is_empty() {
-        lines.push(SharedString::from(tr!(language, "move.premove_queued")));
+        lines.push(tr!(language, "move.premove_queued").to_owned());
     }
-    if lines.is_empty() {
-        return None;
+    lines.join(", ")
+}
+
+/// The translated label for a promotion role.
+pub(crate) fn role_label(language: Language, role: ChessRole) -> &'static str {
+    match role {
+        ChessRole::Queen => tr!(language, "move.promotion.queen"),
+        ChessRole::Rook => tr!(language, "move.promotion.rook"),
+        ChessRole::Bishop => tr!(language, "move.promotion.bishop"),
+        _ => tr!(language, "move.promotion.knight"),
     }
-    let description = SharedString::from(
-        lines
-            .iter()
-            .map(SharedString::as_ref)
-            .collect::<Vec<&str>>()
-            .join(", "),
-    );
-    Some(
-        div()
-            .id("enter-move-status")
-            .role(Role::Group)
-            .aria_label(description)
-            .flex()
-            .flex_col()
-            .gap(px(theme.spacing.xs))
-            .text_size(px(theme.text.sm))
-            .text_color(theme.palette.muted_text)
-            .children(lines),
-    )
 }

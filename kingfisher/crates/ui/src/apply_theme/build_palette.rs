@@ -31,6 +31,8 @@ pub struct Palette {
     pub danger: Rgba,
     /// Text drawn on the solid danger fill.
     pub danger_text: Rgba,
+    /// Hovered solid danger fill.
+    pub danger_hover: Rgba,
     /// Background of an error notice.
     pub danger_surface: Rgba,
     /// Success text, icon and solid fill.
@@ -100,6 +102,7 @@ fn dark_palette(accent: Accent) -> Palette {
         accent_foreground: foreground,
         danger: rgb(0xFF8787),
         danger_text: rgb(0x141517),
+        danger_hover: rgb(0xFFA3A3),
         danger_surface: rgb(0x3A1D1D),
         success: rgb(0x69DB7C),
         success_text: rgb(0x0B1F0F),
@@ -138,6 +141,7 @@ fn light_palette(accent: Accent) -> Palette {
         accent_foreground: foreground,
         danger: rgb(0xC92A2A),
         danger_text: rgb(0xFFFFFF),
+        danger_hover: rgb(0xB02525),
         danger_surface: rgb(0xFDE8E8),
         success: rgb(0x237032),
         success_text: rgb(0xFFFFFF),

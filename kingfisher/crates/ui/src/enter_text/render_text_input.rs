@@ -23,12 +23,13 @@ pub struct TextInputView {
     pub(super) placeholder: SharedString,
     pub(super) last_layout: Option<CachedLayout>,
     pub(super) last_bounds: Option<Bounds<Pixels>>,
-    prefix: SharedString,
-    aria_label: SharedString,
-    validation: Option<SharedString>,
-    on_change: Option<ChangeHandler>,
-    on_submit: Option<SubmitHandler>,
-    is_selecting: bool,
+    pub(super) scroll_x: f32,
+    pub(super) prefix: SharedString,
+    pub(super) aria_label: SharedString,
+    pub(super) validation: Option<SharedString>,
+    pub(super) on_change: Option<ChangeHandler>,
+    pub(super) on_submit: Option<SubmitHandler>,
+    pub(super) is_selecting: bool,
 }
 
 impl TextInputView {
@@ -45,6 +46,7 @@ impl TextInputView {
             placeholder: placeholder.into(),
             last_layout: None,
             last_bounds: None,
+            scroll_x: 0.0,
             prefix: SharedString::from(format!("text-input-{}", cx.entity_id())),
             aria_label: aria_label.into(),
             validation: None,
@@ -63,7 +65,8 @@ impl TextInputView {
     /// Enables or disables editing.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.editor.set_disabled(disabled);
-        self.focus_handle = self.focus_handle.tab_stop(!disabled);
+        let handle = self.focus_handle.clone();
+        self.focus_handle = handle.tab_stop(!disabled);
         self
     }
 
@@ -106,6 +109,30 @@ impl TextInputView {
         window.focus(&self.focus_handle, cx);
     }
 
+    /// Replaces the placeholder text.
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
+    /// Enables or disables editing after construction.
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        self.editor.set_disabled(disabled);
+        let handle = self.focus_handle.clone();
+        self.focus_handle = handle.tab_stop(!disabled);
+        cx.notify();
+    }
+
+    /// Replaces the validation message shown below the field.
+    pub fn set_validation(&mut self, validation: Option<SharedString>, cx: &mut Context<Self>) {
+        self.validation = validation;
+        cx.notify();
+    }
+
     pub(super) fn notify_text_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.notify_text_input_changed(&self.focus_handle);
         if let Some(handler) = self.on_change.clone() {
@@ -114,7 +141,12 @@ impl TextInputView {
         cx.notify();
     }
 
-    fn after_edit(&mut self, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn after_edit(
+        &mut self,
+        changed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if changed {
             self.notify_text_changed(window, cx);
         } else {
@@ -137,7 +169,7 @@ impl TextInputView {
         true
     }
 
-    fn handle_shortcut(
+    pub(super) fn handle_shortcut(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
@@ -176,16 +208,25 @@ impl TextInputView {
         }
     }
 
-    fn handle_movement(
+    pub(super) fn handle_movement(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let key = event.keystroke.key.as_str();
-        let extend = event.keystroke.modifiers.shift;
-        let word = event.keystroke.modifiers.alt || event.keystroke.modifiers.control;
+        let modifiers = event.keystroke.modifiers;
+        let extend = modifiers.shift;
+        let is_mac = cx.platform_info().is_mac();
+        let word = if is_mac {
+            modifiers.alt
+        } else {
+            modifiers.control
+        };
+        let line_cmd = is_mac && modifiers.platform;
         match key {
+            "left" if line_cmd => self.editor.move_home(extend),
+            "right" if line_cmd => self.editor.move_end(extend),
             "left" if word => self.editor.move_word_left(extend),
             "right" if word => self.editor.move_word_right(extend),
             "left" => self.editor.move_left(extend),
@@ -198,49 +239,6 @@ impl TextInputView {
         }
         self.after_selection(window, cx);
         true
-    }
-
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editor.is_disabled() {
-            return;
-        }
-        let key = event.keystroke.key.as_str();
-        let modifiers = event.keystroke.modifiers;
-        if modifiers.secondary(cx) && self.handle_shortcut(event, window, cx) {
-            window.prevent_default();
-            cx.stop_propagation();
-            return;
-        }
-        let handled = match key {
-            "backspace" => {
-                let changed = self.editor.backspace();
-                self.after_edit(changed, window, cx);
-                true
-            }
-            "delete" => {
-                let changed = self.editor.delete();
-                self.after_edit(changed, window, cx);
-                true
-            }
-            "enter" if self.editor.is_multiline() => {
-                let changed = self.editor.insert("\n");
-                self.after_edit(changed, window, cx);
-                true
-            }
-            "enter" => {
-                if let Some(handler) = self.on_submit.clone() {
-                    handler(self.editor.text().to_owned(), window, cx);
-                }
-                cx.notify();
-                true
-            }
-            "escape" => true,
-            _ => self.handle_movement(event, window, cx),
-        };
-        if handled {
-            window.prevent_default();
-            cx.stop_propagation();
-        }
     }
 
     fn index_for_point(&self, point: Point<Pixels>) -> usize {
@@ -313,6 +311,8 @@ impl TextInputView {
             .flex()
             .items_center()
             .min_h(px(32.0))
+            .min_w_0()
+            .overflow_hidden()
             .px(px(theme.spacing.sm))
             .py(px(theme.spacing.xs))
             .rounded(px(theme.radius.sm))
@@ -330,7 +330,7 @@ impl TextInputView {
             } else {
                 CursorStyle::IBeam
             })
-            .focus(move |style| crate::apply_theme::apply_focus_for(style, &theme))
+            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
             .when(disabled, |element| element.opacity(0.55))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))

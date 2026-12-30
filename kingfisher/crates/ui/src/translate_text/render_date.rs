@@ -14,24 +14,15 @@ pub struct DateParts {
 }
 
 /// A date outside the supported ranges.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DateError {
     /// The month is not between 1 and 12.
+    #[error("month must be between 1 and 12")]
     InvalidMonth,
     /// The day is not between 1 and 31.
+    #[error("day must be between 1 and 31")]
     InvalidDay,
 }
-
-impl core::fmt::Display for DateError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::InvalidMonth => write!(f, "month must be between 1 and 12"),
-            Self::InvalidDay => write!(f, "day must be between 1 and 31"),
-        }
-    }
-}
-
-impl std::error::Error for DateError {}
 
 impl DateParts {
     /// Creates a date if month and day are in range.

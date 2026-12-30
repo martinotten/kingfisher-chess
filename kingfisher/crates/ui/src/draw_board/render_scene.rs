@@ -1,4 +1,4 @@
-//! Painting the board background, highlights, shapes and arrows on a canvas.
+//! Painting the board background, highlights, shapes and arrows on canvases.
 
 use std::rc::Rc;
 
@@ -11,11 +11,14 @@ use crate::apply_theme::{Palette, Theme};
 
 const SHAPE_ALPHA: f32 = 0.78;
 
+#[derive(Clone)]
 pub(crate) struct Scene {
     pub(crate) board: Board,
     pub(crate) check: Option<Square>,
     pub(crate) last_move: Option<(Square, Square)>,
     pub(crate) selected: Option<Square>,
+    pub(crate) drop_target: Option<Square>,
+    pub(crate) cursor: Option<Square>,
     pub(crate) destinations: Rc<[Square]>,
     pub(crate) circles: Rc<[Circle]>,
     pub(crate) arrows: Rc<[Arrow]>,
@@ -143,33 +146,73 @@ fn paint_arrow(painter: &Painter<'_>, arrow: &Arrow, window: &mut Window) {
     else {
         return;
     };
-    let points: Vec<(f32, f32)> = outline
+    let points: Vec<Point<Pixels>> = outline
         .iter()
-        .map(|(x, y)| {
-            (
-                x + f32::from(painter.origin.x),
-                y + f32::from(painter.origin.y),
-            )
-        })
+        .map(|(x, y)| point(painter.origin.x + px(*x), painter.origin.y + px(*y)))
         .collect();
-    let gpui_points: Vec<Point<Pixels>> =
-        points.iter().map(|(x, y)| point(px(*x), px(*y))).collect();
     let mut path = PathBuilder::fill();
-    path.add_polygon(&gpui_points, true);
+    path.add_polygon(&points, true);
     if let Ok(path) = path.build() {
         let colour = shape_colour(arrow.color, painter.theme.palette).opacity(arrow.opacity);
         window.paint_path(path, colour);
     }
 }
 
+fn paint_drop_target(painter: &Painter<'_>, square: Square, window: &mut Window) {
+    if let Some(rect) = painter.geometry.square_rect(square) {
+        let bounds = bounds_of(rect, painter.origin);
+        window.paint_quad(fill(bounds, painter.theme.palette.board_selected));
+        let inset = rect.width * 0.05;
+        let ring = Rect {
+            x: rect.x + inset,
+            y: rect.y + inset,
+            width: rect.width - 2.0 * inset,
+            height: rect.height - 2.0 * inset,
+        };
+        paint_ring(
+            bounds_of(ring, painter.origin),
+            painter.theme.palette.focus_ring,
+            rect.width * 0.06,
+            window,
+        );
+    }
+}
+
+fn paint_cursor(painter: &Painter<'_>, square: Square, window: &mut Window) {
+    if let Some(rect) = painter.geometry.square_rect(square) {
+        let inset = rect.width * 0.06;
+        let ring = Rect {
+            x: rect.x + inset,
+            y: rect.y + inset,
+            width: rect.width - 2.0 * inset,
+            height: rect.height - 2.0 * inset,
+        };
+        paint_ring(
+            bounds_of(ring, painter.origin),
+            painter.theme.palette.focus_ring,
+            rect.width * 0.08,
+            window,
+        );
+    }
+}
+
 impl Painter<'_> {
-    pub(crate) fn paint(&self, window: &mut Window) {
+    pub(crate) fn paint_background(&self, window: &mut Window) {
         for square in Square::ALL {
             paint_square(self, square, window);
         }
         for &square in self.scene.destinations.iter() {
             paint_destination(self, square, window);
         }
+        if let Some(square) = self.scene.drop_target {
+            paint_drop_target(self, square, window);
+        }
+        if let Some(square) = self.scene.cursor {
+            paint_cursor(self, square, window);
+        }
+    }
+
+    pub(crate) fn paint_shapes(&self, window: &mut Window) {
         for circle in self.scene.circles.iter() {
             paint_circle(self, circle, window);
         }

@@ -1,55 +1,143 @@
-//! Keyboard cursor, typed move entry and cancellation for [`MoveMachine`].
+//! Keyboard cursor mode, typed move entry and key event consumption.
 
 use shakmaty::{Role, Square};
 
 use super::read_entry::validate;
-use super::resolve_intent::{EntryValidation, Intent, KeyInput, MoveMachine};
+use super::resolve_intent::{
+    EntryValidation, Intent, KeyInput, KeyResult, MoveMachine, PromotionChoice,
+};
 use super::resolve_pointer::PlayOutcome;
 use crate::draw_board::Orientation;
 
+#[derive(Clone, Copy)]
+enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+fn direction_of(key: KeyInput) -> Option<Direction> {
+    match key {
+        KeyInput::Left => Some(Direction::Left),
+        KeyInput::Right => Some(Direction::Right),
+        KeyInput::Up => Some(Direction::Up),
+        KeyInput::Down => Some(Direction::Down),
+        _ => None,
+    }
+}
+
 impl MoveMachine {
-    pub(super) fn handle_key(&mut self, key: KeyInput) -> Option<Intent> {
+    pub(super) fn press_read_only_key(&mut self, key: KeyInput) -> KeyResult {
+        if (key == KeyInput::Space || key == KeyInput::Enter) && !self.cursor_mode {
+            self.cursor_mode = true;
+            return KeyResult::Consumed(None);
+        }
+        if key == KeyInput::Escape && self.cursor_mode {
+            self.cursor_mode = false;
+            return KeyResult::Consumed(None);
+        }
+        if !self.cursor_mode {
+            return KeyResult::Propagated;
+        }
+        if let Some(direction) = direction_of(key) {
+            self.move_cursor(direction);
+        }
         match key {
-            KeyInput::Character(character) => self.handle_character(character),
-            KeyInput::Enter => self.handle_enter(),
-            KeyInput::Escape => {
-                self.cancel();
-                None
-            }
-            KeyInput::Backspace => {
-                self.typed.pop();
-                None
-            }
-            KeyInput::Left => {
-                self.handle_direction(Direction::Left);
-                None
-            }
-            KeyInput::Right => {
-                self.handle_direction(Direction::Right);
-                None
-            }
-            KeyInput::Up => {
-                self.handle_direction(Direction::Up);
-                None
-            }
-            KeyInput::Down => {
-                self.handle_direction(Direction::Down);
-                None
-            }
+            KeyInput::Left
+            | KeyInput::Right
+            | KeyInput::Up
+            | KeyInput::Down
+            | KeyInput::Home
+            | KeyInput::End
+            | KeyInput::Space
+            | KeyInput::Enter => KeyResult::Consumed(None),
+            _ => KeyResult::Propagated,
         }
     }
 
-    fn handle_character(&mut self, character: char) -> Option<Intent> {
+    pub(super) fn press_editable_key(&mut self, key: KeyInput) -> KeyResult {
+        match key {
+            KeyInput::Left => self.press_direction_key(Direction::Left),
+            KeyInput::Right => self.press_direction_key(Direction::Right),
+            KeyInput::Up => self.press_direction_key(Direction::Up),
+            KeyInput::Down => self.press_direction_key(Direction::Down),
+            KeyInput::Home | KeyInput::End => {
+                if self.cursor_mode {
+                    KeyResult::Consumed(None)
+                } else {
+                    KeyResult::Propagated
+                }
+            }
+            KeyInput::Space => self.press_space_key(),
+            KeyInput::Enter => self.press_enter_key(),
+            KeyInput::Escape => self.press_escape_key(),
+            KeyInput::Backspace => self.press_backspace_key(),
+            KeyInput::Character(character) => self.press_character_key(character),
+        }
+    }
+
+    fn press_direction_key(&mut self, direction: Direction) -> KeyResult {
+        if !self.cursor_mode && self.promotion.is_none() {
+            return KeyResult::Propagated;
+        }
+        self.handle_direction(direction);
+        KeyResult::Consumed(None)
+    }
+
+    fn press_space_key(&mut self) -> KeyResult {
+        if self.cursor_mode {
+            return KeyResult::Consumed(self.handle_enter());
+        }
+        if self.typed.is_empty() {
+            self.cursor_mode = true;
+        }
+        KeyResult::Consumed(None)
+    }
+
+    fn press_enter_key(&mut self) -> KeyResult {
+        if !self.cursor_mode && self.promotion.is_none() && self.typed.is_empty() {
+            self.cursor_mode = true;
+            return KeyResult::Consumed(None);
+        }
+        KeyResult::Consumed(self.handle_enter())
+    }
+
+    fn press_escape_key(&mut self) -> KeyResult {
+        if self.cursor_mode {
+            self.cursor_mode = false;
+            self.clear_move_state();
+            return KeyResult::Consumed(None);
+        }
+        if self.has_active_move_state() || self.shape_from.is_some() || !self.typed.is_empty() {
+            self.cancel();
+            return KeyResult::Consumed(None);
+        }
+        KeyResult::Propagated
+    }
+
+    fn press_backspace_key(&mut self) -> KeyResult {
+        if self.typed.is_empty() && !self.cursor_mode {
+            return KeyResult::Propagated;
+        }
+        self.typed.pop();
+        KeyResult::Consumed(None)
+    }
+
+    fn press_character_key(&mut self, character: char) -> KeyResult {
         if self.promotion.is_some() {
             if let Some(role) = promotion_role(character) {
-                return self.pick_promotion(role);
+                return KeyResult::Consumed(self.pick_promotion(role));
             }
-            return None;
+            return KeyResult::Consumed(None);
         }
-        if character.is_ascii_graphic() && self.typed.len() < 12 {
-            self.typed.push(character);
+        if character.is_ascii_graphic() {
+            if self.typed.len() < 12 {
+                self.typed.push(character);
+            }
+            return KeyResult::Consumed(None);
         }
-        None
+        KeyResult::Propagated
     }
 
     fn handle_enter(&mut self) -> Option<Intent> {
@@ -122,15 +210,16 @@ impl MoveMachine {
             );
             return;
         }
+        self.move_cursor(direction);
+    }
+
+    fn move_cursor(&mut self, direction: Direction) {
         self.cursor = step_cursor(self.cursor, direction, self.orientation);
     }
 
     fn cancel(&mut self) {
-        if self.has_active_move_state() || self.shape_from.is_some() {
-            self.clear_move_state();
-        } else {
-            self.typed.clear();
-        }
+        self.clear_move_state();
+        self.typed.clear();
     }
 }
 
@@ -144,7 +233,7 @@ fn promotion_role(character: char) -> Option<Role> {
     }
 }
 
-fn cycle_promotion(choice: &mut super::resolve_intent::PromotionChoice, forward: bool) {
+fn cycle_promotion(choice: &mut PromotionChoice, forward: bool) {
     let len = choice.options.len();
     let current = choice
         .options
@@ -156,17 +245,7 @@ fn cycle_promotion(choice: &mut super::resolve_intent::PromotionChoice, forward:
     } else {
         (current + len - 1) % len
     };
-    if let Some(role) = choice.options.get(next) {
-        choice.selected = *role;
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Direction {
-    Left,
-    Right,
-    Up,
-    Down,
+    choice.selected = choice.options.get(next).copied().unwrap_or(choice.selected);
 }
 
 fn direction_delta(direction: Direction, orientation: Orientation) -> (i16, i16) {

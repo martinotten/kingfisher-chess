@@ -4,30 +4,34 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Div, FocusHandle, Focusable, KeyDownEvent, Modifiers as GpuiModifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Role,
-    SharedString, Stateful, Window, canvas, div, prelude::*, px,
+    App, Bounds, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Role, SharedString,
+    Window, canvas, div, prelude::*, px,
 };
-use shakmaty::{Chess, Position, Role as ChessRole, Square};
+use shakmaty::Chess;
 
-use super::render_move_panels::{render_entry, render_status};
-use super::resolve_intent::{Intent, KeyInput, Modifiers, MoveInput, MoveMachine, PointerButton};
-use crate::apply_theme::{Button, ButtonKind, Theme};
-use crate::draw_board::{Board, BoardGeometry, Coordinates, GhostPiece, Orientation};
+use super::format_key_input::{key_from_event, map_modifiers};
+use super::read_board_state::BoardState;
+use super::resolve_intent::{Intent, KeyResult, MoveInput, MoveMachine, PointerButton};
+use crate::apply_theme::Theme;
+use crate::draw_board::{Arrow, Circle, Coordinates, Orientation};
 use crate::translate_text::{Language, tr};
 
 type IntentHandler = Rc<dyn Fn(&Intent, &mut Window, &mut App)>;
 
 /// An interactive board element that forwards input to [`MoveMachine`].
 pub struct EnterMoveView {
-    machine: MoveMachine,
-    focus_handle: FocusHandle,
-    prefix: SharedString,
-    side: f32,
-    coordinates: Coordinates,
-    last_move: Option<(Square, Square)>,
+    pub(super) machine: MoveMachine,
+    pub(super) focus_handle: FocusHandle,
+    pub(super) prefix: SharedString,
+    pub(super) side: f32,
+    pub(super) coordinates: Coordinates,
+    pub(super) last_move: Option<(shakmaty::Square, shakmaty::Square)>,
+    pub(super) circles: Vec<Circle>,
+    pub(super) arrows: Vec<Arrow>,
+    pub(super) pointer: Option<(f32, f32)>,
+    pub(super) bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     on_intent: Option<IntentHandler>,
-    bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
 }
 
 impl EnterMoveView {
@@ -41,8 +45,11 @@ impl EnterMoveView {
             side: 480.0,
             coordinates: Coordinates::Off,
             last_move: None,
-            on_intent: None,
+            circles: Vec::new(),
+            arrows: Vec::new(),
+            pointer: None,
             bounds: Rc::new(RefCell::new(None)),
+            on_intent: None,
         }
     }
 
@@ -77,9 +84,31 @@ impl EnterMoveView {
     }
 
     /// Highlights the last move squares.
-    pub fn last_move(mut self, last_move: Option<(Square, Square)>) -> Self {
+    pub fn last_move(mut self, last_move: Option<(shakmaty::Square, shakmaty::Square)>) -> Self {
         self.last_move = last_move;
         self
+    }
+
+    /// Sets all board state in one call.
+    pub fn set_state(&mut self, state: BoardState, cx: &mut Context<Self>) {
+        self.machine.set_position(&state.position);
+        self.machine.set_orientation(state.orientation);
+        self.machine.set_allow_premove(state.premove_allowed);
+        self.machine.set_read_only(state.read_only);
+        self.side = state.side;
+        self.coordinates = state.coordinates;
+        self.last_move = state.last_move;
+        self.circles = state.circles;
+        self.arrows = state.arrows;
+        self.pointer = None;
+        cx.notify();
+    }
+
+    /// Replaces the position.
+    pub fn set_position(&mut self, position: &Chess, cx: &mut Context<Self>) {
+        self.machine.set_position(position);
+        self.pointer = None;
+        cx.notify();
     }
 
     /// The input state machine.
@@ -87,49 +116,100 @@ impl EnterMoveView {
         &self.machine
     }
 
+    /// The current complete board state.
+    pub fn state(&self) -> BoardState {
+        BoardState {
+            position: self.machine.position().clone(),
+            last_move: self.last_move,
+            orientation: self.machine.orientation(),
+            side: self.side,
+            coordinates: self.coordinates,
+            premove_allowed: self.machine.premove_allowed(),
+            circles: self.circles.clone(),
+            arrows: self.arrows.clone(),
+            read_only: self.machine.read_only(),
+        }
+    }
+
     /// Moves keyboard focus to the board.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus_handle, cx);
     }
 
-    /// Replaces the position.
-    pub fn set_position(&mut self, position: &Chess, cx: &mut Context<Self>) {
-        self.machine.set_position(position);
-        cx.notify();
+    fn emit(&self, intent: &Intent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(handler) = self.on_intent.clone() {
+            handler(intent, window, cx);
+        }
     }
 
-    fn dispatch(&mut self, input: MoveInput, window: &mut Window, cx: &mut Context<Self>) {
-        let intent = self.machine.handle(input);
-        if let Some(intent) = intent
-            && let Some(handler) = self.on_intent.clone()
-        {
-            handler(&intent, window, cx);
+    pub(super) fn dispatch(
+        &mut self,
+        input: MoveInput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(intent) = self.machine.handle(input) {
+            self.emit(&intent, window, cx);
         }
         cx.notify();
     }
 
-    fn point_square(&self, position: Point<Pixels>) -> Option<Square> {
-        let bounds = (*self.bounds.borrow())?;
-        let geometry =
-            BoardGeometry::for_board(self.side, self.machine.orientation(), self.coordinates);
-        geometry.point_to_square(
-            f32::from(position.x - bounds.origin.x),
-            f32::from(position.y - bounds.origin.y),
+    pub(super) fn global_move_listener(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let weak = cx.entity().downgrade();
+        canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
+                    forward_global_move(&weak, event.position, cx);
+                });
+            },
         )
+        .absolute()
+        .inset_0()
+        .size_full()
     }
 
-    fn on_mouse_down(
+    fn on_global_mouse_move(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if !self.machine.is_tracking_pointer() {
+            return;
+        }
+        self.move_pointer(position, cx);
+    }
+
+    fn move_pointer(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.pointer = self.local_point(position);
+        let square = self.point_square(position);
+        self.machine.handle(MoveInput::PointerMove { square });
+        cx.notify();
+    }
+
+    pub(super) fn on_left_mouse_down(
         &mut self,
         event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.on_mouse_down((PointerButton::Left, event), window, cx);
+    }
+
+    pub(super) fn on_right_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.on_mouse_down((PointerButton::Right, event), window, cx);
+    }
+
+    pub(super) fn on_mouse_down(
+        &mut self,
+        press: (PointerButton, &MouseDownEvent),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (button, event) = press;
         window.focus(&self.focus_handle, cx);
-        let button = match event.button {
-            MouseButton::Left => PointerButton::Left,
-            MouseButton::Right => PointerButton::Right,
-            _ => return,
-        };
+        self.pointer = self.local_point(event.position);
         let input = MoveInput::PointerDown {
             square: self.point_square(event.position),
             button,
@@ -138,198 +218,93 @@ impl EnterMoveView {
         self.dispatch(input, window, cx);
     }
 
-    fn on_mouse_move(
+    pub(super) fn on_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.machine.is_tracking_pointer() {
+            return;
+        }
+        self.move_pointer(event.position, cx);
+    }
+
+    pub(super) fn on_mouse_up(
+        &mut self,
+        event: &MouseUpEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input = MoveInput::PointerMove {
-            square: self.point_square(event.position),
-        };
-        self.dispatch(input, window, cx);
-    }
-
-    fn on_mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.pointer = self.local_point(event.position);
         let input = MoveInput::PointerUp {
             square: self.point_square(event.position),
         };
         self.dispatch(input, window, cx);
+        self.pointer = None;
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = key_from_event(event) else {
             return;
         };
-        window.prevent_default();
-        cx.stop_propagation();
-        self.dispatch(MoveInput::Key(key), window, cx);
+        match self.machine.press_key(key) {
+            KeyResult::Propagated => {}
+            KeyResult::Consumed(intent) => {
+                window.prevent_default();
+                cx.stop_propagation();
+                if let Some(intent) = intent {
+                    self.emit(&intent, window, cx);
+                }
+                cx.notify();
+            }
+        }
     }
 
     fn focus_click(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle, cx);
     }
-
-    fn render_promotion(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let choice = self.machine.promotion()?.clone();
-        let language = Language::current(cx);
-        let theme = Theme::current(cx);
-        let mut buttons = Vec::new();
-        for role in &choice.options {
-            let kind = if *role == choice.selected {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Secondary
-            };
-            let role = *role;
-            let id = format!("promotion-{}", role_tag(role));
-            let label = role_label(language, role);
-            let button = Button::new(id, label, kind)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.dispatch(MoveInput::PickPromotion(role), window, cx);
-                }))
-                .render(cx);
-            buttons.push(button);
-        }
-        let label = tr!(language, "move.promotion.label");
-        Some(
-            div()
-                .id("enter-move-promotion")
-                .role(Role::Group)
-                .aria_label(label)
-                .flex()
-                .items_center()
-                .gap(px(theme.spacing.sm))
-                .child(div().text_color(theme.palette.text).child(label))
-                .children(buttons),
-        )
-    }
-
-    fn render_board(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let geometry =
-            BoardGeometry::for_board(self.side, self.machine.orientation(), self.coordinates);
-        let mut board =
-            Board::from_position(format!("{}-board", self.prefix), self.machine.position())
-                .side(self.side)
-                .orientation(self.machine.orientation())
-                .coordinates(self.coordinates)
-                .selected(self.machine.selected())
-                .destinations(self.machine.destinations())
-                .label(self.machine.cursor_announcement(language));
-        if let Some((from, to)) = self.last_move {
-            board = board.last_move(from, to);
-        }
-        if let Some(origin) = self.machine.drag_origin()
-            && let Some(piece) = self.machine.position().board().piece_at(origin)
-        {
-            board = board.ghost(Some(GhostPiece::new(origin, piece)));
-        }
-        let slot = Rc::clone(&self.bounds);
-        let probe = canvas(
-            move |bounds, _, _| {
-                *slot.borrow_mut() = Some(bounds);
-            },
-            |_, _, _, _| (),
-        )
-        .absolute()
-        .inset_0()
-        .size_full();
-        div()
-            .id(format!("{}-hit", self.prefix))
-            .debug_selector(|| "enter-move-hit".to_owned())
-            .relative()
-            .size(px(geometry.outer_side()))
-            .rounded(px(theme.radius.md))
-            .child(probe)
-            .child(board.build_element(cx))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
-    }
-}
-
-fn map_modifiers(modifiers: GpuiModifiers) -> Modifiers {
-    Modifiers {
-        shift: modifiers.shift,
-        alt: modifiers.alt,
-        ctrl: modifiers.control,
-        meta: modifiers.platform,
-    }
-}
-
-fn key_from_event(event: &KeyDownEvent) -> Option<KeyInput> {
-    match event.keystroke.key.as_str() {
-        "left" => Some(KeyInput::Left),
-        "right" => Some(KeyInput::Right),
-        "up" => Some(KeyInput::Up),
-        "down" => Some(KeyInput::Down),
-        "enter" => Some(KeyInput::Enter),
-        "escape" => Some(KeyInput::Escape),
-        "backspace" => Some(KeyInput::Backspace),
-        _ => {
-            let stroke = &event.keystroke;
-            let text = stroke
-                .key_char
-                .as_deref()
-                .filter(|text| text.chars().count() == 1)
-                .or_else(|| (stroke.key.chars().count() == 1).then_some(stroke.key.as_str()))?;
-            let character = text.chars().next()?;
-            character
-                .is_ascii_graphic()
-                .then_some(KeyInput::Character(character))
-        }
-    }
-}
-
-fn role_tag(role: ChessRole) -> &'static str {
-    match role {
-        ChessRole::Queen => "queen",
-        ChessRole::Rook => "rook",
-        ChessRole::Bishop => "bishop",
-        _ => "knight",
-    }
-}
-
-fn role_label(language: Language, role: ChessRole) -> &'static str {
-    match role {
-        ChessRole::Queen => tr!(language, "move.promotion.queen"),
-        ChessRole::Rook => tr!(language, "move.promotion.rook"),
-        ChessRole::Bishop => tr!(language, "move.promotion.bishop"),
-        _ => tr!(language, "move.promotion.knight"),
-    }
 }
 
 impl Render for EnterMoveView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let entry = render_entry(&self.machine, language, theme);
-        let status = render_status(&self.machine, language, theme);
+        let board = self.render_board(cx, window);
+        let entry_area = self.render_entry_area(cx);
         let promotion = self.render_promotion(cx);
-        let board = self.render_board(cx);
-        let label = tr!(language, "board.label");
-        let focus_theme = theme;
+        let status = self.render_live_status(cx);
+        let label = if self.machine.cursor_mode() {
+            self.machine.cursor_announcement(language)
+        } else {
+            tr!(language, "board.label").to_owned()
+        };
         div()
             .id(format!("{}-root", self.prefix))
             .role(Role::Group)
             .aria_label(label)
+            .relative()
             .flex()
             .flex_col()
-            .gap(px(theme.spacing.sm))
             .track_focus(&self.focus_handle)
-            .rounded(px(theme.radius.md))
-            .focus(move |style| crate::apply_theme::apply_focus_for(style, &focus_theme))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::focus_click))
+            .child(status)
             .child(board)
-            .child(entry)
+            .child(entry_area)
             .children(promotion)
-            .children(status)
+            .child(div().h(px(theme.spacing.xs)))
     }
+}
+
+fn forward_global_move(
+    weak: &gpui::WeakEntity<EnterMoveView>,
+    position: Point<Pixels>,
+    cx: &mut App,
+) {
+    let _ = weak.upgrade().map(|entity| {
+        entity.update(cx, |view, cx| view.on_global_mouse_move(position, cx));
+    });
 }
 
 impl Focusable for EnterMoveView {

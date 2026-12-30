@@ -1,10 +1,10 @@
-//! Dialog frame with a focus trap and Escape handling.
+//! Dialog frame with rebuilt content, a focus trap and Escape handling.
 
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    Render, Role, SharedString, Stateful, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, Focusable, IntoElement,
+    KeyDownEvent, Render, Role, SharedString, Stateful, Window, div, prelude::*, px, relative,
 };
 
 use super::Theme;
@@ -13,14 +13,16 @@ use super::render_control::focus_ring;
 use crate::translate_text::Language;
 
 type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+type ContentBuilder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
-/// A modal frame that keeps keyboard focus inside and closes on Escape.
+/// A modal frame that rebuilds its content each frame, traps focus and closes on Escape.
 pub struct Dialog {
     id: SharedString,
     title: SharedString,
     focus_handle: FocusHandle,
     on_close: Option<CloseHandler>,
-    children: Vec<AnyElement>,
+    content: Option<ContentBuilder>,
+    opener: Option<FocusHandle>,
 }
 
 impl Dialog {
@@ -33,9 +35,10 @@ impl Dialog {
         Self {
             id: id.into(),
             title: title.into(),
-            focus_handle: cx.focus_handle().tab_stop(true),
+            focus_handle: cx.focus_handle(),
             on_close: None,
-            children: Vec::new(),
+            content: None,
+            opener: None,
         }
     }
 
@@ -45,31 +48,76 @@ impl Dialog {
         self
     }
 
-    /// Adds content inside the dialog body.
-    pub fn child(mut self, child: impl IntoElement) -> Self {
-        self.children.push(child.into_any_element());
+    /// Sets the builder for the dialog body, called on every render.
+    pub fn content(
+        mut self,
+        build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        self.content = Some(Rc::new(build));
         self
     }
 
-    /// Moves keyboard focus to the dialog.
-    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+    /// Moves keyboard focus to the dialog and remembers the opener to restore it on close.
+    pub fn focus(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(current) = window.focused(cx)
+            && current != self.focus_handle
+            && !self.focus_handle.contains(&current, window)
+        {
+            self.opener = Some(current);
+        }
         window.focus(&self.focus_handle, cx);
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut App) {
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(handler) = self.on_close.clone() {
             handler(window, cx);
         }
+        self.restore_focus(window, cx);
+    }
+
+    fn restore_focus(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(opener) = self.opener.take()
+            && opener.is_rendered(window)
+        {
+            window.focus(&opener, cx);
+        }
+    }
+
+    fn focus_first_inside(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus_handle, cx);
+        window.focus_next(cx);
+    }
+
+    fn focus_last_inside(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus_handle, cx);
+        let mut last = self.focus_handle.clone();
+        for _ in 0..64 {
+            window.focus_next(cx);
+            let Some(focused) = window.focused(cx) else {
+                break;
+            };
+            if focused == self.focus_handle || !self.focus_handle.contains(&focused, window) {
+                break;
+            }
+            last = focused;
+        }
+        window.focus(&last, cx);
     }
 
     fn trap_tab(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
-        if event.keystroke.modifiers.shift {
+        let shift = event.keystroke.modifiers.shift;
+        if shift {
             window.focus_prev(cx);
         } else {
             window.focus_next(cx);
         }
-        if !self.focus_handle.contains_focused(window, cx) {
-            window.focus(&self.focus_handle, cx);
+        if self.focus_handle.contains_focused(window, cx) {
+            return;
+        }
+        if shift {
+            self.focus_last_inside(window, cx);
+        } else {
+            self.focus_first_inside(window, cx);
         }
     }
 
@@ -86,25 +134,12 @@ impl Dialog {
             _ => {}
         }
     }
-}
 
-impl Focusable for Dialog {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl Dialog {
     fn render_close(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let close_handler = self.on_close.clone();
         let language = Language::current(cx);
         let label = crate::translate_text::tr!(language, "dialog.close");
         Button::icon(format!("{}-close", self.id), "×", label)
-            .on_click(move |_, window, cx| {
-                if let Some(handler) = &close_handler {
-                    handler(window, cx);
-                }
-            })
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx)))
             .render(cx)
     }
 
@@ -129,10 +164,17 @@ impl Dialog {
     }
 }
 
+impl Focusable for Dialog {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl Render for Dialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let header = self.render_header(theme, cx);
+        let content = self.content.as_ref().map(|build| build(window, cx));
         div()
             .id((ElementId::from(self.id.clone()), "overlay"))
             .size_full()
@@ -151,6 +193,7 @@ impl Render for Dialog {
                     .gap(px(theme.spacing.md))
                     .min_w(px(280.0))
                     .max_w(px(560.0))
+                    .max_h(relative(0.9))
                     .p(px(theme.spacing.lg))
                     .rounded(px(theme.radius.md))
                     .border_1()
@@ -158,11 +201,20 @@ impl Render for Dialog {
                     .bg(theme.palette.panel)
                     .text_color(theme.palette.text)
                     .track_focus(&self.focus_handle)
-                    .tab_index(0)
                     .focus(focus_ring(theme))
                     .on_key_down(cx.listener(Self::on_key_down))
                     .child(header)
-                    .children(self.children.drain(..)),
+                    .child(
+                        div()
+                            .id((ElementId::from(self.id.clone()), "body"))
+                            .debug_selector(|| "dialog-body".to_owned())
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .overflow_y_scroll()
+                            .children(content),
+                    ),
             )
     }
 }

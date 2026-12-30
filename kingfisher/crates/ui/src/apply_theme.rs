@@ -33,10 +33,12 @@ pub use render_tab_strip_item::{TabStripItem, tab_strip_item};
 pub use render_toggle::{Checkbox, checkbox};
 pub use render_tooltip::Tooltip;
 
-use gpui::{App, BoxShadow, Global, StyleRefinement, point, px};
+use gpui::{App, Global, StyleRefinement, Styled};
+use serde::{Deserialize, Serialize};
 
 /// The appearance mode chosen by the user.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ThemeMode {
     /// Always light.
     Light,
@@ -56,7 +58,8 @@ pub enum ResolvedTheme {
 }
 
 /// The single accent colour available for interactive elements.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Accent {
     /// Blue accent.
     Blue,
@@ -74,24 +77,16 @@ pub const MAX_FONT_SIZE: f32 = 24.0;
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
 
 /// An invalid appearance setting.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ThemeError {
     /// The base font size is outside [`MIN_FONT_SIZE`]..=[`MAX_FONT_SIZE`].
+    #[error("font size out of range")]
     FontSizeOutOfRange,
 }
 
-impl core::fmt::Display for ThemeError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::FontSizeOutOfRange => write!(f, "font size out of range"),
-        }
-    }
-}
-
-impl std::error::Error for ThemeError {}
-
 /// The appearance settings chosen by the user.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ThemeSettings {
     /// Light, dark or follow the system.
     pub mode: ThemeMode,
@@ -267,23 +262,11 @@ pub fn apply_theme(cx: &mut App, settings: ThemeSettings, system_dark: bool) {
     cx.set_global(Theme::from_settings(settings, system_dark));
 }
 
-/// Applies the shared focus ring to a style.
-pub(crate) fn apply_focus_for(style: StyleRefinement, theme: &Theme) -> StyleRefinement {
-    apply_focus(style, theme)
-}
-
-/// Applies the shared focus ring to a style.
-pub(crate) fn apply_focus(mut style: StyleRefinement, theme: &Theme) -> StyleRefinement {
-    let ring = theme.palette.focus_ring;
-    style.border_color = Some(ring.into());
-    style.box_shadow = Some(vec![BoxShadow {
-        color: ring.into(),
-        offset: point(px(0.0), px(0.0)),
-        blur_radius: px(0.0),
-        spread_radius: px(2.0),
-        inset: false,
-    }]);
-    style
+/// Applies the shared focus ring to a style as a border that never fills.
+pub(crate) fn apply_focus(style: StyleRefinement, theme: &Theme) -> StyleRefinement {
+    let mut styled = style.border_2();
+    styled.border_color = Some(theme.palette.focus_ring.into());
+    styled
 }
 
 #[cfg(test)]

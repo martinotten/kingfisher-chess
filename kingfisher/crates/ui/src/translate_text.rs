@@ -15,14 +15,15 @@ pub use render_number::{format_integer, format_number};
 pub use render_plural::translate_plural;
 
 use gpui::{App, Global};
+use serde::{Deserialize, Serialize};
 
 use read_catalog::lookup;
 
 /// The languages with complete catalogues.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Language {
     /// English.
-    #[default]
     English,
     /// German.
     German,
@@ -30,8 +31,36 @@ pub enum Language {
 
 impl Global for Language {}
 
+impl Default for Language {
+    fn default() -> Self {
+        Self::detect_from_locale(&system_locale())
+    }
+}
+
+fn preferred_locale(values: impl IntoIterator<Item = String>) -> String {
+    values
+        .into_iter()
+        .find(|value| !value.is_empty())
+        .unwrap_or_default()
+}
+
+fn system_locale() -> String {
+    preferred_locale(
+        ["LC_ALL", "LC_MESSAGES", "LANG"].map(|key| std::env::var(key).unwrap_or_default()),
+    )
+}
+
 impl Language {
-    /// The installed language, or English before one is installed.
+    /// Detects the language from a POSIX locale such as `de_DE.UTF-8`.
+    pub fn detect_from_locale(locale: &str) -> Self {
+        if locale.to_ascii_lowercase().starts_with("de") {
+            Self::German
+        } else {
+            Self::English
+        }
+    }
+
+    /// The installed language, or the system locale language before one is installed.
     pub fn current(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or_default()
     }
