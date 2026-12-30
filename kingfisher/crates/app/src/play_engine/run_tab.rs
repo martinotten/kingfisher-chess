@@ -1,6 +1,7 @@
 //! One play tab: setup form, start job, running game, rematch and close.
 
 use kingfisher_domain::edit_tree::Revision;
+use kingfisher_domain::game_tree::GameTree;
 
 use super::collect_events::GameEvents;
 use super::describe_form::{SetupEdit, SetupForm};
@@ -95,6 +96,24 @@ impl PlayTab {
     /// The last saved remembered settings.
     pub fn remembered_settings(&self) -> &PlaySettings {
         &self.remembered
+    }
+
+    /// Whether closing the tab or quitting must ask before dropping a running game.
+    pub fn closing_needs_question(&self) -> bool {
+        matches!(
+            &self.stage,
+            Stage::Game { game, .. } if !matches!(game.state(), GameState::Over(_))
+        )
+    }
+
+    /// The finished game tree the window can hand over, if the game is over.
+    pub fn hand_over_tree(&self) -> Option<GameTree> {
+        match &self.stage {
+            Stage::Game { game, .. } if matches!(game.state(), GameState::Over(_)) => {
+                Some(game.tree())
+            }
+            _ => None,
+        }
     }
 
     /// Describes the tab for the view at `now`.
@@ -212,6 +231,7 @@ impl PlayTab {
         let session = self.next_session();
         let old = std::mem::replace(&mut self.stage, Stage::Starting);
         if let Stage::Game { game, .. } = old {
+            effects.hand_over = Some(game.tree());
             effects.close_game = Some(*game);
         }
         let cancel = Cancel::new();

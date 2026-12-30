@@ -643,3 +643,95 @@ async fn play_tab_applies_game_actions_background_events_and_errors() {
     assert_eq!(game.state, GameState::Over(GameResult::Aborted));
     tab.close().await;
 }
+
+#[tokio::test]
+async fn finished_game_is_handed_over_before_rematch_and_running_close_asks() {
+    let mut settings = PlaySettings::default();
+    settings.first.name = "Alice".into();
+    settings.second.name = "Bob".into();
+    settings.first.clock = ClockSetting::Timed {
+        initial_millis: 60_000,
+        increment_millis: 1_000,
+    };
+    settings.second.clock = settings.first.clock;
+    let mut tab = PlayTab::new(settings, Vec::new());
+    assert!(!tab.closing_needs_question());
+    assert!(tab.hand_over_tree().is_none());
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    assert!(!tab.closing_needs_question());
+    let deps = PlayDeps::new(
+        Arc::new(NoopLauncher),
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    let (game, events) =
+        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
+            .await
+            .unwrap();
+    let finished = tab.finish_start(
+        start.session,
+        Ok(StartedGame { game, events }),
+        Timestamp(0),
+    );
+    assert!(finished.accepted);
+    assert!(tab.closing_needs_question());
+    assert!(tab.hand_over_tree().is_none());
+    tab.apply(
+        &PlayAction::PlayMove(start_move("e2e4")),
+        Timestamp(1_000),
+        "2026.12.30",
+    )
+    .unwrap();
+    tab.apply(
+        &PlayAction::PlayMove(move_at(
+            "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+            "e7e5",
+        )),
+        Timestamp(2_000),
+        "2026.12.30",
+    )
+    .unwrap();
+    tab.apply(&PlayAction::Resign, Timestamp(3_000), "2026.12.30")
+        .unwrap();
+    assert!(!tab.closing_needs_question());
+    let tree = tab.hand_over_tree().expect("finished tree");
+    let tags = tree.tags();
+    let tag = |name: &str| {
+        tags.iter()
+            .find(|tag| tag.name == name)
+            .map(|tag| tag.value.as_str())
+    };
+    assert_eq!(tag("White"), Some("Alice"));
+    assert_eq!(tag("Black"), Some("Bob"));
+    assert_eq!(tag("Result"), Some("0-1"));
+    assert_eq!(tag("TimeControl"), Some("60+1"));
+    assert_eq!(tag("Termination"), Some("Normal"));
+    assert_eq!(
+        tree.outcome(),
+        kingfisher_domain::game_tree::Outcome::BlackWins
+    );
+    let first = tree.main_line().nth(1).expect("a move");
+    let node = tree.node(first).expect("move node");
+    assert!(
+        node.comments().iter().any(|text| text.contains("[%clk")),
+        "{:?}",
+        node.comments()
+    );
+    assert!(tree.main_line().count() >= 3);
+    let effects = tab
+        .apply(&PlayAction::PlayAgain, Timestamp(4_000), "2026.12.31")
+        .unwrap();
+    let handed = effects.hand_over.expect("handed over tree");
+    assert_eq!(handed, tree);
+    assert!(effects.start.is_some());
+    assert!(!tab.closing_needs_question());
+    assert!(tab.hand_over_tree().is_none());
+    if let Some(old) = effects.close_game {
+        old.close().await;
+    }
+    tab.close().await;
+}
