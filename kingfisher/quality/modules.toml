@@ -167,6 +167,7 @@ users = [
     "domain::parse_pgn",
     "domain::rate_moves",
     "domain::write_pgn",
+    "ui::edit_game",
 ]
 
 [[shared]]
@@ -178,12 +179,17 @@ users = [
     "domain::rate_moves",
     "domain::read_comment",
     "engine::run_engine",
+    "ui::analyse_position",
 ]
 
 [[shared]]
 module = "domain::read_comment"
 rule = "Text, arrows, clocks and evaluations of a comment survive reading and writing."
-users = ["domain::edit_tree", "domain::write_pgn"]
+users = [
+    "domain::edit_tree",
+    "domain::write_pgn",
+    "ui::edit_game",
+]
 
 [[shared]]
 module = "app::run_jobs"
@@ -208,12 +214,26 @@ users = [
 [[shared]]
 module = "ui::apply_theme"
 rule = "The same meaning looks the same everywhere and stays readable in every theme."
-users = ["ui::draw_board", "ui::enter_move", "ui::enter_text"]
+users = [
+    "ui::analyse_position",
+    "ui::draw_board",
+    "ui::edit_game",
+    "ui::enter_move",
+    "ui::enter_text",
+    "ui::report_problem",
+]
 
 [[shared]]
 module = "ui::translate_text"
 rule = "Every visible text has a translation or the English fallback."
-users = ["ui::apply_theme", "ui::draw_board", "ui::enter_move"]
+users = [
+    "ui::analyse_position",
+    "ui::apply_theme",
+    "ui::draw_board",
+    "ui::edit_game",
+    "ui::enter_move",
+    "ui::report_problem",
+]
 
 [[shared]]
 module = "domain::edit_tree"
@@ -222,6 +242,7 @@ users = [
     "app::edit_game",
     "app::locate_game",
     "app::save_game",
+    "ui::edit_game",
 ]
 
 [[shared]]
@@ -265,6 +286,7 @@ rule = "A search belongs to one engine session and ends with it."
 users = [
     "app::analyse_position",
     "engine::run_engine",
+    "ui::analyse_position",
 ]
 
 [[shared]]
@@ -273,6 +295,7 @@ rule = "A game knows its origin and whether it holds unsaved work."
 users = [
     "app::arrange_tabs",
     "app::restore_session",
+    "ui::edit_game",
 ]
 
 [[shared]]
@@ -317,4 +340,21 @@ users = [
     "files::remember_choice",
     "files::restore_session",
     "files::save_game",
+]
+
+[[shared]]
+module = "ui::report_problem"
+rule = "Every failure says what happened and what to do next."
+users = [
+    "ui::analyse_position",
+    "ui::edit_game",
+]
+
+[[shared]]
+module = "ui::draw_board"
+rule = "A position looks the same on every board."
+users = [
+    "ui::analyse_position",
+    "ui::edit_game",
+    "ui::enter_move",
 ]
