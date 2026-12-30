@@ -532,13 +532,6 @@ mod tests {
     fn search_finds_best_matches_sorted_and_limited() {
         let results = search_by_name("bongcloud");
         assert_eq!(results[0].name, "Bongcloud Attack");
-        assert_eq!(
-            results[0].opening_name(),
-            Some(OpeningName {
-                eco: "C20",
-                name: "Bongcloud Attack",
-            })
-        );
         assert!(results[0].position.board.piece_at(Square::E4).is_some());
         assert_eq!(search_by_name("BONgCloud attack").len(), 1);
         let sicilian = search_by_name("sicilian defense");
@@ -548,6 +541,23 @@ mod tests {
         assert!(search_by_name("").is_empty());
         assert!(search_by_name("   ").is_empty());
         assert!(search_by_name("zzzzzzzzzzzzzzzzzzzz").is_empty());
+    }
+
+    #[test]
+    fn suggestion_reports_its_opening_name_or_none_for_unknown_names() {
+        let results = search_by_name("bongcloud");
+        assert_eq!(
+            results[0].opening_name(),
+            Some(OpeningName {
+                eco: "C20",
+                name: "Bongcloud Attack",
+            })
+        );
+        let unknown = OpeningSuggestion {
+            name: "not an opening",
+            position: Setup::default(),
+        };
+        assert_eq!(unknown.opening_name(), None);
     }
 
     #[test]

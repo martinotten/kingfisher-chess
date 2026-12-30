@@ -2388,6 +2388,12 @@ async fn opening_truncates_in_a_narrow_panel_with_a_tooltip(cx: &mut TestAppCont
     assert!(visual.debug_bounds("edit-opening-tooltip").is_some());
     let hovered = serde_json::to_string(&a11y_tree(visual)).unwrap_or_default();
     assert!(hovered.contains(expected), "{hovered}");
+    visual.simulate_mouse_move(point(px(1.0), px(1.0)), None, Modifiers::none());
+    draw(visual);
+    assert!(visual.debug_bounds("edit-opening-tooltip").is_none());
+    visual.simulate_mouse_move(text.center(), None, Modifiers::none());
+    draw(visual);
+    assert!(visual.debug_bounds("edit-opening-tooltip").is_some());
 }
 
 #[gpui::test]

@@ -80,10 +80,9 @@ impl OpeningSearch {
 
 fn defer_opening_change(weak: WeakEntity<PlayEngineView>, app: &mut App) {
     app.defer(move |app| {
-        let Some(view) = weak.upgrade() else {
-            return;
-        };
-        view.update(app, |view, cx| view.opening_changed(cx));
+        let _ = weak
+            .upgrade()
+            .map(|view| view.update(app, |view, cx| view.opening_changed(cx)));
     });
 }
 

@@ -2801,7 +2801,21 @@ async fn opening_search_escape_closes_and_click_sets_position(cx: &mut TestAppCo
     fixture.view.read_with(visual, |view, cx| {
         assert_eq!(view.opening.input.read(cx).text(), "bongcloud");
     });
+    for key in ["down", "up", "enter"] {
+        visual.simulate_keystrokes(key);
+        draw(visual);
+    }
+    assert!(visual.debug_bounds("play-opening-options").is_none());
+    assert_eq!(setup_form(&fixture).start, StartForm::Standard);
     type_into(visual, "play-opening-wrap", "bongcloud");
+    visual.simulate_keystrokes("enter");
+    draw(visual);
+    assert!(visual.debug_bounds("play-opening-options").is_some());
+    assert_eq!(setup_form(&fixture).start, StartForm::Standard);
+    fixture
+        .view
+        .update(visual, |view, cx| view.choose_opening(999, cx));
+    assert!(visual.debug_bounds("play-opening-options").is_some());
     let option = bounds(visual, "play-opening-option-0");
     click_point(visual, option.center());
     assert!(visual.debug_bounds("play-opening-options").is_none());
