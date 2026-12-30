@@ -82,6 +82,89 @@ pub fn write_atomically(
     write_atomically_internal(path, bytes, &expected, &mut |_| Ok(()))
 }
 
+/// A file written atomically in a stream of chunks.
+pub struct StreamingAtomicFile {
+    target: PathBuf,
+    expected: Expected,
+    file: Option<File>,
+    temp: Option<RemovedOnDrop>,
+    hasher: Sha256,
+    written: u64,
+}
+
+/// Starts a streamed atomic write to `path`.
+///
+/// # Errors
+///
+/// Returns [`WriteError`] when the target is read-only or does not match
+/// `expected`, or when the temporary file cannot be created.
+pub fn open_atomic(path: &Path, expected: Expected) -> Result<StreamingAtomicFile, WriteError> {
+    let target = resolve_target(path)?;
+    let original_permissions = inspect_target(&target, &expected)?;
+    let parent = parent_directory(&target);
+    let (temp_path, file) = create_temp(parent, &target)?;
+    let temp = RemovedOnDrop(temp_path);
+    if let Some(permissions) = original_permissions {
+        file.set_permissions(permissions)?;
+    }
+    Ok(StreamingAtomicFile {
+        target,
+        expected,
+        file: Some(file),
+        temp: Some(temp),
+        hasher: Sha256::new(),
+        written: 0,
+    })
+}
+
+impl StreamingAtomicFile {
+    /// Writes the next chunk of bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the filesystem error when writing fails.
+    pub fn write_all(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        let file = self
+            .file
+            .as_mut()
+            .ok_or_else(|| WriteError::Io(io::Error::other("atomic writer is closed")))?;
+        file.write_all(bytes)?;
+        self.hasher.update(bytes);
+        self.written = self.written.saturating_add(bytes.len() as u64);
+        Ok(())
+    }
+
+    /// Flushes, syncs and renames the temporary file into place.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WriteError`] when syncing or replacing the target fails.
+    pub fn commit(mut self) -> Result<FileStamp, WriteError> {
+        let file = self
+            .file
+            .take()
+            .ok_or_else(|| WriteError::Io(io::Error::other("atomic writer is closed")))?;
+        file.sync_all()?;
+        let metadata = file.metadata()?;
+        inspect_target(&self.target, &self.expected)?;
+        drop(file);
+        let temp = self
+            .temp
+            .take()
+            .ok_or_else(|| WriteError::Io(io::Error::other("temporary file is missing")))?;
+        fs::rename(&temp.0, &self.target)?;
+        temp.keep();
+        let parent = parent_directory(&self.target);
+        let _synced = sync_directory(parent);
+        let digest: [u8; 32] = self.hasher.finalize().into();
+        Ok(FileStamp::new(
+            self.written,
+            metadata.modified().ok().and_then(system_time_nanos),
+            digest,
+        ))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Resolved,
@@ -239,9 +322,17 @@ fn sync_directory(_directory: &Path) -> io::Result<()> {
 /// A temporary file. After the rename nothing is left at its unique name to remove.
 struct RemovedOnDrop(PathBuf);
 
+impl RemovedOnDrop {
+    fn keep(mut self) {
+        self.0 = PathBuf::new();
+    }
+}
+
 impl Drop for RemovedOnDrop {
     fn drop(&mut self) {
-        let _removed = fs::remove_file(&self.0);
+        if !self.0.as_os_str().is_empty() {
+            let _removed = fs::remove_file(&self.0);
+        }
     }
 }
 

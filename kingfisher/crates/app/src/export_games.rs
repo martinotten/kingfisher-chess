@@ -14,20 +14,22 @@ use crate::run_jobs::{JobSlot, Updates};
 
 pub use describe_request::{ExportProgress, ExportRequest, ExportSelection, ExportSummary, GameId};
 pub use error::ExportGamesError;
-pub use port::{ExportGamesPort, ExportJob, ExportQuery, PgnWriter};
+pub use port::{ExportGamesPort, ExportJob, ExportQuery, ExportTargetPort, PgnWriter};
 pub use report_update::ExportUpdate;
 
 /// Starts export jobs and owns their state.
 pub struct ExportGamesFlow {
     port: Arc<dyn ExportGamesPort>,
+    target: Arc<dyn ExportTargetPort>,
     slot: JobSlot<ExportUpdate>,
 }
 
 impl ExportGamesFlow {
-    /// Creates a flow over `port`.
-    pub fn new(port: Arc<dyn ExportGamesPort>) -> Self {
+    /// Creates a flow over the games `port` and the file `target`.
+    pub fn new(port: Arc<dyn ExportGamesPort>, target: Arc<dyn ExportTargetPort>) -> Self {
         Self {
             port,
+            target,
             slot: JobSlot::new(),
         }
     }
@@ -44,8 +46,13 @@ impl ExportGamesFlow {
     ) -> Result<Updates<ExportUpdate>, ExportGamesError> {
         validate_request(&request)?;
         let port = Arc::clone(&self.port);
+        let target = Arc::clone(&self.target);
         Ok(self.slot.start_blocking(runtime, move |cancel, reporter| {
-            let result = run_export(port.as_ref(), &request, &cancel, &reporter);
+            let backends = ExportBackends {
+                games: port.as_ref(),
+                target: target.as_ref(),
+            };
+            let result = run_export(&backends, &request, &cancel, &reporter);
             reporter.report(ExportUpdate::Finished(result));
         }))
     }
@@ -73,8 +80,13 @@ fn valid_file_name(path: &Path) -> bool {
     path.file_name().is_some_and(|name| !name.is_empty())
 }
 
+struct ExportBackends<'a> {
+    games: &'a dyn ExportGamesPort,
+    target: &'a dyn ExportTargetPort,
+}
+
 fn run_export(
-    port: &dyn ExportGamesPort,
+    backends: &ExportBackends<'_>,
     request: &ExportRequest,
     cancel: &crate::run_jobs::Cancel,
     reporter: &crate::run_jobs::Reporter<ExportUpdate>,
@@ -82,7 +94,7 @@ fn run_export(
     if cancel.is_cancelled() {
         return Err(ExportGamesError::Cancelled);
     }
-    let mut writer = port.open_writer(&request.target)?;
+    let mut writer = backends.target.open_writer(&request.target)?;
     let query = ExportQuery {
         database: request.database.clone(),
         selection: request.selection.clone(),
@@ -94,7 +106,7 @@ fn run_export(
             cancel,
             reporter,
         };
-        let written = stream_games(port, &query, &mut sink);
+        let written = stream_games(backends.games, &query, &mut sink);
         (written, sink.progress)
     };
     let result = written.map(|()| progress);

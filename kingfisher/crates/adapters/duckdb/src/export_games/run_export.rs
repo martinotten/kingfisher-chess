@@ -3,12 +3,9 @@
 use std::path::Path;
 
 use duckdb::{Connection, params};
-use kingfisher_app::export_games::{
-    ExportGamesError, ExportGamesPort, ExportJob, GameId, PgnWriter,
-};
+use kingfisher_app::export_games::{ExportGamesError, ExportGamesPort, ExportJob, GameId};
 use kingfisher_domain::game_tree::Outcome;
 
-use super::write_atomically;
 use crate::open_database::{OpenError, open_database};
 use crate::store_game;
 
@@ -26,10 +23,6 @@ impl DuckDbExporter {
 }
 
 impl ExportGamesPort for DuckDbExporter {
-    fn open_writer(&self, target: &Path) -> Result<Box<dyn PgnWriter>, ExportGamesError> {
-        write_atomically::open_writer(target)
-    }
-
     fn export_games(&self, job: ExportJob<'_>) -> Result<(), ExportGamesError> {
         run_export(job)
     }

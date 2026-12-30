@@ -38,11 +38,14 @@ pub trait PgnWriter: Send {
     fn abort(self: Box<Self>);
 }
 
-/// Blocking storage that reads games and hands out atomic writers.
+/// Blocking storage that reads games from a database.
 pub trait ExportGamesPort: Send + Sync {
-    /// Opens an atomic writer for `target`.
-    fn open_writer(&self, target: &Path) -> Result<Box<dyn PgnWriter>, ExportGamesError>;
-
     /// Streams the selected games into the job's writer callback.
     fn export_games(&self, job: ExportJob<'_>) -> Result<(), ExportGamesError>;
+}
+
+/// Blocking storage that writes the exported PGN file atomically.
+pub trait ExportTargetPort: Send + Sync {
+    /// Opens an atomic writer for `target`.
+    fn open_writer(&self, target: &Path) -> Result<Box<dyn PgnWriter>, ExportGamesError>;
 }
