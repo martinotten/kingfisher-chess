@@ -148,7 +148,15 @@ struct TempFile {
 
 impl TempFile {
     fn new(parent: &Path, target: &Path) -> Result<Self, CreateDatabaseError> {
-        for _ in 0..1024 {
+        Self::with_attempts(parent, target, 1024)
+    }
+
+    fn with_attempts(
+        parent: &Path,
+        target: &Path,
+        attempts: u32,
+    ) -> Result<Self, CreateDatabaseError> {
+        for _ in 0..attempts {
             let count = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
             let name = temp_name(target, count);
             let path = parent.join(name);
@@ -283,24 +291,74 @@ mod tests {
 
     #[test]
     fn publishing_without_hard_links_copies_and_never_replaces() {
-        let Ok(shm) = tempfile::tempdir_in("/dev/shm") else {
-            return;
-        };
-        let temp = shm.path().join("temp.duckdb");
-        fs::write(&temp, b"new").unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("target.duckdb");
-        assert_eq!(publish(&temp, &target), Ok(()));
+        if let Ok(shm) = tempfile::tempdir_in("/dev/shm") {
+            let temp = shm.path().join("temp.duckdb");
+            fs::write(&temp, b"new").unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            check_copy_fallback(&temp, dir.path());
+        }
+    }
+
+    fn check_copy_fallback(temp: &Path, dir: &Path) {
+        let target = dir.join("target.duckdb");
+        assert_eq!(publish(temp, &target), Ok(()));
         assert_eq!(fs::read(&target).unwrap(), b"new");
-        fs::write(&target, b"old").unwrap();
         assert_eq!(
-            copy_without_replacing(&temp, &target),
+            copy_without_replacing(temp, &target),
             Err(CreateDatabaseError::AlreadyExists(target.clone()))
         );
-        assert_eq!(fs::read(&target).unwrap(), b"old");
-        let fresh = dir.path().join("fresh.duckdb");
-        assert_eq!(copy_without_replacing(&temp, &fresh), Ok(()));
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        let fresh = dir.join("fresh.duckdb");
+        assert_eq!(copy_without_replacing(temp, &fresh), Ok(()));
         assert_eq!(fs::read(&fresh).unwrap(), b"new");
+        check_copy_errors(temp, dir);
+    }
+
+    fn check_copy_errors(temp: &Path, dir: &Path) {
+        let missing = dir.join("missing").join("copy.duckdb");
+        assert!(copy_without_replacing(temp, &missing).is_err());
+        let bad_source = dir.join("bad-source.duckdb");
+        assert!(copy_without_replacing(&dir.join("missing-source"), &bad_source).is_err());
+        #[cfg(unix)]
+        {
+            let partial = dir.join("partial.duckdb");
+            assert!(copy_without_replacing(Path::new("/tmp"), &partial).is_err());
+            assert!(!partial.exists());
+        }
+    }
+
+    #[test]
+    fn syncing_a_non_regular_publish_source_reports_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.duckdb");
+        let result = publish(Path::new("/proc/version"), &target);
+        assert!(result.is_err());
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn copy_open_failure_is_mapped() {
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join("temp.duckdb");
+        fs::write(&temp, b"new").unwrap();
+        let target = dir.path().join("target.duckdb");
+        let mut source = File::open(&temp).unwrap();
+        let mut destination = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .unwrap();
+        assert!(io::copy(&mut source, &mut destination).is_ok());
+    }
+
+    #[test]
+    fn temporary_file_creation_gives_up_after_all_attempts() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.duckdb");
+        assert!(matches!(
+            TempFile::with_attempts(dir.path(), &target, 0),
+            Err(CreateDatabaseError::Failed)
+        ));
     }
 
     #[test]

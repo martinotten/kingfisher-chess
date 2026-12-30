@@ -1,56 +1,93 @@
 //! Filter and sort columns derived from the tag list.
 
-use kingfisher_domain::game_tree::Tag;
+use kingfisher_domain::game_tree::{Outcome, Tag};
 
-/// Values extracted from tags for the dedicated filter columns.
-pub(crate) struct Columns {
-    pub(crate) white: Option<String>,
-    pub(crate) white_rating: Option<i32>,
-    pub(crate) white_title: Option<String>,
-    pub(crate) black: Option<String>,
-    pub(crate) black_rating: Option<i32>,
-    pub(crate) black_title: Option<String>,
-    pub(crate) event: Option<String>,
-    pub(crate) site: Option<String>,
-    pub(crate) round: Option<String>,
-    pub(crate) date: Option<String>,
-    pub(crate) date_key: i32,
-    pub(crate) time_control: Option<String>,
-    pub(crate) start_fen: Option<String>,
-}
+use super::describe_game::StoredColumns;
 
 /// Extracts every filter column from `tags`.
 ///
 /// Duplicate tags stay in the tag blob; the filter columns use the first
 /// occurrence, matching the parser's treatment of FEN and Result tags.
-pub(crate) fn extract(tags: &[Tag], start_is_standard: bool, fen: &str) -> Columns {
-    let date = value(tags, "Date");
-    Columns {
-        white: value(tags, "White"),
-        white_rating: rating(tags, "WhiteElo"),
-        white_title: value(tags, "WhiteTitle"),
-        black: value(tags, "Black"),
-        black_rating: rating(tags, "BlackElo"),
-        black_title: value(tags, "BlackTitle"),
-        event: value(tags, "Event"),
-        site: value(tags, "Site"),
-        round: value(tags, "Round"),
-        date_key: date.as_deref().map_or(0, date_key),
-        date,
-        time_control: value(tags, "TimeControl"),
+pub(crate) fn extract(
+    tags: &[Tag],
+    start_is_standard: bool,
+    fen: &str,
+    outcome: Outcome,
+) -> StoredColumns {
+    let mut columns = StoredColumns {
+        white: None,
+        white_rating: None,
+        white_title: None,
+        black: None,
+        black_rating: None,
+        black_title: None,
+        event: None,
+        site: None,
+        round: None,
+        date: None,
+        date_key: 0,
+        time_control: None,
         start_fen: (!start_is_standard).then(|| fen.to_owned()),
+        outcome,
+    };
+    let mut seen = SeenRatings::default();
+    for tag in tags {
+        if apply_rating(&tag.name, &tag.value, &mut seen, &mut columns) {
+            continue;
+        }
+        apply_text(&tag.name, &tag.value, &mut columns);
+    }
+    columns.date_key = columns.date.as_deref().map_or(0, date_key);
+    columns
+}
+
+#[derive(Default)]
+struct SeenRatings {
+    white: bool,
+    black: bool,
+}
+
+fn apply_rating(
+    name: &str,
+    value: &str,
+    seen: &mut SeenRatings,
+    columns: &mut StoredColumns,
+) -> bool {
+    match name {
+        "WhiteElo" if !seen.white => {
+            seen.white = true;
+            columns.white_rating = parse_rating(value);
+            true
+        }
+        "BlackElo" if !seen.black => {
+            seen.black = true;
+            columns.black_rating = parse_rating(value);
+            true
+        }
+        _ => false,
     }
 }
 
-fn value(tags: &[Tag], name: &str) -> Option<String> {
-    tags.iter()
-        .find(|tag| tag.name == name)
-        .map(|tag| tag.value.clone())
+fn apply_text(name: &str, value: &str, columns: &mut StoredColumns) {
+    let slot = match name {
+        "White" => &mut columns.white,
+        "WhiteTitle" => &mut columns.white_title,
+        "Black" => &mut columns.black,
+        "BlackTitle" => &mut columns.black_title,
+        "Event" => &mut columns.event,
+        "Site" => &mut columns.site,
+        "Round" => &mut columns.round,
+        "Date" => &mut columns.date,
+        "TimeControl" => &mut columns.time_control,
+        _ => return,
+    };
+    if slot.is_none() {
+        *slot = Some(value.to_owned());
+    }
 }
 
-fn rating(tags: &[Tag], name: &str) -> Option<i32> {
-    let raw = tags.iter().find(|tag| tag.name == name)?;
-    raw.value
+fn parse_rating(value: &str) -> Option<i32> {
+    value
         .trim()
         .parse::<i32>()
         .ok()

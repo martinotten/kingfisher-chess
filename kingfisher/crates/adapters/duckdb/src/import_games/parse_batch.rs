@@ -12,6 +12,17 @@ use crate::store_game::{self, StoredGame};
 
 const PARALLEL_MIN_GAMES: usize = 16;
 
+#[cfg(test)]
+std::thread_local! {
+    static FAIL_NEXT_PARSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Makes the next parse batch on this thread fail in tests.
+#[cfg(test)]
+pub(crate) fn fail_next_parse_for_test() {
+    FAIL_NEXT_PARSE.with(|flag| flag.set(true));
+}
+
 /// One parsed game together with its source place and damage.
 pub(crate) struct PreparedGame {
     pub(crate) stored: Option<StoredGame>,
@@ -28,6 +39,12 @@ pub(crate) fn parse_batch(
 ) -> Result<Vec<PreparedGame>, ImportGamesError> {
     if cancel.is_cancelled() {
         return Err(ImportGamesError::Cancelled);
+    }
+    #[cfg(test)]
+    if FAIL_NEXT_PARSE.with(|flag| flag.replace(false)) {
+        return Err(ImportGamesError::DatabaseFailed(
+            "injected parse failure".to_owned(),
+        ));
     }
     let workers = worker_count();
     if workers <= 1 || raw.len() < PARALLEL_MIN_GAMES {
@@ -97,10 +114,17 @@ fn prepare_game(raw: &RawGame, index: u64) -> Result<PreparedGame, ImportGamesEr
             damage: Some(DamageKind::TooLarge),
         });
     }
-    let parsed = parse_game(&raw.text);
-    let damage = parsed.notes.first().map(|note| damage_kind(note.kind));
-    let stored = store_game::encode_parsed_tree(&parsed.tree)
-        .map_err(|error| ImportGamesError::DatabaseFailed(error.to_string()))?;
+    let (stored, damage) = if let Some(stored) = store_game::encode_plain_pgn(&raw.text)
+        .map_err(|error| ImportGamesError::DatabaseFailed(error.to_string()))?
+    {
+        (stored, None)
+    } else {
+        let parsed = parse_game(&raw.text);
+        let damage = parsed.notes.first().map(|note| damage_kind(note.kind));
+        let stored = store_game::encode_parsed_tree(&parsed.tree)
+            .map_err(|error| ImportGamesError::DatabaseFailed(error.to_string()))?;
+        (stored, damage)
+    };
     Ok(PreparedGame {
         stored: Some(stored),
         offset: raw.offset,

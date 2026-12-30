@@ -327,16 +327,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-fn reopen_many(path: &Path) -> bool {
+fn reopen_many(path: &Path) {
     for _ in 0..20 {
-        let Ok(outcome) = open_database(path) else {
-            return false;
-        };
-        if outcome.database().version() != CURRENT_FORMAT_VERSION {
-            return false;
-        }
+        let outcome = open_database(path).unwrap();
+        assert_eq!(outcome.database().version(), CURRENT_FORMAT_VERSION);
     }
-    true
 }
 
 /// Highest game id covered by the derived position index.
@@ -391,7 +386,6 @@ mod tests {
 
     #[test]
     fn many_paths_open_and_close_concurrently_through_the_public_api() {
-        use std::sync::mpsc;
         use std::sync::{Arc, Barrier};
 
         let dir = tempfile::tempdir().unwrap();
@@ -405,20 +399,74 @@ mod tests {
             })
             .collect();
         let barrier = Arc::new(Barrier::new(paths.len()));
-        let (sender, receiver) = mpsc::channel();
         let mut handles = Vec::new();
         for path in paths {
             let barrier = Arc::clone(&barrier);
-            let sender = sender.clone();
             handles.push(std::thread::spawn(move || {
                 barrier.wait();
-                sender.send(reopen_many(&path)).unwrap();
+                reopen_many(&path);
             }));
         }
-        drop(sender);
         for handle in handles {
             handle.join().unwrap();
         }
-        assert_eq!(receiver.iter().filter(|ok| *ok).count(), 4);
+    }
+
+    #[test]
+    fn a_read_only_place_handle_refuses_writes_and_reports_its_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("readonly.duckdb");
+        {
+            let connection = Connection::open(&path).unwrap();
+            store_schema::create_schema(&connection, "Read", "").unwrap();
+            connection.execute_batch("CHECKPOINT;").unwrap();
+        }
+        let (canonical, identity) = check_source::preflight(&path).unwrap();
+        let slot = slot_for(&canonical);
+        let outcome = open_read_only_place(&path, identity, CURRENT_FORMAT_VERSION, &slot).unwrap();
+        assert!(matches!(outcome, OpenOutcome::ReadOnlyPlace(_)));
+        let database = outcome.database();
+        assert!(database.is_read_only());
+        assert!(matches!(
+            database.write_session().err(),
+            Some(OpenError::ReadOnlyFolder(_))
+        ));
+    }
+
+    #[test]
+    fn opening_read_only_place_on_a_missing_path_maps_the_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("valid.duckdb");
+        {
+            let connection = Connection::open(&path).unwrap();
+            store_schema::create_schema(&connection, "Read", "").unwrap();
+            connection.execute_batch("CHECKPOINT;").unwrap();
+        }
+        let (canonical, identity) = check_source::preflight(&path).unwrap();
+        let slot = slot_for(&canonical);
+        let missing = dir.path().join("missing.duckdb");
+        assert!(open_read_only_place(&missing, identity, CURRENT_FORMAT_VERSION, &slot).is_err());
+    }
+
+    #[test]
+    fn a_broken_info_table_maps_the_boundary_read_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broken-info.duckdb");
+        {
+            let connection = Connection::open(&path).unwrap();
+            store_schema::create_schema(&connection, "Info", "").unwrap();
+            connection.execute_batch("CHECKPOINT;").unwrap();
+        }
+        let outcome = open_database(&path).unwrap();
+        let database = outcome.into_database();
+        database
+            .connection()
+            .unwrap()
+            .execute_batch("DROP TABLE db_info;")
+            .unwrap();
+        assert!(matches!(
+            database.position_index_boundary(),
+            Err(OpenError::Failed(_, _))
+        ));
     }
 }

@@ -1,33 +1,73 @@
 //! Replaying stored moves to produce the derived position index rows.
 
-use std::collections::HashSet;
-
-use kingfisher_domain::game_tree::{StartPosition, Tag};
+use kingfisher_domain::game_tree::Tag;
 use kingfisher_domain::parse_pgn::{fallback_start_from_tags, start_from_tags};
-use shakmaty::Position;
+use shakmaty::zobrist::Zobrist64;
+use shakmaty::{Chess, EnPassantMode, Position};
 
 use super::describe_game::{NO_MOVE_BYTE, StoredGame, StoredPosition};
 use super::encode_tags;
 use super::error::StoreError;
-use super::save_game::position_hash;
 use super::sort_moves;
+
+/// Borrowed fields of one index row being replayed.
+#[derive(Clone, Copy)]
+pub(crate) struct IndexReplay<'a> {
+    pub(crate) moves: &'a [u8],
+    pub(crate) start_fen: Option<&'a str>,
+    pub(crate) tag_names: &'a [u8],
+    pub(crate) tag_values: &'a [u8],
+}
+
+/// Reusable buffers for replaying many index games in one worker.
+#[derive(Default)]
+pub(crate) struct ReplayScratch {
+    seen: Vec<u32>,
+    positions: Vec<StoredPosition>,
+}
+
+impl ReplayScratch {
+    /// Replays one index row and returns its distinct positions.
+    pub(crate) fn replay_index_game(
+        &mut self,
+        row: IndexReplay<'_>,
+    ) -> Result<&[StoredPosition], StoreError> {
+        let variant = encode_tags::read_stored_tag_value(row.tag_names, row.tag_values, "Variant")?;
+        let position = start_chess(row.start_fen, variant.as_deref())?;
+        self.replay_position(position, row.moves)?;
+        Ok(&self.positions)
+    }
+
+    fn replay_position(&mut self, mut position: Chess, moves: &[u8]) -> Result<(), StoreError> {
+        self.seen.clear();
+        self.positions.clear();
+        let mut full_hash = position.zobrist_hash::<Zobrist64>(EnPassantMode::Legal);
+        for &byte in moves {
+            let hash = full_hash.0 as u32;
+            if !self.seen.contains(&hash) {
+                self.seen.push(hash);
+                self.positions.push(StoredPosition {
+                    hash,
+                    next_move: byte,
+                });
+            }
+            (position, full_hash) = advance(position, full_hash, byte)?;
+        }
+        let hash = full_hash.0 as u32;
+        if !self.seen.contains(&hash) {
+            self.positions.push(StoredPosition {
+                hash,
+                next_move: NO_MOVE_BYTE,
+            });
+        }
+        Ok(())
+    }
+}
 
 /// Replays a stored game and returns distinct positions in order.
 pub(crate) fn replay_stored(game: &StoredGame) -> Result<Vec<StoredPosition>, StoreError> {
     let tags = game.tags()?;
     replay_positions(&tags, &game.moves)
-}
-
-/// Replays an index row's moves from its stored columns and tag blobs.
-pub(crate) fn replay_index_game(
-    moves: &[u8],
-    start_fen: Option<&str>,
-    tag_names: &[u8],
-    tag_values: &[u8],
-) -> Result<Vec<StoredPosition>, StoreError> {
-    let variant = encode_tags::read_stored_tag_value(tag_names, tag_values, "Variant")?;
-    let start = start_for_index(start_fen, variant.as_deref())?;
-    replay_from_start(&start, moves)
 }
 
 /// Replays moves from a tag list.
@@ -36,14 +76,19 @@ pub(crate) fn replay_positions(
     moves: &[u8],
 ) -> Result<Vec<StoredPosition>, StoreError> {
     let start = start_from_tags(tags).ok_or(StoreError::Damaged)?;
-    replay_from_start(&start, moves)
+    let mut scratch = ReplayScratch::default();
+    scratch.replay_position(start.position().clone(), moves)?;
+    Ok(scratch.positions)
 }
 
-/// Builds the start position for index replay from FEN and variant columns.
-pub(crate) fn start_for_index(
+/// Builds the starting chess position for index replay from FEN and variant.
+pub(crate) fn start_chess(
     start_fen: Option<&str>,
     variant: Option<&str>,
-) -> Result<StartPosition, StoreError> {
+) -> Result<Chess, StoreError> {
+    if start_fen.is_none() && variant.is_none() {
+        return Ok(Chess::new());
+    }
     let mut tags = Vec::new();
     if let Some(fen) = start_fen {
         tags.push(Tag::new("FEN", fen));
@@ -51,37 +96,27 @@ pub(crate) fn start_for_index(
     if let Some(variant) = variant {
         tags.push(Tag::new("Variant", variant));
     }
-    Ok(start_from_tags(&tags).unwrap_or_else(|| fallback_start_from_tags(&tags)))
+    let start = start_from_tags(&tags).unwrap_or_else(|| fallback_start_from_tags(&tags));
+    Ok(start.position().clone())
 }
 
-fn replay_from_start(
-    start: &StartPosition,
-    moves: &[u8],
-) -> Result<Vec<StoredPosition>, StoreError> {
-    let mut position = start.position().clone();
-    let mut seen = HashSet::new();
-    let mut positions = Vec::with_capacity(moves.len().saturating_add(1));
-    for &byte in moves {
-        let hash = position_hash(&position);
-        if seen.insert(hash) {
-            positions.push(StoredPosition {
-                hash,
-                next_move: byte,
-            });
-        }
-        if byte == NO_MOVE_BYTE {
-            position = position.swap_turn().map_err(|_| StoreError::InvalidMove)?;
-        } else {
-            let chess_move = sort_moves::decode_move(&position, byte)?;
-            position.play_unchecked(chess_move);
-        }
+fn advance(
+    mut position: Chess,
+    full_hash: Zobrist64,
+    byte: u8,
+) -> Result<(Chess, Zobrist64), StoreError> {
+    if byte == NO_MOVE_BYTE {
+        let swapped = position.swap_turn().map_err(|_| StoreError::InvalidMove)?;
+        let hash = swapped.zobrist_hash::<Zobrist64>(EnPassantMode::Legal);
+        return Ok((swapped, hash));
     }
-    let hash = position_hash(&position);
-    if seen.insert(hash) {
-        positions.push(StoredPosition {
-            hash,
-            next_move: NO_MOVE_BYTE,
-        });
-    }
-    Ok(positions)
+    let chess_move = sort_moves::decode_move(&position, byte)?;
+    let updated =
+        position.update_zobrist_hash::<Zobrist64>(full_hash, chess_move, EnPassantMode::Legal);
+    position.play_unchecked(chess_move);
+    let hash = match updated {
+        Some(hash) => hash,
+        None => position.zobrist_hash::<Zobrist64>(EnPassantMode::Legal),
+    };
+    Ok((position, hash))
 }

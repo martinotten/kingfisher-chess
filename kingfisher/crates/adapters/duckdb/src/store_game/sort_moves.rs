@@ -1,6 +1,6 @@
 //! Stable move numbering independent of shakmaty's move generation order.
 
-use shakmaty::{Chess, Move, Position, Square};
+use shakmaty::{Chess, Move, MoveList, Position, Square};
 
 use super::error::StoreError;
 
@@ -40,15 +40,28 @@ pub(crate) fn encode_move(position: &Chess, target: Move) -> Result<u8, StoreErr
     u8::try_from(before).map_err(|_| StoreError::InvalidMove)
 }
 
+/// Encodes a move that is known to be in an already generated legal list.
+pub(crate) fn encode_legal_move(legal: &MoveList, target: Move) -> Result<u8, StoreError> {
+    let target_key = move_key(target);
+    let mut before = 0_usize;
+    for candidate in legal {
+        if move_key(*candidate) < target_key {
+            before = before.saturating_add(1);
+        }
+    }
+    u8::try_from(before).map_err(|_| StoreError::InvalidMove)
+}
+
 /// Selects the legal move with exactly `byte` moves before it in key order.
 pub(crate) fn decode_move(position: &Chess, byte: u8) -> Result<Move, StoreError> {
-    let mut legal: Vec<Move> = position.legal_moves().iter().copied().collect();
+    let mut legal = position.legal_moves();
     let index = usize::from(byte);
     if index >= legal.len() {
         return Err(StoreError::InvalidMove);
     }
-    let (_, selected, _) =
-        legal.select_nth_unstable_by_key(index, |candidate| move_key(*candidate));
+    let (_, selected, _) = legal
+        .as_mut_slice()
+        .select_nth_unstable_by_key(index, |candidate| move_key(*candidate));
     Ok(*selected)
 }
 

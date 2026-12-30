@@ -142,10 +142,14 @@ impl<'a> MovetextParser<'a> {
         let Some(parent) = self.stack.last().map(|ctx| ctx.current) else {
             return;
         };
-        let Some(position) = self.tree.node(parent).map(|node| node.position().clone()) else {
+        if self.tree.node(parent).is_none() {
             return;
-        };
-        let Some(step) = parse_step(&position, move_text) else {
+        }
+        let step = self
+            .tree
+            .node(parent)
+            .and_then(|node| parse_step(node.position(), move_text));
+        let Some(step) = step else {
             if looks_like_move(move_text) {
                 self.fail_line(token, ParseNoteKind::IllegalMove);
             } else {
@@ -167,7 +171,7 @@ impl<'a> MovetextParser<'a> {
             return false;
         };
         let parent = ctx.current;
-        let Ok(child) = self.tree.add_step_distinct(parent, step) else {
+        let Ok(child) = self.tree.add_parsed_step_distinct(parent, step) else {
             return false;
         };
         if let Some(node) = self.tree.node_mut(child)

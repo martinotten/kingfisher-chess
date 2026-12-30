@@ -292,6 +292,44 @@ fn fingerprints_cover_all_content() {
 }
 
 #[test]
+fn the_plain_fast_path_matches_the_tree_encoding() {
+    let mut fast_count = 0;
+    for text in fixture_pgns().into_iter().chain(corpus_pgns()) {
+        let Some(fast) = super::encode_plain_pgn(&text).unwrap() else {
+            continue;
+        };
+        fast_count += 1;
+        let full = encode_pgn(&text).unwrap();
+        assert_eq!(fast, full);
+    }
+    assert!(fast_count > 0);
+}
+
+fn fixture_pgns() -> Vec<String> {
+    let root: serde_json::Value = serde_json::from_str(CASES).unwrap();
+    root["fixtures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|fixture| fixture["input"]["pgn"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn corpus_pgns() -> Vec<String> {
+    CORPUS
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|value| {
+            value
+                .get("input")
+                .and_then(|input| input.get("pgn"))
+                .and_then(|pgn| pgn.as_str())
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+#[test]
 fn tags_blob_keeps_nul_emoji_newlines_and_duplicates() {
     let pgn = format!(
         "[Event \"A\\n\\\"B\\\"\\\\C\"]\n[White \"Zoe 😀\"]\n[White \"Zoe 😀\"]\n[X1 \"a{}b\"]\n\n1. e4 *",
@@ -651,4 +689,76 @@ fn an_invalid_byte_after_a_valid_move_is_rejected() {
 fn node_id_and_step_sentinels_are_usable_in_tests() {
     let id = NodeId::root();
     assert_eq!(id.to_string(), "0");
+}
+
+#[test]
+fn a_stored_row_rebuilds_the_same_tree_and_positions() {
+    let stored = encode_pgn("[White \"A\"]\n[Black \"B\"]\n\n1. e4 e5 2. Nf3 *").unwrap();
+    let row = StoredRow {
+        columns: stored.columns_value(),
+        moves: stored.moves.clone(),
+        tag_names: stored.tag_names.clone(),
+        tag_values: stored.tag_values.clone(),
+        movetext: stored.movetext.clone(),
+    };
+    assert_eq!(row.to_tree().unwrap(), stored.to_tree().unwrap());
+    assert_eq!(row.positions().unwrap(), stored.positions().unwrap());
+}
+
+#[test]
+fn replay_handles_null_moves_and_the_en_passant_hash_fallback() {
+    let null = encode_pgn("1. e4 -- 2. d4 *").unwrap();
+    let positions = null.positions().unwrap();
+    assert!(!positions.is_empty());
+    assert_eq!(positions.last().unwrap().next_move, super::NO_MOVE_BYTE);
+
+    let en_passant = encode_pgn("1. e4 a6 2. e5 d5 *").unwrap();
+    assert!(!en_passant.positions().unwrap().is_empty());
+    assert_eq!(
+        en_passant.to_tree().unwrap(),
+        parse_game("1. e4 a6 2. e5 d5 *").tree
+    );
+}
+
+#[test]
+fn stored_tag_readers_reject_malformed_blobs_and_negative_rating_columns() {
+    let mut columns = empty_columns();
+    columns.white_rating = Some(-1);
+    let (_, values) = encode_tags::encode_tag_blobs(
+        &[kingfisher_domain::game_tree::Tag::new("WhiteElo", "-1")],
+        &columns,
+    );
+    assert_eq!(values, [1, 2, 0, 0, 0, b'-', b'1']);
+    let (names, values) = encode_tags::encode_tag_blobs(
+        &[kingfisher_domain::game_tree::Tag::new("X", "Y")],
+        &empty_columns(),
+    );
+    assert_eq!(
+        encode_tags::decode_tag_blobs(&names, &[values.as_slice(), &[0]].concat(), &columns),
+        Err(StoreError::Damaged)
+    );
+    assert_eq!(
+        encode_tags::read_stored_tag_value(&names, &values, "X").unwrap(),
+        Some("Y".to_owned())
+    );
+    assert_eq!(
+        encode_tags::read_stored_tag_value(&names, &[2], "X"),
+        Err(StoreError::Damaged)
+    );
+    let mut extra_names = names.clone();
+    extra_names.push(0);
+    assert_eq!(
+        encode_tags::read_stored_tag_value(&extra_names, &values, "X"),
+        Err(StoreError::Damaged)
+    );
+    let mut extra_values = values.clone();
+    extra_values.push(0);
+    assert_eq!(
+        encode_tags::read_stored_tag_value(&names, &extra_values, "X"),
+        Err(StoreError::Damaged)
+    );
+    assert_eq!(
+        encode_tags::read_stored_tag_value(&names, &values, "Missing").unwrap(),
+        None
+    );
 }

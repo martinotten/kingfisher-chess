@@ -33,6 +33,17 @@ impl ImportStats {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static FAIL_NEXT_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Makes the next write batch on this thread fail in tests.
+#[cfg(test)]
+pub(crate) fn fail_next_write_for_test() {
+    FAIL_NEXT_WRITE.with(|flag| flag.set(true));
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WriterState {
     Ready,
@@ -78,6 +89,12 @@ impl<'a> BatchWriter<'a> {
         stats: &mut ImportStats,
     ) -> Result<(), ImportGamesError> {
         self.ensure_ready()?;
+        #[cfg(test)]
+        if FAIL_NEXT_WRITE.with(|flag| flag.replace(false)) {
+            return Err(ImportGamesError::DatabaseFailed(
+                "injected write failure".to_owned(),
+            ));
+        }
         if games.is_empty() {
             return Ok(());
         }
@@ -240,12 +257,7 @@ fn append_game(
 
 fn next_game_id(max_id: i64) -> Result<u32, ImportGamesError> {
     let max = u64::try_from(max_id.max(0)).unwrap_or_default();
-    let Some(value) = max.checked_add(1) else {
-        return Err(ImportGamesError::DatabaseFailed(
-            "game id overflow".to_owned(),
-        ));
-    };
-    u32::try_from(value)
+    u32::try_from(max.saturating_add(1))
         .map_err(|_| ImportGamesError::DatabaseFailed("game id overflow".to_owned()))
 }
 
@@ -267,5 +279,201 @@ pub(crate) fn batch_limits() -> BatchLimits {
     BatchLimits {
         max_games: 4096,
         max_bytes: 8 * 1024 * 1024,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kingfisher_app::import_games::{DamageKind, ImportPhase};
+    use tempfile::tempdir;
+
+    use crate::open_database::store_schema;
+    use crate::store_game::encode_plain_pgn;
+
+    fn prepared(text: &str, index: u64) -> PreparedGame {
+        PreparedGame {
+            stored: Some(encode_plain_pgn(text).unwrap().unwrap()),
+            offset: 0,
+            index,
+            damage: Some(DamageKind::IllegalMove),
+        }
+    }
+
+    fn open_database(path: &Path) -> Connection {
+        let connection = Connection::open(path).unwrap();
+        store_schema::create_schema(&connection, "Writer", "").unwrap();
+        connection.execute_batch("CHECKPOINT;").unwrap();
+        connection
+    }
+
+    #[test]
+    fn empty_cancelled_and_duplicate_batches_are_skipped() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("writer.duckdb");
+        let connection = open_database(&path);
+        let mut writer = BatchWriter::new(&connection, &path).unwrap();
+        let mut stats = ImportStats::default();
+        writer.write_batch(&[], &Cancel::new(), &mut stats).unwrap();
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let game = prepared("[White \"A\"]\n\n1. e4 *", 1);
+        assert_eq!(
+            writer.write_batch(&[game], &cancel, &mut stats),
+            Err(ImportGamesError::Cancelled)
+        );
+        assert_eq!(check_cancel(&cancel), Err(ImportGamesError::Cancelled));
+        assert_eq!(stats.progress().phase, ImportPhase::Reading);
+        assert_eq!(stats.games, 0);
+        let first = prepared("[White \"A\"]\n\n1. e4 *", 1);
+        let duplicate = prepared("[White \"A\"]\n\n1. e4 *", 2);
+        writer
+            .write_batch(&[first, duplicate], &Cancel::new(), &mut stats)
+            .unwrap();
+        assert_eq!((stats.games, stats.skipped_games), (1, 1));
+        let again = prepared("[White \"A\"]\n\n1. e4 *", 3);
+        writer
+            .write_batch(&[again], &Cancel::new(), &mut stats)
+            .unwrap();
+        assert_eq!((stats.games, stats.skipped_games), (1, 2));
+        assert_eq!(writer.known_fingerprints.len(), 1);
+        assert_eq!(writer.ensure_ready(), Ok(()));
+    }
+
+    #[test]
+    fn rollback_failures_abandon_the_writer_and_abort_keeps_errors() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("rollback.duckdb");
+        let connection = open_database(&path);
+        let mut writer = BatchWriter::new(&connection, &path).unwrap();
+        let game = prepared("[White \"A\"]\n\n1. e4 *", 1);
+        let stored = game.stored.as_ref().unwrap();
+        let accepted = [(&game, stored)];
+        let cancel = Cancel::new();
+        cancel.cancel();
+        assert_eq!(
+            writer.append_games(&accepted, &cancel),
+            Err(ImportGamesError::Cancelled)
+        );
+
+        connection.execute_batch("BEGIN TRANSACTION;").unwrap();
+        assert_eq!(
+            writer.abort(ImportGamesError::Cancelled),
+            ImportGamesError::Cancelled
+        );
+        let rollback_error = writer.abort(ImportGamesError::Cancelled);
+        assert!(matches!(
+            rollback_error,
+            ImportGamesError::DatabaseFailed(_)
+        ));
+        assert_eq!(writer.state, WriterState::Abandoned);
+        let mut stats = ImportStats::default();
+        assert!(matches!(
+            writer.write_batch(&[], &Cancel::new(), &mut stats),
+            Err(ImportGamesError::DatabaseFailed(_))
+        ));
+    }
+
+    #[test]
+    fn transaction_failures_and_malformed_tables_are_mapped() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("transaction.duckdb");
+        let connection = open_database(&path);
+        connection.execute_batch("BEGIN TRANSACTION;").unwrap();
+        let mut writer = BatchWriter::new(&connection, &path).unwrap();
+        let mut stats = ImportStats::default();
+        let game = prepared("[White \"A\"]\n\n1. e4 *", 1);
+        assert!(matches!(
+            writer.write_batch(&[game], &Cancel::new(), &mut stats),
+            Err(ImportGamesError::DatabaseFailed(_))
+        ));
+        connection.execute_batch("ROLLBACK;").unwrap();
+
+        let missing_columns = dir.path().join("missing.duckdb");
+        let malformed = Connection::open(&missing_columns).unwrap();
+        malformed
+            .execute_batch("CREATE TABLE games (id UINTEGER);")
+            .unwrap();
+        assert!(matches!(
+            BatchWriter::new(&malformed, &missing_columns),
+            Err(ImportGamesError::DatabaseFailed(_))
+        ));
+
+        let bad_columns = dir.path().join("bad-columns.duckdb");
+        let partial = Connection::open(&bad_columns).unwrap();
+        partial
+            .execute_batch("CREATE TABLE games (id UINTEGER, fingerprint UBIGINT);")
+            .unwrap();
+        let mut writer = BatchWriter::new(&partial, &bad_columns).unwrap();
+        let game = prepared("[White \"A\"]\n\n1. e4 *", 1);
+        assert!(matches!(
+            writer.write_batch(&[game], &Cancel::new(), &mut stats),
+            Err(ImportGamesError::DatabaseFailed(_))
+        ));
+
+        let bad_type = dir.path().join("bad-type.duckdb");
+        let typed = Connection::open(&bad_type).unwrap();
+        typed
+            .execute_batch("CREATE TABLE games (id UINTEGER, fingerprint VARCHAR); INSERT INTO games VALUES (1, 'abc');")
+            .unwrap();
+        assert!(matches!(
+            BatchWriter::new(&typed, &bad_type),
+            Err(ImportGamesError::DatabaseFailed(_))
+        ));
+    }
+
+    #[test]
+    fn a_missing_required_column_fails_during_append_or_flush() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("required.duckdb");
+        let connection = open_database(&path);
+        connection
+            .execute_batch(
+                "ALTER TABLE games ADD COLUMN extra INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE games ALTER COLUMN extra DROP DEFAULT;",
+            )
+            .unwrap();
+        let mut writer = BatchWriter::new(&connection, &path).unwrap();
+        let mut stats = ImportStats::default();
+        let game = prepared("[White \"A\"]\n\n1. e4 *", 1);
+        assert!(matches!(
+            writer.write_batch(&[game], &Cancel::new(), &mut stats),
+            Err(ImportGamesError::DatabaseFailed(_))
+        ));
+    }
+
+    #[test]
+    fn missing_id_column_and_wrong_id_type_report_errors() {
+        let dir = tempdir().unwrap();
+        let no_id = dir.path().join("no-id.duckdb");
+        let connection = Connection::open(&no_id).unwrap();
+        connection
+            .execute_batch("CREATE TABLE games (fingerprint UBIGINT);")
+            .unwrap();
+        assert!(matches!(
+            BatchWriter::new(&connection, &no_id),
+            Err(ImportGamesError::DatabaseFailed(_))
+        ));
+
+        let wrong_id = dir.path().join("wrong-id.duckdb");
+        let connection = open_database(&wrong_id);
+        connection
+            .execute_batch("ALTER TABLE games ALTER COLUMN id TYPE BLOB;")
+            .unwrap();
+        let mut writer = BatchWriter::new(&connection, &wrong_id).unwrap();
+        let mut stats = ImportStats::default();
+        let game = prepared("[White \"A\"]\n\n1. e4 *", 1);
+        assert!(matches!(
+            writer.write_batch(&[game], &Cancel::new(), &mut stats),
+            Err(ImportGamesError::DatabaseFailed(_))
+        ));
+    }
+
+    #[test]
+    fn game_id_boundaries_are_checked() {
+        assert_eq!(next_game_id(-1), Ok(1));
+        assert!(next_game_id(i64::MAX).is_err());
+        assert!(increment_game_id(u32::MAX).is_err());
+        assert_eq!(increment_game_id(7), Ok(8));
     }
 }

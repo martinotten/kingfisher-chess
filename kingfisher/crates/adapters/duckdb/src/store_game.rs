@@ -21,5 +21,5 @@ mod tests;
 
 pub use describe_game::{NO_MOVE_BYTE, StoredColumns, StoredGame, StoredPosition, StoredRow};
 pub use error::StoreError;
-pub(crate) use replay_game::replay_index_game;
-pub use save_game::{encode_parsed_tree, position_hash};
+pub(crate) use replay_game::{IndexReplay, ReplayScratch};
+pub use save_game::{encode_parsed_tree, encode_plain_pgn, position_hash};

@@ -1,12 +1,12 @@
 //! Encoding a parsed game into filter columns, move bytes and tag blobs.
 
 use kingfisher_domain::game_tree::{GameTree, Node, Outcome, Step};
-use kingfisher_domain::parse_pgn::start_from_tags;
+use kingfisher_domain::parse_pgn::{parse_plain_game, start_from_tags};
 use kingfisher_domain::write_pgn::{PgnOptions, format_tree_header, write_pgn};
 use sha2::{Digest, Sha256};
 use shakmaty::{Chess, Position};
 
-use super::describe_game::{NO_MOVE_BYTE, StoredColumns, StoredGame};
+use super::describe_game::{NO_MOVE_BYTE, StoredGame};
 use super::encode_tags;
 use super::error::StoreError;
 use super::read_columns;
@@ -14,19 +14,66 @@ use super::sort_moves;
 
 /// Encodes a tree that already came from [`parse_game`](kingfisher_domain::parse_pgn::parse_game).
 pub fn encode_parsed_tree(tree: &GameTree) -> Result<StoredGame, StoreError> {
-    let columns =
-        read_columns::extract(tree.tags(), tree.start().is_standard(), tree.start().fen());
-    let outcome = tree.outcome();
-    let stored_columns = stored_columns(&columns, outcome);
     let moves = encode_main_line(tree)?;
     let movetext = if is_plain(tree) {
         None
     } else {
         Some(extract_movetext(tree))
     };
-    let (tag_names, tag_values) = encode_tags::encode_tag_blobs(tree.tags(), &stored_columns);
-    let full_tags = encode_tags::encode_full_tags(tree.tags());
-    let fingerprint = fingerprint(outcome, &full_tags, &moves, movetext.as_deref());
+    encode_parts(EncodedParts {
+        tags: tree.tags(),
+        start_is_standard: tree.start().is_standard(),
+        start_fen: tree.start().fen(),
+        outcome: tree.outcome(),
+        moves,
+        movetext,
+    })
+}
+
+/// Encodes a plain game in one parsing pass, or returns `None` when the full
+/// parser is needed.
+///
+/// # Errors
+///
+/// Returns a storage error when the generated moves cannot be encoded.
+pub fn encode_plain_pgn(text: &str) -> Result<Option<StoredGame>, StoreError> {
+    let Some(plain) = parse_plain_game(text, |legal, chess_move| {
+        sort_moves::encode_legal_move(legal, chess_move)
+    })?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(encode_parts(EncodedParts {
+        tags: &plain.tags,
+        start_is_standard: plain.start.is_standard(),
+        start_fen: plain.start.fen(),
+        outcome: plain.outcome,
+        moves: plain.moves,
+        movetext: None,
+    })?))
+}
+
+struct EncodedParts<'a> {
+    tags: &'a [kingfisher_domain::game_tree::Tag],
+    start_is_standard: bool,
+    start_fen: &'a str,
+    outcome: Outcome,
+    moves: Vec<u8>,
+    movetext: Option<String>,
+}
+
+fn encode_parts(parts: EncodedParts<'_>) -> Result<StoredGame, StoreError> {
+    let EncodedParts {
+        tags,
+        start_is_standard,
+        start_fen,
+        outcome,
+        moves,
+        movetext,
+    } = parts;
+    let columns = read_columns::extract(tags, start_is_standard, start_fen, outcome);
+    let (tag_names, tag_values) = encode_tags::encode_tag_blobs(tags, &columns);
+    let fingerprint = fingerprint(outcome, tags, &moves, movetext.as_deref());
     let ply_count = u32::try_from(moves.len()).map_err(|_| StoreError::Damaged)?;
     Ok(StoredGame {
         white: columns.white,
@@ -50,25 +97,6 @@ pub fn encode_parsed_tree(tree: &GameTree) -> Result<StoredGame, StoreError> {
         outcome,
         fingerprint,
     })
-}
-
-fn stored_columns(columns: &read_columns::Columns, outcome: Outcome) -> StoredColumns {
-    StoredColumns {
-        white: columns.white.clone(),
-        white_rating: columns.white_rating,
-        white_title: columns.white_title.clone(),
-        black: columns.black.clone(),
-        black_rating: columns.black_rating,
-        black_title: columns.black_title.clone(),
-        event: columns.event.clone(),
-        site: columns.site.clone(),
-        round: columns.round.clone(),
-        date: columns.date.clone(),
-        date_key: columns.date_key,
-        time_control: columns.time_control.clone(),
-        start_fen: columns.start_fen.clone(),
-        outcome,
-    }
 }
 
 /// Truncated 32-bit Zobrist hash of a position, ignoring the clocks.
@@ -121,19 +149,33 @@ fn node_is_plain(node: &Node) -> bool {
 fn extract_movetext(tree: &GameTree) -> String {
     let full = write_pgn(tree, PgnOptions::default());
     let header = format_tree_header(tree);
-    if let Some(text) = full.strip_prefix(&header) {
-        return text.to_owned();
-    }
-    let fallback = full
-        .find("\n\n")
-        .map_or(full.as_str(), |index| &full[index + 2..]);
-    fallback.to_owned()
+    full.strip_prefix(&header).unwrap_or(&full).to_owned()
 }
 
-fn fingerprint(outcome: Outcome, tags_blob: &[u8], moves: &[u8], movetext: Option<&str>) -> u64 {
+fn fingerprint(
+    outcome: Outcome,
+    tags: &[kingfisher_domain::game_tree::Tag],
+    moves: &[u8],
+    movetext: Option<&str>,
+) -> u64 {
     let mut hasher = Sha256::new();
     hash_chunk(&mut hasher, outcome.as_str().as_bytes());
-    hash_chunk(&mut hasher, tags_blob);
+    let mut tags_len = 4_usize;
+    for tag in tags {
+        tags_len = tags_len
+            .saturating_add(4)
+            .saturating_add(tag.name.len())
+            .saturating_add(4)
+            .saturating_add(tag.value.len());
+    }
+    hasher.update((tags_len as u64).to_le_bytes());
+    hasher.update((tags.len() as u32).to_le_bytes());
+    for tag in tags {
+        hasher.update((tag.name.len() as u32).to_le_bytes());
+        hasher.update(tag.name.as_bytes());
+        hasher.update((tag.value.len() as u32).to_le_bytes());
+        hasher.update(tag.value.as_bytes());
+    }
     hash_chunk(&mut hasher, moves);
     match movetext {
         Some(text) => {

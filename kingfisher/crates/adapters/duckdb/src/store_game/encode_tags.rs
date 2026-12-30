@@ -7,12 +7,12 @@ use super::error::StoreError;
 
 /// Encodes tag names and only those tag values that their columns cannot reproduce.
 pub(crate) fn encode_tag_blobs(tags: &[Tag], columns: &StoredColumns) -> (Vec<u8>, Vec<u8>) {
-    let mut names = Vec::new();
+    let mut names = Vec::with_capacity(16 + tags.len() * 16);
     push_len(&mut names, tags.len());
-    let mut values = Vec::new();
+    let mut values = Vec::with_capacity(8 + tags.len() * 6);
     for tag in tags {
         push_bytes(&mut names, tag.name.as_bytes());
-        if column_text(&tag.name, columns).as_deref() == Some(tag.value.as_str()) {
+        if matches_column(&tag.name, &tag.value, columns) {
             values.push(0);
         } else {
             values.push(1);
@@ -20,17 +20,6 @@ pub(crate) fn encode_tag_blobs(tags: &[Tag], columns: &StoredColumns) -> (Vec<u8
         }
     }
     (names, values)
-}
-
-/// Encodes every tag value, used only to fingerprint complete game content.
-pub(crate) fn encode_full_tags(tags: &[Tag]) -> Vec<u8> {
-    let mut out = Vec::new();
-    push_len(&mut out, tags.len());
-    for tag in tags {
-        push_bytes(&mut out, tag.name.as_bytes());
-        push_bytes(&mut out, tag.value.as_bytes());
-    }
-    out
 }
 
 /// Decodes a names blob and values blob with the row's columns.
@@ -72,15 +61,15 @@ pub(crate) fn read_stored_tag_value(
     let mut value_cursor = 0;
     let mut found = None;
     for _ in 0..count {
-        let name = read_string(names, &mut name_cursor)?;
+        let name = read_str_slice(names, &mut name_cursor)?;
         let marker = *values.get(value_cursor).ok_or(StoreError::Damaged)?;
         value_cursor = value_cursor.saturating_add(1);
         match marker {
             0 => {}
             1 => {
-                let value = read_string(values, &mut value_cursor)?;
+                let value = read_str_slice(values, &mut value_cursor)?;
                 if found.is_none() && name == wanted {
-                    found = Some(value);
+                    found = Some(value.to_owned());
                 }
             }
             _ => return Err(StoreError::Damaged),
@@ -91,6 +80,54 @@ pub(crate) fn read_stored_tag_value(
     } else {
         Err(StoreError::Damaged)
     }
+}
+
+fn matches_column(name: &str, value: &str, columns: &StoredColumns) -> bool {
+    match name {
+        "White" => columns.white.as_deref() == Some(value),
+        "WhiteElo" => columns
+            .white_rating
+            .is_some_and(|rating| rating_matches(rating, value)),
+        "WhiteTitle" => columns.white_title.as_deref() == Some(value),
+        "Black" => columns.black.as_deref() == Some(value),
+        "BlackElo" => columns
+            .black_rating
+            .is_some_and(|rating| rating_matches(rating, value)),
+        "BlackTitle" => columns.black_title.as_deref() == Some(value),
+        "Event" => columns.event.as_deref() == Some(value),
+        "Site" => columns.site.as_deref() == Some(value),
+        "Round" => columns.round.as_deref() == Some(value),
+        "Date" => columns.date.as_deref() == Some(value),
+        "TimeControl" => columns.time_control.as_deref() == Some(value),
+        "Result" => columns.outcome.as_str() == value,
+        "FEN" => columns.start_fen.as_deref() == Some(value),
+        _ => false,
+    }
+}
+
+fn rating_matches(rating: i32, value: &str) -> bool {
+    if rating < 0 {
+        return false;
+    }
+    let mut digits = [0_u8; 10];
+    let mut count = 0_usize;
+    let mut rest = rating;
+    for slot in &mut digits {
+        *slot = b'0' + (rest % 10) as u8;
+        count += 1;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    let bytes = value.as_bytes();
+    if bytes.len() != count {
+        return false;
+    }
+    bytes
+        .iter()
+        .zip(digits.iter().take(count).rev())
+        .all(|(left, right)| left == right)
 }
 
 fn column_text(name: &str, columns: &StoredColumns) -> Option<String> {
@@ -128,6 +165,15 @@ fn read_len(bytes: &[u8], cursor: &mut usize) -> Result<usize, StoreError> {
     array.copy_from_slice(slice);
     *cursor = end;
     Ok(u32::from_le_bytes(array) as usize)
+}
+
+fn read_str_slice<'a>(bytes: &'a [u8], cursor: &mut usize) -> Result<&'a str, StoreError> {
+    let len = read_len(bytes, cursor)?;
+    let end = cursor.checked_add(len).ok_or(StoreError::Damaged)?;
+    let slice = bytes.get(*cursor..end).ok_or(StoreError::Damaged)?;
+    let text = std::str::from_utf8(slice).map_err(|_| StoreError::Damaged)?;
+    *cursor = end;
+    Ok(text)
 }
 
 fn read_string(bytes: &[u8], cursor: &mut usize) -> Result<String, StoreError> {

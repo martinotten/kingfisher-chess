@@ -304,6 +304,33 @@ fn malformed_tables_report_their_detail() {
 }
 
 #[test]
+fn a_selected_row_with_a_wrong_column_type_reports_a_failure() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("wrong-type.duckdb");
+    create_database(&path);
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "DROP TABLE games;
+             CREATE TABLE games (
+                id UINTEGER, white VARCHAR, white_rating VARCHAR, white_title VARCHAR,
+                black VARCHAR, black_rating INTEGER, black_title VARCHAR, event VARCHAR,
+                site VARCHAR, round VARCHAR, date VARCHAR, date_key INTEGER,
+                time_control VARCHAR, start_fen VARCHAR, moves BLOB, tag_names BLOB,
+                tag_values BLOB, movetext VARCHAR, result VARCHAR
+             );
+             INSERT INTO games (id, white, white_rating) VALUES (1, 'A', 'not-a-number');
+             CHECKPOINT;",
+        )
+        .unwrap();
+    let result = export_to_string(&path, ExportSelection::Games(vec![GameId(1)]));
+    assert!(
+        matches!(result, Err(ExportGamesError::Failed(_))),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn a_corrupt_stored_move_reports_its_detail() {
     let dir = tempdir().unwrap();
     let corrupt = imported(dir.path(), "corrupt.duckdb", "1. e4 *");

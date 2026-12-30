@@ -270,6 +270,27 @@ pub(super) fn parse_tag(text: &str, start: usize) -> Option<ParsedTag> {
 }
 
 fn read_tag_value(text: &str, mut pos: usize) -> (String, usize) {
+    let start = pos;
+    let bytes = text.as_bytes();
+    while let Some(&byte) = bytes.get(pos) {
+        match byte {
+            b'"' => {
+                let value = text.get(start..pos).unwrap_or("").to_owned();
+                return (value, pos + 1);
+            }
+            b'\n' | b'\r' => {
+                let value = text.get(start..pos).unwrap_or("").to_owned();
+                return (value, pos);
+            }
+            b'\\' => break,
+            _ => pos += 1,
+        }
+    }
+    if pos >= bytes.len() {
+        let value = text.get(start..pos).unwrap_or("").to_owned();
+        return (value, pos);
+    }
+    pos = start;
     let mut value = String::new();
     while let Some(ch) = char_at(text, pos) {
         if ch == '\n' || ch == '\r' {

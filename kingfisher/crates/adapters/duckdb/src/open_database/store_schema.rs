@@ -43,7 +43,7 @@ CREATE TABLE games (
 );
 CREATE TABLE positions (
     hash UINTEGER NOT NULL,
-    next_move UTINYINT NOT NULL,
+    next_move UTINYINT,
     game_id UINTEGER NOT NULL
 );
 ";
@@ -72,9 +72,6 @@ pub(crate) const GAME_COLUMNS: &[&str] = &[
     "tag_values",
     "movetext",
 ];
-
-/// Columns of the `positions` table in append order.
-pub(crate) const POSITION_COLUMNS: &[&str] = &["hash", "next_move", "game_id"];
 
 /// Creates the empty database layout and its metadata.
 pub(crate) fn create_schema(
@@ -149,11 +146,6 @@ pub(crate) fn read_counter(connection: &Connection, name: &str) -> duckdb::Resul
 /// Creates an appender for the `games` table.
 pub(crate) fn game_appender(connection: &Connection) -> duckdb::Result<Appender<'_>> {
     connection.appender_with_columns("games", GAME_COLUMNS)
-}
-
-/// Creates an appender for the `positions` table.
-pub(crate) fn position_appender(connection: &Connection) -> duckdb::Result<Appender<'_>> {
-    connection.appender_with_columns("positions", POSITION_COLUMNS)
 }
 
 /// Maps a DuckDB engine failure to an open error with the given file.

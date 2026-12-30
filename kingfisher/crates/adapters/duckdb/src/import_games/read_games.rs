@@ -685,4 +685,43 @@ mod tests {
         assert!(rest[0].text.contains("Event \"B\""));
         assert!(stream.next_batch(limits, &cancel).unwrap().is_empty());
     }
+
+    #[test]
+    fn an_already_full_batch_and_finished_stream_paths_are_handled() {
+        let mut stream = test_stream("1. e4 *", 0);
+        let full = stream
+            .next_batch(
+                BatchLimits {
+                    max_games: 0,
+                    max_bytes: 0,
+                },
+                &Cancel::new(),
+            )
+            .unwrap();
+        assert!(full.is_empty());
+
+        assert!(!stream.recover_from_discard());
+
+        stream.state = StreamState::Discarding {
+            skip_to_newline: true,
+            eof: false,
+        };
+        stream.read_more().unwrap();
+        assert_eq!(
+            stream.state,
+            StreamState::Discarding {
+                skip_to_newline: true,
+                eof: true,
+            }
+        );
+        stream.read_more().unwrap();
+
+        stream.state = StreamState::Finished;
+        stream.pending = "abc".into();
+        let ranges = [0..1, 1..2];
+        stream.consume_ranges(&ranges, ranges.len());
+        assert!(stream.pending.is_empty());
+        stream.read_more().unwrap();
+        assert_eq!(stream.state, StreamState::Finished);
+    }
 }

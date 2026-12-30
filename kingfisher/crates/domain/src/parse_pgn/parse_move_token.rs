@@ -1,22 +1,25 @@
 use std::str::FromStr;
 
-use shakmaty::san::SanPlus;
+use shakmaty::san::{San, SanPlus};
 use shakmaty::uci::UciMove;
-use shakmaty::{Chess, Move, Role};
+use shakmaty::{Chess, Move, MoveList, Role};
 
 use crate::game_tree::{Glyph, Step};
 
 /// Removes a leading move number such as `12.` or `3...`; returns the rest.
 pub(super) fn strip_move_number(word: &str) -> &str {
-    let digits_end = word
-        .char_indices()
-        .find(|(_, ch)| !ch.is_ascii_digit())
-        .map_or(word.len(), |(index, _)| index);
+    let bytes = word.as_bytes();
+    let mut digits_end = 0_usize;
+    while matches!(bytes.get(digits_end), Some(b'0'..=b'9')) {
+        digits_end += 1;
+    }
     if digits_end == 0 {
         return strip_leading_dots(word);
     }
     let after_digits = word.get(digits_end..).unwrap_or("");
-    if after_digits.starts_with(['.', '…']) {
+    if after_digits.starts_with('.') {
+        after_digits.trim_start_matches('.')
+    } else if after_digits.starts_with('…') {
         after_digits.trim_start_matches(['.', '…'])
     } else {
         word
@@ -33,6 +36,9 @@ fn strip_leading_dots(word: &str) -> &str {
 
 /// Splits annotation glyphs glued to the end of a move token.
 pub(super) fn strip_glyphs(mut word: &str) -> (&str, Vec<Glyph>) {
+    if !may_end_in_glyph(word) {
+        return (word, Vec::new());
+    }
     let mut found = Vec::new();
     while let Some((rest, glyph)) = cut_one_glyph(word) {
         found.push(glyph);
@@ -40,6 +46,15 @@ pub(super) fn strip_glyphs(mut word: &str) -> (&str, Vec<Glyph>) {
     }
     found.reverse();
     (word, found)
+}
+
+fn may_end_in_glyph(word: &str) -> bool {
+    match word.as_bytes().last() {
+        None => false,
+        Some(byte) if *byte >= 0x80 => true,
+        Some(b'!' | b'?' | b'=' | b'-' | b'+' | b'/' | b'N') => true,
+        Some(_) => false,
+    }
 }
 
 fn cut_one_glyph(word: &str) -> Option<(&str, Glyph)> {
@@ -75,8 +90,9 @@ pub(super) fn is_ep_marker(word: &str) -> bool {
 }
 
 fn is_null_token(word: &str) -> bool {
-    let lowered = word.to_ascii_lowercase();
-    matches!(word, "--" | "Z0" | "z0") || matches!(lowered.as_str(), "null" | "pass")
+    matches!(word, "--" | "Z0" | "z0")
+        || word.eq_ignore_ascii_case("null")
+        || word.eq_ignore_ascii_case("pass")
 }
 
 /// Parses a move token into a [`Step`].
@@ -114,6 +130,132 @@ fn parse_move(pos: &Chess, word: &str) -> Option<Move> {
         }
     }
     None
+}
+
+/// Parses a move while reusing an already generated legal move list.
+pub(super) fn parse_move_with_legal(pos: &Chess, legal: &MoveList, word: &str) -> Option<Move> {
+    if is_null_token(word) {
+        return None;
+    }
+    match try_san_legal(legal, word) {
+        SanAttempt::Move(mv) => return Some(mv),
+        SanAttempt::Illegal => return recover_illegal_san_legal(legal, word),
+        SanAttempt::NotSan => {}
+    }
+    if let Some(mv) = lan_to_move(pos, word) {
+        return Some(mv);
+    }
+    let candidates = san_candidates(word);
+    for candidate in candidates.iter().skip(1) {
+        if let SanAttempt::Move(mv) = try_san_legal(legal, candidate) {
+            return Some(mv);
+        }
+    }
+    for candidate in candidates.iter().skip(1) {
+        if let Some(mv) = lan_to_move(pos, candidate) {
+            return Some(mv);
+        }
+    }
+    None
+}
+
+fn try_san_legal(legal: &MoveList, candidate: &str) -> SanAttempt {
+    let Ok(san) = SanPlus::from_str(candidate) else {
+        return SanAttempt::NotSan;
+    };
+    match match_san(legal, san.san) {
+        Some(mv) => SanAttempt::Move(mv),
+        None => SanAttempt::Illegal,
+    }
+}
+
+fn recover_illegal_san_legal(legal: &MoveList, word: &str) -> Option<Move> {
+    let candidate = add_pawn_capture(word)?;
+    match try_san_legal(legal, &candidate) {
+        SanAttempt::Move(mv) => Some(mv),
+        SanAttempt::Illegal | SanAttempt::NotSan => None,
+    }
+}
+
+struct NormalWant {
+    role: Role,
+    file: Option<shakmaty::File>,
+    rank: Option<shakmaty::Rank>,
+    capture: bool,
+    to: shakmaty::Square,
+    promotion: Option<Role>,
+}
+
+fn match_san(legal: &MoveList, san: San) -> Option<Move> {
+    match san {
+        San::Normal {
+            role,
+            file,
+            rank,
+            capture,
+            to,
+            promotion,
+        } => {
+            let want = NormalWant {
+                role,
+                file,
+                rank,
+                capture,
+                to,
+                promotion,
+            };
+            let mut matching = legal
+                .iter()
+                .copied()
+                .filter(|candidate| normal_matches(*candidate, &want));
+            match (matching.next(), matching.next()) {
+                (Some(found), None) => Some(found),
+                _ => None,
+            }
+        }
+        San::Castle(side) => legal
+            .iter()
+            .copied()
+            .find(|candidate| candidate.castling_side() == Some(side)),
+        San::Put { role, to } => legal.iter().copied().find(|candidate| {
+            matches!(
+                *candidate,
+                Move::Put {
+                    role: candidate_role,
+                    to: candidate_to
+                } if candidate_role == role && candidate_to == to
+            )
+        }),
+        San::Null => None,
+    }
+}
+
+fn normal_matches(candidate: Move, want: &NormalWant) -> bool {
+    match candidate {
+        Move::Normal {
+            role,
+            from,
+            capture,
+            to,
+            promotion,
+        } => {
+            role == want.role
+                && to == want.to
+                && want.file.is_none_or(|file| file == from.file())
+                && want.rank.is_none_or(|rank| rank == from.rank())
+                && want.capture == capture.is_some()
+                && want.promotion == promotion
+        }
+        Move::EnPassant { from, to } => {
+            want.role == Role::Pawn
+                && to == want.to
+                && want.file.is_none_or(|file| file == from.file())
+                && want.rank.is_none_or(|rank| rank == from.rank())
+                && want.capture
+                && want.promotion.is_none()
+        }
+        _ => false,
+    }
 }
 
 fn recover_illegal_san(pos: &Chess, word: &str) -> Option<Move> {

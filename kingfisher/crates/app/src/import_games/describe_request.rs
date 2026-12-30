@@ -17,7 +17,7 @@ pub enum ImportPhase {
     /// Reading and storing games.
     #[default]
     Reading,
-    /// Sorting and compacting stored positions.
+    /// Building and sorting the derived position index.
     Sorting,
 }
 

@@ -81,10 +81,7 @@ impl TextDecoder {
         let mut data = std::mem::take(&mut self.carry);
         data.extend_from_slice(bytes);
         let mut index = 0;
-        while index < data.len() {
-            let Some(byte) = data.get(index).copied() else {
-                break;
-            };
+        while let Some(&byte) = data.get(index) {
             if byte < 0x80 {
                 let end = ascii_run_end(&data, index);
                 let text = data
@@ -136,9 +133,8 @@ fn decode_error(
         return (0, Some(data.get(valid_end..).unwrap_or_default().to_vec()));
     };
     let end = valid_end.saturating_add(len);
-    if let Some(invalid) = data.get(valid_end..end) {
-        push_invalid(invalid, out);
-    }
+    let invalid = data.get(valid_end..end).unwrap_or_default();
+    push_invalid(invalid, out);
     (end, None)
 }
 
@@ -223,6 +219,45 @@ mod tests {
         let mut invalid = String::new();
         push_invalid(&[0xF0, 0x80], &mut invalid);
         assert_eq!(invalid, "ð€");
+    }
+
+    #[test]
+    fn an_unreadable_zstd_stream_is_reported_as_a_damaged_source() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("bad.zst");
+        std::fs::write(&path, b"not a zstd frame").unwrap();
+        let mut input = open_input(&path).unwrap();
+        let mut output = Vec::new();
+        assert!(input.reader.read_to_end(&mut output).is_err());
+    }
+
+    #[test]
+    fn streaming_decode_preserves_split_sequences_and_error_lengths() {
+        let mut decoder = TextDecoder::default();
+        let mut out = String::new();
+        let bytes = "é€😀".as_bytes();
+        decoder.push(&bytes[..1], &mut out);
+        decoder.push(&bytes[1..3], &mut out);
+        decoder.push(&bytes[3..], &mut out);
+        decoder.finish(&mut out);
+        assert_eq!(out, "é€😀");
+
+        let malformed = [0xE0, 0x80, 0x80];
+        let mut recovered = String::new();
+        decoder.push(&malformed, &mut recovered);
+        decoder.finish(&mut recovered);
+        assert_eq!(recovered, decode_text(&malformed));
+    }
+
+    #[test]
+    fn invalid_utf8_helpers_cover_boundaries() {
+        assert!(!invalid_utf8_at(b"", 0));
+        assert!(!invalid_utf8_at(b"a", 0));
+        assert!(!invalid_utf8_at(b"\xC2", 0));
+        assert!(invalid_utf8_at(b"\xC2x", 0));
+        let mut out = String::new();
+        push_invalid(&[0xF0], &mut out);
+        assert_eq!(out, "ð");
     }
 
     #[test]
