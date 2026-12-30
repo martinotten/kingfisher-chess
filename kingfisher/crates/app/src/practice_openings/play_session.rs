@@ -1,16 +1,21 @@
 //! Spaced-repetition training session over one repertoire.
 
+mod describe_hint;
+mod select_cards;
+
 use std::collections::{BTreeSet, VecDeque};
 
 use kingfisher_domain::schedule_review::{ReviewGrade, Timestamp};
 use shakmaty::san::SanPlus;
-use shakmaty::{Chess, Move, Position, Role, Square};
+use shakmaty::{Chess, Move, Position};
 
+use self::describe_hint::build_hint;
+use self::select_cards::{SessionRandom, build_queue, scan_queue};
 use super::error::PracticeError;
 use super::read_repertoire::{ExpectedMove, PositionKey, Repertoire};
-use super::schedule_progress::{
-    DailyLimit, PracticeStats, RepertoireProgress, is_due, is_new,
-};
+use super::schedule_progress::{DailyLimit, PracticeStats, RepertoireProgress};
+
+pub use self::describe_hint::{Hint, HintLevel};
 
 /// How cards are presented in a session.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,50 +44,6 @@ impl Default for SessionOptions {
             mode: SessionMode::SinglePositions,
             daily_new_limit: DailyLimit::default(),
             random_seed: 1,
-        }
-    }
-}
-
-/// Level of the currently revealed hint.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HintLevel {
-    /// The piece or pieces that can move.
-    One,
-    /// The origin and destination squares.
-    Two,
-    /// The full expected move or moves.
-    Three,
-}
-
-/// A revealed hint for the current card.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Hint {
-    /// The piece types that have a repertoire move.
-    Piece {
-        /// Possible moving pieces.
-        roles: Vec<Role>,
-    },
-    /// The origin and destination squares of the expected moves.
-    Squares {
-        /// Possible origin squares.
-        from: Vec<Square>,
-        /// Possible destination squares.
-        to: Vec<Square>,
-    },
-    /// The expected moves themselves.
-    Answer {
-        /// Accepted repertoire answers.
-        moves: Vec<ExpectedMove>,
-    },
-}
-
-impl Hint {
-    /// Level of this hint.
-    pub const fn level(&self) -> HintLevel {
-        match self {
-            Self::Piece { .. } => HintLevel::One,
-            Self::Squares { .. } => HintLevel::Two,
-            Self::Answer { .. } => HintLevel::Three,
         }
     }
 }
@@ -132,22 +93,6 @@ pub struct SessionTotals {
     pub remaining: usize,
     /// Current hint level, when a hint was revealed.
     pub hint_level: Option<HintLevel>,
-}
-
-struct SessionRandom(u64);
-
-impl SessionRandom {
-    fn below(&mut self, bound: usize) -> usize {
-        if bound <= 1 {
-            return 0;
-        }
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut value = self.0;
-        value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        value ^= value >> 31;
-        (value % bound as u64) as usize
-    }
 }
 
 /// One running training session over a repertoire and its progress.
@@ -277,7 +222,7 @@ impl PracticeSession {
             return None;
         }
         self.hint += 1;
-        Some(self.build_hint(&key, self.hint))
+        Some(build_hint(&self.repertoire, &key, self.hint))
     }
 
     /// Current hint level, when a hint was revealed for the current card.
@@ -350,9 +295,8 @@ impl PracticeSession {
         let index = self.random.below(replies.len());
         let reply = replies.get(index)?.clone();
         let child = reply.child;
-        let next = (self.repertoire.card(&child).is_some()
-            && !self.visited_line.contains(&child))
-        .then(|| child.clone());
+        let next = (self.repertoire.card(&child).is_some() && !self.visited_line.contains(&child))
+            .then(|| child.clone());
         Some((
             Some(ExpectedMove {
                 chess_move: reply.chess_move,
@@ -390,79 +334,4 @@ impl PracticeSession {
                 .unwrap_or_else(Chess::default),
         }
     }
-
-    fn build_hint(&self, key: &PositionKey, level: u8) -> Hint {
-        let edges = self.repertoire.edges_at(key);
-        match level {
-            1 => {
-                let mut roles = Vec::new();
-                for edge in edges {
-                    let role = edge.chess_move.role();
-                    if !roles.contains(&role) {
-                        roles.push(role);
-                    }
-                }
-                Hint::Piece { roles }
-            }
-            2 => {
-                let mut from = Vec::new();
-                let mut to = Vec::new();
-                for edge in edges {
-                    if let Some(square) = edge.chess_move.from()
-                        && !from.contains(&square)
-                    {
-                        from.push(square);
-                    }
-                    let square = edge.chess_move.to();
-                    if !to.contains(&square) {
-                        to.push(square);
-                    }
-                }
-                Hint::Squares { from, to }
-            }
-            _ => Hint::Answer {
-                moves: self.repertoire.expected_moves(key),
-            },
-        }
-    }
-}
-
-fn build_queue(
-    repertoire: &Repertoire,
-    progress: &RepertoireProgress,
-    now: Timestamp,
-    daily_limit: DailyLimit,
-) -> VecDeque<PositionKey> {
-    scan_queue(repertoire, progress, now, daily_limit).0
-}
-
-fn scan_queue(
-    repertoire: &Repertoire,
-    progress: &RepertoireProgress,
-    now: Timestamp,
-    daily_limit: DailyLimit,
-) -> (VecDeque<PositionKey>, bool) {
-    let used = progress.new_cards_today(now) as usize;
-    let allowed = daily_limit.0.saturating_sub(used);
-    let mut due = Vec::new();
-    let mut new = Vec::with_capacity(allowed.min(repertoire.cards().len()));
-    let mut complete = true;
-    for (order, card) in repertoire.cards().iter().enumerate() {
-        let Some(entry) = progress.cards.get(&card.key) else {
-            complete = false;
-            continue;
-        };
-        if is_new(&entry.review) {
-            if new.len() < allowed {
-                new.push(card.key.clone());
-            }
-        } else if is_due(&entry.review, now) {
-            due.push((entry.review.due, order, card.key.clone()));
-        }
-    }
-    due.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
-    let mut queue = VecDeque::new();
-    queue.extend(due.into_iter().map(|(_, _, key)| key));
-    queue.extend(new);
-    (queue, complete)
 }

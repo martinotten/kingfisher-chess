@@ -11,6 +11,7 @@ mod schedule_progress;
 #[cfg(test)]
 mod tests;
 
+pub use kingfisher_domain::schedule_review::{ReviewGrade, Timestamp};
 pub use shakmaty::Color;
 
 pub use self::error::PracticeError;
@@ -21,8 +22,7 @@ pub use self::play_session::{
     SessionTotals,
 };
 pub use self::port::{
-    MovePopularity, PROGRESS_VERSION, PlayedMove, PracticeNotice, PracticeStore,
-    ProgressLoad,
+    MovePopularity, PROGRESS_VERSION, PlayedMove, PracticeNotice, PracticeStore, ProgressLoad,
 };
 pub use self::read_repertoire::{Card, ExpectedMove, PositionKey, Repertoire};
 pub use self::schedule_progress::{

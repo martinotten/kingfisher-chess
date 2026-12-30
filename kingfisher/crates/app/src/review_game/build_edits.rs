@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use kingfisher_domain::edit_tree::Edit;
-use kingfisher_domain::game_tree::{GameTree, Glyph, NodeId, Step};
+use kingfisher_domain::game_tree::{GameTree, Glyph, NodeId, RemovedBranch, Step};
 use kingfisher_domain::position_score::Score;
 use kingfisher_domain::rate_moves::MoveQuality;
 use kingfisher_domain::read_comment::{read, set_eval};
@@ -17,62 +17,145 @@ use super::read_mainline::MainlineData;
 const NOVELTY_GLYPH: Glyph = Glyph(146);
 const MAX_VARIATION_PLIES: usize = 10;
 
+/// Everything a report produces for the edit builder.
+pub(super) struct EditInput<'a> {
+    pub(super) request: &'a ReviewRequest,
+    pub(super) data: &'a MainlineData,
+    pub(super) analyses: &'a BTreeMap<usize, PositionEvaluation>,
+    pub(super) moves: &'a [MoveReport],
+    pub(super) opening_left: Option<OpeningExit>,
+}
+
 /// Builds the edit list for a game report snapshot.
-pub(super) fn build_edits(
-    request: &ReviewRequest,
-    data: &MainlineData,
-    analyses: &BTreeMap<usize, PositionEvaluation>,
-    moves: &[MoveReport],
-    opening_left: Option<OpeningExit>,
-) -> Vec<Edit> {
+pub(super) fn build_edits(input: &EditInput<'_>) -> Vec<Edit> {
     let mut builder = EditBuilder {
-        options: request.options,
+        options: input.request.options,
+        input,
         glyphs: BTreeMap::new(),
         slots: BTreeMap::new(),
-        scratch: request.tree.clone(),
+        scratch: input.request.tree.clone(),
         edits: Vec::new(),
     };
-    builder.add_moves(request, data, analyses, moves);
-    if request.options.compare_with_book
-        && let Some(exit) = opening_left
+    builder.add_moves();
+    if builder.options.compare_with_book
+        && let Some(exit) = input.opening_left
     {
-        builder.add_novelty(request, data, exit);
+        builder.add_novelty(exit);
     }
     builder.edits
 }
 
-struct EditBuilder {
+struct EditBuilder<'a, 'b> {
     options: ReviewOptions,
+    input: &'a EditInput<'b>,
     glyphs: BTreeMap<NodeId, Vec<Glyph>>,
     slots: BTreeMap<NodeId, usize>,
     scratch: GameTree,
     edits: Vec<Edit>,
 }
 
-impl EditBuilder {
-    fn add_moves(
-        &mut self,
-        request: &ReviewRequest,
-        data: &MainlineData,
-        analyses: &BTreeMap<usize, PositionEvaluation>,
-        moves: &[MoveReport],
-    ) {
-        for (index, report) in moves.iter().enumerate() {
-            self.add_quality(request, report);
-            if self.options.add_evaluations
-                && !report.is_null
-                && let Some(score) = report.score_after
-            {
-                self.add_evaluation(request, report.node, score);
-            }
-            if self.options.add_better_variation
-                && let Some(parent) = data.nodes.get(index)
-                && let Some(line) = analyses.get(&index).and_then(PositionEvaluation::best_line)
-                && self.wants_variation(report)
-            {
-                self.add_variation(request, *parent, line.moves.as_slice());
-            }
+impl EditBuilder<'_, '_> {
+    fn add_moves(&mut self) {
+        for (index, report) in self.input.moves.iter().enumerate() {
+            self.add_quality(report);
+            self.add_move_evaluation(report);
+            self.add_move_variation(index, report);
         }
+    }
+
+    fn add_quality(&mut self, report: &MoveReport) {
+        if self.options.only_mark_mistakes
+            && !matches!(
+                report.quality,
+                Some(MoveQuality::Mistake | MoveQuality::Blunder)
+            )
+        {
+            return;
+        }
+        let node = report.node;
+        let desired = report.quality.map(MoveQuality::glyph);
+        let mut current = self.glyphs.get(&node).cloned().unwrap_or_else(|| {
+            self.input
+                .request
+                .tree
+                .node(node)
+                .map(|item| item.glyphs().to_vec())
+                .unwrap_or_default()
+        });
+        let has_quality = current.iter().any(|glyph| is_quality_glyph(*glyph));
+        if !self.options.overwrite_earlier_marks && has_quality {
+            return;
+        }
+        self.remove_stale_quality(node, &mut current, desired);
+        if let Some(glyph) = desired
+            && !current.contains(&glyph)
+        {
+            current.retain(|item| !is_quality_glyph(*item));
+            current.push(glyph);
+            current.sort_unstable();
+            self.edits.push(Edit::ToggleGlyph { node, glyph });
+        }
+        self.glyphs.insert(node, current);
+    }
+
+    fn remove_stale_quality(
+        &mut self,
+        node: NodeId,
+        current: &mut Vec<Glyph>,
+        desired: Option<Glyph>,
+    ) {
+        if !self.options.overwrite_earlier_marks {
+            return;
+        }
+        let stale: Vec<Glyph> = current
+            .iter()
+            .copied()
+            .filter(|glyph| is_quality_glyph(*glyph) && Some(*glyph) != desired)
+            .collect();
+        for glyph in stale {
+            current.retain(|item| *item != glyph);
+            self.edits.push(Edit::ToggleGlyph { node, glyph });
+        }
+    }
+
+    fn add_move_evaluation(&mut self, report: &MoveReport) {
+        if !self.options.add_evaluations || report.is_null {
+            return;
+        }
+        if let Some(score) = report.score_after {
+            self.add_evaluation(report.node, score);
+        }
+    }
+
+    fn add_evaluation(&mut self, node: NodeId, score: Score) {
+        let comments = self
+            .input
+            .request
+            .tree
+            .node(node)
+            .map(|item| item.comments().to_vec())
+            .unwrap_or_default();
+        let existing = comments.iter().any(|comment| read(comment).eval.is_some());
+        if !(existing && !self.options.overwrite_earlier_marks) {
+            let text = update_eval_comment(&comments, score, existing);
+            self.edits.push(Edit::SetComment { node, text });
+        }
+    }
+
+    fn add_move_variation(&mut self, index: usize, report: &MoveReport) {
+        if !self.options.add_better_variation || !self.wants_variation(report) {
+            return;
+        }
+        let target = self.input.data.nodes.get(index).copied().zip(
+            self.input
+                .analyses
+                .get(&index)
+                .and_then(PositionEvaluation::best_line),
+        );
+        let Some((parent, line)) = target else {
+            return;
+        };
+        self.add_variation(parent, line.moves.as_slice());
     }
 
     fn wants_variation(&self, report: &MoveReport) -> bool {
@@ -86,96 +169,37 @@ impl EditBuilder {
         }
     }
 
-    fn add_quality(&mut self, request: &ReviewRequest, report: &MoveReport) {
-        if self.options.only_mark_mistakes
-            && !matches!(
-                report.quality,
-                Some(MoveQuality::Mistake | MoveQuality::Blunder)
-            )
-        {
-            return;
+    fn add_novelty(&mut self, exit: OpeningExit) {
+        let node = self
+            .input
+            .data
+            .nodes
+            .get(exit.ply + 1)
+            .copied()
+            .unwrap_or_else(NodeId::root);
+        let mut glyphs = self.glyphs.remove(&node).unwrap_or_default();
+        if !glyphs.contains(&NOVELTY_GLYPH) {
+            glyphs.push(NOVELTY_GLYPH);
+            glyphs.sort_unstable();
+            self.edits.push(Edit::ToggleGlyph {
+                node,
+                glyph: NOVELTY_GLYPH,
+            });
         }
-        let node = report.node;
-        let desired = report.quality.map(MoveQuality::glyph);
-        let current = self.glyphs.entry(node).or_insert_with(|| {
-            request
-                .tree
-                .node(node)
-                .map(|item| item.glyphs().to_vec())
-                .unwrap_or_default()
-        });
-        let has_quality = current.iter().any(|glyph| is_quality_glyph(*glyph));
-        if !self.options.overwrite_earlier_marks && has_quality {
-            return;
-        }
-        if self.options.overwrite_earlier_marks {
-            let stale: Vec<Glyph> = current
-                .iter()
-                .copied()
-                .filter(|glyph| is_quality_glyph(*glyph) && Some(*glyph) != desired)
-                .collect();
-            for glyph in stale {
-                current.retain(|item| *item != glyph);
-                self.edits.push(Edit::ToggleGlyph { node, glyph });
-            }
-        }
-        if let Some(glyph) = desired
-            && !current.contains(&glyph)
-        {
-            current.retain(|item| !is_quality_glyph(*item));
-            current.push(glyph);
-            current.sort_unstable();
-            self.edits.push(Edit::ToggleGlyph { node, glyph });
-        }
+        self.glyphs.insert(node, glyphs);
     }
 
-    fn add_evaluation(&mut self, request: &ReviewRequest, node: NodeId, score: Score) {
-        let Some(item) = request.tree.node(node) else {
-            return;
-        };
-        let existing = item
-            .comments()
-            .iter()
-            .any(|comment| read(comment).eval.is_some());
-        if existing && !self.options.overwrite_earlier_marks {
-            return;
-        }
-        let Some(text) = update_eval_comment(item.comments(), score, existing) else {
-            return;
-        };
-        self.edits.push(Edit::SetComment { node, text });
-    }
-
-    fn add_novelty(&mut self, request: &ReviewRequest, data: &MainlineData, exit: OpeningExit) {
-        let Some(node) = data.nodes.get(exit.ply + 1).copied() else {
-            return;
-        };
-        let glyphs = self.glyphs.entry(node).or_insert_with(|| {
-            request
-                .tree
-                .node(node)
-                .map(|item| item.glyphs().to_vec())
-                .unwrap_or_default()
-        });
-        if glyphs.contains(&NOVELTY_GLYPH) {
-            return;
-        }
-        glyphs.push(NOVELTY_GLYPH);
-        glyphs.sort_unstable();
-        self.edits.push(Edit::ToggleGlyph {
-            node,
-            glyph: NOVELTY_GLYPH,
-        });
-    }
-
-    fn add_variation(&mut self, request: &ReviewRequest, parent: NodeId, moves: &[ChessMove]) {
+    fn add_variation(&mut self, parent: NodeId, moves: &[ChessMove]) {
         let Some(branch) = build_branch(&mut self.scratch, parent, moves) else {
             return;
         };
-        let slot = self
-            .slots
-            .entry(parent)
-            .or_insert_with(|| request.tree.children(parent).map_or(0, <[NodeId]>::len));
+        let slot = self.slots.entry(parent).or_insert_with(|| {
+            self.input
+                .request
+                .tree
+                .children(parent)
+                .map_or(0, <[NodeId]>::len)
+        });
         let attach_slot = *slot;
         *slot += 1;
         self.edits.push(Edit::Attach {
@@ -190,13 +214,14 @@ fn is_quality_glyph(glyph: Glyph) -> bool {
     MoveQuality::from_glyph(glyph).is_some()
 }
 
-fn update_eval_comment(comments: &[String], score: Score, existing: bool) -> Option<String> {
+pub(super) fn update_eval_comment(comments: &[String], score: Score, existing: bool) -> String {
     let mut updated = comments.to_vec();
     if existing {
-        for comment in &mut updated {
-            if read(comment).eval.is_some() {
-                *comment = set_eval(comment, Some(score));
-            }
+        for comment in updated
+            .iter_mut()
+            .filter(|comment| read(comment).eval.is_some())
+        {
+            *comment = set_eval(comment, Some(score));
         }
     } else {
         let token = set_eval("", Some(score));
@@ -206,19 +231,18 @@ fn update_eval_comment(comments: &[String], score: Score, existing: bool) -> Opt
             None => updated.push(token),
         }
     }
-    let text = updated
+    updated
         .into_iter()
         .filter(|comment| !comment.is_empty())
         .collect::<Vec<_>>()
-        .join(" ");
-    (!text.is_empty()).then_some(text)
+        .join(" ")
 }
 
 fn build_branch(
     scratch: &mut GameTree,
     parent: NodeId,
     moves: &[ChessMove],
-) -> Option<kingfisher_domain::game_tree::RemovedBranch> {
+) -> Option<RemovedBranch> {
     let mut current = parent;
     let mut first = None;
     for mv in moves.iter().take(MAX_VARIATION_PLIES) {
@@ -226,9 +250,7 @@ fn build_branch(
         if has_child(scratch, current, step) {
             break;
         }
-        let Ok(child) = scratch.add_step(current, step) else {
-            break;
-        };
+        let child = scratch.add_step(current, step).ok()?;
         first.get_or_insert(child);
         current = child;
     }

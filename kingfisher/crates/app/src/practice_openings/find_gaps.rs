@@ -2,10 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use shakmaty::san::San;
 use shakmaty::Position;
+use shakmaty::san::San;
 
-use super::port::MovePopularity;
+use super::port::{MovePopularity, PlayedMove};
 use super::read_repertoire::{Edge, PositionKey, Repertoire};
 
 /// One opponent reply for which the repertoire has no answer.
@@ -52,13 +52,17 @@ impl Repertoire {
             };
             let edges = self.edges_at(&key);
             if position.turn() != self.color() {
-                self.collect_opponent_gaps(
+                let played = popularity.map_or_else(Vec::new, |port| port.replies(position));
+                let mut sink = GapSink {
+                    repertoire: self,
                     position,
                     edges,
-                    &path,
-                    popularity,
-                    &mut report,
-                );
+                    path: &path,
+                    played,
+                    include_missing: popularity.is_some(),
+                    report: &mut report,
+                };
+                sink.collect();
             }
             for edge in edges.iter().rev() {
                 let mut child_path = path.clone();
@@ -68,49 +72,69 @@ impl Repertoire {
         }
         report
     }
+}
 
-    fn collect_opponent_gaps(
-        &self,
-        position: &shakmaty::Chess,
-        edges: &[Edge],
-        path: &[String],
-        popularity: Option<&dyn MovePopularity>,
-        report: &mut CoverageReport,
-    ) {
-        let played = popularity.map_or_else(Vec::new, |port| port.replies(position));
-        for edge in edges {
-            let child_has_answer = self
-                .position(&edge.child)
-                .is_some_and(|child| child.turn() == self.color())
-                && !self.edges_at(&edge.child).is_empty();
-            if child_has_answer {
-                continue;
-            }
-            let games = played
-                .iter()
-                .find(|played| played.san == edge.san)
-                .map(|played| played.games);
-            report.gaps.push(CoverageGap {
-                line: extend_line(path, &edge.san),
-                opponent_move: edge.san.clone(),
-                position: edge.child.clone(),
-                games,
-            });
-        }
-        if popularity.is_some() {
-            for played in played {
-                let known = edges.iter().any(|edge| edge.san == played.san);
-                if known {
-                    continue;
-                }
-                let Some(gap) =
-                    missing_move_gap(position, &played.san, &played.games, path)
-                else {
-                    continue;
-                };
-                report.gaps.push(gap);
+struct GapSink<'a> {
+    repertoire: &'a Repertoire,
+    position: &'a shakmaty::Chess,
+    edges: &'a [Edge],
+    path: &'a [String],
+    played: Vec<PlayedMove>,
+    include_missing: bool,
+    report: &'a mut CoverageReport,
+}
+
+impl GapSink<'_> {
+    fn collect(&mut self) {
+        for edge in self.edges {
+            if let Some(gap) = self.tree_gap(edge) {
+                self.report.gaps.push(gap);
             }
         }
+        if !self.include_missing {
+            return;
+        }
+        for played in &self.played {
+            if !self.edges.iter().any(|edge| edge.san == played.san)
+                && let Some(gap) = self.missing_gap(played)
+            {
+                self.report.gaps.push(gap);
+            }
+        }
+    }
+
+    fn tree_gap(&self, edge: &Edge) -> Option<CoverageGap> {
+        let has_answer = self
+            .repertoire
+            .position(&edge.child)
+            .is_some_and(|child| child.turn() == self.repertoire.color())
+            && !self.repertoire.edges_at(&edge.child).is_empty();
+        if has_answer {
+            return None;
+        }
+        let games = self
+            .played
+            .iter()
+            .find(|played| played.san == edge.san)
+            .map(|played| played.games);
+        Some(CoverageGap {
+            line: extend_line(self.path, &edge.san),
+            opponent_move: edge.san.clone(),
+            position: edge.child.clone(),
+            games,
+        })
+    }
+
+    fn missing_gap(&self, played: &PlayedMove) -> Option<CoverageGap> {
+        let san: San = played.san.parse().ok()?;
+        let chess_move = san.to_move(self.position).ok()?;
+        let after = self.position.clone().play(chess_move).ok()?;
+        Some(CoverageGap {
+            line: extend_line(self.path, &played.san),
+            opponent_move: played.san.clone(),
+            position: PositionKey::of(&after),
+            games: Some(played.games),
+        })
     }
 }
 
@@ -118,21 +142,4 @@ fn extend_line(path: &[String], san: &str) -> Vec<String> {
     let mut line = path.to_vec();
     line.push(san.to_owned());
     line
-}
-
-fn missing_move_gap(
-    position: &shakmaty::Chess,
-    san_text: &str,
-    games: &u64,
-    path: &[String],
-) -> Option<CoverageGap> {
-    let san: San = san_text.parse().ok()?;
-    let chess_move = san.to_move(position).ok()?;
-    let after = position.clone().play(chess_move).ok()?;
-    Some(CoverageGap {
-        line: extend_line(path, san_text),
-        opponent_move: san_text.to_owned(),
-        position: PositionKey::of(&after),
-        games: Some(*games),
-    })
 }

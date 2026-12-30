@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 
 use kingfisher_app::practice_openings::PracticeError;
 
+#[derive(Clone, Copy)]
 pub(super) enum Reason {
     Unreadable,
     Newer(u64),
 }
 
 pub(super) fn quarantine(path: &Path, reason: Reason) -> Result<PathBuf, PracticeError> {
-    let backup = next_backup_path(path, &reason);
+    let backup = next_backup_path(path, reason);
     fs::rename(path, &backup).map_err(|source| PracticeError::Backup {
         path: path.to_path_buf(),
         source,
@@ -19,7 +20,7 @@ pub(super) fn quarantine(path: &Path, reason: Reason) -> Result<PathBuf, Practic
     Ok(backup)
 }
 
-fn next_backup_path(path: &Path, reason: &Reason) -> PathBuf {
+fn next_backup_path(path: &Path, reason: Reason) -> PathBuf {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

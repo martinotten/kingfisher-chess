@@ -21,7 +21,7 @@ use crate::run_engine::EngineLauncher;
 use crate::run_jobs::JobSlot;
 
 use self::read_mainline::MainlineData;
-use self::run_searches::run_review_job;
+use self::run_searches::{ReviewJob, run_review_job};
 use self::store_state::SharedState;
 
 pub use self::build_report::{GameReport, MoveReport, OpeningExit, PartialReview, PhaseReport};
@@ -71,11 +71,17 @@ impl GameReview {
             .limit
             .to_search_limit()
             .ok_or(ReviewError::InvalidLimit)?;
-        let binary = request.engine.binary.clone();
-        let options = request.engine.options.clone();
-        let (generation, targets) = self.shared.begin(request, data.clone());
+        let job = ReviewJob {
+            launcher: Arc::clone(&self.launcher),
+            binary: request.engine.binary.clone(),
+            options: request.engine.options.clone(),
+            limit,
+            data: data.clone(),
+            targets: Vec::new(),
+        };
+        let (generation, targets) = self.shared.begin(request, data);
         self.generation = generation;
-        self.spawn(generation, binary, options, limit, data, targets);
+        self.spawn(generation, ReviewJob { targets, ..job });
         Ok(())
     }
 
@@ -93,15 +99,16 @@ impl GameReview {
             .limit
             .to_search_limit()
             .ok_or(ReviewError::InvalidLimit)?;
-        self.generation = generation;
-        self.spawn(
-            generation,
-            request.engine.binary,
-            request.engine.options,
+        let job = ReviewJob {
+            launcher: Arc::clone(&self.launcher),
+            binary: request.engine.binary,
+            options: request.engine.options,
             limit,
             data,
-            missing,
-        );
+            targets: missing,
+        };
+        self.generation = generation;
+        self.spawn(generation, job);
         Ok(())
     }
 
@@ -126,20 +133,9 @@ impl GameReview {
         self.shared.changed().await;
     }
 
-    fn spawn(
-        &mut self,
-        generation: u64,
-        binary: crate::run_engine::EngineBinary,
-        options: Vec<crate::run_engine::OptionValue>,
-        limit: crate::run_engine::SearchLimit,
-        data: MainlineData,
-        targets: Vec<usize>,
-    ) {
-        let launcher = Arc::clone(&self.launcher);
+    fn spawn(&mut self, generation: u64, job: ReviewJob) {
         let mut updates = self.slot.start(&self.runtime, move |cancel, reporter| {
-            run_review_job(
-                launcher, binary, options, limit, data, targets, cancel, reporter,
-            )
+            run_review_job(job, cancel, reporter)
         });
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {

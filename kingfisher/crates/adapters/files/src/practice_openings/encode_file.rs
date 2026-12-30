@@ -2,9 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use kingfisher_app::practice_openings::{
-    PROGRESS_VERSION, PracticeError, RepertoireProgress,
-};
+use kingfisher_app::practice_openings::{PROGRESS_VERSION, PracticeError, RepertoireProgress};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -82,8 +80,7 @@ fn hash_text(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut text = String::with_capacity(digest.len() * 2);
     for byte in digest {
-        use std::fmt::Write;
-        let _ = write!(&mut text, "{byte:02x}");
+        text.push_str(&format!("{byte:02x}"));
     }
     text
 }

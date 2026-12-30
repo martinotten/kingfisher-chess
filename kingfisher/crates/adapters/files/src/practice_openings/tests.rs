@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use kingfisher_app::practice_openings::{
-    Color, OpenedRepertoire, PracticeError, PracticeNotice, PracticeStore, Repertoire, RepertoireProgress,
-    SessionOptions,
+    Color, OpenedRepertoire, PracticeError, PracticeNotice, PracticeStore, Repertoire,
+    RepertoireProgress, SessionOptions,
 };
 use kingfisher_domain::schedule_review::{ReviewGrade, Timestamp};
 use serde_json::Value;
@@ -35,7 +35,12 @@ fn read_repertoire_decodes_text_and_reports_file_failures() {
     let store = FilePracticeStore::new(dir.path().join("profile"));
     assert_eq!(store.profile_dir(), dir.path().join("profile"));
     let utf8 = write_pgn(dir.path(), "u.pgn", "1. e4 {Überraschung} *");
-    assert!(store.read_repertoire(&utf8).unwrap().contains("Überraschung"));
+    assert!(
+        store
+            .read_repertoire(&utf8)
+            .unwrap()
+            .contains("Überraschung")
+    );
     let legacy = dir.path().join("legacy.pgn");
     fs::write(&legacy, [0x80_u8]).unwrap();
     assert_eq!(store.read_repertoire(&legacy).unwrap(), "€");
@@ -79,7 +84,13 @@ fn saving_creates_the_profile_folder_and_open_reads_it_back() {
     assert!(reopened.notice.is_none());
     let stored = reopened.progress.card(&key).unwrap();
     assert_eq!(stored.reviews, 1);
-    assert!(reopened.repertoire.cards().iter().any(|card| card.key == key));
+    assert!(
+        reopened
+            .repertoire
+            .cards()
+            .iter()
+            .any(|card| card.key == key)
+    );
 }
 
 #[test]
@@ -111,7 +122,14 @@ fn unreadable_progress_is_moved_aside_reported_and_numbered() {
     assert!(!target.exists());
     assert_eq!(fs::read_to_string(&backup).unwrap(), "not json");
     assert_eq!(fs::read_to_string(&earlier).unwrap(), "earlier");
-    assert_eq!(opened.progress.card(&opened.repertoire.cards()[0].key).unwrap().reviews, 0);
+    assert_eq!(
+        opened
+            .progress
+            .card(&opened.repertoire.cards()[0].key)
+            .unwrap()
+            .reviews,
+        0
+    );
 }
 
 #[test]
@@ -132,8 +150,7 @@ fn every_malformed_progress_shape_is_kept_aside_and_reported() {
         let pgn_path = write_pgn(dir.path(), "rep.pgn", "1. e4 *");
         let target = store.progress_path(&pgn_path);
         fs::write(&target, content).unwrap();
-        let opened =
-            OpenedRepertoire::open(&pgn_path, Color::White, &store, T0).unwrap();
+        let opened = OpenedRepertoire::open(&pgn_path, Color::White, &store, T0).unwrap();
         let backup = profile.join(format!(
             "{}.unreadable-1",
             target.file_name().unwrap().to_string_lossy()
@@ -253,21 +270,27 @@ fn read_only_progress_is_refused_without_changing_or_leaving_temp_files() {
     let key = rep.cards()[0].key.clone();
     progress.sync(rep.cards(), T0);
     progress.record_review(&key, ReviewGrade::Good, T0).unwrap();
-    store.save_progress(&pgn_path, "1. e4 *", &progress).unwrap();
+    store
+        .save_progress(&pgn_path, "1. e4 *", &progress)
+        .unwrap();
     let file = store.progress_path(&pgn_path);
     let before = fs::read(&file).unwrap();
     let permissions = fs::metadata(&file).unwrap().permissions();
     let mut read_only = permissions.clone();
     read_only.set_readonly(true);
     fs::set_permissions(&file, read_only).unwrap();
-    progress.record_review(&key, ReviewGrade::Good, Timestamp(T0.0 + 10)).unwrap();
+    progress
+        .record_review(&key, ReviewGrade::Good, Timestamp(T0.0 + 10))
+        .unwrap();
     assert!(matches!(
         store.save_progress(&pgn_path, "1. e4 *", &progress),
         Err(PracticeError::ReadOnly(path)) if path == file
     ));
     assert_eq!(fs::read(&file).unwrap(), before);
     fs::set_permissions(&file, permissions).unwrap();
-    store.save_progress(&pgn_path, "1. e4 *", &progress).unwrap();
+    store
+        .save_progress(&pgn_path, "1. e4 *", &progress)
+        .unwrap();
     assert!(fs::read(&file).unwrap() != before);
     assert_eq!(
         fs::read_dir(&profile).unwrap().count(),
@@ -319,7 +342,9 @@ fn progress_with_unknown_future_fields_is_still_read() {
     let rep = Repertoire::from_pgn("1. e4 *", Color::White);
     let mut progress = RepertoireProgress::new();
     progress.sync(rep.cards(), T0);
-    store.save_progress(&pgn_path, "1. e4 *", &progress).unwrap();
+    store
+        .save_progress(&pgn_path, "1. e4 *", &progress)
+        .unwrap();
     let file = store.progress_path(&pgn_path);
     let mut value: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     value["extra"] = Value::Bool(true);
@@ -327,4 +352,155 @@ fn progress_with_unknown_future_fields_is_still_read() {
     let opened = OpenedRepertoire::open(&pgn_path, Color::White, &store, T0).unwrap();
     assert!(opened.notice.is_none());
     assert_eq!(opened.progress.cards.len(), 1);
+}
+
+#[test]
+fn quarantine_of_a_missing_file_reports_a_backup_error() {
+    let dir = tempdir().unwrap();
+    let missing = dir.path().join("missing.json");
+    let result = super::move_aside::quarantine(&missing, super::move_aside::Reason::Unreadable);
+    assert!(matches!(result, Err(PracticeError::Backup { .. })));
+}
+
+#[test]
+fn saving_over_a_directory_target_reports_a_write_error() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir_all(&profile).unwrap();
+    let store = FilePracticeStore::new(&profile);
+    let pgn_path = write_pgn(dir.path(), "rep.pgn", "1. e4 *");
+    let target = store.progress_path(&pgn_path);
+    fs::create_dir(&target).unwrap();
+    let rep = Repertoire::from_pgn("1. e4 *", Color::White);
+    let mut progress = RepertoireProgress::new();
+    progress.sync(rep.cards(), T0);
+    assert!(matches!(
+        store.save_progress(&pgn_path, "1. e4 *", &progress),
+        Err(PracticeError::Write { .. })
+    ));
+}
+
+#[test]
+fn loading_an_empty_existing_profile_returns_empty_progress() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir_all(&profile).unwrap();
+    let store = FilePracticeStore::new(&profile);
+    let pgn_path = write_pgn(dir.path(), "rep.pgn", "1. e4 *");
+    let rep = Repertoire::from_pgn("1. e4 *", Color::White);
+    let loaded = store
+        .load_progress(&pgn_path, "1. e4 *", &[rep.cards()[0].key.clone()])
+        .unwrap();
+    assert!(loaded.progress.cards.is_empty());
+    assert!(loaded.notice.is_none());
+}
+
+#[test]
+fn adopting_from_an_unreadable_profile_folder_reports_read_error() {
+    let dir = tempdir().unwrap();
+    let blocker = dir.path().join("blocked");
+    fs::write(&blocker, "file").unwrap();
+    let store = FilePracticeStore::new(&blocker);
+    let result = super::read_progress::adopt_other_file(
+        &store,
+        &blocker.join("target.json"),
+        "content",
+        &[],
+    );
+    assert!(matches!(result, Err(PracticeError::Read { .. })));
+}
+
+#[test]
+fn scanning_candidates_skips_bad_names_directories_and_unreadable_files() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir_all(&profile).unwrap();
+    let store = FilePracticeStore::new(&profile);
+    let target = profile.join("practice-openings-target.json");
+    fs::create_dir(&target).unwrap();
+    fs::create_dir(profile.join("practice-openings-dir.json")).unwrap();
+    fs::write(profile.join("practice-openings-bad.json"), "not json").unwrap();
+    fs::write(profile.join("unrelated.txt"), "ignored").unwrap();
+    fs::write(
+        profile.join("practice-openings-other.json"),
+        r#"{"version":1,"content":"other","progress":{"cards":{},"daily":{"day":0,"count":0}}}"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let name = std::ffi::OsString::from_vec(vec![0xff, b'.', b'j', b's', b'o', b'n']);
+        fs::write(profile.join(name), "ignored").unwrap();
+        std::os::unix::fs::symlink("missing", &target).unwrap_or(());
+    }
+    let keys = Vec::new();
+    let candidates = super::read_progress::scan_candidates(
+        &store,
+        &profile.join("practice-openings-target.json"),
+        "wanted",
+        &keys,
+    )
+    .unwrap();
+    assert!(candidates.is_empty());
+}
+
+#[test]
+fn candidate_choice_branches_prefer_content_then_overlap_and_keep_first_on_tie() {
+    let candidate =
+        |name: &str, matches_content: bool, overlap: usize| super::read_progress::Candidate {
+            path: PathBuf::from(name),
+            progress: RepertoireProgress::default(),
+            matches_content,
+            overlap,
+        };
+    let chosen = super::read_progress::pick_candidate(vec![
+        candidate("a", false, 9),
+        candidate("b", true, 0),
+        candidate("c", true, 5),
+    ])
+    .unwrap();
+    assert_eq!(chosen.path, PathBuf::from("c"));
+    let overlap = super::read_progress::pick_candidate(vec![
+        candidate("a", false, 2),
+        candidate("b", false, 2),
+    ])
+    .unwrap();
+    assert_eq!(overlap.path, PathBuf::from("a"));
+    let single = super::read_progress::pick_candidate(vec![candidate("x", false, 1)]).unwrap();
+    assert_eq!(single.path, PathBuf::from("x"));
+    assert!(super::read_progress::pick_candidate(Vec::new()).is_none());
+}
+
+#[test]
+fn adopting_onto_a_directory_target_reports_backup_error() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir_all(&profile).unwrap();
+    let store = FilePracticeStore::new(&profile);
+    let rep = Repertoire::from_pgn("1. e4 *", Color::White);
+    let mut progress = RepertoireProgress::new();
+    progress.sync(rep.cards(), T0);
+    let old = write_pgn(dir.path(), "old.pgn", "1. e4 *");
+    store.save_progress(&old, "1. e4 *", &progress).unwrap();
+    let target = profile.join("occupied-dir");
+    fs::create_dir(&target).unwrap();
+    let result = super::read_progress::adopt_other_file(
+        &store,
+        &target,
+        "1. e4 *",
+        &[rep.cards()[0].key.clone()],
+    );
+    assert!(matches!(result, Err(PracticeError::Backup { .. })));
+}
+
+#[test]
+fn a_poisoned_store_lock_is_recovered() {
+    let dir = tempdir().unwrap();
+    let store = FilePracticeStore::new(dir.path());
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = store.lock();
+        panic!("poison");
+    }));
+    assert!(poisoned.is_err());
+    let _guard = store.lock();
 }

@@ -144,25 +144,6 @@ pub struct ReviewRequest {
     pub options: ReviewOptions,
 }
 
-impl ReviewRequest {
-    /// Creates a review request from its parts.
-    pub fn new(
-        tree: GameTree,
-        revision: Revision,
-        engine: ReviewEngine,
-        limit: ReviewLimit,
-        options: ReviewOptions,
-    ) -> Self {
-        Self {
-            tree,
-            revision,
-            engine,
-            limit,
-            options,
-        }
-    }
-}
-
 /// Result of loading remembered review settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewSettingsLoad {
@@ -186,13 +167,13 @@ pub struct ReviewSettings {
 impl ReviewSettings {
     /// Builds a request from stored settings and a game snapshot.
     pub fn request(&self, tree: GameTree, revision: Revision) -> ReviewRequest {
-        ReviewRequest::new(
+        ReviewRequest {
             tree,
             revision,
-            self.engine.clone(),
-            self.limit,
-            self.options,
-        )
+            engine: self.engine.clone(),
+            limit: self.limit,
+            options: self.options,
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 //! Per-repertoire progress, review scheduling and statistics.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 
 use kingfisher_domain::schedule_review::{
     CardState, ReviewCard, ReviewGrade, ReviewItem, Scheduler, Timestamp, new_card,
@@ -56,7 +56,7 @@ impl Default for DailyNewCount {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RepertoireProgress {
     /// Progress by card position key.
-    pub cards: BTreeMap<PositionKey, CardProgress>,
+    pub cards: HashMap<PositionKey, CardProgress>,
     /// New-card count for the current day.
     pub daily: DailyNewCount,
 }

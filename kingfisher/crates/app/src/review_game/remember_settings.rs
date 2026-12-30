@@ -37,7 +37,7 @@ impl ReviewSettings {
             ReviewSettingName::EngineBinary,
             binary_replaced,
         );
-        let (options, options_replaced) = options_choice().read(store);
+        let (engine_options, options_replaced) = options_choice().read(store);
         record(
             &mut replaced,
             ReviewSettingName::EngineOptions,
@@ -45,50 +45,15 @@ impl ReviewSettings {
         );
         let (limit, limit_replaced) = limit_choice().read(store);
         record(&mut replaced, ReviewSettingName::Limit, limit_replaced);
-        let flags = [
-            (
-                ONLY_MISTAKES_KEY,
-                defaults.only_mark_mistakes,
-                ReviewSettingName::OnlyMarkMistakes,
-            ),
-            (
-                ADD_VARIATION_KEY,
-                defaults.add_better_variation,
-                ReviewSettingName::AddBetterVariation,
-            ),
-            (
-                ADD_EVALUATIONS_KEY,
-                defaults.add_evaluations,
-                ReviewSettingName::AddEvaluations,
-            ),
-            (
-                OVERWRITE_MARKS_KEY,
-                defaults.overwrite_earlier_marks,
-                ReviewSettingName::OverwriteEarlierMarks,
-            ),
-            (
-                COMPARE_WITH_BOOK_KEY,
-                defaults.compare_with_book,
-                ReviewSettingName::CompareWithBook,
-            ),
-        ];
-        let mut values = [false; 5];
-        for (slot, (key, default, name)) in flags.into_iter().enumerate() {
-            let (value, was_replaced) = flag_choice(key).read(store);
-            values[slot] = value.unwrap_or(default);
-            record(&mut replaced, name, was_replaced);
-        }
+        let review_options = load_flags(store, defaults, &mut replaced);
         ReviewSettingsLoad {
             settings: ReviewSettings {
-                engine: ReviewEngine { binary, options },
-                limit,
-                options: ReviewOptions {
-                    only_mark_mistakes: values[0],
-                    add_better_variation: values[1],
-                    add_evaluations: values[2],
-                    overwrite_earlier_marks: values[3],
-                    compare_with_book: values[4],
+                engine: ReviewEngine {
+                    binary,
+                    options: engine_options,
                 },
+                limit,
+                options: review_options,
             },
             replaced,
         }
@@ -103,18 +68,61 @@ impl ReviewSettings {
         binary_choice().write(store, &Some(self.engine.binary.clone()))?;
         options_choice().write(store, &self.engine.options)?;
         limit_choice().write(store, &self.limit)?;
-        let flags = [
-            (ONLY_MISTAKES_KEY, self.options.only_mark_mistakes),
-            (ADD_VARIATION_KEY, self.options.add_better_variation),
-            (ADD_EVALUATIONS_KEY, self.options.add_evaluations),
-            (OVERWRITE_MARKS_KEY, self.options.overwrite_earlier_marks),
-            (COMPARE_WITH_BOOK_KEY, self.options.compare_with_book),
-        ];
-        for (key, value) in flags {
-            flag_choice(key).write(store, &Some(value))?;
-        }
-        Ok(())
+        save_flags(store, self.options)
     }
+}
+
+fn load_flags(
+    store: &dyn ChoiceStore,
+    defaults: ReviewOptions,
+    replaced: &mut Vec<ReviewSettingName>,
+) -> ReviewOptions {
+    let mut load = |key: &'static str, default: bool, name: ReviewSettingName| {
+        let (value, was_replaced) = flag_choice(key).read(store);
+        record(replaced, name, was_replaced);
+        value.unwrap_or(default)
+    };
+    ReviewOptions {
+        only_mark_mistakes: load(
+            ONLY_MISTAKES_KEY,
+            defaults.only_mark_mistakes,
+            ReviewSettingName::OnlyMarkMistakes,
+        ),
+        add_better_variation: load(
+            ADD_VARIATION_KEY,
+            defaults.add_better_variation,
+            ReviewSettingName::AddBetterVariation,
+        ),
+        add_evaluations: load(
+            ADD_EVALUATIONS_KEY,
+            defaults.add_evaluations,
+            ReviewSettingName::AddEvaluations,
+        ),
+        overwrite_earlier_marks: load(
+            OVERWRITE_MARKS_KEY,
+            defaults.overwrite_earlier_marks,
+            ReviewSettingName::OverwriteEarlierMarks,
+        ),
+        compare_with_book: load(
+            COMPARE_WITH_BOOK_KEY,
+            defaults.compare_with_book,
+            ReviewSettingName::CompareWithBook,
+        ),
+    }
+}
+
+fn save_flags(store: &dyn ChoiceStore, options: ReviewOptions) -> Result<(), StoreError> {
+    let flags = [
+        (ONLY_MISTAKES_KEY, options.only_mark_mistakes),
+        (ADD_VARIATION_KEY, options.add_better_variation),
+        (ADD_EVALUATIONS_KEY, options.add_evaluations),
+        (OVERWRITE_MARKS_KEY, options.overwrite_earlier_marks),
+        (COMPARE_WITH_BOOK_KEY, options.compare_with_book),
+    ];
+    for (key, value) in flags {
+        flag_choice(key).write(store, &Some(value))?;
+    }
+    Ok(())
 }
 
 fn record(replaced: &mut Vec<ReviewSettingName>, name: ReviewSettingName, was_replaced: bool) {

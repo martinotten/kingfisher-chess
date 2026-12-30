@@ -66,17 +66,8 @@ impl OpenedRepertoire {
     }
 
     /// Starts a session with a copy of the opened repertoire and progress.
-    pub fn start_session(
-        &self,
-        options: SessionOptions,
-        now: Timestamp,
-    ) -> PracticeSession {
-        PracticeSession::start(
-            self.repertoire.clone(),
-            self.progress.clone(),
-            options,
-            now,
-        )
+    pub fn start_session(&self, options: SessionOptions, now: Timestamp) -> PracticeSession {
+        PracticeSession::start(self.repertoire.clone(), self.progress.clone(), options, now)
     }
 
     /// Stores `progress` for this repertoire under its path.

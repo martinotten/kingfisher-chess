@@ -9,9 +9,9 @@ use kingfisher_app::practice_openings::{
     PositionKey, PracticeError, PracticeNotice, ProgressLoad, RepertoireProgress,
 };
 
+use super::FilePracticeStore;
 use super::encode_file::{Decoded, content_hash, decode, is_progress_file_name, progress_path};
 use super::move_aside::{Reason, quarantine};
-use super::FilePracticeStore;
 
 pub(super) fn load(
     store: &FilePracticeStore,
@@ -63,14 +63,14 @@ fn read_existing(target: &Path, bytes: &[u8]) -> Result<ProgressLoad, PracticeEr
     }
 }
 
-struct Candidate {
-    path: PathBuf,
-    progress: RepertoireProgress,
-    matches_content: bool,
-    overlap: usize,
+pub(super) struct Candidate {
+    pub(super) path: PathBuf,
+    pub(super) progress: RepertoireProgress,
+    pub(super) matches_content: bool,
+    pub(super) overlap: usize,
 }
 
-fn adopt_other_file(
+pub(super) fn adopt_other_file(
     store: &FilePracticeStore,
     target: &Path,
     wanted_content: &str,
@@ -108,7 +108,7 @@ fn adopt_other_file(
     })
 }
 
-fn scan_candidates(
+pub(super) fn scan_candidates(
     store: &FilePracticeStore,
     target: &Path,
     wanted_content: &str,
@@ -152,7 +152,7 @@ fn scan_candidates(
     Ok(candidates)
 }
 
-fn pick_candidate(candidates: Vec<Candidate>) -> Option<Candidate> {
+pub(super) fn pick_candidate(candidates: Vec<Candidate>) -> Option<Candidate> {
     let mut best: Option<Candidate> = None;
     for candidate in candidates {
         let replace = match &best {

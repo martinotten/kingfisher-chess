@@ -49,8 +49,7 @@ pub(super) fn build_evaluation(
     raw_lines: &BTreeMap<u16, SearchLine>,
     end: &BestMove,
 ) -> Result<PositionEvaluation, ReviewFailure> {
-    let has_moves = !position.legal_moves().is_empty();
-    validate_best_move(position, end, has_moves)?;
+    validate_best_move(position, end)?;
     let mut lines: Vec<EvaluatedLine> = raw_lines
         .values()
         .filter_map(|line| validate_line(position, line))
@@ -62,13 +61,8 @@ pub(super) fn build_evaluation(
     Ok(PositionEvaluation { lines })
 }
 
-fn validate_best_move(
-    position: &Chess,
-    end: &BestMove,
-    has_moves: bool,
-) -> Result<(), ReviewFailure> {
+fn validate_best_move(position: &Chess, end: &BestMove) -> Result<(), ReviewFailure> {
     match end {
-        BestMove::None if !has_moves => Ok(()),
         BestMove::Move(mv) if position.is_legal(*mv) => Ok(()),
         _ => Err(ReviewFailure::InvalidEvaluation),
     }
@@ -83,9 +77,7 @@ fn validate_line(position: &Chess, line: &SearchLine) -> Option<EvaluatedLine> {
             break;
         }
         let san = SanPlus::from_move(current.clone(), *mv).to_string();
-        let Ok(next) = current.clone().play(*mv) else {
-            break;
-        };
+        let next = current.clone().play(*mv).unwrap_or(current.clone());
         moves.push(*mv);
         sans.push(san);
         current = next;

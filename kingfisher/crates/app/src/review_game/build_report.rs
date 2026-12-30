@@ -11,7 +11,7 @@ use kingfisher_domain::rate_moves::{
     Accuracy, Centipawns, ChartMode, ChartSeries, GamePhase, GameRating, INITIAL_EVAL, MoveContext,
     MoveQuality, RankedMove, RatedMove, build_chart_series, judge_move, rate_game, rate_move,
 };
-use shakmaty::{Chess, Color};
+use shakmaty::{Chess, Color, Position};
 
 use super::describe_review::ReviewRequest;
 use super::error::ReviewError;
@@ -132,8 +132,14 @@ pub(super) fn build_report(
         .compare_with_book
         .then(|| find_opening_exit(data))
         .flatten();
-    let edits =
-        super::build_edits::build_edits(request, data, analyses, &scored.moves, opening_left);
+    let input = super::build_edits::EditInput {
+        request,
+        data,
+        analyses,
+        moves: &scored.moves,
+        opening_left,
+    };
+    let edits = super::build_edits::build_edits(&input);
     GameReport {
         revision: request.revision,
         rating: scored.rating,
@@ -150,14 +156,26 @@ pub(super) fn build_partial(
     data: &MainlineData,
     analyses: &BTreeMap<usize, PositionEvaluation>,
 ) -> PartialReview {
-    let scored = score_game(data, analyses);
+    let (moves, glyphs) = prepare_moves(data, analyses);
+    let starting = starting_score(analyses);
+    let rated = build_rated(data, analyses, &moves, &glyphs);
     PartialReview {
-        rating: scored.rating,
-        moves: scored.moves,
+        rating: rate_game(&rated, starting),
+        moves,
     }
 }
 
-fn score_game(data: &MainlineData, analyses: &BTreeMap<usize, PositionEvaluation>) -> ScoredGame {
+fn starting_score(analyses: &BTreeMap<usize, PositionEvaluation>) -> Score {
+    analyses
+        .get(&0)
+        .and_then(PositionEvaluation::top_score)
+        .unwrap_or(INITIAL_EVAL)
+}
+
+fn prepare_moves(
+    data: &MainlineData,
+    analyses: &BTreeMap<usize, PositionEvaluation>,
+) -> (Vec<MoveReport>, Vec<Vec<Glyph>>) {
     let count = data.move_count();
     let mut moves = Vec::with_capacity(count);
     let mut glyphs: Vec<Vec<Glyph>> = Vec::with_capacity(count);
@@ -166,21 +184,35 @@ fn score_game(data: &MainlineData, analyses: &BTreeMap<usize, PositionEvaluation
         glyphs.push(quality.map(|item| vec![item.glyph()]).unwrap_or_default());
         moves.push(report);
     }
-    let starting = analyses
-        .get(&0)
-        .and_then(PositionEvaluation::top_score)
-        .unwrap_or(INITIAL_EVAL);
-    let rated: Vec<RatedMove<'_>> = (0..count)
-        .map(|index| RatedMove {
-            side: moves[index].side,
-            score: moves[index].score_after,
+    (moves, glyphs)
+}
+
+fn build_rated<'a>(
+    data: &'a MainlineData,
+    analyses: &BTreeMap<usize, PositionEvaluation>,
+    moves: &[MoveReport],
+    glyphs: &'a [Vec<Glyph>],
+) -> Vec<RatedMove<'a>> {
+    moves
+        .iter()
+        .zip(glyphs.iter())
+        .enumerate()
+        .map(|(index, (report, glyph))| RatedMove {
+            side: report.side,
+            score: report.score_after,
             wdl: analyses
                 .get(&(index + 1))
                 .and_then(PositionEvaluation::top_wdl),
-            glyphs: glyphs[index].as_slice(),
+            glyphs: glyph.as_slice(),
             position: data.positions.get(index + 1),
         })
-        .collect();
+        .collect()
+}
+
+fn score_game(data: &MainlineData, analyses: &BTreeMap<usize, PositionEvaluation>) -> ScoredGame {
+    let (mut moves, glyphs) = prepare_moves(data, analyses);
+    let starting = starting_score(analyses);
+    let rated = build_rated(data, analyses, &moves, &glyphs);
     let rating = rate_game(&rated, starting);
     let chart = build_chart_series(&rated, ChartMode::Cp);
     let phases = build_phases(&chart, &rated, analyses);
@@ -200,9 +232,7 @@ fn describe_move(
     analyses: &BTreeMap<usize, PositionEvaluation>,
     index: usize,
 ) -> (MoveReport, Option<MoveQuality>) {
-    let Some(side) = data.mover(index) else {
-        return (empty_move(data, index), None);
-    };
+    let side = data.mover(index).unwrap_or(Color::White);
     let node = data
         .nodes
         .get(index + 1)
@@ -222,16 +252,11 @@ fn describe_move(
         (Some(previous), Some(current)) => rate_move(previous, current, side),
         _ => None,
     };
-    let quality = if is_null {
-        None
-    } else {
-        judge_position_move(data, analyses, index, side, &san)
-    };
     let (accuracy, centipawn_loss) = match rating {
         Some(rating) => (Some(rating.accuracy), Some(rating.centipawn_loss)),
         None => (None, None),
     };
-    let report = MoveReport {
+    let mut report = MoveReport {
         node,
         side,
         san,
@@ -239,40 +264,23 @@ fn describe_move(
         score_before: before,
         score_after: after,
         best_move,
-        quality,
+        quality: None,
         accuracy,
         centipawn_loss,
         phase: GamePhase::Opening,
     };
-    (report, quality)
-}
-
-fn empty_move(data: &MainlineData, index: usize) -> MoveReport {
-    MoveReport {
-        node: data
-            .nodes
-            .get(index + 1)
-            .copied()
-            .unwrap_or_else(NodeId::root),
-        side: Color::White,
-        san: String::new(),
-        is_null: false,
-        score_before: None,
-        score_after: None,
-        best_move: None,
-        quality: None,
-        accuracy: None,
-        centipawn_loss: None,
-        phase: GamePhase::Opening,
+    if !is_null {
+        report.quality = judge_position_move(data, analyses, index, &report);
     }
+    let quality = report.quality;
+    (report, quality)
 }
 
 fn judge_position_move(
     data: &MainlineData,
     analyses: &BTreeMap<usize, PositionEvaluation>,
     index: usize,
-    side: Color,
-    san: &str,
+    report: &MoveReport,
 ) -> Option<MoveQuality> {
     let before = analyses.get(&index)?;
     let after = analyses.get(&(index + 1))?.top_score()?;
@@ -292,27 +300,30 @@ fn judge_position_move(
             san: line.sans.first().map(String::as_str),
         })
         .collect();
-    let sacrifice = is_sacrifice(
-        data.positions.get(index)?,
-        data.positions.get(index + 1)?,
-        side,
-    );
+    let sacrifice = is_sacrifice(data.positions.get(index + 1)?, report.side);
     let context = MoveContext {
         two_moves_ago,
         previous,
         current: after,
-        mover: side,
+        mover: report.side,
         previous_best: &ranked,
         sacrifice,
-        played_san: Some(san),
+        played_san: Some(&report.san),
     };
     judge_move(&context)
 }
 
-fn is_sacrifice(before: &Chess, after: &Chess, side: Color) -> bool {
-    let before = mover_material(before, side);
-    let after = mover_material(after, side);
-    before - after >= 2
+fn is_sacrifice(after_move: &Chess, side: Color) -> bool {
+    let before = mover_material(after_move, side);
+    let mut lowest = before;
+    for mv in after_move.legal_moves() {
+        if !mv.is_capture() {
+            continue;
+        }
+        let next = after_move.clone().play(mv).unwrap_or(after_move.clone());
+        lowest = lowest.min(mover_material(&next, side));
+    }
+    before - lowest >= 2
 }
 
 fn mover_material(position: &Chess, side: Color) -> i32 {

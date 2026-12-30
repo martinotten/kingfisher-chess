@@ -27,6 +27,16 @@ pub(super) enum ReviewEvent {
     Failed(ReviewFailure),
 }
 
+/// Everything one review job needs to search its missing positions.
+pub(super) struct ReviewJob {
+    pub(super) launcher: Arc<dyn EngineLauncher>,
+    pub(super) binary: EngineBinary,
+    pub(super) options: Vec<OptionValue>,
+    pub(super) limit: SearchLimit,
+    pub(super) data: MainlineData,
+    pub(super) targets: Vec<usize>,
+}
+
 enum SessionOutcome {
     Done,
     Cancelled,
@@ -35,25 +45,15 @@ enum SessionOutcome {
 
 /// Runs one engine session over the missing positions, last move first.
 pub(super) async fn run_review_job(
-    launcher: Arc<dyn EngineLauncher>,
-    binary: EngineBinary,
-    options: Vec<OptionValue>,
-    limit: SearchLimit,
-    data: MainlineData,
-    targets: Vec<usize>,
+    job: ReviewJob,
     cancel: Cancel,
     reporter: Reporter<ReviewEvent>,
 ) {
-    if targets.is_empty() {
+    if job.targets.is_empty() {
         reporter.report(ReviewEvent::Finished);
         return;
     }
-    let options = force_two_lines(options);
-    match run_session(
-        launcher, binary, options, limit, &data, targets, &cancel, &reporter,
-    )
-    .await
-    {
+    match run_session(job, &cancel, &reporter).await {
         SessionOutcome::Done => reporter.report(ReviewEvent::Finished),
         SessionOutcome::Failed(failure) => reporter.report(ReviewEvent::Failed(failure)),
         SessionOutcome::Cancelled => {}
@@ -71,26 +71,30 @@ fn force_two_lines(mut options: Vec<OptionValue>) -> Vec<OptionValue> {
 }
 
 async fn run_session(
-    launcher: Arc<dyn EngineLauncher>,
-    binary: EngineBinary,
-    options: Vec<OptionValue>,
-    limit: SearchLimit,
-    data: &MainlineData,
-    targets: Vec<usize>,
+    job: ReviewJob,
     cancel: &Cancel,
     reporter: &Reporter<ReviewEvent>,
 ) -> SessionOutcome {
-    let session = match launch(launcher, binary, cancel).await {
+    let session = match launch(job.launcher, job.binary, cancel).await {
         Launch::Ready(session) => session,
         Launch::Cancelled => return SessionOutcome::Cancelled,
         Launch::Failed(error) => return SessionOutcome::Failed(ReviewFailure::Engine(error)),
     };
     let mut session = session;
+    let options = force_two_lines(job.options);
     if let Some(outcome) = configure(&mut session, &options, cancel).await {
         close_session(session).await;
         return outcome;
     }
-    let outcome = search_all(&mut session, limit, data, targets, cancel, reporter).await;
+    let run = SearchRun {
+        session: &mut session,
+        limit: job.limit,
+        data: &job.data,
+        targets: job.targets,
+        cancel,
+        reporter,
+    };
+    let outcome = run.run().await;
     close_session(session).await;
     outcome
 }
@@ -113,12 +117,6 @@ async fn launch(
         _ = cancel.cancelled() => return Launch::Cancelled,
         result = &mut future => result,
     };
-    if cancel.is_cancelled() {
-        if let Ok(session) = result {
-            close_session(session).await;
-        }
-        return Launch::Cancelled;
-    }
     match result {
         Ok(session) => Launch::Ready(session),
         Err(error) => Launch::Failed(error),
@@ -144,39 +142,59 @@ async fn configure(
     }
 }
 
-async fn search_all(
-    session: &mut Box<dyn EngineSession>,
+struct SearchRun<'a> {
+    session: &'a mut Box<dyn EngineSession>,
     limit: SearchLimit,
-    data: &MainlineData,
+    data: &'a MainlineData,
     targets: Vec<usize>,
-    cancel: &Cancel,
-    reporter: &Reporter<ReviewEvent>,
-) -> SessionOutcome {
-    let multipv = two_lines();
-    for index in targets.into_iter().rev() {
-        if cancel.is_cancelled() {
-            return SessionOutcome::Cancelled;
+    cancel: &'a Cancel,
+    reporter: &'a Reporter<ReviewEvent>,
+}
+
+impl SearchRun<'_> {
+    async fn run(mut self) -> SessionOutcome {
+        let multipv = two_lines();
+        let targets = std::mem::take(&mut self.targets);
+        for index in targets.into_iter().rev() {
+            match self.search_position(index, multipv).await {
+                Ok(SearchStep::Continue) => {}
+                Ok(SearchStep::Cancelled) => return SessionOutcome::Cancelled,
+                Err(failure) => return SessionOutcome::Failed(failure),
+            }
         }
-        let Some(request) = data.search_request(index, limit, multipv) else {
-            return SessionOutcome::Failed(ReviewFailure::InvalidEvaluation);
-        };
-        let Some(position) = data.positions.get(index) else {
-            return SessionOutcome::Failed(ReviewFailure::InvalidEvaluation);
-        };
-        let result = search_one(session, request, cancel).await;
-        let evaluation = match result {
-            SearchResult::Cancelled => return SessionOutcome::Cancelled,
-            SearchResult::Failed(failure) => return SessionOutcome::Failed(failure),
+        SessionOutcome::Done
+    }
+
+    async fn search_position(
+        &mut self,
+        index: usize,
+        multipv: MultiPv,
+    ) -> Result<SearchStep, ReviewFailure> {
+        let request = self
+            .data
+            .search_request(index, self.limit, multipv)
+            .ok_or(ReviewFailure::InvalidEvaluation)?;
+        let position = self
+            .data
+            .positions
+            .get(index)
+            .ok_or(ReviewFailure::InvalidEvaluation)?;
+        let evaluation = match search_one(self.session, request, self.cancel).await {
+            SearchResult::Cancelled => return Ok(SearchStep::Cancelled),
+            SearchResult::Failed(failure) => return Err(failure),
             SearchResult::Completed { lines, end } => {
-                match build_evaluation(position, &lines, &end.best_move) {
-                    Ok(evaluation) => evaluation,
-                    Err(failure) => return SessionOutcome::Failed(failure),
-                }
+                build_evaluation(position, &lines, &end.best_move)?
             }
         };
-        reporter.report(ReviewEvent::Evaluated { index, evaluation });
+        self.reporter
+            .report(ReviewEvent::Evaluated { index, evaluation });
+        Ok(SearchStep::Continue)
     }
-    SessionOutcome::Done
+}
+
+enum SearchStep {
+    Continue,
+    Cancelled,
 }
 
 enum SearchResult {
@@ -212,16 +230,14 @@ async fn search_one(
             let lines = lock(&collected).clone();
             SearchResult::Completed { lines, end }
         }
-        Err(EngineError::Cancelled) if cancel.is_cancelled() => SearchResult::Cancelled,
         Err(error) => SearchResult::Failed(ReviewFailure::Engine(error)),
     }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Closes a session within a bounded time.

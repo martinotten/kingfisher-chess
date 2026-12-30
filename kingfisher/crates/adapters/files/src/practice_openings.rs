@@ -43,10 +43,9 @@ impl FilePracticeStore {
     }
 
     pub(super) fn lock(&self) -> MutexGuard<'_, ()> {
-        match self.lock.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        }
+        self.lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

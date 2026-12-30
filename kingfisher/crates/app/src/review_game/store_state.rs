@@ -130,10 +130,9 @@ impl SharedState {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        match self.state.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        }
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn touch(&self, state: &mut State) {
@@ -182,9 +181,6 @@ impl SharedState {
             .copied()
             .filter(|index| !state.analyses.contains_key(index))
             .collect();
-        if missing.is_empty() {
-            return None;
-        }
         state.generation = state.generation.wrapping_add(1);
         state.status = ReviewStatus::Running;
         state.report = None;
@@ -201,9 +197,12 @@ impl SharedState {
         match event {
             ReviewEvent::Evaluated { index, evaluation } => {
                 state.analyses.insert(index, evaluation);
-                if let Some(data) = state.data.as_ref() {
-                    state.partial = build_partial(data, &state.analyses);
-                }
+                state.partial = state
+                    .data
+                    .as_ref()
+                    .map_or_else(PartialReview::default, |data| {
+                        build_partial(data, &state.analyses)
+                    });
                 self.touch(&mut state);
             }
             ReviewEvent::Finished => {
@@ -231,10 +230,10 @@ impl SharedState {
         if state.generation != generation || state.status != ReviewStatus::Running {
             return;
         }
-        state.status = match end {
-            Some(JobEnd::Failed) => ReviewStatus::Failed(ReviewFailure::JobFailed),
-            Some(JobEnd::Completed) => ReviewStatus::Failed(ReviewFailure::JobFailed),
-            None => ReviewStatus::Cancelled,
+        state.status = if end == Some(JobEnd::Failed) {
+            ReviewStatus::Failed(ReviewFailure::JobFailed)
+        } else {
+            ReviewStatus::Cancelled
         };
         self.touch(&mut state);
     }

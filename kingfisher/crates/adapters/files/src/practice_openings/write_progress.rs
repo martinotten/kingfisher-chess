@@ -32,13 +32,9 @@ pub(super) fn save(
 fn map_write_error(path: &Path, error: WriteError) -> PracticeError {
     match error {
         WriteError::ReadOnly => PracticeError::ReadOnly(path.to_path_buf()),
-        WriteError::Io(source) => PracticeError::Write {
-            path: path.to_path_buf(),
-            source,
-        },
         other => PracticeError::Write {
             path: path.to_path_buf(),
-            source: io::Error::other(other.to_string()),
+            source: io::Error::other(other),
         },
     }
 }
