@@ -8,7 +8,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 mod calculate_interval;
-mod sample_random;
+mod generate_random;
 mod schedule_card;
 mod undo_review;
 

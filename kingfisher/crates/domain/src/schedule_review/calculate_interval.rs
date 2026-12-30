@@ -1,6 +1,6 @@
 //! Parameter initialization and interval calculations for FSRS.
 
-use super::sample_random::SeedRandom;
+use super::generate_random::SeedRandom;
 use super::{DECAY, ReviewGrade, ReviewParameters, Scheduler};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
