@@ -58,8 +58,7 @@ impl EnterMoveView {
         (circles, arrows)
     }
 
-    fn board_element(&self, cx: &mut gpui::Context<Self>, language: Language) -> Board {
-        let geometry = self.geometry();
+    fn board_element(&self, language: Language) -> Board {
         let position = self.machine.position();
         let mut board = Board::from_position(format!("{}-board", self.prefix), position)
             .side(self.side)
@@ -82,8 +81,6 @@ impl EnterMoveView {
                 .ghost(self.ghost_piece(position, origin));
         }
         board = board.label(self.board_label(language));
-        let _ = geometry;
-        let _ = cx;
         board
     }
 
@@ -134,7 +131,7 @@ impl EnterMoveView {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let geometry = self.geometry();
-        let board = self.board_element(cx, language).build_element(cx);
+        let board = self.board_element(language).build_element(cx);
         let probe = self.bounds_probe();
         let listener = self.global_move_listener(cx);
         let focus = self.focus_outline(self.focus_handle.is_focused(window), theme);

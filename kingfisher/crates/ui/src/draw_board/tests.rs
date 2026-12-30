@@ -299,7 +299,7 @@ async fn board_renders_pieces_highlight_positions_and_shapes(cx: &mut TestAppCon
             square("e2"),
             piece(Color::White, Role::Pawn),
         )));
-    let (view, visual) = cx.add_window_view(|_, cx| BoardView {
+    let (_view, visual) = cx.add_window_view(|_, cx| BoardView {
         board: cx.new(|_| board),
     });
     let piece = visual.debug_bounds("board-piece-e2").expect("e2 pawn");
@@ -313,7 +313,6 @@ async fn board_renders_pieces_highlight_positions_and_shapes(cx: &mut TestAppCon
         .update(|window, _| window.debug_a11y_tree_json())
         .expect("tree");
     assert!(tree.contains("Chess board"), "{tree}");
-    let _ = view;
 }
 
 #[gpui::test]

@@ -88,20 +88,24 @@ impl Dialog {
         window.focus_next(cx);
     }
 
+    /// Walks the tab order once. It ends when the focus leaves the dialog or
+    /// comes back to a control it has seen, so a lone dialog cannot loop forever.
     fn focus_last_inside(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus_handle, cx);
-        let mut last = self.focus_handle.clone();
-        for _ in 0..64 {
+        let mut visited = vec![self.focus_handle.clone()];
+        loop {
             window.focus_next(cx);
             let Some(focused) = window.focused(cx) else {
                 break;
             };
-            if focused == self.focus_handle || !self.focus_handle.contains(&focused, window) {
+            if visited.contains(&focused) || !self.focus_handle.contains(&focused, window) {
                 break;
             }
-            last = focused;
+            visited.push(focused);
         }
-        window.focus(&last, cx);
+        if let Some(last) = visited.last() {
+            window.focus(last, cx);
+        }
     }
 
     fn trap_tab(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {

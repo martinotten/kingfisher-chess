@@ -302,9 +302,10 @@ fn forward_global_move(
     position: Point<Pixels>,
     cx: &mut App,
 ) {
-    let _ = weak.upgrade().map(|entity| {
-        entity.update(cx, |view, cx| view.on_global_mouse_move(position, cx));
-    });
+    let Some(entity) = weak.upgrade() else {
+        return;
+    };
+    entity.update(cx, |view, cx| view.on_global_mouse_move(position, cx));
 }
 
 impl Focusable for EnterMoveView {
