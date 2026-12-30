@@ -217,3 +217,26 @@ content hash) detects foreign changes before the rename.
 | `enter_text` | shared | Text input with IME, selection, clipboard. |
 | `open_window` | composer | The window and what it shows. |
 | one view module per app flow | flow | – |
+
+### Who owns what on screen
+
+- `open_window` owns one `Workspace` entity: the `Tabs` of `arrange_tabs`, the running jobs of each tab
+  and the services `desktop` passes in. It is the only place where flows meet: it routes a decision of
+  one flow (a tab wants to close) to another (ask, save, close).
+- A flow's view never owns the game or the tab. It gets an **access**: a small struct of closures made
+  by the composer, `read(&App) -> Option<R>` and `update(&mut App) -> Option<R>`, that finds the state
+  of its tab or returns `None` when the tab is gone. The view observes the owner and redraws on notify.
+- What a view needs from outside its flow it reports as an event of its own enum
+  (`EditGameEvent::PositionChanged`). It never calls another flow's view.
+- I/O runs in three steps: take a request from the state (UI thread, no I/O), run it as a job, put the
+  result back (UI thread, checked against the revision). No view and no composer waits for a job.
+- A long list (moves of a long game, games of a database) builds elements only for visible rows.
+- Every command has a name, a default key and one `Command` entry in the module that runs it; menus,
+  buttons, tooltips and the key list read the same entry.
+
+### Layout of a game tab
+
+Tab bar on top; below it the board on the left with the evaluation bar and both players' names, and one
+panel on the right with the moves and, under it, the live analysis. The board takes the height that is
+left and stays square. Under 900 px width the panel moves below the board. All parts are reachable by
+F6 / Shift+F6, every control by Tab.
