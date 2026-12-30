@@ -57,14 +57,20 @@ impl EditGameView {
         cx.notify();
     }
 
+    /// Takes the changed comment text of the open editor, closing the editor without applying it.
+    pub fn take_pending_comment(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(kingfisher_domain::game_tree::NodeId, String)> {
+        let edit = self.comment.take()?;
+        let text = edit.input.read(cx).text();
+        cx.notify();
+        (text != edit.initial).then_some((edit.node, text))
+    }
+
     /// Applies pending comment text to the node it belongs to without needing focus.
     pub fn finish_comment(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = self.comment.take() else {
-            return;
-        };
-        let text = edit.input.read(cx).text();
-        if text != edit.initial {
-            let node = edit.node;
+        if let Some((node, text)) = self.take_pending_comment(cx) {
             self.update_result(cx, |game| {
                 game.apply(Edit::SetComment {
                     node,
@@ -72,8 +78,6 @@ impl EditGameView {
                 })
                 .map(|_| ())
             });
-        } else {
-            cx.notify();
         }
     }
 

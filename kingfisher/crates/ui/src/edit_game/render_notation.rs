@@ -2,7 +2,7 @@
 
 use gpui::{Context, Div, Stateful, div, list, prelude::*, px};
 
-use super::{CommandId, EditGameView, GameSnapshot};
+use super::{CommandId, EditGameView};
 use crate::apply_theme::{Button, ButtonKind, Theme, panel_header};
 use crate::report_problem::{Notice, render_notice};
 use crate::translate_text::{Language, tr};
@@ -16,14 +16,10 @@ const TOOLBAR: [CommandId; 5] = [
 ];
 
 impl EditGameView {
-    pub(crate) fn render_notation_panel(
-        &self,
-        snapshot: &GameSnapshot,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    pub(crate) fn render_notation_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let language = Language::current(cx);
         let theme = Theme::current(cx);
-        let header = self.render_notation_header(snapshot, language, cx);
+        let header = self.render_notation_header(language, cx);
         let rows = cx.processor(|view, index: usize, _, cx| view.render_notation_item(index, cx));
         let list = div()
             .id("edit-notation-list-box")
@@ -60,18 +56,9 @@ impl EditGameView {
         panel
     }
 
-    fn render_notation_header(
-        &self,
-        snapshot: &GameSnapshot,
-        language: Language,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn render_notation_header(&self, language: Language, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
-        let title = if snapshot.saved_revision == Some(snapshot.revision) {
-            tr!(language, "edit.notation.header")
-        } else {
-            tr!(language, "edit.notation.header.unsaved")
-        };
+        let title = tr!(language, "edit.notation.header");
         let mut toolbar = div()
             .flex()
             .flex_row()

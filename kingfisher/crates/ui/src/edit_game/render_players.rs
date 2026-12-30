@@ -64,9 +64,17 @@ fn advantage_text(points: MaterialPoints) -> i32 {
     points.0.abs()
 }
 
-fn captured_div(balance: &MaterialBalance, player: Color, style: &PlayerStyle) -> Stateful<Div> {
+fn captured_div(
+    balance: &MaterialBalance,
+    player: Color,
+    style: &PlayerStyle,
+) -> Option<Stateful<Div>> {
     let theme = style.theme;
     let display = select_material_display(balance, player, MaterialView::Captured);
+    let roles = material_pieces(&display);
+    if roles.is_empty() && display.label.is_none() {
+        return None;
+    }
     let opponent = match player {
         Color::White => Color::Black,
         Color::Black => Color::White,
@@ -79,7 +87,7 @@ fn captured_div(balance: &MaterialBalance, player: Color, style: &PlayerStyle) -
         .px(px(2.0))
         .rounded(px(theme.radius.xs))
         .bg(theme.palette.board_light);
-    for role in material_pieces(&display) {
+    for role in roles {
         pieces = pieces.child(
             img(gpui::ImageSource::Image(piece_image(Piece {
                 color: opponent,
@@ -88,8 +96,10 @@ fn captured_div(balance: &MaterialBalance, player: Color, style: &PlayerStyle) -
             .size(px(15.0)),
         );
     }
+    let debug_id = format!("edit-material-captured-{}", color_name(player));
     let mut row = div()
         .id("edit-material-captured")
+        .debug_selector(move || debug_id)
         .flex()
         .items_center()
         .gap(px(theme.spacing.xs))
@@ -105,7 +115,7 @@ fn captured_div(balance: &MaterialBalance, player: Color, style: &PlayerStyle) -
                 .child(format!("+{}", advantage_text(points))),
         );
     }
-    row
+    Some(row)
 }
 
 fn player_label(language: Language, name: &str, rating: Option<&str>) -> String {
@@ -167,7 +177,7 @@ fn player_row(
         .w_full()
         .min_w_0()
         .child(identity)
-        .child(captured_div(&balance, color, style))
+        .children(captured_div(&balance, color, style))
 }
 
 fn color_name(color: Color) -> &'static str {
@@ -189,5 +199,34 @@ impl EditGameView {
             language: Language::current(cx),
         };
         player_row(&snapshot.tree, snapshot.position(), color, &style)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn material_roles_and_advantage_are_exact() {
+        let display = MaterialDisplay {
+            pawns: 2,
+            knights: 1,
+            bishops: 0,
+            rooks: 0,
+            queens: 1,
+            label: Some(MaterialPoints(14)),
+        };
+        assert_eq!(
+            material_pieces(&display),
+            vec![
+                ChessRole::Pawn,
+                ChessRole::Pawn,
+                ChessRole::Knight,
+                ChessRole::Queen
+            ]
+        );
+        assert_eq!(advantage_text(MaterialPoints(14)), 14);
+        assert_eq!(advantage_text(MaterialPoints(1)), 1);
+        assert_eq!(advantage_text(MaterialPoints(0)), 0);
     }
 }
