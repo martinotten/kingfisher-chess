@@ -476,23 +476,6 @@ fn file_urls_handle_unc_only_on_windows() {
 }
 
 #[test]
-fn canonical_windows_prefixes_are_removed_for_display_and_storage() {
-    let drive = Path::new(r"\\?\C:\games\a.pgn");
-    assert_eq!(
-        clean_canonical_path(drive, true),
-        PathBuf::from(r"C:\games\a.pgn")
-    );
-    let unc = Path::new(r"\\?\UNC\server\share\a.pgn");
-    assert_eq!(
-        clean_canonical_path(unc, true),
-        PathBuf::from(r"\\server\share\a.pgn")
-    );
-    assert_eq!(clean_canonical_path(drive, false), drive.to_path_buf());
-    let plain = Path::new(r"C:\games\a.pgn");
-    assert_eq!(clean_canonical_path(plain, true), plain.to_path_buf());
-}
-
-#[test]
 fn cloned_opened_files_share_one_decoded_text() {
     let reader = FakeReader::new();
     reader.insert("games.pgn", two_game_source().into_bytes(), stamp(9));

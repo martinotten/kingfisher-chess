@@ -1,7 +1,7 @@
+use std::cell::Cell;
 use std::fs::{self, File};
 use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -24,7 +24,10 @@ use super::send_trash::{SystemTrash, TrashFailure, TrashSender};
 use super::*;
 use crate::write_atomically::{Expected, WriteError, read_with_stamp};
 
-static COUNT_CALLS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Per thread, because the tests run in parallel.
+    static COUNT_CALLS: Cell<usize> = const { Cell::new(0) };
+}
 
 fn shelf(root: &Path) -> DiskShelf {
     DiskShelf::new(root).unwrap()
@@ -63,7 +66,7 @@ fn count_lines(reader: &mut dyn BufRead) -> io::Result<u64> {
 }
 
 fn count_marked(reader: &mut dyn BufRead) -> io::Result<u64> {
-    COUNT_CALLS.fetch_add(1, Ordering::SeqCst);
+    COUNT_CALLS.set(COUNT_CALLS.get() + 1);
     count_lines(reader)
 }
 
@@ -341,7 +344,7 @@ fn count_games_streams_and_caches_by_size_and_modification_time() {
     let root = temp.path();
     fs::write(root.join("game.pgn"), "GAME\nGAME").unwrap();
     let shelf = shelf(root);
-    COUNT_CALLS.store(0, Ordering::SeqCst);
+    COUNT_CALLS.set(0);
     assert_eq!(
         shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
         2
@@ -350,13 +353,13 @@ fn count_games_streams_and_caches_by_size_and_modification_time() {
         shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
         2
     );
-    assert_eq!(COUNT_CALLS.load(Ordering::SeqCst), 1);
+    assert_eq!(COUNT_CALLS.get(), 1);
     fs::write(root.join("game.pgn"), "GAME\nGAME\nGAME").unwrap();
     assert_eq!(
         shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
         3
     );
-    assert_eq!(COUNT_CALLS.load(Ordering::SeqCst), 2);
+    assert_eq!(COUNT_CALLS.get(), 2);
 }
 
 #[test]
@@ -366,7 +369,7 @@ fn count_games_recounts_when_only_modification_time_changes() {
     let path = root.join("game.pgn");
     fs::write(&path, "GAME").unwrap();
     let shelf = shelf(root);
-    COUNT_CALLS.store(0, Ordering::SeqCst);
+    COUNT_CALLS.set(0);
     assert_eq!(
         shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
         1
@@ -380,7 +383,7 @@ fn count_games_recounts_when_only_modification_time_changes() {
         shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
         0
     );
-    assert_eq!(COUNT_CALLS.load(Ordering::SeqCst), 2);
+    assert_eq!(COUNT_CALLS.get(), 2);
 }
 
 #[test]
