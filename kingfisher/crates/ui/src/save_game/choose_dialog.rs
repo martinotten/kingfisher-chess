@@ -15,6 +15,8 @@ pub struct DialogChoice {
     pub label: String,
     /// Visual weight of the button.
     pub kind: ButtonKind,
+    /// Optional sentence explaining what this choice does.
+    pub description: String,
 }
 
 /// What a decision dialog shows.
@@ -26,6 +28,8 @@ pub struct DialogSpec {
     pub message: String,
     /// Choices in display order.
     pub choices: Vec<DialogChoice>,
+    /// Choice that receives focus when the dialog opens.
+    pub preferred: Option<&'static str>,
 }
 
 impl DialogSpec {
@@ -34,12 +38,37 @@ impl DialogSpec {
             title,
             message,
             choices,
+            preferred: None,
         }
+    }
+
+    fn preferred(mut self, id: &'static str) -> Self {
+        self.preferred = Some(id);
+        self
     }
 }
 
 fn choice(id: &'static str, label: String, kind: ButtonKind) -> DialogChoice {
-    DialogChoice { id, label, kind }
+    DialogChoice {
+        id,
+        label,
+        kind,
+        description: String::new(),
+    }
+}
+
+fn explained(
+    id: &'static str,
+    label: String,
+    kind: ButtonKind,
+    description: String,
+) -> DialogChoice {
+    DialogChoice {
+        id,
+        label,
+        kind,
+        description,
+    }
 }
 
 fn cancel_choice(language: Language) -> DialogChoice {
@@ -89,21 +118,31 @@ pub fn save_error_spec(language: Language, error: &SaveGameError) -> DialogSpec 
 
 fn changed_spec(language: Language, title: String, path: &std::path::Path) -> DialogSpec {
     let message = tr_args!(language, "save.error.changed", "path" => path.to_string_lossy());
-    let overwrite = choice(
+    let overwrite = explained(
         "overwrite",
         tr!(language, "save.overwrite").to_owned(),
         ButtonKind::Danger,
+        tr!(language, "save.choice.overwrite").to_owned(),
     );
-    let reload = choice(
+    let reload = explained(
         "reload",
         tr!(language, "save.reload").to_owned(),
         ButtonKind::Secondary,
+        tr!(language, "save.choice.reload").to_owned(),
     );
-    DialogSpec::new(
-        title,
-        message,
-        vec![overwrite, reload, cancel_choice(language)],
-    )
+    let save_as = explained(
+        "save_as",
+        tr!(language, "save.save_as").to_owned(),
+        ButtonKind::Primary,
+        tr!(language, "save.choice.save_as").to_owned(),
+    );
+    let cancel = explained(
+        "cancel",
+        tr!(language, "common.cancel").to_owned(),
+        ButtonKind::Quiet,
+        tr!(language, "save.choice.cancel").to_owned(),
+    );
+    DialogSpec::new(title, message, vec![overwrite, reload, save_as, cancel]).preferred("save_as")
 }
 
 fn read_only_spec(language: Language, title: String, path: &std::path::Path) -> DialogSpec {
@@ -239,10 +278,11 @@ pub fn close_tab_spec(language: Language, tab_title: &str, issue: Option<&TabIss
 pub fn quit_spec(language: Language, count: usize, has_issue: bool) -> DialogSpec {
     let title = tr!(language, "close.quit.title").to_owned();
     let number = count.to_string();
-    let message = if has_issue {
-        tr_args!(language, "close.quit.issue", "count" => number)
-    } else {
-        tr_args!(language, "close.quit.unsaved", "count" => number)
+    let message = match (has_issue, count == 1) {
+        (true, true) => tr!(language, "close.quit.issue_one").to_owned(),
+        (true, false) => tr_args!(language, "close.quit.issue", "count" => number),
+        (false, true) => tr!(language, "close.quit.unsaved_one").to_owned(),
+        (false, false) => tr_args!(language, "close.quit.unsaved", "count" => number),
     };
     let save_all = choice(
         "save_all",
@@ -259,4 +299,21 @@ pub fn quit_spec(language: Language, count: usize, has_issue: bool) -> DialogSpe
         message,
         vec![save_all, discard_all, cancel_choice(language)],
     )
+}
+
+/// Builds the dialog when the session could not be written while quitting.
+pub fn session_write_failed_spec(language: Language, detail: &str) -> DialogSpec {
+    let title = tr!(language, "close.quit.title").to_owned();
+    let message = tr_args!(language, "session.error.write_quit", "detail" => detail.to_owned());
+    let quit = choice(
+        "quit_anyway",
+        tr!(language, "close.quit_anyway").to_owned(),
+        ButtonKind::Danger,
+    );
+    let retry = choice(
+        "retry",
+        tr!(language, "close.try_again").to_owned(),
+        ButtonKind::Primary,
+    );
+    DialogSpec::new(title, message, vec![quit, retry, cancel_choice(language)]).preferred("retry")
 }

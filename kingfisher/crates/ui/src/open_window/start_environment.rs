@@ -12,6 +12,8 @@ use kingfisher_app::analyse_position::{
 use kingfisher_app::open_game::{GameFileReader, OpenGameError};
 use kingfisher_app::remember_choice::ChoiceStore;
 use kingfisher_app::restore_session::SessionFilePort;
+use kingfisher_app::run_engine::{EngineBinary, EngineError};
+use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::{SaveFilePort, SaveService};
 
 /// The files and arguments passed when the window starts.
@@ -68,10 +70,10 @@ pub trait PromptPaths: Send + Sync {
     ) -> BoxFuture<'static, Result<Option<PathBuf>, PromptError>>;
 }
 
-/// Runs blocking jobs off the UI thread. Jobs with the same key replace each other.
+/// Runs blocking jobs off the UI thread.
 pub trait SpawnJobs: Send + Sync {
-    /// Runs `work` on the job runtime under `key`.
-    fn spawn_blocking(&self, key: u64, work: Box<dyn FnOnce() + Send + 'static>);
+    /// Runs `work` on the job runtime and drops its handle when the work finishes.
+    fn spawn_blocking(&self, work: Box<dyn FnOnce() + Send + 'static>);
 }
 
 /// The visible control surface of one tab's live analysis.
@@ -120,6 +122,12 @@ pub trait StartAnalysis: Send + Sync {
     ) -> Result<Box<dyn AnalysisControl>, AnalyseError>;
 }
 
+/// Checks that a selected file is a UCI engine and reports its name.
+pub trait ProbeEngine: Send + Sync {
+    /// Runs the UCI handshake and returns the name from `id name`.
+    fn probe(&self, binary: &EngineBinary, cancel: Cancel) -> Result<String, EngineError>;
+}
+
 /// A problem found while preparing stored files before the window opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartupProblem {
@@ -149,6 +157,8 @@ pub struct Services {
     pub prompts: Arc<dyn PromptPaths>,
     /// Starts live engine analysis.
     pub analysis: Arc<dyn StartAnalysis>,
+    /// Checks candidate engine binaries before adding them to the list.
+    pub engine_probe: Arc<dyn ProbeEngine>,
     /// Monotonic elapsed time for debounces.
     pub clock: Arc<dyn Fn() -> Duration + Send + Sync>,
     /// Shared per-file save queue.

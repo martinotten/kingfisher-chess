@@ -1,22 +1,32 @@
-use std::collections::{BTreeMap, HashSet, VecDeque};
+#![allow(
+    clippy::cognitive_complexity,
+    clippy::too_many_lines,
+    reason = "workspace routes exercise several focus contexts in one window"
+)]
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use gpui::{App, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{
+    App, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle,
+};
 use kingfisher_app::analyse_position::{
     AnalyseError, AnalysisSnapshot, EngineAnalysis, EngineConfig, EngineId, EngineStatus,
     PositionPath, ShownLines,
 };
+use kingfisher_app::install_engine::{INSTALLED_ENGINES_KEY, InstalledEngines, stable_engine_id};
 use kingfisher_app::locate_game::FileStamp;
 use kingfisher_app::open_game::{FileBytes, GameFileReader, OpenGameError};
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore, StoreError};
 use kingfisher_app::restore_session::{
     FileMeta, QuarantineReason, RestoreSessionError, SessionFilePort,
 };
-use kingfisher_app::run_engine::{MultiPv, ScoreBound, SearchLine};
+use kingfisher_app::run_engine::{EngineBinary, EngineError, MultiPv, ScoreBound, SearchLine};
+use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::{
     PlanExpectation, ReadFile, SaveFilePort, SaveGameError, SavePlan, WrittenFile,
 };
@@ -25,7 +35,8 @@ use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Move, Position};
 
 use super::start_environment::{
-    Launch, NewPathPrompt, PromptError, PromptPaths, Services, SpawnJobs, StartAnalysis,
+    Launch, NewPathPrompt, ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs,
+    StartAnalysis,
 };
 use super::{AnalysisControl, Workspace, open_window};
 use crate::apply_theme::{ThemeSettings, apply_theme};
@@ -320,6 +331,7 @@ fn backup_name(state: &mut MemState, suffix: &str) -> PathBuf {
 #[derive(Default)]
 struct QueueJobs {
     queue: Mutex<VecDeque<Box<dyn FnOnce() + Send>>>,
+    drop_next: AtomicBool,
 }
 
 impl QueueJobs {
@@ -340,11 +352,46 @@ impl QueueJobs {
     fn run_one(&self) {
         assert!(self.run_next(), "expected a queued job");
     }
+
+    fn drop_next_job(&self) {
+        self.drop_next.store(true, Ordering::SeqCst);
+    }
 }
 
 impl SpawnJobs for QueueJobs {
-    fn spawn_blocking(&self, _key: u64, work: Box<dyn FnOnce() + Send + 'static>) {
+    fn spawn_blocking(&self, work: Box<dyn FnOnce() + Send + 'static>) {
+        if self.drop_next.swap(false, Ordering::SeqCst) {
+            drop(work);
+            return;
+        }
         lock(&self.queue).push_back(work);
+    }
+}
+
+#[derive(Default)]
+struct FakeProbe {
+    results: Mutex<HashMap<PathBuf, Result<String, EngineError>>>,
+    calls: Mutex<Vec<PathBuf>>,
+}
+
+impl FakeProbe {
+    fn set(&self, path: &Path, result: Result<&str, EngineError>) {
+        lock(&self.results).insert(path.to_path_buf(), result.map(str::to_owned));
+    }
+}
+
+impl ProbeEngine for FakeProbe {
+    fn probe(&self, binary: &EngineBinary, _cancel: Cancel) -> Result<String, EngineError> {
+        lock(&self.calls).push(binary.path.clone());
+        if let Some(result) = lock(&self.results).get(&binary.path) {
+            return result.clone();
+        }
+        let name = binary
+            .path
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or("Engine");
+        Ok(name.to_owned())
     }
 }
 
@@ -522,6 +569,7 @@ impl StartAnalysis for FakeAnalysis {
             .iter()
             .map(|config| EngineAnalysis {
                 id: config.id.clone(),
+                name: config.name.clone(),
                 settings: config.settings.clone(),
                 enabled: false,
                 status: EngineStatus::Off,
@@ -547,12 +595,14 @@ impl StartAnalysis for FakeAnalysis {
 
 struct Clock {
     elapsed: Arc<Mutex<Duration>>,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Clock {
     fn new() -> Self {
         Self {
             elapsed: Arc::new(Mutex::new(Duration::ZERO)),
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 
@@ -560,9 +610,17 @@ impl Clock {
         *lock(&self.elapsed) += amount;
     }
 
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
     fn closure(&self) -> Arc<dyn Fn() -> Duration + Send + Sync> {
         let elapsed = Arc::clone(&self.elapsed);
-        Arc::new(move || *lock(&elapsed))
+        let calls = Arc::clone(&self.calls);
+        Arc::new(move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            *lock(&elapsed)
+        })
     }
 }
 
@@ -571,6 +629,7 @@ struct Harness {
     jobs: Arc<QueueJobs>,
     prompts: Arc<FakePrompts>,
     analysis: Arc<FakeAnalysis>,
+    probe: Arc<FakeProbe>,
     choices: Arc<MemoryStore>,
     clock: Clock,
     dir: PathBuf,
@@ -588,6 +647,7 @@ impl Harness {
             jobs: Arc::new(QueueJobs::default()),
             prompts: Arc::new(FakePrompts::new()),
             analysis: Arc::new(FakeAnalysis::default()),
+            probe: Arc::new(FakeProbe::default()),
             choices: Arc::new(MemoryStore::new()),
             clock: Clock::new(),
             dir,
@@ -604,6 +664,7 @@ impl Harness {
             jobs: Arc::new(QueueJobs::default()),
             prompts: Arc::new(FakePrompts::new()),
             analysis: Arc::new(FakeAnalysis::default()),
+            probe: Arc::new(FakeProbe::default()),
             choices: Arc::clone(&self.choices),
             clock: Clock::new(),
             dir: self.dir.clone(),
@@ -626,6 +687,7 @@ impl Harness {
             jobs: Arc::clone(&self.jobs) as Arc<dyn SpawnJobs>,
             prompts: Arc::clone(&self.prompts) as Arc<dyn PromptPaths>,
             analysis: Arc::clone(&self.analysis) as Arc<dyn StartAnalysis>,
+            engine_probe: Arc::clone(&self.probe) as Arc<dyn ProbeEngine>,
             clock: self.clock.closure(),
             save_service: Arc::new(kingfisher_app::save_game::SaveService::new()),
             data_dir: self.dir.clone(),
@@ -797,7 +859,7 @@ async fn opening_one_game_path_opens_it_and_tracks_recent(cx: &mut TestAppContex
         tabs.iter()
             .any(|title| matches!(title, kingfisher_app::arrange_tabs::TabTitle::File { .. }))
     );
-    let recent = root.read_with(cx, |ws, _| ws.recent_entries.clone());
+    let recent = root.read_with(cx, |ws, _| ws.recent.entries.clone());
     assert_eq!(
         recent.first().map(|entry| entry.path.clone()),
         Some(path.clone())
@@ -996,7 +1058,7 @@ async fn open_two_games_of_same_file(
     settle(&mut visual, harness);
     click_debug(&mut visual, "start-open-file");
     settle(&mut visual, harness);
-    click_debug(&mut visual, "chooser-row-0");
+    choose_chooser_row(&mut visual, 0);
     settle(&mut visual, harness);
     let first = workspace_click(&handle, &mut visual, |ws, _| {
         ws.tabs.active().expect("first")
@@ -1007,13 +1069,19 @@ async fn open_two_games_of_same_file(
     click_debug(&mut visual, "toolbar-open");
     settle(&mut visual, harness);
     draw(&mut visual);
-    click_debug(&mut visual, "chooser-row-1");
+    choose_chooser_row(&mut visual, 1);
     settle(&mut visual, harness);
     let second = workspace_click(&handle, &mut visual, |ws, _| {
         ws.tabs.active().expect("second")
     });
     draw(&mut visual);
     (handle, visual, first, second)
+}
+
+fn choose_chooser_row(visual: &mut VisualTestContext, index: usize) {
+    let id: &'static str = Box::leak(format!("chooser-row-{index}").into_boxed_str());
+    click_debug(visual, id);
+    click_debug(visual, "chooser-open");
 }
 
 fn clear_problems(handle: &WindowHandle<Workspace>, visual: &mut VisualTestContext) {
@@ -1108,6 +1176,8 @@ async fn save_writes_changed_game_back_to_its_file_and_clears_mark(cx: &mut Test
     draw(&mut visual);
     let tree = a11y(&mut visual);
     assert!(tree.contains("•"));
+    assert!(tree.contains("Moves"));
+    assert!(!tree.contains("Moves · unsaved"));
     assert!(harness.fs.text(&path).unwrap().contains("e4"));
     click_debug(&mut visual, "toolbar-save");
     harness.jobs.run_one();
@@ -1120,6 +1190,9 @@ async fn save_writes_changed_game_back_to_its_file_and_clears_mark(cx: &mut Test
         ws.tabs.active_tab().map(|tab| tab.content().is_unsaved())
     });
     assert_eq!(unsaved, Some(false));
+    let clean_tree = a11y(&mut visual);
+    assert!(!clean_tree.contains("•"), "{clean_tree}");
+    assert!(!clean_tree.contains("unsaved"), "{clean_tree}");
     // Ctrl+S with nothing changed still runs a clean save.
     visual.simulate_keystrokes("ctrl-s");
     harness.jobs.run_one();
@@ -1318,7 +1391,7 @@ async fn utf16_file_changes_offer_save_as(cx: &mut TestAppContext) {
     settle(&mut visual, &harness);
     assert!(harness.fs.is_file(&new_path));
     let root = handle.root(cx).expect("root");
-    assert!(root.read_with(cx, |ws, _| ws.dialog.is_none()));
+    assert!(root.read_with(cx, |ws, _| ws.dialogs.dialog.is_none()));
 }
 
 #[gpui::test]
@@ -1363,7 +1436,8 @@ async fn closing_unsaved_file_or_new_tab_saves_then_closes(cx: &mut TestAppConte
     harness.jobs.run_one();
     settle(&mut visual, &harness);
     assert!(root.read_with(cx, |ws, _| ws.tabs.tab(saved_id).is_none()));
-    add_tab(&mut visual, &harness);
+    visual.simulate_keystrokes("ctrl-n");
+    settle(&mut visual, &harness);
     edit_active_tag(&handle, &mut visual);
     advance_ui(&mut visual);
     let new_id = root.read_with(cx, |ws, _| ws.tabs.active().expect("active"));
@@ -1571,6 +1645,10 @@ async fn auto_save_writes_after_debounce(cx: &mut TestAppContext) {
     harness.jobs.run_one();
     settle(&mut visual, &harness);
     assert_ne!(harness.fs.text(&path).unwrap(), before);
+    draw(&mut visual);
+    let tree = a11y(&mut visual);
+    assert!(!tree.contains("•"), "{tree}");
+    assert!(!tree.contains("unsaved"), "{tree}");
 }
 
 #[gpui::test]
@@ -1590,7 +1668,7 @@ async fn auto_save_setting_can_be_disabled_and_enabled_again(cx: &mut TestAppCon
         Some("false")
     );
     let root = handle.root(cx).expect("root");
-    assert!(!root.read_with(cx, |ws, _| ws.auto_save_setting.enabled));
+    assert!(!root.read_with(cx, |ws, _| ws.saving.auto_save_setting.enabled));
     let before = harness.fs.text(&path).unwrap();
     edit_glyph_with_keys(&mut visual);
     settle(&mut visual, &harness);
@@ -1823,16 +1901,15 @@ async fn quit_flush_failure_keeps_window_open_and_retries(cx: &mut TestAppContex
     pump_ui(&mut visual);
     assert_eq!(cx.windows().len(), 1);
     draw(&mut visual);
-    assert!(visual.debug_bounds("workspace-problem").is_some());
-    assert!(handle.root(cx).expect("root").read_with(cx, |ws, _| {
-        ws.problems
-            .iter()
-            .any(|p| p.message.contains("could not be saved"))
-    }));
+    assert!(visual.debug_bounds("decision-dialog").is_some());
+    let tree = a11y(&mut visual);
+    assert!(tree.contains("not be saved") || tree.contains("nicht gespeichert"));
+    assert!(tree.contains("Quit anyway"));
+    assert!(tree.contains("Try again"));
     harness.fs.fail_session_write(false);
-    assert!(!visual.simulate_close());
+    click_debug(&mut visual, "dialog-choice-retry");
     pump_ui(&mut visual);
-    harness.jobs.run_one();
+    settle(&mut visual, &harness);
     visual.run_until_parked();
     assert_eq!(cx.windows().len(), 0);
 }
@@ -1858,6 +1935,7 @@ async fn restore_reports_file_problems_and_missing_files_for_pending_tabs(cx: &m
         jobs: Arc::new(QueueJobs::default()),
         prompts: Arc::new(FakePrompts::new()),
         analysis: Arc::new(FakeAnalysis::default()),
+        probe: Arc::new(FakeProbe::default()),
         choices: Arc::clone(&harness.choices),
         clock: Clock::new(),
         dir: harness.dir.clone(),
@@ -1930,6 +2008,18 @@ async fn launch_messages_and_startup_problems_fill_the_notice_queue(cx: &mut Tes
     assert!(dismissed >= 5);
 }
 
+fn seed_installed_engines(harness: &Harness, engines: &[(&str, &str)]) {
+    let mut installed = InstalledEngines::default();
+    for (path, name) in engines {
+        installed
+            .add(EngineBinary::new(*path), name)
+            .expect("seed engine");
+    }
+    installed
+        .save(harness.choices.as_ref())
+        .expect("seed store");
+}
+
 fn open_empty_game(
     visual: &mut VisualTestContext,
     harness: &Harness,
@@ -1973,22 +2063,23 @@ async fn installing_an_engine_adds_it_to_the_stored_list_and_restarts_analysis(
     press_install(&handle, &mut visual, &harness);
     draw(&mut visual);
     assert_eq!(harness.analysis.starts(), 2);
+    let engine_id = stable_engine_id(Path::new("/engines/stockfish"));
     assert_eq!(
         harness.analysis.last_engine_ids(),
-        vec![EngineId::new("stockfish")]
+        vec![EngineId::new(engine_id.clone())]
     );
-    let stored = harness
-        .choices
-        .read(super::restore_session::ENGINES_KEY)
-        .expect("stored");
+    let stored = harness.choices.read(INSTALLED_ENGINES_KEY).expect("stored");
     assert!(stored.contains("/engines/stockfish"));
-    assert!(visual.debug_bounds("analysis-engine-stockfish").is_some());
-    click_debug(&mut visual, "analysis-switch-stockfish");
+    let card_id: &'static str = Box::leak(format!("analysis-engine-{engine_id}").into_boxed_str());
+    let switch_id: &'static str =
+        Box::leak(format!("analysis-switch-{engine_id}").into_boxed_str());
+    assert!(visual.debug_bounds(card_id).is_some());
+    click_debug(&mut visual, switch_id);
     settle(&mut visual, &harness);
     let snap = harness.analysis.last_snapshot().expect("snapshot");
     assert!(lock(&snap).engines[0].enabled);
     draw(&mut visual);
-    click_debug(&mut visual, "analysis-switch-stockfish");
+    click_debug(&mut visual, switch_id);
     settle(&mut visual, &harness);
     assert!(!lock(&snap).engines[0].enabled);
 }
@@ -2034,25 +2125,19 @@ async fn stored_engines_are_loaded_and_an_invalid_list_is_reset_with_a_report(
     cx: &mut TestAppContext,
 ) {
     let harness = Harness::new();
-    harness
-        .choices
-        .write(
-            super::restore_session::ENGINES_KEY,
-            r#"[{"path":"/engines/lc0","arguments":[]}]"#,
-        )
-        .expect("seed engine");
+    seed_installed_engines(&harness, &[("/engines/lc0", "Leela")]);
     let (handle, mut visual) = open_workspace(cx, harness.services()).await;
     settle(&mut visual, &harness);
     open_empty_game(&mut visual, &harness, &handle);
     assert_eq!(
         harness.analysis.last_engine_ids(),
-        vec![EngineId::new("lc0")]
+        vec![EngineId::new(stable_engine_id(Path::new("/engines/lc0")))]
     );
     // Invalid JSON resets to the default and reports the reset.
     let harness2 = Harness::new();
     harness2
         .choices
-        .write(super::restore_session::ENGINES_KEY, "\"broken\"")
+        .write(INSTALLED_ENGINES_KEY, "\"broken\"")
         .expect("seed broken engine list");
     let (handle2, mut visual2) = open_workspace(cx, harness2.services()).await;
     settle(&mut visual2, &harness2);
@@ -2070,7 +2155,7 @@ async fn stored_engines_are_loaded_and_an_invalid_list_is_reset_with_a_report(
 fn analyse_line(start: &Chess) -> SearchLine {
     let mut position = start.clone();
     let mut pv: Vec<Move> = Vec::new();
-    for text in ["e2e4", "e7e5"] {
+    for text in ["d2d4", "g8f6"] {
         let parsed: UciMove = text.parse().expect("uci");
         let mv = parsed.to_move(&position).expect("legal");
         let next = position.clone().play(mv).expect("play");
@@ -2096,13 +2181,7 @@ fn analyse_line(start: &Chess) -> SearchLine {
 #[gpui::test]
 async fn clicking_an_analysis_line_plays_moves_updates_eval_and_arrows(cx: &mut TestAppContext) {
     let harness = Harness::new();
-    harness
-        .choices
-        .write(
-            super::restore_session::ENGINES_KEY,
-            r#"[{"path":"/engines/stockfish","arguments":[]}]"#,
-        )
-        .expect("engine");
+    seed_installed_engines(&harness, &[("/engines/stockfish", "Stockfish 17.1")]);
     let path = prepare_single(&harness, "analyse.pgn");
     let (handle, mut visual) = open_file_workspace(cx, &harness, path).await;
     set_ready_analysis_line(&harness);
@@ -2114,12 +2193,20 @@ async fn clicking_an_analysis_line_plays_moves_updates_eval_and_arrows(cx: &mut 
     assert!(visual.debug_bounds("eval-bar").is_some());
     let root = handle.root(cx).expect("root");
     let score = root.read_with(cx, |ws, _| {
-        ws.active_analysis
+        ws.active
+            .analysis
             .as_ref()
             .and_then(|a| a.eval.read_with(cx, |bar, _| bar.score()))
     });
     assert_eq!(score, Some(Score::Centipawns(35)));
-    click_debug(&mut visual, "analysis-token-stockfish-0-1");
+    let token_id: &'static str = Box::leak(
+        format!(
+            "analysis-token-{}-0-1",
+            stable_engine_id(Path::new("/engines/stockfish"))
+        )
+        .into_boxed_str(),
+    );
+    click_debug(&mut visual, token_id);
     settle(&mut visual, &harness);
     let selected = root.read_with(cx, |ws, _| {
         ws.tabs
@@ -2128,6 +2215,17 @@ async fn clicking_an_analysis_line_plays_moves_updates_eval_and_arrows(cx: &mut 
             .map(|game| game.selected_path())
     });
     assert_eq!(selected, Some(vec![0, 0]));
+    // The whole line up to the clicked move is one undo step.
+    workspace_click(&handle, &mut visual, |ws, _| {
+        let id = ws.tabs.active().expect("active");
+        let game = ws
+            .tabs
+            .tab_mut(id)
+            .and_then(|tab| tab.content_mut().as_game_mut())
+            .expect("game");
+        assert!(game.undo());
+        assert_eq!(game.selected_path(), Vec::<usize>::new());
+    });
 }
 
 #[gpui::test]
@@ -2162,8 +2260,8 @@ async fn switching_tabs_or_closing_stops_the_analysis_and_start_failure_is_repor
     settle(&mut visual, &harness);
     assert_eq!(harness.analysis.starts(), 1);
     assert_eq!(harness.analysis.drop_count(), 0);
-    // Switching to another tab drops the old analysis (and its engine control).
-    click_debug(&mut visual, "tab-new");
+    // Switching to another game tab drops the old analysis (and its engine control).
+    visual.simulate_keystrokes("ctrl-n");
     settle(&mut visual, &harness);
     assert_eq!(harness.analysis.starts(), 2);
     assert_eq!(harness.analysis.drop_count(), 1);
@@ -2177,7 +2275,7 @@ async fn switching_tabs_or_closing_stops_the_analysis_and_start_failure_is_repor
     assert_eq!(harness.analysis.drop_count(), 2);
     // A failing analysis start is shown as a problem notice.
     harness.analysis.set_fail(true);
-    click_debug(&mut visual, "tab-new");
+    visual.simulate_keystrokes("ctrl-n");
     settle(&mut visual, &harness);
     draw(&mut visual);
     assert!(visual.debug_bounds("workspace-problem").is_some());
@@ -2324,7 +2422,9 @@ fn drag_first_tab_onto_second(
 }
 
 #[gpui::test]
-async fn dropping_two_hundred_files_shows_a_chooser_without_hanging(cx: &mut TestAppContext) {
+async fn dropping_two_hundred_single_game_files_opens_them_without_hanging(
+    cx: &mut TestAppContext,
+) {
     let harness = Harness::new();
     let mut paths = Vec::new();
     for index in 0..200 {
@@ -2338,15 +2438,14 @@ async fn dropping_two_hundred_files_shows_a_chooser_without_hanging(cx: &mut Tes
     workspace_click(&handle, &mut visual, move |ws, cx| ws.on_drop(&dropped, cx));
     settle(&mut visual, &harness);
     draw(&mut visual);
-    assert!(visual.debug_bounds("game-chooser").is_some());
-    assert!(visual.debug_bounds("chooser-row-0").is_some());
-    let tree = a11y(&mut visual);
-    assert!(tree.contains("Alice"));
-    assert!(!tree.contains("drop-199.pgn"));
-    visual.simulate_keystrokes("escape");
-    settle(&mut visual, &harness);
-    draw(&mut visual);
     assert!(visual.debug_bounds("game-chooser").is_none());
+    assert_eq!(
+        handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.tabs.len()),
+        201
+    );
 }
 
 #[gpui::test]
@@ -2362,7 +2461,7 @@ async fn file_deleted_between_listing_and_opening_is_reported(cx: &mut TestAppCo
     draw(&mut visual);
     assert!(visual.debug_bounds("game-chooser").is_some());
     harness.fs.remove(&path);
-    click_debug(&mut visual, "chooser-row-0");
+    choose_chooser_row(&mut visual, 0);
     settle(&mut visual, &harness);
     draw(&mut visual);
     assert!(visual.debug_bounds("workspace-problem").is_some());
@@ -2575,7 +2674,7 @@ async fn recent_files_load_show_and_missing_entries_are_reported(cx: &mut TestAp
     draw(&mut visual);
     let root = handle.root(cx).expect("root");
     assert!(visual.debug_bounds("start-recent-0").is_some());
-    assert!(!root.read_with(cx, |ws, _| ws.auto_save_setting.enabled));
+    assert!(!root.read_with(cx, |ws, _| ws.saving.auto_save_setting.enabled));
     click_debug(&mut visual, "start-recent-0");
     settle(&mut visual, &harness);
     draw(&mut visual);
@@ -2630,7 +2729,7 @@ async fn chooser_cancel_and_invalid_choice_are_ignored(cx: &mut TestAppContext) 
     click_debug(&mut visual, "start-open-file");
     settle(&mut visual, &harness);
     workspace_click(&handle, &mut visual, |ws, cx| {
-        ws.on_chooser_event(crate::open_game::ChooserEvent::Choose(99), cx);
+        ws.on_chooser_event(crate::open_game::ChooserEvent::Choose(vec![99]), cx);
     });
     settle(&mut visual, &harness);
     let root = handle.root(cx).expect("root");
@@ -2703,6 +2802,1688 @@ fn open_errors_translate_for_every_variant() {
     }
 }
 
+fn open_comment_and_type(visual: &mut VisualTestContext, text: &str) {
+    visual.simulate_keystrokes("right d");
+    visual.simulate_input(text);
+    visual.run_until_parked();
+}
+
+fn game_pgn(
+    handle: &WindowHandle<Workspace>,
+    cx: &mut TestAppContext,
+    tab_id: kingfisher_app::arrange_tabs::TabId,
+) -> String {
+    handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        ws.tabs
+            .tab(tab_id)
+            .and_then(|tab| tab.content().as_game())
+            .map(|game| game.pgn())
+            .unwrap_or_default()
+    })
+}
+
+#[gpui::test]
+async fn open_comments_are_finished_before_save_as_switch_close_reopen_quit_and_drop(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    let path = prepare_single(&harness, "comments.pgn");
+    let (handle, mut visual) = open_file_workspace(cx, &harness, path.clone()).await;
+    let file_id = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("file")
+    });
+
+    // Save
+    open_comment_and_type(&mut visual, "offen");
+    assert!(visual.debug_bounds("edit-comment-editor").is_some());
+    visual.simulate_keystrokes("ctrl-s");
+    pump_ui(&mut visual);
+    harness.jobs.run_one();
+    settle(&mut visual, &harness);
+    assert!(harness.fs.text(&path).unwrap().contains("offen"));
+    assert!(visual.debug_bounds("edit-comment-editor").is_none());
+
+    // Save as
+    visual.simulate_keystrokes("right d");
+    visual.simulate_input("gesichert");
+    visual.run_until_parked();
+    let destination = harness.path("comment-copy.pgn");
+    harness.prompts.push_new_path(Ok(Some(destination.clone())));
+    draw(&mut visual);
+    click_debug(&mut visual, "toolbar-save-as");
+    pump_ui(&mut visual);
+    harness.jobs.run_one();
+    settle(&mut visual, &harness);
+    assert!(harness.fs.text(&destination).unwrap().contains("gesichert"));
+    draw(&mut visual);
+    pump_ui(&mut visual);
+
+    // Switch tabs
+    visual.simulate_keystrokes("right d");
+    visual.simulate_input("wechsel");
+    visual.run_until_parked();
+    visual.simulate_keystrokes("ctrl-n");
+    settle(&mut visual, &harness);
+    assert!(game_pgn(&handle, cx, file_id).contains("wechsel"));
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.activate_tab(file_id, cx)
+    });
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    visual.simulate_keystrokes("right d");
+    visual.simulate_input("tabwechsel");
+    visual.run_until_parked();
+    visual.simulate_keystrokes("ctrl-tab");
+    settle(&mut visual, &harness);
+    assert!(game_pgn(&handle, cx, file_id).contains("tabwechsel"));
+
+    // Close and reopen
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.activate_tab(file_id, cx)
+    });
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    visual.simulate_keystrokes("right d");
+    visual.simulate_input("wieder");
+    visual.run_until_parked();
+    visual.simulate_keystrokes("ctrl-w");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("decision-dialog").is_some());
+    assert!(game_pgn(&handle, cx, file_id).contains("wieder"));
+    click_debug(&mut visual, "dialog-choice-discard");
+    settle(&mut visual, &harness);
+    visual.simulate_keystrokes("ctrl-shift-t");
+    settle(&mut visual, &harness);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        ws.tabs.tabs().iter().any(|tab| {
+            tab.content()
+                .as_game()
+                .is_some_and(|game| game.pgn().contains("wieder"))
+        })
+    }));
+
+    // Quit
+    let active = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("active")
+    });
+    draw(&mut visual);
+    visual.simulate_keystrokes("right d");
+    visual.simulate_input("beenden");
+    visual.run_until_parked();
+    assert!(!visual.simulate_close());
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("decision-dialog").is_some());
+    assert!(game_pgn(&handle, cx, active).contains("beenden"));
+    click_debug(&mut visual, "dialog-choice-cancel");
+    settle(&mut visual, &harness);
+
+    // Drop another file while a comment is open
+    let dropped = harness.path("dropped.pgn");
+    harness.fs.put(&dropped, PGN_ONE);
+    draw(&mut visual);
+    visual.simulate_keystrokes("right d");
+    visual.simulate_input("fallen");
+    visual.run_until_parked();
+    let paths = gpui::ExternalPaths([dropped].into_iter().collect());
+    workspace_click(&handle, &mut visual, move |ws, cx| ws.on_drop(&paths, cx));
+    settle(&mut visual, &harness);
+    assert!(game_pgn(&handle, cx, active).contains("fallen"));
+}
+
+#[gpui::test]
+async fn session_write_failure_can_be_cancelled_or_quit_anyway(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = prepare_single(&harness, "quit-cancel.pgn");
+    let (_handle, mut visual) = open_file_workspace(cx, &harness, path).await;
+    harness.fs.fail_session_write(true);
+    assert!(!visual.simulate_close());
+    pump_ui(&mut visual);
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("decision-dialog").is_some());
+    click_debug(&mut visual, "dialog-choice-cancel");
+    settle(&mut visual, &harness);
+    assert_eq!(cx.windows().len(), 1);
+    assert!(!visual.simulate_close());
+    pump_ui(&mut visual);
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    click_debug(&mut visual, "dialog-choice-quit_anyway");
+    settle(&mut visual, &harness);
+    assert_eq!(cx.windows().len(), 0);
+}
+
+#[gpui::test]
+async fn panicking_or_dropped_jobs_release_saving_counts_and_report_typed_failures(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    let path = prepare_single(&harness, "job-fail.pgn");
+    let (handle, mut visual) = open_file_workspace(cx, &harness, path).await;
+    let root = handle.root(cx).expect("root");
+    clear_problems(&handle, &mut visual);
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    harness.jobs.drop_next_job();
+    draw(&mut visual);
+    visual.simulate_keystrokes("ctrl-s");
+    pump_ui(&mut visual);
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(!root.read_with(cx, |ws, _| ws.saving.any_saving()));
+    assert!(root.read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+    draw(&mut visual);
+    visual.simulate_keystrokes("ctrl-w");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("decision-dialog").is_some());
+    click_debug(&mut visual, "dialog-choice-cancel");
+    settle(&mut visual, &harness);
+}
+
+#[gpui::test]
+async fn spawning_work_that_panics_still_calls_done_with_a_typed_failure(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    let seen = Arc::new(Mutex::new(None));
+    let target = Arc::clone(&seen);
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.spawn_job(
+            cx,
+            || -> () { panic!("test job panic") },
+            move |_, result, _| {
+                *lock(&target) = Some(result);
+            },
+        );
+    });
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(*lock(&seen), Some(Err(super::JobFailure::Panicked)));
+}
+
+#[gpui::test]
+async fn auto_save_job_panic_clears_saving_and_pauses_retries(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = prepare_single(&harness, "auto-panic.pgn");
+    let (handle, mut visual) = open_file_workspace(cx, &harness, path).await;
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    harness.jobs.drop_next_job();
+    harness.clock.advance(Duration::from_millis(1100));
+    workspace_click(&handle, &mut visual, |ws, cx| ws.tick_auto_save(cx));
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    let root = handle.root(cx).expect("root");
+    assert!(!root.read_with(cx, |ws, _| ws.saving.any_saving()));
+    assert!(root.read_with(cx, |ws, _| {
+        ws.saving.auto_savers.values().all(|auto| auto.is_paused())
+    }));
+    assert!(root.read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+}
+
+#[gpui::test]
+async fn recent_files_are_updated_immediately_and_written_in_order(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let first = harness.path("first-recent.pgn");
+    let second = harness.path("second-recent.pgn");
+    harness.fs.put(&first, PGN_ONE);
+    harness.fs.put(&second, PGN_TWO);
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let dropped = gpui::ExternalPaths([first.clone(), second.clone()].into_iter().collect());
+    workspace_click(&handle, &mut visual, move |ws, cx| ws.on_drop(&dropped, cx));
+    harness.jobs.run_one();
+    visual.run_until_parked();
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    let root = handle.root(cx).expect("root");
+    let entries = root.read_with(cx, |ws, _| {
+        ws.recent
+            .entries
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(entries, vec![second.clone(), first.clone()]);
+    assert!(
+        harness
+            .choices
+            .read(kingfisher_app::open_game::RECENT_KEY)
+            .is_none()
+    );
+    while harness
+        .choices
+        .read(kingfisher_app::open_game::RECENT_KEY)
+        .is_none()
+    {
+        harness.jobs.run_one();
+        pump_ui(&mut visual);
+    }
+    let first_write = harness
+        .choices
+        .read(kingfisher_app::open_game::RECENT_KEY)
+        .expect("first recent write");
+    assert!(first_write.contains("first-recent.pgn"));
+    assert!(!first_write.contains("second-recent.pgn"));
+    while !harness
+        .choices
+        .read(kingfisher_app::open_game::RECENT_KEY)
+        .is_some_and(|value| value.contains("second-recent.pgn"))
+    {
+        harness.jobs.run_one();
+        pump_ui(&mut visual);
+    }
+    let final_write = harness
+        .choices
+        .read(kingfisher_app::open_game::RECENT_KEY)
+        .expect("second recent write");
+    let second_pos = final_write.find("second-recent.pgn").expect("second");
+    let first_pos = final_write.find("first-recent.pgn").expect("first");
+    assert!(second_pos < first_pos);
+    settle(&mut visual, &harness);
+}
+
+#[gpui::test]
+async fn idle_window_does_not_wake_the_clock_and_timers_follow_deadlines(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    let idle_calls = harness.clock.calls();
+    visual.executor().advance_clock(Duration::from_secs(5));
+    visual.run_until_parked();
+    assert_eq!(harness.clock.calls(), idle_calls);
+
+    let path = prepare_single(&harness, "deadline.pgn");
+    let (handle2, mut visual2) = open_file_workspace(cx, &harness, path.clone()).await;
+    edit_glyph_with_keys(&mut visual2);
+    settle(&mut visual2, &harness);
+    let calls = harness.clock.calls();
+    visual2.executor().advance_clock(Duration::from_millis(299));
+    visual2.run_until_parked();
+    assert_eq!(harness.clock.calls(), calls);
+    harness.clock.advance(Duration::from_millis(300));
+    visual2.executor().advance_clock(Duration::from_millis(1));
+    visual2.run_until_parked();
+    assert!(harness.clock.calls() > calls);
+    assert_eq!(harness.jobs.pending(), 1);
+    let before = harness.fs.text(&path).unwrap_or_default();
+    settle(&mut visual2, &harness);
+    assert_eq!(harness.fs.text(&path).unwrap_or_default(), before);
+    harness.clock.advance(Duration::from_millis(700));
+    visual2.executor().advance_clock(Duration::from_millis(700));
+    visual2.run_until_parked();
+    assert!(harness.jobs.pending() > 0);
+    settle(&mut visual2, &harness);
+    assert_ne!(harness.fs.text(&path).unwrap_or_default(), before);
+    drop((handle, handle2, visual));
+}
+
+#[gpui::test]
+async fn choosing_an_engine_rejects_non_uci_files_and_keeps_the_uci_name(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    open_empty_game(&mut visual, &harness, &handle);
+    let bad = PathBuf::from("/engines/not-uci.txt");
+    harness.probe.set(&bad, Err(EngineError::NotAnEngine));
+    harness.prompts.push_paths(Ok(Some(vec![bad])));
+    press_install(&handle, &mut visual, &harness);
+    draw(&mut visual);
+    assert_eq!(harness.analysis.starts(), 1);
+    assert!(
+        handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.engines.is_empty())
+    );
+    let tree = a11y(&mut visual);
+    assert!(tree.contains("not a UCI") || tree.contains("not be an engine"));
+    clear_problems(&handle, &mut visual);
+    let good = PathBuf::from("/engines/stockfish");
+    harness.probe.set(&good, Ok("Stockfish 17.1"));
+    harness.prompts.push_paths(Ok(Some(vec![good])));
+    press_install(&handle, &mut visual, &harness);
+    draw(&mut visual);
+    let snapshot = harness.analysis.last_snapshot().expect("snapshot");
+    assert_eq!(lock(&snapshot).engines[0].name, "Stockfish 17.1");
+    let tree = a11y(&mut visual);
+    assert!(tree.contains("Engine Stockfish 17.1"), "{tree}");
+}
+
+#[gpui::test]
+async fn restored_missing_engine_path_is_reported(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    seed_installed_engines(&harness, &[("/engines/gone", "Gone Engine")]);
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let message = handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .map(|problem| problem.message.clone())
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
+    assert!(message.contains("/engines/gone"), "{message}");
+}
+
+#[gpui::test]
+async fn ctrl_t_opens_start_and_global_shortcuts_work_from_every_focus(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    seed_installed_engines(&harness, &[("/engines/stockfish", "Stockfish 17.1")]);
+    let path = prepare_single(&harness, "shortcut.pgn");
+    let (handle, mut visual) = open_file_workspace(cx, &harness, path).await;
+    let root = handle.root(cx).expect("root");
+    let file_id = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("file")
+    });
+    draw(&mut visual);
+    // Move list focus: Ctrl+T opens a start tab.
+    visual.simulate_keystrokes("ctrl-t");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("start-page").is_some());
+    assert!(root.read_with(cx, |ws, _| {
+        matches!(
+            ws.tabs.active_tab().map(|tab| tab.title()),
+            Some(kingfisher_app::arrange_tabs::TabTitle::Start)
+        )
+    }));
+    // Start page focus: Ctrl+digit switches tabs, Ctrl+N starts a game.
+    let file_position = root.read_with(cx, |ws, _| {
+        ws.tabs
+            .tabs()
+            .iter()
+            .position(|tab| tab.id() == file_id)
+            .expect("file position")
+            + 1
+    });
+    let shortcut = format!("ctrl-{file_position}");
+    visual.simulate_keystrokes(&shortcut);
+    settle(&mut visual, &harness);
+    assert_eq!(root.read_with(cx, |ws, _| ws.tabs.active()), Some(file_id));
+    visual.simulate_keystrokes("ctrl-n");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let game_id = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("game")
+    });
+    assert_ne!(game_id, file_id);
+    // Board focus: click the board, then Ctrl+T opens a start tab.
+    let board = visual.debug_bounds("enter-move-hit").expect("board");
+    visual.simulate_click(board.center(), Modifiers::none());
+    pump_ui(&mut visual);
+    let list_focus = root.read_with(cx, |ws, cx| {
+        ws.active
+            .view
+            .as_ref()
+            .map(|(_, view)| view.read(cx).focus_handle(cx))
+            .expect("view focus")
+    });
+    let focused = handle
+        .update(&mut visual, |_, window, cx| window.focused(cx))
+        .expect("window");
+    assert_ne!(focused, Some(list_focus));
+    visual.simulate_keystrokes("ctrl-t");
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| {
+        matches!(
+            ws.tabs.active_tab().map(|tab| tab.title()),
+            Some(kingfisher_app::arrange_tabs::TabTitle::Start)
+        )
+    }));
+    // Analysis line focus: Ctrl+digit activates the file tab.
+    let shortcut = format!("ctrl-{file_position}");
+    visual.simulate_keystrokes(&shortcut);
+    settle(&mut visual, &harness);
+    set_ready_analysis_line(&harness);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.refresh_analysis(file_id, cx);
+    });
+    draw(&mut visual);
+    let token_id: &'static str = Box::leak(
+        format!(
+            "analysis-token-{}-0-1",
+            stable_engine_id(Path::new("/engines/stockfish"))
+        )
+        .into_boxed_str(),
+    );
+    let token = visual.debug_bounds(token_id).expect("token");
+    visual.simulate_click(token.center(), Modifiers::none());
+    pump_ui(&mut visual);
+    let line_focused = handle
+        .update(&mut visual, |ws, window, cx| {
+            ws.active
+                .analysis
+                .as_ref()
+                .is_some_and(|analysis| analysis.view.read(cx).line_focused(window, cx))
+        })
+        .expect("window");
+    assert!(line_focused);
+    visual.simulate_keystrokes("ctrl-t");
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| {
+        matches!(
+            ws.tabs.active_tab().map(|tab| tab.title()),
+            Some(kingfisher_app::arrange_tabs::TabTitle::Start)
+        )
+    }));
+    // Comment focus: Ctrl+S saves the finished comment from inside the text field.
+    let shortcut = format!("ctrl-{file_position}");
+    visual.simulate_keystrokes(&shortcut);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    open_comment_and_type(&mut visual, "fokus");
+    visual.simulate_keystrokes("ctrl-s");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(game_pgn(&handle, cx, file_id).contains("fokus"));
+    // Start page focus: Ctrl+N opens a game directly.
+    visual.simulate_keystrokes("ctrl-t");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    visual.simulate_keystrokes("ctrl-n");
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| {
+        matches!(
+            ws.tabs.active_tab().map(|tab| tab.title()),
+            Some(kingfisher_app::arrange_tabs::TabTitle::NewGame)
+        )
+    }));
+}
+
+#[gpui::test]
+async fn chooser_opens_single_files_directly_groups_others_filters_and_multiselects(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    let single = harness.path("single.pgn");
+    harness.fs.put(&single, PGN_ONE);
+    let multi_a = harness.path("multi-a.pgn");
+    let multi_a_text = "[Event \"Alpha Event\"]\n[White \"A1\"]\n[Black \"B1\"]\n[Date \"2020.01.02\"]\n[Result \"1-0\"]\n\n1. e4 *\n\n[Event \"Beta Event\"]\n[White \"A2\"]\n[Black \"B2\"]\n[Date \"2021.02.03\"]\n[Result \"0-1\"]\n\n1. d4 *\n\n";
+    harness.fs.put(&multi_a, multi_a_text);
+    let multi_b = harness.path("multi-b.pgn");
+    let multi_b_text = "[Event \"Gamma Event\"]\n[White \"C1\"]\n[Black \"D1\"]\n[Date \"2022.03.04\"]\n[Result \"1/2-1/2\"]\n\n1. c4 *\n\n[Event \"Delta Event\"]\n[White \"C2\"]\n[Black \"D2\"]\n[Date \"2023.04.05\"]\n[Result \"*\"]\n\n1. f4 *\n\n";
+    harness.fs.put(&multi_b, multi_b_text);
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    let paths = gpui::ExternalPaths(
+        [single.clone(), multi_a.clone(), multi_b.clone()]
+            .into_iter()
+            .collect(),
+    );
+    workspace_click(&handle, &mut visual, move |ws, cx| ws.on_drop(&paths, cx));
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let root = handle.root(cx).expect("root");
+    assert!(root.read_with(cx, |ws, _| ws.tabs.tabs().iter().any(|tab| {
+        tab.title()
+            == kingfisher_app::arrange_tabs::TabTitle::File {
+                path: single.clone(),
+                index: 0,
+            }
+    })));
+    assert!(visual.debug_bounds("game-chooser").is_some());
+    let tree = a11y(&mut visual);
+    assert!(tree.contains("multi-a.pgn") && tree.contains("multi-b.pgn"));
+    assert!(tree.contains("Alpha Event") && tree.contains("2020.01.02") && tree.contains("1-0"));
+    assert!(
+        tree.contains("Gamma Event") && tree.contains("2022.03.04") && tree.contains("1/2-1/2")
+    );
+    let chooser_paths: Vec<PathBuf> = root.read_with(cx, |ws, _| {
+        ws.chooser
+            .as_ref()
+            .map(|chooser| {
+                chooser
+                    .files
+                    .iter()
+                    .map(|file| file.path().clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    assert_eq!(chooser_paths, vec![multi_a.clone(), multi_b.clone()]);
+    let header = visual
+        .debug_bounds("chooser-group-0")
+        .expect("group heading");
+    visual.update(|window, cx| {
+        window.simulate_mouse_move(gpui::point(gpui::px(1000.0), gpui::px(1000.0)), cx)
+    });
+    draw(&mut visual);
+    visual.update(|window, cx| window.simulate_mouse_move(header.center(), cx));
+    draw(&mut visual);
+    assert!(
+        handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, cx| {
+                ws.chooser
+                    .as_ref()
+                    .and_then(|chooser| chooser.view.read(cx).hovered_path().map(str::to_owned))
+            })
+            .is_some()
+    );
+    assert!(visual.debug_bounds("chooser-path-tooltip").is_some());
+    let tree = a11y(&mut visual);
+    assert!(tree.contains(&multi_a.to_string_lossy().into_owned()));
+    visual.update(|window, cx| {
+        window.simulate_mouse_move(gpui::point(gpui::px(1000.0), gpui::px(1000.0)), cx)
+    });
+    draw(&mut visual);
+    assert!(visual.debug_bounds("chooser-path-tooltip").is_none());
+    // Select row 0 and Ctrl-click row 2, then open both.
+    let before = root.read_with(cx, |ws, _| ws.tabs.len());
+    let row0 = visual.debug_bounds("chooser-row-0").expect("row0");
+    visual.simulate_click(row0.center(), Modifiers::none());
+    pump_ui(&mut visual);
+    let row1 = visual.debug_bounds("chooser-row-1").expect("row1");
+    visual.simulate_click(
+        row1.center(),
+        Modifiers {
+            control: true,
+            ..Modifiers::none()
+        },
+    );
+    pump_ui(&mut visual);
+    click_debug(&mut visual, "chooser-open");
+    settle(&mut visual, &harness);
+    assert_eq!(root.read_with(cx, |ws, _| ws.tabs.len()), before + 2);
+    assert!(visual.debug_bounds("game-chooser").is_none());
+    // Open another multi-game file and select a Shift range.
+    harness.prompts.push_paths(Ok(Some(vec![multi_b.clone()])));
+    click_debug(&mut visual, "toolbar-open");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let before_range = root.read_with(cx, |ws, _| ws.tabs.len());
+    let again0 = visual.debug_bounds("chooser-row-0").expect("range row0");
+    visual.simulate_click(again0.center(), Modifiers::none());
+    pump_ui(&mut visual);
+    let again1 = visual.debug_bounds("chooser-row-1").expect("range row1");
+    visual.simulate_click(
+        again1.center(),
+        Modifiers {
+            shift: true,
+            ..Modifiers::none()
+        },
+    );
+    pump_ui(&mut visual);
+    click_debug(&mut visual, "chooser-open");
+    settle(&mut visual, &harness);
+    assert_eq!(root.read_with(cx, |ws, _| ws.tabs.len()), before_range + 2);
+}
+
+#[gpui::test]
+async fn chooser_filter_narrows_rows_and_enter_opens_the_match(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = harness.path("filter.pgn");
+    let text = format!("{PGN_ONE}\n{PGN_TWO}\n{PGN_ONE}");
+    harness.fs.put(&path, &text);
+    harness.prompts.push_paths(Ok(Some(vec![path])));
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "start-open-file");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    click_debug(&mut visual, "text-input-root");
+    visual.simulate_input("Carol");
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("chooser-row-0").is_none());
+    assert!(visual.debug_bounds("chooser-row-1").is_some());
+    let tree = a11y(&mut visual);
+    assert!(tree.contains("Carol") && !tree.contains("Alice"));
+    click_debug(&mut visual, "chooser-row-1");
+    click_debug(&mut visual, "chooser-open");
+    settle(&mut visual, &harness);
+    let index = handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        match ws.tabs.active_tab().map(|tab| tab.title()) {
+            Some(kingfisher_app::arrange_tabs::TabTitle::File { index, .. }) => index,
+            _ => 99,
+        }
+    });
+    assert_eq!(index, 1);
+}
+
+#[gpui::test]
+async fn conflict_dialog_describes_choices_focuses_save_as_and_uses_real_plurals(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    let path = prepare_single(&harness, "conflict.pgn");
+    let (handle, mut visual) = open_file_workspace(cx, &harness, path.clone()).await;
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    harness.fs.put(&path, PGN_TWO);
+    click_run(&mut visual, &harness, "toolbar-save");
+    let tree = a11y(&mut visual);
+    assert!(tree.contains("Save as…"));
+    assert!(tree.contains("Overwrites the file") || tree.contains("Überschreibt"));
+    assert!(tree.contains("Discards your changes") || tree.contains("Verwirft"));
+    assert!(tree.contains("Saves your game") || tree.contains("Speichert"));
+    let focused = handle.update(&mut visual, |ws, window, cx| {
+        let dialog = ws.decision_dialog.read(cx);
+        assert_eq!(dialog.preferred_choice(), Some("save_as"));
+        dialog.focus_handle(cx).is_focused(window)
+    });
+    assert!(focused.expect("window"));
+    visual.simulate_keystrokes("escape");
+    settle(&mut visual, &harness);
+    assert!(!visual.simulate_close());
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let tree = a11y(&mut visual);
+    assert!(
+        tree.contains("1 tab has") || tree.contains("1 Tab hat"),
+        "singular quit message missing: {tree}"
+    );
+    assert!(!tree.contains("1 tab(s)") && !tree.contains("1 Tab(s)"));
+    let _ = handle;
+}
+
+#[gpui::test]
+async fn remembered_window_bounds_are_saved_on_resize_and_used_on_restart(cx: &mut TestAppContext) {
+    use kingfisher_app::remember_window::{WINDOW_PLACEMENT_KEY, WindowPlacement};
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let initial_size = handle
+        .update(&mut visual, |_, window, _| {
+            window.window_bounds().get_bounds().size
+        })
+        .expect("window");
+    assert_eq!(
+        (
+            f32::from(initial_size.width),
+            f32::from(initial_size.height)
+        ),
+        (1280.0, 820.0)
+    );
+    cx.simulate_window_resize(handle.into(), gpui::size(gpui::px(1000.0), gpui::px(700.0)));
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    let stored = harness
+        .choices
+        .read(WINDOW_PLACEMENT_KEY)
+        .expect("stored placement");
+    let placement: WindowPlacement = serde_json::from_str(&stored).expect("placement json");
+    assert_eq!((placement.width, placement.height), (1000.0, 700.0));
+    let restarted = harness.restarted();
+    let (handle2, mut visual2) = open_workspace(cx, restarted.services()).await;
+    settle(&mut visual2, &restarted);
+    let reopened = handle2
+        .update(&mut visual2, |_, window, _| {
+            window.window_bounds().get_bounds().size
+        })
+        .expect("second window");
+    assert_eq!(
+        (f32::from(reopened.width), f32::from(reopened.height)),
+        (1000.0, 700.0)
+    );
+}
+
+#[gpui::test]
+async fn layout_at_960x640_gives_the_board_its_height_and_analysis_its_content_height(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    let path = prepare_single(&harness, "layout.pgn");
+    let (handle, mut visual) = open_file_workspace(cx, &harness, path).await;
+    cx.simulate_window_resize(handle.into(), gpui::size(gpui::px(960.0), gpui::px(640.0)));
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    let board = visual.debug_bounds("enter-move-hit").expect("board");
+    let panel = visual.debug_bounds("edit-notation-panel").expect("panel");
+    let analysis = visual
+        .debug_bounds("edit-analysis-slot")
+        .expect("analysis slot");
+    let empty = visual
+        .debug_bounds("analysis-no-engines")
+        .expect("empty analysis");
+    assert!(f32::from(board.size.width) >= 440.0, "{board:?}");
+    assert!((f32::from(board.size.width) - f32::from(board.size.height)).abs() <= 1.0);
+    assert!(f32::from(panel.size.width) >= 320.0, "{panel:?}");
+    assert!(f32::from(panel.size.height) > f32::from(analysis.size.height));
+    assert!(f32::from(empty.size.height) <= 48.0, "{empty:?}");
+}
+
+#[gpui::test]
+async fn remembered_off_screen_placement_falls_back_to_centered_default_size(
+    cx: &mut TestAppContext,
+) {
+    use kingfisher_app::remember_window::WINDOW_PLACEMENT_KEY;
+    let harness = Harness::new();
+    harness
+        .choices
+        .write(
+            WINDOW_PLACEMENT_KEY,
+            r#"{"x":50000,"y":50000,"width":600,"height":400,"maximized":false}"#,
+        )
+        .expect("seed placement");
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    let bounds = handle
+        .update(&mut visual, |_, window, _| {
+            window.window_bounds().get_bounds()
+        })
+        .expect("window");
+    assert_eq!(
+        (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+        (1280.0, 820.0)
+    );
+    assert!(f32::from(bounds.origin.x) < 50000.0);
+}
+
+#[gpui::test]
+async fn route_guards_cancel_prompts_and_empty_workspace_are_safe(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = prepare_single(&harness, "guards.pgn");
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let start_id = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("start")
+    });
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.save_active(false, cx);
+        ws.save_active(true, cx);
+        ws.reload_from_disk(start_id, super::SaveContinuation::Manual, cx);
+        ws.prompt_save_as_continuation(start_id, super::SaveContinuation::Manual, cx);
+        ws.begin_save_for_close(start_id, super::SaveContinuation::QuitSave, cx);
+        assert!(ws.tab_issue(start_id).is_none());
+        ws.handle_dialog_choice("cancel", cx);
+        ws.on_chooser_event(crate::open_game::ChooserEvent::Choose(vec![0]), cx);
+        ws.start_active_analysis(start_id, cx);
+    });
+    open_empty_game(&mut visual, &harness, &handle);
+    let game_id = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("game")
+    });
+    harness.prompts.push_new_path(Ok(None));
+    workspace_click(&handle, &mut visual, |ws, cx| ws.save_active(false, cx));
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    harness
+        .prompts
+        .push_new_path(Err("save dialog broke".to_owned()));
+    workspace_click(&handle, &mut visual, |ws, cx| ws.save_active(false, cx));
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("save dialog broke"))
+    }));
+    clear_problems(&handle, &mut visual);
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.reload_from_disk(game_id, super::SaveContinuation::Manual, cx);
+        ws.prompt_save_as_continuation(game_id, super::SaveContinuation::Manual, cx);
+    });
+    harness.prompts.push_new_path(Ok(None));
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.prompt_save_as_continuation(game_id, super::SaveContinuation::Manual, cx)
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    harness.prompts.push_new_path(Err("again broke".to_owned()));
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.prompt_save_as_continuation(game_id, super::SaveContinuation::Manual, cx)
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("again broke"))
+    }));
+    // Close both tabs to reach the empty workspace and inactive tab guards.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        let ids: Vec<_> = ws.tabs.tabs().iter().map(|tab| tab.id()).collect();
+        for id in ids {
+            ws.request_close_tab(id, Some(id), cx);
+        }
+    });
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let tree = a11y(&mut visual);
+    assert!(
+        tree.contains("No tab open") || tree.contains("Kein Tab"),
+        "{tree}"
+    );
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.save_active(false, cx);
+        ws.reload_from_disk(start_id, super::SaveContinuation::Manual, cx);
+        ws.prompt_save_as_continuation(start_id, super::SaveContinuation::Manual, cx);
+        ws.nudge_active_tab(-1, cx);
+        ws.next_tab(cx);
+        ws.previous_tab(cx);
+        ws.activate_position(0, cx);
+        ws.close_active_tab(cx);
+        ws.reorder_tab(start_id, 9, cx);
+        ws.refresh_active_view(cx);
+        ws.request_close_tab(start_id, None, cx);
+        ws.request_close_tab_again(start_id, cx);
+        ws.start_active_analysis(start_id, cx);
+        ws.activate_tab(start_id, cx);
+        ws.continue_quit_saves(cx);
+        ws.on_edit_event(
+            start_id,
+            crate::edit_game::EditGameEvent::ContentChanged,
+            cx,
+        );
+        ws.on_edit_event(
+            start_id,
+            crate::edit_game::EditGameEvent::PositionChanged,
+            cx,
+        );
+        ws.reload_active_game_view(cx);
+        ws.focus_active(cx);
+        ws.window_handle = None;
+        ws.focus_active(cx);
+        ws.show_loaded_game(start_id, cx);
+    });
+    settle(&mut visual, &harness);
+    let dropped = gpui::ExternalPaths(vec![path.clone()].into_iter().collect());
+    handle
+        .update(&mut visual, |ws, window, cx| {
+            ws.handle_drop(&dropped, window, cx)
+        })
+        .expect("window");
+    settle(&mut visual, &harness);
+    let title = workspace_click(&handle, &mut visual, move |ws, _| {
+        super::navigate_window::tab_display_name(ws, game_id, Language::English)
+    });
+    assert!(title.is_empty());
+    workspace_click(&handle, &mut visual, |ws, cx| ws.reopen_closed_tab(cx));
+    settle(&mut visual, &harness);
+}
+
+#[gpui::test]
+async fn reload_prompt_choice_and_close_flush_failures_are_reported(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = prepare_single(&harness, "reload-errors.pgn");
+    let (handle, mut visual) = open_file_workspace(cx, &harness, path.clone()).await;
+    let file_id = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("file")
+    });
+    let root = handle.root(cx).expect("root");
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.reload_from_disk(file_id, super::SaveContinuation::Manual, cx)
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+    clear_problems(&handle, &mut visual);
+    harness.fs.remove(&path);
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.reload_from_disk(file_id, super::SaveContinuation::Manual, cx)
+    });
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| !ws.problems.is_empty()));
+    clear_problems(&handle, &mut visual);
+    harness.fs.put(&path, PGN_ONE);
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.reload_from_disk(file_id, super::SaveContinuation::Manual, cx);
+        drop(ws.tabs.close_discard(file_id));
+    });
+    settle(&mut visual, &harness);
+    // Prompt cancel and failure for Save-as continuation.
+    let opened = kingfisher_app::open_game::open_file(harness.fs.as_ref(), &path)
+        .expect("file")
+        .open_game(0)
+        .expect("game");
+    let file_id2 = workspace_click(&handle, &mut visual, move |ws, cx| {
+        let _ = ws.open_loaded_game(opened, cx);
+        ws.tabs.active().expect("tab")
+    });
+    settle(&mut visual, &harness);
+    harness.prompts.push_new_path(Ok(None));
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.prompt_save_as_continuation(file_id2, super::SaveContinuation::Manual, cx)
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    harness.prompts.push_new_path(Err("path broken".to_owned()));
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.prompt_save_as_continuation(file_id2, super::SaveContinuation::Manual, cx)
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("path broken"))
+    }));
+    clear_problems(&handle, &mut visual);
+    // Unknown save dialog choice aborts safely.
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        let request = ws.build_in_place_request(file_id2).expect("request");
+        let question = super::SaveQuestion {
+            tab_id: file_id2,
+            request,
+            continuation: super::SaveContinuation::Manual,
+            error: kingfisher_app::save_game::SaveGameError::ReadOnly(path),
+        };
+        ws.handle_save_choice(question, "unknown-choice", cx);
+    });
+    // Dropped job while saving for quit clears quit saves.
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.dialogs.quit_running = true;
+        ws.dialogs.quit_queue.push_back(file_id2);
+        let request = ws.build_in_place_request(file_id2).expect("request");
+        ws.start_manual_save(
+            super::SaveTask {
+                tab_id: file_id2,
+                request,
+                continuation: super::SaveContinuation::QuitSave,
+            },
+            cx,
+        );
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| !ws.dialogs.quit_running));
+    // Quit flush job failure offers the session dialog.
+    harness.jobs.drop_next_job();
+    assert!(!visual.simulate_close());
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("decision-dialog").is_some());
+    click_debug(&mut visual, "dialog-choice-cancel");
+    settle(&mut visual, &harness);
+    // Quit-save loop skips closed, clean and pending tabs without flushing while saving.
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        let pending_id = ws
+            .tabs
+            .open_new(kingfisher_app::arrange_tabs::TabContent::pending(
+                kingfisher_app::arrange_tabs::PendingGame {
+                    pgn: "1. e4 *".to_owned(),
+                    origin: kingfisher_app::edit_game::GameOrigin::New,
+                    orientation: Default::default(),
+                    selected: Vec::new(),
+                    unsaved: true,
+                    issue: None,
+                },
+            ));
+        let clean_id = ws.tabs.active().expect("pending");
+        ws.saving.begin_saving(file_id2);
+        ws.dialogs.quit_running = true;
+        ws.dialogs.quit_queue = [file_id, clean_id, pending_id].into_iter().collect();
+        ws.continue_quit_saves(cx);
+        assert!(!ws.dialogs.quit_running);
+        ws.saving.finish_saving(file_id2);
+        let _ = ws.tab_issue(pending_id);
+        ws.tabs.close_discard(pending_id).ok();
+        ws.tabs.close_discard(clean_id).ok();
+        let _ = ws.tab_issue(pending_id);
+        let start_id = ws
+            .tabs
+            .tabs()
+            .iter()
+            .find(|tab| {
+                matches!(
+                    tab.content(),
+                    kingfisher_app::arrange_tabs::TabContent::Start
+                )
+            })
+            .map(|tab| tab.id())
+            .expect("start tab");
+        ws.activate_tab(start_id, cx);
+    });
+    settle(&mut visual, &harness);
+    // Close-tab save prompt cancel and error; pending issue for a restored tab.
+    open_empty_game(&mut visual, &harness, &handle);
+    let game_id = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("game")
+    });
+    edit_active_tag(&handle, &mut visual);
+    settle(&mut visual, &harness);
+    harness.prompts.push_new_path(Ok(None));
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.begin_save_for_close(game_id, super::SaveContinuation::Manual, cx)
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    harness
+        .prompts
+        .push_new_path(Err("close dialog broke".to_owned()));
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.begin_save_for_close(game_id, super::SaveContinuation::Manual, cx)
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("close dialog broke"))
+    }));
+    clear_problems(&handle, &mut visual);
+    // Pending closes: missing tab skip, dialog blocks further draining.
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.dialogs.pending_closes.clear();
+        ws.dialogs
+            .pending_closes
+            .push_back(super::PendingClose::Tab(game_id));
+        ws.drain_pending_closes(cx);
+        assert!(ws.dialogs.dialog.is_some());
+        ws.hide_decision_dialog(cx);
+        ws.dialogs
+            .pending_closes
+            .push_back(super::PendingClose::Tab(game_id));
+        ws.dialogs
+            .pending_closes
+            .push_back(super::PendingClose::Tab(game_id));
+        ws.dialogs
+            .push_pending_close(super::PendingClose::Tab(game_id));
+    });
+    // Quit flush with no window handle still completes without removing a window.
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.window_handle = None;
+        ws.begin_quit(cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(cx.windows().len(), 1);
+}
+
+#[cfg(unix)]
+#[gpui::test]
+async fn session_serialization_failure_is_reported_on_tick_and_quit(cx: &mut TestAppContext) {
+    use std::os::unix::ffi::OsStringExt;
+
+    let harness = Harness::new();
+    let bad = harness
+        .dir
+        .join(std::ffi::OsString::from_vec(b"bad\0name.pgn".to_vec()));
+    harness.fs.put(&bad, PGN_ONE);
+    harness.prompts.push_paths(Ok(Some(vec![bad.clone()])));
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "start-open-file");
+    settle(&mut visual, &harness);
+    harness.clock.advance(Duration::from_millis(400));
+    workspace_click(&handle, &mut visual, |ws, cx| ws.tick_session(cx));
+    settle(&mut visual, &harness);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("could not be saved"))
+    }));
+    assert!(!visual.simulate_close());
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("decision-dialog").is_some());
+    click_debug(&mut visual, "dialog-choice-quit_anyway");
+    settle(&mut visual, &harness);
+    assert_eq!(cx.windows().len(), 0);
+}
+
+#[gpui::test]
+async fn restore_and_session_job_failures_keep_the_window_usable(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    harness.jobs.drop_next_job();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    // Before the failed restore job finishes, scheduling a session is a no-op.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.schedule_session(cx);
+        ws.tick_session(cx);
+    });
+    settle(&mut visual, &harness);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+    clear_problems(&handle, &mut visual);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.dialogs.flush_after_quit = true;
+        ws.schedule_session(cx);
+        ws.tick_session(cx);
+        ws.dialogs.flush_after_quit = false;
+    });
+
+    let harness = Harness::new();
+    let path = prepare_single(&harness, "session-fail.pgn");
+    let (handle, mut visual) = open_file_workspace(cx, &harness, path).await;
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    harness.clock.advance(Duration::from_millis(400));
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| ws.tick_session(cx));
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+}
+
+#[gpui::test]
+async fn auto_save_skip_missing_and_decision_branches_are_safe(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = prepare_single(&harness, "autobranches.pgn");
+    let (handle, mut visual) = open_file_workspace(cx, &harness, path.clone()).await;
+    let file_id = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("file")
+    });
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| ws.set_auto_save(true, cx));
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+    clear_problems(&handle, &mut visual);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.set_auto_save(false, cx);
+        ws.schedule_auto_save(file_id, cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    workspace_click(&handle, &mut visual, |ws, cx| ws.set_auto_save(true, cx));
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+
+    // A tab with a manual save in flight is skipped by the auto-save tick.
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        let request = ws.build_in_place_request(file_id).expect("request");
+        ws.start_manual_save(
+            super::SaveTask {
+                tab_id: file_id,
+                request,
+                continuation: super::SaveContinuation::Manual,
+            },
+            cx,
+        );
+    });
+    harness.clock.advance(Duration::from_millis(1100));
+    workspace_click(&handle, &mut visual, |ws, cx| ws.tick_auto_save(cx));
+    assert_eq!(harness.jobs.pending(), 1);
+    settle(&mut visual, &harness);
+    clear_problems(&handle, &mut visual);
+
+    // Removing the tab's auto-saver after a successful job takes the missing-saver branch.
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.saving.auto_savers.remove(&file_id);
+        ws.saving.auto_inflight.remove(&file_id);
+        ws.schedule_auto_save(file_id, cx);
+    });
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    harness.clock.advance(Duration::from_millis(1100));
+    workspace_click(&handle, &mut visual, |ws, cx| ws.tick_auto_save(cx));
+    workspace_click(&handle, &mut visual, move |ws, _| {
+        ws.saving.auto_savers.remove(&file_id);
+    });
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.saving.any_saving())
+    );
+
+    // A dropped auto-save job with the saver already gone also releases saving.
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    harness.clock.advance(Duration::from_millis(1100));
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| ws.tick_auto_save(cx));
+    workspace_click(&handle, &mut visual, move |ws, _| {
+        ws.saving.auto_savers.remove(&file_id);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.saving.any_saving())
+    );
+    clear_problems(&handle, &mut visual);
+
+    // A due auto-save whose tab is no longer a file builds no request.
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.tabs
+            .replace_content(
+                file_id,
+                kingfisher_app::arrange_tabs::TabContent::game(
+                    kingfisher_app::edit_game::EditedGame::new(),
+                ),
+            )
+            .ok();
+        ws.schedule_auto_save(file_id, cx);
+    });
+    harness.clock.advance(Duration::from_millis(1100));
+    workspace_click(&handle, &mut visual, |ws, cx| ws.tick_auto_save(cx));
+    assert_eq!(harness.jobs.pending(), 0);
+
+    // A due auto-save whose tab is no longer a file reports its decision failure.
+    let replacement = kingfisher_app::edit_game::EditedGame::from_opened(
+        kingfisher_app::open_game::open_file(harness.fs.as_ref(), &path)
+            .expect("file")
+            .open_game(0)
+            .expect("game"),
+    );
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        drop(ws.tabs.replace_content(
+            file_id,
+            kingfisher_app::arrange_tabs::TabContent::game(replacement),
+        ));
+        ws.sync_tabs(cx);
+        ws.schedule_auto_save(file_id, cx);
+    });
+    harness.clock.advance(Duration::from_millis(1100));
+    workspace_click(&handle, &mut visual, |ws, cx| ws.tick_auto_save(cx));
+    workspace_click(&handle, &mut visual, move |ws, _| {
+        ws.tabs
+            .replace_content(
+                file_id,
+                kingfisher_app::arrange_tabs::TabContent::game(
+                    kingfisher_app::edit_game::EditedGame::new(),
+                ),
+            )
+            .ok();
+    });
+    harness.fs.put(&path, PGN_TWO);
+    let pending = harness.jobs.pending();
+    if pending > 0 {
+        harness.jobs.run_one();
+        pump_ui(&mut visual);
+    }
+    settle(&mut visual, &harness);
+    assert!(
+        handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| !ws.problems.is_empty())
+    );
+}
+
+#[gpui::test]
+async fn engine_probe_and_persist_job_failures_are_reported(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    open_empty_game(&mut visual, &harness, &handle);
+    harness
+        .prompts
+        .push_paths(Ok(Some(vec![PathBuf::from("/engines/probe")])));
+    harness.jobs.drop_next_job();
+    press_install(&handle, &mut visual, &harness);
+    let root = handle.root(cx).expect("root");
+    assert!(root.read_with(cx, |ws, _| ws.engines.is_empty()));
+    assert!(root.read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+    clear_problems(&handle, &mut visual);
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| ws.persist_engines(cx));
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+}
+
+#[gpui::test]
+async fn open_prompt_open_job_and_recent_write_failures_are_reported(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    let root = handle.root(cx).expect("root");
+    harness
+        .prompts
+        .push_paths(Err("open dialog broke".to_owned()));
+    click_debug(&mut visual, "start-open-file");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("open dialog broke"))
+    }));
+    clear_problems(&handle, &mut visual);
+    let path = prepare_single(&harness, "drop-open-fail.pgn");
+    let dropped = gpui::ExternalPaths([path].into_iter().collect());
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, move |ws, cx| ws.on_drop(&dropped, cx));
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+    clear_problems(&handle, &mut visual);
+    // Opening a chooser row whose load job is dropped reports the failure.
+    let multi = harness.path("multi-open-fail.pgn");
+    harness.fs.put(&multi, &format!("{PGN_ONE}\n{PGN_TWO}"));
+    let dropped = gpui::ExternalPaths([multi].into_iter().collect());
+    workspace_click(&handle, &mut visual, move |ws, cx| ws.on_drop(&dropped, cx));
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("game-chooser").is_some());
+    harness.jobs.drop_next_job();
+    click_debug(&mut visual, "chooser-row-0");
+    click_debug(&mut visual, "chooser-open");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+    clear_problems(&handle, &mut visual);
+    // A chooser group path without a file name still renders.
+    let weird = harness.dir.join("..");
+    harness.fs.put(&weird, &format!("{PGN_ONE}\n{PGN_TWO}"));
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.open_paths(vec![weird], cx)
+    });
+    settle(&mut visual, &harness);
+    assert!(visual.debug_bounds("game-chooser").is_some());
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_chooser_event(crate::open_game::ChooserEvent::Cancel, cx)
+    });
+    settle(&mut visual, &harness);
+    // Recent write job failure is reported.
+    let recent_path = harness.path("recent-fail.pgn");
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.record_recent(recent_path, cx)
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+}
+
+#[gpui::test]
+async fn analysis_guards_position_and_event_failures_are_handled(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let start = AnalysisSnapshot {
+        position: Chess::new(),
+        allowed: true,
+        engines: Vec::new(),
+    };
+    let path = prepare_single(&harness, "analysis-guards.pgn");
+    let (handle, mut visual) = open_file_workspace(cx, &harness, path).await;
+    let file_id = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("file")
+    });
+    let start_id = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs
+            .tabs()
+            .iter()
+            .map(|tab| tab.id())
+            .find(|id| *id != file_id)
+            .expect("start")
+    });
+    let first_snapshot = start.clone();
+    let later_snapshot = start.clone();
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.start_active_analysis(file_id, cx);
+        ws.active.analysis = None;
+        ws.start_active_analysis(start_id, cx);
+        let action = crate::analyse_position::AnalysisAction::SetEngineEnabled {
+            engine: EngineId::new("none"),
+            enabled: true,
+        };
+        assert!(ws.apply_analysis_action(file_id, &action, cx).is_ok());
+        ws.refresh_analysis(start_id, cx);
+        ws.apply_analysis_visuals(start_id, &first_snapshot, cx);
+        ws.active.analysis = None;
+        ws.start_active_analysis(file_id, cx);
+        assert!(ws.apply_analysis_action(start_id, &action, cx).is_ok());
+        ws.apply_analysis_visuals(start_id, &first_snapshot, cx);
+        ws.refresh_analysis_at_active(cx);
+        ws.on_position_changed(file_id, cx);
+        ws.on_analysis_event(
+            file_id,
+            crate::analyse_position::AnalysisEvent::PlayLine { moves: Vec::new() },
+            cx,
+        );
+    });
+    let view = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.active.view.clone().expect("view").1
+    });
+    let snapshot_before = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.active
+            .slot
+            .as_ref()
+            .and_then(|slot| slot.borrow().clone())
+    });
+    assert!(snapshot_before.is_some());
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.active.view = Some((start_id, view));
+        ws.apply_analysis_visuals(file_id, &later_snapshot, cx);
+        ws.active.view = None;
+        ws.apply_analysis_visuals(file_id, &later_snapshot, cx);
+    });
+    // Simpler direct calls for no active analysis and wrong tab.
+    let second_snapshot = start.clone();
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.active.analysis = None;
+        ws.refresh_analysis(file_id, cx);
+        ws.refresh_analysis_at_active(cx);
+        let action = crate::analyse_position::AnalysisAction::SetEngineEnabled {
+            engine: EngineId::new("none"),
+            enabled: true,
+        };
+        assert!(ws.apply_analysis_action(file_id, &action, cx).is_ok());
+        ws.apply_analysis_visuals(file_id, &second_snapshot, cx);
+    });
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.activate_tab(start_id, cx);
+        ws.on_position_changed(file_id, cx);
+        ws.on_analysis_event(
+            file_id,
+            crate::analyse_position::AnalysisEvent::PlayLine { moves: Vec::new() },
+            cx,
+        );
+        ws.on_edit_event(file_id, crate::edit_game::EditGameEvent::ContentChanged, cx);
+        ws.activate_tab(file_id, cx);
+        ws.refresh_analysis(start_id, cx);
+    });
+    // A null move makes the position path unavailable and reports an analysis error.
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        let mut game = kingfisher_app::edit_game::EditedGame::new();
+        game.play_step(
+            kingfisher_domain::game_tree::Step::Null,
+            kingfisher_app::edit_game::PlayChoice::NewMainLine,
+        )
+        .expect("null");
+        game.go_to_path(&[0]);
+        ws.tabs
+            .replace_content(
+                file_id,
+                kingfisher_app::arrange_tabs::TabContent::game(game),
+            )
+            .expect("replace");
+        ws.active.clear();
+        ws.refresh_active_view(cx);
+        ws.active.analysis = None;
+        ws.start_active_analysis(file_id, cx);
+        ws.on_position_changed(file_id, cx);
+    });
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("not legal"))
+    }));
+}
+
+#[gpui::test]
+async fn activation_and_check_job_failures_are_reported_and_stale_results_are_ignored(
+    cx: &mut TestAppContext,
+) {
+    // Fresh file open: drop the check job after opening the game.
+    let harness = Harness::new();
+    let path = prepare_single(&harness, "checks.pgn");
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    let dropped = gpui::ExternalPaths([path].into_iter().collect());
+    workspace_click(&handle, &mut visual, move |ws, cx| ws.on_drop(&dropped, cx));
+    harness.jobs.run_one();
+    visual.run_until_parked();
+    harness.jobs.drop_next_job();
+    harness.jobs.run_one();
+    visual.run_until_parked();
+    settle(&mut visual, &harness);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+    // Stale check result after the tab was closed does not crash.
+    clear_problems(&handle, &mut visual);
+    let path2 = prepare_single(&harness, "checks-stale.pgn");
+    let dropped = gpui::ExternalPaths([path2].into_iter().collect());
+    workspace_click(&handle, &mut visual, move |ws, cx| ws.on_drop(&dropped, cx));
+    harness.jobs.run_one();
+    visual.run_until_parked();
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    let active = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("active")
+    });
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.tabs.close_discard(active).ok();
+        ws.sync_tabs(cx);
+    });
+    settle(&mut visual, &harness);
+
+    // Restore active pending tab, then drop its activation job.
+    let harness = Harness::new();
+    let path3 = prepare_single(&harness, "activation.pgn");
+    let (h1, mut v1) = open_file_workspace(cx, &harness, path3).await;
+    let bytes = session_bytes(&harness, &h1, &mut v1);
+    assert!(!bytes.is_empty());
+    let restarted = harness.restarted();
+    let (h2, mut v2) = open_workspace(cx, restarted.services()).await;
+    restarted.jobs.run_one();
+    restarted.jobs.drop_next_job();
+    v2.run_until_parked();
+    settle(&mut v2, &restarted);
+    assert!(h2.root(cx).expect("root").read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+
+    // Restore again and close the pending tab before activation completes.
+    let restarted = harness.restarted();
+    let (_h3, mut v3) = open_workspace(cx, restarted.services()).await;
+    restarted.jobs.run_one();
+    v3.run_until_parked();
+    let pending_id = workspace_click(&_h3, &mut v3, |ws, _| ws.tabs.active().expect("pending"));
+    workspace_click(&_h3, &mut v3, move |ws, cx| {
+        ws.refresh_active_view(cx);
+        ws.activating.clear();
+        ws.refresh_active_view(cx);
+        ws.tabs.close_discard(pending_id).ok();
+        ws.sync_tabs(cx);
+    });
+    restarted.jobs.run_one();
+    settle(&mut v3, &restarted);
+    // Restore and switch to the start tab before the pending activation completes.
+    let restarted = harness.restarted();
+    let (_h4, mut v4) = open_workspace(cx, restarted.services()).await;
+    restarted.jobs.run_one();
+    v4.run_until_parked();
+    let pending_id = workspace_click(&_h4, &mut v4, |ws, _| ws.tabs.active().expect("pending"));
+    let start_id = workspace_click(&_h4, &mut v4, |ws, _| {
+        ws.tabs
+            .tabs()
+            .iter()
+            .map(|tab| tab.id())
+            .find(|id| *id != pending_id)
+            .expect("start")
+    });
+    workspace_click(&_h4, &mut v4, move |ws, cx| ws.activate_tab(start_id, cx));
+    restarted.jobs.run_one();
+    settle(&mut v4, &restarted);
+}
+
+#[gpui::test]
+async fn start_page_events_reopen_click_and_placement_failure_are_handled(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    click_debug(&mut visual, "start-auto-save");
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "tab-new");
+    settle(&mut visual, &harness);
+    let active = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.tabs.active().expect("active")
+    });
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.request_close_tab(active, Some(active), cx)
+    });
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    click_debug(&mut visual, "tab-reopen");
+    settle(&mut visual, &harness);
+    harness.jobs.drop_next_job();
+    cx.simulate_window_resize(handle.into(), gpui::size(gpui::px(900.0), gpui::px(600.0)));
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("background task failed"))
+    }));
+}
+
+#[test]
+fn open_window_error_display_keeps_its_cause() {
+    let error = super::open_window_error(std::io::Error::other("no display"));
+    assert!(error.to_string().contains("no display"));
+}
+
 #[test]
 fn save_errors_have_understandable_dialog_choices() {
     use kingfisher_app::save_game::SaveGameError;
@@ -2742,6 +4523,33 @@ fn save_errors_have_understandable_dialog_choices() {
             .choices
             .iter()
             .any(|choice| choice.id == "discard_all")
+    );
+    assert_eq!(quit_clean.message, "1 tab has unsaved changes.");
+    let quit_two = crate::save_game::quit_spec(language, 2, false);
+    assert_eq!(quit_two.message, "2 tabs have unsaved changes.");
+    let quit_issue_one = crate::save_game::quit_spec(language, 1, true);
+    assert_eq!(
+        quit_issue_one.message,
+        "1 tab has unsaved changes or file problems."
+    );
+    let german = crate::save_game::quit_spec(Language::German, 1, false);
+    assert_eq!(german.message, "1 Tab hat ungespeicherte Änderungen.");
+    let german_two = crate::save_game::quit_spec(Language::German, 2, false);
+    assert_eq!(
+        german_two.message,
+        "2 Tabs haben ungespeicherte Änderungen."
+    );
+    let changed = crate::save_game::save_error_spec(
+        language,
+        &SaveGameError::ChangedElsewhere(PathBuf::from("/a")),
+    );
+    assert_eq!(changed.preferred, Some("save_as"));
+    assert!(changed.choices.iter().any(|choice| choice.id == "save_as"));
+    assert!(
+        changed
+            .choices
+            .iter()
+            .all(|choice| !choice.description.is_empty())
     );
 }
 
@@ -2816,10 +4624,10 @@ fn startup_prompt_analysis_and_storage_problems_are_readable() {
         path: PathBuf::from("/x"),
         source: std::io::Error::other("x"),
     };
-    assert!(save_error_problem(language, &io_save).is_some());
-    assert!(save_error_problem(language, &SaveGameError::ReadOnly(PathBuf::from("/x"))).is_none());
     assert_problem(&save_io_problem(language, &io_save));
     assert_problem(&analyse_problem(language, &AnalyseError::IllegalMove));
     assert_problem(&store_write_problem(language, &StoreError::ReadOnly));
     assert_problem(&store_reset_problem(language, "name"));
+    assert_problem(&job_failure_problem(language, super::JobFailure::Panicked));
+    assert_problem(&job_failure_problem(language, super::JobFailure::Cancelled));
 }

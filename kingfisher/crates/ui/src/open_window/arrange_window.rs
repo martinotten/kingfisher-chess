@@ -10,92 +10,53 @@ use kingfisher_app::edit_game::{EditedGame, GameOrigin};
 use kingfisher_app::locate_game::OpenedGame;
 use kingfisher_app::restore_session::{apply_activation, apply_check, take_activation, take_check};
 
-use super::Workspace;
 use super::navigate_window::{defer_edit_event, position_path_of};
 use super::report_problems::issue_problem;
+use super::report_problems::job_failure_problem;
+use super::{JobFailure, Workspace};
 use crate::edit_game::{EditGameEvent, EditGameView, GameAccess, GameSnapshot};
 use crate::translate_text::Language;
 
 enum ActiveKind {
     Start,
-    Game,
-    Pending,
+    Game(TabId),
+    Pending(TabId),
     Missing,
 }
 
 impl Workspace {
     pub(super) fn new_game(&mut self, cx: &mut Context<Self>) {
-        self.tabs.open(TabContent::game(EditedGame::new()));
-        self.after_tabs_changed(cx);
-        self.refresh_active_view(cx);
-        self.focus_active(cx);
+        self.run_route(cx, |ws, cx| {
+            ws.tabs.open(TabContent::game(EditedGame::new()));
+            ws.after_tabs_changed(cx);
+            ws.refresh_active_view(cx);
+            ws.focus_active(cx);
+        });
+    }
+
+    pub(super) fn new_tab(&mut self, cx: &mut Context<Self>) {
+        self.run_route(cx, |ws, cx| {
+            ws.tabs.open(TabContent::Start);
+            ws.after_tabs_changed(cx);
+            ws.refresh_active_view(cx);
+            ws.focus_active(cx);
+        });
     }
 
     pub(super) fn activate_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
-        if self.tabs.activate(id).is_ok() {
-            self.sync_tabs(cx);
-            self.refresh_active_view(cx);
-            self.schedule_session(cx);
-            self.focus_active(cx);
-            cx.notify();
-        }
-    }
-
-    pub(super) fn reorder_tab(&mut self, id: TabId, to: usize, cx: &mut Context<Self>) {
-        if self.tabs.reorder(id, to).is_ok() {
-            self.sync_tabs(cx);
-            self.schedule_session(cx);
-            cx.notify();
-        }
-    }
-
-    pub(super) fn reopen_closed_tab(&mut self, cx: &mut Context<Self>) {
-        if self.tabs.reopen_closed().is_some() {
-            self.sync_tabs(cx);
-            self.refresh_active_view(cx);
-            self.schedule_session(cx);
-            self.focus_active(cx);
-        }
-    }
-
-    pub(super) fn close_active_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.tabs.active() {
-            self.request_close_tab(id, Some(id), cx);
-        }
-    }
-
-    pub(super) fn nudge_active_tab(&mut self, offset: isize, cx: &mut Context<Self>) {
-        let Some(id) = self.tabs.active() else {
-            return;
-        };
-        let Some(current) = self.tabs.tabs().iter().position(|tab| tab.id() == id) else {
-            return;
-        };
-        let count = self.tabs.tabs().len();
-        if count == 0 {
-            return;
-        }
-        let target =
-            (current as isize + offset).clamp(0, count.saturating_sub(1) as isize) as usize;
-        self.reorder_tab(id, target, cx);
-    }
-
-    pub(super) fn next_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.tabs.next_tab() {
-            self.activate_tab(id, cx);
-        }
-    }
-
-    pub(super) fn previous_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.tabs.previous_tab() {
-            self.activate_tab(id, cx);
-        }
-    }
-
-    pub(super) fn activate_position(&mut self, position: usize, cx: &mut Context<Self>) {
-        if let Some(id) = self.tabs.tabs().get(position).map(|tab| tab.id()) {
-            self.activate_tab(id, cx);
-        }
+        self.run_route(cx, |ws, cx| {
+            if ws.tabs.active() == Some(id) {
+                ws.focus_active(cx);
+                return;
+            }
+            if ws.tabs.activate(id).is_ok() {
+                ws.sync_tabs(cx);
+                ws.refresh_active_view(cx);
+                ws.schedule_session(cx);
+                ws.focus_active(cx);
+                cx.notify();
+            }
+        });
     }
 
     pub(super) fn after_tabs_changed(&mut self, cx: &mut Context<Self>) {
@@ -105,51 +66,42 @@ impl Workspace {
     }
 
     fn active_kind(&self) -> ActiveKind {
-        let Some(id) = self.tabs.active() else {
+        let Some(tab) = self.tabs.active_tab() else {
             return ActiveKind::Missing;
         };
-        match self.tabs.tab(id).map(|tab| tab.content()) {
-            Some(TabContent::Start) => ActiveKind::Start,
-            Some(TabContent::Game(_)) => ActiveKind::Game,
-            Some(TabContent::Pending(_)) => ActiveKind::Pending,
-            None => ActiveKind::Missing,
+        match tab.content() {
+            TabContent::Start => ActiveKind::Start,
+            TabContent::Game(_) => ActiveKind::Game(tab.id()),
+            TabContent::Pending(_) => ActiveKind::Pending(tab.id()),
         }
     }
 
     pub(super) fn refresh_active_view(&mut self, cx: &mut Context<Self>) {
         let active = self.tabs.active();
         let same = self
-            .active_view
+            .active
+            .view
             .as_ref()
             .is_some_and(|(id, _)| Some(*id) == active);
         if !same {
-            self.active_view = None;
-            self.active_slot = None;
-            self.active_analysis = None;
+            self.active.clear();
         }
         match self.active_kind() {
             ActiveKind::Start => self.sync_start_page(cx),
-            ActiveKind::Game => self.ensure_game_content(active, cx),
-            ActiveKind::Pending => {
-                if let Some(id) = active {
-                    self.request_activation(id, cx);
-                }
-            }
+            ActiveKind::Game(id) => self.ensure_game_content(id, cx),
+            ActiveKind::Pending(id) => self.request_activation(id, cx),
             ActiveKind::Missing => {
-                self.active_analysis = None;
+                self.active.analysis = None;
             }
         }
         cx.notify();
     }
 
-    fn ensure_game_content(&mut self, active: Option<TabId>, cx: &mut Context<Self>) {
-        let Some(id) = active else {
-            return;
-        };
-        if self.active_view.is_none() {
+    fn ensure_game_content(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if self.active.view.is_none() {
             self.create_game_view(id, cx);
         }
-        if self.active_analysis.is_none() {
+        if self.active.analysis.is_none() {
             self.start_active_analysis(id, cx);
         }
     }
@@ -157,7 +109,7 @@ impl Workspace {
     pub(super) fn create_game_view(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         let slot = Rc::new(RefCell::new(self.game_snapshot(tab_id)));
-        self.active_slot = Some(Rc::clone(&slot));
+        self.active.slot = Some(Rc::clone(&slot));
         let read_slot = Rc::clone(&slot);
         let read = move |_: &App| read_slot.borrow().clone();
         let update_slot = Rc::clone(&slot);
@@ -183,7 +135,7 @@ impl Workspace {
             });
             view
         });
-        self.active_view = Some((tab_id, view));
+        self.active.view = Some((tab_id, view));
     }
 
     fn game_snapshot(&self, tab_id: TabId) -> Option<GameSnapshot> {
@@ -210,10 +162,11 @@ impl Workspace {
             (GameSnapshot::capture(game), changed, file)
         };
         if self
-            .active_view
+            .active
+            .view
             .as_ref()
             .is_some_and(|(id, _)| *id == tab_id)
-            && let Some(slot) = &self.active_slot
+            && let Some(slot) = &self.active.slot
         {
             *slot.borrow_mut() = Some(snapshot.clone());
         }
@@ -254,7 +207,7 @@ impl Workspace {
     }
 
     pub(super) fn reload_active_game_view(&mut self, cx: &mut Context<Self>) {
-        if let Some((id, view)) = self.active_view.clone()
+        if let Some((id, view)) = self.active.view.clone()
             && self.tabs.active() == Some(id)
         {
             cx.defer(move |cx| {
@@ -271,7 +224,7 @@ impl Workspace {
             self.decision_dialog.read(cx).focus_handle(cx)
         } else if let Some(chooser) = &self.chooser {
             chooser.view.read(cx).focus_handle(cx)
-        } else if let Some((_, view)) = &self.active_view {
+        } else if let Some((_, view)) = &self.active.view {
             view.read(cx).focus_handle(cx)
         } else {
             self.focus_handle.clone()
@@ -309,11 +262,24 @@ impl Workspace {
             self.spawn_job(
                 cx,
                 move || request.run(),
-                move |workspace, activated, cx| {
-                    workspace.activation_finished(tab_id, activated, cx);
+                move |workspace, result, cx| match result {
+                    Ok(activated) => workspace.activation_finished(tab_id, activated, cx),
+                    Err(failure) => workspace.activation_job_failed(tab_id, failure, cx),
                 },
             );
         }
+        cx.notify();
+    }
+
+    fn activation_job_failed(
+        &mut self,
+        tab_id: TabId,
+        failure: JobFailure,
+        cx: &mut Context<Self>,
+    ) {
+        self.activating.remove(&tab_id);
+        let language = Language::current(cx);
+        self.emit_problem(job_failure_problem(language, failure), cx);
         cx.notify();
     }
 
@@ -347,8 +313,18 @@ impl Workspace {
         self.spawn_job(
             cx,
             move || check.run(port.as_ref()),
-            |workspace, checked, cx| workspace.check_finished(checked, cx),
+            |workspace, result, cx| match result {
+                Ok(checked) => workspace.check_finished(checked, cx),
+                Err(failure) => workspace.check_job_failed(failure, cx),
+            },
         );
+    }
+
+    fn check_job_failed(&mut self, failure: JobFailure, cx: &mut Context<Self>) {
+        let language = Language::current(cx);
+        self.emit_problem(job_failure_problem(language, failure), cx);
+        self.schedule_session(cx);
+        cx.notify();
     }
 
     fn check_finished(

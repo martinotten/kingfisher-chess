@@ -35,10 +35,8 @@ impl Workspace {
             .bg(theme.palette.background)
             .text_color(theme.palette.text)
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_capture))
-            .on_drop(cx.listener(|view, paths: &ExternalPaths, _window, cx| {
-                view.on_drop(paths, cx);
-            }))
+            .capture_key_down(cx.listener(Self::on_key_capture))
+            .on_drop(cx.listener(Self::handle_drop))
             .child(self.tab_bar.clone())
             .child(toolbar)
             .children(notice)
@@ -63,6 +61,15 @@ impl Workspace {
             );
         }
         root
+    }
+
+    pub(super) fn handle_drop(
+        &mut self,
+        paths: &ExternalPaths,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.on_drop(paths, cx);
     }
 
     fn render_toolbar(
@@ -99,7 +106,7 @@ impl Workspace {
         let auto_save = Checkbox::new(
             "toolbar-auto-save",
             tr!(language, "toolbar.auto_save"),
-            self.auto_save_setting.enabled,
+            self.saving.auto_save_setting.enabled,
         )
         .on_toggle(move |next, _, app| {
             drop(weak.update(app, |view, cx| view.set_auto_save(next, cx)));
@@ -146,7 +153,7 @@ impl Workspace {
     }
 
     fn render_content(&mut self, language: Language, cx: &mut Context<Self>) -> AnyElement {
-        if let Some((_, view)) = &self.active_view {
+        if let Some((_, view)) = &self.active.view {
             let view = view.clone();
             return div().size_full().child(view).into_any_element();
         }

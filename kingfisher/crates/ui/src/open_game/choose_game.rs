@@ -1,14 +1,16 @@
-//! The virtualised chooser for files with several games.
+//! The virtualised, filterable chooser for files with several games.
 
+mod render_chooser;
+
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    ListAlignment, ListSizingBehavior, ListState, Render, Role, Stateful, Window, div, list,
-    prelude::*, px,
+    App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyDownEvent,
+    ListAlignment, ListState, Window, px,
 };
 
-use crate::apply_theme::{Button, ButtonKind, Theme};
+use crate::enter_text::TextInputView;
 use crate::translate_text::{Language, tr};
 
 /// Height of one chooser row in pixels.
@@ -19,15 +21,33 @@ pub(super) const ROW_HEIGHT: f32 = 32.0;
 pub struct ChooserRow {
     /// Main label, usually the game's players.
     pub label: String,
-    /// Secondary text locating the game in its file.
-    pub detail: String,
+    /// Tournament or event name.
+    pub event: String,
+    /// Date text from the game headers.
+    pub date: String,
+    /// Result token from the game headers.
+    pub result: String,
+    /// File name shown as the group heading.
+    pub file_name: String,
+    /// Full path shown as the heading tooltip.
+    pub file_path: String,
+}
+
+impl ChooserRow {
+    fn searchable(&self) -> String {
+        format!(
+            "{} {} {} {} {} {}",
+            self.label, self.event, self.date, self.result, self.file_name, self.file_path
+        )
+        .to_lowercase()
+    }
 }
 
 /// Something the user did in the chooser.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChooserEvent {
-    /// Choose the row at this index.
-    Choose(usize),
+    /// Open the rows at these original row indices.
+    Choose(Vec<usize>),
     /// Close the chooser without choosing.
     Cancel,
 }
@@ -37,8 +57,14 @@ type EventHandler = Rc<dyn Fn(ChooserEvent, &mut App)>;
 /// A virtualised list of games to choose from.
 pub struct GameChooserView {
     rows: Vec<ChooserRow>,
+    visible: Vec<usize>,
+    query: String,
+    filter: Entity<TextInputView>,
     list_state: ListState,
-    selected: usize,
+    cursor: usize,
+    selected: HashSet<usize>,
+    anchor: Option<usize>,
+    hovered: Option<String>,
     focus_handle: FocusHandle,
     handler: Option<EventHandler>,
 }
@@ -46,12 +72,33 @@ pub struct GameChooserView {
 impl GameChooserView {
     /// Creates a chooser over `rows`.
     pub fn new(rows: Vec<ChooserRow>, cx: &mut Context<Self>) -> Self {
-        let list_state = ListState::new(rows.len(), ListAlignment::Top, px(ROW_HEIGHT))
-            .with_uniform_item_height(px(ROW_HEIGHT));
+        let visible: Vec<usize> = (0..rows.len()).collect();
+        let list_state = ListState::new(visible.len(), ListAlignment::Top, px(ROW_HEIGHT));
+        let language = Language::current(cx);
+        let placeholder = tr!(language, "choose.filter.placeholder");
+        let filter_label = tr!(language, "choose.filter.label");
+        let weak = cx.weak_entity();
+        let submit_weak = weak.clone();
+        let filter = cx.new(move |cx| {
+            let input = TextInputView::new(cx, placeholder, filter_label, false);
+            input
+                .on_change(move |text, cx| {
+                    drop(weak.update(cx, |view, cx| view.set_filter(&text, cx)));
+                })
+                .on_submit(move |_, _, cx| {
+                    drop(submit_weak.update(cx, |view, cx| view.open_selected(cx)));
+                })
+        });
         Self {
             rows,
+            visible,
+            query: String::new(),
+            filter,
             list_state,
-            selected: 0,
+            cursor: 0,
+            selected: HashSet::new(),
+            anchor: None,
+            hovered: None,
             focus_handle: cx.focus_handle().tab_stop(true),
             handler: None,
         }
@@ -62,9 +109,14 @@ impl GameChooserView {
         self.handler = Some(Rc::new(handler));
     }
 
-    /// Number of game rows.
+    /// Number of matching game rows.
     pub fn row_count(&self) -> usize {
-        self.rows.len()
+        self.visible.len()
+    }
+
+    /// Full path of the group heading under the pointer, if any.
+    pub fn hovered_path(&self) -> Option<&str> {
+        self.hovered.as_deref()
     }
 
     /// Focuses the chooser list for keyboard use.
@@ -78,15 +130,59 @@ impl GameChooserView {
         }
     }
 
-    fn choose(&self, index: usize, cx: &mut App) {
-        if index < self.rows.len() {
-            self.emit(ChooserEvent::Choose(index), cx);
+    fn set_filter(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.query = query.to_lowercase();
+        let filter = self.query.clone();
+        self.visible = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| filter.is_empty() || row.searchable().contains(&filter))
+            .map(|(index, _)| index)
+            .collect();
+        self.cursor = 0;
+        self.selected.clear();
+        self.anchor = None;
+        self.list_state.reset(self.visible.len());
+        cx.notify();
+    }
+
+    fn submit_choice(&self, cx: &mut App) {
+        let mut chosen: Vec<usize> = self
+            .visible
+            .iter()
+            .copied()
+            .filter(|index| self.selected.contains(index))
+            .collect();
+        if chosen.is_empty()
+            && let Some(index) = self.visible.get(self.cursor).copied()
+        {
+            chosen.push(index);
+        }
+        if !chosen.is_empty() {
+            self.emit(ChooserEvent::Choose(chosen), cx);
+        }
+    }
+
+    fn open_selected(&self, cx: &mut App) {
+        let mut chosen: Vec<usize> = self
+            .visible
+            .iter()
+            .copied()
+            .filter(|index| self.selected.contains(index))
+            .collect();
+        if chosen.is_empty()
+            && let Some(index) = self.visible.get(self.cursor).copied()
+        {
+            chosen.push(index);
+        }
+        if !chosen.is_empty() {
+            self.emit(ChooserEvent::Choose(chosen), cx);
         }
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let key = event.keystroke.key.as_str();
-        match key {
+        match event.keystroke.key.as_str() {
             "escape" => {
                 window.prevent_default();
                 cx.stop_propagation();
@@ -95,105 +191,92 @@ impl GameChooserView {
             "enter" => {
                 window.prevent_default();
                 cx.stop_propagation();
-                self.choose(self.selected, cx);
+                self.submit_choice(cx);
             }
             "up" => {
                 window.prevent_default();
                 cx.stop_propagation();
-                self.move_selection(-1, cx);
+                self.move_cursor(-1, cx);
             }
             "down" => {
                 window.prevent_default();
                 cx.stop_propagation();
-                self.move_selection(1, cx);
+                self.move_cursor(1, cx);
             }
             "home" => {
                 window.prevent_default();
                 cx.stop_propagation();
-                self.select(0, cx);
+                self.set_cursor(0, cx);
             }
             "end" => {
                 window.prevent_default();
                 cx.stop_propagation();
-                if let Some(last) = self.rows.len().checked_sub(1) {
-                    self.select(last, cx);
+                if let Some(last) = self.visible.len().checked_sub(1) {
+                    self.set_cursor(last, cx);
                 }
             }
             _ => {}
         }
     }
 
-    fn move_selection(&mut self, offset: isize, cx: &mut Context<Self>) {
-        if self.rows.is_empty() {
+    fn move_cursor(&mut self, offset: isize, cx: &mut Context<Self>) {
+        if self.visible.is_empty() {
             return;
         }
-        let next = (self.selected as isize + offset)
-            .clamp(0, self.rows.len().saturating_sub(1) as isize) as usize;
-        self.select(next, cx);
+        let next = (self.cursor as isize + offset)
+            .clamp(0, self.visible.len().saturating_sub(1) as isize) as usize;
+        self.set_cursor(next, cx);
     }
 
-    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.rows.len() {
-            self.selected = index;
+    fn set_cursor(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.visible.len() {
+            self.cursor = index;
             self.list_state.scroll_to_reveal_item(index);
             cx.notify();
         }
     }
 
-    fn render_row(&self, index: usize, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let selected = index == self.selected;
-        let Some(row) = self.rows.get(index) else {
-            return div().id("chooser-row-missing");
+    fn click_row(&mut self, index: usize, event: &ClickEvent, cx: &mut Context<Self>) {
+        let Some(position) = self.visible.iter().position(|row| *row == index) else {
+            return;
         };
-        let debug_id = format!("chooser-row-{index}");
-        div()
-            .id(gpui::SharedString::from(debug_id.clone()))
-            .debug_selector(move || debug_id)
-            .role(Role::ListItem)
-            .aria_label(row.label.clone())
-            .aria_selected(selected)
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(theme.spacing.md))
-            .w_full()
-            .h(px(ROW_HEIGHT))
-            .px(px(theme.spacing.sm))
-            .rounded(px(theme.radius.xs))
-            .border_1()
-            .border_color(if selected {
-                theme.palette.accent
-            } else {
-                theme.palette.panel
-            })
-            .bg(if selected {
-                theme.palette.panel_hover
-            } else {
-                theme.palette.panel
-            })
-            .text_color(theme.palette.text)
-            .text_size(px(theme.text.sm))
-            .cursor_pointer()
-            .on_click(cx.listener(move |view, _, _, cx| view.choose(index, cx)))
-            .child(div().flex_1().min_w_0().truncate().child(row.label.clone()))
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.muted_text)
-                    .child(row.detail.clone()),
-            )
+        self.cursor = position;
+        let modifiers = event.modifiers();
+        if modifiers.shift {
+            self.select_shift_range(position, index);
+        } else if modifiers.secondary(cx) {
+            if !self.selected.insert(index) {
+                self.selected.remove(&index);
+            }
+            self.anchor = Some(index);
+        } else {
+            self.selected = HashSet::from([index]);
+            self.anchor = Some(index);
+        }
+        cx.notify();
     }
 
-    fn render_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let rows = cx.processor(|view, index: usize, _, cx| {
-            view.render_row(index, Theme::current(cx), cx)
-                .into_any_element()
-        });
-        list(self.list_state.clone(), rows)
-            .with_sizing_behavior(ListSizingBehavior::Infer)
-            .size_full()
-            .into_any_element()
+    fn select_shift_range(&mut self, position: usize, index: usize) {
+        let Some(anchor_pos) = self
+            .anchor
+            .and_then(|anchor| self.visible.iter().position(|row| *row == anchor))
+        else {
+            self.selected = HashSet::from([index]);
+            self.anchor = Some(index);
+            return;
+        };
+        let (start, end) = if anchor_pos <= position {
+            (anchor_pos, position)
+        } else {
+            (position, anchor_pos)
+        };
+        self.selected = self
+            .visible
+            .iter()
+            .skip(start)
+            .take(end.saturating_sub(start).saturating_add(1))
+            .copied()
+            .collect();
     }
 }
 
@@ -203,83 +286,172 @@ impl Focusable for GameChooserView {
     }
 }
 
-impl GameChooserView {
-    fn render_header(&self, language: Language, theme: Theme) -> Stateful<Div> {
-        div()
-            .id("chooser-heading")
-            .flex()
-            .flex_col()
-            .gap(px(theme.spacing.xs))
-            .child(
-                div()
-                    .text_size(px(theme.text.lg))
-                    .text_color(theme.palette.text)
-                    .child(tr!(language, "choose.title")),
-            )
-            .child(
-                div()
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.muted_text)
-                    .child(tr!(language, "choose.description")),
-            )
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::sync::{Arc, Mutex};
+
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+
+    use super::*;
+    use crate::apply_theme::{Theme, ThemeSettings, apply_theme};
+
+    fn draw(visual: &mut VisualTestContext) {
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.refresh();
+        });
+        visual.run_until_parked();
     }
 
-    fn render_panel(&mut self, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let language = Language::current(cx);
-        let list = self.render_list(cx);
-        let cancel = Button::new(
-            "chooser-cancel",
-            tr!(language, "common.cancel"),
-            ButtonKind::Secondary,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.emit(ChooserEvent::Cancel, cx)))
-        .render(cx);
-        div()
-            .id("game-chooser")
-            .debug_selector(|| "game-chooser".to_owned())
-            .role(Role::Dialog)
-            .aria_label(tr!(language, "choose.title"))
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
-            .flex()
-            .flex_col()
-            .gap(px(theme.spacing.md))
-            .w(px(560.0))
-            .max_w_full()
-            .max_h(px(480.0))
-            .p(px(theme.spacing.lg))
-            .rounded(px(theme.radius.md))
-            .border_1()
-            .border_color(theme.palette.border)
-            .bg(theme.palette.panel)
-            .shadow_lg()
-            .child(self.render_header(language, theme))
-            .child(
-                div()
-                    .debug_selector(|| "chooser-list".to_owned())
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .h(px(240.0))
-                    .min_w_0()
-                    .child(list),
-            )
-            .child(div().flex().justify_end().child(cancel))
+    fn rows() -> Vec<ChooserRow> {
+        (0..4)
+            .map(|index| ChooserRow {
+                label: format!("Player {index}"),
+                event: format!("Event {index}"),
+                date: format!("202{index}.01.01"),
+                result: if index == 2 { "0-1" } else { "1-0" }.to_owned(),
+                file_name: if index < 2 { "a.pgn" } else { "b.pgn" }.to_owned(),
+                file_path: if index < 2 {
+                    "/games/a.pgn"
+                } else {
+                    "/games/b.pgn"
+                }
+                .to_owned(),
+            })
+            .collect()
     }
-}
 
-impl Render for GameChooserView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::current(cx);
-        let panel = self.render_panel(theme, cx);
-        div()
-            .id("game-chooser-overlay")
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(theme.spacing.xl))
-            .bg(theme.palette.background.opacity(0.75))
-            .child(panel)
+    fn open_chooser(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<GameChooserView>,
+        &mut VisualTestContext,
+        Arc<Mutex<Vec<ChooserEvent>>>,
+    ) {
+        cx.update(|cx| {
+            apply_theme(cx, ThemeSettings::default(), false);
+            Language::English.apply(cx);
+        });
+        let events = Arc::new(Mutex::new(Vec::<ChooserEvent>::new()));
+        let handler_events = Arc::clone(&events);
+        let (view, visual) = cx.add_window_view(|_, cx| {
+            let mut view = GameChooserView::new(rows(), cx);
+            view.set_event_handler(move |event, _| {
+                handler_events.lock().expect("events").push(event);
+            });
+            view
+        });
+        visual.simulate_accessibility_activation();
+        draw(visual);
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| view.focus(window, cx));
+            window.refresh();
+        });
+        visual.run_until_parked();
+        (view, visual, events)
+    }
+
+    #[gpui::test]
+    async fn chooser_keys_filter_submit_and_missing_rows(cx: &mut TestAppContext) {
+        let (view, visual, events) = open_chooser(cx);
+        assert_eq!(view.read_with(visual, |view, _| view.row_count()), 4);
+        visual.simulate_keystrokes("down end up home");
+        visual.simulate_keystrokes("enter");
+        assert_eq!(
+            events.lock().expect("events").last(),
+            Some(&ChooserEvent::Choose(vec![0]))
+        );
+        view.update(visual, |view, _cx| {
+            view.selected = HashSet::from([2]);
+            view.anchor = Some(2);
+        });
+        visual.simulate_keystrokes("enter");
+        assert_eq!(
+            events.lock().expect("events").last(),
+            Some(&ChooserEvent::Choose(vec![2]))
+        );
+        visual.simulate_keystrokes("escape");
+        assert_eq!(
+            events.lock().expect("events").last(),
+            Some(&ChooserEvent::Cancel)
+        );
+        // Empty filter leaves no cursor target and no selection to open.
+        view.update(visual, |view, cx| {
+            view.set_filter("missing", cx);
+            assert_eq!(view.row_count(), 0);
+            view.move_cursor(1, cx);
+            view.set_cursor(9, cx);
+            view.open_selected(cx);
+        });
+        visual.simulate_keystrokes("home end down up enter");
+        assert_eq!(
+            events.lock().expect("events").last(),
+            Some(&ChooserEvent::Cancel)
+        );
+    }
+
+    #[gpui::test]
+    async fn chooser_filter_field_submits_the_typed_match(cx: &mut TestAppContext) {
+        let (view, visual, events) = open_chooser(cx);
+        view.update(visual, |view, cx| view.set_filter("", cx));
+        visual.update(|window, _| window.refresh());
+        visual.run_until_parked();
+        let input = visual
+            .debug_bounds("text-input-root")
+            .expect("filter input");
+        visual.simulate_click(input.center(), Modifiers::none());
+        visual.simulate_input("Player 1");
+        visual.simulate_keystrokes("enter");
+        assert_eq!(
+            events.lock().expect("events").last(),
+            Some(&ChooserEvent::Choose(vec![1]))
+        );
+    }
+
+    #[gpui::test]
+    async fn chooser_clicks_toggle_range_and_skip_missing_rows(cx: &mut TestAppContext) {
+        let (view, visual, _events) = open_chooser(cx);
+        let click = |visual: &mut VisualTestContext, index: usize, modifiers: Modifiers| {
+            let id = match index {
+                0 => "chooser-row-0",
+                2 => "chooser-row-2",
+                _ => panic!("unexpected row"),
+            };
+            let bounds = visual.debug_bounds(id).expect("row bounds");
+            visual.simulate_click(bounds.center(), modifiers);
+        };
+        click(visual, 0, Modifiers::none());
+        assert!(view.read_with(visual, |view, _| view.selected.contains(&0)));
+        let control = Modifiers {
+            control: true,
+            ..Modifiers::none()
+        };
+        click(visual, 0, control);
+        assert!(view.read_with(visual, |view, _| !view.selected.contains(&0)));
+        click(visual, 0, control);
+        assert!(view.read_with(visual, |view, _| view.selected.contains(&0)));
+        view.update(visual, |view, _| {
+            view.selected.clear();
+            view.anchor = None;
+        });
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::none()
+        };
+        click(visual, 0, shift);
+        assert!(view.read_with(visual, |view, _| view.selected.contains(&0)));
+        click(visual, 2, shift);
+        assert_eq!(
+            view.read_with(visual, |view, _| view.selected.clone()),
+            HashSet::from([0, 1, 2])
+        );
+        view.update(visual, |view, cx| {
+            view.click_row(99, &ClickEvent::default(), cx);
+            let _ = view.render_row(99, Theme::default(), cx);
+            view.visible.push(99);
+            let _ = view.render_row(view.visible.len() - 1, Theme::default(), cx);
+            view.visible.pop();
+        });
     }
 }

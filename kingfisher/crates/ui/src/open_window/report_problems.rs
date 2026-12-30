@@ -18,71 +18,53 @@ pub(super) fn path_text(path: &Path) -> String {
 }
 
 pub(super) fn open_error_problem(language: Language, error: &OpenGameError) -> Problem {
+    let file = tr!(language, "open.action.choose_file");
+    let game = tr!(language, "open.action.choose_game");
+    let check = tr!(language, "open.action.check_file");
+    let input = |message: String| open_input_problem(language, message);
+    let path = |message: String, action: &'static str| path_problem(message, action);
     match error {
-        OpenGameError::NoGame => {
-            open_input_problem(language, tr!(language, "open.error.no_game").to_owned())
+        OpenGameError::NoGame => input(tr!(language, "open.error.no_game").to_owned()),
+        OpenGameError::InvalidFen(t) => {
+            input(tr_args!(language, "open.error.fen", "text" => t.clone()))
         }
-        OpenGameError::InvalidFen(text) => open_input_problem(
-            language,
-            tr_args!(language, "open.error.fen", "text" => text.clone()),
+        OpenGameError::UnsupportedUrl(u) => {
+            input(tr_args!(language, "open.error.url", "url" => u.clone()))
+        }
+        OpenGameError::InvalidPath(t) => {
+            input(tr_args!(language, "open.error.path", "path" => t.clone()))
+        }
+        OpenGameError::NotFound(p) => path(
+            tr_args!(language, "open.error.not_found", "path" => path_text(p)),
+            file,
         ),
-        OpenGameError::UnsupportedUrl(url) => open_input_problem(
-            language,
-            tr_args!(language, "open.error.url", "url" => url.clone()),
+        OpenGameError::IsDirectory(p) => path(
+            tr_args!(language, "open.error.directory", "path" => path_text(p)),
+            file,
         ),
-        OpenGameError::InvalidPath(text) => open_input_problem(
-            language,
-            tr_args!(language, "open.error.path", "path" => text.clone()),
+        OpenGameError::NotAFile(p) => path(
+            tr_args!(language, "open.error.not_file", "path" => path_text(p)),
+            file,
         ),
-        other => open_path_error(language, other),
-    }
-}
-
-fn open_path_error(language: Language, error: &OpenGameError) -> Problem {
-    match error {
-        OpenGameError::NotFound(path) => path_problem(
-            tr_args!(language, "open.error.not_found", "path" => path_text(path)),
-            tr!(language, "open.action.choose_file"),
+        OpenGameError::PermissionDenied(p) => path(
+            tr_args!(language, "open.error.denied", "path" => path_text(p)),
+            file,
         ),
-        OpenGameError::IsDirectory(path) => path_problem(
-            tr_args!(language, "open.error.directory", "path" => path_text(path)),
-            tr!(language, "open.action.choose_file"),
+        OpenGameError::TooLarge { path: p, size } => path(
+            tr_args!(language, "open.error.too_large", "path" => path_text(p), "size" => size.to_string()),
+            file,
         ),
-        OpenGameError::NotAFile(path) => path_problem(
-            tr_args!(language, "open.error.not_file", "path" => path_text(path)),
-            tr!(language, "open.action.choose_file"),
+        OpenGameError::Utf16(p) => path(
+            tr_args!(language, "open.error.utf16", "path" => path_text(p)),
+            file,
         ),
-        OpenGameError::PermissionDenied(path) => path_problem(
-            tr_args!(language, "open.error.denied", "path" => path_text(path)),
-            tr!(language, "open.action.choose_file"),
+        OpenGameError::GameOutOfRange { index, count } => path(
+            tr_args!(language, "open.error.range", "index" => index.saturating_add(1).to_string(), "count" => count.to_string()),
+            game,
         ),
-        OpenGameError::TooLarge { path, size } => path_problem(
-            tr_args!(language, "open.error.too_large", "path" => path_text(path), "size" => size.to_string()),
-            tr!(language, "open.action.choose_file"),
-        ),
-        OpenGameError::Utf16(path) => path_problem(
-            tr_args!(language, "open.error.utf16", "path" => path_text(path)),
-            tr!(language, "open.action.choose_file"),
-        ),
-        OpenGameError::GameOutOfRange { index, count } => path_problem(
-            tr_args!(
-                language,
-                "open.error.range",
-                "index" => (index.saturating_add(1)).to_string(),
-                "count" => count.to_string()
-            ),
-            tr!(language, "open.action.choose_game"),
-        ),
-        OpenGameError::Io { path, .. } => path_problem(
-            tr_args!(language, "open.error.io", "path" => path_text(path)),
-            tr!(language, "open.action.check_file"),
-        ),
-        OpenGameError::NoGame
-        | OpenGameError::InvalidFen(_)
-        | OpenGameError::UnsupportedUrl(_)
-        | OpenGameError::InvalidPath(_) => path_problem(
-            tr!(language, "open.error.no_game").to_owned(),
-            tr!(language, "open.action.choose_file"),
+        OpenGameError::Io { path: p, .. } => path(
+            tr_args!(language, "open.error.io", "path" => path_text(p)),
+            check,
         ),
     }
 }
@@ -110,10 +92,6 @@ pub(super) fn save_io_problem(language: Language, error: &SaveGameError) -> Prob
         other => other.to_string(),
     };
     Problem::new(message, tr!(language, "save.action.check_file"))
-}
-
-pub(super) fn save_error_problem(language: Language, error: &SaveGameError) -> Option<Problem> {
-    matches!(error, SaveGameError::Io { .. }).then(|| save_io_problem(language, error))
 }
 
 pub(super) fn issue_message(language: Language, issue: &TabIssue) -> String {
@@ -243,4 +221,15 @@ pub(super) fn store_reset_problem(language: Language, name: &str) -> Problem {
         "name" => name.to_owned()
     );
     Problem::new(message, tr!(language, "store.action.check_folder"))
+}
+
+pub(super) fn job_failure_problem(language: Language, failure: super::JobFailure) -> Problem {
+    let detail = match failure {
+        super::JobFailure::Panicked => tr!(language, "job.error.panic"),
+        super::JobFailure::Cancelled => tr!(language, "job.error.cancelled"),
+    };
+    Problem::new(
+        tr_args!(language, "job.error.failed", "detail" => detail.to_owned()),
+        tr!(language, "job.error.action"),
+    )
 }

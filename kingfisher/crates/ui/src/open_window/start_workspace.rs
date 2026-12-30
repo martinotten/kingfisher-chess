@@ -1,15 +1,15 @@
 //! Constructing the workspace, its views and its background job pump.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Task, WeakEntity};
-use kingfisher_app::open_game::RecentFiles;
+use kingfisher_app::remember_window::{WindowPlacement, save as save_window_placement};
 use kingfisher_app::restore_session::WriteSession;
-use kingfisher_app::save_game::AutoSaveSetting;
 
-use super::{Services, Workspace};
+use super::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
+use super::{JobFailure, Services, Workspace};
 use crate::arrange_tabs::{TabBarItem, TabBarState, TabBarView, TabEvent};
 use crate::open_game::{StartEvent, StartPageView, StartRecent, StartState};
 use crate::save_game::DecisionDialogView;
@@ -60,28 +60,19 @@ impl Workspace {
             tab_bar,
             decision_dialog,
             chooser: None,
-            dialog: None,
-            active_view: None,
-            active_slot: None,
-            active_analysis: None,
+            dialogs: Dialogs::new(),
+            active: ActivePanel::new(),
             activating: HashSet::new(),
-            saving: HashMap::new(),
-            pending_closes: VecDeque::new(),
-            quit_queue: VecDeque::new(),
-            quit_running: false,
-            auto_savers: HashMap::new(),
-            auto_save_setting: AutoSaveSetting::default(),
-            auto_inflight: HashMap::new(),
-            recent: RecentFiles::default(),
-            recent_entries: Vec::new(),
-            engines: Vec::new(),
+            saving: SaveState::new(),
+            recent: RecentState::new(),
+            engines: kingfisher_app::install_engine::InstalledEngines::default(),
             init_done: false,
             launch_paths,
             session: WriteSession::new(),
-            flush_after_quit: false,
             window_handle: None,
-            problems: VecDeque::new(),
-            next_job: 0,
+            window_placement: None,
+            _window_bounds_subscription: None,
+            problems: std::collections::VecDeque::new(),
             timer_task: Task::ready(()),
         };
         workspace.wire_views(cx);
@@ -89,7 +80,6 @@ impl Workspace {
         workspace.sync_tabs(cx);
         workspace.sync_start_page(cx);
         workspace.start_restore(cx);
-        workspace.start_timer(cx);
         workspace
     }
 
@@ -134,40 +124,94 @@ impl Workspace {
         }
     }
 
-    fn start_timer(&mut self, cx: &mut Context<Self>) {
-        self.timer_task = cx.spawn(
-            async move |weak, cx| {
-                while tick_once(weak.clone(), cx).await {}
+    pub(super) fn attach_window(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let placement = super::resolve_window::capture(window);
+        self.window_placement = Some(placement);
+        self.persist_window_placement(placement, cx);
+        self._window_bounds_subscription =
+            Some(cx.observe_window_bounds(window, |workspace, window, cx| {
+                workspace.window_bounds_changed(window, cx)
+            }));
+    }
+
+    fn window_bounds_changed(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let placement = super::resolve_window::capture(window);
+        if self.window_placement == Some(placement) {
+            return;
+        }
+        self.window_placement = Some(placement);
+        self.persist_window_placement(placement, cx);
+    }
+
+    fn persist_window_placement(&mut self, placement: WindowPlacement, cx: &mut Context<Self>) {
+        let choices = Arc::clone(&self.services.choices);
+        self.spawn_job(
+            cx,
+            move || save_window_placement(choices.as_ref(), placement),
+            |workspace, result, cx| match result {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    let language = Language::current(cx);
+                    workspace.emit_problem(
+                        super::report_problems::store_write_problem(language, &error),
+                        cx,
+                    );
+                }
+                Err(failure) => {
+                    let language = Language::current(cx);
+                    workspace.emit_problem(
+                        super::report_problems::job_failure_problem(language, failure),
+                        cx,
+                    );
+                }
             },
         );
+    }
+
+    fn next_deadline(&self) -> Option<Duration> {
+        self.saving
+            .auto_savers
+            .values()
+            .filter_map(kingfisher_app::save_game::AutoSave::deadline)
+            .chain(self.session.deadline())
+            .min()
+    }
+
+    pub(super) fn arm_timer(&mut self, cx: &mut Context<Self>) {
+        self.timer_task = Task::ready(());
+        let Some(deadline) = self.next_deadline() else {
+            return;
+        };
+        let now = self.services.now();
+        let delay = deadline.saturating_sub(now);
+        self.timer_task = cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(delay).await;
+            drop(weak.update(cx, |workspace, cx| workspace.tick(cx)));
+        });
     }
 
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
         self.tick_auto_save(cx);
         self.tick_session(cx);
+        self.arm_timer(cx);
     }
 
     pub(super) fn spawn_job<T, F, G>(&mut self, cx: &mut Context<Self>, work: F, done: G)
     where
         T: Send + 'static,
         F: FnOnce() -> T + Send + 'static,
-        G: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        G: FnOnce(&mut Self, Result<T, JobFailure>, &mut Context<Self>) + 'static,
     {
-        let key = self.next_job;
-        self.next_job = self.next_job.saturating_add(1);
         let (sender, receiver) = futures_channel::oneshot::channel();
         let jobs = Arc::clone(&self.services.jobs);
-        jobs.spawn_blocking(
-            key,
-            Box::new(move || {
-                drop(sender.send(work()));
-            }),
-        );
+        jobs.spawn_blocking(Box::new(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+                .map_err(|_| JobFailure::Panicked);
+            drop(sender.send(result));
+        }));
         cx.spawn(async move |weak, cx| {
-            let Ok(value) = receiver.await else {
-                return;
-            };
-            drop(weak.update(cx, |workspace, cx| done(workspace, value, cx)));
+            let result = receiver.await.unwrap_or(Err(JobFailure::Cancelled));
+            drop(weak.update(cx, |workspace, cx| done(workspace, result, cx)));
         })
         .detach();
     }
@@ -194,14 +238,15 @@ impl Workspace {
     pub(super) fn sync_start_page(&mut self, cx: &mut Context<Self>) {
         let state = StartState {
             recent: self
-                .recent_entries
+                .recent
+                .entries
                 .iter()
                 .map(|entry| StartRecent {
                     path: entry.path.clone(),
                     available: entry.available,
                 })
                 .collect(),
-            auto_save: self.auto_save_setting.enabled,
+            auto_save: self.saving.auto_save_setting.enabled,
         };
         self.start_page
             .update(cx, |page, cx| page.set_state(state, cx));
@@ -221,17 +266,10 @@ impl Workspace {
             TabEvent::Activate(id) => self.activate_tab(id, cx),
             TabEvent::Close(id) => self.request_close_tab(id, Some(id), cx),
             TabEvent::Reorder(id, to) => self.reorder_tab(id, to, cx),
-            TabEvent::NewTab => self.new_game(cx),
+            TabEvent::NewTab => self.new_tab(cx),
             TabEvent::ReopenClosed => self.reopen_closed_tab(cx),
         }
     }
-}
-
-async fn tick_once(weak: WeakEntity<Workspace>, cx: &mut gpui::AsyncApp) -> bool {
-    cx.background_executor()
-        .timer(Duration::from_millis(super::TICK_MS))
-        .await;
-    weak.update(cx, |workspace, cx| workspace.tick(cx)).is_ok()
 }
 
 fn launch_error_texts(services: &Services) -> Vec<String> {

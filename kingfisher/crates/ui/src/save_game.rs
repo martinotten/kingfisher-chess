@@ -10,7 +10,9 @@ use gpui::{
 
 mod choose_dialog;
 
-pub use choose_dialog::{DialogChoice, DialogSpec, close_tab_spec, quit_spec, save_error_spec};
+pub use choose_dialog::{
+    DialogChoice, DialogSpec, close_tab_spec, quit_spec, save_error_spec, session_write_failed_spec,
+};
 
 type ChoiceHandler = Rc<dyn Fn(&'static str, &mut App)>;
 
@@ -18,6 +20,7 @@ type ChoiceHandler = Rc<dyn Fn(&'static str, &mut App)>;
 pub struct DecisionDialogView {
     spec: Option<DialogSpec>,
     focus_handle: FocusHandle,
+    preferred_focus: Option<FocusHandle>,
     handler: Option<ChoiceHandler>,
 }
 
@@ -27,6 +30,7 @@ impl DecisionDialogView {
         Self {
             spec: None,
             focus_handle: cx.focus_handle().tab_stop(true),
+            preferred_focus: None,
             handler: None,
         }
     }
@@ -38,6 +42,7 @@ impl DecisionDialogView {
 
     /// Shows a spec.
     pub fn show(&mut self, spec: DialogSpec, cx: &mut Context<Self>) {
+        self.preferred_focus = spec.preferred.map(|_| cx.focus_handle().tab_stop(true));
         self.spec = Some(spec);
         cx.notify();
     }
@@ -45,7 +50,13 @@ impl DecisionDialogView {
     /// Hides the dialog.
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         self.spec = None;
+        self.preferred_focus = None;
         cx.notify();
+    }
+
+    /// The choice that currently owns the dialog focus, if any.
+    pub fn preferred_choice(&self) -> Option<&'static str> {
+        self.spec.as_ref().and_then(|spec| spec.preferred)
     }
 
     /// Whether a dialog is shown.
@@ -82,14 +93,40 @@ impl DecisionDialogView {
             .id("dialog-choices")
             .flex()
             .flex_row()
+            .items_start()
             .justify_end()
             .gap(px(theme.spacing.sm));
         for item in &spec.choices {
             let id = item.id;
-            let button = Button::new(format!("dialog-choice-{id}"), item.label.clone(), item.kind)
-                .on_click(cx.listener(move |view, _, _, cx| view.choose(id, cx)))
-                .render(cx);
-            row = row.child(button);
+            let mut button =
+                Button::new(format!("dialog-choice-{id}"), item.label.clone(), item.kind)
+                    .on_click(cx.listener(move |view, _, _, cx| view.choose(id, cx)));
+            if spec.preferred == Some(id)
+                && let Some(handle) = &self.preferred_focus
+            {
+                button = button.track_focus(handle.clone());
+            }
+            let column = div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(theme.spacing.xs))
+                .max_w(px(150.0))
+                .child(button.render(cx));
+            let column = if item.description.is_empty() {
+                column
+            } else {
+                column.child(
+                    div()
+                        .id(gpui::SharedString::from(format!("dialog-explanation-{id}")))
+                        .role(Role::Group)
+                        .aria_label(item.description.clone())
+                        .text_size(px(theme.text.xs))
+                        .text_color(theme.palette.muted_text)
+                        .child(item.description.clone()),
+                )
+            };
+            row = row.child(column);
         }
         row
     }
@@ -97,7 +134,9 @@ impl DecisionDialogView {
 
 impl Focusable for DecisionDialogView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
+        self.preferred_focus
+            .clone()
+            .unwrap_or_else(|| self.focus_handle.clone())
     }
 }
 
@@ -137,6 +176,9 @@ impl DecisionDialogView {
             )
             .child(
                 div()
+                    .id("decision-dialog-message")
+                    .role(Role::Alert)
+                    .aria_label(spec.message.clone())
                     .text_size(px(theme.text.sm))
                     .text_color(theme.palette.text)
                     .child(spec.message.clone()),
@@ -149,7 +191,10 @@ impl Render for DecisionDialogView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let Some(spec) = self.spec.clone() else {
-            return div().id("decision-dialog-hidden").into_any_element();
+            return div()
+                .id("decision-dialog-hidden")
+                .debug_selector(|| "decision-dialog-hidden".to_owned())
+                .into_any_element();
         };
         let panel = self.render_panel(&spec, theme, cx);
         div()
@@ -163,5 +208,74 @@ impl Render for DecisionDialogView {
             .bg(theme.palette.background.opacity(0.75))
             .child(panel)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::{
+        Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext, Window, div,
+    };
+
+    use super::*;
+    use crate::apply_theme::{ThemeSettings, apply_theme};
+    use crate::translate_text::Language;
+
+    fn draw(visual: &mut VisualTestContext) {
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.refresh();
+        });
+        visual.run_until_parked();
+    }
+
+    struct Host {
+        dialog: Entity<DecisionDialogView>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.dialog.clone())
+        }
+    }
+
+    #[gpui::test]
+    async fn hidden_dialog_renders_focuses_and_handles_escape_itself(cx: &mut TestAppContext) {
+        cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
+        let chosen = Rc::new(RefCell::new(Vec::new()));
+        let chosen_handler = Rc::clone(&chosen);
+        let (host, visual) = cx.add_window_view(|_, cx| {
+            let dialog = cx.new(DecisionDialogView::new);
+            let handler = Rc::clone(&chosen_handler);
+            dialog.update(cx, |view, _| {
+                view.set_event_handler(move |id, _| handler.borrow_mut().push(id));
+            });
+            Host { dialog }
+        });
+        visual.simulate_accessibility_activation();
+        draw(visual);
+        assert!(visual.debug_bounds("decision-dialog-hidden").is_some());
+        let dialog = host.read_with(visual, |host, _| host.dialog.clone());
+        dialog.update(visual, |view, cx| {
+            view.choose("cancel", cx);
+            assert!(!view.is_visible());
+            assert_eq!(view.preferred_choice(), None);
+            view.show(close_tab_spec(Language::English, "Game", None), cx);
+        });
+        visual.update(|window, cx| {
+            dialog.update(cx, |view, cx| view.focus(window, cx));
+        });
+        draw(visual);
+        assert!(visual.debug_bounds("decision-dialog").is_some());
+        visual.simulate_keystrokes("escape");
+        assert_eq!(chosen.borrow().as_slice(), &["cancel", "cancel"]);
+        visual.simulate_keystrokes("x");
+        assert_eq!(chosen.borrow().as_slice(), &["cancel", "cancel"]);
+        dialog.update(visual, |view, cx| view.hide(cx));
+        draw(visual);
+        assert!(visual.debug_bounds("decision-dialog-hidden").is_some());
     }
 }

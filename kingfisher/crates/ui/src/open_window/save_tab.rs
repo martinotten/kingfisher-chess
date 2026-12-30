@@ -7,8 +7,8 @@ use kingfisher_app::arrange_tabs::{TabContent, TabId};
 use kingfisher_app::edit_game::{EditedGame, GameOrigin};
 use kingfisher_app::save_game::{SaveGameError, SaveOutcome, SaveRequest};
 
-use super::report_problems::{prompt_problem, save_io_problem};
-use super::{SaveContinuation, SaveQuestion, SaveTask, Workspace};
+use super::report_problems::{job_failure_problem, prompt_problem, save_io_problem};
+use super::{JobFailure, SaveContinuation, SaveQuestion, SaveTask, Workspace};
 use crate::translate_text::Language;
 
 pub(super) struct SaveDone {
@@ -28,35 +28,42 @@ struct ReloadDone {
     result: Result<kingfisher_app::locate_game::OpenedGame, SaveGameError>,
 }
 
+struct SaveFailure {
+    tab_id: TabId,
+    continuation: SaveContinuation,
+}
+
 impl Workspace {
     pub(super) fn save_active(&mut self, save_as: bool, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.tabs.active() else {
-            return;
-        };
-        if self
-            .tabs
-            .tab(tab_id)
-            .and_then(|tab| tab.content().as_game())
-            .is_none()
-        {
-            return;
-        }
-        if save_as {
-            self.save_as_tab(tab_id, cx);
-            return;
-        }
-        if let Some(request) = self.build_in_place_request(tab_id) {
-            self.start_manual_save(
-                SaveTask {
-                    tab_id,
-                    request,
-                    continuation: SaveContinuation::Manual,
-                },
-                cx,
-            );
-        } else {
-            self.save_as_tab(tab_id, cx);
-        }
+        self.run_route(cx, |ws, cx| {
+            let Some(tab_id) = ws.tabs.active() else {
+                return;
+            };
+            if ws
+                .tabs
+                .tab(tab_id)
+                .and_then(|tab| tab.content().as_game())
+                .is_none()
+            {
+                return;
+            }
+            if save_as {
+                ws.save_as_tab(tab_id, cx);
+                return;
+            }
+            if let Some(request) = ws.build_in_place_request(tab_id) {
+                ws.start_manual_save(
+                    SaveTask {
+                        tab_id,
+                        request,
+                        continuation: SaveContinuation::Manual,
+                    },
+                    cx,
+                );
+            } else {
+                ws.save_as_tab(tab_id, cx);
+            }
+        });
     }
 
     pub(super) fn build_in_place_request(&self, tab_id: TabId) -> Option<SaveRequest> {
@@ -111,7 +118,7 @@ impl Workspace {
             request,
             continuation,
         } = task;
-        *self.saving.entry(tab_id).or_insert(0) += 1;
+        self.saving.begin_saving(tab_id);
         let service = Arc::clone(&self.services.save_service);
         let port = Arc::clone(&self.services.save_port);
         let returned = request.clone();
@@ -128,8 +135,30 @@ impl Workspace {
                     },
                 }
             },
-            |workspace, finished, cx| workspace.save_finished(finished, cx),
+            move |workspace, finished, cx| match finished {
+                Ok(finished) => workspace.save_finished(finished, cx),
+                Err(failure) => {
+                    let failed = SaveFailure {
+                        tab_id,
+                        continuation,
+                    };
+                    workspace.save_job_failed(&failed, failure, cx);
+                }
+            },
         );
+    }
+
+    fn save_job_failed(
+        &mut self,
+        failed: &SaveFailure,
+        failure: JobFailure,
+        cx: &mut Context<Self>,
+    ) {
+        self.saving.finish_saving(failed.tab_id);
+        let language = Language::current(cx);
+        self.emit_problem(job_failure_problem(language, failure), cx);
+        self.abort_continuation(failed.continuation, cx);
+        self.drain_pending_closes(cx);
     }
 
     fn save_finished(&mut self, finished: FinishedSave, cx: &mut Context<Self>) {
@@ -138,7 +167,7 @@ impl Workspace {
             continuation,
             done,
         } = finished;
-        self.finish_saving(tab_id);
+        self.saving.finish_saving(tab_id);
         match done.outcome {
             Ok(SaveOutcome::Saved(saved)) => {
                 self.apply_saved(tab_id, &saved, cx);
@@ -164,15 +193,6 @@ impl Workspace {
         }
     }
 
-    pub(super) fn finish_saving(&mut self, tab_id: TabId) {
-        if let Some(count) = self.saving.get_mut(&tab_id) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                self.saving.remove(&tab_id);
-            }
-        }
-    }
-
     pub(super) fn apply_saved(
         &mut self,
         tab_id: TabId,
@@ -187,7 +207,7 @@ impl Workspace {
     }
 
     pub(super) fn hide_decision_dialog(&mut self, cx: &mut Context<Self>) {
-        self.dialog = None;
+        self.dialogs.dialog = None;
         self.decision_dialog.update(cx, |view, cx| view.hide(cx));
     }
 
@@ -262,8 +282,25 @@ impl Workspace {
                     result,
                 }
             },
-            |workspace, done, cx| workspace.reload_finished(done, cx),
+            move |workspace, done, cx| match done {
+                Ok(done) => workspace.reload_finished(done, cx),
+                Err(failure) => {
+                    workspace.reload_job_failed(continuation, failure, cx);
+                }
+            },
         );
+    }
+
+    fn reload_job_failed(
+        &mut self,
+        continuation: SaveContinuation,
+        failure: JobFailure,
+        cx: &mut Context<Self>,
+    ) {
+        let language = Language::current(cx);
+        self.emit_problem(job_failure_problem(language, failure), cx);
+        self.abort_continuation(continuation, cx);
+        self.focus_active(cx);
     }
 
     fn reload_finished(&mut self, done: ReloadDone, cx: &mut Context<Self>) {
@@ -298,9 +335,7 @@ impl Workspace {
 
     fn reset_active_for(&mut self, tab_id: TabId) {
         if self.tabs.active() == Some(tab_id) {
-            self.active_view = None;
-            self.active_slot = None;
-            self.active_analysis = None;
+            self.active.clear();
         }
     }
 
@@ -310,16 +345,12 @@ impl Workspace {
         continuation: SaveContinuation,
         cx: &mut Context<Self>,
     ) {
-        if let Some(auto) = self.auto_savers.get_mut(&tab_id) {
-            auto.cancel();
-            auto.resume();
-        }
+        self.saving.cancel_auto(tab_id);
+        self.saving.resume_auto(tab_id);
         match continuation {
             SaveContinuation::Manual => self.drain_pending_closes(cx),
             SaveContinuation::Auto => {
-                if let Some(auto) = self.auto_savers.get_mut(&tab_id) {
-                    auto.resume();
-                }
+                self.saving.resume_auto(tab_id);
                 self.drain_pending_closes(cx);
             }
             SaveContinuation::CloseTab => {
@@ -327,6 +358,7 @@ impl Workspace {
             }
             SaveContinuation::QuitSave => self.continue_quit_saves(cx),
         }
+        self.arm_timer(cx);
         cx.notify();
     }
 
@@ -336,8 +368,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if matches!(continuation, SaveContinuation::QuitSave) {
-            self.quit_queue.clear();
-            self.quit_running = false;
+            self.dialogs.stop_quit_saves();
         }
         self.hide_decision_dialog(cx);
         self.drain_pending_closes(cx);

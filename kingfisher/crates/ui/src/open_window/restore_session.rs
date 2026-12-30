@@ -3,37 +3,20 @@
 use std::sync::Arc;
 
 use gpui::Context;
+use kingfisher_app::install_engine::InstalledEngines;
 use kingfisher_app::open_game::{RecentEntry, RecentFiles};
-use kingfisher_app::remember_choice::Choice;
 use kingfisher_app::restore_session::{
     RestoreSessionError, RestoredTabs, SessionWriteResult, restore,
 };
-use kingfisher_app::run_engine::EngineBinary;
+use kingfisher_app::run_engine::EngineError;
 use kingfisher_app::save_game::AutoSaveSetting;
 
-use super::Workspace;
 use super::report_problems::{
-    restore_notice_problem, restore_problem, restore_report_problem, session_write_problem,
-    store_reset_problem,
+    job_failure_problem, restore_notice_problem, restore_problem, restore_report_problem,
+    session_write_problem, store_reset_problem,
 };
+use super::{JobFailure, Workspace};
 use crate::translate_text::{Language, tr};
-
-/// Key of the stored local engine list.
-pub(super) const ENGINES_KEY: &str = "analyse_position.engines";
-
-fn valid_engines(list: &[EngineBinary]) -> bool {
-    list.iter().enumerate().all(|(index, engine)| {
-        !engine.path.as_os_str().is_empty()
-            && list
-                .iter()
-                .skip(index + 1)
-                .all(|other| other.path != engine.path)
-    })
-}
-
-pub(super) fn engines_choice() -> Choice<Vec<EngineBinary>> {
-    Choice::new(ENGINES_KEY, |list: &Vec<EngineBinary>| valid_engines(list))
-}
 
 struct InitData {
     restore: Result<RestoredTabs, RestoreSessionError>,
@@ -42,7 +25,7 @@ struct InitData {
     entries: Vec<RecentEntry>,
     auto_save: AutoSaveSetting,
     auto_save_replaced: bool,
-    engines: Vec<EngineBinary>,
+    engines: InstalledEngines,
     engines_replaced: bool,
 }
 
@@ -58,7 +41,7 @@ impl Workspace {
                 let (recent, recent_replaced) = RecentFiles::load(choices.as_ref());
                 let entries = recent.entries(reader.as_ref());
                 let (auto_save, auto_save_replaced) = AutoSaveSetting::load(choices.as_ref());
-                let (engines, engines_replaced) = engines_choice().read(choices.as_ref());
+                let (engines, engines_replaced) = InstalledEngines::load(choices.as_ref());
                 InitData {
                     restore,
                     recent,
@@ -70,17 +53,38 @@ impl Workspace {
                     engines_replaced,
                 }
             },
-            |workspace, data, cx| workspace.finish_restore(data, cx),
+            |workspace, data, cx| match data {
+                Ok(data) => workspace.finish_restore(data, cx),
+                Err(failure) => workspace.finish_restore_failed(failure, cx),
+            },
         );
+    }
+
+    fn finish_restore_failed(&mut self, failure: JobFailure, cx: &mut Context<Self>) {
+        self.init_done = true;
+        let language = Language::current(cx);
+        self.emit_problem(job_failure_problem(language, failure), cx);
+        self.after_restore(cx);
     }
 
     fn finish_restore(&mut self, data: InitData, cx: &mut Context<Self>) {
         let language = Language::current(cx);
         self.init_done = true;
-        self.auto_save_setting = data.auto_save;
-        self.recent = data.recent;
-        self.recent_entries = data.entries;
+        self.saving.auto_save_setting = data.auto_save;
+        self.recent.restore(data.recent, data.entries);
         self.engines = data.engines;
+        let missing: Vec<EngineError> = {
+            let reader = self.services.reader.as_ref();
+            let is_file = |path: &std::path::Path| reader.is_file(path);
+            self.engines
+                .missing(&is_file)
+                .map(|engine| EngineError::NotFound(engine.binary().path.clone()))
+                .collect()
+        };
+        for error in missing {
+            let problem = crate::analyse_position::engine_error_problem(language, &error);
+            self.emit_problem(problem, cx);
+        }
         if data.recent_replaced {
             let name = tr!(language, "store.name.recent");
             self.emit_problem(store_reset_problem(language, name), cx);
@@ -104,14 +108,16 @@ impl Workspace {
                 for report in &reports {
                     self.emit_problem(restore_report_problem(language, report), cx);
                 }
-                if let Err(error) = restored.install(&mut self.tabs) {
-                    self.emit_problem(restore_problem(language, &error), cx);
-                }
+                drop(restored.install(&mut self.tabs));
             }
             Err(error) => {
                 self.emit_problem(restore_problem(language, &error), cx);
             }
         }
+        self.after_restore(cx);
+    }
+
+    fn after_restore(&mut self, cx: &mut Context<Self>) {
         self.sync_tabs(cx);
         self.refresh_active_view(cx);
         self.focus_active(cx);
@@ -123,16 +129,17 @@ impl Workspace {
     }
 
     pub(super) fn schedule_session(&mut self, cx: &mut Context<Self>) {
-        if !self.init_done || self.flush_after_quit {
+        if !self.init_done || self.dialogs.flush_after_quit {
             return;
         }
         let now = self.services.now();
         self.session.schedule_save(now);
+        self.arm_timer(cx);
         cx.notify();
     }
 
     pub(super) fn tick_session(&mut self, cx: &mut Context<Self>) {
-        if !self.init_done || self.flush_after_quit {
+        if !self.init_done || self.dialogs.flush_after_quit {
             return;
         }
         let now = self.services.now();
@@ -149,8 +156,19 @@ impl Workspace {
         self.spawn_job(
             cx,
             move || request.run(port.as_ref()),
-            |workspace, result, cx| workspace.session_write_finished(result, cx),
+            |workspace, result, cx| match result {
+                Ok(result) => workspace.session_write_finished(result, cx),
+                Err(failure) => workspace.session_write_job_failed(failure, cx),
+            },
         );
+    }
+
+    fn session_write_job_failed(&mut self, failure: JobFailure, cx: &mut Context<Self>) {
+        self.session.abandon_in_flight();
+        let language = Language::current(cx);
+        self.emit_problem(job_failure_problem(language, failure), cx);
+        self.arm_timer(cx);
+        cx.notify();
     }
 
     fn session_write_finished(&mut self, result: SessionWriteResult, cx: &mut Context<Self>) {
@@ -159,5 +177,6 @@ impl Workspace {
             let language = Language::current(cx);
             self.emit_problem(session_write_problem(language, &error), cx);
         }
+        self.arm_timer(cx);
     }
 }
