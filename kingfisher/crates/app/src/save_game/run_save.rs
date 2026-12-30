@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::locate_game::{
@@ -20,7 +21,7 @@ use super::save_request::SaveRequest;
 pub struct SaveService {
     pub(super) known: Mutex<HashMap<PathBuf, FileStamp>>,
     pub(super) locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
-    pub(super) orders: Mutex<HashMap<PathBuf, WriteOrder>>,
+    next_order: AtomicU64,
 }
 
 impl SaveService {
@@ -46,18 +47,9 @@ impl SaveService {
         lock_or_recover(&self.known).insert(path.to_path_buf(), stamp);
     }
 
-    fn next_order(&self, planned: &Path, written: &Path) -> WriteOrder {
-        let mut orders = lock_or_recover(&self.orders);
-        let previous = [planned, written]
-            .into_iter()
-            .filter_map(|path| orders.get(path))
-            .max()
-            .copied()
-            .unwrap_or_default();
-        let next = WriteOrder::new(previous.get().saturating_add(1));
-        orders.insert(planned.to_path_buf(), next);
-        orders.insert(written.to_path_buf(), next);
-        next
+    fn next_order(&self) -> WriteOrder {
+        let previous = self.next_order.fetch_add(1, Ordering::SeqCst);
+        WriteOrder::new(previous.saturating_add(1))
     }
 
     /// Saves one snapshot through the per-file queue.
@@ -117,7 +109,7 @@ fn write_prepared(
                 key: prepared.key,
                 stamp: written.stamp,
             };
-            let order = service.next_order(&prepared.plan.path, &written.path);
+            let order = service.next_order();
             service.record_stamp(&written.path, written.stamp);
             service.record_stamp(&prepared.plan.path, written.stamp);
             Ok(SaveOutcome::Saved(SavedGame {

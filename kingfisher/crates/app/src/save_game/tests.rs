@@ -1532,3 +1532,50 @@ fn auto_save_due_request_build_returning_none_clears_the_deadline() {
     );
     assert!(!auto.is_pending());
 }
+
+#[test]
+fn write_order_rises_across_different_files_of_one_save_service() {
+    let port = FakePort::default();
+    port.insert("a.pgn", b"[Event \"A\"]\n\n1. e4 *".to_vec());
+    port.insert("b.pgn", b"[Event \"B\"]\n\n1. d4 *".to_vec());
+    let service = service();
+    let first = expect_saved(
+        service
+            .save(
+                &port,
+                SaveRequest::in_place(
+                    place_for(&port, "a.pgn", 0),
+                    "[Event \"A\"]\n\n1. e4 e5 *".into(),
+                    Revision::from(1),
+                ),
+            )
+            .unwrap(),
+    );
+    let second = expect_saved(
+        service
+            .save(
+                &port,
+                SaveRequest::in_place(
+                    place_for(&port, "a.pgn", 0),
+                    "[Event \"A\"]\n\n1. e4 e5 2. Nf3 *".into(),
+                    Revision::from(2),
+                ),
+            )
+            .unwrap(),
+    );
+    let other = expect_saved(
+        service
+            .save(
+                &port,
+                SaveRequest::save_as(
+                    PathBuf::from("c.pgn"),
+                    "[Event \"C\"]\n\n1. c4 *".into(),
+                    Revision::from(1),
+                ),
+            )
+            .unwrap(),
+    );
+    assert_eq!(first.order, crate::locate_game::WriteOrder::new(1));
+    assert_eq!(second.order, crate::locate_game::WriteOrder::new(2));
+    assert_eq!(other.order, crate::locate_game::WriteOrder::new(3));
+}

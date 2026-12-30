@@ -1298,3 +1298,31 @@ fn saving_a_game_clears_its_missing_file_issue() {
     assert!(!into.needs_decision());
     assert!(!into.tab(ids[0]).unwrap().content().needs_decision());
 }
+
+#[test]
+fn save_as_after_two_normal_saves_keeps_the_new_file_origin() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("a.pgn");
+    let target = dir.path().join("b.pgn");
+    fs::write(&source, TWO_GAMES).unwrap();
+    let (mut tabs, id) = open_tab_for(&source);
+    let service = SaveService::new();
+    for text in ["1", "2"] {
+        edit_comment(&mut tabs, id, text);
+        let saved = saved_game(
+            service
+                .save(&FileSavePort, current_request(&tabs, id).unwrap())
+                .unwrap(),
+        );
+        tabs.apply_saved(id, &saved.update());
+    }
+    edit_comment(&mut tabs, id, "3");
+    let game = tabs.tab(id).unwrap().content().as_game().unwrap();
+    let request = SaveRequest::save_as(target.clone(), game.pgn(), game.revision());
+    let saved = saved_game(service.save(&FileSavePort, request).unwrap());
+    tabs.apply_saved(id, &saved.update());
+    let game = tabs.tab(id).unwrap().content().as_game().unwrap();
+    assert!(!game.is_unsaved());
+    assert!(matches!(game.origin(), GameOrigin::File(place) if place.path == target));
+    assert!(fs::read_to_string(&target).unwrap().contains("3"));
+}
