@@ -85,6 +85,7 @@ struct EngineSpec {
 fn engine(name: &str, enabled: bool, spec: EngineSpec) -> EngineAnalysis {
     EngineAnalysis {
         id: EngineId::new(name),
+        name: name.to_owned(),
         settings: SearchSettings {
             lines: MultiPv::new(spec.line_count.max(1)).unwrap_or_default(),
             ..SearchSettings::default()
@@ -702,6 +703,41 @@ fn position_after(start: &Chess, uci: &str) -> Chess {
 }
 
 #[gpui::test]
+async fn click_uses_the_move_pressed_even_when_the_line_changes_before_release(
+    cx: &mut TestAppContext,
+) {
+    let start = start();
+    let snapshot = AnalysisSnapshot {
+        position: start.clone(),
+        allowed: true,
+        engines: vec![ready_engine(&start)],
+    };
+    let (fixture, visual) = open(cx, snapshot);
+    let token = visual
+        .debug_bounds("analysis-token-Stockfish 17.1-0-1")
+        .expect("second token");
+    visual.simulate_mouse_down(token.center(), gpui::MouseButton::Left, Modifiers::none());
+    let mut moved = fixture.view.read_with(visual, |view, _| {
+        view.snapshot().cloned().expect("snapshot")
+    });
+    if let Some(engine) = moved.engines.first_mut()
+        && let ShownLines::Ready { lines, .. } = &mut engine.lines
+    {
+        lines[0].pv = pv(&start, &["d2d4", "g8f6"]);
+    }
+    fixture
+        .view
+        .update(visual, |view, cx| view.receive_snapshot(moved, cx));
+    visual.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    visual.run_until_parked();
+    visual.simulate_mouse_up(token.center(), gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(last_line_moves(&fixture), pv(&start, &["e2e4", "e7e5"]));
+}
+
+#[gpui::test]
 async fn position_change_resets_the_cursor(cx: &mut TestAppContext) {
     let start = start();
     let snapshot = AnalysisSnapshot {
@@ -807,7 +843,7 @@ async fn switches_toggle_engines_and_action_errors_show_messages(cx: &mut TestAp
         &tree,
         &[
             "Engine Ghost is not part of this tab.",
-            "Add the engine again in Settings.",
+            "Add the engine again to the engine list.",
         ],
     );
     let dismiss = visual
@@ -1021,6 +1057,50 @@ async fn fixed_widths_and_reserved_line_slots_do_not_shift(cx: &mut TestAppConte
     assert_eq!(visual.debug_bounds(lines_id).map(|b| b.size.height), before);
 }
 
+#[gpui::test]
+async fn line_area_height_matches_the_reserved_slots_and_gaps(cx: &mut TestAppContext) {
+    let start = start();
+    let snapshot = AnalysisSnapshot {
+        position: start.clone(),
+        allowed: true,
+        engines: vec![
+            engine(
+                "One Slot",
+                true,
+                EngineSpec {
+                    status: EngineStatus::Running,
+                    lines: ShownLines::Waiting {
+                        position: start.clone(),
+                    },
+                    line_count: 1,
+                },
+            ),
+            engine(
+                "Three Slots",
+                true,
+                EngineSpec {
+                    status: EngineStatus::Running,
+                    lines: ShownLines::Waiting { position: start },
+                    line_count: 3,
+                },
+            ),
+        ],
+    };
+    let (_fixture, visual) = open(cx, snapshot);
+    let one = visual
+        .debug_bounds("analysis-lines-One Slot")
+        .expect("one slot area")
+        .size
+        .height;
+    let three = visual
+        .debug_bounds("analysis-lines-Three Slots")
+        .expect("three slot area")
+        .size
+        .height;
+    assert_eq!(f32::from(one), 46.0);
+    assert_eq!(f32::from(three), 146.0);
+}
+
 fn stat_widths(visual: &mut VisualTestContext) -> [Option<gpui::Pixels>; 3] {
     [
         visual
@@ -1082,6 +1162,36 @@ async fn eval_bar_shows_number_mate_orientation_and_accessibility(cx: &mut TestA
     });
     visual.run_until_parked();
     assert!(a11y(visual).contains("Evaluation: -M2"));
+}
+
+#[gpui::test]
+async fn eval_bar_exposes_and_clears_the_current_score(cx: &mut TestAppContext) {
+    cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
+    let (view, visual) = cx.add_window_view(|_, cx| {
+        let bar = cx.new(|_| EvalBar::new(Orientation::WhiteBottom));
+        Root { bar }
+    });
+    visual.simulate_accessibility_activation();
+    assert_eq!(
+        view.read_with(visual, |root, cx| root.bar.read(cx).score()),
+        None
+    );
+    view.update(visual, |root, cx| {
+        root.bar.update(cx, |bar, cx| {
+            bar.set_score(Some(Score::Centipawns(200)), cx)
+        });
+    });
+    assert_eq!(
+        view.read_with(visual, |root, cx| root.bar.read(cx).score()),
+        Some(Score::Centipawns(200))
+    );
+    view.update(visual, |root, cx| {
+        root.bar.update(cx, |bar, cx| bar.set_score(None, cx));
+    });
+    assert_eq!(
+        view.read_with(visual, |root, cx| root.bar.read(cx).score()),
+        None
+    );
 }
 
 struct Root {
@@ -1192,6 +1302,8 @@ fn arrows_follow_ui_colour_for_best_and_weaker_lines() {
     assert_eq!(built[2].color, ShapeColor::Yellow);
     assert_eq!(built[3].color, ShapeColor::Red);
     assert_eq!(built[4].color, ShapeColor::Green);
+    assert_eq!(built[0].opacity, 0.9);
+    assert_eq!(built[1].opacity, 0.55);
 }
 
 #[test]

@@ -140,11 +140,11 @@ impl AnalysisView {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let state = engine_state(engine);
-        let name_arg = engine.id.as_str().to_owned();
+        let name_arg = engine.name.clone();
         let aria = tr_args!(language, "analysis.engine.label", "engine" => name_arg);
         let card_id = format!("analysis-engine-{}", engine.id.as_str());
         let debug_id = card_id.clone();
-        let name = engine.id.as_str().to_owned();
+        let name = engine.name.clone();
         div()
             .id(card_id)
             .debug_selector(move || debug_id)
@@ -191,7 +191,7 @@ impl AnalysisView {
         let next = !enabled;
         let id = engine.id.clone();
         let id_key = id.clone();
-        let switch_name = engine.id.as_str().to_owned();
+        let switch_name = engine.name.clone();
         let label = tr_args!(language, "analysis.engine.switch", "engine" => switch_name);
         let debug_id = format!("analysis-switch-{}", engine.id.as_str());
         let (track, knob) = if enabled {
@@ -300,5 +300,31 @@ impl AnalysisView {
                 make_stat(language, speed_caption, speed, SPEED_WIDTH),
                 theme,
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_states_use_distinct_semantic_colours() {
+        let theme = Theme::default();
+        assert_eq!(
+            state_colors(EngineState::Off, theme),
+            (theme.palette.panel_hover, theme.palette.muted_text)
+        );
+        assert_eq!(
+            state_colors(EngineState::Thinking, theme),
+            (theme.palette.selection, theme.palette.selection_text)
+        );
+        assert_eq!(
+            state_colors(EngineState::Failed, theme),
+            (theme.palette.danger_surface, theme.palette.danger)
+        );
+        assert_ne!(
+            state_colors(EngineState::Off, theme),
+            (gpui::Rgba::default(), gpui::Rgba::default())
+        );
     }
 }

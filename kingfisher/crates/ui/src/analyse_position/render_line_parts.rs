@@ -10,7 +10,7 @@ pub(super) const LINE_GAP: f32 = 4.0;
 
 pub(super) fn line_area(engine: &EngineAnalysis, cx: &gpui::App) -> Stateful<Div> {
     let language = Language::current(cx);
-    let name = engine.id.as_str().to_owned();
+    let name = engine.name.clone();
     let area_id = format!("analysis-lines-{}", engine.id.as_str());
     let aria = tr_args!(language, "analysis.lines.label", "engine" => name);
     div()
