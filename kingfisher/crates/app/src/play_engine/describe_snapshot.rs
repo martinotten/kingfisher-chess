@@ -7,9 +7,9 @@ use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Color, Position, Square};
 
 use super::describe_clock::{ClockFace, clock_face, next_clock_change as delay_until_change};
+use super::describe_form::SetupForm;
 use super::describe_game::GameState;
 use super::describe_setup::{ColourChoice, GameSetup, SidePlayer, SideSetup};
-use super::edit_setup::SetupForm;
 use super::play_game::PlayGame;
 use super::run_clock::{ClockTimes, Millis, Timestamp};
 use crate::run_engine::EngineBinary;
@@ -125,27 +125,7 @@ impl PlayGame {
     /// Describes the current game for the view at `now`.
     pub fn snapshot(&self, now: Timestamp, flipped: bool) -> GameSnapshot {
         let state = self.core.state.clone();
-        let tree = self.tree();
-        let mut moves = Vec::new();
-        let mut last_move = None;
-        for id in tree.main_line() {
-            let Some(node) = tree.node(id) else {
-                continue;
-            };
-            let Some(parent) = node.parent().and_then(|parent| tree.node(parent)) else {
-                continue;
-            };
-            let Some(Step::Move(mv)) = node.step() else {
-                continue;
-            };
-            let position = parent.position();
-            moves.push(MoveSnapshot {
-                side: position.turn(),
-                number: position.fullmoves().get(),
-                san: SanPlus::from_move(position.clone(), mv).to_string(),
-            });
-            last_move = mv.from().map(|from| (from, mv.to()));
-        }
+        let (moves, last_move) = self.describe_moves();
         let times = self.clock_times(now);
         let active = active_clock(&state);
         let white_clock = times
@@ -175,6 +155,31 @@ impl PlayGame {
             can_take_back: self.core.can_take_back(),
             resign_side: resign_side(&state, &self.core.setup),
         }
+    }
+
+    fn describe_moves(&self) -> (Vec<MoveSnapshot>, Option<(Square, Square)>) {
+        let tree = self.tree();
+        let mut moves = Vec::new();
+        let mut last_move = None;
+        for id in tree.main_line() {
+            let Some(node) = tree.node(id) else {
+                continue;
+            };
+            let Some(parent) = node.parent().and_then(|parent| tree.node(parent)) else {
+                continue;
+            };
+            let Some(Step::Move(mv)) = node.step() else {
+                continue;
+            };
+            let position = parent.position();
+            moves.push(MoveSnapshot {
+                side: position.turn(),
+                number: position.fullmoves().get(),
+                san: SanPlus::from_move(position.clone(), mv).to_string(),
+            });
+            last_move = mv.from().map(|from| (from, mv.to()));
+        }
+        (moves, last_move)
     }
 
     /// The setup for a rematch: same settings, colours swapped for random colours.

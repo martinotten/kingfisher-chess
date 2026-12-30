@@ -36,36 +36,45 @@ pub(super) enum FieldInput {
     BookMaxPlies,
 }
 
+/// The four text inputs of one side.
+pub(super) struct SideInputs {
+    pub(super) name: Entity<TextInputView>,
+    pub(super) strength: Entity<TextInputView>,
+    pub(super) clock_initial: Entity<TextInputView>,
+    pub(super) clock_increment: Entity<TextInputView>,
+}
+
 /// All text inputs of the setup form.
 pub(super) struct SetupInputs {
-    pub(super) first_name: Entity<TextInputView>,
-    pub(super) first_strength: Entity<TextInputView>,
-    pub(super) first_clock_initial: Entity<TextInputView>,
-    pub(super) first_clock_increment: Entity<TextInputView>,
-    pub(super) second_name: Entity<TextInputView>,
-    pub(super) second_strength: Entity<TextInputView>,
-    pub(super) second_clock_initial: Entity<TextInputView>,
-    pub(super) second_clock_increment: Entity<TextInputView>,
+    pub(super) first: SideInputs,
+    pub(super) second: SideInputs,
     pub(super) fen: Entity<TextInputView>,
     pub(super) book_path: Entity<TextInputView>,
     pub(super) book_max_plies: Entity<TextInputView>,
 }
 
 impl SetupInputs {
+    pub(super) fn side(&self, slot: SideSlot) -> &SideInputs {
+        match slot {
+            SideSlot::First => &self.first,
+            SideSlot::Second => &self.second,
+        }
+    }
+
     pub(super) fn text(&self, field: FieldInput, cx: &App) -> String {
         self.input(field).read(cx).text()
     }
 
     fn input(&self, field: FieldInput) -> &Entity<TextInputView> {
         match field {
-            FieldInput::FirstName => &self.first_name,
-            FieldInput::FirstStrength => &self.first_strength,
-            FieldInput::FirstClockInitial => &self.first_clock_initial,
-            FieldInput::FirstClockIncrement => &self.first_clock_increment,
-            FieldInput::SecondName => &self.second_name,
-            FieldInput::SecondStrength => &self.second_strength,
-            FieldInput::SecondClockInitial => &self.second_clock_initial,
-            FieldInput::SecondClockIncrement => &self.second_clock_increment,
+            FieldInput::FirstName => &self.first.name,
+            FieldInput::FirstStrength => &self.first.strength,
+            FieldInput::FirstClockInitial => &self.first.clock_initial,
+            FieldInput::FirstClockIncrement => &self.first.clock_increment,
+            FieldInput::SecondName => &self.second.name,
+            FieldInput::SecondStrength => &self.second.strength,
+            FieldInput::SecondClockInitial => &self.second.clock_initial,
+            FieldInput::SecondClockIncrement => &self.second.clock_increment,
             FieldInput::Fen => &self.fen,
             FieldInput::BookPath => &self.book_path,
             FieldInput::BookMaxPlies => &self.book_max_plies,
@@ -74,16 +83,16 @@ impl SetupInputs {
 
     fn entries(&self) -> [(FieldInput, &Entity<TextInputView>); 11] {
         [
-            (FieldInput::FirstName, &self.first_name),
-            (FieldInput::FirstStrength, &self.first_strength),
-            (FieldInput::FirstClockInitial, &self.first_clock_initial),
-            (FieldInput::FirstClockIncrement, &self.first_clock_increment),
-            (FieldInput::SecondName, &self.second_name),
-            (FieldInput::SecondStrength, &self.second_strength),
-            (FieldInput::SecondClockInitial, &self.second_clock_initial),
+            (FieldInput::FirstName, &self.first.name),
+            (FieldInput::FirstStrength, &self.first.strength),
+            (FieldInput::FirstClockInitial, &self.first.clock_initial),
+            (FieldInput::FirstClockIncrement, &self.first.clock_increment),
+            (FieldInput::SecondName, &self.second.name),
+            (FieldInput::SecondStrength, &self.second.strength),
+            (FieldInput::SecondClockInitial, &self.second.clock_initial),
             (
                 FieldInput::SecondClockIncrement,
-                &self.second_clock_increment,
+                &self.second.clock_increment,
             ),
             (FieldInput::Fen, &self.fen),
             (FieldInput::BookPath, &self.book_path),
@@ -92,94 +101,201 @@ impl SetupInputs {
     }
 }
 
+#[derive(Clone, Copy)]
+struct InputText {
+    placeholder: &'static str,
+    label: &'static str,
+}
+
 /// Builds all setup text inputs and wires their change handlers.
 pub(super) fn build_inputs(
     cx: &mut Context<PlayEngineView>,
     weak: &WeakEntity<PlayEngineView>,
 ) -> SetupInputs {
     let language = Language::current(cx);
-    let mut make = |field: FieldInput, placeholder: &'static str, label: &'static str| {
-        make_input(cx, weak.clone(), field, placeholder, label)
-    };
     SetupInputs {
-        first_name: make(
-            FieldInput::FirstName,
-            tr!(language, "play.setup.name.placeholder"),
-            tr!(language, "play.setup.first_name"),
-        ),
-        first_strength: make(
-            FieldInput::FirstStrength,
-            tr!(language, "play.setup.strength.value_placeholder"),
-            tr!(language, "play.setup.first_strength"),
-        ),
-        first_clock_initial: make(
-            FieldInput::FirstClockInitial,
-            tr!(language, "play.setup.clock.seconds_placeholder"),
-            tr!(language, "play.setup.first_clock_initial"),
-        ),
-        first_clock_increment: make(
-            FieldInput::FirstClockIncrement,
-            tr!(language, "play.setup.clock.seconds_placeholder"),
-            tr!(language, "play.setup.first_clock_increment"),
-        ),
-        second_name: make(
-            FieldInput::SecondName,
-            tr!(language, "play.setup.name.placeholder"),
-            tr!(language, "play.setup.second_name"),
-        ),
-        second_strength: make(
-            FieldInput::SecondStrength,
-            tr!(language, "play.setup.strength.value_placeholder"),
-            tr!(language, "play.setup.second_strength"),
-        ),
-        second_clock_initial: make(
-            FieldInput::SecondClockInitial,
-            tr!(language, "play.setup.clock.seconds_placeholder"),
-            tr!(language, "play.setup.second_clock_initial"),
-        ),
-        second_clock_increment: make(
-            FieldInput::SecondClockIncrement,
-            tr!(language, "play.setup.clock.seconds_placeholder"),
-            tr!(language, "play.setup.second_clock_increment"),
-        ),
-        fen: make(
+        first: build_side(cx, weak, language, SideSlot::First),
+        second: build_side(cx, weak, language, SideSlot::Second),
+        fen: make_input(
+            cx,
+            weak,
             FieldInput::Fen,
-            tr!(language, "play.setup.start.fen_placeholder"),
-            tr!(language, "play.setup.start.fen_label"),
+            InputText {
+                placeholder: tr!(language, "play.setup.start.fen_placeholder"),
+                label: tr!(language, "play.setup.start.fen_label"),
+            },
         ),
-        book_path: make(
+        book_path: make_input(
+            cx,
+            weak,
             FieldInput::BookPath,
-            tr!(language, "play.setup.book.path_placeholder"),
-            tr!(language, "play.setup.book.path_label"),
+            InputText {
+                placeholder: tr!(language, "play.setup.book.path_placeholder"),
+                label: tr!(language, "play.setup.book.path_label"),
+            },
         ),
-        book_max_plies: make(
+        book_max_plies: make_input(
+            cx,
+            weak,
             FieldInput::BookMaxPlies,
-            tr!(language, "play.setup.book.max_plies_placeholder"),
-            tr!(language, "play.setup.book.max_plies_label"),
+            InputText {
+                placeholder: tr!(language, "play.setup.book.max_plies_placeholder"),
+                label: tr!(language, "play.setup.book.max_plies_label"),
+            },
         ),
     }
 }
 
+fn build_side(
+    cx: &mut Context<PlayEngineView>,
+    weak: &WeakEntity<PlayEngineView>,
+    language: Language,
+    slot: SideSlot,
+) -> SideInputs {
+    SideInputs {
+        name: name_input(cx, weak, language, slot),
+        strength: strength_input(cx, weak, language, slot),
+        clock_initial: clock_initial_input(cx, weak, language, slot),
+        clock_increment: clock_increment_input(cx, weak, language, slot),
+    }
+}
+
+fn name_input(
+    cx: &mut Context<PlayEngineView>,
+    weak: &WeakEntity<PlayEngineView>,
+    language: Language,
+    slot: SideSlot,
+) -> Entity<TextInputView> {
+    let (field, label) = match slot {
+        SideSlot::First => (
+            FieldInput::FirstName,
+            tr!(language, "play.setup.first_name"),
+        ),
+        SideSlot::Second => (
+            FieldInput::SecondName,
+            tr!(language, "play.setup.second_name"),
+        ),
+    };
+    make_input(
+        cx,
+        weak,
+        field,
+        InputText {
+            placeholder: tr!(language, "play.setup.name.placeholder"),
+            label,
+        },
+    )
+}
+
+fn strength_input(
+    cx: &mut Context<PlayEngineView>,
+    weak: &WeakEntity<PlayEngineView>,
+    language: Language,
+    slot: SideSlot,
+) -> Entity<TextInputView> {
+    let (field, label) = match slot {
+        SideSlot::First => (
+            FieldInput::FirstStrength,
+            tr!(language, "play.setup.first_strength"),
+        ),
+        SideSlot::Second => (
+            FieldInput::SecondStrength,
+            tr!(language, "play.setup.second_strength"),
+        ),
+    };
+    make_input(
+        cx,
+        weak,
+        field,
+        InputText {
+            placeholder: tr!(language, "play.setup.strength.value_placeholder"),
+            label,
+        },
+    )
+}
+
+fn clock_initial_input(
+    cx: &mut Context<PlayEngineView>,
+    weak: &WeakEntity<PlayEngineView>,
+    language: Language,
+    slot: SideSlot,
+) -> Entity<TextInputView> {
+    let (field, label) = match slot {
+        SideSlot::First => (
+            FieldInput::FirstClockInitial,
+            tr!(language, "play.setup.first_clock_initial"),
+        ),
+        SideSlot::Second => (
+            FieldInput::SecondClockInitial,
+            tr!(language, "play.setup.second_clock_initial"),
+        ),
+    };
+    make_input(
+        cx,
+        weak,
+        field,
+        InputText {
+            placeholder: tr!(language, "play.setup.clock.seconds_placeholder"),
+            label,
+        },
+    )
+}
+
+fn clock_increment_input(
+    cx: &mut Context<PlayEngineView>,
+    weak: &WeakEntity<PlayEngineView>,
+    language: Language,
+    slot: SideSlot,
+) -> Entity<TextInputView> {
+    let (field, label) = match slot {
+        SideSlot::First => (
+            FieldInput::FirstClockIncrement,
+            tr!(language, "play.setup.first_clock_increment"),
+        ),
+        SideSlot::Second => (
+            FieldInput::SecondClockIncrement,
+            tr!(language, "play.setup.second_clock_increment"),
+        ),
+    };
+    make_input(
+        cx,
+        weak,
+        field,
+        InputText {
+            placeholder: tr!(language, "play.setup.clock.seconds_placeholder"),
+            label,
+        },
+    )
+}
+
 fn make_input(
     cx: &mut Context<PlayEngineView>,
-    weak: WeakEntity<PlayEngineView>,
+    weak: &WeakEntity<PlayEngineView>,
     field: FieldInput,
-    placeholder: &'static str,
-    label: &'static str,
+    text: InputText,
 ) -> Entity<TextInputView> {
+    let weak = weak.clone();
     cx.new(|cx| {
-        TextInputView::new(cx, placeholder, label, false).on_change(move |_text, app| {
-            let weak = weak.clone();
-            app.defer(move |app| {
-                if let Some(view) = weak.upgrade() {
-                    view.update(app, |view, cx| {
-                        let text = view.inputs.text(field, cx);
-                        view.change_field(field, text, cx);
-                    });
-                }
-            });
+        TextInputView::new(cx, text.placeholder, text.label, false).on_change(move |_, app| {
+            defer_field_change(weak.clone(), field, app);
         })
     })
+}
+
+fn defer_field_change(weak: WeakEntity<PlayEngineView>, field: FieldInput, app: &mut App) {
+    app.defer(move |app| {
+        let Some(view) = weak.upgrade() else {
+            return;
+        };
+        view.update(app, |view, cx| view.apply_field(field, cx));
+    });
+}
+
+impl PlayEngineView {
+    fn apply_field(&mut self, field: FieldInput, cx: &mut Context<Self>) {
+        let text = self.inputs.text(field, cx);
+        self.change_field(field, text, cx);
+    }
 }
 
 fn value_for(form: &SetupForm, field: FieldInput) -> String {

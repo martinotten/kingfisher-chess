@@ -3,11 +3,11 @@
 use std::path::PathBuf;
 
 use super::describe_clock::parse_seconds;
+use super::describe_form::{
+    BookForm, ClockForm, PlayerForm, SetupForm, SideForm, SideSlot, StartForm, StrengthForm,
+};
 use super::describe_setup::{
     BookSetup, EnginePlayer, GameSetup, SidePlayer, SideSetup, StartChoice, Strength,
-};
-use super::edit_setup::{
-    BookForm, ClockForm, PlayerForm, SetupForm, SideForm, SideSlot, StartForm, StrengthForm,
 };
 use super::error::{SetupError, SetupField, SetupProblem};
 use super::remember_settings::{
@@ -169,7 +169,7 @@ fn parse_strength(
     form: &StrengthForm,
     field: SetupField,
 ) -> Result<(Strength, StrengthSetting), SetupError> {
-    use super::edit_setup::StrengthKind;
+    use super::describe_form::StrengthKind;
     match form.kind {
         StrengthKind::TimeControl => Ok((Strength::TimeControl, StrengthSetting::TimeControl)),
         StrengthKind::Depth => {

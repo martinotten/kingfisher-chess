@@ -6,10 +6,13 @@ mod compute_layout;
 mod connect_play;
 mod press_keys;
 mod render_game;
+mod render_moves;
 mod render_panel;
 mod render_resign;
 mod render_setup;
+mod render_setup_sections;
 mod render_side_form;
+mod render_side_labels;
 mod resolve_actions;
 mod schedule_clock;
 mod sync_board;
@@ -101,7 +104,7 @@ impl PlayEngineView {
             pending_focus_board: false,
         };
         if let Some(snapshot) = snapshot {
-            view.install_snapshot(snapshot, cx);
+            view.install_snapshot(&snapshot, cx);
         }
         view
     }
@@ -114,7 +117,7 @@ impl PlayEngineView {
     /// Reads the access again and redraws when the owner changed the tab.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         match self.access.read(cx) {
-            Some(snapshot) => self.install_snapshot(snapshot, cx),
+            Some(snapshot) => self.install_snapshot(&snapshot, cx),
             None => self.clear_snapshot(cx),
         }
     }
@@ -138,51 +141,60 @@ impl PlayEngineView {
         }
     }
 
-    pub(super) fn install_snapshot(&mut self, next: PlaySnapshot, cx: &mut Context<Self>) {
-        let entering = match (self.snapshot.as_ref(), &next.screen) {
+    pub(super) fn install_snapshot(&mut self, next: &PlaySnapshot, cx: &mut Context<Self>) {
+        let entering = self.is_new_game(next);
+        self.snapshot = Some(next.clone());
+        match &next.screen {
+            PlayScreen::Setup(form) => self.install_setup(form, cx),
+            PlayScreen::Game(game) => {
+                if game.resign_side.is_none() {
+                    self.resign_dialog = false;
+                }
+                self.install_moves(game.moves.len());
+                if entering {
+                    self.pending_focus_board = true;
+                }
+                self.sync_board(cx);
+                self.reschedule_clock(next, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn is_new_game(&self, next: &PlaySnapshot) -> bool {
+        match (self.snapshot.as_ref(), &next.screen) {
             (Some(previous), PlayScreen::Game(_)) => previous.session != next.session,
             (None, PlayScreen::Game(_)) => true,
             _ => false,
-        };
-        let setup_form = match &next.screen {
-            PlayScreen::Setup(form) => Some(form.clone()),
-            PlayScreen::Game(_) => None,
-        };
-        let game = match &next.screen {
-            PlayScreen::Game(game) => Some(game.clone()),
-            PlayScreen::Setup(_) => None,
-        };
-        if game.is_none() || game.as_ref().is_some_and(|item| item.resign_side.is_none()) {
-            self.resign_dialog = false;
         }
-        self.snapshot = Some(next.clone());
-        if let Some(form) = setup_form {
-            sync_inputs(self, &form, cx);
-            self.list_len = 0;
-            self.list_state.reset(0);
-            self.clock_task = None;
+    }
+
+    fn install_setup(
+        &mut self,
+        form: &kingfisher_app::play_engine::SetupForm,
+        cx: &mut Context<Self>,
+    ) {
+        self.resign_dialog = false;
+        sync_inputs(self, form, cx);
+        self.list_len = 0;
+        self.list_state.reset(0);
+        self.clock_task = None;
+    }
+
+    fn install_moves(&mut self, move_count: usize) {
+        if move_count == self.list_len {
+            return;
         }
-        if let Some(game) = game {
-            let move_count = game.moves.len();
-            if move_count != self.list_len {
-                if move_count > self.list_len {
-                    self.list_state
-                        .splice(self.list_len..self.list_len, move_count - self.list_len);
-                } else {
-                    self.list_state.reset(move_count);
-                }
-                self.list_len = move_count;
-                if move_count > 0 {
-                    self.list_state.scroll_to_reveal_item(move_count - 1);
-                }
-            }
-            if entering {
-                self.pending_focus_board = true;
-            }
-            self.sync_board(cx);
-            self.reschedule_clock(&next, cx);
+        if move_count > self.list_len {
+            self.list_state
+                .splice(self.list_len..self.list_len, move_count - self.list_len);
+        } else {
+            self.list_state.reset(move_count);
         }
-        cx.notify();
+        self.list_len = move_count;
+        if move_count > 0 {
+            self.list_state.scroll_to_reveal_item(move_count - 1);
+        }
     }
 
     pub(super) fn clear_snapshot(&mut self, cx: &mut Context<Self>) {

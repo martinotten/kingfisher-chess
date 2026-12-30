@@ -44,7 +44,7 @@ impl PlayEngineView {
         match self.access.update(cx, &PlayAction::Tick) {
             Ok(Some(next)) => {
                 self.action_error = None;
-                self.install_snapshot(next, cx);
+                self.install_snapshot(&next, cx);
             }
             Ok(None) => self.clear_snapshot(cx),
             Err(PlayError::GameOver | PlayError::NotStarted) => self.reload(cx),

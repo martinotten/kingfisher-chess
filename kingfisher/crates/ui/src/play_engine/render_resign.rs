@@ -39,7 +39,7 @@ impl PlayEngineView {
             game.resign_side
         });
         if let Some(side) = side {
-            self.send_action(PlayAction::Resign(side), cx);
+            self.send_action(&PlayAction::Resign(side), cx);
         }
         self.focus_board(window, cx);
         cx.notify();
@@ -50,8 +50,66 @@ impl PlayEngineView {
             return None;
         }
         let theme = Theme::current(cx);
+        Some(
+            div()
+                .id("play-resign-overlay")
+                .debug_selector(|| "play-resign-overlay".to_owned())
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(theme.spacing.xl))
+                .bg(theme.palette.background.opacity(0.75))
+                .child(self.render_resign_dialog(cx)),
+        )
+    }
+
+    fn render_resign_dialog(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = Theme::current(cx);
         let language = Language::current(cx);
         let title = tr!(language, "play.resign.title");
+        let message = tr!(language, "play.resign.message");
+        div()
+            .id("play-resign-dialog")
+            .debug_selector(|| "play-resign-dialog".to_owned())
+            .role(Role::Dialog)
+            .aria_label(title)
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing.md))
+            .w(px(360.0))
+            .max_w_full()
+            .p(px(theme.spacing.lg))
+            .rounded(px(theme.radius.md))
+            .border_1()
+            .border_color(theme.palette.border)
+            .bg(theme.palette.panel)
+            .child(
+                div()
+                    .id("play-resign-title")
+                    .role(Role::Heading)
+                    .aria_level(2)
+                    .aria_label(title)
+                    .text_size(px(theme.text.lg))
+                    .text_color(theme.palette.text)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .id("play-resign-message")
+                    .role(Role::Alert)
+                    .aria_label(message)
+                    .text_size(px(theme.text.sm))
+                    .text_color(theme.palette.text)
+                    .child(message),
+            )
+            .child(self.render_resign_buttons(cx))
+    }
+
+    fn render_resign_buttons(&self, cx: &mut Context<Self>) -> Div {
+        let theme = Theme::current(cx);
+        let language = Language::current(cx);
         let cancel = Button::new(
             "play-resign-cancel",
             tr!(language, "play.resign.cancel"),
@@ -68,62 +126,12 @@ impl PlayEngineView {
         .track_focus(self.resign_confirm_focus.clone())
         .on_click(cx.listener(|view, _, window, cx| view.confirm_resign(window, cx)))
         .render(cx);
-        Some(
-            div()
-                .id("play-resign-overlay")
-                .debug_selector(|| "play-resign-overlay".to_owned())
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(theme.spacing.xl))
-                .bg(theme.palette.background.opacity(0.75))
-                .child(
-                    div()
-                        .id("play-resign-dialog")
-                        .debug_selector(|| "play-resign-dialog".to_owned())
-                        .role(Role::Dialog)
-                        .aria_label(title)
-                        .flex()
-                        .flex_col()
-                        .gap(px(theme.spacing.md))
-                        .w(px(360.0))
-                        .max_w_full()
-                        .p(px(theme.spacing.lg))
-                        .rounded(px(theme.radius.md))
-                        .border_1()
-                        .border_color(theme.palette.border)
-                        .bg(theme.palette.panel)
-                        .child(
-                            div()
-                                .id("play-resign-title")
-                                .role(Role::Heading)
-                                .aria_level(2)
-                                .aria_label(title)
-                                .text_size(px(theme.text.lg))
-                                .text_color(theme.palette.text)
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .id("play-resign-message")
-                                .role(Role::Alert)
-                                .aria_label(tr!(language, "play.resign.message"))
-                                .text_size(px(theme.text.sm))
-                                .text_color(theme.palette.text)
-                                .child(tr!(language, "play.resign.message")),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .justify_end()
-                                .gap(px(theme.spacing.sm))
-                                .child(cancel)
-                                .child(confirm),
-                        ),
-                ),
-        )
+        div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap(px(theme.spacing.sm))
+            .child(cancel)
+            .child(confirm)
     }
 }

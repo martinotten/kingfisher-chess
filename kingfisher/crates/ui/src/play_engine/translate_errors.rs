@@ -225,99 +225,124 @@ pub(crate) fn play_error_problem(language: Language, error: &PlayError) -> Probl
                 tr!(language, "play.error.action.check_engine"),
             )
         }
-        PlayError::NotStarted => Problem::new(
-            tr!(language, "play.error.not_started").to_owned(),
+        PlayError::Clock(_) => fixed(
+            tr!(language, "play.error.clock"),
+            tr!(language, "play.error.action.continue"),
+        ),
+        PlayError::Edit(_) => fixed(
+            tr!(language, "play.error.edit"),
             tr!(language, "play.error.action.retry"),
         ),
-        PlayError::AlreadyStarted => Problem::new(
-            tr!(language, "play.error.already_started").to_owned(),
+        _ => play_state_error_problem(language, error),
+    }
+}
+
+fn fixed(message: &'static str, action: &'static str) -> Problem {
+    Problem::new(message.to_owned(), action)
+}
+
+fn play_state_error_problem(language: Language, error: &PlayError) -> Problem {
+    let (message, action) = match error {
+        PlayError::NotStarted => (
+            tr!(language, "play.error.not_started"),
+            tr!(language, "play.error.action.retry"),
+        ),
+        PlayError::AlreadyStarted => (
+            tr!(language, "play.error.already_started"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::GameOver => Problem::new(
-            tr!(language, "play.error.game_over").to_owned(),
+        PlayError::GameOver => (
+            tr!(language, "play.error.game_over"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::NotPlayersTurn => Problem::new(
-            tr!(language, "play.error.not_players_turn").to_owned(),
+        PlayError::NotPlayersTurn => (
+            tr!(language, "play.error.not_players_turn"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::NotEngineTurn => Problem::new(
-            tr!(language, "play.error.not_engine_turn").to_owned(),
+        PlayError::NotEngineTurn => (
+            tr!(language, "play.error.not_engine_turn"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::EnginePaused => Problem::new(
-            tr!(language, "play.error.engine_paused").to_owned(),
+        PlayError::EnginePaused => (
+            tr!(language, "play.error.engine_paused"),
             tr!(language, "play.error.action.choose_failure"),
         ),
-        PlayError::IllegalMove => Problem::new(
-            tr!(language, "play.error.illegal_move").to_owned(),
+        PlayError::IllegalMove => (
+            tr!(language, "play.error.illegal_move"),
             tr!(language, "play.error.action.retry"),
         ),
-        PlayError::InvalidPremove => Problem::new(
-            tr!(language, "play.error.invalid_premove").to_owned(),
+        PlayError::InvalidPremove => (
+            tr!(language, "play.error.invalid_premove"),
             tr!(language, "play.error.action.retry"),
         ),
-        PlayError::PremoveNotAllowed => Problem::new(
-            tr!(language, "play.error.premove_not_allowed").to_owned(),
+        _ => return other_play_error_problem(language, error),
+    };
+    fixed(message, action)
+}
+
+fn other_play_error_problem(language: Language, error: &PlayError) -> Problem {
+    let (message, action) = match error {
+        PlayError::PremoveNotAllowed => (
+            tr!(language, "play.error.premove_not_allowed"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::NoPremove => Problem::new(
-            tr!(language, "play.error.no_premove").to_owned(),
+        PlayError::NoPremove => (
+            tr!(language, "play.error.no_premove"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::DrawOfferNotAllowed => Problem::new(
-            tr!(language, "play.error.draw_offer_not_allowed").to_owned(),
+        PlayError::NoEngineFailure => (
+            tr!(language, "play.error.no_engine_failure"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::DrawOfferPending => Problem::new(
-            tr!(language, "play.error.draw_offer_pending").to_owned(),
+        PlayError::StaleBackground { .. } => (
+            tr!(language, "play.error.stale"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::NoDrawOffer => Problem::new(
-            tr!(language, "play.error.no_draw_offer").to_owned(),
+        _ => return draw_or_takeback_problem(language, error),
+    };
+    fixed(message, action)
+}
+
+fn draw_or_takeback_problem(language: Language, error: &PlayError) -> Problem {
+    let (message, action) = match error {
+        PlayError::DrawOfferNotAllowed => (
+            tr!(language, "play.error.draw_offer_not_allowed"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::CannotAcceptOwnDrawOffer => Problem::new(
-            tr!(language, "play.error.cannot_accept_own").to_owned(),
+        PlayError::DrawOfferPending => (
+            tr!(language, "play.error.draw_offer_pending"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::NothingToTakeBack => Problem::new(
-            tr!(language, "play.error.nothing_to_take_back").to_owned(),
+        PlayError::NoDrawOffer => (
+            tr!(language, "play.error.no_draw_offer"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::TakebackOutOfRange { .. } => Problem::new(
-            tr!(language, "play.error.takeback_out_of_range").to_owned(),
+        PlayError::CannotAcceptOwnDrawOffer => (
+            tr!(language, "play.error.cannot_accept_own"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::NotSideToMove { .. } => Problem::new(
-            tr!(language, "play.error.not_side_to_move").to_owned(),
+        PlayError::NothingToTakeBack => (
+            tr!(language, "play.error.nothing_to_take_back"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::DrawNotClaimable => Problem::new(
-            tr!(language, "play.error.draw_not_claimable").to_owned(),
+        PlayError::TakebackOutOfRange { .. } => (
+            tr!(language, "play.error.takeback_out_of_range"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::NoEngineFailure => Problem::new(
-            tr!(language, "play.error.no_engine_failure").to_owned(),
+        PlayError::NotSideToMove { .. } => (
+            tr!(language, "play.error.not_side_to_move"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::StaleBackground { .. } => Problem::new(
-            tr!(language, "play.error.stale").to_owned(),
+        PlayError::DrawNotClaimable => (
+            tr!(language, "play.error.draw_not_claimable"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::History => Problem::new(
-            tr!(language, "play.error.history").to_owned(),
+        _ => (
+            tr!(language, "play.error.history"),
             tr!(language, "play.error.action.retry"),
         ),
-        PlayError::Clock(_) => Problem::new(
-            tr!(language, "play.error.clock").to_owned(),
-            tr!(language, "play.error.action.continue"),
-        ),
-        PlayError::Edit(_) => Problem::new(
-            tr!(language, "play.error.edit").to_owned(),
-            tr!(language, "play.error.action.retry"),
-        ),
-    }
+    };
+    fixed(message, action)
 }
 
 /// The translated outcome of a finished game.

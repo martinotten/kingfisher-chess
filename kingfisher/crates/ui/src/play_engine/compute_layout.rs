@@ -81,7 +81,7 @@ impl PlayEngineView {
         canvas(
             move |bounds, window, cx| {
                 if update_bounds(&slot, bounds) {
-                    schedule_layout_refresh(weak.clone(), window, cx);
+                    schedule_layout_refresh(weak, window, cx);
                 }
             },
             |_, _, _, _| (),

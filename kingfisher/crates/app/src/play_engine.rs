@@ -31,6 +31,7 @@ mod compute_book_hash;
 mod create_game;
 mod create_start;
 mod describe_clock;
+mod describe_form;
 mod describe_game;
 mod describe_setup;
 mod describe_snapshot;
@@ -55,6 +56,10 @@ pub use choose_random::RandomSource;
 pub use collect_events::GameEvents;
 pub use compute_book_hash::polyglot_hash;
 pub use describe_clock::ClockFace;
+pub use describe_form::{
+    BookForm, ClockForm, ClockMode, PlayerForm, SetupEdit, SetupForm, SideForm, SideSlot,
+    StartForm, StartKind, StrengthForm, StrengthKind,
+};
 pub use describe_game::{
     BackgroundEvent, BookFault, BookMove, BookReply, DrawReason, EngineFailure,
     EngineFailureChoice, EngineReply, GameEvent, GameResult, GameState, GameUpdate, SearchToken,
@@ -67,10 +72,6 @@ pub use describe_setup::{
 pub use describe_snapshot::{
     EngineChoice, GameSnapshot, MoveSnapshot, PlayScreen, PlaySessionId, PlaySnapshot,
     PlayerSnapshot,
-};
-pub use edit_setup::{
-    BookForm, ClockForm, ClockMode, PlayerForm, SetupEdit, SetupForm, SideForm, SideSlot,
-    StartForm, StartKind, StrengthForm, StrengthKind,
 };
 pub use error::{BookEntryProblem, BookError, PlayError, SetupError, SetupField, SetupProblem};
 pub use play_game::{PlayDeps, PlayGame};

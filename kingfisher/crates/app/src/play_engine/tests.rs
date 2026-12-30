@@ -1,7 +1,9 @@
 #![allow(
+    clippy::cognitive_complexity,
     clippy::disallowed_methods,
     clippy::disallowed_types,
-    reason = "tests run engine and book jobs on a Tokio runtime"
+    clippy::too_many_lines,
+    reason = "tests run engine and book jobs and walk whole setup and game sequences"
 )]
 
 use std::collections::BTreeMap;
@@ -4439,7 +4441,7 @@ fn setup_form_round_trips_settings_and_applies_every_edit() {
     };
     let mut form = SetupForm::from_settings(&settings);
     assert_eq!(form.first.name, "Stockfish");
-    assert_eq!(form.settings(), Some(settings.clone()));
+    assert_eq!(form.settings(), Some(settings));
     assert_eq!(
         form.start,
         StartForm::Fen("8/8/8/8/8/8/8/K6k w - - 0 1".into())

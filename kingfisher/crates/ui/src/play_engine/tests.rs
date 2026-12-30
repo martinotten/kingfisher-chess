@@ -1,3 +1,9 @@
+#![allow(
+    clippy::cognitive_complexity,
+    clippy::too_many_lines,
+    reason = "view tests drive real mouse and key events through whole setup and game sequences"
+)]
+
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -30,12 +36,14 @@ use crate::apply_theme::{Theme, ThemeMode, ThemeSettings, apply_theme};
 use crate::draw_board::{BoardGeometry, Orientation as BoardOrientation};
 use crate::translate_text::Language;
 
+type TickHandler = Box<dyn FnMut(&mut PlaySnapshot)>;
+
 struct TabState {
     snapshot: Option<PlaySnapshot>,
     actions: Vec<PlayAction>,
     next_game: Option<GameSnapshot>,
     error: Option<PlayError>,
-    tick: Option<Box<dyn FnMut(&mut PlaySnapshot)>>,
+    tick: Option<TickHandler>,
 }
 
 impl TabState {
@@ -56,6 +64,7 @@ struct Fixture {
     events: Rc<RefCell<Vec<PlayEvent>>>,
 }
 
+#[derive(Clone, Copy)]
 struct OpenOptions {
     dark: bool,
     width: f32,
@@ -175,7 +184,7 @@ fn apply_action(
         }
         PlayAction::QueuePremove(uci) => {
             if let PlayScreen::Game(game) = &mut snapshot.screen {
-                game.premove = Some(uci.clone());
+                game.premove = Some(*uci);
             }
         }
         PlayAction::Tick => {
@@ -190,10 +199,9 @@ fn apply_action(
 }
 
 fn access(tab: Rc<RefCell<TabState>>) -> PlayAccess {
-    let reader = Rc::clone(&tab);
     let updater = Rc::clone(&tab);
     PlayAccess::new(
-        move |_| reader.borrow().snapshot.clone(),
+        move |_| tab.borrow().snapshot.clone(),
         move |_, action| apply_action(&updater, action),
     )
 }
@@ -1470,7 +1478,7 @@ fn error_translation_covers_play_errors_failures_and_results() {
             size: 17,
         },
         BookError::NotPolyglot(path.clone()),
-        BookError::NoStartPosition(path.clone()),
+        BookError::NoStartPosition(path),
     ];
     let setup_error = SetupError {
         field: SetupField::FirstPlayer,
@@ -1554,14 +1562,14 @@ fn error_translation_covers_play_errors_failures_and_results() {
             assert!(!result_reason_text(language, result).is_empty());
         }
     }
-    assert_eq!(
-        command_enabled(CommandId::CancelPremove, Some(&running_with_premove())),
-        true
-    );
-    assert_eq!(
-        command_enabled(CommandId::RestartEngine, Some(&paused_game())),
-        true
-    );
+    assert!(command_enabled(
+        CommandId::CancelPremove,
+        Some(&running_with_premove())
+    ));
+    assert!(command_enabled(
+        CommandId::RestartEngine,
+        Some(&paused_game())
+    ));
 }
 
 fn running_with_premove() -> PlaySnapshot {

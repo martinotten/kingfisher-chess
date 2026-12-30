@@ -38,7 +38,7 @@ impl PlayEngineView {
         match *intent {
             Intent::Move(mv) => {
                 if self.person_to_move() {
-                    self.send_action(PlayAction::PlayMove(mv), cx);
+                    self.send_action(&PlayAction::PlayMove(mv), cx);
                 }
             }
             Intent::QueuePremove(premove) => {
@@ -48,7 +48,7 @@ impl PlayEngineView {
                         to: premove.to,
                         promotion: premove.promotion,
                     };
-                    self.send_action(PlayAction::QueuePremove(uci), cx);
+                    self.send_action(&PlayAction::QueuePremove(uci), cx);
                 }
             }
             Intent::DrawCircle { .. } | Intent::DrawArrow { .. } => {}
@@ -69,11 +69,11 @@ impl PlayEngineView {
         )
     }
 
-    pub(super) fn send_action(&mut self, action: PlayAction, cx: &mut Context<Self>) {
-        match self.access.update(cx, &action) {
+    pub(super) fn send_action(&mut self, action: &PlayAction, cx: &mut Context<Self>) {
+        match self.access.update(cx, action) {
             Ok(Some(next)) => {
                 self.action_error = None;
-                self.install_snapshot(next, cx);
+                self.install_snapshot(&next, cx);
             }
             Ok(None) => self.clear_snapshot(cx),
             Err(error) => {
@@ -84,7 +84,7 @@ impl PlayEngineView {
     }
 
     pub(super) fn apply_edit(&mut self, edit: SetupEdit, cx: &mut Context<Self>) {
-        self.send_action(PlayAction::EditSetup(edit), cx);
+        self.send_action(&PlayAction::EditSetup(edit), cx);
     }
 
     pub(super) fn change_field(&mut self, field: FieldInput, text: String, cx: &mut Context<Self>) {
@@ -104,7 +104,7 @@ impl PlayEngineView {
             return;
         }
         self.show_start_summary = false;
-        self.send_action(PlayAction::StartGame, cx);
+        self.send_action(&PlayAction::StartGame, cx);
     }
 
     pub(super) fn setup_problems(
@@ -152,25 +152,25 @@ impl PlayEngineView {
         match id {
             CommandId::StartGame => self.start_game(window, cx),
             CommandId::InstallEngine => self.emit_event(PlayEvent::InstallEngine, cx),
-            CommandId::Flip => self.run_game_action(PlayAction::Flip, window, cx),
-            CommandId::TakeBack => self.run_game_action(PlayAction::TakeBack, window, cx),
+            CommandId::Flip => self.run_game_action(&PlayAction::Flip, window, cx),
+            CommandId::TakeBack => self.run_game_action(&PlayAction::TakeBack, window, cx),
             CommandId::Resign => self.open_resign(window, cx),
-            CommandId::Abort => self.run_game_action(PlayAction::Abort, window, cx),
+            CommandId::Abort => self.run_game_action(&PlayAction::Abort, window, cx),
             CommandId::CancelPremove => {
-                self.run_game_action(PlayAction::CancelPremove, window, cx);
+                self.run_game_action(&PlayAction::CancelPremove, window, cx);
             }
             CommandId::Analyse => self.emit_event(PlayEvent::OpenAnalysis, cx),
-            CommandId::PlayAgain => self.run_game_action(PlayAction::PlayAgain, window, cx),
+            CommandId::PlayAgain => self.run_game_action(&PlayAction::PlayAgain, window, cx),
             CommandId::RestartEngine => {
                 self.run_game_action(
-                    PlayAction::ResolveFailure(EngineFailureChoice::Restart),
+                    &PlayAction::ResolveFailure(EngineFailureChoice::Restart),
                     window,
                     cx,
                 );
             }
             CommandId::EndGame => {
                 self.run_game_action(
-                    PlayAction::ResolveFailure(EngineFailureChoice::End),
+                    &PlayAction::ResolveFailure(EngineFailureChoice::End),
                     window,
                     cx,
                 );
@@ -178,7 +178,12 @@ impl PlayEngineView {
         }
     }
 
-    fn run_game_action(&mut self, action: PlayAction, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_game_action(
+        &mut self,
+        action: &PlayAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.send_action(action, cx);
         self.focus_board(window, cx);
     }

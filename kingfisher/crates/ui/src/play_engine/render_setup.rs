@@ -2,36 +2,59 @@
 
 use gpui::{Context, Div, Entity, Role, SharedString, Stateful, div, prelude::*, px};
 use kingfisher_app::play_engine::{
-    BookForm, ColourChoice, EngineChoice, PlayScreen, SetupEdit, SetupError, SetupField, SetupForm,
-    SideSlot, StartForm, StartKind,
+    ColourChoice, EngineChoice, PlayScreen, SetupEdit, SetupError, SetupField, SetupForm, SideSlot,
 };
 
 use super::PlayEngineView;
-use super::build_commands::CommandId;
-use super::translate_errors::{play_error_problem, setup_error_text, setup_problem_text};
-use crate::apply_theme::{Button, ButtonKind, Checkbox, Theme, panel_header};
+use super::render_setup_sections::engines_banner;
+use super::translate_errors::{play_error_problem, setup_problem_text};
+use crate::apply_theme::{Button, ButtonKind, Theme, panel_header};
 use crate::enter_text::TextInputView;
 use crate::report_problem::{Notice, render_notice};
 use crate::translate_text::{Language, tr};
 
-/// Picks the visual kind of a selected choice button.
-pub(super) fn choice_kind(selected: bool) -> ButtonKind {
-    if selected {
-        ButtonKind::Primary
-    } else {
-        ButtonKind::Secondary
+/// One selectable button in the setup form.
+pub(super) struct Choice {
+    /// Stable element id.
+    pub(super) id: String,
+    /// Visible and announced label.
+    pub(super) label: SharedString,
+    /// Whether this option is selected.
+    pub(super) selected: bool,
+}
+
+impl Choice {
+    pub(super) fn new(
+        id: impl Into<String>,
+        label: impl Into<SharedString>,
+        selected: bool,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            selected,
+        }
     }
+}
+
+pub(super) struct SetupState<'a> {
+    pub(super) form: &'a SetupForm,
+    pub(super) problems: &'a [SetupError],
+    pub(super) engines: &'a [EngineChoice],
 }
 
 /// One selectable button that applies a setup edit.
 pub(super) fn edit_choice(
     cx: &mut Context<PlayEngineView>,
-    id: String,
-    label: impl Into<SharedString>,
-    selected: bool,
+    choice: Choice,
     edit: SetupEdit,
 ) -> Stateful<Div> {
-    Button::new(id, label, choice_kind(selected))
+    let kind = if choice.selected {
+        ButtonKind::Primary
+    } else {
+        ButtonKind::Secondary
+    };
+    Button::new(choice.id, choice.label, kind)
         .on_click(cx.listener(move |view, _, _window, cx| {
             view.apply_edit(edit.clone(), cx);
         }))
@@ -40,7 +63,6 @@ pub(super) fn edit_choice(
 
 /// A labelled text input with a stable debug wrapper.
 pub(super) fn input_wrap(
-    _language: Language,
     theme: Theme,
     id: &'static str,
     label: &'static str,
@@ -98,7 +120,6 @@ fn field_slug(field: SetupField) -> &'static str {
 impl PlayEngineView {
     pub(super) fn render_setup(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
-        let language = Language::current(cx);
         let Some(snapshot) = self.snapshot.clone() else {
             return div().id("play-setup-missing");
         };
@@ -106,57 +127,40 @@ impl PlayEngineView {
             return div().id("play-setup-missing");
         };
         let problems = self.setup_problems(form, &snapshot.engines);
+        let state = SetupState {
+            form,
+            problems: &problems,
+            engines: &snapshot.engines,
+        };
+        div()
+            .id("play-setup-scroll")
+            .debug_selector(|| "play-setup-scroll".to_owned())
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .w_full()
+                    .p(px(theme.spacing.lg))
+                    .child(self.render_setup_page(&state, cx)),
+            )
+    }
+
+    fn render_setup_page(
+        &mut self,
+        state: &SetupState<'_>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = Theme::current(cx);
+        let language = Language::current(cx);
         let weak = cx.weak_entity();
-        let install = engines_banner(language, theme, &snapshot.engines, weak.clone(), cx);
-        let colours = self.render_colours(form, cx);
-        let sides = div()
-            .id("play-sides")
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_start()
-            .gap(px(theme.spacing.md))
-            .w_full()
-            .child(self.render_side_form(
-                SideSlot::First,
-                form.side(SideSlot::First),
-                &problems,
-                &snapshot.engines,
-                cx,
-            ))
-            .child(self.render_side_form(
-                SideSlot::Second,
-                form.side(SideSlot::Second),
-                &problems,
-                &snapshot.engines,
-                cx,
-            ));
-        let start = self.render_start_position(form, &problems, cx);
-        let book = self.render_book(form, &problems, &weak, cx);
-        let mut right_column = div()
-            .flex()
-            .flex_col()
-            .gap(px(theme.spacing.md))
-            .flex_1()
-            .min_w(px(320.0))
-            .child(start)
-            .child(book);
-        if let Some(error) = &self.action_error {
-            let problem = play_error_problem(language, error);
-            right_column = right_column.child(render_notice(
-                cx,
-                Notice {
-                    id: "play-action-error",
-                    dismiss_id: "play-action-error-dismiss",
-                    problem: &problem,
-                },
-                cx.listener(|view, _, _, cx| {
-                    view.action_error = None;
-                    cx.notify();
-                }),
-            ));
-        }
-        right_column = right_column.child(self.render_start_area(&problems, cx));
+        let install = engines_banner(state.engines, weak.clone(), cx);
+        let colours = self.render_colours(state.form, cx);
+        let sides = self.render_sides(state, cx);
+        let start = self.render_start_position(state, cx);
+        let book = self.render_book(state, &weak, cx);
+        let right = self.render_right_column((start, book), state.problems, cx);
         let body = div()
             .id("play-setup-body")
             .flex()
@@ -173,8 +177,8 @@ impl PlayEngineView {
                     .min_w(px(560.0))
                     .child(sides),
             )
-            .child(right_column);
-        let page = div()
+            .child(right);
+        div()
             .id("play-setup")
             .debug_selector(|| "play-setup".to_owned())
             .role(Role::Group)
@@ -192,34 +196,91 @@ impl PlayEngineView {
             ))
             .children(install)
             .child(colours)
-            .child(body);
+            .child(body)
+    }
+
+    fn render_sides(&self, state: &SetupState<'_>, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = Theme::current(cx);
+        let sides = |slot: SideSlot| super::render_side_form::SideView {
+            slot,
+            side: state.form.side(slot),
+            problems: state.problems,
+            engines: state.engines,
+        };
         div()
-            .id("play-setup-scroll")
-            .debug_selector(|| "play-setup-scroll".to_owned())
-            .size_full()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .justify_center()
-                    .w_full()
-                    .p(px(theme.spacing.lg))
-                    .child(page),
-            )
+            .id("play-sides")
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_start()
+            .gap(px(theme.spacing.md))
+            .w_full()
+            .child(self.render_side_form(sides(SideSlot::First), cx))
+            .child(self.render_side_form(sides(SideSlot::Second), cx))
+    }
+
+    fn render_right_column(
+        &self,
+        pieces: (Stateful<Div>, Stateful<Div>),
+        problems: &[SetupError],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (start, book) = pieces;
+        let theme = Theme::current(cx);
+        let language = Language::current(cx);
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing.md))
+            .flex_1()
+            .min_w(px(320.0))
+            .child(start)
+            .child(book);
+        if let Some(error) = &self.action_error {
+            let problem = play_error_problem(language, error);
+            column = column.child(render_notice(
+                cx,
+                Notice {
+                    id: "play-action-error",
+                    dismiss_id: "play-action-error-dismiss",
+                    problem: &problem,
+                },
+                cx.listener(|view, _, _, cx| {
+                    view.action_error = None;
+                    cx.notify();
+                }),
+            ));
+        }
+        column.child(self.render_start_area(problems, cx))
     }
 
     fn render_colours(&self, form: &SetupForm, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let mut button = |id: &str, label: &'static str, selected: bool, colours: ColourChoice| {
-            edit_choice(
+        let mut row = div().flex().flex_wrap().gap(px(theme.spacing.xs));
+        for (id, label, colours) in [
+            (
+                "play-colours-first-white",
+                tr!(language, "play.setup.colour.first_white"),
+                ColourChoice::FirstWhite,
+            ),
+            (
+                "play-colours-first-black",
+                tr!(language, "play.setup.colour.first_black"),
+                ColourChoice::FirstBlack,
+            ),
+            (
+                "play-colours-random",
+                tr!(language, "play.setup.colour.random"),
+                ColourChoice::Random,
+            ),
+        ] {
+            row = row.child(edit_choice(
                 cx,
-                id.to_owned(),
-                label,
-                selected,
+                Choice::new(id, label, form.colours == colours),
                 SetupEdit::SetColours(colours),
-            )
-        };
+            ));
+        }
         div()
             .id("play-colours")
             .flex()
@@ -235,300 +296,6 @@ impl PlayEngineView {
                     .text_color(theme.palette.muted_text)
                     .child(tr!(language, "play.setup.colours")),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(theme.spacing.xs))
-                    .child(button(
-                        "play-colours-first-white",
-                        tr!(language, "play.setup.colour.first_white"),
-                        form.colours == ColourChoice::FirstWhite,
-                        ColourChoice::FirstWhite,
-                    ))
-                    .child(button(
-                        "play-colours-first-black",
-                        tr!(language, "play.setup.colour.first_black"),
-                        form.colours == ColourChoice::FirstBlack,
-                        ColourChoice::FirstBlack,
-                    ))
-                    .child(button(
-                        "play-colours-random",
-                        tr!(language, "play.setup.colour.random"),
-                        form.colours == ColourChoice::Random,
-                        ColourChoice::Random,
-                    )),
-            )
+            .child(row)
     }
-
-    fn render_start_position(
-        &self,
-        form: &SetupForm,
-        problems: &[SetupError],
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let kind = match form.start {
-            StartForm::Standard => StartKind::Standard,
-            StartForm::Fen(_) => StartKind::Fen,
-            StartForm::OpeningBook => StartKind::OpeningBook,
-        };
-        let mut section = section_card(
-            theme,
-            "play-start-position",
-            tr!(language, "play.setup.start"),
-        );
-        section = section.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(theme.spacing.xs))
-                .child(edit_choice(
-                    cx,
-                    "play-start-standard".into(),
-                    tr!(language, "play.setup.start.standard"),
-                    kind == StartKind::Standard,
-                    SetupEdit::SetStartKind(StartKind::Standard),
-                ))
-                .child(edit_choice(
-                    cx,
-                    "play-start-fen".into(),
-                    tr!(language, "play.setup.start.fen"),
-                    kind == StartKind::Fen,
-                    SetupEdit::SetStartKind(StartKind::Fen),
-                ))
-                .child(edit_choice(
-                    cx,
-                    "play-start-book".into(),
-                    tr!(language, "play.setup.start.book"),
-                    kind == StartKind::OpeningBook,
-                    SetupEdit::SetStartKind(StartKind::OpeningBook),
-                )),
-        );
-        if matches!(form.start, StartForm::Fen(_)) {
-            section = section.child(input_wrap(
-                language,
-                theme,
-                "play-fen",
-                tr!(language, "play.setup.start.fen_label"),
-                self.inputs.fen.clone(),
-            ));
-        }
-        if matches!(form.start, StartForm::OpeningBook) {
-            section = section.child(
-                div()
-                    .id("play-start-book-hint")
-                    .role(Role::Label)
-                    .aria_label(tr!(language, "play.setup.start.book_hint"))
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.muted_text)
-                    .child(tr!(language, "play.setup.start.book_hint")),
-            );
-        }
-        if let Some(error) = problem_at(problems, SetupField::StartPosition) {
-            section = section.child(field_error(
-                language,
-                theme,
-                SetupField::StartPosition,
-                error,
-            ));
-        }
-        section
-    }
-
-    fn render_book(
-        &self,
-        form: &SetupForm,
-        problems: &[SetupError],
-        weak: &gpui::WeakEntity<PlayEngineView>,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let enabled = matches!(form.book, BookForm::Enabled { .. });
-        let weak_toggle = weak.clone();
-        let checkbox = Checkbox::new(
-            "play-book-enabled",
-            tr!(language, "play.setup.book.enable"),
-            enabled,
-        )
-        .on_toggle(move |next, _, app| {
-            if let Some(view) = weak_toggle.upgrade() {
-                view.update(app, |view, cx| {
-                    view.apply_edit(SetupEdit::SetBookEnabled(next), cx);
-                });
-            }
-        })
-        .render(cx);
-        let mut section = section_card(theme, "play-book", tr!(language, "play.setup.book"));
-        section = section.child(checkbox);
-        if let BookForm::Enabled { .. } = &form.book {
-            section = section.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_end()
-                    .gap(px(theme.spacing.sm))
-                    .w_full()
-                    .child(input_wrap(
-                        language,
-                        theme,
-                        "play-book-path",
-                        tr!(language, "play.setup.book.path_label"),
-                        self.inputs.book_path.clone(),
-                    ))
-                    .child(div().w(px(150.0)).min_w(px(110.0)).child(input_wrap(
-                        language,
-                        theme,
-                        "play-book-max-plies",
-                        tr!(language, "play.setup.book.max_plies_label"),
-                        self.inputs.book_max_plies.clone(),
-                    ))),
-            );
-        }
-        if let Some(error) = problem_at(problems, SetupField::OpeningBook) {
-            section = section.child(field_error(language, theme, SetupField::OpeningBook, error));
-        }
-        section
-    }
-
-    fn render_start_area(&self, problems: &[SetupError], cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let entry = self.command_entry(CommandId::StartGame, language, cx);
-        let start = Button::new("play-start-game", entry.name, ButtonKind::Primary)
-            .disabled(!entry.enabled)
-            .on_click(cx.listener(|view, _, window, cx| view.start_game(window, cx)))
-            .render(cx);
-        let mut area = div()
-            .id("play-start-area")
-            .flex()
-            .flex_col()
-            .gap(px(theme.spacing.sm))
-            .w_full();
-        if self.show_start_summary && !problems.is_empty() {
-            let heading = tr!(language, "play.setup.missing");
-            let lines: Vec<String> = problems
-                .iter()
-                .map(|error| setup_error_text(language, error))
-                .collect();
-            let summary_aria = format!("{heading} {}", lines.join(" "));
-            let mut summary = div()
-                .id("play-start-summary")
-                .debug_selector(|| "play-start-summary".to_owned())
-                .role(Role::Alert)
-                .aria_label(summary_aria)
-                .flex()
-                .flex_col()
-                .gap(px(theme.spacing.xs))
-                .p(px(theme.spacing.sm))
-                .rounded(px(theme.radius.sm))
-                .border_1()
-                .border_color(theme.palette.danger)
-                .bg(theme.palette.danger_surface)
-                .child(
-                    div()
-                        .text_color(theme.palette.danger)
-                        .text_size(px(theme.text.sm))
-                        .child(heading),
-                );
-            for error in problems {
-                let line = setup_error_text(language, error);
-                summary = summary.child(
-                    div()
-                        .text_color(theme.palette.text)
-                        .text_size(px(theme.text.sm))
-                        .child(line),
-                );
-            }
-            area = area.child(summary);
-        }
-        area.child(start)
-    }
-}
-
-fn problem_at(problems: &[SetupError], field: SetupField) -> Option<&SetupError> {
-    problems.iter().find(|error| error.field == field)
-}
-
-fn section_card(theme: Theme, id: &'static str, title: &'static str) -> Stateful<Div> {
-    let debug_id = format!("play-section-{id}");
-    div()
-        .id(id)
-        .debug_selector(move || debug_id)
-        .role(Role::Group)
-        .aria_label(title.to_owned())
-        .flex()
-        .flex_col()
-        .gap(px(theme.spacing.xs))
-        .w_full()
-        .min_w(px(0.0))
-        .p(px(theme.spacing.sm))
-        .rounded(px(theme.radius.md))
-        .border_1()
-        .border_color(theme.palette.border)
-        .bg(theme.palette.panel)
-        .child(
-            div()
-                .id(SharedString::from(format!("play-heading-{id}")))
-                .role(Role::Heading)
-                .aria_level(3)
-                .text_size(px(theme.text.sm))
-                .text_color(theme.palette.text)
-                .child(title),
-        )
-}
-
-fn engines_banner(
-    language: Language,
-    theme: Theme,
-    engines: &[EngineChoice],
-    weak: gpui::WeakEntity<PlayEngineView>,
-    cx: &mut Context<PlayEngineView>,
-) -> Option<Stateful<Div>> {
-    if !engines.is_empty() {
-        return None;
-    }
-    let text = tr!(language, "play.setup.engines.empty");
-    let install = Button::new(
-        "play-install-engine",
-        tr!(language, "play.command.install_engine"),
-        ButtonKind::Secondary,
-    )
-    .on_click(move |_, _, app| {
-        if let Some(view) = weak.upgrade() {
-            view.update(app, |view, cx| {
-                view.emit_event(super::PlayEvent::InstallEngine, cx);
-            });
-        }
-    })
-    .render(cx);
-    Some(
-        div()
-            .id("play-engines-empty")
-            .debug_selector(|| "play-engines-empty".to_owned())
-            .role(Role::Alert)
-            .aria_label(text)
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(theme.spacing.sm))
-            .w_full()
-            .p(px(theme.spacing.sm))
-            .rounded(px(theme.radius.sm))
-            .border_1()
-            .border_color(theme.palette.border)
-            .bg(theme.palette.panel)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.text)
-                    .child(text),
-            )
-            .child(install),
-    )
 }

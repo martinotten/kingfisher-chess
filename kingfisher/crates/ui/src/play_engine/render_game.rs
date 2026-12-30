@@ -21,42 +21,13 @@ impl PlayEngineView {
         let Some(snapshot) = self.snapshot.clone() else {
             return div().id("play-game-missing");
         };
-        if !matches!(snapshot.screen, PlayScreen::Game(_)) {
-            return div().id("play-game-missing");
-        }
-        let layout = self.viewport_layout(window);
-        let staged = self.stage_layout(layout.width, layout.height, cx);
         let PlayScreen::Game(ref game) = snapshot.screen else {
             return div().id("play-game-missing");
         };
+        let layout = self.viewport_layout(window);
+        let staged = self.stage_layout(layout.width, layout.height, cx);
         let board_column = self.render_board_column(game, cx);
         let panel = self.render_panel(game, staged.stacked, cx);
-        let content = if staged.stacked {
-            div()
-                .id("play-game-stacked")
-                .debug_selector(|| "play-game-stacked".to_owned())
-                .flex()
-                .flex_col()
-                .gap(px(theme.spacing.lg))
-                .size_full()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(div().flex().justify_center().w_full().child(board_column))
-                .child(panel)
-        } else {
-            div()
-                .id("play-game-wide")
-                .debug_selector(|| "play-game-wide".to_owned())
-                .flex()
-                .flex_row()
-                .items_start()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .gap(px(theme.spacing.lg))
-                .child(board_column)
-                .child(panel)
-        };
         div()
             .id("play-game")
             .debug_selector(|| "play-game".to_owned())
@@ -69,9 +40,9 @@ impl PlayEngineView {
                     .flex()
                     .flex_col()
                     .size_full()
-                    .min_h_0()
+                    .min_h(px(0.0))
                     .p(px(theme.spacing.lg))
-                    .child(content),
+                    .child(game_content(board_column, panel, staged.stacked, theme)),
             )
     }
 
@@ -144,6 +115,40 @@ impl PlayEngineView {
             .h(px(PLAYER_ROW_HEIGHT))
             .child(identity)
             .child(right)
+    }
+}
+
+fn game_content(
+    board_column: Stateful<Div>,
+    panel: Stateful<Div>,
+    stacked: bool,
+    theme: Theme,
+) -> Stateful<Div> {
+    if stacked {
+        div()
+            .id("play-game-stacked")
+            .debug_selector(|| "play-game-stacked".to_owned())
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing.lg))
+            .size_full()
+            .min_h(px(0.0))
+            .overflow_y_scroll()
+            .child(div().flex().justify_center().w_full().child(board_column))
+            .child(panel)
+    } else {
+        div()
+            .id("play-game-wide")
+            .debug_selector(|| "play-game-wide".to_owned())
+            .flex()
+            .flex_row()
+            .items_start()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .gap(px(theme.spacing.lg))
+            .child(board_column)
+            .child(panel)
     }
 }
 
@@ -231,87 +236,96 @@ fn clock_widget(
     theme: Theme,
     language: Language,
 ) -> Option<Stateful<Div>> {
-    let slug = color_slug(color);
+    let Some(face) = face else {
+        return Some(no_clock_widget(color, theme, language));
+    };
+    Some(timed_clock_widget(color, face, theme, language))
+}
+
+fn clock_aria(language: Language, color: Color, face: &ClockFace) -> String {
     let side = colour_name(language, color);
-    if let Some(face) = face {
-        let time = face.text.clone();
-        let aria = if face.low {
-            let low = tr!(language, "play.clock.low");
-            tr_args!(
-                language,
-                "play.clock.aria_low",
-                "side" => side,
-                "time" => time,
-                "low" => low
-            )
-        } else {
-            tr_args!(
-                language,
-                "play.clock.aria",
-                "side" => side,
-                "time" => time
-            )
-        };
-        let debug_id = format!("play-clock-{slug}");
-        let border = if face.active {
-            theme.palette.accent
-        } else {
-            theme.palette.border
-        };
-        let text_color = if face.low {
-            theme.palette.danger
-        } else {
-            theme.palette.text
-        };
-        let mut widget = div()
-            .id(SharedString::from(debug_id.clone()))
-            .debug_selector(move || debug_id)
-            .role(Role::Status)
-            .aria_label(aria)
-            .flex()
-            .flex_col()
-            .items_end()
-            .gap(px(1.0))
-            .min_w(px(92.0))
-            .px(px(theme.spacing.sm))
-            .py(px(theme.spacing.xs))
-            .rounded(px(theme.radius.sm))
-            .border_1()
-            .border_color(border)
-            .bg(if face.active {
-                theme.palette.panel_hover
-            } else {
-                theme.palette.panel
-            })
-            .child(
-                div()
-                    .text_size(px(theme.text.md))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(text_color)
-                    .child(face.text.clone()),
-            );
-        if face.low {
-            widget = widget.child(
-                div()
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.danger)
-                    .child(tr!(language, "play.clock.low")),
-            );
-        }
-        return Some(widget);
+    let time = face.text.clone();
+    if face.low {
+        let low = tr!(language, "play.clock.low");
+        tr_args!(
+            language,
+            "play.clock.aria_low",
+            "side" => side,
+            "time" => time,
+            "low" => low
+        )
+    } else {
+        tr_args!(language, "play.clock.aria", "side" => side, "time" => time)
     }
-    let debug_id = format!("play-clock-none-{slug}");
+}
+
+fn timed_clock_widget(
+    color: Color,
+    face: &ClockFace,
+    theme: Theme,
+    language: Language,
+) -> Stateful<Div> {
+    let slug = color_slug(color);
+    let debug_id = format!("play-clock-{slug}");
+    let border = if face.active {
+        theme.palette.accent
+    } else {
+        theme.palette.border
+    };
+    let text_color = if face.low {
+        theme.palette.danger
+    } else {
+        theme.palette.text
+    };
+    let widget = div()
+        .id(SharedString::from(debug_id.clone()))
+        .debug_selector(move || debug_id)
+        .role(Role::Status)
+        .aria_label(clock_aria(language, color, face))
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap(px(1.0))
+        .min_w(px(92.0))
+        .px(px(theme.spacing.sm))
+        .py(px(theme.spacing.xs))
+        .rounded(px(theme.radius.sm))
+        .border_1()
+        .border_color(border)
+        .bg(if face.active {
+            theme.palette.panel_hover
+        } else {
+            theme.palette.panel
+        })
+        .child(
+            div()
+                .text_size(px(theme.text.md))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(text_color)
+                .child(face.text.clone()),
+        );
+    if face.low {
+        return widget.child(
+            div()
+                .text_size(px(theme.text.xs))
+                .text_color(theme.palette.danger)
+                .child(tr!(language, "play.clock.low")),
+        );
+    }
+    widget
+}
+
+fn no_clock_widget(color: Color, theme: Theme, language: Language) -> Stateful<Div> {
+    let debug_id = format!("play-clock-none-{}", color_slug(color));
     let label = tr!(language, "play.clock.none");
-    Some(
-        div()
-            .id(SharedString::from(debug_id.clone()))
-            .debug_selector(move || debug_id)
-            .role(Role::Status)
-            .aria_label(label)
-            .text_size(px(theme.text.xs))
-            .text_color(theme.palette.muted_text)
-            .child(label),
-    )
+    div()
+        .id(SharedString::from(debug_id.clone()))
+        .debug_selector(move || debug_id)
+        .role(Role::Status)
+        .aria_label(label)
+        .text_size(px(theme.text.xs))
+        .text_color(theme.palette.muted_text)
+        .child(label)
 }
 
 fn color_slug(color: Color) -> &'static str {
