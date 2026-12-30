@@ -4,7 +4,7 @@ use gpui::{AppContext as _, Context, Focusable, Window};
 use kingfisher_domain::edit_tree::Edit;
 use kingfisher_domain::read_comment::comment_text;
 
-use super::{CommentEdit, EditGameView};
+use super::{CommentEdit, EditGameView, PendingScroll};
 use crate::enter_text::TextInputView;
 use crate::translate_text::{Language, tr};
 
@@ -44,7 +44,7 @@ impl EditGameView {
             _blur: Some(blur),
         });
         input.update(cx, |input, cx| input.focus(window, cx));
-        self.reveal_pending.set(true);
+        self.scroll_fix.set(PendingScroll::Reveal);
         cx.notify();
     }
 

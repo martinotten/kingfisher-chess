@@ -670,6 +670,153 @@ async fn initially_selected_move_is_fully_visible(cx: &mut TestAppContext) {
     assert_row_inside_list(visual, row_id, "initial selected row");
 }
 
+fn cyclic_game(fullmoves: usize) -> String {
+    let mut pgn = String::from("[Result \"*\"]\n\n");
+    for number in 1..=fullmoves {
+        let moves = if number % 2 == 1 {
+            "Nf3 Nf6 "
+        } else {
+            "Ng1 Ng8 "
+        };
+        pgn.push_str(&format!("{number}. {moves}"));
+    }
+    pgn.push('*');
+    pgn
+}
+
+fn settle(visual: &mut VisualTestContext) {
+    for _ in 0..4 {
+        visual.run_until_parked();
+        draw(visual);
+    }
+}
+
+fn resize_to_window(visual: &mut VisualTestContext) {
+    visual.simulate_resize(size(px(910.0), px(700.0)));
+    settle(visual);
+}
+
+fn selected_row_bounds(
+    fixture: &Fixture,
+    visual: &mut VisualTestContext,
+) -> gpui::Bounds<gpui::Pixels> {
+    let selected = fixture.game.borrow().selected();
+    let row = row_of_node(fixture, visual, selected);
+    let id = leak_id(format!("edit-notation-row-{row}"));
+    visual.debug_bounds(id).expect("selected row bounds")
+}
+
+fn scroll_selected_mid_list(fixture: &Fixture, visual: &mut VisualTestContext, rows_above: usize) {
+    let selected = fixture.game.borrow().selected();
+    let row = row_of_node(fixture, visual, selected);
+    fixture.view.update(visual, |view, cx| {
+        view.list_state.scroll_to(gpui::ListOffset {
+            item_ix: row.saturating_sub(rows_above),
+            offset_in_item: px(0.0),
+        });
+        cx.notify();
+    });
+    settle(visual);
+}
+
+#[gpui::test]
+async fn marking_and_commenting_keep_visible_selected_row_bounds(cx: &mut TestAppContext) {
+    let pgn = cyclic_game(40);
+    let (fixture, visual) = open(cx, &pgn);
+    resize_to_window(visual);
+    reload_path(&fixture, visual, &vec![0; 41]);
+    scroll_selected_mid_list(&fixture, visual, 4);
+    let before = selected_row_bounds(&fixture, visual);
+    visual.simulate_keystrokes("1");
+    settle(visual);
+    assert_eq!(selected_row_bounds(&fixture, visual), before);
+    visual.simulate_keystrokes("d");
+    settle(visual);
+    visual.simulate_input(" note");
+    visual.simulate_keystrokes("ctrl-enter");
+    settle(visual);
+    assert_eq!(selected_row_bounds(&fixture, visual), before);
+    assert!(visual.debug_bounds("edit-comment-editor").is_none());
+}
+
+#[gpui::test]
+async fn deleting_and_undoing_keep_the_selected_move_row_bounds(cx: &mut TestAppContext) {
+    let pgn = cyclic_game(40);
+    let (fixture, visual) = open(cx, &pgn);
+    resize_to_window(visual);
+    reload_path(&fixture, visual, &vec![0; 40]);
+    scroll_selected_mid_list(&fixture, visual, 4);
+    let selected = fixture.game.borrow().selected();
+    let parent = fixture
+        .game
+        .borrow()
+        .tree()
+        .node(selected)
+        .and_then(|node| node.parent())
+        .expect("parent");
+    visual.simulate_keystrokes("delete");
+    settle(visual);
+    assert_eq!(fixture.game.borrow().selected(), parent);
+    let row = row_of_node(&fixture, visual, parent);
+    assert_row_inside_list(
+        visual,
+        leak_id(format!("edit-notation-row-{row}")),
+        "after delete",
+    );
+    visual.simulate_keystrokes("ctrl-z");
+    settle(visual);
+    assert_eq!(fixture.game.borrow().selected(), selected);
+    let row = row_of_node(&fixture, visual, selected);
+    assert_row_inside_list(
+        visual,
+        leak_id(format!("edit-notation-row-{row}")),
+        "after undo",
+    );
+}
+
+#[gpui::test]
+async fn playing_a_move_reveals_the_new_selected_row(cx: &mut TestAppContext) {
+    let pgn = cyclic_game(40);
+    let (fixture, visual) = open(cx, &pgn);
+    resize_to_window(visual);
+    reload_path(&fixture, visual, &vec![0; 40]);
+    let selected = fixture.game.borrow().selected();
+    let row = row_of_node(&fixture, visual, selected);
+    let list = visual.debug_bounds("edit-notation-list-box").expect("list");
+    let visible = (f32::from(list.size.height) / 28.0).floor() as usize;
+    fixture.view.update(visual, |view, cx| {
+        view.list_state.scroll_to(gpui::ListOffset {
+            item_ix: row.saturating_sub(visible.saturating_sub(1)),
+            offset_in_item: px(0.0),
+        });
+        cx.notify();
+    });
+    settle(visual);
+    play_squares(visual, "e2", "e4");
+    settle(visual);
+    let new_selected = fixture.game.borrow().selected();
+    assert_ne!(new_selected, selected);
+    let new_row = row_of_node(&fixture, visual, new_selected);
+    let id = leak_id(format!("edit-notation-row-{new_row}"));
+    assert_row_inside_list(visual, id, "played move");
+}
+
+#[gpui::test]
+async fn collapsing_a_variation_keeps_visible_selected_row_bounds(cx: &mut TestAppContext) {
+    let pgn = cyclic_game(30).replacen("5. Nf3 Nf6 ", "5. Nf3 Nf6 (5... d5 6. d4) ", 1);
+    let (fixture, visual) = open(cx, &pgn);
+    resize_to_window(visual);
+    reload_path(&fixture, visual, &[0; 10]);
+    scroll_selected_mid_list(&fixture, visual, 2);
+    let before = selected_row_bounds(&fixture, visual);
+    let d5 = node_named(&fixture.game.borrow(), "d5");
+    let toggle = leak_id(format!("edit-variation-toggle-{d5}"));
+    let bounds = visual.debug_bounds(toggle).expect("variation toggle");
+    visual.simulate_click(bounds.center(), Modifiers::none());
+    settle(visual);
+    assert_eq!(selected_row_bounds(&fixture, visual), before);
+}
+
 fn selected_comments(fixture: &Fixture, node: NodeId) -> Vec<String> {
     comments_of(fixture, node)
 }

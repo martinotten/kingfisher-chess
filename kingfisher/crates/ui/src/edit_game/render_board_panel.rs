@@ -6,7 +6,7 @@ use gpui::{
 };
 use shakmaty::Color;
 
-use super::{EditGameView, GameSnapshot};
+use super::{EditGameView, GameSnapshot, PendingScroll};
 use crate::apply_theme::Theme;
 use crate::draw_board::Orientation as BoardOrientation;
 use crate::translate_text::{Language, tr};
@@ -215,11 +215,12 @@ impl EditGameView {
 
     fn bounds_probe(&self, weak: WeakEntity<EditGameView>) -> impl IntoElement {
         let slot = std::rc::Rc::clone(&self.bounds);
-        let pending = std::rc::Rc::clone(&self.reveal_pending);
+        let pending = std::rc::Rc::clone(&self.scroll_fix);
         canvas(
             move |bounds, window, cx| {
-                if pending.replace(false) {
-                    schedule_reveal(weak.clone(), window, cx);
+                let scroll = pending.replace(PendingScroll::None);
+                if !matches!(scroll, PendingScroll::None) {
+                    schedule_scroll_fix(weak.clone(), scroll, window, cx);
                 }
                 if update_bounds(&slot, bounds) {
                     schedule_bounds_refresh(weak, window, cx);
@@ -278,9 +279,14 @@ fn schedule_bounds_refresh(
     });
 }
 
-fn schedule_reveal(weak: WeakEntity<EditGameView>, window: &mut Window, cx: &mut gpui::App) {
+fn schedule_scroll_fix(
+    weak: WeakEntity<EditGameView>,
+    pending: PendingScroll,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
     window.defer(cx, move |_window, cx| {
-        drop(weak.update(cx, |view, cx| view.reveal_selected_after_layout(cx)));
+        drop(weak.update(cx, |view, cx| view.apply_pending_scroll(pending, cx)));
     });
 }
 

@@ -66,6 +66,17 @@ pub(crate) struct ContextMenuRequest {
     pub(crate) y: f32,
 }
 
+/// What the move list must do after its next layout.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PendingScroll {
+    /// Nothing pending.
+    None,
+    /// Reveal the selected row only when it is not fully visible.
+    Reveal,
+    /// Keep the selected row at this distance from the viewport top.
+    Keep(Pixels),
+}
+
 struct CommentEdit {
     node: NodeId,
     input: Entity<crate::enter_text::TextInputView>,
@@ -94,7 +105,7 @@ pub struct EditGameView {
     edit_error: Option<EditGameError>,
     event_handler: Option<EditEventHandler>,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
-    reveal_pending: Rc<Cell<bool>>,
+    scroll_fix: Rc<Cell<PendingScroll>>,
     analysis_panel: Option<AnyView>,
     eval_bar: Option<AnyView>,
 }
@@ -132,11 +143,11 @@ impl EditGameView {
             edit_error: None,
             event_handler: None,
             bounds: Rc::new(RefCell::new(None)),
-            reveal_pending: Rc::new(Cell::new(false)),
+            scroll_fix: Rc::new(Cell::new(PendingScroll::None)),
             analysis_panel: None,
             eval_bar: None,
         };
-        view.rebuild_rows();
+        view.rebuild_rows(None);
         view.scroll_selected_to_top();
         view.sync_board(cx);
         view
@@ -215,16 +226,21 @@ impl EditGameView {
         let selected_changed = previous.is_none_or(|old| old.selected != next.selected);
         let position_changed =
             selected_changed || previous.is_none_or(|old| old.position() != next.position());
+        let keep = previous
+            .filter(|old| old.selected == next.selected)
+            .and_then(|old| self.visible_selected_offset(old.selected));
         self.snapshot = Some(next);
         if selected_changed {
             self.reveal_selected();
         }
         let revision = self.snapshot.as_ref().map_or(0, |item| item.revision.get());
-        if self.rows_version != Some((revision, self.collapsed_version)) {
-            self.rebuild_rows();
-        }
-        if selected_changed {
-            self.scroll_selected();
+        let rebuilt = if self.rows_version != Some((revision, self.collapsed_version)) {
+            self.rebuild_rows(keep)
+        } else {
+            false
+        };
+        if !rebuilt && selected_changed {
+            self.scroll_selected_if_needed();
         }
         self.sync_board(cx);
         cx.notify();
@@ -267,21 +283,100 @@ impl EditGameView {
         cx.notify();
     }
 
-    fn rebuild_rows(&mut self) {
+    fn rebuild_rows(&mut self, keep: Option<Pixels>) -> bool {
         let Some(snapshot) = self.snapshot.as_ref() else {
             self.rows.clear();
             self.row_index.clear();
             self.rows_version = None;
-            return;
+            return false;
         };
+        let initial = self.rows_version.is_none();
         let items = snapshot.notation.clone();
         let rows = build_rows(&items, &self.collapsed);
         let index = build_row_index(&rows);
-        self.rows_version = Some((snapshot.revision.get(), self.collapsed_version));
+        let revision = snapshot.revision.get();
+        if initial {
+            let len = rows.len();
+            self.rows = rows;
+            self.row_index = index;
+            self.rows_version = Some((revision, self.collapsed_version));
+            self.list_state
+                .reset_with_uniform_height(len, px(ROW_HEIGHT));
+            return false;
+        }
+        let changed = self.splice_changed_rows(&rows);
         self.rows = rows;
         self.row_index = index;
-        self.list_state
-            .reset_with_uniform_height(self.rows.len(), px(ROW_HEIGHT));
+        self.rows_version = Some((revision, self.collapsed_version));
+        if changed {
+            match keep {
+                Some(offset) => self.keep_selected_offset(offset),
+                None => self.scroll_fix.set(PendingScroll::Reveal),
+            }
+        }
+        changed
+    }
+
+    fn splice_changed_rows(&self, next: &[NotationRow]) -> bool {
+        let old = &self.rows;
+        let prefix = old
+            .iter()
+            .zip(next)
+            .take_while(|(old, new)| old == new)
+            .count();
+        let suffix = old
+            .iter()
+            .skip(prefix)
+            .rev()
+            .zip(next.iter().skip(prefix).rev())
+            .take_while(|(old, new)| old == new)
+            .count();
+        let old_end = old.len().saturating_sub(suffix);
+        let new_end = next.len().saturating_sub(suffix);
+        let new_count = new_end.saturating_sub(prefix);
+        if old_end == prefix && new_count == 0 {
+            return false;
+        }
+        self.list_state.splice(prefix..old_end, new_count);
+        true
+    }
+
+    fn keep_selected_offset(&mut self, offset: Pixels) {
+        let Some(row) = self.selected_row() else {
+            return;
+        };
+        let (Some(bounds), viewport) = (
+            self.list_state.bounds_for_item(row),
+            self.list_state.viewport_bounds(),
+        ) else {
+            self.scroll_fix.set(PendingScroll::Keep(offset));
+            return;
+        };
+        let delta = bounds.top() - (viewport.top() + offset);
+        if delta != px(0.0) {
+            self.list_state.scroll_by(delta);
+        }
+    }
+
+    fn visible_selected_offset(&self, node: NodeId) -> Option<Pixels> {
+        let row = self.row_index.get(&node).copied()?;
+        let bounds = self.list_state.bounds_for_item(row)?;
+        let viewport = self.list_state.viewport_bounds();
+        (bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom())
+            .then(|| bounds.top() - viewport.top())
+    }
+
+    fn selected_row(&self) -> Option<usize> {
+        let selected = self.snapshot.as_ref()?.selected;
+        self.row_index.get(&selected).copied()
+    }
+
+    fn selected_row_visible(&self, row: usize) -> bool {
+        let Some(bounds) = self.list_state.bounds_for_item(row) else {
+            return false;
+        };
+        let viewport = self.list_state.viewport_bounds();
+        bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom()
     }
 
     fn reveal_selected(&mut self) {
@@ -309,8 +404,16 @@ impl EditGameView {
         }
     }
 
-    pub(crate) fn reveal_selected_after_layout(&mut self, cx: &mut Context<Self>) {
-        self.scroll_selected();
+    pub(crate) fn apply_pending_scroll(&mut self, pending: PendingScroll, cx: &mut Context<Self>) {
+        match pending {
+            PendingScroll::None => return,
+            PendingScroll::Reveal => {
+                self.scroll_selected_if_needed();
+            }
+            PendingScroll::Keep(offset) => {
+                self.keep_selected_offset(offset);
+            }
+        }
         cx.notify();
     }
 
@@ -325,21 +428,25 @@ impl EditGameView {
         });
     }
 
-    fn scroll_selected(&mut self) {
-        let selected = self.snapshot.as_ref().map(|item| item.selected);
-        let Some(row) = selected.and_then(|node| self.row_index.get(&node).copied()) else {
+    fn scroll_selected_if_needed(&mut self) {
+        let Some(row) = self.selected_row() else {
             return;
         };
-        self.list_state.scroll_to_reveal_item(row);
+        if !self.selected_row_visible(row) {
+            self.list_state.scroll_to_reveal_item(row);
+        }
     }
 
     pub(crate) fn toggle_collapsed(&mut self, node: NodeId, cx: &mut Context<Self>) {
+        let keep = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| self.visible_selected_offset(snapshot.selected));
         if !self.collapsed.remove(&node) {
             self.collapsed.insert(node);
         }
         self.collapsed_version = self.collapsed_version.wrapping_add(1);
-        self.rebuild_rows();
-        self.scroll_selected();
+        self.rebuild_rows(keep);
         cx.notify();
     }
 
