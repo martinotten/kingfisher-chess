@@ -21,6 +21,12 @@ impl PuzzleId {
     }
 }
 
+impl std::borrow::Borrow<str> for PuzzleId {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
 impl fmt::Display for PuzzleId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)

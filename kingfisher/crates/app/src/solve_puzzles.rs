@@ -20,6 +20,7 @@ mod write_session;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -35,7 +36,7 @@ pub use port::{
     PuzzleDatabasePort, PuzzleSessionPort,
 };
 pub use request_delete::{DeletePuzzleRequest, DeletePuzzleResult};
-pub use request_next::{NextPuzzleRequest, NextPuzzleResult};
+pub use request_next::{NextPuzzleApplication, NextPuzzleRequest, NextPuzzleResult};
 pub use store_session::{SESSION_FORMAT_VERSION, encode_session};
 pub use store_settings::{PuzzleSettings, SETTINGS_KEY, SettingsLoad};
 pub use write_session::{
@@ -55,6 +56,19 @@ pub enum SessionNotice {
         /// Format version found in the file.
         version: u64,
     },
+    /// The database contained unplayable puzzles that were skipped.
+    DamagedPuzzles {
+        /// Number of damaged puzzles skipped by one next-puzzle job.
+        count: u64,
+    },
+}
+
+use write_session::WriteGate;
+
+pub(super) struct ClosedSession {
+    pub(super) database: PathBuf,
+    pub(super) session: Option<PuzzleSession>,
+    pub(super) writer: SessionWriter,
 }
 
 pub(super) struct OpenSession {
@@ -73,7 +87,13 @@ pub struct SolvePuzzles {
     pub(super) settings: PuzzleSettings,
     pub(super) open: Option<OpenSession>,
     pub(super) writer: SessionWriter,
-    pub(super) revision: u64,
+    pub(super) closed_sessions: Vec<ClosedSession>,
+    pub(super) write_gates: BTreeMap<PathBuf, WriteGate>,
+    pub(super) open_job: u64,
+    pub(super) next_job: u64,
+    pub(super) delete_job: u64,
+    pub(super) database_epoch: u64,
+    pub(super) filter_epoch: u64,
 }
 
 impl SolvePuzzles {
@@ -88,7 +108,13 @@ impl SolvePuzzles {
             settings: PuzzleSettings::default(),
             open: None,
             writer: SessionWriter::new(),
-            revision: 0,
+            closed_sessions: Vec::new(),
+            write_gates: BTreeMap::new(),
+            open_job: 0,
+            next_job: 0,
+            delete_job: 0,
+            database_epoch: 0,
+            filter_epoch: 0,
         }
     }
 

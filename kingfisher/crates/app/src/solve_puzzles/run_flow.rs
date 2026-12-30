@@ -11,22 +11,20 @@ use super::error::SolvePuzzlesError;
 use super::request_delete::{DeletePuzzleRequest, DeletePuzzleResult};
 use super::store_settings::{PuzzleSettings, SettingsLoad};
 use super::write_session::{
-    SessionSnapshot, SessionWriteRequest, SessionWriteResult, SessionWriter,
+    SessionSnapshot, SessionWriteRequest, SessionWriteResult, SessionWriter, WriteGate,
 };
-use super::{OpenPuzzleRequest, OpenPuzzleResult, OpenSession, SessionNotice, SolvePuzzles};
+use super::{
+    ClosedSession, OpenPuzzleRequest, OpenPuzzleResult, OpenSession, SessionNotice, SolvePuzzles,
+};
 use crate::remember_choice::{ChoiceStore, StoreError};
 
 impl SolvePuzzles {
-    pub(super) fn touch(&mut self) -> u64 {
-        self.revision = self.revision.wrapping_add(1);
-        self.revision
-    }
-
     /// Requests opening a database and loading its stored session.
     pub fn request_open(&mut self, database: &Path, seed: u64) -> OpenPuzzleRequest {
-        let revision = self.touch();
+        self.open_job = self.open_job.wrapping_add(1);
         OpenPuzzleRequest {
-            revision,
+            job: self.open_job,
+            database_epoch: self.database_epoch,
             database: database.to_path_buf(),
             seed,
             filter: self.settings.filter(),
@@ -41,7 +39,7 @@ impl SolvePuzzles {
     ///
     /// Returns the open error stored in the result.
     pub fn apply_open_result(&mut self, result: OpenPuzzleResult) -> Result<(), SolvePuzzlesError> {
-        if result.revision != self.revision {
+        if result.job != self.open_job || result.database_epoch != self.database_epoch {
             return Ok(());
         }
         let OpenPuzzleResult {
@@ -49,6 +47,16 @@ impl SolvePuzzles {
         } = result;
         match outcome {
             Ok(opened) => {
+                self.detach_current_session();
+                if opened.memory_only {
+                    self.closed_sessions
+                        .retain(|closed| closed.database != database);
+                }
+                let gate = self
+                    .write_gates
+                    .entry(database.clone())
+                    .or_insert_with(WriteGate::new)
+                    .clone();
                 self.open = Some(OpenSession {
                     database,
                     session: opened.session,
@@ -57,22 +65,33 @@ impl SolvePuzzles {
                     memory_only: opened.memory_only,
                     notice: opened.notice,
                 });
-                self.writer = SessionWriter::new();
-                self.touch();
+                self.writer = SessionWriter::with_gate(gate);
+                self.database_epoch = self.database_epoch.wrapping_add(1);
                 Ok(())
             }
-            Err(error) => {
-                self.touch();
-                Err(error)
-            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn detach_current_session(&mut self) {
+        let Some(open) = self.open.take() else {
+            return;
+        };
+        let writer = std::mem::take(&mut self.writer);
+        if !open.memory_only && writer.is_pending() {
+            self.closed_sessions.push(ClosedSession {
+                database: open.database,
+                session: Some(open.session),
+                writer,
+            });
         }
     }
 
     /// Closes the open database and drops its handle.
     pub fn close_database(&mut self) {
-        self.open = None;
+        self.detach_current_session();
         self.writer = SessionWriter::new();
-        self.touch();
+        self.database_epoch = self.database_epoch.wrapping_add(1);
     }
 
     /// The open database path, if any.
@@ -88,6 +107,11 @@ impl SolvePuzzles {
     /// What to tell the user after opening the session file.
     pub fn notice(&self) -> Option<&SessionNotice> {
         self.open.as_ref().and_then(|open| open.notice.as_ref())
+    }
+
+    /// Takes the current notice so it is reported only once.
+    pub fn take_notice(&mut self) -> Option<SessionNotice> {
+        self.open.as_mut().and_then(|open| open.notice.take())
     }
 
     /// The active session, if a database is open.
@@ -128,14 +152,14 @@ impl SolvePuzzles {
         }
         let old_filter = self.settings.filter();
         let new_filter = settings.filter();
-        if old_filter != new_filter
-            && let Some(open) = &mut self.open
-        {
-            open.session.apply_filter(new_filter);
-            self.writer.changed(Some(now));
+        if old_filter != new_filter {
+            self.filter_epoch = self.filter_epoch.wrapping_add(1);
+            if let Some(open) = &mut self.open {
+                open.session.apply_filter(new_filter);
+                self.writer.changed(Some(now));
+            }
         }
         self.settings = settings;
-        self.touch();
         Ok(())
     }
 
@@ -154,11 +178,11 @@ impl SolvePuzzles {
         }
         self.settings.range = filter.range;
         self.settings.themes = filter.themes.clone();
+        self.filter_epoch = self.filter_epoch.wrapping_add(1);
         if let Some(open) = &mut self.open {
             open.session.apply_filter(filter);
             self.writer.changed(Some(now));
         }
-        self.touch();
         Ok(())
     }
 
@@ -171,12 +195,19 @@ impl SolvePuzzles {
         let Some(open) = self.open.take() else {
             return Err(SolvePuzzlesError::NoDatabase);
         };
+        let gate = self.writer.gate();
+        let number = gate.allocate();
+        self.closed_sessions
+            .retain(|closed| closed.database != open.database);
         self.writer = SessionWriter::new();
-        let revision = self.touch();
+        self.database_epoch = self.database_epoch.wrapping_add(1);
+        self.delete_job = self.delete_job.wrapping_add(1);
         Ok(DeletePuzzleRequest {
-            revision,
+            job: self.delete_job,
             database: open.database,
             memory_only: open.memory_only,
+            gate,
+            number,
             databases: Arc::clone(&self.databases),
             sessions: Arc::clone(&self.sessions),
         })
@@ -191,16 +222,10 @@ impl SolvePuzzles {
         &mut self,
         result: DeletePuzzleResult,
     ) -> Result<(), SolvePuzzlesError> {
-        if result.revision != self.revision {
+        if result.job != self.delete_job {
             return Ok(());
         }
-        match result.outcome {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                self.touch();
-                Err(error)
-            }
-        }
+        result.outcome
     }
 
     /// Takes a debounced session write request when it is due.
@@ -212,18 +237,21 @@ impl SolvePuzzles {
         &mut self,
         now: Duration,
     ) -> Result<Option<SessionWriteRequest>, SolvePuzzlesError> {
-        let Some(open) = &self.open else {
-            return Ok(None);
-        };
-        self.writer.take_request(
-            SessionSnapshot {
-                session: &open.session,
-                database: &open.database,
-                sessions: Arc::clone(&self.sessions),
-                memory_only: open.memory_only,
-            },
-            now,
-        )
+        if let Some(open) = &self.open {
+            let request = self.writer.take_request(
+                SessionSnapshot {
+                    session: &open.session,
+                    database: &open.database,
+                    sessions: Arc::clone(&self.sessions),
+                    memory_only: open.memory_only,
+                },
+                now,
+            )?;
+            if request.is_some() {
+                return Ok(request);
+            }
+        }
+        self.take_closed_write()
     }
 
     /// Takes an immediate session write request for closing the program.
@@ -232,15 +260,39 @@ impl SolvePuzzles {
     ///
     /// Returns an encoding or missing-database error.
     pub fn take_flush_request(&mut self) -> Result<Option<SessionWriteRequest>, SolvePuzzlesError> {
-        let Some(open) = &self.open else {
-            return Ok(None);
-        };
-        self.writer.take_flush_request(SessionSnapshot {
-            session: &open.session,
-            database: &open.database,
-            sessions: Arc::clone(&self.sessions),
-            memory_only: open.memory_only,
-        })
+        if let Some(open) = &self.open {
+            let request = self.writer.take_flush_request(SessionSnapshot {
+                session: &open.session,
+                database: &open.database,
+                sessions: Arc::clone(&self.sessions),
+                memory_only: open.memory_only,
+            })?;
+            if request.is_some() {
+                return Ok(request);
+            }
+        }
+        self.take_closed_write()
+    }
+
+    fn take_closed_write(&mut self) -> Result<Option<SessionWriteRequest>, SolvePuzzlesError> {
+        let sessions = Arc::clone(&self.sessions);
+        for closed in &mut self.closed_sessions {
+            let Some(session) = closed.session.as_ref() else {
+                continue;
+            };
+            let database = closed.database.clone();
+            let request = closed.writer.take_flush_request(SessionSnapshot {
+                session,
+                database: &database,
+                sessions: Arc::clone(&sessions),
+                memory_only: false,
+            })?;
+            if request.is_some() {
+                closed.session = None;
+                return Ok(request);
+            }
+        }
+        Ok(None)
     }
 
     /// Applies a finished session write, reporting a failure once.
@@ -252,12 +304,24 @@ impl SolvePuzzles {
         &mut self,
         result: SessionWriteResult,
     ) -> Result<bool, SolvePuzzlesError> {
-        self.writer.take_result(result)
+        if self.writer.matches(&result) {
+            return self.writer.take_result(result);
+        }
+        for closed in &mut self.closed_sessions {
+            if closed.writer.matches(&result) {
+                return closed.writer.take_result(result);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether the session has changes not yet written.
-    pub const fn is_session_pending(&self) -> bool {
+    pub fn is_session_pending(&self) -> bool {
         self.writer.is_pending()
+            || self
+                .closed_sessions
+                .iter()
+                .any(|closed| closed.session.is_some() && closed.writer.is_pending())
     }
 
     /// Time of the next debounced session save, when one is scheduled.
@@ -268,8 +332,10 @@ impl SolvePuzzles {
     /// Reads remembered settings into the flow without touching the session.
     pub fn load_settings(&mut self, store: &dyn ChoiceStore) -> SettingsLoad {
         let loaded = PuzzleSettings::load(store);
+        if loaded.settings.filter() != self.settings.filter() {
+            self.filter_epoch = self.filter_epoch.wrapping_add(1);
+        }
         self.settings = loaded.settings.clone();
-        self.touch();
         loaded
     }
 

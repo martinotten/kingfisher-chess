@@ -3,6 +3,8 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use kingfisher_domain::solve_puzzles::PuzzleLine;
+
 use crate::run_jobs::Cancel;
 
 use super::calculate_range;
@@ -14,7 +16,9 @@ use super::port::{NextPuzzle, NextPuzzleAnswer, NextPuzzleQuery, PuzzleDatabaseH
 
 /// A request to fetch the next puzzle from the open handle.
 pub struct NextPuzzleRequest {
-    pub(super) revision: u64,
+    pub(super) job: u64,
+    pub(super) database_epoch: u64,
+    pub(super) filter_epoch: u64,
     pub(super) handle: Arc<dyn PuzzleDatabaseHandle>,
     pub(super) seed: u64,
     pub(super) exclude: Arc<BTreeSet<PuzzleId>>,
@@ -25,20 +29,45 @@ pub struct NextPuzzleRequest {
 
 /// Result of one next-puzzle job.
 pub struct NextPuzzleResult {
-    pub(super) revision: u64,
+    pub(super) job: u64,
+    pub(super) database_epoch: u64,
+    pub(super) filter_epoch: u64,
     pub(super) outcome: Result<NextPuzzleOutcome, SolvePuzzlesError>,
+}
+
+/// What happened when one next-puzzle result was offered to the flow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextPuzzleApplication {
+    /// A puzzle was applied and is now current.
+    Started,
+    /// The session ended because the order or match list is used up.
+    Ended,
+    /// A newer next job started or the open database changed.
+    Stale,
+    /// The filter changed while the job ran; request the next puzzle again.
+    StaleFilterChanged,
+}
+
+impl NextPuzzleApplication {
+    /// Whether the caller should immediately request the next puzzle again.
+    pub const fn needs_new_request(self) -> bool {
+        matches!(self, Self::StaleFilterChanged)
+    }
 }
 
 pub(super) enum NextPuzzleOutcome {
     Started {
         puzzle: Puzzle,
+        line: Box<PuzzleLine>,
         cursor: u64,
         filter: PuzzleFilter,
+        skipped: u64,
     },
     Ended {
         reason: EndReason,
         cursor: u64,
         filter: PuzzleFilter,
+        skipped: u64,
     },
 }
 
@@ -47,63 +76,73 @@ impl NextPuzzleRequest {
     pub fn run(self, cancel: &Cancel) -> NextPuzzleResult {
         let outcome = self.run_inner(cancel);
         NextPuzzleResult {
-            revision: self.revision,
+            job: self.job,
+            database_epoch: self.database_epoch,
+            filter_epoch: self.filter_epoch,
             outcome,
         }
     }
 
     fn run_inner(&self, cancel: &Cancel) -> Result<NextPuzzleOutcome, SolvePuzzlesError> {
-        let mut filter = self.filter.clone();
-        let mut cursor = self.cursor;
+        let mut state = StepState {
+            filter: self.filter.clone(),
+            cursor: self.cursor,
+            skipped: 0,
+        };
         loop {
-            match self.step(&mut filter, &mut cursor, cancel)? {
+            match self.step(&mut state, cancel)? {
                 Step::Continue => {}
-                Step::Done(outcome) => return Ok(outcome),
+                Step::Done(outcome) => return Ok(*outcome),
             }
         }
     }
 
-    fn step(
-        &self,
-        filter: &mut PuzzleFilter,
-        cursor: &mut u64,
-        cancel: &Cancel,
-    ) -> Result<Step, SolvePuzzlesError> {
+    fn step(&self, state: &mut StepState, cancel: &Cancel) -> Result<Step, SolvePuzzlesError> {
         if cancel.is_cancelled() {
             return Err(SolvePuzzlesError::Cancelled);
         }
         let query = NextPuzzleQuery {
-            filter,
+            filter: &state.filter,
             seed: self.seed,
-            cursor: *cursor,
+            cursor: state.cursor,
+            exclude: &self.exclude,
         };
         match self.handle.next_puzzle(query, cancel)? {
-            NextPuzzleAnswer::Puzzle(next) => Ok(self.accept(next, filter, cursor)),
-            NextPuzzleAnswer::Exhausted { match_count } => {
-                Ok(self.exhausted(match_count, filter, cursor))
-            }
+            NextPuzzleAnswer::Puzzle(next) => Ok(self.accept(next, state)),
+            NextPuzzleAnswer::Exhausted { match_count } => Ok(self.exhausted(match_count, state)),
         }
     }
 
-    fn accept(&self, next: NextPuzzle, filter: &PuzzleFilter, cursor: &mut u64) -> Step {
-        *cursor = next.next_cursor;
+    fn accept(&self, next: NextPuzzle, state: &mut StepState) -> Step {
+        state.cursor = next.next_cursor;
         if self.exclude.contains(&next.puzzle.id) {
             return Step::Continue;
         }
-        Step::Done(NextPuzzleOutcome::Started {
+        let Ok(line) = PuzzleLine::parse(&next.puzzle.fen, &next.puzzle.moves) else {
+            state.skipped = state.skipped.saturating_add(1);
+            return Step::Continue;
+        };
+        Step::Done(Box::new(NextPuzzleOutcome::Started {
             puzzle: next.puzzle,
-            cursor: *cursor,
-            filter: filter.clone(),
-        })
+            line: Box::new(line),
+            cursor: state.cursor,
+            filter: state.filter.clone(),
+            skipped: state.skipped,
+        }))
     }
 
-    fn exhausted(&self, match_count: u64, filter: &mut PuzzleFilter, cursor: &mut u64) -> Step {
-        if let Some(range) = self.widened(filter.range) {
-            filter.range = range;
-            *cursor = 0;
+    fn exhausted(&self, match_count: u64, state: &mut StepState) -> Step {
+        if let Some(range) = self.widened(state.filter.range) {
+            state.filter.range = range;
+            state.cursor = 0;
             return Step::Continue;
         }
-        Step::Done(ended(match_count, *cursor, filter.clone()))
+        Step::Done(Box::new(ended(
+            match_count,
+            state.cursor,
+            state.filter.clone(),
+            state.skipped,
+        )))
     }
 
     fn widened(&self, range: super::RatingRange) -> Option<super::RatingRange> {
@@ -115,12 +154,18 @@ impl NextPuzzleRequest {
     }
 }
 
-enum Step {
-    Continue,
-    Done(NextPuzzleOutcome),
+struct StepState {
+    filter: PuzzleFilter,
+    cursor: u64,
+    skipped: u64,
 }
 
-fn ended(match_count: u64, cursor: u64, filter: PuzzleFilter) -> NextPuzzleOutcome {
+enum Step {
+    Continue,
+    Done(Box<NextPuzzleOutcome>),
+}
+
+fn ended(match_count: u64, cursor: u64, filter: PuzzleFilter, skipped: u64) -> NextPuzzleOutcome {
     let reason = if match_count == 0 {
         EndReason::NoMatchingPuzzles
     } else {
@@ -130,5 +175,6 @@ fn ended(match_count: u64, cursor: u64, filter: PuzzleFilter) -> NextPuzzleOutco
         reason,
         cursor,
         filter,
+        skipped,
     }
 }

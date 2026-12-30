@@ -3,25 +3,31 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::SessionNotice;
 use super::SolvePuzzles;
 use super::calculate_range;
 use super::describe_filter::PuzzleFilter;
 use super::describe_puzzle::Puzzle;
 use super::describe_session::{HintStep, MoveResult};
 use super::error::SolvePuzzlesError;
-use super::request_next::{NextPuzzleOutcome, NextPuzzleRequest, NextPuzzleResult};
+use super::request_next::{
+    NextPuzzleApplication, NextPuzzleOutcome, NextPuzzleRequest, NextPuzzleResult,
+};
 use super::{show_hint, submit_move};
 
 struct PuzzleStart {
     puzzle: Puzzle,
+    line: Box<kingfisher_domain::solve_puzzles::PuzzleLine>,
     cursor: u64,
     filter: PuzzleFilter,
+    skipped: u64,
 }
 
 struct PuzzleEnd {
     reason: super::EndReason,
     cursor: u64,
     filter: PuzzleFilter,
+    skipped: u64,
 }
 
 impl SolvePuzzles {
@@ -34,22 +40,23 @@ impl SolvePuzzles {
         let open = self.open.as_ref().ok_or(SolvePuzzlesError::NoDatabase)?;
         let mut filter = open.session.filter().clone();
         let mut cursor = open.session.cursor();
-        let mut widen = false;
-        if self.settings.progressive
+        let widen = self.settings.progressive;
+        if widen
             && let (Some(outcome), Some(puzzle)) =
                 (open.session.state().outcome(), open.session.current())
             && let Some(range) = calculate_range::next_range(filter.range, puzzle.rating, outcome)
         {
             filter.range = range;
             cursor = 0;
-            widen = true;
         }
         let handle = Arc::clone(&open.handle);
         let seed = open.session.seed();
         let exclude = open.session.excluded();
-        let revision = self.touch();
+        self.next_job = self.next_job.wrapping_add(1);
         Ok(NextPuzzleRequest {
-            revision,
+            job: self.next_job,
+            database_epoch: self.database_epoch,
+            filter_epoch: self.filter_epoch,
             handle,
             seed,
             exclude,
@@ -68,45 +75,53 @@ impl SolvePuzzles {
         &mut self,
         result: NextPuzzleResult,
         now: Duration,
-    ) -> Result<Option<&Puzzle>, SolvePuzzlesError> {
-        if result.revision != self.revision {
-            return Ok(None);
+    ) -> Result<NextPuzzleApplication, SolvePuzzlesError> {
+        if result.job != self.next_job || result.database_epoch != self.database_epoch {
+            return Ok(NextPuzzleApplication::Stale);
+        }
+        if result.filter_epoch != self.filter_epoch {
+            return Ok(NextPuzzleApplication::StaleFilterChanged);
         }
         if self.open.is_none() {
-            self.touch();
             return Err(SolvePuzzlesError::NoDatabase);
         }
         match result.outcome {
-            Err(error) => {
-                self.touch();
-                Err(error)
-            }
+            Err(error) => Err(error),
             Ok(NextPuzzleOutcome::Started {
                 puzzle,
+                line,
                 cursor,
                 filter,
-            }) => self.apply_started(
-                PuzzleStart {
-                    puzzle,
-                    cursor,
-                    filter,
-                },
-                now,
-            ),
+                skipped,
+            }) => {
+                self.apply_started(
+                    PuzzleStart {
+                        puzzle,
+                        line,
+                        cursor,
+                        filter,
+                        skipped,
+                    },
+                    now,
+                )?;
+                Ok(NextPuzzleApplication::Started)
+            }
             Ok(NextPuzzleOutcome::Ended {
                 reason,
                 cursor,
                 filter,
+                skipped,
             }) => {
                 self.apply_ended(
                     &PuzzleEnd {
                         reason,
                         cursor,
                         filter,
+                        skipped,
                     },
                     now,
                 );
-                Ok(None)
+                Ok(NextPuzzleApplication::Ended)
             }
         }
     }
@@ -115,46 +130,39 @@ impl SolvePuzzles {
         &mut self,
         start: PuzzleStart,
         now: Duration,
-    ) -> Result<Option<&Puzzle>, SolvePuzzlesError> {
+    ) -> Result<(), SolvePuzzlesError> {
         let PuzzleStart {
             puzzle,
+            line,
             cursor,
             filter,
+            skipped,
         } = start;
-        let line =
-            match kingfisher_domain::solve_puzzles::PuzzleLine::parse(&puzzle.fen, &puzzle.moves) {
-                Ok(line) => line,
-                Err(_) => {
-                    self.touch();
-                    return Err(SolvePuzzlesError::InvalidPuzzle);
-                }
-            };
         let Some(open) = &mut self.open else {
             return Err(SolvePuzzlesError::NoDatabase);
         };
-        let mut candidate = open.session.clone();
-        candidate.filter = filter.clone();
-        candidate.cursor = cursor;
-        candidate.begin(puzzle, line, cursor)?;
-        open.session = candidate;
+        open.session.begin(puzzle, *line, cursor)?;
+        open.session.filter = filter.clone();
+        if skipped > 0 {
+            open.notice = Some(SessionNotice::DamagedPuzzles { count: skipped });
+        }
         self.settings.range = filter.range;
         self.writer.changed(Some(now));
-        self.touch();
-        Ok(self.current())
+        Ok(())
     }
 
     fn apply_ended(&mut self, end: &PuzzleEnd, now: Duration) {
         let Some(open) = &mut self.open else {
             return;
         };
-        let mut candidate = open.session.clone();
-        candidate.filter = end.filter.clone();
-        candidate.cursor = end.cursor;
-        candidate.end(end.reason);
-        open.session = candidate;
+        open.session.filter = end.filter.clone();
+        open.session.cursor = end.cursor;
+        open.session.end(end.reason);
+        if end.skipped > 0 {
+            open.notice = Some(SessionNotice::DamagedPuzzles { count: end.skipped });
+        }
         self.settings.range = end.filter.range;
         self.writer.changed(Some(now));
-        self.touch();
     }
 
     /// Submits one move; the state changes at once and a finished puzzle
@@ -169,15 +177,12 @@ impl SolvePuzzles {
         now: Duration,
     ) -> Result<MoveResult, SolvePuzzlesError> {
         let open = self.open.as_mut().ok_or(SolvePuzzlesError::NoDatabase)?;
-        let mut candidate = open.session.clone();
-        let result = submit_move::submit_move(&mut candidate, uci)?;
+        let result = submit_move::submit_move(&mut open.session, uci)?;
         let ends = matches!(
             result,
             MoveResult::Wrong | MoveResult::Correct { finished: true }
         );
-        open.session = candidate;
         self.writer.changed(ends.then_some(now));
-        self.touch();
         Ok(result)
     }
 
@@ -189,12 +194,9 @@ impl SolvePuzzles {
     /// Returns a typed error when no puzzle is waiting.
     pub fn hint(&mut self, now: Duration) -> Result<HintStep, SolvePuzzlesError> {
         let open = self.open.as_mut().ok_or(SolvePuzzlesError::NoDatabase)?;
-        let mut candidate = open.session.clone();
-        let step = show_hint::use_hint(&mut candidate)?;
-        open.session = candidate;
+        let step = show_hint::use_hint(&mut open.session)?;
         self.writer
             .changed((step == HintStep::Solution).then_some(now));
-        self.touch();
         Ok(step)
     }
 
@@ -205,11 +207,8 @@ impl SolvePuzzles {
     /// Returns a typed error when no attempt is open.
     pub fn reveal_solution(&mut self, now: Duration) -> Result<(), SolvePuzzlesError> {
         let open = self.open.as_mut().ok_or(SolvePuzzlesError::NoDatabase)?;
-        let mut candidate = open.session.clone();
-        show_hint::reveal_solution(&mut candidate)?;
-        open.session = candidate;
+        show_hint::reveal_solution(&mut open.session)?;
         self.writer.changed(Some(now));
-        self.touch();
         Ok(())
     }
 
@@ -220,11 +219,8 @@ impl SolvePuzzles {
     /// Returns a typed error when there is no puzzle.
     pub fn replay(&mut self) -> Result<(), SolvePuzzlesError> {
         let open = self.open.as_mut().ok_or(SolvePuzzlesError::NoDatabase)?;
-        let mut candidate = open.session.clone();
-        show_hint::replay(&mut candidate)?;
-        open.session = candidate;
+        show_hint::replay(&mut open.session)?;
         self.writer.changed(None);
-        self.touch();
         Ok(())
     }
 
@@ -235,11 +231,8 @@ impl SolvePuzzles {
     /// Returns [`SolvePuzzlesError::NoDatabase`] when no database is open.
     pub fn start_over(&mut self, seed: u64, now: Duration) -> Result<(), SolvePuzzlesError> {
         let open = self.open.as_mut().ok_or(SolvePuzzlesError::NoDatabase)?;
-        let mut candidate = open.session.clone();
-        candidate.start_over(seed);
-        open.session = candidate;
+        open.session.start_over(seed);
         self.writer.changed(Some(now));
-        self.touch();
         Ok(())
     }
 }

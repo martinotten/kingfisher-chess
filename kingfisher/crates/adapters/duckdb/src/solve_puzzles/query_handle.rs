@@ -16,9 +16,10 @@ use super::open_database::{self, FileIdentity, OpenedConnection};
 use super::shuffle_cursor::shuffle_index;
 use super::{find_matches, find_row};
 
-enum MatchList {
-    Modern { filter: PuzzleFilter, ids: Vec<u32> },
-    Legacy { filter: PuzzleFilter, ids: Vec<i64> },
+struct MatchList {
+    filter: PuzzleFilter,
+    schema: Schema,
+    matches: find_matches::Matches,
 }
 
 struct Inner {
@@ -68,7 +69,7 @@ impl PuzzleDatabaseHandle for DuckDbPuzzleHandle {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         refresh_if_replaced(&mut guard)?;
         ensure_matches(&mut guard, query.filter, cancel)?;
-        choose(&mut guard, query)
+        choose(&guard, query, cancel)
     }
 }
 
@@ -94,75 +95,84 @@ fn ensure_matches(
     filter: &PuzzleFilter,
     cancel: &Cancel,
 ) -> Result<(), SolvePuzzlesError> {
-    let same = match &inner.matches {
-        Some(MatchList::Modern {
-            filter: current, ..
-        })
-        | Some(MatchList::Legacy {
-            filter: current, ..
-        }) => current == filter,
-        None => false,
-    };
-    if same {
+    if inner
+        .matches
+        .as_ref()
+        .is_some_and(|matches| matches.filter == *filter)
+    {
         return Ok(());
     }
     inner.matches = None;
-    inner.matches = match inner.schema {
-        Schema::Modern => Some(MatchList::Modern {
-            filter: filter.clone(),
-            ids: find_matches::modern(&inner.connection, &inner.path, filter, cancel)?,
-        }),
-        Schema::Legacy => Some(MatchList::Legacy {
-            filter: filter.clone(),
-            ids: find_matches::legacy(&inner.connection, &inner.path, filter, cancel)?,
-        }),
+    let matches = match inner.schema {
+        Schema::Modern => find_matches::modern(&inner.connection, &inner.path, filter, cancel)?,
+        Schema::Legacy => find_matches::legacy(&inner.connection, &inner.path, filter, cancel)?,
     };
+    inner.matches = Some(MatchList {
+        filter: filter.clone(),
+        schema: inner.schema,
+        matches,
+    });
     Ok(())
 }
 
 fn choose(
-    inner: &mut Inner,
+    inner: &Inner,
     query: NextPuzzleQuery<'_>,
+    cancel: &Cancel,
 ) -> Result<NextPuzzleAnswer, SolvePuzzlesError> {
     let Some(matches) = &inner.matches else {
         return Err(SolvePuzzlesError::DatabaseFailed(
             "the puzzle match list is missing".to_owned(),
         ));
     };
-    match matches {
-        MatchList::Modern { ids, .. } => {
-            let count = ids.len() as u64;
-            if query.cursor >= count {
-                return Ok(NextPuzzleAnswer::Exhausted { match_count: count });
-            }
-            let index = shuffle_index(query.cursor, count, query.seed) as usize;
-            let id = ids.get(index).copied().unwrap_or_default();
-            let puzzle = find_row::modern(&inner.connection, &inner.path, id)?;
-            Ok(NextPuzzleAnswer::Puzzle(NextPuzzle {
-                puzzle,
-                next_cursor: query.cursor.saturating_add(1),
-            }))
+    let count = matches.matches.ids.len() as u64;
+    let mut cursor = query.cursor;
+    while cursor < count {
+        if cancel.is_cancelled() {
+            return Err(SolvePuzzlesError::Cancelled);
         }
-        MatchList::Legacy { ids, .. } => {
-            let count = ids.len() as u64;
-            if query.cursor >= count {
-                return Ok(NextPuzzleAnswer::Exhausted { match_count: count });
-            }
-            let index = shuffle_index(query.cursor, count, query.seed) as usize;
-            let id = ids.get(index).copied().unwrap_or_default();
-            let puzzle = find_row::legacy(&inner.connection, &inner.path, id)?;
-            Ok(NextPuzzleAnswer::Puzzle(NextPuzzle {
-                puzzle,
-                next_cursor: query.cursor.saturating_add(1),
-            }))
+        let index = shuffle_index(cursor, count, query.seed) as usize;
+        let Some(id) = matches.matches.ids.get(index).copied() else {
+            return Err(SolvePuzzlesError::DatabaseFailed(
+                "the puzzle index is out of range".to_owned(),
+            ));
+        };
+        let Some(key) = matches.matches.keys.get(index) else {
+            return Err(SolvePuzzlesError::DatabaseFailed(
+                "the puzzle key is missing".to_owned(),
+            ));
+        };
+        if query.exclude.contains(key) {
+            cursor = cursor.saturating_add(1);
+            continue;
         }
+        let puzzle = match matches.schema {
+            Schema::Modern => {
+                let id = u32::try_from(id).map_err(|_| {
+                    SolvePuzzlesError::DatabaseFailed("the puzzle id is out of range".to_owned())
+                })?;
+                find_row::modern(&inner.connection, &inner.path, id)?
+            }
+            Schema::Legacy => find_row::legacy(&inner.connection, &inner.path, id)?,
+        };
+        return Ok(NextPuzzleAnswer::Puzzle(NextPuzzle {
+            puzzle,
+            next_cursor: cursor.saturating_add(1),
+        }));
     }
+    Ok(NextPuzzleAnswer::Exhausted { match_count: count })
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "unit tests build small fixtures and assert directly"
+    )]
     use super::*;
-    use kingfisher_app::solve_puzzles::{PuzzleFilter, Rating, RatingRange};
+    use kingfisher_app::solve_puzzles::{PuzzleFilter, PuzzleId, Rating, RatingRange};
+    use std::collections::BTreeSet;
     use std::sync::Arc;
     use tempfile::tempdir;
 
@@ -171,8 +181,7 @@ mod tests {
         DuckDbPuzzleHandle::new(path, connection, schema, identity)
     }
 
-    #[test]
-    fn poisoned_lock_is_reused_and_missing_matches_are_reported() {
+    fn legacy_handle() -> (tempfile::TempDir, DuckDbPuzzleHandle, PuzzleFilter) {
         let dir = tempdir().unwrap();
         let path = dir.path().join("db.duckdb");
         std::fs::write(&path, b"not a database but a nonempty file").unwrap();
@@ -187,23 +196,30 @@ mod tests {
                     (1, 'fen', 'moves', 1200, 50, 10, 100);",
             )
             .unwrap();
-        let handle = Arc::new(handle(connection, Schema::Legacy, path));
+        let filter = PuzzleFilter::new(RatingRange {
+            min: Rating::new(1000),
+            max: Rating::new(2000),
+        });
+        (dir, handle(connection, Schema::Legacy, path), filter)
+    }
+
+    #[test]
+    fn poisoned_lock_is_reused_and_missing_matches_are_reported() {
+        let (_dir, handle, filter) = legacy_handle();
+        let handle = Arc::new(handle);
         let choose_inner = Arc::clone(&handle);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _inner = choose_inner.inner.lock().unwrap();
             panic!("poison the lock");
         }));
         assert!(result.is_err());
-        let filter = PuzzleFilter::new(RatingRange {
-            min: Rating::new(1000),
-            max: Rating::new(2000),
-        });
         let answer = handle
             .next_puzzle(
                 NextPuzzleQuery {
                     filter: &filter,
                     seed: 1,
                     cursor: 0,
+                    exclude: &BTreeSet::new(),
                 },
                 &Cancel::new(),
             )
@@ -213,15 +229,89 @@ mod tests {
             let mut inner = handle.inner.lock().unwrap_or_else(|p| p.into_inner());
             inner.matches = None;
             let error = choose(
-                &mut inner,
+                &inner,
                 NextPuzzleQuery {
                     filter: &filter,
                     seed: 1,
                     cursor: 0,
+                    exclude: &BTreeSet::new(),
                 },
+                &Cancel::new(),
             )
             .unwrap_err();
             assert!(matches!(error, SolvePuzzlesError::DatabaseFailed(_)));
         }
+    }
+
+    #[test]
+    fn query_excludes_answered_keys_without_returning_a_puzzle() {
+        let (_dir, handle, filter) = legacy_handle();
+        let excluded = BTreeSet::from([PuzzleId::new("1")]);
+        let answer = handle
+            .next_puzzle(
+                NextPuzzleQuery {
+                    filter: &filter,
+                    seed: 1,
+                    cursor: 0,
+                    exclude: &excluded,
+                },
+                &Cancel::new(),
+            )
+            .unwrap();
+        assert_eq!(answer, NextPuzzleAnswer::Exhausted { match_count: 1 });
+    }
+
+    #[test]
+    fn choose_reports_cancellation_missing_keys_and_invalid_ids() {
+        let (_dir, handle, filter) = legacy_handle();
+        let answer = handle
+            .next_puzzle(
+                NextPuzzleQuery {
+                    filter: &filter,
+                    seed: 1,
+                    cursor: 0,
+                    exclude: &BTreeSet::new(),
+                },
+                &Cancel::new(),
+            )
+            .unwrap();
+        assert!(matches!(answer, NextPuzzleAnswer::Puzzle(_)));
+        let mut inner = handle.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let query = NextPuzzleQuery {
+            filter: &filter,
+            seed: 1,
+            cursor: 0,
+            exclude: &BTreeSet::new(),
+        };
+        let cancel = Cancel::new();
+        cancel.cancel();
+        assert_eq!(
+            choose(&inner, query, &cancel).unwrap_err(),
+            SolvePuzzlesError::Cancelled
+        );
+        {
+            let matches = inner.matches.as_mut().expect("match list was built");
+            matches.matches.keys = find_matches::KeyStore {
+                bytes: Vec::new(),
+                ends: Vec::new(),
+            };
+        }
+        assert!(matches!(
+            choose(&inner, query, &Cancel::new()),
+            Err(SolvePuzzlesError::DatabaseFailed(_))
+        ));
+        {
+            let matches = inner.matches.as_mut().expect("match list was built");
+            matches.matches.keys = find_matches::KeyStore {
+                bytes: b"1".to_vec(),
+                ends: vec![1],
+            };
+            matches.schema = Schema::Modern;
+            matches.matches.ids = vec![-1];
+        }
+        assert!(matches!(
+            choose(&inner, query, &Cancel::new()),
+            Err(SolvePuzzlesError::DatabaseFailed(_))
+        ));
     }
 }

@@ -15,7 +15,8 @@ use super::store_session::{ParsedSession, parse_session};
 
 /// A request to open one database and restore its session file.
 pub struct OpenPuzzleRequest {
-    pub(super) revision: u64,
+    pub(super) job: u64,
+    pub(super) database_epoch: u64,
     pub(super) database: PathBuf,
     pub(super) seed: u64,
     pub(super) filter: PuzzleFilter,
@@ -25,7 +26,8 @@ pub struct OpenPuzzleRequest {
 
 /// Result of opening a database and loading its session.
 pub struct OpenPuzzleResult {
-    pub(super) revision: u64,
+    pub(super) job: u64,
+    pub(super) database_epoch: u64,
     pub(super) database: PathBuf,
     pub(super) outcome: Result<OpenedPuzzle, SolvePuzzlesError>,
 }
@@ -43,7 +45,8 @@ impl OpenPuzzleRequest {
     pub fn run(self, cancel: &Cancel) -> OpenPuzzleResult {
         let outcome = self.open(cancel);
         OpenPuzzleResult {
-            revision: self.revision,
+            job: self.job,
+            database_epoch: self.database_epoch,
             database: self.database,
             outcome,
         }

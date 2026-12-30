@@ -300,8 +300,8 @@ fn open_flow(flow: &mut SolvePuzzles, path: &str, seed: u64) -> Result<(), Solve
 fn fetch_next(flow: &mut SolvePuzzles, now: Duration) -> Result<Option<Puzzle>, SolvePuzzlesError> {
     let request = flow.request_next()?;
     let result = request.run(&Cancel::new());
-    let started = flow.apply_next_result(result, now)?.is_some();
-    Ok(started.then(|| flow.current().unwrap().clone()))
+    let applied = flow.apply_next_result(result, now)?;
+    Ok(matches!(applied, NextPuzzleApplication::Started).then(|| flow.current().unwrap().clone()))
 }
 
 fn save_now(flow: &mut SolvePuzzles, sessions: &FakeSessions, now: Duration) {
@@ -472,6 +472,7 @@ fn unreadable_and_newer_session_files_are_handled_on_open() {
         flow.notice(),
         Some(&SessionNotice::NewerFormat { version: 9 })
     );
+    assert!(flow.take_flush_request().unwrap().is_none());
     let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
     flow.submit_move("e7e5", Duration::from_millis(10)).unwrap();
     save_now(&mut flow, &sessions, Duration::from_secs(1));
@@ -1151,18 +1152,21 @@ fn session_round_trips_all_states_and_keeps_results_after_restart() {
 }
 
 #[test]
-fn invalid_puzzle_and_job_errors_leave_state_unchanged() {
+fn damaged_puzzle_and_job_errors_report_once_and_keep_state() {
     let items = vec![(puzzle("bad", START_FEN, "e2e4 e7e4", 1200), vec![])];
     let (mut flow, db, _sessions) = setup(items);
     open_flow(&mut flow, "/tmp/bad.duckdb", 1).unwrap();
+    assert_eq!(fetch_next(&mut flow, Duration::ZERO), Ok(None));
+    assert_eq!(flow.state(), Some(&PuzzleState::Ended(EndReason::AllShown)));
     assert_eq!(
-        fetch_next(&mut flow, Duration::ZERO),
-        Err(SolvePuzzlesError::InvalidPuzzle)
+        flow.notice(),
+        Some(&SessionNotice::DamagedPuzzles { count: 1 })
     );
     assert_eq!(
-        flow.state(),
-        Some(&PuzzleState::Ended(EndReason::NotStarted))
+        flow.take_notice(),
+        Some(SessionNotice::DamagedPuzzles { count: 1 })
     );
+    assert!(flow.notice().is_none());
     db.set_next_error(Some(SolvePuzzlesError::DatabaseFailed("boom".into())));
     assert_eq!(
         fetch_next(&mut flow, Duration::ZERO),
@@ -1192,17 +1196,17 @@ fn next_requests_do_no_io_until_run_and_stale_results_are_dropped() {
     assert!(db.queries().is_empty());
     let second = flow.request_next().unwrap();
     let first_result = first.run(&Cancel::new());
-    assert!(
+    assert_eq!(
         flow.apply_next_result(first_result, Duration::ZERO)
-            .unwrap()
-            .is_none()
+            .unwrap(),
+        NextPuzzleApplication::Stale
     );
     assert!(flow.current().is_none());
     let second_result = second.run(&Cancel::new());
-    assert!(
+    assert_eq!(
         flow.apply_next_result(second_result, Duration::ZERO)
-            .unwrap()
-            .is_some()
+            .unwrap(),
+        NextPuzzleApplication::Started
     );
     assert!(flow.current().is_some());
     let old = flow.request_next().unwrap();
@@ -1215,11 +1219,9 @@ fn next_requests_do_no_io_until_run_and_stale_results_are_dropped() {
     )
     .unwrap();
     let old_result = old.run(&Cancel::new());
-    assert!(
-        flow.apply_next_result(old_result, Duration::ZERO)
-            .unwrap()
-            .is_none()
-    );
+    let applied = flow.apply_next_result(old_result, Duration::ZERO).unwrap();
+    assert_eq!(applied, NextPuzzleApplication::StaleFilterChanged);
+    assert!(applied.needs_new_request());
 }
 
 #[test]
@@ -1420,11 +1422,14 @@ fn result_application_and_writer_edge_paths_are_covered() {
         Arc::new(FakeSessions::default()),
     );
     let manual = NextPuzzleResult {
-        revision: flow.revision,
+        job: flow.next_job,
+        database_epoch: flow.database_epoch,
+        filter_epoch: flow.filter_epoch,
         outcome: Ok(NextPuzzleOutcome::Ended {
             reason: EndReason::AllShown,
             cursor: 0,
             filter: PuzzleFilter::default(),
+            skipped: 0,
         }),
     };
     assert_eq!(
@@ -1564,4 +1569,283 @@ fn solving_methods_report_no_database_without_changing_state() {
         flow.start_over(7, Duration::ZERO).err(),
         Some(SolvePuzzlesError::NoDatabase)
     );
+}
+
+#[test]
+fn damaged_puzzles_are_skipped_counted_and_reported_once() {
+    let items = vec![
+        (puzzle("bad-line", START_FEN, "e2e4 e7e4", 1200), vec![]),
+        (puzzle("bad-fen", "not a fen", "e2e4 e7e5", 1200), vec![]),
+        (standard("good", "e2e4 e7e5", 1200), vec![]),
+    ];
+    let (mut flow, _db, _sessions) = setup(items);
+    open_flow(&mut flow, "/tmp/damaged.duckdb", 1).unwrap();
+    let next = fetch_next(&mut flow, Duration::ZERO).unwrap().unwrap();
+    assert_eq!(next.id, PuzzleId::new("good"));
+    assert_eq!(
+        flow.notice(),
+        Some(&SessionNotice::DamagedPuzzles { count: 2 })
+    );
+    assert_eq!(
+        flow.take_notice(),
+        Some(SessionNotice::DamagedPuzzles { count: 2 })
+    );
+    assert!(flow.notice().is_none());
+    assert!(fetch_next(&mut flow, Duration::ZERO).unwrap().is_none());
+    assert_eq!(flow.state(), Some(&PuzzleState::Ended(EndReason::AllShown)));
+    assert!(flow.notice().is_none());
+}
+
+#[test]
+fn progressive_widens_after_solved_with_help_and_unchanged_ranges() {
+    let items = vec![
+        (standard("p1", "e2e4 e7e5", 1500), vec![]),
+        (standard("p2", "d2d4 d7d5", 1200), vec![]),
+    ];
+    let (mut flow, _db, _sessions) = setup(items);
+    let mut settings = PuzzleSettings::default();
+    settings.progressive = true;
+    settings.range = RatingRange {
+        min: Rating::new(1400),
+        max: Rating::new(1600),
+    };
+    flow.set_settings(settings, Duration::ZERO).unwrap();
+    open_flow(&mut flow, "/tmp/help-widen.duckdb", 1).unwrap();
+    let first = fetch_next(&mut flow, Duration::ZERO).unwrap().unwrap();
+    assert_eq!(first.id, PuzzleId::new("p1"));
+    flow.hint(Duration::ZERO).unwrap();
+    flow.hint(Duration::ZERO).unwrap();
+    assert_eq!(
+        flow.submit_move("e7e5", Duration::ZERO),
+        Ok(MoveResult::Correct { finished: true })
+    );
+    assert_eq!(
+        flow.outcome_for(&PuzzleId::new("p1")),
+        Some(PuzzleOutcome::SolvedWithHelp)
+    );
+    let second = fetch_next(&mut flow, Duration::ZERO).unwrap().unwrap();
+    assert_eq!(second.id, PuzzleId::new("p2"));
+    assert!(flow.settings().range.min <= Rating::new(1200));
+
+    let (mut unchanged, _db2, _sessions2) = setup(vec![
+        (standard("low", "e2e4 e7e5", 0), vec![]),
+        (standard("higher", "d2d4 d7d5", 100), vec![]),
+    ]);
+    let mut zero = PuzzleSettings::default();
+    zero.progressive = true;
+    zero.range = RatingRange {
+        min: Rating::new(0),
+        max: Rating::new(0),
+    };
+    unchanged.set_settings(zero, Duration::ZERO).unwrap();
+    open_flow(&mut unchanged, "/tmp/unchanged-range.duckdb", 2).unwrap();
+    let first = fetch_next(&mut unchanged, Duration::ZERO).unwrap().unwrap();
+    assert_eq!(first.id, PuzzleId::new("low"));
+    assert_eq!(
+        unchanged.submit_move("e7e6", Duration::ZERO),
+        Ok(MoveResult::Wrong)
+    );
+    let next = fetch_next(&mut unchanged, Duration::ZERO).unwrap().unwrap();
+    assert_eq!(next.id, PuzzleId::new("higher"));
+}
+
+#[test]
+fn open_result_applies_after_a_later_settings_change() {
+    let (mut flow, _db, _sessions) = setup(vec![(standard("p1", "e2e4 e7e5", 1200), vec![])]);
+    let request = flow.request_open(Path::new("/tmp/open-race.duckdb"), 1);
+    let result = request.run(&Cancel::new());
+    let mut settings = PuzzleSettings::default();
+    settings.progressive = true;
+    flow.set_settings(settings, Duration::ZERO).unwrap();
+    flow.apply_open_result(result).unwrap();
+    assert_eq!(flow.database(), Some(Path::new("/tmp/open-race.duckdb")));
+}
+
+#[test]
+fn next_result_applies_after_replay_hint_and_other_state_changes() {
+    let items = vec![
+        (standard("p1", "e2e4 e7e5", 1200), vec![]),
+        (standard("p2", "d2d4 d7d5", 1200), vec![]),
+    ];
+    let (mut flow, _db, _sessions) = setup(items);
+    open_flow(&mut flow, "/tmp/next-race.duckdb", 1).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    let request = flow.request_next().unwrap();
+    let result = request.run(&Cancel::new());
+    flow.replay().unwrap();
+    flow.hint(Duration::ZERO).unwrap();
+    let mut settings = PuzzleSettings::default();
+    settings.progressive = true;
+    flow.set_settings(settings, Duration::ZERO).unwrap();
+    flow.apply_next_result(result, Duration::ZERO).unwrap();
+    assert_eq!(flow.current().unwrap().id, PuzzleId::new("p2"));
+}
+
+#[test]
+fn newer_open_jobs_and_database_changes_stale_only_matching_jobs() {
+    let (mut flow, _db, _sessions) = setup(vec![(standard("p1", "e2e4 e7e5", 1200), vec![])]);
+    let first = flow.request_open(Path::new("/tmp/first.duckdb"), 1);
+    let second = flow.request_open(Path::new("/tmp/second.duckdb"), 2);
+    flow.apply_open_result(first.run(&Cancel::new())).unwrap();
+    assert!(flow.database().is_none());
+    flow.apply_open_result(second.run(&Cancel::new())).unwrap();
+    assert_eq!(flow.database(), Some(Path::new("/tmp/second.duckdb")));
+
+    let late = flow.request_open(Path::new("/tmp/late.duckdb"), 3);
+    flow.close_database();
+    flow.apply_open_result(late.run(&Cancel::new())).unwrap();
+    assert!(flow.database().is_none());
+
+    open_flow(&mut flow, "/tmp/current.duckdb", 4).unwrap();
+    let pending = flow.request_next().unwrap();
+    let result = pending.run(&Cancel::new());
+    flow.close_database();
+    assert_eq!(
+        flow.apply_next_result(result, Duration::ZERO).unwrap(),
+        NextPuzzleApplication::Stale
+    );
+
+    open_flow(&mut flow, "/tmp/current.duckdb", 4).unwrap();
+    let pending = flow.request_next().unwrap();
+    let result = pending.run(&Cancel::new());
+    let next_open = flow.request_open(Path::new("/tmp/other.duckdb"), 5);
+    flow.apply_open_result(next_open.run(&Cancel::new()))
+        .unwrap();
+    assert_eq!(
+        flow.apply_next_result(result, Duration::ZERO).unwrap(),
+        NextPuzzleApplication::Stale
+    );
+}
+
+#[test]
+fn closing_or_switching_databases_hands_out_the_last_pending_write() {
+    let items = vec![(standard("p1", "e2e4 e7e5", 1200), vec![])];
+    let (mut flow, _db, sessions) = setup(items);
+    let first_path = "/tmp/closed-write.duckdb";
+    open_flow(&mut flow, first_path, 1).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    flow.close_database();
+    assert!(flow.is_session_pending());
+    let request = flow
+        .take_flush_request()
+        .unwrap()
+        .expect("write after close");
+    let result = request.run();
+    assert!(flow.take_session_write_result(result).unwrap());
+    let bytes = sessions
+        .get(Path::new(first_path))
+        .expect("session written");
+    match super::store_session::parse_session(&bytes) {
+        super::store_session::ParsedSession::Valid(session) => {
+            assert!(matches!(session.state(), PuzzleState::Waiting(_)));
+        }
+        _ => panic!("closed session write is not readable"),
+    }
+    assert!(!flow.is_session_pending());
+    assert!(flow.take_flush_request().unwrap().is_none());
+
+    let second_path = "/tmp/switch-write.duckdb";
+    let third_path = "/tmp/other-write.duckdb";
+    open_flow(&mut flow, second_path, 2).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    let open = flow.request_open(Path::new(third_path), 3);
+    flow.apply_open_result(open.run(&Cancel::new())).unwrap();
+    assert_eq!(flow.database(), Some(Path::new(third_path)));
+    let request = flow
+        .take_flush_request()
+        .unwrap()
+        .expect("write after switch");
+    request.run();
+    let bytes = sessions
+        .get(Path::new(second_path))
+        .expect("old session written");
+    match super::store_session::parse_session(&bytes) {
+        super::store_session::ParsedSession::Valid(session) => {
+            assert!(matches!(session.state(), PuzzleState::Waiting(_)));
+        }
+        _ => panic!("switched session write is not readable"),
+    }
+}
+
+#[test]
+fn an_older_flush_cannot_overwrite_a_newer_flush() {
+    let items = vec![(standard("p1", "e2e4 e7e5", 1200), vec![])];
+    let (mut flow, _db, sessions) = setup(items);
+    let path = "/tmp/write-order.duckdb";
+    open_flow(&mut flow, path, 1).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    let older = flow
+        .take_session_write_request(Duration::from_millis(400))
+        .unwrap()
+        .expect("debounced write");
+    flow.submit_move("e7e6", Duration::from_millis(1_000))
+        .unwrap();
+    let newer = flow.take_flush_request().unwrap().expect("flush write");
+    let newer_result = newer.run();
+    flow.take_session_write_result(newer_result).unwrap();
+    let older_result = older.run();
+    flow.take_session_write_result(older_result).unwrap();
+    let bytes = sessions.get(Path::new(path)).expect("session written");
+    match super::store_session::parse_session(&bytes) {
+        super::store_session::ParsedSession::Valid(session) => {
+            assert!(matches!(session.state(), PuzzleState::Failed(_)));
+        }
+        _ => panic!("ordered session write is not readable"),
+    }
+    assert_eq!(sessions.write_count(), 1);
+}
+
+#[test]
+fn an_in_flight_write_cannot_recreate_a_deleted_session() {
+    let items = vec![(standard("p1", "e2e4 e7e5", 1200), vec![])];
+    let (mut flow, _db, sessions) = setup(items);
+    let path = "/tmp/deleted-session.duckdb";
+    open_flow(&mut flow, path, 1).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    let outstanding = flow
+        .take_session_write_request(Duration::from_millis(400))
+        .unwrap()
+        .expect("debounced write");
+    let delete = flow.request_delete().unwrap();
+    let delete_result = delete.run(&Cancel::new());
+    flow.apply_delete_result(delete_result).unwrap();
+    assert!(sessions.get(Path::new(path)).is_none());
+    let write_result = outstanding.run();
+    flow.take_session_write_result(write_result).unwrap();
+    assert!(sessions.get(Path::new(path)).is_none());
+}
+
+#[test]
+fn stale_delete_results_and_closed_sessions_for_deleted_database_are_removed() {
+    let items = vec![(standard("p1", "e2e4 e7e5", 1200), vec![])];
+    let (mut flow, _db, _sessions) = setup(items);
+    let path = "/tmp/delete-stale-closed.duckdb";
+    open_flow(&mut flow, path, 1).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    flow.close_database();
+    assert!(flow.is_session_pending());
+    open_flow(&mut flow, path, 2).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    let first_delete = flow.request_delete().unwrap();
+    open_flow(&mut flow, path, 3).unwrap();
+    let second_delete = flow.request_delete().unwrap();
+    let old_result = first_delete.run(&Cancel::new());
+    assert_eq!(flow.apply_delete_result(old_result), Ok(()));
+    assert_eq!(second_delete.run(&Cancel::new()).job, flow.delete_job);
+    flow.close_database();
+
+    let store = MemoryStore::default();
+    let settings = PuzzleSettings {
+        range: RatingRange {
+            min: Rating::new(1100),
+            max: Rating::new(1600),
+        },
+        themes: vec!["mate".into()],
+        ..PuzzleSettings::default()
+    };
+    settings.save(&store).unwrap();
+    let epoch = flow.filter_epoch;
+    let loaded = flow.load_settings(&store);
+    assert_eq!(loaded.settings, settings);
+    assert_eq!(flow.filter_epoch, epoch.wrapping_add(1));
 }

@@ -84,6 +84,7 @@ fn query(
                 filter,
                 seed,
                 cursor,
+                exclude: &BTreeSet::new(),
             },
             &Cancel::new(),
         )
@@ -446,7 +447,8 @@ fn replacing_or_deleting_a_database_is_seen_by_an_open_handle() {
             NextPuzzleQuery {
                 filter: &any,
                 seed: 1,
-                cursor: 0
+                cursor: 0,
+                exclude: &BTreeSet::new(),
             },
             &Cancel::new()
         ),
@@ -540,7 +542,8 @@ fn a_large_match_list_returns_distinct_matches_and_exhausts_cleanly() {
             NextPuzzleQuery {
                 filter: &broad,
                 seed: 1,
-                cursor: 0
+                cursor: 0,
+                exclude: &BTreeSet::new(),
             },
             &{
                 let c = Cancel::new();

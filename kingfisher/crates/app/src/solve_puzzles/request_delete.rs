@@ -7,11 +7,14 @@ use crate::run_jobs::Cancel;
 
 use super::error::SolvePuzzlesError;
 use super::port::{PuzzleDatabasePort, PuzzleSessionPort};
+use super::write_session::WriteGate;
 
 /// A request to delete one database file and its session file.
 pub struct DeletePuzzleRequest {
-    pub(super) revision: u64,
+    pub(super) job: u64,
     pub(super) database: PathBuf,
+    pub(super) gate: WriteGate,
+    pub(super) number: u64,
     pub(super) memory_only: bool,
     pub(super) databases: Arc<dyn PuzzleDatabasePort>,
     pub(super) sessions: Arc<dyn PuzzleSessionPort>,
@@ -19,7 +22,7 @@ pub struct DeletePuzzleRequest {
 
 /// Result of one delete job.
 pub struct DeletePuzzleResult {
-    pub(super) revision: u64,
+    pub(super) job: u64,
     pub(super) outcome: Result<(), SolvePuzzlesError>,
 }
 
@@ -28,7 +31,7 @@ impl DeletePuzzleRequest {
     pub fn run(self, cancel: &Cancel) -> DeletePuzzleResult {
         let outcome = self.delete(cancel);
         DeletePuzzleResult {
-            revision: self.revision,
+            job: self.job,
             outcome,
         }
     }
@@ -41,6 +44,7 @@ impl DeletePuzzleRequest {
         if self.memory_only {
             return Ok(());
         }
-        self.sessions.delete_session(&self.database)
+        self.gate
+            .delete_ordered(self.number, self.sessions.as_ref(), &self.database)
     }
 }

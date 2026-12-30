@@ -4,7 +4,7 @@
 //! 5,000,000 puzzles. Real legal puzzle lines are derived from a base set and
 //! written as a Lichess-shaped CSV; nothing is downloaded.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -15,8 +15,8 @@ use kingfisher_app::import_puzzles::{ImportEvent, ImportJob, ImportPuzzlesPort, 
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::solve_puzzles::{
     NextPuzzleAnswer, NextPuzzleQuery, PuzzleDatabasePort, PuzzleFilter, PuzzleId, PuzzleOutcome,
-    PuzzleSession, PuzzleSessionPort, PuzzleSettings, Rating, RatingRange, SolvePuzzles,
-    SolvePuzzlesError, encode_session,
+    PuzzleSession, PuzzleSessionPort, PuzzleSettings, Rating, RatingRange, SessionSnapshot,
+    SessionWriter, SolvePuzzles, SolvePuzzlesError, encode_session,
 };
 use kingfisher_duckdb::import_puzzles::DuckDbPuzzleImporter;
 use kingfisher_duckdb::solve_puzzles::DuckDbPuzzleDatabase;
@@ -284,19 +284,49 @@ struct NextStats {
 fn report_next(db: &Path) -> Result<(), String> {
     let cancel = Cancel::new();
     let port = DuckDbPuzzleDatabase::new();
+    let started = Instant::now();
     let opened = port.open(db, &cancel).map_err(|error| error.to_string())?;
+    let open_ms = started.elapsed().as_secs_f64() * 1000.0;
+    println!("open database: {open_ms:.2} ms");
+    let empty = BTreeSet::new();
     let filter = PuzzleFilter::new(RatingRange {
         min: Rating::new(1000),
         max: Rating::new(1500),
     });
+    report_default_next(&opened.handle, &filter, &empty)?;
+    report_answered_next(&opened.handle, &cancel)?;
+    Ok(())
+}
+
+fn report_default_next(
+    handle: &Arc<dyn kingfisher_app::solve_puzzles::PuzzleDatabaseHandle>,
+    filter: &PuzzleFilter,
+    empty: &BTreeSet<PuzzleId>,
+) -> Result<(), String> {
     let started = Instant::now();
-    let mut cursor = fetch_cursor(&opened.handle, &filter, 42, 0)?;
+    let mut cursor = fetch_cursor(
+        handle,
+        NextPuzzleQuery {
+            filter,
+            seed: 42,
+            cursor: 0,
+            exclude: empty,
+        },
+    )?;
     let cold_ms = started.elapsed().as_secs_f64() * 1000.0;
-    println!("initial filter load (match list): {cold_ms:.2} ms");
+    println!("first puzzle (cold filter load, match list): {cold_ms:.2} ms");
     let mut samples = Vec::with_capacity(NEXT_SAMPLES);
     for _ in 0..NEXT_SAMPLES {
         let started = Instant::now();
-        cursor = fetch_cursor(&opened.handle, &filter, 42, cursor)?;
+        cursor = fetch_cursor(
+            handle,
+            NextPuzzleQuery {
+                filter,
+                seed: 42,
+                cursor,
+                exclude: empty,
+            },
+        )?;
         samples.push(started.elapsed().as_secs_f64() * 1000.0);
     }
     samples.sort_by(|a, b| a.total_cmp(b));
@@ -309,7 +339,7 @@ fn report_next(db: &Path) -> Result<(), String> {
         max: samples.last().copied().unwrap_or(0.0),
     };
     println!(
-        "next puzzle (default filter loaded): p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms",
+        "next puzzle with 0 answered: p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms",
         stats.p50, stats.p95, stats.max
     );
     report(
@@ -323,26 +353,99 @@ fn report_next(db: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn fetch_cursor(
+fn report_answered_next(
     handle: &Arc<dyn kingfisher_app::solve_puzzles::PuzzleDatabaseHandle>,
-    filter: &PuzzleFilter,
-    seed: u64,
-    cursor: u64,
-) -> Result<u64, String> {
-    match handle
+    cancel: &Cancel,
+) -> Result<(), String> {
+    let empty = BTreeSet::new();
+    let all = PuzzleFilter::new(RatingRange {
+        min: Rating::new(0),
+        max: Rating::new(4000),
+    });
+    let _ = fetch_cursor(
+        handle,
+        NextPuzzleQuery {
+            filter: &all,
+            seed: 42,
+            cursor: 0,
+            exclude: &empty,
+        },
+    )?;
+    let mut answered = BTreeSet::new();
+    for cursor in 0..5_000_u64 {
+        let index = shuffle_index(cursor, TARGET_PUZZLES as u64, 42) as usize;
+        answered.insert(PuzzleId::new(base36(index)));
+    }
+    let started = Instant::now();
+    let answer = handle
         .next_puzzle(
             NextPuzzleQuery {
-                filter,
-                seed,
-                cursor,
+                filter: &all,
+                seed: 42,
+                cursor: 0,
+                exclude: &answered,
             },
-            &Cancel::new(),
+            cancel,
         )
+        .map_err(|error| error.to_string())?;
+    let answered_ms = started.elapsed().as_secs_f64() * 1000.0;
+    if !matches!(answer, NextPuzzleAnswer::Puzzle(_)) {
+        return Err("all benchmark puzzles were excluded".to_owned());
+    }
+    println!("next puzzle with 5,000 answered (progressive restart): {answered_ms:.2} ms");
+    report(
+        "next with 5,000 answered < 100 ms",
+        answered_ms < 100.0,
+        &format!("{answered_ms:.2} ms"),
+    );
+    Ok(())
+}
+
+fn fetch_cursor(
+    handle: &Arc<dyn kingfisher_app::solve_puzzles::PuzzleDatabaseHandle>,
+    query: NextPuzzleQuery<'_>,
+) -> Result<u64, String> {
+    match handle
+        .next_puzzle(query, &Cancel::new())
         .map_err(|error| error.to_string())?
     {
         NextPuzzleAnswer::Puzzle(next) => Ok(next.next_cursor),
         NextPuzzleAnswer::Exhausted { .. } => Err("no benchmark puzzle matched".to_owned()),
     }
+}
+
+fn shuffle_index(cursor: u64, total: u64, seed: u64) -> u64 {
+    if total <= 1 {
+        return 0;
+    }
+    let needed = u64::BITS - (total - 1).leading_zeros();
+    let bits = (needed + (needed & 1)).min(62);
+    let half = bits / 2;
+    let mask = (1_u64 << half.min(63)) - 1;
+    let mut value = cursor % total;
+    loop {
+        let mut left = (value >> half) & mask;
+        let mut right = value & mask;
+        for round in 0..4_u32 {
+            let input = right ^ seed ^ u64::from(round).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mixed = mix(input);
+            let next_left = right;
+            let next_right = left ^ (mixed & mask);
+            left = next_left & mask;
+            right = next_right & mask;
+        }
+        value = (left << half) | right;
+        if value < total {
+            return value;
+        }
+    }
+}
+
+fn mix(input: u64) -> u64 {
+    let mut value = input.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    value ^ (value >> 31)
 }
 
 fn flow_next(flow: &mut SolvePuzzles, now: Duration) -> Result<(), String> {
@@ -426,6 +529,26 @@ fn report_session_size() -> Result<(), String> {
         "session with 50,000 results: {} bytes, {elapsed:.2} ms compact encode",
         bytes.len()
     );
+    let sessions = Arc::new(MemorySession::default());
+    let database = PathBuf::from("/tmp/benchmark-session.duckdb");
+    let mut writer = SessionWriter::new();
+    writer.changed(Some(Duration::ZERO));
+    let started = Instant::now();
+    let request = writer
+        .take_flush_request(SessionSnapshot {
+            session: &session,
+            database: &database,
+            sessions: Arc::clone(&sessions) as Arc<dyn PuzzleSessionPort>,
+            memory_only: false,
+        })
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "no session write request".to_owned())?;
+    let result = request.run();
+    writer
+        .take_result(result)
+        .map_err(|error| error.to_string())?;
+    let write_ms = started.elapsed().as_secs_f64() * 1000.0;
+    println!("write session with 50,000 results: {write_ms:.2} ms");
     Ok(())
 }
 

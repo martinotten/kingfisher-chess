@@ -1,12 +1,13 @@
 //! The database and session ports of the puzzle flow.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::run_jobs::Cancel;
 
 use super::describe_filter::PuzzleFilter;
-use super::describe_puzzle::{Puzzle, PuzzleDatabaseInfo};
+use super::describe_puzzle::{Puzzle, PuzzleDatabaseInfo, PuzzleId};
 use super::error::SolvePuzzlesError;
 
 /// A request for the next puzzle in a session's random order.
@@ -18,6 +19,8 @@ pub struct NextPuzzleQuery<'a> {
     pub seed: u64,
     /// Position in the shuffled matching list to continue from.
     pub cursor: u64,
+    /// Puzzle keys that are already answered and must not be returned.
+    pub exclude: &'a BTreeSet<PuzzleId>,
 }
 
 /// A puzzle and the cursor to continue after it.
