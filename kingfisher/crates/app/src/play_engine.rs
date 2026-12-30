@@ -53,7 +53,7 @@ mod take_back;
 mod validate_setup;
 
 pub use choose_book_move::{choose_book_move, polyglot_book_moves};
-pub use choose_book_start::{choose_book_start, list_book_starts};
+pub use choose_book_start::{BookStart, choose_book_start, list_book_starts};
 pub use choose_random::RandomSource;
 pub use compute_book_hash::polyglot_hash;
 pub use describe_game::{
@@ -74,3 +74,6 @@ pub use remember_settings::{
     START_KEY,
 };
 pub use run_game::validate;
+
+#[cfg(test)]
+mod tests;

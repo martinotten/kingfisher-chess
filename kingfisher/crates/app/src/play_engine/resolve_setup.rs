@@ -7,6 +7,7 @@ use super::choose_random::RandomSource;
 use super::describe_setup::{BookSetup, ColourChoice, GameSetup, SideSetup, StartChoice};
 
 /// The position and moves a game starts with, before the clocks run.
+#[derive(Debug)]
 pub(super) struct StartContent {
     pub(super) start: StartPosition,
     pub(super) moves: Vec<Move>,
