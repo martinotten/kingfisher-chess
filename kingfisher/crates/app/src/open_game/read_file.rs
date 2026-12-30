@@ -3,8 +3,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::decode_text::{LineEnding, TextEncoding, decode_body, detect_line_ending};
 use super::error::OpenGameError;
+use super::read_text::{LineEnding, TextEncoding, decode_body, detect_line_ending};
 
 const UTF8_BOM: [u8; 3] = [0xef, 0xbb, 0xbf];
 

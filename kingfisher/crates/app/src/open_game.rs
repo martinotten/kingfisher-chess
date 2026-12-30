@@ -6,21 +6,20 @@
 //! recognised and refused so a later save cannot silently rewrite a file in a
 //! different layout.
 
-mod decode_text;
 mod error;
-mod index_games;
+mod list_games;
 mod open_file;
 mod open_pasted;
 mod parse_launch;
 mod port;
 mod read_file;
+mod read_text;
 mod remember_recent;
 #[cfg(test)]
 mod tests;
 
-pub use decode_text::{LineEnding, TextEncoding, encode_text};
 pub use error::OpenGameError;
-pub use index_games::{FilePlace, GameKey, GameSummary, OpenedFile, OpenedGame};
+pub use list_games::{FilePlace, GameKey, GameSummary, OpenedFile, OpenedGame};
 pub use open_file::open_file;
 pub use open_pasted::{PastedGame, open_pasted};
 pub use parse_launch::{
@@ -29,9 +28,10 @@ pub use parse_launch::{
 };
 pub use port::{FileBytes, GameFileReader};
 pub use read_file::{FileStamp, FileText};
+pub use read_text::{LineEnding, TextEncoding, encode_text};
 pub use remember_recent::{RECENT_KEY, RECENT_LIMIT, RecentEntry, RecentFiles};
 
 /// Converts all line endings in `text` to `ending`.
 pub fn normalize_line_endings(text: &str, ending: LineEnding) -> String {
-    decode_text::convert_line_endings(text, ending)
+    read_text::convert_line_endings(text, ending)
 }

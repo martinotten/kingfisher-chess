@@ -11,7 +11,7 @@ use super::encode_file::{
     append_bytes, append_text, edit_bytes, edit_text, normalize_lf, utf8_bytes,
 };
 use super::error::SaveGameError;
-use super::locate_game::{Located, game_count, locate_game, replacement_key};
+use super::find_game::{Located, game_count, locate_game, replacement_key};
 use super::port::{PlanExpectation, ReadFile, SaveFilePort, SavePlan};
 use super::save_request::{ConflictPolicy, EncodingPolicy, ExistingTarget, SaveTarget};
 

@@ -7,8 +7,8 @@ use kingfisher_domain::game_tree::Outcome;
 use kingfisher_domain::parse_pgn::{ParseNoteKind, split_games};
 use shakmaty::Position;
 
-use super::decode_text::{self, encode_windows_1252};
-use super::index_games::summarize_game;
+use super::list_games::summarize_game;
+use super::read_text::{self, encode_windows_1252};
 use super::*;
 use crate::remember_choice::{ChoiceStore, MemoryStore};
 
@@ -135,24 +135,18 @@ fn utf16_byte_order_marks_are_refused_with_a_typed_error() {
 
 #[test]
 fn line_ending_detection_uses_the_dominant_or_first_tie() {
-    assert_eq!(decode_text::detect_line_ending("1. e4 *"), LineEnding::Lf);
+    assert_eq!(read_text::detect_line_ending("1. e4 *"), LineEnding::Lf);
     assert_eq!(
-        decode_text::detect_line_ending("a\r\nb\r\nc\n"),
+        read_text::detect_line_ending("a\r\nb\r\nc\n"),
         LineEnding::CrLf
     );
-    assert_eq!(decode_text::detect_line_ending("a\nb\r\n"), LineEnding::Lf);
+    assert_eq!(read_text::detect_line_ending("a\nb\r\n"), LineEnding::Lf);
+    assert_eq!(read_text::detect_line_ending("a\rb\rc\r\n"), LineEnding::Cr);
     assert_eq!(
-        decode_text::detect_line_ending("a\rb\rc\r\n"),
-        LineEnding::Cr
-    );
-    assert_eq!(
-        decode_text::detect_line_ending("a\r\nb\rc\r\n"),
+        read_text::detect_line_ending("a\r\nb\rc\r\n"),
         LineEnding::CrLf
     );
-    assert_eq!(
-        decode_text::detect_line_ending("a\r\nb\rc\n"),
-        LineEnding::Lf
-    );
+    assert_eq!(read_text::detect_line_ending("a\r\nb\rc\n"), LineEnding::Lf);
 }
 
 #[test]

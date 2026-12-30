@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::error::OpenGameError;
-use super::index_games::OpenedFile;
+use super::list_games::OpenedFile;
 use super::port::GameFileReader;
 use super::read_file::FileText;
 

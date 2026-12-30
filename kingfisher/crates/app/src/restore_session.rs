@@ -7,6 +7,7 @@
 mod error;
 mod port;
 mod restore_tabs;
+mod schedule_save;
 mod store_session;
 #[cfg(test)]
 mod tests;
