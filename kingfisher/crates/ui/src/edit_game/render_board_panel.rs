@@ -12,7 +12,7 @@ use crate::draw_board::Orientation as BoardOrientation;
 use crate::translate_text::{Language, tr};
 use kingfisher_app::edit_game::Orientation;
 
-const STACK_BREAKPOINT: f32 = 900.0;
+const STACK_BREAKPOINT: f32 = 840.0;
 const PANEL_MIN_WIDTH: f32 = 320.0;
 const PLAYER_ROW_HEIGHT: f32 = 72.0;
 
@@ -388,8 +388,8 @@ mod tests {
             .add_window_view(|_, cx| EditGameView::new(GameAccess::new(|_| None, |_, _| None), cx));
         visual.simulate_accessibility_activation();
         view.update(visual, |view, cx| {
-            assert!(view.stage_layout(899.0, 800.0, cx).stacked);
-            assert!(!view.stage_layout(900.0, 800.0, cx).stacked);
+            assert!(view.stage_layout(839.0, 800.0, cx).stacked);
+            assert!(!view.stage_layout(840.0, 800.0, cx).stacked);
             view.stage_layout(1000.0, 1000.0, cx);
             let side = view.board_side;
             view.board_side = side + 0.5;

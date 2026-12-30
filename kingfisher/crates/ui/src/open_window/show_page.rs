@@ -65,9 +65,15 @@ fn sidebar_content(page: Page, title: &str, key: &str, theme: Theme) -> gpui::Di
         .items_center()
         .gap(px(2.0))
         .child(div().text_size(px(theme.text.lg)).child(page.icon()))
-        .child(div().text_size(px(theme.text.xs)).child(title.to_owned()))
         .child(
             div()
+                .whitespace_nowrap()
+                .text_size(px(theme.text.xs))
+                .child(title.to_owned()),
+        )
+        .child(
+            div()
+                .whitespace_nowrap()
                 .text_size(px(9.0))
                 .text_color(theme.palette.muted_text)
                 .child(key.to_owned()),
@@ -201,7 +207,7 @@ impl Workspace {
             .flex_col()
             .items_center()
             .gap(px(theme.spacing.xs))
-            .w(px(60.0))
+            .w(px(84.0))
             .flex_none()
             .h_full()
             .p(px(theme.spacing.xs))
