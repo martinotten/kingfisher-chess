@@ -61,7 +61,11 @@ fn parse_parallel(
             match parsed {
                 Ok(Ok(games)) => out.extend(games),
                 Ok(Err(error)) => return Err(error),
-                Err(_) => return Err(ImportGamesError::DatabaseFailed),
+                Err(_) => {
+                    return Err(ImportGamesError::DatabaseFailed(
+                        "parser worker panicked".to_owned(),
+                    ));
+                }
             }
         }
         Ok(out)
@@ -96,7 +100,7 @@ fn prepare_game(raw: &RawGame, index: u64) -> Result<PreparedGame, ImportGamesEr
     let parsed = parse_game(&raw.text);
     let damage = parsed.notes.first().map(|note| damage_kind(note.kind));
     let stored = store_game::encode_parsed_tree(&parsed.tree)
-        .map_err(|_| ImportGamesError::DatabaseFailed)?;
+        .map_err(|error| ImportGamesError::DatabaseFailed(error.to_string()))?;
     Ok(PreparedGame {
         stored: Some(stored),
         offset: raw.offset,

@@ -206,7 +206,10 @@ mod tests {
             CreateDatabaseError::MissingFolder(target.to_path_buf())
         );
         assert_eq!(
-            map_open(target, &OpenError::Failed(target.to_path_buf())),
+            map_open(
+                target,
+                &OpenError::Failed(target.to_path_buf(), "detail".into())
+            ),
             CreateDatabaseError::Failed
         );
     }

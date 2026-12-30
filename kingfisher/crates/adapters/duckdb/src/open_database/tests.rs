@@ -261,10 +261,9 @@ fn a_malformed_info_table_is_reported_as_a_failed_open() {
             .execute_batch("CREATE TABLE db_info (name VARCHAR); CHECKPOINT;")
             .unwrap();
     }
-    assert_eq!(
-        open_database(&path).err(),
-        Some(OpenError::Failed(path.clone()))
-    );
+    let error = open_database(&path).err().unwrap();
+    assert!(matches!(error, OpenError::Failed(_, _)));
+    assert!(error.to_string().contains("value"));
 }
 
 #[test]
@@ -342,7 +341,7 @@ fn a_database_with_flipped_bytes_is_not_reported_as_locked() {
         Err(error) => {
             assert!(!matches!(error, OpenError::Locked(_)), "{error:?}");
             assert!(
-                matches!(error, OpenError::NotADatabase(_) | OpenError::Failed(_)),
+                matches!(error, OpenError::NotADatabase(_) | OpenError::Failed(_, _)),
                 "{error:?}"
             );
         }
@@ -356,7 +355,7 @@ fn a_message_mentioning_a_block_is_not_a_lock() {
     assert!(!matches!(result, OpenError::Locked(_)));
     assert!(matches!(
         result,
-        OpenError::NotADatabase(_) | OpenError::Failed(_)
+        OpenError::NotADatabase(_) | OpenError::Failed(_, _)
     ));
 }
 
@@ -386,7 +385,7 @@ fn io_error_messages_map_to_distinct_variants() {
         ),
         (
             &std::io::Error::other("x"),
-            OpenError::Failed(path.to_path_buf()),
+            OpenError::Failed(path.to_path_buf(), "something else".into()),
         ),
     ];
     for (error, expected) in cases {
@@ -414,7 +413,10 @@ fn engine_error_messages_map_to_distinct_variants() {
             "No space left on device",
             OpenError::DiskFull(path.to_path_buf()),
         ),
-        ("something else", OpenError::Failed(path.to_path_buf())),
+        (
+            "something else",
+            OpenError::Failed(path.to_path_buf(), "something else".into()),
+        ),
     ];
     for (message, expected) in cases {
         assert_eq!(map_engine_error(path, message), expected);
@@ -465,13 +467,13 @@ fn error_messages_name_the_problem() {
             OpenError::DiskFull(path.to_path_buf()).to_string(),
             "disk is full",
         ),
-        (OpenError::Failed(path.to_path_buf()).to_string(), "failed"),
+        (
+            OpenError::Failed(path.to_path_buf(), "why".into()).to_string(),
+            "why",
+        ),
     ];
     for (message, needle) in cases {
-        assert!(
-            message.contains(needle) || message.contains("failed"),
-            "{message} lacks {needle}"
-        );
+        assert!(message.contains(needle), "{message} lacks {needle}");
     }
 }
 

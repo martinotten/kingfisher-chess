@@ -41,6 +41,6 @@ pub enum ExportGamesError {
     #[error("the operation was cancelled")]
     Cancelled,
     /// The database or target could not be read or written.
-    #[error("the export failed")]
-    Failed,
+    #[error("the export failed: {0}")]
+    Failed(String),
 }

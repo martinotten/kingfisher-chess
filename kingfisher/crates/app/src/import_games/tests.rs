@@ -194,7 +194,7 @@ fn error_messages_name_the_failure() {
         ImportGamesError::ReadOnlyFolder(path.into()).to_string(),
         ImportGamesError::DiskFull(path.into()).to_string(),
         ImportGamesError::Cancelled.to_string(),
-        ImportGamesError::DatabaseFailed.to_string(),
+        ImportGamesError::DatabaseFailed("detail".into()).to_string(),
     ];
     let expected = [
         "no source",

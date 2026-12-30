@@ -36,6 +36,6 @@ pub enum OpenError {
     #[error("the disk is full: {}", .0.display())]
     DiskFull(PathBuf),
     /// The database engine refused the operation.
-    #[error("the database operation failed: {}", .0.display())]
-    Failed(PathBuf),
+    #[error("the database operation failed for {}: {}", .0.display(), .1)]
+    Failed(PathBuf, String),
 }

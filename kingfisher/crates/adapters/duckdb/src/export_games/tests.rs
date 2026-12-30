@@ -338,13 +338,13 @@ fn opening_a_writer_refuses_bad_targets() {
     );
     assert!(matches!(
         port.open_writer(&dir.path().join("missing").join("out.pgn")),
-        Err(ExportGamesError::Failed)
+        Err(ExportGamesError::Failed(_))
     ));
     let folder = dir.path().join("folder");
     fs::create_dir(&folder).unwrap();
     assert!(matches!(
         port.open_writer(&folder),
-        Err(ExportGamesError::Failed)
+        Err(ExportGamesError::Failed(_))
     ));
 }
 
@@ -380,7 +380,7 @@ fn atomic_writers_follow_symlinks_and_keep_permissions() {
     symlink("loop-a", &loop_b).unwrap();
     assert!(matches!(
         port.open_writer(&loop_a),
-        Err(ExportGamesError::Failed)
+        Err(ExportGamesError::Failed(_))
     ));
 
     let dangling = dir.path().join("dangling.pgn");
@@ -409,18 +409,18 @@ fn malformed_games_table_and_corrupt_rows_fail_without_touching_the_target() {
             .execute_batch("DROP TABLE games; CHECKPOINT;")
             .unwrap();
     }
-    assert_eq!(
+    assert!(matches!(
         export_to(&missing_table, &target, ExportSelection::All),
-        Err(ExportGamesError::Failed)
-    );
-    assert_eq!(
+        Err(ExportGamesError::Failed(_))
+    ));
+    assert!(matches!(
         export_to(
             &missing_table,
             &target,
             ExportSelection::Games(vec![GameId(1)])
         ),
-        Err(ExportGamesError::Failed)
-    );
+        Err(ExportGamesError::Failed(_))
+    ));
     let bad_types = imported(dir.path(), "bad-types.duckdb", "1. e4 *");
     {
         let connection = Connection::open(&bad_types).unwrap();
@@ -433,14 +433,14 @@ fn malformed_games_table_and_corrupt_rows_fail_without_touching_the_target() {
             )
             .unwrap();
     }
-    assert_eq!(
+    assert!(matches!(
         export_to(&bad_types, &target, ExportSelection::All),
-        Err(ExportGamesError::Failed)
-    );
-    assert_eq!(
+        Err(ExportGamesError::Failed(_))
+    ));
+    assert!(matches!(
         export_to(&bad_types, &target, ExportSelection::Games(vec![GameId(1)])),
-        Err(ExportGamesError::Failed)
-    );
+        Err(ExportGamesError::Failed(_))
+    ));
     assert_eq!(fs::read(&target).unwrap(), b"old");
 }
 
@@ -457,10 +457,10 @@ fn a_corrupt_stored_move_fails_export_without_touching_the_target() {
             .unwrap();
         connection.execute_batch("CHECKPOINT;").unwrap();
     }
-    assert_eq!(
+    assert!(matches!(
         export_to(&corrupt, &target, ExportSelection::All),
-        Err(ExportGamesError::Failed)
-    );
+        Err(ExportGamesError::Failed(_))
+    ));
     assert_eq!(fs::read(&target).unwrap(), b"old");
 }
 
@@ -552,8 +552,8 @@ fn more_open_errors_map_to_export_errors() {
             ExportGamesError::DiskFull(path.to_path_buf()),
         ),
         (
-            OpenError::Failed(path.to_path_buf()),
-            ExportGamesError::Failed,
+            OpenError::Failed(path.to_path_buf(), "detailed reason".into()),
+            ExportGamesError::Failed("detailed reason".into()),
         ),
     ];
     for (open, expected) in cases {

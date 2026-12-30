@@ -51,6 +51,6 @@ pub enum ImportGamesError {
     #[error("the operation was cancelled")]
     Cancelled,
     /// The database engine refused the import.
-    #[error("the database could not be updated")]
-    DatabaseFailed,
+    #[error("the database could not be updated: {0}")]
+    DatabaseFailed(String),
 }

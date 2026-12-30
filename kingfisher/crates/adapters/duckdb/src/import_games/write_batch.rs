@@ -229,9 +229,7 @@ impl<'a> BatchWriter<'a> {
             for &(game, stored) in accepted {
                 check_cancel(cancel)?;
                 let id = next_id;
-                next_id = next_id
-                    .checked_add(1)
-                    .ok_or(ImportGamesError::DatabaseFailed)?;
+                next_id = increment_game_id(next_id)?;
                 append_game(&mut appender, stored, id)
                     .map_err(|error| map_database_error(self.database, &error))?;
                 assignments.push((id, game, stored));
@@ -275,7 +273,9 @@ impl<'a> BatchWriter<'a> {
 
     fn ensure_ready(&self) -> Result<(), ImportGamesError> {
         if self.state == WriterState::Abandoned {
-            Err(ImportGamesError::DatabaseFailed)
+            Err(ImportGamesError::DatabaseFailed(
+                "the database writer was abandoned after a failed rollback".to_owned(),
+            ))
         } else {
             Ok(())
         }
@@ -351,9 +351,19 @@ fn append_game(
 
 fn next_game_id(max_id: i64) -> Result<u32, ImportGamesError> {
     let max = u64::try_from(max_id.max(0)).unwrap_or_default();
-    max.checked_add(1)
-        .and_then(|value| u32::try_from(value).ok())
-        .ok_or(ImportGamesError::DatabaseFailed)
+    let Some(value) = max.checked_add(1) else {
+        return Err(ImportGamesError::DatabaseFailed(
+            "game id overflow".to_owned(),
+        ));
+    };
+    u32::try_from(value)
+        .map_err(|_| ImportGamesError::DatabaseFailed("game id overflow".to_owned()))
+}
+
+fn increment_game_id(next_id: u32) -> Result<u32, ImportGamesError> {
+    next_id
+        .checked_add(1)
+        .ok_or_else(|| ImportGamesError::DatabaseFailed("game id overflow".to_owned()))
 }
 
 pub(crate) fn checkpoint(connection: &Connection, database: &Path) -> Result<(), ImportGamesError> {
@@ -476,7 +486,7 @@ mod tests {
         writer.next_id = 1;
         assert_eq!(
             writer.write_batch(&[prepared("1. d4 *")], &cancel, &mut stats),
-            Err(ImportGamesError::DatabaseFailed)
+            Err(ImportGamesError::DatabaseFailed("duplicate".to_owned()))
         );
         assert_eq!(
             connection
@@ -560,7 +570,7 @@ mod tests {
         let mut stats = ImportStats::default();
         assert_eq!(
             writer.write_batch(&[], &cancel, &mut stats),
-            Err(ImportGamesError::DatabaseFailed)
+            Err(ImportGamesError::DatabaseFailed("duplicate".to_owned()))
         );
         let count: i64 = connection
             .query_row("SELECT COUNT(*) FROM games;", [], |row| row.get(0))

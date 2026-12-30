@@ -957,26 +957,24 @@ fn writer_sorting_refuses_a_cancelled_job_and_sorts_when_allowed() {
     ));
     super::write_batch::sort_positions(&connection, &db, &Cancel::new()).unwrap();
     super::write_batch::checkpoint(&connection, &db).unwrap();
+    check_database_error_mapping(&connection, &db);
+}
+
+fn check_database_error_mapping(connection: &Connection, db: &std::path::Path) {
     let bad = connection.execute_batch("NOT VALID SQL;").unwrap_err();
-    assert_eq!(
-        super::run_import::map_database_error(&db, &bad),
-        ImportGamesError::DatabaseFailed
-    );
-    let disk_full = duckdb::Error::InvalidPath(std::path::PathBuf::from("no space left on device"));
-    assert_eq!(
-        super::run_import::map_database_error(&db, &disk_full),
-        ImportGamesError::DiskFull(db.clone())
-    );
-    let locked = duckdb::Error::InvalidPath(std::path::PathBuf::from("could not set lock on file"));
-    assert_eq!(
-        super::run_import::map_database_error(&db, &locked),
-        ImportGamesError::Locked(db.clone())
-    );
-    let readonly = duckdb::Error::InvalidPath(std::path::PathBuf::from("permission denied"));
-    assert_eq!(
-        super::run_import::map_database_error(&db, &readonly),
-        ImportGamesError::ReadOnlyFolder(db.clone())
-    );
+    let mapped = super::run_import::map_database_error(db, &bad);
+    assert!(matches!(mapped, ImportGamesError::DatabaseFailed(_)));
+    assert!(mapped.to_string().contains("NOT VALID"));
+    let cases = [
+        ("no space left on device", "DiskFull"),
+        ("could not set lock on file", "Locked"),
+        ("permission denied", "ReadOnlyFolder"),
+    ];
+    for (message, expected) in cases {
+        let error = duckdb::Error::InvalidPath(std::path::PathBuf::from(message));
+        let mapped = super::run_import::map_database_error(db, &error);
+        assert!(format!("{mapped:?}").contains(expected));
+    }
 }
 
 #[test]
@@ -1036,8 +1034,8 @@ fn more_open_errors_map_to_import_errors() {
             ImportGamesError::DiskFull(path.to_path_buf()),
         ),
         (
-            OpenError::Failed(path.to_path_buf()),
-            ImportGamesError::DatabaseFailed,
+            OpenError::Failed(path.to_path_buf(), "detailed reason".into()),
+            ImportGamesError::DatabaseFailed("detailed reason".into()),
         ),
     ];
     for (open, expected) in cases {

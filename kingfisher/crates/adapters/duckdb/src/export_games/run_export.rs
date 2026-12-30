@@ -75,13 +75,18 @@ fn export_all(
     let sql = format!("SELECT {COLUMNS} FROM games ORDER BY id;");
     let mut statement = connection
         .prepare(&sql)
-        .map_err(|_| ExportGamesError::Failed)?;
-    let mut rows = statement.query([]).map_err(|_| ExportGamesError::Failed)?;
-    while let Some(row) = rows.next().map_err(|_| ExportGamesError::Failed)? {
+        .map_err(|error| ExportGamesError::Failed(error.to_string()))?;
+    let mut rows = statement
+        .query([])
+        .map_err(|error| ExportGamesError::Failed(error.to_string()))?;
+    while let Some(row) = rows
+        .next()
+        .map_err(|error| ExportGamesError::Failed(error.to_string()))?
+    {
         if cancel.is_cancelled() {
             return Err(ExportGamesError::Cancelled);
         }
-        let data = read_row(row).map_err(|_| ExportGamesError::Failed)?;
+        let data = read_row(row).map_err(|error| ExportGamesError::Failed(error.to_string()))?;
         emit_row(&data, write_game)?;
     }
     Ok(())
@@ -96,7 +101,7 @@ fn export_ids(
     let sql = format!("SELECT {COLUMNS} FROM games WHERE id = ?;");
     let mut statement = connection
         .prepare(&sql)
-        .map_err(|_| ExportGamesError::Failed)?;
+        .map_err(|error| ExportGamesError::Failed(error.to_string()))?;
     for id in ids {
         if cancel.is_cancelled() {
             return Err(ExportGamesError::Cancelled);
@@ -108,7 +113,7 @@ fn export_ids(
             Err(duckdb::Error::QueryReturnedNoRows) => {
                 return Err(ExportGamesError::GameNotFound(*id));
             }
-            Err(_) => return Err(ExportGamesError::Failed),
+            Err(error) => return Err(ExportGamesError::Failed(error.to_string())),
         }
     }
     Ok(())
@@ -130,7 +135,7 @@ fn emit_row(
     let outcome = Outcome::from_token(row.result.trim()).unwrap_or(Outcome::Unknown);
     let mut pgn =
         store_game::decode_stored_pgn(&row.tags, &row.moves, row.movetext.as_deref(), outcome)
-            .map_err(|_| ExportGamesError::Failed)?;
+            .map_err(|error| ExportGamesError::Failed(error.to_string()))?;
     pgn.push_str("\n\n");
     write_game(&pgn)
 }
@@ -150,6 +155,6 @@ pub(crate) fn map_open_error(path: &Path, error: &OpenError) -> ExportGamesError
             ExportGamesError::ReadOnlyFolder(path.to_path_buf())
         }
         OpenError::DiskFull(_) => ExportGamesError::DiskFull(path.to_path_buf()),
-        OpenError::Failed(_) => ExportGamesError::Failed,
+        OpenError::Failed(_, detail) => ExportGamesError::Failed(detail.clone()),
     }
 }

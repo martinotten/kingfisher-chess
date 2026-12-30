@@ -147,9 +147,9 @@ mod tests {
         let cancel = Cancel::new();
         assert!(sort_positions(&connection, &database, &cancel).is_err());
         let failure = duckdb::Error::InvalidPath(std::path::PathBuf::from("query failed"));
-        assert_eq!(
+        assert!(matches!(
             rollback_after_error(&connection, &database, &failure),
-            ImportGamesError::DatabaseFailed
-        );
+            ImportGamesError::DatabaseFailed(_)
+        ));
     }
 }

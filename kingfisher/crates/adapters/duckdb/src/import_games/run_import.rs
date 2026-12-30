@@ -205,7 +205,7 @@ pub(crate) fn map_open_error(path: &Path, error: &OpenError) -> ImportGamesError
             ImportGamesError::ReadOnlyFolder(path.to_path_buf())
         }
         OpenError::DiskFull(_) => ImportGamesError::DiskFull(path.to_path_buf()),
-        OpenError::Failed(_) => ImportGamesError::DatabaseFailed,
+        OpenError::Failed(_, detail) => ImportGamesError::DatabaseFailed(detail.clone()),
     }
 }
 
@@ -215,6 +215,6 @@ pub(crate) fn map_database_error(database: &Path, error: &duckdb::Error) -> Impo
         OpenError::DiskFull(_) => ImportGamesError::DiskFull(database.to_path_buf()),
         OpenError::Locked(_) => ImportGamesError::Locked(database.to_path_buf()),
         OpenError::ReadOnlyFolder(_) => ImportGamesError::ReadOnlyFolder(database.to_path_buf()),
-        _ => ImportGamesError::DatabaseFailed,
+        _ => ImportGamesError::DatabaseFailed(error.to_string()),
     }
 }

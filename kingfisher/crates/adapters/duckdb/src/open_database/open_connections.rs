@@ -113,7 +113,7 @@ impl Database {
         let prototype = lock(&self.inner.prototype);
         prototype
             .try_clone()
-            .map_err(|_| OpenError::Failed(self.inner.path.clone()))
+            .map_err(|error| OpenError::Failed(self.inner.path.clone(), error.to_string()))
     }
 
     pub(crate) fn write_session(&self) -> Result<WriteSession<'_>, OpenError> {
@@ -124,7 +124,7 @@ impl Database {
         let prototype = lock(&self.inner.prototype);
         let connection = prototype
             .try_clone()
-            .map_err(|_| OpenError::Failed(self.inner.path.clone()))?;
+            .map_err(|error| OpenError::Failed(self.inner.path.clone(), error.to_string()))?;
         drop(prototype);
         Ok(WriteSession {
             _guard: guard,
@@ -341,13 +341,13 @@ fn config_for(path: &Path, mode: AccessMode, writable: bool) -> Result<Config, O
     let mut config = Config::default()
         .enable_autoload_extension(false)
         .and_then(|config| config.access_mode(mode))
-        .map_err(|_| OpenError::Failed(path.to_path_buf()))?;
+        .map_err(|error| OpenError::Failed(path.to_path_buf(), error.to_string()))?;
     if writable && let Some(folder) = path.parent() {
         let temp = folder.to_string_lossy().into_owned();
         config = config
             .with("temp_directory", temp)
             .and_then(|config| config.with("memory_limit", "512MB"))
-            .map_err(|_| OpenError::Failed(path.to_path_buf()))?;
+            .map_err(|error| OpenError::Failed(path.to_path_buf(), error.to_string()))?;
     }
     Ok(config)
 }

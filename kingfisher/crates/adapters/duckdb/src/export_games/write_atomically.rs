@@ -54,13 +54,17 @@ impl PgnWriter for AtomicWriter {
             Some(file) => file
                 .write_all(bytes)
                 .map_err(|error| map_io_error(&self.target, &error)),
-            None => Err(ExportGamesError::Failed),
+            None => Err(ExportGamesError::Failed(
+                "export file could not be written".to_owned(),
+            )),
         }
     }
 
     fn commit(mut self: Box<Self>) -> Result<(), ExportGamesError> {
         let Some(mut file) = self.file.take() else {
-            return Err(ExportGamesError::Failed);
+            return Err(ExportGamesError::Failed(
+                "export file could not be written".to_owned(),
+            ));
         };
         file.flush()
             .map_err(|error| map_io_error(&self.target, &error))?;
@@ -75,7 +79,9 @@ impl PgnWriter for AtomicWriter {
             .map_err(|error| map_io_error(&self.target, &error))?;
         drop(inner);
         let Some(temp) = self.temp.take() else {
-            return Err(ExportGamesError::Failed);
+            return Err(ExportGamesError::Failed(
+                "export file could not be written".to_owned(),
+            ));
         };
         fs::rename(&temp.path, &self.target).map_err(|error| map_io_error(&self.target, &error))?;
         temp.keep();
@@ -113,7 +119,9 @@ fn resolve_target(path: &Path) -> Result<PathBuf, ExportGamesError> {
         let link = fs::read_link(&current).map_err(|error| map_io_error(path, &error))?;
         current = resolve_link(&current, link);
     }
-    Err(ExportGamesError::Failed)
+    Err(ExportGamesError::Failed(
+        "export file could not be written".to_owned(),
+    ))
 }
 
 fn resolve_link(link_path: &Path, target: PathBuf) -> PathBuf {
@@ -130,7 +138,9 @@ fn resolve_link(link_path: &Path, target: PathBuf) -> PathBuf {
 fn check_parent(parent: &Path, target: &Path) -> Result<(), ExportGamesError> {
     let metadata = fs::metadata(parent).map_err(|error| map_io_error(target, &error))?;
     if !metadata.is_dir() {
-        return Err(ExportGamesError::Failed);
+        return Err(ExportGamesError::Failed(
+            "export file could not be written".to_owned(),
+        ));
     }
     Ok(())
 }
@@ -148,7 +158,9 @@ fn inspect_existing(
     display: &Path,
 ) -> Result<Option<Permissions>, ExportGamesError> {
     if !metadata.is_file() {
-        return Err(ExportGamesError::Failed);
+        return Err(ExportGamesError::Failed(
+            "export file could not be written".to_owned(),
+        ));
     }
     if metadata.permissions().readonly() {
         return Err(ExportGamesError::TargetReadOnly(display.to_path_buf()));
@@ -175,14 +187,16 @@ fn create_temp(
             Err(error) => return Err(map_io_error(display, &error)),
         }
     }
-    Err(ExportGamesError::Failed)
+    Err(ExportGamesError::Failed(
+        "export file could not be written".to_owned(),
+    ))
 }
 
 fn map_io_error(target: &Path, error: &io::Error) -> ExportGamesError {
     match map_io(target, error) {
         OpenError::DiskFull(_) => ExportGamesError::DiskFull(target.to_path_buf()),
         OpenError::ReadOnlyFolder(_) => ExportGamesError::ReadOnlyFolder(target.to_path_buf()),
-        _ => ExportGamesError::Failed,
+        _ => ExportGamesError::Failed("export file could not be written".to_owned()),
     }
 }
 
@@ -238,8 +252,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("out.pgn");
         let mut writer = temp_writer(&target, None);
-        assert_eq!(writer.write_all(b"x"), Err(ExportGamesError::Failed));
-        assert_eq!(writer.commit(), Err(ExportGamesError::Failed));
+        assert!(matches!(
+            writer.write_all(b"x"),
+            Err(ExportGamesError::Failed(_))
+        ));
+        assert!(matches!(writer.commit(), Err(ExportGamesError::Failed(_))));
         let writer = temp_writer(&target, None);
         writer.abort();
     }
@@ -259,7 +276,7 @@ mod tests {
             file: Some(BufWriter::new(file)),
             temp: None,
         });
-        assert_eq!(writer.commit(), Err(ExportGamesError::Failed));
+        assert!(matches!(writer.commit(), Err(ExportGamesError::Failed(_))));
         assert!(!target.exists());
         let _removed = fs::remove_file(&temporary);
     }
@@ -277,7 +294,7 @@ mod tests {
         );
         assert_eq!(
             map_io_error(target, &io::Error::other("x")),
-            ExportGamesError::Failed
+            ExportGamesError::Failed("export file could not be written".to_owned())
         );
     }
 
@@ -295,7 +312,7 @@ mod tests {
         let missing = dir.path().join("missing").join("out.pgn");
         assert!(matches!(
             open_writer(&missing),
-            Err(ExportGamesError::Failed)
+            Err(ExportGamesError::Failed(_))
         ));
     }
 
@@ -321,9 +338,12 @@ mod tests {
             file: Some(BufWriter::with_capacity(0, readonly)),
             temp: None,
         });
-        assert_eq!(writer.write_all(b"x"), Err(ExportGamesError::Failed));
+        assert!(matches!(
+            writer.write_all(b"x"),
+            Err(ExportGamesError::Failed(_))
+        ));
         writer.file = Some(BufWriter::with_capacity(0, File::open(&target).unwrap()));
-        assert_eq!(writer.commit(), Err(ExportGamesError::Failed));
+        assert!(matches!(writer.commit(), Err(ExportGamesError::Failed(_))));
     }
 
     #[test]
@@ -333,10 +353,13 @@ mod tests {
         fs::write(&parent, b"x").unwrap();
         assert!(matches!(
             open_writer(&parent.join("out.pgn")),
-            Err(ExportGamesError::Failed)
+            Err(ExportGamesError::Failed(_))
         ));
         let long = dir.path().join("a".repeat(300));
-        assert!(matches!(open_writer(&long), Err(ExportGamesError::Failed)));
+        assert!(matches!(
+            open_writer(&long),
+            Err(ExportGamesError::Failed(_))
+        ));
     }
 
     #[test]
@@ -351,7 +374,7 @@ mod tests {
         let _removed = fs::remove_file(&created.0);
         assert!(matches!(
             create_temp(&dir.path().join("missing"), &target, &target),
-            Err(ExportGamesError::Failed)
+            Err(ExportGamesError::Failed(_))
         ));
     }
 }

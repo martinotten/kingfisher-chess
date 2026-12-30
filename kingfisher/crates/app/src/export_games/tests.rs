@@ -189,11 +189,11 @@ async fn a_streaming_error_aborts_the_temporary_file() {
     let mut fake = FakeExporter {
         target: Arc::clone(&target),
         games: vec!["1. e4 *\n\n".to_owned()],
-        error: Some(ExportGamesError::Failed),
+        error: Some(ExportGamesError::Failed("detail".into())),
         cancel_itself: false,
         writer_error: None,
     };
-    fake.error = Some(ExportGamesError::Failed);
+    fake.error = Some(ExportGamesError::Failed("detail".into()));
     let mut flow = ExportGamesFlow::new(Arc::new(fake));
     let mut updates = flow
         .start(&tokio::runtime::Handle::current(), request())
@@ -204,7 +204,10 @@ async fn a_streaming_error_aborts_the_temporary_file() {
             finished = Some(result);
         }
     }
-    assert_eq!(finished, Some(Err(ExportGamesError::Failed)));
+    assert_eq!(
+        finished,
+        Some(Err(ExportGamesError::Failed("detail".into())))
+    );
     assert!(*target.aborted.lock().unwrap());
     assert!(!*target.committed.lock().unwrap());
 }
@@ -347,7 +350,7 @@ fn error_messages_name_the_failure() {
         ExportGamesError::DiskFull(path.into()).to_string(),
         ExportGamesError::GameNotFound(GameId(9)).to_string(),
         ExportGamesError::Cancelled.to_string(),
-        ExportGamesError::Failed.to_string(),
+        ExportGamesError::Failed("detail".into()).to_string(),
     ];
     let expected = [
         "not valid",

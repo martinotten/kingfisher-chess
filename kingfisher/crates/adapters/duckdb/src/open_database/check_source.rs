@@ -94,7 +94,7 @@ pub(crate) fn map_io(path: &Path, error: &io::Error) -> OpenError {
     if is_permission(kind, raw) {
         return OpenError::ReadOnlyFolder(path.to_path_buf());
     }
-    OpenError::Failed(path.to_path_buf())
+    OpenError::Failed(path.to_path_buf(), error.to_string())
 }
 
 /// Whether an I/O error reports a full disk or quota.
@@ -135,7 +135,7 @@ pub(crate) fn map_engine_error(path: &Path, message: &str) -> OpenError {
     if lowered.contains("no space") || lowered.contains("disk full") {
         return OpenError::DiskFull(path.to_path_buf());
     }
-    OpenError::Failed(path.to_path_buf())
+    OpenError::Failed(path.to_path_buf(), message.to_owned())
 }
 
 #[cfg(test)]
@@ -146,6 +146,6 @@ mod tests {
     fn check_magic_maps_a_read_error_without_a_database_header() {
         let dir = tempfile::tempdir().unwrap();
         let result = check_magic(dir.path());
-        assert!(matches!(result, Err(OpenError::Failed(_))));
+        assert!(matches!(result, Err(OpenError::Failed(_, _))));
     }
 }
