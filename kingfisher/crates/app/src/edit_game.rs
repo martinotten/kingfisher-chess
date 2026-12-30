@@ -158,6 +158,11 @@ impl EditedGame {
         &self.origin
     }
 
+    /// Mutable access to the origin for updating a file stamp or place.
+    pub fn origin_mut(&mut self) -> &mut GameOrigin {
+        &mut self.origin
+    }
+
     /// Replaces the origin after save-as or another flow re-associates it.
     pub fn set_origin(&mut self, origin: GameOrigin) {
         self.origin = origin;

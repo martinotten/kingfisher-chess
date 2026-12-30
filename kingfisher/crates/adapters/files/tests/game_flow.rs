@@ -718,3 +718,70 @@ fn session_metadata_is_judged_per_tab_stamp_for_one_file_path() {
     assert_eq!(reports[0].index, 1);
     assert!(matches!(reports[0].issue, TabIssue::FileChanged { .. }));
 }
+
+#[test]
+fn saving_one_game_updates_the_stamp_of_every_open_and_closed_tab_of_that_file() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let path = dir.path().join("shared.pgn");
+    fs::write(
+        &path,
+        b"[Event \"A\"]\n\n1. e4 *\n\n[Event \"B\"]\n\n1. d4 *\n\n[Event \"C\"]\n\n1. c4 *",
+    )
+    .unwrap();
+    let opened = open_file(&FileGameReader, &path).unwrap();
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    let id_a = tabs.open(TabContent::game(EditedGame::from_opened(
+        opened.open_game(0).unwrap(),
+    )));
+    let id_b = tabs.open(TabContent::game(EditedGame::from_opened(
+        opened.open_game(1).unwrap(),
+    )));
+    let id_c = tabs.open(TabContent::game(EditedGame::from_opened(
+        opened.open_game(2).unwrap(),
+    )));
+    tabs.close(id_c).unwrap();
+    let tab = tabs.tab_mut(id_a).unwrap();
+    let game = tab.content_mut().as_game_mut().unwrap();
+    game.set_comment(game.selected(), "saved first").unwrap();
+    let pgn = game.pgn();
+    let revision = game.revision();
+    let GameOrigin::File(place) = game.origin() else {
+        panic!("file origin");
+    };
+    let place = place.clone();
+    let service = SaveService::new();
+    let outcome = service
+        .save(&FileSavePort, SaveRequest::in_place(place, pgn, revision))
+        .unwrap();
+    let SaveOutcome::Saved(saved) = outcome else {
+        panic!("save needed decision");
+    };
+    tabs.apply_saved(id_a, &saved);
+    let stamp_of = |tabs: &Tabs, id: TabId| match tabs
+        .tab(id)
+        .unwrap()
+        .content()
+        .as_game()
+        .unwrap()
+        .origin()
+    {
+        GameOrigin::File(place) => place.stamp,
+        other => panic!("unexpected origin {other:?}"),
+    };
+    assert_eq!(stamp_of(&tabs, id_b), saved.place.stamp);
+    let reopened = tabs.reopen_closed().unwrap();
+    assert_eq!(stamp_of(&tabs, reopened), saved.place.stamp);
+    let session_port = FileSessionPort::new(&profile);
+    let mut session = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    session.flush(&session_port, &tabs).unwrap();
+    let mut restored = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    assert!(restored.reports().is_empty());
+    let mut into = Tabs::new();
+    let ids = restored.install(&session_port, &mut into).unwrap();
+    restored.activate(&session_port, &mut into, ids[1]).unwrap();
+    let game_b = into.tab(ids[1]).unwrap().content().as_game().unwrap();
+    assert!(!game_b.is_unsaved());
+}

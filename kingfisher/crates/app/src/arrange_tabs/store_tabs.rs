@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
 use crate::locate_game::FilePlace;
+use crate::save_game::SavedGame;
 
 /// Identity of one tab. Never reused inside one [`Tabs`](super::Tabs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -187,6 +188,26 @@ impl TabContent {
             Self::Game(game) => TabTitle::for_origin(game.origin()),
             Self::Pending(pending) => TabTitle::for_origin(&pending.origin),
         }
+    }
+
+    pub(super) fn apply_saved(&mut self, saved: &SavedGame, initiating: bool) {
+        match self {
+            Self::Start => {}
+            Self::Game(game) if initiating => {
+                game.set_origin(GameOrigin::File(saved.place.clone()));
+                game.mark_saved(saved.revision);
+            }
+            Self::Game(game) => update_stamp(game.origin_mut(), saved),
+            Self::Pending(pending) => update_stamp(&mut pending.origin, saved),
+        }
+    }
+}
+
+fn update_stamp(origin: &mut GameOrigin, saved: &SavedGame) {
+    if let GameOrigin::File(place) = origin
+        && place.path == saved.place.path
+    {
+        place.stamp = saved.place.stamp;
     }
 }
 
