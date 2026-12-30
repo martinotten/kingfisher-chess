@@ -679,3 +679,42 @@ fn recent_files_round_trip_a_non_unicode_path_through_the_choice_file() {
     assert!(!replaced);
     assert_eq!(loaded.paths(), &[path]);
 }
+
+#[test]
+fn session_metadata_is_judged_per_tab_stamp_for_one_file_path() {
+    use kingfisher_app::locate_game::{FilePlace, GameKey};
+    use kingfisher_files::open_game::FileGameReader;
+
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let path = dir.path().join("shared.pgn");
+    fs::write(
+        &path,
+        b"[Event \"One\"]\n\n1. e4 *\n\n[Event \"Two\"]\n\n1. d4 *",
+    )
+    .unwrap();
+    let opened = open_file(&FileGameReader, &path).unwrap();
+    let actual = opened.file().stamp();
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    let first = EditedGame::from_opened(opened.open_game(0).unwrap());
+    let mut second = EditedGame::from_opened(opened.open_game(1).unwrap());
+    let stale = FileStamp::new(actual.len() + 1, actual.modified_nanos(), [9; 32]);
+    second.set_origin(GameOrigin::File(FilePlace {
+        path: path.clone(),
+        index: 1,
+        key: GameKey::of_text("1. d4 *"),
+        stamp: stale,
+    }));
+    tabs.open(TabContent::game(first));
+    tabs.open(TabContent::game(second));
+    let session_port = FileSessionPort::new(&profile);
+    let mut session = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    session.flush(&session_port, &tabs).unwrap();
+    let restored = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let reports = restored.reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].index, 1);
+    assert!(matches!(reports[0].issue, TabIssue::FileChanged { .. }));
+}

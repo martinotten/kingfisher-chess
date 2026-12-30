@@ -136,19 +136,20 @@ fn meta_status(place: &crate::locate_game::FilePlace, meta: Option<FileMeta>) ->
 
 fn check_origin_meta(
     origin: &GameOrigin,
-    cache: &mut HashMap<PathBuf, MetaStatus>,
+    cache: &mut HashMap<PathBuf, Result<Option<FileMeta>, ()>>,
     port: &dyn SessionFilePort,
 ) -> (Option<TabIssue>, bool) {
     let GameOrigin::File(place) = origin else {
         return (None, false);
     };
     let path = place.path.clone();
-    let status = *cache
+    let meta = *cache
         .entry(path.clone())
-        .or_insert_with(|| match port.file_meta(&path) {
-            Ok(meta) => meta_status(place, meta),
-            Err(_) => MetaStatus::Unreadable,
-        });
+        .or_insert_with(|| port.file_meta(&path).map_err(|_| ()));
+    let status = match meta {
+        Ok(meta) => meta_status(place, meta),
+        Err(()) => MetaStatus::Unreadable,
+    };
     match status {
         MetaStatus::Matching => (None, false),
         MetaStatus::Missing => (Some(TabIssue::FileMissing { path }), false),
@@ -162,7 +163,7 @@ fn build_entries(
     tabs: Vec<StoredContent>,
     port: &dyn SessionFilePort,
 ) -> (Vec<Entry>, Vec<RestoredTabInfo>) {
-    let mut cache: HashMap<PathBuf, MetaStatus> = HashMap::new();
+    let mut cache: HashMap<PathBuf, Result<Option<FileMeta>, ()>> = HashMap::new();
     let mut entries = Vec::with_capacity(tabs.len());
     let mut infos = Vec::with_capacity(tabs.len());
     for (index, content) in tabs.into_iter().enumerate() {
