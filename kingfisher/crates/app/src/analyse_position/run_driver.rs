@@ -8,16 +8,16 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::Instant;
 
-use crate::run_engine::{EngineError, EngineLauncher};
+use crate::run_engine::{EngineBinary, EngineError, EngineLauncher};
 use crate::run_jobs::{JobEnd, JobSlot, Updates};
 
-use super::analyse_control::{
+use super::judge_searches::Decision;
+use super::publish_analysis::EngineId;
+use super::run_engine_job::{EngineJob, run_engine_job};
+use super::send_commands::{
     ActorCommand, ActorControl, ActorEvent, Command, Effect, EngineSearch, Event, LineReport,
     Notifier, StartSearchEffect,
 };
-use super::describe_analysis::{EngineId, EngineProgram};
-use super::judge_analysis::Decision;
-use super::run_engine_job::{EngineJob, run_engine_job};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ActorId(pub(super) u64);
@@ -34,7 +34,7 @@ pub(super) enum DriverCommand {
 
 struct ActorHandle {
     id: ActorId,
-    slot: JobSlot<ActorEvent>,
+    _slot: JobSlot<ActorEvent>,
     commands: UnboundedSender<ActorCommand>,
     control: Arc<ActorControl>,
 }
@@ -64,6 +64,11 @@ impl Shared {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn actor_count(&self) -> usize {
+        self.lock_actors().actors.len()
+    }
+
     pub(super) fn lock_decision(&self) -> MutexGuard<'_, Decision> {
         self.decision
             .lock()
@@ -81,23 +86,16 @@ impl Shared {
     }
 
     pub(super) fn mark_closed(&self) {
-        let handles = {
-            let mut registry = self.lock_actors();
-            if registry.closed {
-                return;
-            }
-            registry.closed = true;
-            let actors = std::mem::take(&mut registry.actors);
-            actors.into_values().collect::<Vec<_>>()
-        };
-        cancel_handles(handles);
+        let mut registry = self.lock_actors();
+        if registry.closed {
+            return;
+        }
+        registry.closed = true;
+        registry.actors.clear();
     }
 
     fn remove_actor(&self, id: &EngineId) {
-        let removed = self.lock_actors().actors.remove(id);
-        if let Some(handle) = removed {
-            cancel_handle(handle);
-        }
+        let _removed = self.lock_actors().actors.remove(id);
     }
 
     fn remove_actor_if(&self, id: &EngineId, actor: ActorId) {
@@ -113,9 +111,7 @@ impl Shared {
                 None
             }
         };
-        if let Some(handle) = removed {
-            cancel_handle(handle);
-        }
+        drop(removed);
     }
 
     fn is_current_actor(&self, id: &EngineId, actor: ActorId) -> bool {
@@ -129,7 +125,7 @@ impl Shared {
     fn actor_sender(
         &self,
         id: &EngineId,
-        token: super::analyse_control::SearchToken,
+        token: super::send_commands::SearchToken,
     ) -> Option<(ActorId, UnboundedSender<ActorCommand>)> {
         let registry = self.lock_actors();
         if registry.closed {
@@ -140,22 +136,12 @@ impl Shared {
         Some((handle.id, handle.commands.clone()))
     }
 
-    fn cancel_search(&self, id: &EngineId, token: super::analyse_control::SearchToken) {
+    fn cancel_search(&self, id: &EngineId, token: super::send_commands::SearchToken) {
         let registry = self.lock_actors();
         if let Some(handle) = registry.actors.get(id) {
             handle.control.cancel(token);
         }
     }
-}
-
-fn cancel_handles(handles: Vec<ActorHandle>) {
-    for handle in handles {
-        cancel_handle(handle);
-    }
-}
-
-fn cancel_handle(mut handle: ActorHandle) {
-    handle.slot.cancel();
 }
 
 pub(super) struct DriverContext {
@@ -289,13 +275,13 @@ fn start_search(context: &DriverContext, effect: StartSearchEffect) {
         }
         context.shared.remove_actor_if(&effect.engine, actor_id);
     }
-    create_actor(context, &effect.engine, effect.program, command);
+    create_actor(context, &effect.engine, effect.binary, command);
 }
 
 fn create_actor(
     context: &DriverContext,
     engine: &EngineId,
-    program: EngineProgram,
+    binary: EngineBinary,
     command: ActorCommand,
 ) {
     let mut registry = context.shared.lock_actors();
@@ -312,7 +298,7 @@ fn create_actor(
     let actor_control = Arc::clone(&control);
     let updates = slot.start(&context.runtime, move |cancel, reporter| {
         let job = EngineJob {
-            program,
+            binary,
             launcher,
             cancel,
             reporter: Arc::new(reporter),
@@ -325,7 +311,7 @@ fn create_actor(
         engine.clone(),
         ActorHandle {
             id: actor_id,
-            slot,
+            _slot: slot,
             commands: commands.clone(),
             control,
         },

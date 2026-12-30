@@ -7,9 +7,9 @@ use shakmaty::{Chess, Move, Position};
 
 use crate::run_engine::{EngineError, SearchLine};
 
-use super::super::analyse_control::{Effect, EngineSearch, LineReport};
-use super::super::describe_analysis::{EngineId, EngineStatus, SearchSettings};
-use super::super::store_cache::{CacheEntry, CacheKey};
+use super::super::publish_analysis::{EngineId, EngineStatus, SearchSettings};
+use super::super::send_commands::{Effect, EngineSearch, LineReport};
+use super::super::store_results::{CacheEntry, CacheKey};
 use super::{Decision, EngineState, Outcome, UPDATE_INTERVAL};
 
 impl Decision {
@@ -31,7 +31,8 @@ impl Decision {
     }
 
     pub(super) fn apply_lines(&mut self, at: Duration, report: LineReport, out: &mut Outcome) {
-        let Some((position, settings)) = self.active_key(&report.engine, report.token) else {
+        let Some((position, history, settings)) = self.active_key(&report.engine, report.token)
+        else {
             return;
         };
         let accepted = sanitize_lines(&position, settings.lines.get(), report.lines);
@@ -43,6 +44,7 @@ impl Decision {
         };
         let key = CacheKey {
             position,
+            history,
             engine: report.engine,
             settings,
         };
@@ -52,14 +54,21 @@ impl Decision {
     fn active_key(
         &self,
         id: &EngineId,
-        token: super::super::analyse_control::SearchToken,
-    ) -> Option<(Chess, SearchSettings)> {
+        token: super::super::send_commands::SearchToken,
+    ) -> Option<(Chess, Vec<Move>, SearchSettings)> {
         let engine = self.engine(id)?;
         let active = engine.active.as_ref()?;
         let valid = active.token == token
-            && active.position == self.shown
+            && active.position == *self.shown.position()
+            && active.history == self.shown.history()
             && active.settings == engine.config.settings;
-        valid.then(|| (active.position.clone(), active.settings.clone()))
+        valid.then(|| {
+            (
+                active.position.clone(),
+                active.history.clone(),
+                active.settings.clone(),
+            )
+        })
     }
 
     pub(super) fn apply_search_ended(
@@ -91,6 +100,7 @@ impl Decision {
         out.changed = true;
         let key = CacheKey {
             position: active.position,
+            history: active.history,
             engine: id.clone(),
             settings: active.settings,
         };

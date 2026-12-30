@@ -2,16 +2,14 @@
 
 use std::time::Duration;
 
-use shakmaty::Chess;
-
-use super::super::analyse_control::{Command, Effect};
-use super::super::describe_analysis::{EngineId, EngineStatus, SearchSettings};
+use super::super::publish_analysis::{EngineId, EngineStatus, PositionPath, SearchSettings};
+use super::super::send_commands::{Command, Effect};
 use super::{Decision, EngineState, Outcome};
 
 impl Decision {
     pub(super) fn apply_command(&mut self, at: Duration, command: Command, out: &mut Outcome) {
         match command {
-            Command::Navigate(position) => self.navigate(at, position, out),
+            Command::Navigate(position) => self.navigate(at, *position, out),
             Command::SetEnabled { engine, enabled } => {
                 self.set_enabled(
                     at,
@@ -39,14 +37,14 @@ impl Decision {
         }
     }
 
-    fn navigate(&mut self, at: Duration, position: Chess, out: &mut Outcome) {
+    fn navigate(&mut self, at: Duration, position: PositionPath, out: &mut Outcome) {
         if self.shown == position {
             return;
         }
         self.shown = position;
         out.changed = true;
         for id in self.engine_ids() {
-            out.changed |= self.reload_engine(&id, at, &mut out.effects);
+            self.reload_engine(&id, at, &mut out.effects);
         }
     }
 
@@ -78,7 +76,7 @@ impl Decision {
                 out.changed = true;
             }
         }
-        out.changed |= self.reload_engine(id, at, &mut out.effects);
+        self.reload_engine(id, at, &mut out.effects);
         out.effects.push(Effect::CloseActor { engine: id.clone() });
     }
 
@@ -89,16 +87,15 @@ impl Decision {
                 return;
             };
             let was_enabled = engine.enabled;
-            let was_failed = matches!(engine.status, EngineStatus::Failed(_));
             let was_off = matches!(engine.status, EngineStatus::Off);
-            if !was_enabled && was_off && !was_failed {
+            if !was_enabled && was_off {
                 return;
             }
             out.changed = true;
             engine.enabled = false;
             engine.status = EngineStatus::Off;
         }
-        out.changed |= self.reload_engine(id, at, &mut out.effects);
+        self.reload_engine(id, at, &mut out.effects);
         out.effects.push(Effect::CloseActor { engine: id.clone() });
     }
 
@@ -133,7 +130,7 @@ impl Decision {
             engine.config.settings = change.settings;
         }
         out.changed = true;
-        out.changed |= self.reload_engine(id, at, &mut out.effects);
+        self.reload_engine(id, at, &mut out.effects);
     }
 
     fn set_permission(&mut self, at: Duration, allowed: bool, out: &mut Outcome) {
@@ -144,7 +141,7 @@ impl Decision {
         out.changed = true;
         if allowed {
             for id in self.engine_ids() {
-                out.changed |= self.reload_engine(&id, at, &mut out.effects);
+                self.reload_engine(&id, at, &mut out.effects);
             }
         } else {
             for engine in &mut self.engines {

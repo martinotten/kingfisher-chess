@@ -1,7 +1,7 @@
 //! Builds the immutable view of the tab analysis for the UI.
 
-use super::super::describe_analysis::{
-    AnalysisSnapshot, EngineAnalysis, EngineConfig, EngineStatus, ShownLines, repeat_status,
+use super::super::publish_analysis::{
+    AnalysisSnapshot, EngineAnalysis, EngineConfig, EngineStatus, ShownLines,
 };
 use super::{Decision, EngineState};
 
@@ -9,7 +9,7 @@ impl Decision {
     pub(crate) fn snapshot(&self) -> AnalysisSnapshot {
         let legal = self.has_legal_moves();
         AnalysisSnapshot {
-            position: self.shown.clone(),
+            position: self.shown.position().clone(),
             allowed: self.allowed,
             engines: self
                 .engines
@@ -27,7 +27,7 @@ impl Decision {
     }
 
     fn engine_analysis(&self, engine: &EngineState, legal: bool) -> EngineAnalysis {
-        let position = self.shown.clone();
+        let position = self.shown.position().clone();
         let lines = if !legal {
             ShownLines::NoLegalMoves { position }
         } else if !engine.shown_lines.is_empty() {
@@ -44,7 +44,7 @@ impl Decision {
             id: engine.config.id.clone(),
             settings: engine.config.settings.clone(),
             enabled: engine.enabled,
-            status: repeat_status(&engine.status),
+            status: engine.status.clone(),
             lines,
         }
     }

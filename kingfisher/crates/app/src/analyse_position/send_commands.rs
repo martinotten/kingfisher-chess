@@ -1,16 +1,14 @@
 //! Internal commands, effects and shared notifications between the pure state
 //! machine and the asynchronous driver.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use shakmaty::Chess;
-use tokio::sync::Notify;
+use tokio::sync::{Mutex as AsyncMutex, watch};
 
-use crate::run_engine::{EngineError, OptionValue, SearchLine, SearchRequest};
+use crate::run_engine::{EngineBinary, EngineError, OptionValue, SearchLine, SearchRequest};
 use crate::run_jobs::Cancel;
 
-use super::describe_analysis::{EngineId, EngineProgram, SearchSettings};
+use super::publish_analysis::{EngineId, PositionPath, SearchSettings};
 
 /// Names one search a decision started so stale results can be dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -18,7 +16,7 @@ pub(super) struct SearchToken(pub(super) u64);
 
 /// A user command applied to the pure state machine.
 pub(super) enum Command {
-    Navigate(Chess),
+    Navigate(Box<PositionPath>),
     SetEnabled {
         engine: EngineId,
         enabled: bool,
@@ -78,7 +76,7 @@ pub(super) enum Effect {
 pub(super) struct StartSearchEffect {
     pub(super) engine: EngineId,
     pub(super) token: SearchToken,
-    pub(super) program: EngineProgram,
+    pub(super) binary: EngineBinary,
     pub(super) request: SearchRequest,
     pub(super) options: Vec<OptionValue>,
 }
@@ -173,47 +171,25 @@ impl ActorControl {
 
 /// Coalesced wake-up signal for the UI, usable on any executor.
 pub(super) struct Notifier {
-    version: AtomicU64,
-    seen: Mutex<u64>,
-    wake: Notify,
+    sender: watch::Sender<()>,
+    receiver: AsyncMutex<watch::Receiver<()>>,
 }
 
 impl Notifier {
     pub(super) fn new() -> Self {
+        let (sender, receiver) = watch::channel(());
         Self {
-            version: AtomicU64::new(0),
-            seen: Mutex::new(0),
-            wake: Notify::new(),
+            sender,
+            receiver: AsyncMutex::new(receiver),
         }
     }
 
     pub(super) fn notify(&self) {
-        self.version.fetch_add(1, Ordering::SeqCst);
-        self.wake.notify_one();
+        self.sender.send_replace(());
     }
 
     pub(super) async fn changed(&self) {
-        loop {
-            if self.consume_version() {
-                return;
-            }
-            self.wake.notified().await;
-        }
-    }
-
-    fn consume_version(&self) -> bool {
-        let current = self.version.load(Ordering::SeqCst);
-        let mut seen = self
-            .seen
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if *seen == current {
-            return false;
-        }
-        *seen = current;
-        true
+        let mut receiver = self.receiver.lock().await;
+        drop(receiver.changed().await);
     }
 }
-
-#[cfg(test)]
-mod tests;

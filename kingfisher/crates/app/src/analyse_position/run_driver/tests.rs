@@ -11,7 +11,13 @@ use shakmaty::Chess;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::time::Instant;
 
+use futures_util::FutureExt;
+
 use super::*;
+use crate::analyse_position::publish_analysis::{
+    EngineConfig, EngineStatus, PositionPath, SearchSettings,
+};
+use crate::analyse_position::send_commands::{Command, Event};
 use crate::run_engine::{
     EngineBinary, EngineError, EngineLauncher, MultiPv, SearchLimit, SearchRequest,
 };
@@ -30,7 +36,10 @@ impl EngineLauncher for FailingLauncher {
 }
 
 fn test_shared() -> Arc<Shared> {
-    Arc::new(Shared::new(Decision::new(Chess::default(), Vec::new())))
+    Arc::new(Shared::new(Decision::new(
+        PositionPath::new(Chess::default(), Vec::new()).unwrap(),
+        Vec::new(),
+    )))
 }
 
 fn context(shared: Arc<Shared>) -> (DriverContext, UnboundedReceiver<DriverCommand>) {
@@ -57,8 +66,8 @@ fn request() -> SearchRequest {
 fn start_effect(engine: &EngineId, token: u64) -> StartSearchEffect {
     StartSearchEffect {
         engine: engine.clone(),
-        token: super::super::analyse_control::SearchToken(token),
-        program: EngineProgram::new("/missing"),
+        token: super::super::send_commands::SearchToken(token),
+        binary: EngineBinary::new("/missing"),
         request: request(),
         options: Vec::new(),
     }
@@ -69,7 +78,7 @@ fn insert_handle(shared: &Shared, engine: &EngineId, actor: u64) {
     drop(receiver);
     let handle = ActorHandle {
         id: ActorId(actor),
-        slot: JobSlot::new(),
+        _slot: JobSlot::new(),
         commands,
         control: Arc::new(ActorControl::new()),
     };
@@ -98,7 +107,7 @@ fn stale_and_mismatched_actor_operations_are_ignored() {
     let shared = test_shared();
     let engine = EngineId::new("a");
     assert!(!shared.is_current_actor(&engine, ActorId(1)));
-    shared.cancel_search(&engine, super::super::analyse_control::SearchToken(1));
+    shared.cancel_search(&engine, super::super::send_commands::SearchToken(1));
     shared.remove_actor_if(&engine, ActorId(1));
     insert_handle(&shared, &engine, 1);
     assert!(shared.is_current_actor(&engine, ActorId(1)));
@@ -110,7 +119,7 @@ fn stale_and_mismatched_actor_operations_are_ignored() {
     shared.mark_closed();
     assert!(
         shared
-            .actor_sender(&engine, super::super::analyse_control::SearchToken(1))
+            .actor_sender(&engine, super::super::send_commands::SearchToken(1))
             .is_none()
     );
 }
@@ -124,9 +133,9 @@ async fn closed_context_rejects_actor_and_search_work() {
     create_actor(
         &context,
         &engine,
-        EngineProgram::new("/missing"),
+        EngineBinary::new("/missing"),
         ActorCommand {
-            token: super::super::analyse_control::SearchToken(1),
+            token: super::super::send_commands::SearchToken(1),
             request: request(),
             options: Vec::new(),
         },
@@ -136,21 +145,40 @@ async fn closed_context_rejects_actor_and_search_work() {
 }
 
 #[tokio::test]
-async fn stale_actor_event_is_dropped() {
-    let shared = test_shared();
-    let (context, _receiver) = context(shared);
+async fn stale_actor_event_is_dropped_and_shutdown_stops_the_driver() {
     let engine = EngineId::new("a");
+    let config = EngineConfig::new(
+        engine.clone(),
+        EngineBinary::new("/stub"),
+        SearchSettings::default(),
+    );
+    let path = PositionPath::new(Chess::default(), Vec::new()).unwrap();
+    let mut decision = Decision::new(path, vec![config]);
+    decision.apply(
+        Duration::ZERO,
+        Event::Command(Command::SetEnabled {
+            engine: engine.clone(),
+            enabled: true,
+        }),
+    );
+    let shared = Arc::new(Shared::new(decision));
+    insert_handle(&shared, &engine, 2);
+    let (context, _receiver) = context(Arc::clone(&shared));
     let handled = handle_command(
         &context,
         DriverCommand::Actor {
-            engine,
+            engine: engine.clone(),
             actor_id: ActorId(1),
-            event: ActorEvent::Ended {
-                token: super::super::analyse_control::SearchToken(1),
-            },
+            event: ActorEvent::Failed(EngineError::Silent),
         },
     );
     assert!(handled);
+    assert!(shared.is_current_actor(&engine, ActorId(2)));
+    assert_eq!(
+        shared.lock_decision().engine(&engine).unwrap().status,
+        EngineStatus::Starting
+    );
+    assert!(!handle_command(&context, DriverCommand::Shutdown));
 }
 
 #[tokio::test]
@@ -178,8 +206,19 @@ async fn forwarder_stops_when_the_driver_channel_is_closed() {
     let mut slot = JobSlot::<ActorEvent>::new();
     let updates = slot.start(&Handle::current(), |_, reporter| async move {
         reporter.report(ActorEvent::Ended {
-            token: super::super::analyse_control::SearchToken(1),
+            token: super::super::send_commands::SearchToken(1),
         });
     });
     forward_events(events, EngineId::new("a"), ActorId(1), updates).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn wait_until_waits_for_the_deadline_and_forever_without_one() {
+    let start = Instant::now();
+    let future = wait_until(start, Some(Duration::from_secs(10)));
+    assert!(Box::pin(future).now_or_never().is_none());
+    let past = wait_until(start, Some(Duration::from_secs(0)));
+    assert!(Box::pin(past).now_or_never().is_some());
+    let never = wait_until(start, None);
+    assert!(Box::pin(never).now_or_never().is_none());
 }

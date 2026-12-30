@@ -104,7 +104,7 @@ async fn test_job(
     }
     let (commands, receiver) = unbounded_channel();
     let job = EngineJob {
-        program: EngineProgram::new("/stub"),
+        binary: EngineBinary::new("/stub"),
         launcher: Arc::new(StubLauncher),
         cancel: Cancel::new(),
         reporter: Arc::new(reporter),

@@ -7,18 +7,18 @@ use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::run_engine::{
-    EngineError, EngineLauncher, EngineSession, LineSink, OptionValue, SearchLine, SearchRequest,
+    EngineBinary, EngineError, EngineLauncher, EngineSession, LineSink, OptionValue, SearchLine,
+    SearchRequest,
 };
 use crate::run_jobs::{Cancel, Reporter};
 
-use super::analyse_control::{ActorCommand, ActorControl, ActorEvent, SearchToken};
-use super::describe_analysis::EngineProgram;
+use super::send_commands::{ActorCommand, ActorControl, ActorEvent, SearchToken};
 
 pub(super) const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Everything one engine actor needs for its lifetime.
 pub(super) struct EngineJob {
-    pub(super) program: EngineProgram,
+    pub(super) binary: EngineBinary,
     pub(super) launcher: Arc<dyn EngineLauncher>,
     pub(super) cancel: Cancel,
     pub(super) reporter: Arc<Reporter<ActorEvent>>,
@@ -59,7 +59,7 @@ impl SearchAttempt<'_> {
         let result = self
             .job
             .launcher
-            .launch(self.job.program.binary(), self.cancel.clone())
+            .launch(self.job.binary.clone(), self.cancel.clone())
             .await;
         if self.job.cancel.is_cancelled() {
             if let Ok(session) = result {

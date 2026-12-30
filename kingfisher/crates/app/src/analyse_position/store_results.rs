@@ -2,11 +2,11 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use shakmaty::Chess;
+use shakmaty::{Chess, Move};
 
 use crate::run_engine::SearchLine;
 
-use super::describe_analysis::{EngineId, SearchSettings};
+use super::publish_analysis::{EngineId, SearchSettings};
 
 pub(super) const CACHE_CAPACITY: usize = 32;
 
@@ -14,6 +14,7 @@ pub(super) const CACHE_CAPACITY: usize = 32;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct CacheKey {
     pub(super) position: Chess,
+    pub(super) history: Vec<Move>,
     pub(super) engine: EngineId,
     pub(super) settings: SearchSettings,
 }

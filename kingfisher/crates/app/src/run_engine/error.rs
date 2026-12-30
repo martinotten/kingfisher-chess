@@ -22,7 +22,7 @@ pub enum OptionRejection {
 }
 
 /// A failure while launching, configuring, searching on or closing an engine.
-#[derive(Debug, PartialEq, Eq, Error)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum EngineError {
     /// The engine binary does not exist.
     #[error("engine binary not found: {}", .0.display())]

@@ -21,20 +21,20 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::run_engine::{
     EngineBinary, EngineDescription, EngineError, EngineLauncher, EngineLog, EngineSession,
-    LineSink, MultiPv, OptionRejection, OptionValue, Score, ScoreBound, SearchEnd, SearchLine,
-    SearchRequest, Wdl,
+    LineSink, MultiPv, OptionRejection, OptionValue, Score, ScoreBound, SearchEnd, SearchLimit,
+    SearchLine, SearchRequest, Wdl,
 };
 use crate::run_jobs::Cancel;
 
-use super::analyse_control::{Command, Effect, EngineSearch, Event, LineReport, SearchToken};
-use super::describe_analysis::{
-    AnalysisLimit, AnalysisSnapshot, EngineConfig, EngineId, EngineProgram, EngineStatus,
-    LineCount, OptionSetting, SearchSettings, SettingValue, ShownLines, repeat_engine_error,
+use super::judge_searches::{Decision, NAVIGATION_DELAY, UPDATE_INTERVAL};
+use super::publish_analysis::AnalysisSnapshot;
+use super::publish_analysis::{
+    EngineConfig, EngineId, EngineStatus, PositionPath, SearchSettings, ShownLines,
 };
-use super::judge_analysis::{Decision, NAVIGATION_DELAY, UPDATE_INTERVAL};
-use super::store_cache::{CACHE_CAPACITY, CacheEntry, CacheKey, ResultCache};
+use super::send_commands::{Command, Effect, EngineSearch, Event, LineReport, SearchToken};
+use super::store_results::{CACHE_CAPACITY, CacheEntry, CacheKey, ResultCache};
 use super::{
-    AnalyseError, Analysis, BarEvaluation, EvalArrowBrush, EvalLine, arrows_for_lines,
+    AnalyseError, Analysis, BarEvaluation, EvalArrow, EvalLine, arrows_for_lines,
     build_eval_arrows, evaluate_bar,
 };
 
@@ -78,14 +78,74 @@ fn id(value: &str) -> EngineId {
 fn config(name: &str) -> EngineConfig {
     EngineConfig::new(
         id(name),
-        EngineProgram::new(format!("/engines/{name}")),
+        EngineBinary::new(engine_path(name)),
         SearchSettings::default(),
     )
 }
 
+fn path_at(position: Chess) -> PositionPath {
+    PositionPath::new(position, Vec::new()).unwrap()
+}
+
+fn path_with(start: &Chess, moves: &[&str]) -> PositionPath {
+    let mut current = start.clone();
+    let mut played = Vec::new();
+    for token in moves {
+        let mv = uci_move(&current, token);
+        current = current.play(mv).unwrap();
+        played.push(mv);
+    }
+    PositionPath::new(start.clone(), played).unwrap()
+}
+
+fn assert_no_live(state: &FakeState) {
+    let inner = state.lock();
+    assert_eq!(inner.live, 0);
+    assert_eq!(inner.created, inner.dropped.len());
+    assert!(inner.active.is_empty());
+}
+
+async fn wait_no_actors(shared: &Arc<super::run_driver::Shared>) {
+    for _ in 0..1000 {
+        if shared.actor_count() == 0 {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("actor tasks remain");
+}
+
+fn spin(name: &str, value: i64) -> OptionValue {
+    OptionValue::Spin {
+        name: name.into(),
+        value,
+    }
+}
+
+fn check(name: &str, value: bool) -> OptionValue {
+    OptionValue::Check {
+        name: name.into(),
+        value,
+    }
+}
+
+fn combo(name: &str, value: &str) -> OptionValue {
+    OptionValue::Combo {
+        name: name.into(),
+        value: value.into(),
+    }
+}
+
+fn text(name: &str, value: &str) -> OptionValue {
+    OptionValue::String {
+        name: name.into(),
+        value: value.into(),
+    }
+}
+
 fn decision_with(ids: &[&str]) -> Decision {
     Decision::new(
-        start_position(),
+        path_at(start_position()),
         ids.iter().map(|name| config(name)).collect(),
     )
 }
@@ -149,7 +209,7 @@ fn other_line(rank: u16, depth: u32, cp: i32) -> SearchLine {
     line_in(&other_position(), (rank, depth, cp), &["a1a2"])
 }
 
-fn command(decision: &mut Decision, at: u64, command: Command) -> super::judge_analysis::Outcome {
+fn command(decision: &mut Decision, at: u64, command: Command) -> super::judge_searches::Outcome {
     decision.apply(Duration::from_millis(at), Event::Command(command))
 }
 
@@ -161,20 +221,20 @@ fn lines_event(name: &str, token: SearchToken, lines: Vec<SearchLine>) -> Event 
     })
 }
 
-fn effect_closes(out: &super::judge_analysis::Outcome, name: &str) -> bool {
+fn effect_closes(out: &super::judge_searches::Outcome, name: &str) -> bool {
     out.effects
         .iter()
         .any(|effect| matches!(effect, Effect::CloseActor { engine } if *engine == id(name)))
 }
 
-fn start_effect(effect: &Effect) -> &super::analyse_control::StartSearchEffect {
+fn start_effect(effect: &Effect) -> &super::send_commands::StartSearchEffect {
     match effect {
         Effect::StartSearch(start) => start,
         _ => panic!("expected a start effect"),
     }
 }
 
-fn only_start(out: &super::judge_analysis::Outcome) -> &super::analyse_control::StartSearchEffect {
+fn only_start(out: &super::judge_searches::Outcome) -> &super::send_commands::StartSearchEffect {
     let starts: Vec<_> = out
         .effects
         .iter()
@@ -184,13 +244,13 @@ fn only_start(out: &super::judge_analysis::Outcome) -> &super::analyse_control::
     start_effect(starts[0])
 }
 
-fn started_token(out: &super::judge_analysis::Outcome) -> SearchToken {
+fn started_token(out: &super::judge_searches::Outcome) -> SearchToken {
     only_start(out).token
 }
 
 fn active_engine_with_settings(name: &str, settings: SearchSettings) -> (Decision, SearchToken) {
-    let config = EngineConfig::new(id(name), EngineProgram::new(engine_path(name)), settings);
-    let mut decision = Decision::new(start_position(), vec![config]);
+    let config = EngineConfig::new(id(name), EngineBinary::new(engine_path(name)), settings);
+    let mut decision = Decision::new(path_at(start_position()), vec![config]);
     command(
         &mut decision,
         0,
@@ -238,6 +298,10 @@ fn snapshot_engine<'a>(snapshot: &'a AnalysisSnapshot, name: &str) -> &'a super:
     snapshot.engine(&id(name)).unwrap()
 }
 
+fn status(decision: &Decision, name: &str) -> EngineStatus {
+    snapshot_engine(&decision.snapshot(), name).status.clone()
+}
+
 // --- pure state machine tests ---------------------------------------------
 
 #[test]
@@ -258,8 +322,36 @@ fn engines_start_off_with_no_lines_and_permission() {
 }
 
 #[test]
+fn enabling_an_engine_while_permission_is_revoked_still_changes_state() {
+    let mut decision = decision_with(&["a"]);
+    command(&mut decision, 0, Command::SetPermission(false));
+    let enabled = command(
+        &mut decision,
+        10,
+        Command::SetEnabled {
+            engine: id("a"),
+            enabled: true,
+        },
+    );
+    assert!(enabled.changed);
+    let snapshot = decision.snapshot();
+    let engine = snapshot_engine(&snapshot, "a");
+    assert!(engine.enabled);
+    assert_eq!(engine.status, EngineStatus::Off);
+}
+
+#[test]
+fn granting_permission_with_a_disabled_engine_still_notifies() {
+    let mut decision = decision_with(&["a"]);
+    command(&mut decision, 0, Command::SetPermission(false));
+    let granted = command(&mut decision, 10, Command::SetPermission(true));
+    assert!(granted.changed);
+    assert!(decision.snapshot().allowed);
+}
+
+#[test]
 fn every_started_search_gets_a_new_token() {
-    let mut decision = Decision::new(start_position(), Vec::new());
+    let mut decision = Decision::new(path_at(start_position()), Vec::new());
     let first = decision.next_token();
     let second = decision.next_token();
     assert_ne!(first, second);
@@ -269,7 +361,11 @@ fn every_started_search_gets_a_new_token() {
 #[test]
 fn navigating_with_disabled_engines_still_changes_the_snapshot() {
     let mut decision = decision_with(&["a"]);
-    let out = command(&mut decision, 0, Command::Navigate(other_position()));
+    let out = command(
+        &mut decision,
+        0,
+        Command::Navigate(Box::new(path_at(other_position()))),
+    );
     assert!(out.changed);
     assert_eq!(decision.snapshot().position, other_position());
 }
@@ -378,7 +474,7 @@ fn enable_command(
     at: u64,
     name: &str,
     enabled: bool,
-) -> super::judge_analysis::Outcome {
+) -> super::judge_searches::Outcome {
     command(
         decision,
         at,
@@ -423,7 +519,7 @@ fn illegal_stale_or_out_of_range_lines_never_reach_state() {
 #[test]
 fn lines_merge_by_rank_and_only_deeper_or_equal_lines_replace() {
     let settings = SearchSettings {
-        lines: LineCount::new(3).unwrap(),
+        lines: MultiPv::new(3).unwrap(),
         ..SearchSettings::default()
     };
     let (mut decision, token) = active_engine_with_settings("a", settings);
@@ -573,7 +669,7 @@ fn a_line_exactly_one_interval_after_the_last_flush_commits_immediately() {
             lines: vec![start_line(1, 1, 0)],
         }),
     );
-    decision.apply(
+    let second = decision.apply(
         Duration::from_millis(200),
         Event::Lines(LineReport {
             engine: id("a"),
@@ -581,6 +677,8 @@ fn a_line_exactly_one_interval_after_the_last_flush_commits_immediately() {
             lines: vec![start_line(1, 2, 0)],
         }),
     );
+    assert!(second.changed);
+    assert_eq!(line_depth(&decision, "a"), 2);
     let out = decision.apply(
         Duration::from_millis(300),
         Event::Lines(LineReport {
@@ -633,7 +731,11 @@ fn equal_depth_replaces_a_line_but_an_identical_line_is_not_a_change() {
 #[test]
 fn navigation_cancels_the_old_search_and_clears_old_lines() {
     let (mut decision, old_token) = active_engine_decision("a");
-    let first = command(&mut decision, 100, Command::Navigate(other_position()));
+    let first = command(
+        &mut decision,
+        100,
+        Command::Navigate(Box::new(path_at(other_position()))),
+    );
     assert!(first.changed);
     assert!(first.effects.iter().any(|effect| {
         matches!(effect, Effect::CancelSearch { engine, token } if *engine == id("a") && *token == old_token)
@@ -660,8 +762,16 @@ fn navigation_cancels_the_old_search_and_clears_old_lines() {
 #[test]
 fn rapid_navigation_only_starts_the_last_position() {
     let (mut decision, _) = active_engine_decision("a");
-    command(&mut decision, 100, Command::Navigate(other_position()));
-    command(&mut decision, 150, Command::Navigate(third_position()));
+    command(
+        &mut decision,
+        100,
+        Command::Navigate(Box::new(path_at(other_position()))),
+    );
+    command(
+        &mut decision,
+        150,
+        Command::Navigate(Box::new(path_at(third_position()))),
+    );
     assert_eq!(decision.next_deadline(), Some(Duration::from_millis(250)));
     let early = decision.apply(Duration::from_millis(240), Event::Tick);
     assert!(
@@ -674,7 +784,11 @@ fn rapid_navigation_only_starts_the_last_position() {
     let start = only_start(&due);
     assert_eq!(start.request.position, third_position());
     assert_eq!(decision.snapshot().position, third_position());
-    let same = command(&mut decision, 260, Command::Navigate(third_position()));
+    let same = command(
+        &mut decision,
+        260,
+        Command::Navigate(Box::new(path_at(third_position()))),
+    );
     assert!(!same.changed);
     assert!(same.effects.is_empty());
 }
@@ -690,7 +804,11 @@ fn mate_and_stalemate_positions_have_explicit_no_moves_state() {
             enabled: true,
         },
     );
-    let mate = command(&mut decision, 10, Command::Navigate(mate_position()));
+    let mate = command(
+        &mut decision,
+        10,
+        Command::Navigate(Box::new(path_at(mate_position()))),
+    );
     assert!(mate.changed);
     let snapshot = decision.snapshot();
     let engine = snapshot_engine(&snapshot, "a");
@@ -706,7 +824,11 @@ fn mate_and_stalemate_positions_have_explicit_no_moves_state() {
     assert_eq!(decision.next_deadline(), None);
     let tick = decision.apply(Duration::from_secs(5), Event::Tick);
     assert!(tick.effects.is_empty());
-    let stale = command(&mut decision, 20, Command::Navigate(stalemate_position()));
+    let stale = command(
+        &mut decision,
+        20,
+        Command::Navigate(Box::new(path_at(stalemate_position()))),
+    );
     assert!(stale.changed);
     assert_eq!(
         snapshot_engine(&decision.snapshot(), "a").lines,
@@ -727,8 +849,16 @@ fn navigating_away_from_a_terminal_position_schedules_a_search_again() {
             enabled: true,
         },
     );
-    command(&mut decision, 10, Command::Navigate(mate_position()));
-    let back = command(&mut decision, 30, Command::Navigate(start_position()));
+    command(
+        &mut decision,
+        10,
+        Command::Navigate(Box::new(path_at(mate_position()))),
+    );
+    let back = command(
+        &mut decision,
+        30,
+        Command::Navigate(Box::new(path_at(start_position()))),
+    );
     assert!(back.changed);
     assert_eq!(
         snapshot_engine(&decision.snapshot(), "a").lines,
@@ -750,14 +880,21 @@ fn partial_cache_is_shown_and_continued_without_shallower_lines() {
             lines: vec![start_line(1, 8, 30)],
         }),
     );
-    command(&mut decision, 110, Command::Navigate(other_position()));
-    command(&mut decision, 120, Command::Navigate(start_position()));
-    let snapshot = decision.snapshot();
-    let engine = snapshot_engine(&snapshot, "a");
-    assert_eq!(engine.status, EngineStatus::Starting);
-    assert_eq!(engine.lines.lines()[0].depth, 8);
+    command(
+        &mut decision,
+        110,
+        Command::Navigate(Box::new(path_at(other_position()))),
+    );
+    command(
+        &mut decision,
+        120,
+        Command::Navigate(Box::new(path_at(start_position()))),
+    );
+    assert_eq!(status(&decision, "a"), EngineStatus::Starting);
+    assert_eq!(line_depth(&decision, "a"), 8);
     let key = CacheKey {
         position: start_position(),
+        history: Vec::new(),
         engine: id("a"),
         settings: SearchSettings::default(),
     };
@@ -806,12 +943,21 @@ fn finished_cache_is_shown_at_once_and_does_not_search_again() {
     assert!(ended.changed);
     let key = CacheKey {
         position: start_position(),
+        history: Vec::new(),
         engine: id("a"),
         settings: SearchSettings::default(),
     };
     assert!(decision.cache.get(&key).unwrap().finished);
-    command(&mut decision, 120, Command::Navigate(other_position()));
-    let returned = command(&mut decision, 130, Command::Navigate(start_position()));
+    command(
+        &mut decision,
+        120,
+        Command::Navigate(Box::new(path_at(other_position()))),
+    );
+    let returned = command(
+        &mut decision,
+        130,
+        Command::Navigate(Box::new(path_at(start_position()))),
+    );
     assert!(returned.changed);
     let snapshot = decision.snapshot();
     let engine = snapshot_engine(&snapshot, "a");
@@ -841,9 +987,17 @@ fn search_end_marks_the_cache_finished_and_finished_cache_skips_searching() {
             .iter()
             .any(|effect| matches!(effect, Effect::CancelSearch { .. }))
     );
-    let left = command(&mut decision, 210, Command::Navigate(other_position()));
+    let left = command(
+        &mut decision,
+        210,
+        Command::Navigate(Box::new(path_at(other_position()))),
+    );
     assert!(left.changed);
-    let returned = command(&mut decision, 220, Command::Navigate(start_position()));
+    let returned = command(
+        &mut decision,
+        220,
+        Command::Navigate(Box::new(path_at(start_position()))),
+    );
     assert!(returned.changed);
     let engine = decision.snapshot();
     let engine = snapshot_engine(&engine, "a");
@@ -936,9 +1090,13 @@ fn a_failed_engine_stays_failed_across_navigation_and_settings_until_retried() {
             error: EngineError::Silent,
         },
     );
-    command(&mut decision, 220, Command::Navigate(other_position()));
+    command(
+        &mut decision,
+        220,
+        Command::Navigate(Box::new(path_at(other_position()))),
+    );
     assert_eq!(
-        snapshot_engine(&decision.snapshot(), "a").status,
+        status(&decision, "a"),
         EngineStatus::Failed(EngineError::Silent)
     );
     command(
@@ -947,14 +1105,14 @@ fn a_failed_engine_stays_failed_across_navigation_and_settings_until_retried() {
         Command::SetSettings {
             engine: id("a"),
             settings: SearchSettings {
-                lines: LineCount::new(2).unwrap(),
-                limit: AnalysisLimit::Depth(10),
+                lines: MultiPv::new(2).unwrap(),
+                limit: SearchLimit::Depth(10),
                 options: Vec::new(),
             },
         },
     );
     assert_eq!(
-        snapshot_engine(&decision.snapshot(), "a").status,
+        status(&decision, "a"),
         EngineStatus::Failed(EngineError::Silent)
     );
     let retry = command(
@@ -966,18 +1124,12 @@ fn a_failed_engine_stays_failed_across_navigation_and_settings_until_retried() {
         },
     );
     assert!(retry.changed);
-    assert_eq!(
-        snapshot_engine(&decision.snapshot(), "a").status,
-        EngineStatus::Starting
-    );
+    assert_eq!(status(&decision, "a"), EngineStatus::Starting);
     let due = decision.apply(Duration::from_millis(340), Event::Tick);
     let start = only_start(&due);
     assert_eq!(start.request.position, other_position());
     assert_eq!(start.request.multipv.get(), 2);
-    assert_eq!(
-        start.request.limit,
-        crate::run_engine::SearchLimit::Depth(10)
-    );
+    assert_eq!(start.request.limit, SearchLimit::Depth(10));
 }
 
 #[test]
@@ -1116,7 +1268,7 @@ fn toggle_all_turns_every_engine_on_and_off_and_empty_toggles_nothing() {
             .iter()
             .all(|engine| !engine.enabled)
     );
-    let mut empty = Decision::new(start_position(), Vec::new());
+    let mut empty = Decision::new(path_at(start_position()), Vec::new());
     assert!(empty.snapshot().engines.is_empty());
     assert!(!command(&mut empty, 0, Command::ToggleAll).changed);
 }
@@ -1233,7 +1385,7 @@ fn failed_error_values_clone_through_snapshots_and_helpers() {
         EngineError::InvalidRequest,
     ];
     for error in &errors {
-        assert_eq!(&repeat_engine_error(error), error);
+        assert_eq!(&error.clone(), error);
     }
     let mut decision = decision_with(&["a"]);
     command(
@@ -1298,6 +1450,7 @@ fn result_cache_is_lru_bounded_and_updates_existing_entries() {
     let mut cache = ResultCache::with_limit(2);
     let key = |name: &str| CacheKey {
         position: start_position(),
+        history: Vec::new(),
         engine: id(name),
         settings: SearchSettings::default(),
     };
@@ -1325,6 +1478,7 @@ fn default_cache_keeps_the_last_thirty_two_results() {
         cache.put(
             CacheKey {
                 position: start_position(),
+                history: Vec::new(),
                 engine: EngineId::new(format!("e{index}")),
                 settings: SearchSettings::default(),
             },
@@ -1333,6 +1487,7 @@ fn default_cache_keeps_the_last_thirty_two_results() {
     }
     let key = |name: &str| CacheKey {
         position: start_position(),
+        history: Vec::new(),
         engine: EngineId::new(name),
         settings: SearchSettings::default(),
     };
@@ -1345,7 +1500,7 @@ fn default_cache_keeps_the_last_thirty_two_results() {
 
 #[test]
 fn delayed_deadlines_are_minimum_and_unscheduled_engines_have_none() {
-    let mut decision = Decision::new(start_position(), vec![config("a"), config("b")]);
+    let mut decision = Decision::new(path_at(start_position()), vec![config("a"), config("b")]);
     command(
         &mut decision,
         0,
@@ -1411,7 +1566,7 @@ fn timers_clear_pending_work_when_conditions_are_no_longer_met() {
 #[test]
 fn lines_with_changed_current_settings_or_position_are_rejected() {
     let (mut decision, token) = active_engine_decision("a");
-    decision.engines[0].config.settings.lines = LineCount::new(2).unwrap();
+    decision.engines[0].config.settings.lines = MultiPv::new(2).unwrap();
     let changed_settings = decision.apply(
         Duration::from_millis(100),
         Event::Lines(LineReport {
@@ -1422,7 +1577,7 @@ fn lines_with_changed_current_settings_or_position_are_rejected() {
     );
     assert!(!changed_settings.changed);
     let (mut decision, token) = active_engine_decision("a");
-    decision.shown = other_position();
+    decision.shown = path_at(other_position());
     let moved = decision.apply(
         Duration::from_millis(100),
         Event::Lines(LineReport {
@@ -1515,7 +1670,7 @@ fn bar_evaluation_reports_mate_distances() {
 }
 
 #[test]
-fn arrows_keep_priority_brushes_widths_and_unique_moves() {
+fn arrows_keep_priority_slots_and_unique_moves() {
     let engines = BTreeMap::from([
         (4, vec![eval_line(&[("a2", "a3")], 50.0)]),
         (1, vec![eval_line(&[("e2", "e4")], 50.0)]),
@@ -1529,32 +1684,33 @@ fn arrows_keep_priority_brushes_widths_and_unique_moves() {
         ),
     ]);
     let arrows = build_eval_arrows(&engines, false);
-    assert_eq!(arrows.len(), 3);
-    assert_eq!(arrows[0].from, square("e2"));
-    assert_eq!(arrows[0].to, square("e4"));
-    assert_eq!(arrows[0].brush, EvalArrowBrush::StrongBlue);
-    assert_eq!(arrows[0].line_width, 11.0);
-    assert_eq!(arrows[1].brush, EvalArrowBrush::PaleBlue);
-    assert_eq!(arrows[1].line_width, 7.5);
-    assert_eq!(arrows[2].line_width, 4.0);
+    assert_eq!(arrows.len(), 4);
+    assert_eq!(
+        (arrows[0].from, arrows[0].to, arrows[0].slot),
+        (square("e2"), square("e4"), 0)
+    );
+    assert_eq!(arrows[1].slot, 0);
+    assert_eq!(arrows[2].slot, 0);
+    assert_eq!(arrows[3].slot, 4);
+    assert_eq!(arrows[3].from, square("a2"));
 }
 
 #[test]
-fn arrow_brushes_come_from_slots_zero_to_three() {
-    let expected = [
-        (0, true, EvalArrowBrush::StrongBlue),
-        (0, false, EvalArrowBrush::PaleBlue),
-        (1, true, EvalArrowBrush::StrongGreen),
-        (1, false, EvalArrowBrush::PaleGreen),
-        (2, true, EvalArrowBrush::StrongRed),
-        (2, false, EvalArrowBrush::PaleRed),
-        (3, true, EvalArrowBrush::StrongYellow),
-        (3, false, EvalArrowBrush::PaleYellow),
-    ];
-    for (slot, strong, brush) in expected {
-        assert_eq!(EvalArrowBrush::for_slot(slot, strong), Some(brush));
-    }
-    assert_eq!(EvalArrowBrush::for_slot(4, true), None);
+fn arrows_report_best_flag_and_win_chance_loss() {
+    let engines = BTreeMap::from([(
+        0,
+        vec![
+            eval_line(&[("e2", "e4")], 52.0),
+            eval_line(&[("d2", "d4")], 48.0),
+            eval_line(&[("c2", "c4")], 46.0),
+        ],
+    )]);
+    let arrows = build_eval_arrows(&engines, false);
+    assert!(arrows[0].best);
+    assert_eq!(arrows[0].win_chance_loss, 0.0);
+    assert!(!arrows[1].best);
+    assert_eq!(arrows[1].win_chance_loss, 4.0);
+    assert_eq!(arrows[2].win_chance_loss, 6.0);
 }
 
 #[test]
@@ -1636,17 +1792,20 @@ fn arrows_break_on_chain_gaps_drops_and_duplicates_and_keep_promotions() {
         vec![
             eval_line(&[("e2", "e4")], 50.0),
             eval_line(&[("e2", "e4")], 49.0),
+            eval_line(&[("e2", "e8")], 48.0),
         ],
     )]);
-    assert_eq!(build_eval_arrows(&duplicate, false).len(), 1);
+    assert_eq!(build_eval_arrows(&duplicate, false).len(), 2);
 }
 
 #[test]
-fn arrows_skip_empty_lines_and_use_four_slots() {
+fn arrows_skip_empty_lines_and_pass_larger_slots_through() {
     let engine = BTreeMap::from([(0, vec![clear_line()])]);
     assert_eq!(build_eval_arrows(&engine, false).len(), 0);
     let engines = BTreeMap::from([(4, vec![eval_line(&[("a2", "a3")], 50.0)])]);
-    assert!(build_eval_arrows(&engines, false).is_empty());
+    let arrows = build_eval_arrows(&engines, false);
+    assert_eq!(arrows.len(), 1);
+    assert_eq!(arrows[0].slot, 4);
 }
 
 fn clear_line() -> EvalLine {
@@ -1731,6 +1890,8 @@ struct FakeInner {
     searches: Vec<(PathBuf, SearchRequest)>,
     cancelled: Vec<(PathBuf, Chess)>,
     closes_started: Vec<PathBuf>,
+    created: usize,
+    live: usize,
     dropped: Vec<PathBuf>,
     active: BTreeMap<PathBuf, ActiveFake>,
     next_search: u64,
@@ -1859,6 +2020,11 @@ struct FakeSession {
 
 impl FakeSession {
     fn new(state: Arc<FakeState>, path: PathBuf) -> Self {
+        {
+            let mut inner = state.lock();
+            inner.created += 1;
+            inner.live += 1;
+        }
         let name = path.to_string_lossy().into_owned();
         Self {
             path,
@@ -1970,7 +2136,9 @@ impl EngineSession for FakeSession {
 
 impl Drop for FakeSession {
     fn drop(&mut self) {
-        self.state.lock().dropped.push(self.path.clone());
+        let mut inner = self.state.lock();
+        inner.live = inner.live.saturating_sub(1);
+        inner.dropped.push(self.path.clone());
     }
 }
 
@@ -1981,6 +2149,14 @@ fn launcher(state: &Arc<FakeState>) -> Arc<dyn EngineLauncher> {
 }
 
 fn analysis_with(state: &Arc<FakeState>, configs: Vec<EngineConfig>, position: Chess) -> Analysis {
+    analysis_with_path(state, configs, path_at(position))
+}
+
+fn analysis_with_path(
+    state: &Arc<FakeState>,
+    configs: Vec<EngineConfig>,
+    position: PositionPath,
+) -> Analysis {
     Analysis::new(launcher(state), &Handle::current(), position, configs).unwrap()
 }
 
@@ -2195,7 +2371,7 @@ async fn navigation_reuses_the_process_and_only_searches_the_last_position() {
             .is_some_and(|engine| engine.lines.lines().len() == 1)
     })
     .await;
-    analysis.navigate(other_position());
+    analysis.navigate(path_at(other_position()));
     wait_snapshot(&analysis, |snapshot| snapshot.position == other_position()).await;
     wait_snapshot(&analysis, |snapshot| {
         snapshot
@@ -2209,7 +2385,7 @@ async fn navigation_reuses_the_process_and_only_searches_the_last_position() {
         assert_eq!(inner.cancelled[0].1, start_position());
     }
     advance(40).await;
-    analysis.navigate(third_position());
+    analysis.navigate(path_at(third_position()));
     wait_snapshot(&analysis, |snapshot| snapshot.position == third_position()).await;
     advance(80).await;
     assert_eq!(state.lock().searches.len(), 1);
@@ -2252,7 +2428,7 @@ async fn cached_finished_results_show_at_once_and_skip_searching_again() {
             .is_some_and(|engine| engine.status == EngineStatus::Finished)
     })
     .await;
-    analysis.navigate(other_position());
+    analysis.navigate(path_at(other_position()));
     wait_snapshot(&analysis, |snapshot| snapshot.position == other_position()).await;
     advance(100).await;
     wait_for(&state, |state| {
@@ -2269,7 +2445,7 @@ async fn cached_finished_results_show_at_once_and_skip_searching_again() {
                 .is_some_and(|engine| engine.status == EngineStatus::Finished)
     })
     .await;
-    analysis.navigate(start_position());
+    analysis.navigate(path_at(start_position()));
     wait_snapshot(&analysis, |snapshot| {
         snapshot.position == start_position()
             && snapshot.engine(&id("a")).is_some_and(|engine| {
@@ -2292,11 +2468,11 @@ async fn partial_cache_is_continued_without_shallower_lines() {
     start_engine(&analysis, &state, "a").await;
     state.emit("a", vec![start_line(1, 5, 30)]);
     wait_engine_depth(&analysis, "a", 5).await;
-    analysis.navigate(other_position());
+    analysis.navigate(path_at(other_position()));
     wait_snapshot(&analysis, |snapshot| snapshot.position == other_position()).await;
     advance(100).await;
     wait_request(&state, "a", |request| request.position == other_position()).await;
-    analysis.navigate(start_position());
+    analysis.navigate(path_at(start_position()));
     wait_snapshot(&analysis, |snapshot| snapshot.position == start_position()).await;
     wait_engine_depth(&analysis, "a", 5).await;
     advance(100).await;
@@ -2362,7 +2538,7 @@ async fn retrying_failed_engine_starts_a_fresh_process() {
     enable_engines(&analysis, &state, &["a", "b"]).await;
     state.fail("a", EngineError::Silent);
     wait_engine_status(&analysis, "a", EngineStatus::Failed(EngineError::Silent)).await;
-    analysis.navigate(other_position());
+    analysis.navigate(path_at(other_position()));
     wait_snapshot(&analysis, |snapshot| {
         snapshot.position == other_position()
             && snapshot
@@ -2389,12 +2565,9 @@ async fn retrying_failed_engine_starts_a_fresh_process() {
 
 fn hashed_settings(lines: u16, hash: i64) -> SearchSettings {
     SearchSettings {
-        lines: LineCount::new(lines).unwrap(),
-        limit: AnalysisLimit::Depth(12),
-        options: vec![
-            OptionSetting::new("Threads", SettingValue::Spin(2)),
-            OptionSetting::new("Hash", SettingValue::Spin(hash)),
-        ],
+        lines: MultiPv::new(lines).unwrap(),
+        limit: SearchLimit::Depth(12),
+        options: vec![spin("Threads", 2), spin("Hash", hash)],
     }
 }
 
@@ -2482,9 +2655,9 @@ async fn valid_settings_change_applies_to_running_engine_in_same_process() {
     let analysis = analysis_with(&state, vec![config("a")], start_position());
     start_engine(&analysis, &state, "a").await;
     let settings = SearchSettings {
-        lines: LineCount::new(1).unwrap(),
-        limit: AnalysisLimit::Time(Duration::from_millis(500)),
-        options: vec![OptionSetting::new("Threads", SettingValue::Spin(4))],
+        lines: MultiPv::new(1).unwrap(),
+        limit: SearchLimit::MoveTime(Duration::from_millis(500)),
+        options: vec![spin("Threads", 4)],
     };
     analysis.set_settings(&id("a"), settings.clone()).unwrap();
     wait_engine_settings(&analysis, "a", &settings).await;
@@ -2518,7 +2691,7 @@ async fn positions_without_legal_moves_never_launch_or_search_an_engine() {
     advance(300).await;
     assert!(state.lock().launches.is_empty());
     assert!(state.lock().searches.is_empty());
-    analysis.navigate(start_position());
+    analysis.navigate(path_at(start_position()));
     wait_snapshot(&analysis, |snapshot| snapshot.position == start_position()).await;
     advance(100).await;
     wait_for(&state, |state| {
@@ -2532,7 +2705,7 @@ async fn positions_without_legal_moves_never_launch_or_search_an_engine() {
             .is_some_and(|engine| engine.lines.lines().len() == 1)
     })
     .await;
-    analysis.navigate(stalemate_position());
+    analysis.navigate(path_at(stalemate_position()));
     wait_snapshot(&analysis, |snapshot| {
         snapshot.position == stalemate_position()
             && snapshot.engine(&id("a")).is_some_and(|engine| {
@@ -2576,6 +2749,7 @@ async fn revoking_permission_and_granting_it_back_restarts_with_a_fresh_process(
     advance(1000).await;
     wait_for(&state, |state| state.lock().dropped.contains(&engine_file)).await;
     assert!(state.active_names().is_empty());
+    state.set_script("a", FakeScript::default());
     analysis.set_permission(true);
     wait_engine_status(&analysis, "a", EngineStatus::Starting).await;
     advance(100).await;
@@ -2598,12 +2772,14 @@ async fn dropping_analysis_ends_hanging_processes_in_bounded_time() {
     );
     let analysis = analysis_with(&state, vec![config("a")], start_position());
     start_engine(&analysis, &state, "a").await;
+    let shared = Arc::clone(&analysis.shared);
     let engine_file = PathBuf::from(engine_path("a"));
     drop(analysis);
     settle().await;
     advance(1000).await;
     wait_for(&state, |state| state.lock().dropped.contains(&engine_file)).await;
-    assert!(state.active_names().is_empty());
+    wait_no_actors(&shared).await;
+    assert_no_live(&state);
 }
 
 #[tokio::test(start_paused = true)]
@@ -2628,13 +2804,15 @@ async fn dropping_during_launch_cancels_the_launch_without_a_process() {
     wait_for(&state, |state| state.lock().launches.len() == 1).await;
     let cancel = state.lock().launch_cancels.last().cloned().unwrap();
     assert!(!cancel.is_cancelled());
+    let shared = Arc::clone(&analysis.shared);
     drop(analysis);
     assert!(cancel.is_cancelled());
     settle().await;
     assert_eq!(state.lock().launches.len(), 1);
     assert!(state.lock().dropped.is_empty());
     assert!(state.lock().closes_started.is_empty());
-    assert!(state.active_names().is_empty());
+    wait_no_actors(&shared).await;
+    assert_no_live(&state);
 }
 
 #[tokio::test(start_paused = true)]
@@ -2658,12 +2836,15 @@ async fn dropping_during_configure_bounds_a_hanging_close() {
     .await;
     advance(100).await;
     wait_for(&state, |state| state.lock().configures.len() == 1).await;
+    let shared = Arc::clone(&analysis.shared);
     drop(analysis);
     settle().await;
     let path = PathBuf::from(engine_path("a"));
     wait_for(&state, |state| state.lock().closes_started.contains(&path)).await;
     advance(1000).await;
     wait_for(&state, |state| state.lock().dropped.contains(&path)).await;
+    wait_no_actors(&shared).await;
+    assert_no_live(&state);
 }
 
 #[tokio::test(start_paused = true)]
@@ -2745,7 +2926,7 @@ async fn silent_engine_during_cancel_fails_and_does_not_restart_alone() {
     );
     let analysis = analysis_with(&state, vec![config("a")], start_position());
     start_engine(&analysis, &state, "a").await;
-    analysis.navigate(other_position());
+    analysis.navigate(path_at(other_position()));
     wait_snapshot(&analysis, |snapshot| {
         snapshot.position == other_position()
             && snapshot
@@ -2832,7 +3013,7 @@ async fn changed_waits_without_a_tokio_runtime_context() {
     let mut context = Context::from_waker(&waker);
     let mut changed = Box::pin(analysis.changed());
     assert!(matches!(changed.as_mut().poll(&mut context), Poll::Pending));
-    analysis.navigate(other_position());
+    analysis.navigate(path_at(other_position()));
     let mut ready = false;
     for _ in 0..400 {
         if matches!(changed.as_mut().poll(&mut context), Poll::Ready(())) {
@@ -2844,7 +3025,7 @@ async fn changed_waits_without_a_tokio_runtime_context() {
     assert!(ready);
     let mut next = Box::pin(analysis.changed());
     assert!(matches!(next.as_mut().poll(&mut context), Poll::Pending));
-    analysis.navigate(start_position());
+    analysis.navigate(path_at(start_position()));
     let mut second_ready = false;
     for _ in 0..400 {
         if matches!(next.as_mut().poll(&mut context), Poll::Ready(())) {
@@ -2870,7 +3051,7 @@ async fn public_api_rejects_unknown_engines_and_duplicate_ids() {
     let duplicate = Analysis::new(
         launcher(&state),
         &Handle::current(),
-        start_position(),
+        path_at(start_position()),
         vec![config("a"), config("a")],
     )
     .err();
@@ -2887,12 +3068,12 @@ async fn configurations_serialize_and_plain_value_types_behave() {
     let state = Arc::new(FakeState::default());
     let analysis = analysis_with(&state, vec![config("a"), config("b")], start_position());
     let settings = SearchSettings {
-        lines: LineCount::new(2).unwrap(),
-        limit: AnalysisLimit::Nodes(1_234),
+        lines: MultiPv::new(2).unwrap(),
+        limit: SearchLimit::Nodes(1_234),
         options: vec![
-            OptionSetting::new("Style", SettingValue::Combo("Solid".into())),
-            OptionSetting::new("OwnBook", SettingValue::Check(true)),
-            OptionSetting::new("Path", SettingValue::Text("/tablebase".into())),
+            combo("Style", "Solid"),
+            check("OwnBook", true),
+            text("Path", "/tablebase"),
         ],
     };
     analysis.set_settings(&id("a"), settings.clone()).unwrap();
@@ -2904,23 +3085,22 @@ async fn configurations_serialize_and_plain_value_types_behave() {
     let json = serde_json::to_string(&configurations).unwrap();
     let restored: Vec<EngineConfig> = serde_json::from_str(&json).unwrap();
     assert_eq!(restored, configurations);
-    assert_eq!(LineCount::new(0), None);
-    assert_eq!(LineCount::new(3).unwrap().get(), 3);
+    assert_eq!(MultiPv::new(0), None);
+    assert_eq!(MultiPv::new(3).unwrap().get(), 3);
     assert_eq!(id("x").as_str(), "x");
     assert_eq!(id("x").to_string(), "x");
     assert_eq!(
-        EngineProgram::new("/x"),
-        EngineProgram {
+        EngineBinary::new("/x"),
+        EngineBinary {
             path: PathBuf::from("/x"),
             arguments: Vec::new()
         }
     );
-    assert_eq!(AnalysisLimit::default(), AnalysisLimit::Infinite);
     assert_eq!(
         SearchSettings::default(),
         SearchSettings {
-            lines: LineCount::new(1).unwrap(),
-            limit: AnalysisLimit::Infinite,
+            lines: MultiPv::new(1).unwrap(),
+            limit: SearchLimit::Infinite,
             options: Vec::new()
         }
     );
@@ -2951,15 +3131,15 @@ fn random_name(rng: &mut Rng) -> &'static str {
 }
 
 fn random_settings(rng: &mut Rng) -> SearchSettings {
-    let lines = LineCount::new(if rng.pick(2) == 0 { 1 } else { 2 }).unwrap();
+    let lines = MultiPv::new(if rng.pick(2) == 0 { 1 } else { 2 }).unwrap();
     let limit = match rng.pick(4) {
-        0 => AnalysisLimit::Infinite,
-        1 => AnalysisLimit::Depth(6),
-        2 => AnalysisLimit::Time(Duration::from_millis(50)),
-        _ => AnalysisLimit::Nodes(500),
+        0 => SearchLimit::Infinite,
+        1 => SearchLimit::Depth(6),
+        2 => SearchLimit::MoveTime(Duration::from_millis(50)),
+        _ => SearchLimit::Nodes(500),
     };
     let options = if rng.pick(2) == 0 {
-        vec![OptionSetting::new("Threads", SettingValue::Spin(2))]
+        vec![spin("Threads", 2)]
     } else {
         Vec::new()
     };
@@ -3032,7 +3212,7 @@ async fn random_action(rng: &mut Rng, analysis: &Analysis, state: &FakeState, po
     match rng.pick(8) {
         0 => {
             let position = positions[rng.pick(positions.len())].clone();
-            analysis.navigate(position);
+            analysis.navigate(path_at(position));
         }
         1 => {
             let name = random_name(rng);
@@ -3133,7 +3313,7 @@ async fn random_interleavings_keep_lines_legal_in_the_shown_position() {
 
 #[test]
 fn actor_control_ignores_stale_cancel_finish_and_begin_calls() {
-    let control = super::analyse_control::ActorControl::new();
+    let control = super::send_commands::ActorControl::new();
     assert!(!control.begin(SearchToken(1), Cancel::new()));
     control.set_desired(SearchToken(1));
     assert!(control.is_desired(SearchToken(1)));
@@ -3183,7 +3363,7 @@ fn unknown_engine_commands_and_events_are_ignored() {
         assert!(!decision.apply(Duration::ZERO, event).changed);
     }
     let mut effects = Vec::new();
-    assert!(!decision.reload_engine(&id("missing"), Duration::ZERO, &mut effects));
+    decision.reload_engine(&id("missing"), Duration::ZERO, &mut effects);
     assert!(effects.is_empty());
 }
 
@@ -3211,6 +3391,11 @@ fn mate_scores_flow_through_eval_lines_and_empty_arrow_lists_are_skipped() {
     };
     assert!((EvalLine::from_search_line(&winning).win_chance - 97.544_743_634).abs() < 0.0001);
     assert!((EvalLine::from_search_line(&losing).win_chance - 2.455_256_366).abs() < 0.0001);
+    let zero_mate = SearchLine {
+        score: Score::Mate(0),
+        ..winning
+    };
+    assert!((EvalLine::from_search_line(&zero_mate).win_chance - 2.455_256_366).abs() < 0.0001);
     let empty = BTreeMap::from([(0_usize, Vec::new())]);
     assert!(build_eval_arrows(&empty, false).is_empty());
 }
@@ -3220,12 +3405,12 @@ async fn typed_settings_options_reach_the_engine_configure_call() {
     let state = Arc::new(FakeState::default());
     let analysis = analysis_with(&state, vec![config("a")], start_position());
     let settings = SearchSettings {
-        lines: LineCount::new(1).unwrap(),
-        limit: AnalysisLimit::Infinite,
+        lines: MultiPv::new(1).unwrap(),
+        limit: SearchLimit::Infinite,
         options: vec![
-            OptionSetting::new("OwnBook", SettingValue::Check(true)),
-            OptionSetting::new("Style", SettingValue::Combo("Solid".into())),
-            OptionSetting::new("Path", SettingValue::Text("/tablebase".into())),
+            check("OwnBook", true),
+            combo("Style", "Solid"),
+            text("Path", "/tablebase"),
         ],
     };
     analysis.set_settings(&id("a"), settings.clone()).unwrap();
@@ -3261,7 +3446,7 @@ async fn typed_settings_options_reach_the_engine_configure_call() {
 }
 
 #[test]
-fn arrow_width_boundaries_and_cutoff_are_exact() {
+fn arrow_cutoff_and_relative_loss_are_exact() {
     let engines = BTreeMap::from([(
         0,
         vec![
@@ -3270,11 +3455,358 @@ fn arrow_width_boundaries_and_cutoff_are_exact() {
             eval_line(&[("c2", "c4")], 15.0),
         ],
     )]);
-    let arrows = build_eval_arrows(&engines, false);
-    assert_eq!(arrows[0].line_width, 11.0);
-    assert_eq!(arrows[1].line_width, 7.5);
-    assert_eq!(arrows[2].line_width, 4.0);
-    assert!(!super::build_eval_view::within_arrow_cutoff(20.0, 10.0));
-    assert!(super::build_eval_view::within_arrow_cutoff(20.0, 10.001));
-    assert!(!super::build_eval_view::within_arrow_cutoff(20.0, 9.999));
+    let arrows: Vec<EvalArrow> = build_eval_arrows(&engines, false);
+    assert_eq!(arrows.len(), 3);
+    assert_eq!(arrows[1].win_chance_loss, 2.5);
+    assert_eq!(arrows[2].win_chance_loss, 5.0);
+    assert!(!super::build_arrows::within_arrow_cutoff(20.0, 10.0));
+    assert!(super::build_arrows::within_arrow_cutoff(20.0, 10.001));
+    assert!(!super::build_arrows::within_arrow_cutoff(20.0, 9.999));
+}
+
+#[test]
+fn position_path_validates_moves_and_tracks_repetition_history() {
+    let start = start_position();
+    let empty = path_at(start.clone());
+    let looped = path_with(&start, &["g1f3", "g8f6", "f3g1", "f6g8"]);
+    assert_eq!(looped.position(), empty.position());
+    assert_eq!(looped.history().len(), 4);
+    assert!(empty.history().is_empty());
+    assert_eq!(empty.start(), &start);
+    assert!(empty.moves().is_empty());
+    let duplicate = PositionPath::new(start.clone(), vec![uci_move(&other_position(), "a1a2")]);
+    assert_eq!(duplicate, Err(AnalyseError::IllegalMove));
+    let reset = path_with(
+        &start,
+        &["g1f3", "g8f6", "f3g1", "f6g8", "e2e4", "e7e5", "d2d4"],
+    );
+    let direct = path_with(&start, &["e2e4", "e7e5", "d2d4"]);
+    assert_eq!(reset.position(), direct.position());
+    assert!(reset.history().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn engine_request_carries_the_game_moves_and_cache_distinguishes_history() {
+    let state = Arc::new(FakeState::default());
+    let start = start_position();
+    let direct = path_with(&start, &["e2e4", "e7e5", "g1f3"]);
+    let looped = path_with(
+        &start,
+        &["e2e4", "e7e5", "g1f3", "g8f6", "f3g1", "f6g8", "g1f3"],
+    );
+    let reordered = path_with(
+        &start,
+        &["g1f3", "g8f6", "f3g1", "f6g8", "e2e4", "e7e5", "g1f3"],
+    );
+    let analysis = analysis_with_path(&state, vec![config("a")], direct.clone());
+    start_engine(&analysis, &state, "a").await;
+    {
+        let request = state.active_request("a").unwrap();
+        assert_eq!(request.position, start);
+        assert_eq!(request.moves, direct.moves());
+    }
+    finish_with_line(&analysis, &state, &direct, (5, 20, "b8c6")).await;
+    assert_eq!(looped.position(), direct.position());
+    assert_eq!(reordered.position(), direct.position());
+    analysis.navigate(looped.clone());
+    wait_snapshot(&analysis, |snapshot| {
+        snapshot.position == *direct.position()
+            && snapshot
+                .engine(&id("a"))
+                .is_some_and(|engine| engine.lines.lines().is_empty())
+    })
+    .await;
+    advance(100).await;
+    wait_request(&state, "a", |request| request.moves == looped.moves()).await;
+    finish_with_line(&analysis, &state, &looped, (6, 10, "b8c6")).await;
+    let searches = state.lock().searches.len();
+    analysis.navigate(reordered.clone());
+    wait_snapshot(&analysis, |snapshot| {
+        snapshot.engine(&id("a")).is_some_and(|engine| {
+            engine
+                .lines
+                .lines()
+                .first()
+                .is_some_and(|line| line.depth == 5)
+        })
+    })
+    .await;
+    advance(200).await;
+    assert_eq!(state.lock().searches.len(), searches);
+    assert_eq!(state.lock().launches.len(), 1);
+}
+
+async fn finish_with_line(
+    analysis: &Analysis,
+    state: &FakeState,
+    path: &PositionPath,
+    line: (u32, i32, &str),
+) {
+    let (depth, cp, token) = line;
+    state.emit(
+        "a",
+        vec![line_in(path.position(), (1, depth, cp), &[token])],
+    );
+    wait_engine_depth(analysis, "a", depth).await;
+    state.finish("a");
+    wait_engine_status(analysis, "a", EngineStatus::Finished).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn five_hundred_position_changes_in_a_second_start_one_search_on_one_process() {
+    let state = Arc::new(FakeState::default());
+    let analysis = analysis_with(&state, vec![config("a")], start_position());
+    analysis.set_engine_enabled(&id("a"), true).unwrap();
+    wait_snapshot(&analysis, |snapshot| {
+        snapshot
+            .engine(&id("a"))
+            .is_some_and(|engine| engine.enabled)
+    })
+    .await;
+    for index in 0..500_u32 {
+        let position = if index % 2 == 0 {
+            other_position()
+        } else {
+            third_position()
+        };
+        analysis.navigate(path_at(position.clone()));
+        wait_snapshot(&analysis, |snapshot| snapshot.position == position).await;
+        advance(2).await;
+    }
+    assert!(state.active_names().is_empty());
+    assert!(state.lock().searches.is_empty());
+    advance(100).await;
+    wait_for(&state, |state| state.active_names().len() == 1).await;
+    assert_eq!(state.lock().searches.len(), 1);
+    assert_eq!(state.lock().launches.len(), 1);
+    let shared = Arc::clone(&analysis.shared);
+    drop(analysis);
+    settle().await;
+    wait_no_actors(&shared).await;
+    assert_no_live(&state);
+}
+
+#[tokio::test(start_paused = true)]
+async fn crashing_at_every_start_never_loops_and_retries_only_when_asked() {
+    let state = Arc::new(FakeState::default());
+    state.set_script(
+        "a",
+        FakeScript {
+            launch_fault: Some(FakeFault::Crashed),
+            ..FakeScript::default()
+        },
+    );
+    let analysis = analysis_with(&state, vec![config("a")], start_position());
+    analysis.set_engine_enabled(&id("a"), true).unwrap();
+    wait_snapshot(&analysis, |snapshot| {
+        snapshot
+            .engine(&id("a"))
+            .is_some_and(|engine| engine.enabled)
+    })
+    .await;
+    advance(100).await;
+    wait_engine_status(
+        &analysis,
+        "a",
+        EngineStatus::Failed(EngineError::Crashed {
+            stderr: vec!["err".into()],
+            stdout: vec!["out".into()],
+        }),
+    )
+    .await;
+    for attempt in 2..=5 {
+        analysis.set_engine_enabled(&id("a"), true).unwrap();
+        wait_engine_status(&analysis, "a", EngineStatus::Starting).await;
+        advance(100).await;
+        wait_for(&state, |state| state.lock().launches.len() == attempt).await;
+        wait_snapshot(&analysis, |snapshot| {
+            snapshot
+                .engine(&id("a"))
+                .is_some_and(|engine| matches!(engine.status, EngineStatus::Failed(_)))
+        })
+        .await;
+    }
+    advance(500).await;
+    assert_eq!(state.lock().launches.len(), 5);
+    assert!(state.lock().searches.is_empty());
+    let shared = Arc::clone(&analysis.shared);
+    drop(analysis);
+    settle().await;
+    wait_no_actors(&shared).await;
+    assert_no_live(&state);
+}
+
+#[tokio::test(start_paused = true)]
+async fn engine_removed_from_disk_keeps_running_until_a_retry_fails() {
+    let state = Arc::new(FakeState::default());
+    let analysis = analysis_with(&state, vec![config("a")], start_position());
+    start_engine(&analysis, &state, "a").await;
+    state.emit("a", vec![start_line(1, 5, 10)]);
+    wait_engine_depth(&analysis, "a", 5).await;
+    state.set_script(
+        "a",
+        FakeScript {
+            launch_fault: Some(FakeFault::NotFound),
+            ..FakeScript::default()
+        },
+    );
+    analysis.navigate(path_at(other_position()));
+    wait_snapshot(&analysis, |snapshot| snapshot.position == other_position()).await;
+    advance(100).await;
+    wait_request(&state, "a", |request| request.position == other_position()).await;
+    assert_eq!(state.lock().launches.len(), 1);
+    assert_eq!(state.lock().created, 1);
+    state.fail("a", EngineError::Silent);
+    wait_engine_status(&analysis, "a", EngineStatus::Failed(EngineError::Silent)).await;
+    wait_dropped(&state, "a").await;
+    analysis.set_engine_enabled(&id("a"), true).unwrap();
+    wait_engine_status(&analysis, "a", EngineStatus::Starting).await;
+    advance(100).await;
+    wait_for(&state, |state| state.lock().launches.len() == 2).await;
+    wait_engine_status(
+        &analysis,
+        "a",
+        EngineStatus::Failed(EngineError::NotFound(PathBuf::from(engine_path("a")))),
+    )
+    .await;
+    assert!(state.active_names().is_empty());
+    let shared = Arc::clone(&analysis.shared);
+    drop(analysis);
+    settle().await;
+    wait_no_actors(&shared).await;
+    assert_no_live(&state);
+}
+
+#[tokio::test(start_paused = true)]
+async fn withdrawing_permission_during_launch_cancels_it_and_granting_restarts() {
+    let state = Arc::new(FakeState::default());
+    state.set_script(
+        "a",
+        FakeScript {
+            launch_waits_cancel: true,
+            ..FakeScript::default()
+        },
+    );
+    let analysis = analysis_with(&state, vec![config("a")], start_position());
+    analysis.set_engine_enabled(&id("a"), true).unwrap();
+    wait_snapshot(&analysis, |snapshot| {
+        snapshot
+            .engine(&id("a"))
+            .is_some_and(|engine| engine.enabled)
+    })
+    .await;
+    advance(100).await;
+    wait_for(&state, |state| state.lock().launches.len() == 1).await;
+    let cancel = state.lock().launch_cancels[0].clone();
+    analysis.set_permission(false);
+    wait_snapshot(&analysis, |snapshot| {
+        !snapshot.allowed
+            && snapshot
+                .engine(&id("a"))
+                .is_some_and(|engine| engine.status == EngineStatus::Off)
+    })
+    .await;
+    assert!(cancel.is_cancelled());
+    assert!(state.active_names().is_empty());
+    state.set_script("a", FakeScript::default());
+    analysis.set_permission(true);
+    wait_engine_status(&analysis, "a", EngineStatus::Starting).await;
+    advance(100).await;
+    wait_for(&state, |state| state.lock().launches.len() == 2).await;
+    wait_for(&state, |state| {
+        state.active_names().iter().any(|name| name == "a")
+    })
+    .await;
+    let shared = Arc::clone(&analysis.shared);
+    drop(analysis);
+    settle().await;
+    wait_no_actors(&shared).await;
+    assert_no_live(&state);
+}
+
+#[tokio::test(start_paused = true)]
+async fn closing_the_tab_during_search_ends_process_and_actor() {
+    let state = Arc::new(FakeState::default());
+    let analysis = analysis_with(&state, vec![config("a")], start_position());
+    start_engine(&analysis, &state, "a").await;
+    assert_eq!(state.lock().live, 1);
+    let shared = Arc::clone(&analysis.shared);
+    drop(analysis);
+    settle().await;
+    wait_no_actors(&shared).await;
+    assert_no_live(&state);
+    assert_eq!(state.lock().launches.len(), 1);
+}
+
+fn step_settings(index: u32) -> SearchSettings {
+    SearchSettings {
+        lines: MultiPv::new(if index.is_multiple_of(2) { 1 } else { 2 }).unwrap(),
+        limit: SearchLimit::Depth(10 + index),
+        options: vec![spin("Threads", i64::from(index + 1))],
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn fifty_quick_settings_changes_apply_only_the_last_one() {
+    let state = Arc::new(FakeState::default());
+    let analysis = analysis_with(&state, vec![config("a")], start_position());
+    start_engine(&analysis, &state, "a").await;
+    for index in 0..50_u32 {
+        let settings = step_settings(index);
+        analysis.set_settings(&id("a"), settings.clone()).unwrap();
+        wait_engine_settings(&analysis, "a", &settings).await;
+        advance(1).await;
+    }
+    let last = step_settings(49);
+    advance(100).await;
+    wait_request(&state, "a", |request| {
+        request.limit == last.limit && request.multipv == last.lines
+    })
+    .await;
+    assert_eq!(state.lock().launches.len(), 1);
+    assert_eq!(state.lock().searches.len(), 2);
+    let configured = state
+        .lock()
+        .configures
+        .iter()
+        .any(|(path, options)| has_engine_name(path, "a") && options == &last.options);
+    assert!(configured);
+    let shared = Arc::clone(&analysis.shared);
+    drop(analysis);
+    settle().await;
+    wait_no_actors(&shared).await;
+    assert_no_live(&state);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_same_engine_in_two_tabs_has_two_independent_processes() {
+    let first_state = Arc::new(FakeState::default());
+    let second_state = Arc::new(FakeState::default());
+    let first = analysis_with(&first_state, vec![config("a")], start_position());
+    let second = analysis_with(&second_state, vec![config("a")], start_position());
+    start_engine(&first, &first_state, "a").await;
+    start_engine(&second, &second_state, "a").await;
+    assert_eq!(first_state.lock().live, 1);
+    assert_eq!(second_state.lock().live, 1);
+    first.toggle_engine(&id("a")).unwrap();
+    wait_engine_status(&first, "a", EngineStatus::Off).await;
+    wait_dropped(&first_state, "a").await;
+    assert_no_live(&first_state);
+    assert_eq!(second_state.lock().live, 1);
+    assert_eq!(second_state.lock().launches.len(), 1);
+    wait_snapshot(&second, |snapshot| {
+        snapshot
+            .engine(&id("a"))
+            .is_some_and(|engine| engine.status == EngineStatus::Running)
+    })
+    .await;
+    let first_shared = Arc::clone(&first.shared);
+    let second_shared = Arc::clone(&second.shared);
+    drop(first);
+    drop(second);
+    settle().await;
+    wait_no_actors(&first_shared).await;
+    wait_no_actors(&second_shared).await;
+    assert_no_live(&first_state);
+    assert_no_live(&second_state);
 }

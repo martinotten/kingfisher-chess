@@ -3,24 +3,23 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use shakmaty::Chess;
-
-use super::super::analyse_control::{Effect, StartSearchEffect};
-use super::super::describe_analysis::EngineStatus;
+use super::super::publish_analysis::{EngineId, EngineStatus, PositionPath, SearchSettings};
+use super::super::send_commands::{Effect, StartSearchEffect};
 use super::{ActiveSearch, Decision, EngineState, Outcome};
+use crate::run_engine::EngineBinary;
 
 struct TickContext {
     at: Duration,
     legal: bool,
     allowed: bool,
-    position: Chess,
+    position: PositionPath,
 }
 
 struct PlannedStart {
     index: usize,
-    engine: super::super::describe_analysis::EngineId,
-    settings: super::super::describe_analysis::SearchSettings,
-    program: super::super::describe_analysis::EngineProgram,
+    engine: EngineId,
+    settings: SearchSettings,
+    binary: EngineBinary,
 }
 
 impl Decision {
@@ -51,7 +50,7 @@ impl Decision {
                 index,
                 engine: engine.config.id.clone(),
                 settings: engine.config.settings.clone(),
-                program: engine.config.program.clone(),
+                binary: engine.config.binary.clone(),
             });
         }
         starts
@@ -66,13 +65,14 @@ impl Decision {
         let mut active = BTreeMap::new();
         for start in starts {
             let token = self.next_token();
-            let request = start.settings.search_request(&context.position);
-            let options = start.settings.option_values();
+            let request = context.position.search_request(&start.settings);
+            let options = start.settings.options.clone();
             active.insert(
                 start.index,
                 ActiveSearch {
                     token,
-                    position: context.position.clone(),
+                    position: context.position.position().clone(),
+                    history: context.position.history().to_vec(),
                     settings: start.settings,
                 },
             );
@@ -80,7 +80,7 @@ impl Decision {
                 .push(Effect::StartSearch(Box::new(StartSearchEffect {
                     engine: start.engine,
                     token,
-                    program: start.program,
+                    binary: start.binary,
                     request,
                     options,
                 })));

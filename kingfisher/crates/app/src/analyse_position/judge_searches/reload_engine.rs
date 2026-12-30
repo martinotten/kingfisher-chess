@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
-use super::super::analyse_control::Effect;
-use super::super::describe_analysis::{EngineId, EngineStatus};
-use super::super::store_cache::CacheEntry;
+use super::super::publish_analysis::{EngineId, EngineStatus};
+use super::super::send_commands::Effect;
+use super::super::store_results::CacheEntry;
 use super::{Decision, EngineState, NAVIGATION_DELAY};
 
 struct ReloadMode {
@@ -16,14 +16,9 @@ struct ReloadMode {
 impl Decision {
     /// Cancels old work, loads cached lines for the shown key and schedules a
     /// fresh search when one is needed. A failed engine stays failed.
-    pub(crate) fn reload_engine(
-        &mut self,
-        id: &EngineId,
-        at: Duration,
-        effects: &mut Vec<Effect>,
-    ) -> bool {
+    pub(crate) fn reload_engine(&mut self, id: &EngineId, at: Duration, effects: &mut Vec<Effect>) {
         let Some(index) = self.engine_index(id) else {
-            return false;
+            return;
         };
         let Some((mode, settings)) = self.engines.get(index).map(|engine| {
             let mode = ReloadMode {
@@ -33,32 +28,27 @@ impl Decision {
             };
             (mode, engine.config.settings.clone())
         }) else {
-            return false;
+            return;
         };
         let mut cached = mode
             .legal
             .then(|| self.cache_entry(id, &settings))
             .flatten();
-        let mut changed = false;
         for engine in &mut self.engines {
             if engine.config.id != *id {
                 continue;
             }
-            let old_shown = std::mem::take(&mut engine.shown_lines);
             clear_pending(engine, id, effects);
             let (new_status, start) = apply_cached(engine, cached.take(), &mode);
             if start {
                 engine.pending_start = Some(at.saturating_add(NAVIGATION_DELAY));
             }
-            changed |= engine.shown_lines != old_shown;
             if let Some(status) = new_status
                 && engine.status != status
             {
                 engine.status = status;
-                changed = true;
             }
         }
-        changed
     }
 }
 
@@ -74,6 +64,7 @@ fn clear_pending(engine: &mut EngineState, id: &EngineId, effects: &mut Vec<Effe
         });
     }
     engine.known.clear();
+    engine.shown_lines.clear();
 }
 
 fn apply_cached(

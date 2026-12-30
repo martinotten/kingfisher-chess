@@ -9,13 +9,13 @@ mod run_timers;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use shakmaty::{Chess, Position};
+use shakmaty::{Chess, Move, Position};
 
 use crate::run_engine::SearchLine;
 
-use super::analyse_control::{Effect, Event, SearchToken};
-use super::describe_analysis::{EngineConfig, EngineId, EngineStatus, SearchSettings};
-use super::store_cache::{CacheEntry, CacheKey, ResultCache};
+use super::publish_analysis::{EngineConfig, EngineId, EngineStatus, PositionPath, SearchSettings};
+use super::send_commands::{Effect, Event, SearchToken};
+use super::store_results::{CacheEntry, CacheKey, ResultCache};
 
 pub(super) const NAVIGATION_DELAY: Duration = Duration::from_millis(100);
 pub(super) const UPDATE_INTERVAL: Duration = Duration::from_millis(100);
@@ -23,6 +23,7 @@ pub(super) const UPDATE_INTERVAL: Duration = Duration::from_millis(100);
 pub(super) struct ActiveSearch {
     pub(super) token: SearchToken,
     pub(super) position: Chess,
+    pub(super) history: Vec<Move>,
     pub(super) settings: SearchSettings,
 }
 
@@ -64,14 +65,14 @@ pub(super) struct Outcome {
 
 pub(super) struct Decision {
     pub(super) engines: Vec<EngineState>,
-    pub(super) shown: Chess,
+    pub(super) shown: PositionPath,
     pub(super) allowed: bool,
     pub(super) cache: ResultCache,
     pub(super) next_token: u64,
 }
 
 impl Decision {
-    pub(super) fn new(position: Chess, configs: Vec<EngineConfig>) -> Self {
+    pub(super) fn new(position: PositionPath, configs: Vec<EngineConfig>) -> Self {
         Self {
             engines: configs.into_iter().map(EngineState::new).collect(),
             shown: position,
@@ -129,12 +130,13 @@ impl Decision {
     }
 
     pub(super) fn has_legal_moves(&self) -> bool {
-        !self.shown.legal_moves().is_empty()
+        !self.shown.position().legal_moves().is_empty()
     }
 
     pub(super) fn cache_key(&self, id: &EngineId, settings: &SearchSettings) -> CacheKey {
         CacheKey {
-            position: self.shown.clone(),
+            position: self.shown.position().clone(),
+            history: self.shown.history().to_vec(),
             engine: id.clone(),
             settings: settings.clone(),
         }
