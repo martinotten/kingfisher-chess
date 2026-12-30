@@ -9,6 +9,8 @@ pub mod enter_move;
 pub mod enter_text;
 pub mod open_game;
 pub mod open_window;
+pub mod practice_openings;
 pub mod report_problem;
+pub mod review_game;
 pub mod save_game;
 pub mod translate_text;

@@ -6,8 +6,8 @@ use kingfisher_domain::edit_tree::{Applied, Edit, Editor, Revision};
 use kingfisher_domain::game_tree::{Glyph, NodeId};
 use kingfisher_domain::position_score::Score;
 use kingfisher_domain::rate_moves::{
-    Accuracy, Centipawns, ChartMode, ChartSeries, GamePhase, GameRating, MoveQuality, RatedMove,
-    build_chart_series,
+    Accuracy, Centipawns, ChartMode, ChartSeries, GamePhase, GamePhases, GameRating, MoveQuality,
+    RatedMove, build_chart_series,
 };
 use shakmaty::Color;
 
@@ -100,6 +100,30 @@ pub struct GameReport {
 }
 
 impl GameReport {
+    /// Creates an empty report for a tree revision.
+    pub fn empty(revision: Revision) -> Self {
+        Self {
+            revision,
+            rating: GameRating::default(),
+            phases: Vec::new(),
+            chart: ChartSeries {
+                mode: ChartMode::Cp,
+                points: Vec::new(),
+                phases: GamePhases::default(),
+                gradient_offset: 0.0,
+            },
+            opening_left: None,
+            moves: Vec::new(),
+            edits: Vec::new(),
+        }
+    }
+
+    /// Attaches report edits to the report.
+    pub fn with_edits(mut self, edits: Vec<Edit>) -> Self {
+        self.edits = edits;
+        self
+    }
+
     /// The edits that write the report into the game.
     pub fn edits(&self) -> &[Edit] {
         &self.edits
