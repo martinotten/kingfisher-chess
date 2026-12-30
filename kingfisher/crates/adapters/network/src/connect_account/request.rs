@@ -25,10 +25,7 @@ impl AccountHttp for ConnectAccountClient {
         let http = self.http.clone();
         Box::pin(async move {
             let outgoing = authorized_get(&request.url, request.token.as_ref(), "application/json");
-            let response = http
-                .send(outgoing, &cancel)
-                .await
-                .map_err(|error| map_error(&error))?;
+            let response = http.send(outgoing, &cancel).await?;
             parse_profile(
                 request.provider,
                 response.body(),
@@ -55,10 +52,7 @@ impl AccountHttp for ConnectAccountClient {
                 .header("Accept", "application/json")
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .body(form);
-            let response = http
-                .send(outgoing, &cancel)
-                .await
-                .map_err(|error| map_error(&error))?;
+            let response = http.send(outgoing, &cancel).await?;
             parse_access_token(response.body())
         })
     }
@@ -77,9 +71,7 @@ impl AccountHttp for ConnectAccountClient {
             let outgoing = Request::delete(request.url)
                 .header("Accept", "application/json")
                 .header("Authorization", authorization);
-            http.send(outgoing, &cancel)
-                .await
-                .map_err(|error| map_error(&error))?;
+            http.send(outgoing, &cancel).await?;
             Ok(())
         })
     }
@@ -92,10 +84,7 @@ impl AccountHttp for ConnectAccountClient {
         let http = self.http.clone();
         Box::pin(async move {
             let outgoing = Request::get(request.url).header("Accept", "application/json");
-            let response = http
-                .send(outgoing, &cancel)
-                .await
-                .map_err(|error| map_error(&error))?;
+            let response = http.send(outgoing, &cancel).await?;
             parse_archives(response.body())
         })
     }
@@ -108,10 +97,7 @@ impl AccountHttp for ConnectAccountClient {
         let http = self.http.clone();
         Box::pin(async move {
             let outgoing = Request::get(request.url).header("Accept", "application/json");
-            let response = http
-                .send(outgoing, &cancel)
-                .await
-                .map_err(|error| map_error(&error))?;
+            let response = http.send(outgoing, &cancel).await?;
             parse_chess_com_games(response.body())
         })
     }
@@ -128,7 +114,8 @@ impl AccountHttp for ConnectAccountClient {
                 &request.url,
                 request.token.as_ref(),
                 "application/x-chess-pgn",
-            );
+            )
+            .max_bytes(u64::MAX);
             let mut sink_error = None;
             let result = http
                 .stream(outgoing, &cancel, &mut |_, chunk| match sink.write(chunk) {
@@ -142,7 +129,7 @@ impl AccountHttp for ConnectAccountClient {
             if let Some(error) = sink_error {
                 return Err(error);
             }
-            result.map_err(|error| map_error(&error))
+            result.map_err(AccountError::from)
         })
     }
 }
@@ -153,19 +140,4 @@ fn authorized_get(url: &str, token: Option<&AccessToken>, accept: &str) -> Reque
         request = request.header("Authorization", authorization);
     }
     request
-}
-
-pub(crate) fn map_error(error: &RequestError) -> AccountError {
-    match error {
-        RequestError::NotAllowed => AccountError::NotAllowed,
-        RequestError::Offline => AccountError::Offline,
-        RequestError::TimedOut => AccountError::TimedOut,
-        RequestError::RateLimited { retry_after } => AccountError::RateLimited {
-            retry_after: *retry_after,
-        },
-        RequestError::Status(status) => AccountError::Status { status: *status },
-        RequestError::TooLarge => AccountError::TooLarge,
-        RequestError::Cancelled => AccountError::Cancelled,
-        RequestError::Malformed => AccountError::Malformed,
-    }
 }

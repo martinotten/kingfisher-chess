@@ -9,13 +9,12 @@ use kingfisher_app::install_engine::{
 };
 use kingfisher_app::run_jobs::Cancel;
 
-use crate::allow_network::{HttpClient, Request, RequestError};
+use crate::allow_network::{HttpClient, Request};
 
 #[cfg(test)]
 mod tests;
 
 const MAX_CATALOG_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_ARCHIVE_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Engine catalogue transport backed by the shared HTTP client.
 pub struct EngineClient {
@@ -40,10 +39,7 @@ impl EngineHttp for EngineClient {
             let outgoing = Request::get(request.url)
                 .header("Accept", "application/json")
                 .max_bytes(MAX_CATALOG_BYTES);
-            let response = http
-                .send(outgoing, &cancel)
-                .await
-                .map_err(|error| map_error(&error))?;
+            let response = http.send(outgoing, &cancel).await?;
             Ok(response.body().to_vec())
         })
     }
@@ -58,36 +54,21 @@ impl EngineHttp for EngineClient {
         Box::pin(async move {
             let outgoing = Request::get(request.url)
                 .header("Accept", "application/octet-stream")
-                .max_bytes(MAX_ARCHIVE_BYTES);
+                .max_bytes(u64::MAX);
             let mut sink_error = None;
             let result = http
                 .stream(outgoing, &cancel, &mut |_, chunk| match sink.write(chunk) {
                     Ok(()) => Ok(()),
                     Err(error) => {
                         sink_error = Some(error);
-                        Err(RequestError::Cancelled)
+                        Err(kingfisher_app::allow_network::RequestError::Cancelled)
                     }
                 })
                 .await;
             if let Some(error) = sink_error {
                 return Err(error);
             }
-            result.map_err(|error| map_error(&error))
+            result.map_err(EngineError::from)
         })
-    }
-}
-
-fn map_error(error: &RequestError) -> EngineError {
-    match error {
-        RequestError::NotAllowed => EngineError::NotAllowed,
-        RequestError::Offline => EngineError::Offline,
-        RequestError::TimedOut => EngineError::TimedOut,
-        RequestError::RateLimited { retry_after } => EngineError::RateLimited {
-            retry_after: *retry_after,
-        },
-        RequestError::Status(status) => EngineError::Status { status: *status },
-        RequestError::TooLarge => EngineError::TooLarge,
-        RequestError::Cancelled => EngineError::Cancelled,
-        RequestError::Malformed => EngineError::Malformed,
     }
 }

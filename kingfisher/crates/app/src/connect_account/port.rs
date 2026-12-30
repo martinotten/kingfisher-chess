@@ -101,39 +101,105 @@ impl fmt::Debug for AccessToken {
 }
 
 /// Persists access tokens in the system key store.
+///
+/// Calls may block on a system dialog, so adapters run them on a blocking pool.
 pub trait TokenVault: Send + Sync {
     /// Stores a token and reports whether it was persisted.
-    fn save(&self, key: &AccountKey, token: &AccessToken) -> TokenStorage;
+    fn save(
+        &self,
+        key: AccountKey,
+        token: AccessToken,
+    ) -> BoxFuture<'static, Result<TokenStorage, AccountError>>;
 
     /// Loads a stored token, if any.
-    fn load(&self, key: &AccountKey) -> Option<AccessToken>;
+    fn load(
+        &self,
+        key: AccountKey,
+    ) -> BoxFuture<'static, Result<Option<AccessToken>, AccountError>>;
 
     /// Removes a stored token, if any.
-    fn delete(&self, key: &AccountKey);
+    fn delete(&self, key: AccountKey) -> BoxFuture<'static, Result<(), AccountError>>;
 }
 
 /// A PGN chunk target supplied by the caller.
 pub trait PgnSink: Send + Sync {
-    /// Writes a piece of PGN text or separates games.
+    /// Writes one complete PGN game or its separating text.
     fn write(&self, chunk: &[u8]) -> Result<(), AccountError>;
 
     /// Records that every game up to `cursor` has been written.
     fn checkpoint(&self, cursor: DownloadCursor) -> Result<(), AccountError>;
 }
 
-/// Seconds since the Unix epoch of the last downloaded game.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct DownloadCursor(u64);
+/// Progress marker of the last downloaded game, in milliseconds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadCursor {
+    milliseconds: u64,
+    game_id: Option<String>,
+}
 
 impl DownloadCursor {
-    /// Creates a cursor from Unix seconds.
-    pub fn new(seconds: u64) -> Self {
-        Self(seconds)
+    /// Creates a cursor from Unix milliseconds.
+    pub fn new(milliseconds: u64) -> Self {
+        Self {
+            milliseconds,
+            game_id: None,
+        }
     }
 
-    /// Returns the number of seconds since the Unix epoch.
-    pub fn seconds(self) -> u64 {
-        self.0
+    /// Attaches the identifier of the last game at this cursor.
+    pub fn with_game_id(mut self, game_id: impl Into<String>) -> Self {
+        self.game_id = Some(game_id.into());
+        self
+    }
+
+    /// Returns Unix milliseconds since the epoch.
+    pub fn milliseconds(&self) -> u64 {
+        self.milliseconds
+    }
+
+    /// Returns the identifier of the last downloaded game, when known.
+    pub fn game_id(&self) -> Option<&str> {
+        self.game_id.as_deref()
+    }
+}
+
+/// Filters for the Lichess games export; default requests all games.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GameFilter {
+    /// Only rated (`true`) or casual (`false`) games.
+    pub rated: Option<bool>,
+    /// Only games in these performance categories.
+    pub perf_types: Option<Vec<PerfType>>,
+}
+
+/// Performance category filter of the Lichess export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PerfType {
+    /// Ultra bullet.
+    UltraBullet,
+    /// Bullet.
+    Bullet,
+    /// Blitz.
+    Blitz,
+    /// Rapid.
+    Rapid,
+    /// Classical.
+    Classical,
+    /// Correspondence.
+    Correspondence,
+}
+
+impl PerfType {
+    /// Returns the API spelling of the category.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UltraBullet => "ultraBullet",
+            Self::Bullet => "bullet",
+            Self::Blitz => "blitz",
+            Self::Rapid => "rapid",
+            Self::Classical => "classical",
+            Self::Correspondence => "correspondence",
+        }
     }
 }
 
@@ -210,6 +276,34 @@ pub struct LichessGamesRequest {
     pub token: Option<AccessToken>,
 }
 
+/// Translated text shown on the browser callback page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallbackPage {
+    /// Text shown when sign-in succeeded.
+    pub success: String,
+    /// Text shown when sign-in failed or was denied.
+    pub failure: String,
+}
+
+impl CallbackPage {
+    /// Creates callback page texts.
+    pub fn new(success: impl Into<String>, failure: impl Into<String>) -> Self {
+        Self {
+            success: success.into(),
+            failure: failure.into(),
+        }
+    }
+}
+
+/// Expected state and page text for one callback wait.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallbackRequest {
+    /// State value generated for this sign-in attempt.
+    pub expected_state: String,
+    /// Translated text shown in the browser.
+    pub page: CallbackPage,
+}
+
 /// Values sent by the OAuth loopback callback.
 #[derive(Clone, PartialEq, Eq)]
 pub struct CallbackParams {
@@ -234,9 +328,10 @@ pub trait OAuthCallback: Send {
     /// Returns the redirect URI pointing at the bound port.
     fn redirect_uri(&self) -> &str;
 
-    /// Waits for the callback and returns its parameters.
+    /// Waits for the matching callback and returns its parameters.
     fn wait(
         self: Box<Self>,
+        request: CallbackRequest,
         cancel: Cancel,
     ) -> BoxFuture<'static, Result<CallbackParams, AccountError>>;
 }

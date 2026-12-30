@@ -3,7 +3,7 @@
 use url::form_urlencoded::Serializer;
 
 use super::error::AccountError;
-use super::port::DownloadCursor;
+use super::port::{DownloadCursor, GameFilter};
 
 /// Lichess OAuth client id.
 pub const LICHESS_CLIENT_ID: &str = "io.github.martinotten.kingfisher-chess";
@@ -28,6 +28,9 @@ pub const LICHESS_GAMES_BASE_URL: &str = "https://lichess.org/api/games/user/";
 
 /// Base URL of Chess.com player statistics.
 pub const CHESS_COM_STATS_BASE_URL: &str = "https://api.chess.com/pub/player/";
+
+/// Smallest `since` value accepted by the Lichess games export.
+pub const MIN_LICHESS_SINCE_MS: u64 = 1_356_998_400_070;
 
 /// Checks an account name and returns it unchanged.
 pub fn validate_username(username: &str) -> Result<&str, AccountError> {
@@ -61,19 +64,33 @@ pub fn chess_com_archives_url(username: &str) -> Result<String, AccountError> {
     Ok(format!("{CHESS_COM_STATS_BASE_URL}{lower}/games/archives"))
 }
 
-/// Returns the Lichess games export URL, optionally starting at a cursor.
+/// Returns the Lichess games export URL with optional cursor and filters.
 pub fn lichess_games_url(
     username: &str,
-    since: Option<DownloadCursor>,
+    since: Option<&DownloadCursor>,
+    filter: &GameFilter,
 ) -> Result<String, AccountError> {
     let name = validate_username(username)?;
-    let mut url = format!(
-        "{LICHESS_GAMES_BASE_URL}{name}?perfType=ultraBullet,bullet,blitz,rapid,classical,correspondence&rated=true&sort=dateAsc"
-    );
-    if let Some(cursor) = since.filter(|cursor| cursor.seconds() != 0) {
-        url.push_str(&format!("&since={}", cursor.seconds()));
+    let mut serializer = Serializer::new(String::new());
+    serializer.append_pair("sort", "dateAsc");
+    if let Some(cursor) = since.filter(|cursor| cursor.milliseconds() >= MIN_LICHESS_SINCE_MS) {
+        serializer.append_pair("since", &cursor.milliseconds().to_string());
     }
-    Ok(url)
+    if let Some(rated) = filter.rated {
+        serializer.append_pair("rated", if rated { "true" } else { "false" });
+    }
+    if let Some(perf_types) = filter.perf_types.as_ref().filter(|list| !list.is_empty()) {
+        let joined = perf_types
+            .iter()
+            .map(|perf| perf.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        serializer.append_pair("perfType", &joined);
+    }
+    Ok(format!(
+        "{LICHESS_GAMES_BASE_URL}{name}?{}",
+        serializer.finish()
+    ))
 }
 
 /// Builds the Lichess authorization URL with PKCE and a state value.

@@ -28,6 +28,8 @@ pub(crate) struct Reply {
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    chunks: Vec<Vec<u8>>,
+    gap: Option<Duration>,
     hang: bool,
 }
 
@@ -38,6 +40,8 @@ impl Reply {
             status: 200,
             headers: Vec::new(),
             body: body.into(),
+            chunks: Vec::new(),
+            gap: None,
             hang: false,
         }
     }
@@ -48,6 +52,8 @@ impl Reply {
             status,
             headers: Vec::new(),
             body: Vec::new(),
+            chunks: Vec::new(),
+            gap: None,
             hang: false,
         }
     }
@@ -64,12 +70,26 @@ impl Reply {
         self
     }
 
+    /// Streams chunks separated by `gap` seconds instead of one body write.
+    pub(crate) fn chunks(chunks: Vec<Vec<u8>>, gap: Duration) -> Self {
+        Self {
+            status: 200,
+            headers: Vec::new(),
+            body: Vec::new(),
+            chunks,
+            gap: Some(gap),
+            hang: false,
+        }
+    }
+
     /// Accepts the request and never answers.
     pub(crate) fn hang() -> Self {
         Self {
             status: 200,
             headers: Vec::new(),
             body: Vec::new(),
+            chunks: Vec::new(),
+            gap: None,
             hang: true,
         }
     }
@@ -297,12 +317,33 @@ async fn wait_for_close(stream: &mut TcpStream) {
     }
 }
 
+async fn write_chunks(
+    stream: &mut TcpStream,
+    chunks: &[Vec<u8>],
+    gap: Option<Duration>,
+) -> Result<(), std::io::Error> {
+    for (index, chunk) in chunks.iter().enumerate() {
+        stream.write_all(chunk).await?;
+        stream.flush().await?;
+        if index + 1 < chunks.len()
+            && let Some(gap) = gap
+        {
+            tokio::time::sleep(gap).await;
+        }
+    }
+    Ok(())
+}
+
 async fn write_reply(stream: &mut TcpStream, reply: Reply) {
     let reason = if reply.status < 300 { "OK" } else { "Status" };
-    let mut head = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n",
-        reply.status,
+    let body_len = if reply.chunks.is_empty() {
         reply.body.len()
+    } else {
+        reply.chunks.iter().map(Vec::len).sum::<usize>()
+    };
+    let mut head = format!(
+        "HTTP/1.1 {} {reason}\r\nContent-Length: {body_len}\r\nConnection: close\r\n",
+        reply.status
     );
     for (name, value) in &reply.headers {
         head.push_str(&format!("{name}: {value}\r\n"));
@@ -310,7 +351,11 @@ async fn write_reply(stream: &mut TcpStream, reply: Reply) {
     head.push_str("\r\n");
     let _ = async {
         stream.write_all(head.as_bytes()).await.ok()?;
-        stream.write_all(&reply.body).await.ok()?;
+        if reply.chunks.is_empty() {
+            stream.write_all(&reply.body).await.ok()?;
+        } else {
+            write_chunks(stream, &reply.chunks, reply.gap).await.ok()?;
+        }
         stream.shutdown().await.ok()
     }
     .await;
@@ -867,4 +912,110 @@ async fn server_ignores_connections_without_a_request() {
         .unwrap();
     assert_eq!(server.connections(), 2);
     assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn redirects_drop_sensitive_headers_across_origins_but_keep_them_same_origin() {
+    let server = TestServer::start(|request, _| match request.path.as_str() {
+        "/start" => Reply::status(302).header("Location", "https://other.test/next"),
+        "/same" => Reply::status(302).header("Location", "/next"),
+        _ => Reply::ok("landed"),
+    })
+    .await;
+    let client = server.client(NetworkPermission::default());
+    let request_with_secrets = |path: &str| {
+        Request::get(format!("https://example.test{path}"))
+            .header("Authorization", "Bearer secret")
+            .header("Cookie", "session=abc")
+            .header("X-Test", "visible")
+    };
+    client
+        .send(request_with_secrets("/start"), &Cancel::new())
+        .await
+        .unwrap();
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].header("authorization"), Some("Bearer secret"));
+    assert_eq!(requests[0].header("cookie"), Some("session=abc"));
+    assert_eq!(requests[1].header("authorization"), None);
+    assert_eq!(requests[1].header("cookie"), None);
+    assert_eq!(requests[1].header("x-test"), Some("visible"));
+
+    let before = server.requests().len();
+    client
+        .send(request_with_secrets("/same"), &Cancel::new())
+        .await
+        .unwrap();
+    let requests = server.requests();
+    assert_eq!(requests.len(), before + 2);
+    assert_eq!(
+        requests[before + 1].header("authorization"),
+        Some("Bearer secret")
+    );
+    assert_eq!(requests[before + 1].header("cookie"), Some("session=abc"));
+}
+
+#[tokio::test]
+async fn cross_origin_post_and_delete_redirects_are_refused() {
+    let server =
+        TestServer::start(|_, _| Reply::status(307).header("Location", "https://other.test/next"))
+            .await;
+    let client = server.client(NetworkPermission::default());
+    for request in [
+        Request::post("https://example.test/start")
+            .header("Authorization", "Bearer secret")
+            .body("payload"),
+        Request::delete("https://example.test/start").header("Authorization", "Bearer secret"),
+    ] {
+        assert_eq!(
+            client.send(request, &Cancel::new()).await,
+            Err(RequestError::Malformed)
+        );
+    }
+    assert_eq!(server.requests().len(), 2);
+    assert!(
+        server
+            .requests()
+            .iter()
+            .all(|request| request.path == "/start")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn streams_use_an_idle_timeout_instead_of_a_total_timeout() {
+    let server = TestServer::start(|_, _| {
+        Reply::chunks(
+            vec![b"aa".to_vec(), b"bb".to_vec(), b"cc".to_vec()],
+            Duration::from_millis(20),
+        )
+    })
+    .await;
+    let client = server.client(NetworkPermission::default());
+    let mut received = Vec::new();
+    client
+        .stream(
+            Request::get("https://example.test/chunks")
+                .timeout(Duration::from_millis(10))
+                .idle_timeout(Duration::from_millis(30)),
+            &Cancel::new(),
+            &mut |_, chunk| {
+                received.extend_from_slice(chunk);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(received, b"aabbcc");
+
+    let server = TestServer::start(|_, _| Reply::ok("body")).await;
+    let client = server.client(NetworkPermission::default());
+    let error = client
+        .stream(
+            Request::get("https://example.test/chunks").idle_timeout(Duration::ZERO),
+            &Cancel::new(),
+            &mut |_, _| Ok(()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error, RequestError::TimedOut);
 }

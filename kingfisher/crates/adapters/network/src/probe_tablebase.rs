@@ -4,7 +4,7 @@ use futures_util::future::BoxFuture;
 use kingfisher_app::probe_tablebase::{TablebaseError, TablebaseHttp, TablebaseRequest};
 use kingfisher_app::run_jobs::Cancel;
 
-use crate::allow_network::{HttpClient, Request, RequestError};
+use crate::allow_network::{HttpClient, Request};
 
 #[cfg(test)]
 mod tests;
@@ -30,26 +30,8 @@ impl TablebaseHttp for TablebaseClient {
         let http = self.http.clone();
         Box::pin(async move {
             let outgoing = Request::get(request.url).header("Accept", "application/json");
-            let response = http
-                .send(outgoing, &cancel)
-                .await
-                .map_err(|error| map_error(&error))?;
+            let response = http.send(outgoing, &cancel).await?;
             Ok(response.body().to_vec())
         })
-    }
-}
-
-fn map_error(error: &RequestError) -> TablebaseError {
-    match error {
-        RequestError::NotAllowed => TablebaseError::NotAllowed,
-        RequestError::Offline => TablebaseError::Offline,
-        RequestError::TimedOut => TablebaseError::TimedOut,
-        RequestError::RateLimited { retry_after } => TablebaseError::RateLimited {
-            retry_after: *retry_after,
-        },
-        RequestError::Status(status) => TablebaseError::Status { status: *status },
-        RequestError::TooLarge => TablebaseError::TooLarge,
-        RequestError::Cancelled => TablebaseError::Cancelled,
-        RequestError::Malformed => TablebaseError::Malformed,
     }
 }

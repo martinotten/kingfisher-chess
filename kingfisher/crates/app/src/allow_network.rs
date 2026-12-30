@@ -11,6 +11,38 @@ use tokio::sync::watch;
 
 use crate::remember_choice::{Choice, ChoiceStore, StoreError};
 
+/// Why a network request failed.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RequestError {
+    /// Network access is disabled.
+    #[error("network access is disabled")]
+    NotAllowed,
+    /// The server could not be reached.
+    #[error("the server could not be reached")]
+    Offline,
+    /// The request timed out.
+    #[error("the request timed out")]
+    TimedOut,
+    /// The server asked the client to slow down.
+    #[error("the server rate limited the request")]
+    RateLimited {
+        /// Delay requested by the server, when it sent one.
+        retry_after: Option<std::time::Duration>,
+    },
+    /// The server answered with a non-success status.
+    #[error("unexpected HTTP status {0}")]
+    Status(u16),
+    /// The response was larger than the allowed limit.
+    #[error("the response is too large")]
+    TooLarge,
+    /// The request was cancelled.
+    #[error("the request was cancelled")]
+    Cancelled,
+    /// The request or redirect could not be understood.
+    #[error("the request or response is malformed")]
+    Malformed,
+}
+
 /// Key under which the permission is stored.
 pub const PERMISSION_KEY: &str = "allow_network.enabled";
 
@@ -164,6 +196,12 @@ mod tests {
         assert!(!watch.changed().await);
         permission.set(true);
         assert!(watch.changed().await);
+        let cloned = permission.clone();
+        let mut orphan = cloned.watch();
+        drop(cloned);
+        drop(clone);
+        drop(permission);
+        assert!(!orphan.changed().await);
     }
 
     #[test]

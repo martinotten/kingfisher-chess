@@ -3250,6 +3250,7 @@ dependencies = [
  "kingfisher-domain",
  "reqwest",
  "rustls",
+ "shakmaty",
  "thiserror 2.0.27",
  "tokio",
  "url",

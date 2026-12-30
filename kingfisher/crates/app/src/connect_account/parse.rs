@@ -40,6 +40,8 @@ pub struct DownloadedGame {
     pub pgn: String,
     /// Server time the game ended, in Unix seconds.
     pub end_time: Option<u64>,
+    /// Identifier from the game URL, when present.
+    pub game_id: Option<String>,
 }
 
 /// Parses a profile response for `provider`.
@@ -73,11 +75,11 @@ struct LichessPerfsWire {
 #[derive(Deserialize)]
 struct LichessWire {
     #[serde(default)]
-    username: String,
+    username: Option<String>,
     #[serde(default)]
     title: Option<String>,
     #[serde(default)]
-    perfs: LichessPerfsWire,
+    perfs: Option<LichessPerfsWire>,
 }
 
 fn rating_of(wire: Option<RatingWire>) -> Option<u32> {
@@ -89,24 +91,26 @@ fn parse_lichess_profile(
     requested_username: Option<&str>,
 ) -> Result<AccountProfile, AccountError> {
     let wire: LichessWire = decode(body)?;
-    let username = if wire.username.is_empty() {
+    let wire_username = wire.username.unwrap_or_default();
+    let username = if wire_username.is_empty() {
         requested_username
             .filter(|name| !name.is_empty())
             .ok_or_else(|| invalid("missing username"))?
             .to_owned()
     } else {
-        wire.username
+        wire_username
     };
+    let perfs = wire.perfs.unwrap_or_default();
     Ok(AccountProfile {
         username,
         title: wire.title.filter(|title| !title.is_empty()),
         ratings: Ratings {
-            bullet: rating_of(wire.perfs.bullet),
-            blitz: rating_of(wire.perfs.blitz),
-            rapid: rating_of(wire.perfs.rapid),
-            classical: rating_of(wire.perfs.classical),
-            correspondence: rating_of(wire.perfs.correspondence),
-            puzzle: rating_of(wire.perfs.puzzle),
+            bullet: rating_of(perfs.bullet),
+            blitz: rating_of(perfs.blitz),
+            rapid: rating_of(perfs.rapid),
+            classical: rating_of(perfs.classical),
+            correspondence: rating_of(perfs.correspondence),
+            puzzle: rating_of(perfs.puzzle),
         },
     })
 }
@@ -178,20 +182,20 @@ pub fn parse_access_token(body: &[u8]) -> Result<AccessToken, AccountError> {
 #[derive(Deserialize)]
 struct ArchivesWire {
     #[serde(default)]
-    archives: Vec<String>,
+    archives: Option<Vec<Option<String>>>,
 }
 
 /// Parses a Chess.com archive listing.
 pub fn parse_archives(body: &[u8]) -> Result<Vec<String>, AccountError> {
     let wire: ArchivesWire = decode(body)?;
-    if wire
-        .archives
-        .iter()
-        .any(|archive| !valid_archive_url(archive))
-    {
-        return Err(invalid("invalid archive URL"));
+    let mut archives = Vec::new();
+    for archive in wire.archives.unwrap_or_default().into_iter().flatten() {
+        if !valid_archive_url(&archive) {
+            return Err(invalid("invalid archive URL"));
+        }
+        archives.push(archive);
     }
-    Ok(wire.archives)
+    Ok(archives)
 }
 
 fn valid_archive_url(raw: &str) -> bool {
@@ -209,12 +213,14 @@ struct ChessComGameWire {
     pgn: Option<String>,
     #[serde(default)]
     end_time: Option<u64>,
+    #[serde(default)]
+    url: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct ChessComGamesWire {
     #[serde(default)]
-    games: Vec<ChessComGameWire>,
+    games: Option<Vec<Option<ChessComGameWire>>>,
 }
 
 /// Parses the games in one Chess.com archive.
@@ -222,12 +228,18 @@ pub fn parse_chess_com_games(body: &[u8]) -> Result<Vec<DownloadedGame>, Account
     let wire: ChessComGamesWire = decode(body)?;
     Ok(wire
         .games
+        .unwrap_or_default()
         .into_iter()
+        .flatten()
         .filter_map(|game| {
             let pgn = game.pgn.filter(|text| !text.is_empty())?;
             Some(DownloadedGame {
                 pgn,
                 end_time: game.end_time,
+                game_id: game
+                    .url
+                    .as_deref()
+                    .and_then(super::calculate::game_id_from_url),
             })
         })
         .collect())

@@ -7,17 +7,26 @@
 )]
 
 use std::sync::Arc;
-use std::time::Duration;
 
-use kingfisher_app::allow_network::NetworkPermission;
-use kingfisher_app::probe_tablebase::{Tablebase, TablebaseError, TablebaseHttp, TablebaseRequest};
+use kingfisher_app::allow_network::{NetworkPermission, RequestError};
+use kingfisher_app::probe_tablebase::{
+    Tablebase, TablebaseCategory, TablebaseError, TablebaseHttp, TablebaseRequest,
+};
 use kingfisher_app::run_jobs::Cancel;
+use shakmaty::fen::Fen;
+use shakmaty::{CastlingMode, Chess};
 
-use super::{TablebaseClient, map_error};
-use crate::allow_network::RequestError;
+use super::TablebaseClient;
 use crate::allow_network::tests::{Reply, TestServer};
 
 const FEN: &str = "8/8/8/8/8/8/4K3/7k w - - 0 1";
+
+fn position() -> Chess {
+    Fen::from_ascii(FEN.as_bytes())
+        .unwrap()
+        .into_position(CastlingMode::Standard)
+        .unwrap()
+}
 
 #[tokio::test]
 async fn permission_off_makes_zero_connections_for_all_tablebase_functions() {
@@ -26,8 +35,11 @@ async fn permission_off_makes_zero_connections_for_all_tablebase_functions() {
         server.client(NetworkPermission::new(false)),
     ));
     let tablebase = Tablebase::new(client.clone());
-    let error = tablebase.probe(FEN, &Cancel::new()).await.unwrap_err();
-    assert_eq!(error, TablebaseError::NotAllowed);
+    let error = tablebase
+        .probe(&position(), &Cancel::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error, TablebaseError::Request(RequestError::NotAllowed));
     let error = client
         .fetch(
             TablebaseRequest {
@@ -37,26 +49,24 @@ async fn permission_off_makes_zero_connections_for_all_tablebase_functions() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error, TablebaseError::NotAllowed);
+    assert_eq!(error, TablebaseError::Request(RequestError::NotAllowed));
     assert_eq!(server.connections(), 0);
     assert!(server.requests().is_empty());
 }
 
 #[tokio::test]
-async fn tablebase_probe_uses_encoded_url_and_accept_header() {
-    let body = br#"{"dtz":1,"dtm":2,"category":"win","moves":[]}"#;
+async fn tablebase_probe_uses_encoded_url_and_parses_real_fields() {
+    let body = br#"{"dtz":1,"precise_dtz":null,"dtm":2,"dtc":null,"category":"win","moves":[]}"#;
     let server = TestServer::start(|_, _| Reply::ok(body.to_vec())).await;
     let client = Arc::new(TablebaseClient::new(
         server.client(NetworkPermission::default()),
     ));
     let tablebase = Tablebase::new(client);
-    let data = tablebase.probe(FEN, &Cancel::new()).await.unwrap();
-    assert_eq!(data.dtz, 1);
-    assert_eq!(data.dtm, 2);
-    assert_eq!(
-        data.category,
-        Some(kingfisher_app::probe_tablebase::TablebaseCategory::Win)
-    );
+    let data = tablebase.probe(&position(), &Cancel::new()).await.unwrap();
+    assert_eq!(data.dtz, Some(1));
+    assert_eq!(data.precise_dtz, None);
+    assert_eq!(data.dtm, Some(2));
+    assert_eq!(data.category, TablebaseCategory::Win);
     let requests = server.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].method, "GET");
@@ -69,7 +79,7 @@ async fn tablebase_probe_uses_encoded_url_and_accept_header() {
 }
 
 #[tokio::test]
-async fn tablebase_http_errors_map_to_flow_errors() {
+async fn tablebase_http_errors_map_through_the_shared_vocabulary() {
     let server = TestServer::start(|request, _| match request.path.as_str() {
         "/status" => Reply::status(503),
         _ => Reply::status(429),
@@ -87,7 +97,7 @@ async fn tablebase_http_errors_map_to_flow_errors() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error, TablebaseError::Status { status: 503 });
+    assert_eq!(error, TablebaseError::Request(RequestError::Status(503)));
     let error = client
         .fetch(
             TablebaseRequest {
@@ -97,7 +107,10 @@ async fn tablebase_http_errors_map_to_flow_errors() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error, TablebaseError::RateLimited { retry_after: None });
+    assert_eq!(
+        error,
+        TablebaseError::Request(RequestError::RateLimited { retry_after: None })
+    );
     let error = client
         .fetch(
             TablebaseRequest {
@@ -107,33 +120,6 @@ async fn tablebase_http_errors_map_to_flow_errors() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error, TablebaseError::Malformed);
+    assert_eq!(error, TablebaseError::Request(RequestError::Malformed));
     assert_eq!(server.requests().len(), 2);
-}
-
-#[test]
-fn every_request_error_maps_to_tablebase_error() {
-    let cases = [
-        (RequestError::NotAllowed, TablebaseError::NotAllowed),
-        (RequestError::Offline, TablebaseError::Offline),
-        (RequestError::TimedOut, TablebaseError::TimedOut),
-        (
-            RequestError::RateLimited {
-                retry_after: Some(Duration::from_secs(4)),
-            },
-            TablebaseError::RateLimited {
-                retry_after: Some(Duration::from_secs(4)),
-            },
-        ),
-        (
-            RequestError::Status(404),
-            TablebaseError::Status { status: 404 },
-        ),
-        (RequestError::TooLarge, TablebaseError::TooLarge),
-        (RequestError::Cancelled, TablebaseError::Cancelled),
-        (RequestError::Malformed, TablebaseError::Malformed),
-    ];
-    for (input, expected) in cases {
-        assert_eq!(map_error(&input), expected);
-    }
 }

@@ -22,3 +22,4 @@ kingfisher-domain.workspace = true
 
 [dev-dependencies]
 keyring-core.workspace = true
+shakmaty.workspace = true

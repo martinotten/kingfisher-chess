@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
 
+use crate::allow_network::RequestError;
 use crate::run_jobs::Cancel;
 
 use super::*;
@@ -116,6 +117,14 @@ fn version_comparison_follows_semver_precedence() {
         compare_versions("1.0.0-2", "1.0.0-10"),
         Some(Ordering::Less)
     );
+    assert_eq!(
+        compare_versions("1.0.0-alpha", "1.0.0-1"),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        compare_versions("1.0.0-1", "1.0.0-alpha"),
+        Some(Ordering::Less)
+    );
 }
 
 #[test]
@@ -193,7 +202,7 @@ async fn preview_channel_uses_its_prefix_and_prefers_https_html_url() {
     let body = br#"[
         {"tag_name":"kingfisher-chess-v5.0.0","draft":false},
         {"tag_name":"gpui-v0.2.0","draft":false,"html_url":"https://github.com/martinotten/kingfisher-chess/releases/tag/gpui-v0.2.0"},
-        {"tag_name":"gpui-v0.2.1-beta.1","draft":false,"html_url":"https://example.test/beta"},
+        {"tag_name":"gpui-v0.2.1-beta.1","draft":false,"html_url":"https://github.com/martinotten/kingfisher-chess/releases/tag/gpui-v0.2.1-beta.1"},
         {"tag_name":"gpui-v0.2.1-beta.2","draft":true}
     ]"#;
     let source = FakeUpdates::new(vec![Ok(body.to_vec())]);
@@ -206,7 +215,9 @@ async fn preview_channel_uses_its_prefix_and_prefers_https_html_url() {
         outcome,
         UpdateOutcome::Available {
             version: "0.2.1-beta.1".to_owned(),
-            release_url: "https://example.test/beta".to_owned()
+            release_url:
+                "https://github.com/martinotten/kingfisher-chess/releases/tag/gpui-v0.2.1-beta.1"
+                    .to_owned()
         }
     );
 }
@@ -272,7 +283,7 @@ async fn invalid_current_version_or_cancel_stops_before_fetch() {
     cancel.cancel();
     assert_eq!(
         checker.check(UpdateChannel::Stable, "1.0.0", &cancel).await,
-        Err(UpdateError::Cancelled)
+        Err(UpdateError::Request(RequestError::Cancelled))
     );
     assert!(source.requests().is_empty());
 }
@@ -283,7 +294,7 @@ async fn invalid_release_responses_and_port_errors_are_reported() {
         Ok(b"not json".to_vec()),
         Ok(br#"{"tag_name":"x"}"#.to_vec()),
         Ok(br#"[123, null, {"tag_name": 4}, {"tag_name":"kingfisher-chess-v1.0.0","draft":false}]"#.to_vec()),
-        Err(UpdateError::Offline),
+        Err(UpdateError::Request(crate::allow_network::RequestError::Offline)),
     ]);
     let checker = UpdateChecker::new(source, Repository::default());
     let error = checker
@@ -313,7 +324,47 @@ async fn invalid_release_responses_and_port_errors_are_reported() {
         checker
             .check(UpdateChannel::Stable, "1.0.0", &Cancel::new())
             .await,
-        Err(UpdateError::Offline)
+        Err(UpdateError::Request(
+            crate::allow_network::RequestError::Offline
+        ))
+    );
+}
+
+#[tokio::test]
+async fn release_urls_from_other_repositories_are_replaced() {
+    let body = br#"[
+        {"tag_name":"kingfisher-chess-v3.0.0","draft":false,
+         "html_url":"https://github.com/evil/fork/releases/tag/kingfisher-chess-v3.0.0"},
+        {"tag_name":"kingfisher-chess-v2.0.0","draft":false,
+         "html_url":"https://github.com/acme/app/releases/tag/other"}
+    ]"#;
+    let source = FakeUpdates::new(vec![
+        Ok(body.to_vec()),
+        Ok(br#"[
+        {"tag_name":"kingfisher-chess-v2.0.0","draft":false,
+         "html_url":"https://github.com/acme/app/releases/tag/kingfisher-chess-v2.0.0"}
+    ]"#
+        .to_vec()),
+    ]);
+    let repo = Repository::new("acme", "app").unwrap();
+    let checker = UpdateChecker::new(source, repo);
+    assert_eq!(
+        checker
+            .check(UpdateChannel::Stable, "1.0.0", &Cancel::new())
+            .await,
+        Ok(UpdateOutcome::Available {
+            version: "3.0.0".to_owned(),
+            release_url: "https://github.com/acme/app/releases/tag/kingfisher-chess-v3.0.0"
+                .to_owned()
+        })
+    );
+    assert_eq!(
+        checker
+            .check(UpdateChannel::Stable, "2.0.0", &Cancel::new())
+            .await,
+        Ok(UpdateOutcome::UpToDate {
+            current: "2.0.0".to_owned()
+        })
     );
 }
 
@@ -327,17 +378,6 @@ fn update_errors_have_clear_messages() {
             },
             "semantic",
         ),
-        (UpdateError::NotAllowed, "disabled"),
-        (UpdateError::Offline, "reached"),
-        (UpdateError::TimedOut, "timed out"),
-        (UpdateError::TooLarge, "too large"),
-        (
-            UpdateError::RateLimited { retry_after: None },
-            "rate limited",
-        ),
-        (UpdateError::Status { status: 403 }, "403"),
-        (UpdateError::Cancelled, "cancelled"),
-        (UpdateError::Malformed, "malformed"),
         (
             UpdateError::InvalidResponse {
                 message: "bad".to_owned(),

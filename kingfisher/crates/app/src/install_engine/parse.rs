@@ -1,6 +1,7 @@
 //! Engine catalogue wire format and filtering.
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use super::error::EngineError;
 use super::verify::Checksum;
@@ -26,26 +27,26 @@ pub struct EngineEntry {
     pub elo: Option<u32>,
     /// Optional archive size in bytes.
     pub download_size: Option<u64>,
-    /// SHA-256 checksum of the archive.
-    pub checksum: Checksum,
+    /// Optional SHA-256 checksum of the archive.
+    pub checksum: Option<Checksum>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct EntryWire {
     #[serde(default)]
-    name: String,
+    name: Option<String>,
     #[serde(default)]
-    version: String,
+    version: Option<String>,
     #[serde(default)]
-    os: String,
+    os: Option<String>,
     #[serde(default)]
-    bmi2: bool,
+    bmi2: Option<bool>,
     #[serde(default)]
     image: Option<String>,
     #[serde(default, rename = "downloadLink", alias = "download_link")]
     download_link: Option<String>,
     #[serde(default)]
-    path: String,
+    path: Option<String>,
     #[serde(default)]
     elo: Option<u32>,
     #[serde(default, rename = "downloadSize", alias = "download_size")]
@@ -59,39 +60,33 @@ pub(crate) fn parse_catalog(
     os: &str,
     bmi2: bool,
 ) -> Result<Vec<EngineEntry>, EngineError> {
-    let entries: Vec<EntryWire> =
-        serde_json::from_slice(body).map_err(|error| invalid(&error.to_string()))?;
-    let mut result = Vec::new();
-    for wire in entries {
-        if wire.os != os || wire.bmi2 != bmi2 {
-            continue;
-        }
-        result.push(entry_from_wire(wire)?);
-    }
-    Ok(result)
+    let value: Value = serde_json::from_slice(body).map_err(|error| invalid(&error.to_string()))?;
+    let Value::Array(items) = value else {
+        return Err(invalid("catalogue was not a list"));
+    };
+    Ok(items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value::<EntryWire>(item).ok())
+        .filter(|wire| wire.os.as_deref() == Some(os) && wire.bmi2 == Some(bmi2))
+        .filter_map(entry_from_wire)
+        .collect())
 }
 
-fn entry_from_wire(wire: EntryWire) -> Result<EngineEntry, EngineError> {
-    if wire.name.is_empty() {
-        return Err(invalid("missing engine name"));
-    }
-    let download_url = wire
-        .download_link
-        .filter(|url| valid_download_url(url))
-        .ok_or_else(|| invalid(&format!("invalid download link for {}", wire.name)))?;
-    let raw_checksum = wire
-        .checksum
-        .ok_or_else(|| invalid(&format!("missing checksum for {}", wire.name)))?;
-    let checksum = Checksum::parse(&raw_checksum)
-        .ok_or_else(|| invalid(&format!("invalid checksum for {}", wire.name)))?;
-    Ok(EngineEntry {
-        name: wire.name,
-        version: wire.version,
-        os: wire.os,
-        bmi2: wire.bmi2,
+fn entry_from_wire(wire: EntryWire) -> Option<EngineEntry> {
+    let name = wire.name.filter(|name| !name.is_empty())?;
+    let download_url = wire.download_link.filter(|url| valid_download_url(url))?;
+    let checksum = match wire.checksum {
+        Some(raw) => Some(Checksum::parse(&raw)?),
+        None => None,
+    };
+    Some(EngineEntry {
+        name,
+        version: wire.version.unwrap_or_default(),
+        os: wire.os?,
+        bmi2: wire.bmi2?,
         image: wire.image,
         download_url,
-        path: wire.path,
+        path: wire.path.unwrap_or_default(),
         elo: wire.elo,
         download_size: wire.download_size,
         checksum,

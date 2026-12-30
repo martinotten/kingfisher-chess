@@ -148,6 +148,20 @@ pub(crate) fn extract_release(
     Ok(best)
 }
 
+fn belongs_to_repository(raw: &str, release_base: &str) -> bool {
+    let Ok(url) = url::Url::parse(raw) else {
+        return false;
+    };
+    let Ok(base) = url::Url::parse(release_base) else {
+        return false;
+    };
+    let base_path = format!("{}/", base.path().trim_end_matches('/'));
+    url.scheme() == base.scheme()
+        && url.host_str() == base.host_str()
+        && url.port_or_known_default() == base.port_or_known_default()
+        && url.path().starts_with(&base_path)
+}
+
 fn release_candidate(item: &Value, prefix: &str, release_base: &str) -> Option<Release> {
     if item.get("draft").and_then(Value::as_bool).unwrap_or(false) {
         return None;
@@ -158,7 +172,7 @@ fn release_candidate(item: &Value, prefix: &str, release_base: &str) -> Option<R
     let url = item
         .get("html_url")
         .and_then(Value::as_str)
-        .filter(|url| url.starts_with("https://"))
+        .filter(|url| belongs_to_repository(url, release_base))
         .map(str::to_owned)
         .unwrap_or_else(|| format!("{release_base}/tag/{tag}"));
     Some(Release {

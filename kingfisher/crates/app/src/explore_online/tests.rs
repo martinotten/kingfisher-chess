@@ -11,17 +11,28 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use shakmaty::Chess;
+use shakmaty::uci::UciMove;
 
+use crate::allow_network::RequestError;
 use crate::run_jobs::Cancel;
 
 use super::*;
 
-const FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+fn start() -> Chess {
+    Chess::default()
+}
+
+fn expected_move(uci: &str) -> shakmaty::Move {
+    UciMove::from_ascii(uci.as_bytes())
+        .unwrap()
+        .to_move(&start())
+        .unwrap()
+}
 
 struct FakeHttp {
     responses: Mutex<VecDeque<Result<Vec<u8>, ExplorerError>>>,
     requests: Mutex<Vec<ExplorerRequest>>,
-    cancelled: Mutex<bool>,
 }
 
 impl FakeHttp {
@@ -29,16 +40,11 @@ impl FakeHttp {
         Arc::new(Self {
             responses: Mutex::new(responses.into()),
             requests: Mutex::new(Vec::new()),
-            cancelled: Mutex::new(false),
         })
     }
 
     fn requests(&self) -> Vec<ExplorerRequest> {
         self.requests.lock().unwrap().clone()
-    }
-
-    fn set_cancelled(&self, value: bool) {
-        *self.cancelled.lock().unwrap() = value;
     }
 }
 
@@ -46,7 +52,7 @@ impl ExplorerHttp for FakeHttp {
     fn fetch(
         &self,
         request: ExplorerRequest,
-        cancel: Cancel,
+        _cancel: Cancel,
     ) -> BoxFuture<'static, Result<Vec<u8>, ExplorerError>> {
         let endpoint = request.endpoint;
         self.requests.lock().unwrap().push(request);
@@ -56,29 +62,34 @@ impl ExplorerHttp for FakeHttp {
             .unwrap()
             .pop_front()
             .unwrap_or_else(|| Ok(b"{}".to_vec()));
-        let cancelled = *self.cancelled.lock().unwrap() || cancel.is_cancelled();
         Box::pin(async move {
-            if cancelled {
-                Err(ExplorerError::Cancelled)
-            } else {
-                response.map_err(|error| match error {
-                    ExplorerError::Cancelled => ExplorerError::Cancelled,
-                    ExplorerError::InvalidResponse { .. } => ExplorerError::InvalidResponse {
-                        endpoint,
-                        message: "bad".to_owned(),
-                    },
-                    other => other,
-                })
-            }
+            response.map_err(|error| match error {
+                ExplorerError::InvalidResponse { message, .. } => {
+                    ExplorerError::InvalidResponse { endpoint, message }
+                }
+                other => other,
+            })
         })
     }
 }
 
-fn context(fen: &str) -> ExplorerContext<'_> {
+fn context<'a>(position: &'a Chess, token: Option<&'a ExplorerToken>) -> ExplorerContext<'a> {
     ExplorerContext {
-        fen,
-        token: None,
+        position,
+        token,
         now: Duration::ZERO,
+    }
+}
+
+fn context_at<'a>(
+    position: &'a Chess,
+    token: Option<&'a ExplorerToken>,
+    now: Duration,
+) -> ExplorerContext<'a> {
+    ExplorerContext {
+        position,
+        token,
+        now,
     }
 }
 
@@ -164,11 +175,11 @@ fn year_month_validates_range_and_formats() {
 
 #[test]
 fn lichess_query_omits_unset_and_out_of_range_values() {
+    let position = start();
+    let encoded = "rnbqkbnr%2Fpppppppp%2F8%2F8%2F8%2F8%2FPPPPPPPP%2FRNBQKBNR+w+KQkq+-+0+1";
     assert_eq!(
-        lichess_url(FEN, &LichessOptions::default()),
-        format!(
-            "{EXPLORER_BASE_URL}/lichess?fen=rnbqkbnr%2Fpppppppp%2F8%2F8%2F8%2F8%2FPPPPPPPP%2FRNBQKBNR+w+KQkq+-+0+1"
-        )
+        lichess_url(&position, &LichessOptions::default()),
+        format!("{EXPLORER_BASE_URL}/lichess?fen={encoded}")
     );
     let options = LichessOptions {
         variant: Some(Variant::Standard),
@@ -182,7 +193,7 @@ fn lichess_query_omits_unset_and_out_of_range_values() {
         player: Some(String::new()),
         color: Some(PlayerColor::Black),
     };
-    let url = lichess_url("8/8", &options);
+    let url = lichess_url(&position, &options);
     assert!(url.starts_with(&format!("{EXPLORER_BASE_URL}/lichess?")));
     assert!(url.contains("variant=standard"));
     assert!(!url.contains("speeds="));
@@ -192,12 +203,11 @@ fn lichess_query_omits_unset_and_out_of_range_values() {
     assert!(url.contains("recentGames=4"));
     assert!(!url.contains("player="));
     assert!(!url.contains("color="));
-    assert!(!url.contains("since="));
-    assert!(!url.contains("until="));
 }
 
 #[test]
 fn lichess_query_includes_every_filter_and_player() {
+    let position = start();
     let options = LichessOptions {
         variant: Some(Variant::FromPosition),
         speeds: Some(vec![GameSpeed::Blitz, GameSpeed::Rapid]),
@@ -211,9 +221,8 @@ fn lichess_query_includes_every_filter_and_player() {
         color: Some(PlayerColor::White),
     };
     assert_eq!(lichess_endpoint(&options), Endpoint::Player);
-    let url = lichess_url("8/8", &options);
+    let url = lichess_url(&position, &options);
     assert!(url.starts_with(&format!("{EXPLORER_BASE_URL}/player?")));
-    assert!(url.contains("fen=8%2F8"));
     assert!(url.contains("player=Magnus+Carlsen"));
     assert!(url.contains("color=white"));
     assert!(url.contains("variant=fromPosition"));
@@ -228,13 +237,14 @@ fn lichess_query_includes_every_filter_and_player() {
 
 #[test]
 fn player_without_color_selects_player_endpoint_but_omits_player_parameter() {
+    let position = start();
     let options = LichessOptions {
         player: Some("Alice".to_owned()),
         color: None,
         ..LichessOptions::default()
     };
     assert_eq!(lichess_endpoint(&options), Endpoint::Player);
-    let url = lichess_url("8/8", &options);
+    let url = lichess_url(&position, &options);
     assert!(url.starts_with(&format!("{EXPLORER_BASE_URL}/player?")));
     assert!(!url.contains("player="));
     assert!(!url.contains("color="));
@@ -242,8 +252,8 @@ fn player_without_color_selects_player_endpoint_but_omits_player_parameter() {
         color: Some(PlayerColor::Black),
         ..options
     };
-    assert!(lichess_url("8/8", &black).contains("color=black"));
-    let defaults = LichessOptions::react_defaults();
+    assert!(lichess_url(&position, &black).contains("color=black"));
+    let defaults = LichessOptions::database_panel();
     assert_eq!(defaults.color, Some(PlayerColor::White));
     assert_eq!(defaults.speeds.as_ref().unwrap().len(), 5);
     assert_eq!(defaults.ratings.as_ref().unwrap().len(), 8);
@@ -258,11 +268,11 @@ fn player_without_color_selects_player_endpoint_but_omits_player_parameter() {
 
 #[test]
 fn masters_query_uses_year_and_ranges() {
+    let position = start();
+    let encoded = "rnbqkbnr%2Fpppppppp%2F8%2F8%2F8%2F8%2FPPPPPPPP%2FRNBQKBNR+w+KQkq+-+0+1";
     assert_eq!(
-        masters_url(FEN, &MastersOptions::default()),
-        format!(
-            "{EXPLORER_BASE_URL}/masters?fen=rnbqkbnr%2Fpppppppp%2F8%2F8%2F8%2F8%2FPPPPPPPP%2FRNBQKBNR+w+KQkq+-+0+1"
-        )
+        masters_url(&position, &MastersOptions::default()),
+        format!("{EXPLORER_BASE_URL}/masters?fen={encoded}")
     );
     let options = MastersOptions {
         since: Some(YearMonth::new(1999, 5).unwrap()),
@@ -270,7 +280,7 @@ fn masters_query_uses_year_and_ranges() {
         moves: Some(15),
         top_games: Some(15),
     };
-    let url = masters_url("8/8", &options);
+    let url = masters_url(&position, &options);
     assert!(url.contains("since=1999"));
     assert!(!url.contains("05"));
     assert!(url.contains("until=2024"));
@@ -281,7 +291,7 @@ fn masters_query_uses_year_and_ranges() {
         top_games: Some(16),
         ..MastersOptions::default()
     };
-    let url = masters_url("8/8", &omitted);
+    let url = masters_url(&position, &omitted);
     assert!(!url.contains("moves="));
     assert!(!url.contains("topGames="));
 }
@@ -306,7 +316,7 @@ fn cache_respects_capacity_lru_and_expiry() {
     let mut cache = ExplorerCache::new(2, Duration::from_secs(10));
     assert!(cache.is_empty());
     let position = Position {
-        white: 3.0,
+        white: 3,
         ..Position::default()
     };
     cache.insert("a".to_owned(), position.clone(), Duration::ZERO);
@@ -331,11 +341,11 @@ fn cache_respects_capacity_lru_and_expiry() {
 fn cache_replace_capacity_zero_and_saturating_expiry() {
     let mut cache = ExplorerCache::new(1, Duration::MAX);
     let first = Position {
-        white: 1.0,
+        white: 1,
         ..Position::default()
     };
     let second = Position {
-        white: 2.0,
+        white: 2,
         ..Position::default()
     };
     cache.insert("a".to_owned(), first, Duration::from_secs(1));
@@ -354,72 +364,91 @@ fn cache_replace_capacity_zero_and_saturating_expiry() {
     assert_eq!(defaults.ttl(), DEFAULT_CACHE_TTL);
 }
 
-#[test]
-fn token_helpers_accept_owned_and_borrowed_values() {
-    let token = ExplorerToken::new(String::from("x"));
-    assert_eq!(token.authorization_header().as_deref(), Some("Bearer x"));
-    let from_str = ExplorerToken::new("y");
-    assert_eq!(from_str.authorization_header().as_deref(), Some("Bearer y"));
-}
-
 #[tokio::test]
-async fn lichess_fetch_parses_camel_case_json_and_uses_cache() {
+async fn lichess_fetch_parses_integer_counts_moves_and_uses_cache() {
     let body = br#"{
         "white": 10, "black": 20, "draws": 30,
         "moves": [{
             "uci": "e2e4", "san": "e4", "averageRating": 1800,
             "white": 1, "black": 2, "draws": 3,
             "opening": {"eco": "B00", "name": "King's Pawn"}
-        }],
+        }, {"uci": "e2e5", "san": "illegal"}, null],
         "recentGames": [{
             "uci": "e2e4", "id": "abc", "winner": "white", "speed": "blitz",
             "mode": "rated", "black": {"name": "B", "rating": 1700},
             "white": {"name": "W", "rating": 1810}, "year": 2024, "month": "01"
         }],
+        "recentGamesNull": null,
         "topGames": [],
         "opening": {"eco": "A00", "name": "Start"}
     }"#;
     let source = FakeHttp::new(vec![Ok(body.to_vec())]);
     let mut explorer = Explorer::new(source.clone());
+    let position = start();
     let token = ExplorerToken::new("tok");
-    let context = ExplorerContext {
-        fen: "8/8",
-        token: Some(&token),
-        now: Duration::from_secs(1),
-    };
-    let options = LichessOptions::react_defaults();
-    let position = explorer
-        .lichess(context, &options, &no_cancel())
-        .await
-        .unwrap();
-    assert_eq!(position.white, 10.0);
-    assert_eq!(position.black, 20.0);
-    assert_eq!(position.draws, 30.0);
-    assert_eq!(position.moves[0].uci, "e2e4");
-    assert_eq!(position.moves[0].average_rating, 1800.0);
-    assert_eq!(position.moves[0].opening.as_ref().unwrap().eco, "B00");
-    assert_eq!(position.recent_games.as_ref().unwrap()[0].black.name, "B");
-    assert_eq!(position.recent_games.as_ref().unwrap()[0].year, 2024.0);
-    assert_eq!(position.opening.as_ref().unwrap().name, "Start");
+    let ctx = context_at(&position, Some(&token), Duration::from_secs(1));
+    let options = LichessOptions::database_panel();
+    let position_data = explorer.lichess(ctx, &options, &no_cancel()).await.unwrap();
+    assert_eq!(position_data.white, 10);
+    assert_eq!(position_data.black, 20);
+    assert_eq!(position_data.draws, 30);
+    assert_eq!(position_data.moves.len(), 1);
+    assert_eq!(position_data.moves[0].chess_move, expected_move("e2e4"));
+    assert_eq!(position_data.moves[0].average_rating, 1800);
+    assert_eq!(position_data.moves[0].opening.as_ref().unwrap().eco, "B00");
+    assert_eq!(
+        position_data.recent_games.as_ref().unwrap()[0].black.name,
+        "B"
+    );
+    assert_eq!(position_data.recent_games.as_ref().unwrap()[0].year, 2024);
+    assert_eq!(
+        position_data.recent_games.as_ref().unwrap()[0].chess_move,
+        expected_move("e2e4")
+    );
+    assert_eq!(position_data.opening.as_ref().unwrap().name, "Start");
     let requests = source.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].endpoint, Endpoint::Lichess);
     assert_eq!(requests[0].token.as_ref(), Some(&token));
-    assert!(
-        requests[0]
-            .url
-            .starts_with(&format!("{EXPLORER_BASE_URL}/lichess?"))
-    );
-
     let again = explorer
-        .lichess(context, &options, &no_cancel())
+        .lichess(
+            context_at(&position, Some(&token), Duration::from_secs(1)),
+            &options,
+            &no_cancel(),
+        )
         .await
         .unwrap();
-    assert_eq!(again, position);
+    assert_eq!(again, position_data);
     assert_eq!(source.requests().len(), 1);
     assert_eq!(explorer.cache_mut().len(), 1);
     explorer.cache_mut().clear();
     assert_eq!(explorer.cache_mut().len(), 0);
+}
+
+#[test]
+fn null_fields_never_fail_the_answer_and_illegal_moves_are_skipped() {
+    let body = br#"{
+        "opening": null,
+        "white": null, "draws": null, "black": null,
+        "moves": [null, {"uci": null, "san": null, "white": null, "opening": null},
+                  {"uci": "g1f3", "san": "Nf3", "averageOpponentRating": 1500, "white": null}],
+        "topGames": [null, {"uci": "e2e4", "year": null, "white": null, "black": null, "month": null}],
+        "recentGames": null
+    }"#;
+    let position = start();
+    let parsed = parse::parse_position(Endpoint::Player, body, &position).unwrap();
+    assert_eq!(parsed.white, 0);
+    assert_eq!(parsed.draws, 0);
+    assert_eq!(parsed.moves.len(), 1);
+    assert_eq!(parsed.moves[0].chess_move, expected_move("g1f3"));
+    assert_eq!(parsed.moves[0].average_rating, 1500);
+    assert_eq!(parsed.moves[0].san, "Nf3");
+    let top = parsed.top_games.unwrap();
+    assert_eq!(top.len(), 1);
+    assert_eq!(top[0].year, 0);
+    assert_eq!(top[0].black.rating, 0);
+    assert_eq!(top[0].month, "");
+    assert_eq!(parsed.recent_games, None);
 }
 
 #[tokio::test]
@@ -427,18 +456,18 @@ async fn masters_fetch_uses_masters_url_and_omits_empty_token() {
     let body = br#"{"white": 1, "moves": [], "topGames": null}"#;
     let source = FakeHttp::new(vec![Ok(body.to_vec())]);
     let mut explorer = Explorer::new(source.clone());
+    let position = start();
     let token = ExplorerToken::new("");
-    let context = ExplorerContext {
-        fen: "8/8",
-        token: Some(&token),
-        now: Duration::ZERO,
-    };
-    let position = explorer
-        .masters(context, &MastersOptions::default(), &no_cancel())
+    let data = explorer
+        .masters(
+            context(&position, Some(&token)),
+            &MastersOptions::default(),
+            &no_cancel(),
+        )
         .await
         .unwrap();
-    assert_eq!(position.white, 1.0);
-    assert!(position.top_games.is_none());
+    assert_eq!(data.white, 1);
+    assert!(data.top_games.is_none());
     let requests = source.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].endpoint, Endpoint::Masters);
@@ -452,20 +481,22 @@ async fn masters_fetch_uses_masters_url_and_omits_empty_token() {
 
 #[tokio::test]
 async fn missing_json_fields_use_defaults_and_non_object_fails() {
+    let position = start();
     let source = FakeHttp::new(vec![Ok(b"{}".to_vec()), Ok(b"not json".to_vec())]);
     let mut explorer = Explorer::new(source);
-    let position = explorer
-        .masters(context("8/8"), &MastersOptions::default(), &no_cancel())
+    let data = explorer
+        .masters(
+            context(&position, None),
+            &MastersOptions::default(),
+            &no_cancel(),
+        )
         .await
         .unwrap();
-    assert_eq!(position, Position::default());
+    assert_eq!(data, Position::default());
+    explorer.cache_mut().clear();
     let error = explorer
         .masters(
-            ExplorerContext {
-                fen: "8/7",
-                token: None,
-                now: Duration::from_secs(1),
-            },
+            context(&position, None),
             &MastersOptions::default(),
             &no_cancel(),
         )
@@ -482,27 +513,21 @@ async fn missing_json_fields_use_defaults_and_non_object_fails() {
 
 #[tokio::test]
 async fn errors_propagate_and_invalid_bodies_are_not_cached() {
+    let position = start();
     let source = FakeHttp::new(vec![
-        Err(ExplorerError::Offline {
-            endpoint: Endpoint::Lichess,
-        }),
+        Err(ExplorerError::Request(RequestError::Offline)),
         Ok(b"not json".to_vec()),
         Ok(b"{}".to_vec()),
     ]);
     let mut explorer = Explorer::with_cache(source.clone(), 4, Duration::from_secs(60));
     let options = LichessOptions::default();
     let error = explorer
-        .lichess(context("8/8"), &options, &no_cancel())
+        .lichess(context(&position, None), &options, &no_cancel())
         .await
         .unwrap_err();
-    assert!(matches!(
-        error,
-        ExplorerError::Offline {
-            endpoint: Endpoint::Lichess
-        }
-    ));
+    assert_eq!(error, ExplorerError::Request(RequestError::Offline));
     let error = explorer
-        .lichess(context("8/8"), &options, &no_cancel())
+        .lichess(context(&position, None), &options, &no_cancel())
         .await
         .unwrap_err();
     assert!(matches!(
@@ -515,7 +540,7 @@ async fn errors_propagate_and_invalid_bodies_are_not_cached() {
     assert_eq!(explorer.cache_mut().len(), 0);
     assert_eq!(
         explorer
-            .lichess(context("8/8"), &options, &no_cancel())
+            .lichess(context(&position, None), &options, &no_cancel())
             .await
             .unwrap(),
         Position::default()
@@ -525,92 +550,106 @@ async fn errors_propagate_and_invalid_bodies_are_not_cached() {
 
 #[tokio::test]
 async fn cache_expires_and_fetch_again_passes_new_context() {
+    let position = start();
     let source = FakeHttp::new(vec![
         Ok(br#"{"white":1}"#.to_vec()),
         Ok(br#"{"white":2}"#.to_vec()),
     ]);
     let mut explorer = Explorer::with_cache(source.clone(), 2, Duration::from_secs(10));
     let options = LichessOptions::default();
-    let first = ExplorerContext {
-        fen: "8/8",
-        token: None,
-        now: Duration::ZERO,
-    };
     assert_eq!(
         explorer
-            .lichess(first, &options, &no_cancel())
+            .lichess(
+                context_at(&position, None, Duration::ZERO),
+                &options,
+                &no_cancel()
+            )
             .await
             .unwrap()
             .white,
-        1.0
+        1
     );
-    let same = ExplorerContext {
-        fen: "8/8",
-        token: None,
-        now: Duration::from_secs(9),
-    };
     assert_eq!(
         explorer
-            .lichess(same, &options, &no_cancel())
+            .lichess(
+                context_at(&position, None, Duration::from_secs(9)),
+                &options,
+                &no_cancel()
+            )
             .await
             .unwrap()
             .white,
-        1.0
+        1
     );
-    let expired = ExplorerContext {
-        fen: "8/8",
-        token: None,
-        now: Duration::from_secs(10),
-    };
     assert_eq!(
         explorer
-            .lichess(expired, &options, &no_cancel())
+            .lichess(
+                context_at(&position, None, Duration::from_secs(10)),
+                &options,
+                &no_cancel()
+            )
             .await
             .unwrap()
             .white,
-        2.0
+        2
     );
     assert_eq!(source.requests().len(), 2);
 }
 
 #[tokio::test]
 async fn cancelled_requests_do_not_call_the_port_or_use_the_cache() {
+    let position = start();
     let source = FakeHttp::new(vec![Ok(b"{}".to_vec()), Ok(b"{}".to_vec())]);
     let mut explorer = Explorer::new(source.clone());
     let cancel = Cancel::new();
     cancel.cancel();
     let error = explorer
-        .lichess(context("8/8"), &LichessOptions::default(), &cancel)
+        .lichess(
+            context(&position, None),
+            &LichessOptions::default(),
+            &cancel,
+        )
         .await
         .unwrap_err();
-    assert_eq!(error, ExplorerError::Cancelled);
+    assert_eq!(error, ExplorerError::Request(RequestError::Cancelled));
     assert!(source.requests().is_empty());
-
     assert!(
         explorer
-            .lichess(context("8/8"), &LichessOptions::default(), &no_cancel())
+            .lichess(
+                context(&position, None),
+                &LichessOptions::default(),
+                &no_cancel()
+            )
             .await
             .is_ok()
     );
     assert_eq!(
         explorer
-            .lichess(context("8/8"), &LichessOptions::default(), &cancel)
+            .lichess(
+                context(&position, None),
+                &LichessOptions::default(),
+                &cancel
+            )
             .await,
-        Err(ExplorerError::Cancelled)
+        Err(ExplorerError::Request(RequestError::Cancelled))
     );
     assert_eq!(source.requests().len(), 1);
 }
 
 #[tokio::test]
 async fn port_cancellation_is_propagated() {
-    let source = FakeHttp::new(vec![Err(ExplorerError::Cancelled)]);
-    source.set_cancelled(true);
+    let position = start();
+    let source = FakeHttp::new(vec![Err(ExplorerError::Request(RequestError::Cancelled))]);
     let mut explorer = Explorer::new(source);
     assert_eq!(
         explorer
-            .masters(context("8/8"), &MastersOptions::default(), &no_cancel())
+            .masters(
+                context(&position, None),
+                &MastersOptions::default(),
+                &no_cancel()
+            )
             .await,
-        Err(ExplorerError::Cancelled)
+        Err(ExplorerError::Request(RequestError::Cancelled))
     );
 }
 
@@ -618,57 +657,17 @@ async fn port_cancellation_is_propagated() {
 fn error_messages_identify_the_problem() {
     let cases = [
         (ExplorerError::InvalidOptions { field: "month" }, "month"),
+        (ExplorerError::Request(RequestError::NotAllowed), "disabled"),
+        (ExplorerError::Request(RequestError::Offline), "reached"),
+        (ExplorerError::Request(RequestError::TimedOut), "timed out"),
+        (ExplorerError::Request(RequestError::TooLarge), "too large"),
         (
-            ExplorerError::NotAllowed {
-                endpoint: Endpoint::Lichess,
-            },
-            "disabled",
-        ),
-        (
-            ExplorerError::Offline {
-                endpoint: Endpoint::Masters,
-            },
-            "reached",
-        ),
-        (
-            ExplorerError::TimedOut {
-                endpoint: Endpoint::Masters,
-            },
-            "timed out",
-        ),
-        (
-            ExplorerError::TooLarge {
-                endpoint: Endpoint::Player,
-            },
-            "too large",
-        ),
-        (
-            ExplorerError::RateLimited {
-                endpoint: Endpoint::Lichess,
-                retry_after: Some(Duration::from_secs(2)),
-            },
+            ExplorerError::Request(RequestError::RateLimited { retry_after: None }),
             "rate limited",
         ),
-        (
-            ExplorerError::Unauthorized {
-                endpoint: Endpoint::Player,
-            },
-            "token",
-        ),
-        (
-            ExplorerError::Status {
-                endpoint: Endpoint::Masters,
-                status: 500,
-            },
-            "500",
-        ),
-        (ExplorerError::Cancelled, "cancelled"),
-        (
-            ExplorerError::Malformed {
-                endpoint: Endpoint::Lichess,
-            },
-            "malformed",
-        ),
+        (ExplorerError::Request(RequestError::Status(429)), "429"),
+        (ExplorerError::Request(RequestError::Cancelled), "cancelled"),
+        (ExplorerError::Request(RequestError::Malformed), "malformed"),
         (
             ExplorerError::InvalidResponse {
                 endpoint: Endpoint::Masters,

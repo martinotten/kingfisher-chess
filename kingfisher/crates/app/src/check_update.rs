@@ -13,6 +13,7 @@ pub use error::UpdateError;
 pub use parse::{Version, compare_versions};
 pub use port::{UpdateHttp, UpdateRequest};
 
+use crate::allow_network::RequestError;
 use crate::run_jobs::Cancel;
 
 /// Default repository checked for updates.
@@ -149,7 +150,7 @@ impl UpdateChecker {
                 version: current.to_owned(),
             })?;
         if cancel.is_cancelled() {
-            return Err(UpdateError::Cancelled);
+            return Err(UpdateError::Request(RequestError::Cancelled));
         }
         let request = UpdateRequest {
             url: self.repository.releases_url(),

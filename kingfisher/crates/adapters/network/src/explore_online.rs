@@ -1,10 +1,10 @@
 //! Network adapter for the Lichess opening explorer.
 
 use futures_util::future::BoxFuture;
-use kingfisher_app::explore_online::{Endpoint, ExplorerError, ExplorerHttp, ExplorerRequest};
+use kingfisher_app::explore_online::{ExplorerError, ExplorerHttp, ExplorerRequest};
 use kingfisher_app::run_jobs::Cancel;
 
-use crate::allow_network::{HttpClient, Request, RequestError};
+use crate::allow_network::{HttpClient, Request};
 
 #[cfg(test)]
 mod tests;
@@ -29,7 +29,6 @@ impl ExplorerHttp for ExplorerClient {
     ) -> BoxFuture<'static, Result<Vec<u8>, ExplorerError>> {
         let http = self.http.clone();
         Box::pin(async move {
-            let endpoint = request.endpoint;
             let mut outgoing = Request::get(request.url).header("Accept", "application/json");
             if let Some(authorization) = request
                 .token
@@ -38,31 +37,8 @@ impl ExplorerHttp for ExplorerClient {
             {
                 outgoing = outgoing.header("Authorization", authorization);
             }
-            let response = http
-                .send(outgoing, &cancel)
-                .await
-                .map_err(|error| map_error(endpoint, &error))?;
+            let response = http.send(outgoing, &cancel).await?;
             Ok(response.body().to_vec())
         })
-    }
-}
-
-fn map_error(endpoint: Endpoint, error: &RequestError) -> ExplorerError {
-    match error {
-        RequestError::NotAllowed => ExplorerError::NotAllowed { endpoint },
-        RequestError::Offline => ExplorerError::Offline { endpoint },
-        RequestError::TimedOut => ExplorerError::TimedOut { endpoint },
-        RequestError::RateLimited { retry_after } => ExplorerError::RateLimited {
-            endpoint,
-            retry_after: *retry_after,
-        },
-        RequestError::Status(401) => ExplorerError::Unauthorized { endpoint },
-        RequestError::Status(status) => ExplorerError::Status {
-            endpoint,
-            status: *status,
-        },
-        RequestError::TooLarge => ExplorerError::TooLarge { endpoint },
-        RequestError::Cancelled => ExplorerError::Cancelled,
-        RequestError::Malformed => ExplorerError::Malformed { endpoint },
     }
 }

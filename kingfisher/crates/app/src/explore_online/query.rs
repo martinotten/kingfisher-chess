@@ -1,5 +1,7 @@
 //! URL builders for the opening explorer endpoints.
 
+use shakmaty::fen::Fen;
+use shakmaty::{Chess, EnPassantMode};
 use url::form_urlencoded::Serializer;
 
 use super::error::Endpoint;
@@ -18,10 +20,14 @@ pub fn lichess_endpoint(options: &LichessOptions) -> Endpoint {
     }
 }
 
+fn fen_of(position: &Chess) -> String {
+    Fen::from_position(position, EnPassantMode::Legal).to_string()
+}
+
 /// Builds the URL for a Lichess explorer request.
-pub fn lichess_url(fen: &str, options: &LichessOptions) -> String {
+pub fn lichess_url(position: &Chess, options: &LichessOptions) -> String {
     let mut serializer = Serializer::new(String::new());
-    serializer.append_pair("fen", fen);
+    serializer.append_pair("fen", &fen_of(position));
     append_player(&mut serializer, options);
     append_variant(&mut serializer, options);
     append_speeds(&mut serializer, options);
@@ -36,9 +42,9 @@ pub fn lichess_url(fen: &str, options: &LichessOptions) -> String {
 }
 
 /// Builds the URL for a masters explorer request.
-pub fn masters_url(fen: &str, options: &MastersOptions) -> String {
+pub fn masters_url(position: &Chess, options: &MastersOptions) -> String {
     let mut serializer = Serializer::new(String::new());
-    serializer.append_pair("fen", fen);
+    serializer.append_pair("fen", &fen_of(position));
     append_year(&mut serializer, "since", options.since);
     append_year(&mut serializer, "until", options.until);
     append_bounded(&mut serializer, "moves", options.moves, MAX_SAFE_INTEGER);

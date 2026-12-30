@@ -9,20 +9,20 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use kingfisher_app::allow_network::NetworkPermission;
+use kingfisher_app::allow_network::{NetworkPermission, RequestError};
 use kingfisher_app::explore_online::{
     Endpoint, Explorer, ExplorerContext, ExplorerError, ExplorerHttp, ExplorerRequest,
     ExplorerToken, LichessOptions, MastersOptions, PlayerColor, YearMonth,
 };
 use kingfisher_app::run_jobs::Cancel;
+use shakmaty::Chess;
 
-use super::{ExplorerClient, map_error};
-use crate::allow_network::RequestError;
+use super::ExplorerClient;
 use crate::allow_network::tests::{Reply, TestServer};
 
-fn context(token: Option<&ExplorerToken>) -> ExplorerContext<'_> {
+fn context<'a>(position: &'a Chess, token: Option<&'a ExplorerToken>) -> ExplorerContext<'a> {
     ExplorerContext {
-        fen: "8/8 w - - 0 1",
+        position,
         token,
         now: Duration::ZERO,
     }
@@ -31,62 +31,58 @@ fn context(token: Option<&ExplorerToken>) -> ExplorerContext<'_> {
 #[tokio::test]
 async fn permission_off_makes_zero_connections_for_all_explorer_functions() {
     let server = TestServer::start(|_, _| Reply::ok("{}")).await;
-    let http = server.client(NetworkPermission::new(false));
-    let client = Arc::new(ExplorerClient::new(http));
+    let client = Arc::new(ExplorerClient::new(
+        server.client(NetworkPermission::new(false)),
+    ));
     let mut explorer = Explorer::new(client.clone());
+    let position = Chess::default();
     let options = LichessOptions {
         player: Some("alice".to_owned()),
         color: Some(PlayerColor::Black),
         ..LichessOptions::default()
     };
-    let error = explorer
-        .lichess(context(None), &options, &Cancel::new())
-        .await
-        .unwrap_err();
     assert_eq!(
-        error,
-        ExplorerError::NotAllowed {
-            endpoint: Endpoint::Player
-        }
+        explorer
+            .lichess(context(&position, None), &options, &Cancel::new())
+            .await,
+        Err(ExplorerError::Request(RequestError::NotAllowed))
     );
-    let error = explorer
-        .masters(context(None), &MastersOptions::default(), &Cancel::new())
-        .await
-        .unwrap_err();
     assert_eq!(
-        error,
-        ExplorerError::NotAllowed {
-            endpoint: Endpoint::Masters
-        }
+        explorer
+            .masters(
+                context(&position, None),
+                &MastersOptions::default(),
+                &Cancel::new()
+            )
+            .await,
+        Err(ExplorerError::Request(RequestError::NotAllowed))
     );
-    let error = client
-        .fetch(
-            ExplorerRequest {
-                endpoint: Endpoint::Lichess,
-                url: "https://explorer.lichess.org/lichess?fen=8%2F8".to_owned(),
-                token: None,
-            },
-            Cancel::new(),
-        )
-        .await
-        .unwrap_err();
     assert_eq!(
-        error,
-        ExplorerError::NotAllowed {
-            endpoint: Endpoint::Lichess
-        }
+        client
+            .fetch(
+                ExplorerRequest {
+                    endpoint: Endpoint::Lichess,
+                    url: "https://explorer.lichess.org/lichess?fen=8%2F8".to_owned(),
+                    token: None,
+                },
+                Cancel::new(),
+            )
+            .await,
+        Err(ExplorerError::Request(RequestError::NotAllowed))
     );
     assert_eq!(server.connections(), 0);
     assert!(server.requests().is_empty());
 }
 
 #[tokio::test]
-async fn lichess_explorer_sends_url_headers_and_returns_body() {
-    let body = br#"{"white":1,"black":2,"draws":3,"moves":[{"uci":"e2e4","san":"e4"}]}"#;
+async fn lichess_explorer_sends_url_headers_and_returns_parsed_body() {
+    let body = br#"{"white":1,"black":2,"draws":3,"moves":[{"uci":"e2e4","san":"e4","averageRating":1800}]}"#;
     let server = TestServer::start(|_, _| Reply::ok(body.to_vec())).await;
-    let permission = NetworkPermission::default();
-    let client = Arc::new(ExplorerClient::new(server.client(permission)));
+    let client = Arc::new(ExplorerClient::new(
+        server.client(NetworkPermission::default()),
+    ));
     let mut explorer = Explorer::new(client);
+    let position = Chess::default();
     let token = ExplorerToken::new("secret");
     let options = LichessOptions {
         variant: Some(kingfisher_app::explore_online::Variant::Standard),
@@ -94,16 +90,16 @@ async fn lichess_explorer_sends_url_headers_and_returns_body() {
         top_games: Some(2),
         ..LichessOptions::default()
     };
-    let position = explorer
-        .lichess(context(Some(&token)), &options, &Cancel::new())
+    let data = explorer
+        .lichess(context(&position, Some(&token)), &options, &Cancel::new())
         .await
         .unwrap();
-    assert_eq!(position.white, 1.0);
-    assert_eq!(position.moves[0].san, "e4");
+    assert_eq!(data.white, 1);
+    assert_eq!(data.moves[0].san, "e4");
     let requests = server.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].method, "GET");
-    assert!(requests[0].path.starts_with("/lichess?fen=8%2F8+w+-+-+0+1"));
+    assert!(requests[0].path.starts_with("/lichess?fen=rnbqkbnr"));
     assert!(requests[0].path.contains("variant=standard"));
     assert!(requests[0].path.contains("since=2023-04"));
     assert!(requests[0].path.contains("topGames=2"));
@@ -112,22 +108,23 @@ async fn lichess_explorer_sends_url_headers_and_returns_body() {
 }
 
 #[tokio::test]
-async fn masters_explorer_omits_empty_token_and_returns_parsed_response() {
+async fn masters_explorer_omits_empty_token_and_returns_integer_counts() {
     let server = TestServer::start(|_, _| Reply::ok(br#"{"draws":7}"#)).await;
     let client = Arc::new(ExplorerClient::new(
         server.client(NetworkPermission::default()),
     ));
     let mut explorer = Explorer::new(client);
+    let position = Chess::default();
     let empty = ExplorerToken::new("");
-    let position = explorer
+    let data = explorer
         .masters(
-            context(Some(&empty)),
+            context(&position, Some(&empty)),
             &MastersOptions::default(),
             &Cancel::new(),
         )
         .await
         .unwrap();
-    assert_eq!(position.draws, 7.0);
+    assert_eq!(data.draws, 7);
     let requests = server.requests();
     assert_eq!(requests.len(), 1);
     assert!(requests[0].path.starts_with("/masters?fen="));
@@ -136,7 +133,7 @@ async fn masters_explorer_omits_empty_token_and_returns_parsed_response() {
 }
 
 #[tokio::test]
-async fn http_failures_map_to_explorer_errors() {
+async fn http_failures_map_through_the_shared_vocabulary() {
     let server = TestServer::start(|request, _| match request.path.as_str() {
         "/401" => Reply::status(401),
         "/sona" => Reply::status(500),
@@ -157,29 +154,21 @@ async fn http_failures_map_to_explorer_errors() {
             .fetch(request("/401"), Cancel::new())
             .await
             .unwrap_err(),
-        ExplorerError::Unauthorized {
-            endpoint: Endpoint::Lichess
-        }
+        ExplorerError::Request(RequestError::Status(401))
     );
     assert_eq!(
         client
             .fetch(request("/sona"), Cancel::new())
             .await
             .unwrap_err(),
-        ExplorerError::Status {
-            endpoint: Endpoint::Lichess,
-            status: 500
-        }
+        ExplorerError::Request(RequestError::Status(500))
     );
     assert_eq!(
         client
             .fetch(request("/limited"), Cancel::new())
             .await
             .unwrap_err(),
-        ExplorerError::RateLimited {
-            endpoint: Endpoint::Lichess,
-            retry_after: None
-        }
+        ExplorerError::Request(RequestError::RateLimited { retry_after: None })
     );
     assert_eq!(
         client
@@ -193,71 +182,30 @@ async fn http_failures_map_to_explorer_errors() {
             )
             .await
             .unwrap_err(),
-        ExplorerError::Malformed {
-            endpoint: Endpoint::Lichess
-        }
+        ExplorerError::Request(RequestError::Malformed)
     );
     let mut explorer = Explorer::new(client);
+    let position = Chess::default();
     let error = explorer
         .masters(
-            ExplorerContext {
-                fen: "8/8",
-                token: None,
-                now: Duration::ZERO,
-            },
+            context(&position, None),
             &MastersOptions::default(),
             &Cancel::new(),
         )
         .await
         .unwrap_err();
-    assert!(matches!(error, ExplorerError::InvalidResponse { .. }));
+    assert!(matches!(
+        error,
+        ExplorerError::InvalidResponse {
+            endpoint: Endpoint::Masters,
+            ..
+        }
+    ));
     assert_eq!(server.requests().len(), 4);
 }
 
 #[test]
-fn all_request_errors_map_to_distinct_explorer_errors() {
-    let endpoint = Endpoint::Masters;
-    let cases = [
-        (
-            RequestError::NotAllowed,
-            ExplorerError::NotAllowed { endpoint },
-        ),
-        (RequestError::Offline, ExplorerError::Offline { endpoint }),
-        (RequestError::TimedOut, ExplorerError::TimedOut { endpoint }),
-        (
-            RequestError::RateLimited {
-                retry_after: Some(Duration::from_secs(3)),
-            },
-            ExplorerError::RateLimited {
-                endpoint,
-                retry_after: Some(Duration::from_secs(3)),
-            },
-        ),
-        (
-            RequestError::Status(401),
-            ExplorerError::Unauthorized { endpoint },
-        ),
-        (
-            RequestError::Status(503),
-            ExplorerError::Status {
-                endpoint,
-                status: 503,
-            },
-        ),
-        (RequestError::TooLarge, ExplorerError::TooLarge { endpoint }),
-        (RequestError::Cancelled, ExplorerError::Cancelled),
-        (
-            RequestError::Malformed,
-            ExplorerError::Malformed { endpoint },
-        ),
-    ];
-    for (input, expected) in cases {
-        assert_eq!(map_error(endpoint, &input), expected);
-    }
-}
-
-#[test]
-fn explorer_client_debug_is_not_required_but_requests_are_redacted() {
+fn requests_are_redacted_in_debug_output() {
     let request = ExplorerRequest {
         endpoint: Endpoint::Lichess,
         url: "https://explorer.lichess.org/x".to_owned(),

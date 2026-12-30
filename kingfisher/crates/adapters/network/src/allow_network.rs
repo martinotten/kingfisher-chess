@@ -8,7 +8,6 @@ use kingfisher_app::run_jobs::Cancel;
 use url::Url;
 
 mod check_url;
-mod error;
 mod parse_retry;
 mod read_response;
 mod send_request;
@@ -16,7 +15,7 @@ mod send_request;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use error::RequestError;
+pub use kingfisher_app::allow_network::RequestError;
 
 /// Generic identifier sent with every request.
 pub const USER_AGENT: &str = concat!("Kingfisher/", env!("CARGO_PKG_VERSION"));
@@ -26,6 +25,9 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Default maximum response body size.
 pub const DEFAULT_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Default time a stream may wait between two body chunks.
+pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -48,6 +50,7 @@ pub struct Request {
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     timeout: Duration,
+    idle_timeout: Duration,
     max_bytes: u64,
 }
 
@@ -59,6 +62,7 @@ impl Request {
             headers: Vec::new(),
             body: Vec::new(),
             timeout: DEFAULT_TIMEOUT,
+            idle_timeout: DEFAULT_IDLE_TIMEOUT,
             max_bytes: DEFAULT_MAX_BYTES,
         }
     }
@@ -100,9 +104,15 @@ impl Request {
         self
     }
 
-    /// Sets the overall timeout.
+    /// Sets the response-header timeout and the total timeout of send.
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// Sets the maximum time a stream waits for the next chunk.
+    pub fn idle_timeout(mut self, idle_timeout: Duration) -> Self {
+        self.idle_timeout = idle_timeout;
         self
     }
 
@@ -122,6 +132,7 @@ impl fmt::Debug for Request {
             .field("headers", &RedactedHeaders(&self.headers))
             .field("body_len", &self.body.len())
             .field("timeout", &self.timeout)
+            .field("idle_timeout", &self.idle_timeout)
             .field("max_bytes", &self.max_bytes)
             .finish()
     }
@@ -224,13 +235,15 @@ impl HttpClient {
 
     fn build(permission: NetworkPermission, base: Option<Url>) -> Result<Self, RequestError> {
         install_crypto_provider();
-        let inner = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
             .user_agent(USER_AGENT)
-            .connect_timeout(CONNECT_TIMEOUT)
-            .build()
-            .map_err(|_| RequestError::Malformed)?;
+            .connect_timeout(CONNECT_TIMEOUT);
+        if base.is_some() {
+            // The loopback test server must be reached directly.
+            builder = builder.no_proxy();
+        }
+        let inner = builder.build().map_err(|_| RequestError::Malformed)?;
         Ok(Self {
             inner,
             permission,
@@ -250,7 +263,11 @@ impl HttpClient {
 
     /// Sends a request and returns its bounded body.
     pub async fn send(&self, request: Request, cancel: &Cancel) -> Result<Response, RequestError> {
-        read_response::send(self, &request, cancel).await
+        let timeout = request.timeout;
+        match tokio::time::timeout(timeout, read_response::send(self, &request, cancel)).await {
+            Ok(result) => result,
+            Err(_) => Err(RequestError::TimedOut),
+        }
     }
 
     /// Sends a request and forwards chunks of its body with progress.

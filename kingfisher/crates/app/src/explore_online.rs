@@ -12,12 +12,15 @@ mod tests;
 use std::sync::Arc;
 use std::time::Duration;
 
+use shakmaty::Chess;
+
 pub use error::{Endpoint, ExplorerError};
 pub use parse::{ExplorerOpening, Position, PositionGame, PositionMove, PositionPlayer};
 pub use port::{ExplorerHttp, ExplorerRequest, ExplorerToken};
 pub use query::{EXPLORER_BASE_URL, lichess_endpoint, lichess_url, masters_url};
 pub use store::{DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_TTL, ExplorerCache};
 
+use crate::allow_network::RequestError;
 use crate::run_jobs::Cancel;
 
 /// Chess variant filter for Lichess games.
@@ -234,8 +237,9 @@ pub struct LichessOptions {
 }
 
 impl LichessOptions {
-    /// Returns the defaults used by the database panel.
-    pub fn react_defaults() -> Self {
+    /// Returns the filters the database panel starts with: main time controls,
+    /// rating buckets and White.
+    pub fn database_panel() -> Self {
         Self {
             variant: None,
             speeds: Some(vec![
@@ -282,8 +286,8 @@ pub struct MastersOptions {
 /// Inputs shared by explorer requests.
 #[derive(Clone, Copy, Debug)]
 pub struct ExplorerContext<'a> {
-    /// Position in FEN notation.
-    pub fen: &'a str,
+    /// Position to query.
+    pub position: &'a Chess,
     /// Optional Lichess token.
     pub token: Option<&'a ExplorerToken>,
     /// Monotonic time used for cache expiry.
@@ -327,9 +331,10 @@ impl Explorer {
     ) -> Result<Position, ExplorerError> {
         let call = FetchCall {
             endpoint: query::lichess_endpoint(options),
-            url: lichess_url(context.fen, options),
+            url: lichess_url(context.position, options),
             token: context.token.filter(|token| !token.is_empty()).cloned(),
             now: context.now,
+            position: context.position,
         };
         self.fetch(call, cancel).await
     }
@@ -343,16 +348,21 @@ impl Explorer {
     ) -> Result<Position, ExplorerError> {
         let call = FetchCall {
             endpoint: Endpoint::Masters,
-            url: masters_url(context.fen, options),
+            url: masters_url(context.position, options),
             token: context.token.filter(|token| !token.is_empty()).cloned(),
             now: context.now,
+            position: context.position,
         };
         self.fetch(call, cancel).await
     }
 
-    async fn fetch(&mut self, call: FetchCall, cancel: &Cancel) -> Result<Position, ExplorerError> {
+    async fn fetch(
+        &mut self,
+        call: FetchCall<'_>,
+        cancel: &Cancel,
+    ) -> Result<Position, ExplorerError> {
         if cancel.is_cancelled() {
-            return Err(ExplorerError::Cancelled);
+            return Err(RequestError::Cancelled.into());
         }
         if let Some(cached) = self.cache.get(&call.url, call.now) {
             return Ok(cached);
@@ -363,15 +373,16 @@ impl Explorer {
             token: call.token,
         };
         let body = self.source.fetch(request, cancel.clone()).await?;
-        let position = parse::parse_position(call.endpoint, &body)?;
+        let position = parse::parse_position(call.endpoint, &body, call.position)?;
         self.cache.insert(call.url, position.clone(), call.now);
         Ok(position)
     }
 }
 
-struct FetchCall {
+struct FetchCall<'a> {
     endpoint: Endpoint,
     url: String,
     token: Option<ExplorerToken>,
     now: Duration,
+    position: &'a Chess,
 }

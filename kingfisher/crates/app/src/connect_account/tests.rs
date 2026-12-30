@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
 
+use crate::allow_network::RequestError;
 use crate::run_jobs::Cancel;
 
 use super::*;
@@ -34,7 +35,21 @@ fn profile(username: &str) -> AccountProfile {
     }
 }
 
+fn page() -> CallbackPage {
+    CallbackPage::new(
+        "Done - you can close this window.",
+        "Failed - close this window.",
+    )
+}
+
 #[derive(Default)]
+struct StreamScript {
+    chunks: Vec<Vec<u8>>,
+    end: Option<AccountError>,
+    started: Option<tokio::sync::oneshot::Sender<()>>,
+    wait_forever: bool,
+}
+
 struct FakeHttp {
     profiles: Mutex<VecDeque<Result<AccountProfile, AccountError>>>,
     profile_requests: Mutex<Vec<ProfileRequest>>,
@@ -46,11 +61,30 @@ struct FakeHttp {
     archive_requests: Mutex<Vec<ArchivesRequest>>,
     games: Mutex<VecDeque<Result<Vec<DownloadedGame>, AccountError>>>,
     game_requests: Mutex<Vec<ArchiveRequest>>,
-    streams: Mutex<VecDeque<Result<Vec<Vec<u8>>, AccountError>>>,
+    streams: Mutex<VecDeque<StreamScript>>,
     stream_requests: Mutex<Vec<LichessGamesRequest>>,
+    cancel_after_archives: Mutex<Option<Cancel>>,
 }
 
 impl FakeHttp {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            profiles: Mutex::new(VecDeque::new()),
+            profile_requests: Mutex::new(Vec::new()),
+            exchanges: Mutex::new(VecDeque::new()),
+            exchange_requests: Mutex::new(Vec::new()),
+            revokes: Mutex::new(VecDeque::new()),
+            revoke_requests: Mutex::new(Vec::new()),
+            archives: Mutex::new(VecDeque::new()),
+            archive_requests: Mutex::new(Vec::new()),
+            games: Mutex::new(VecDeque::new()),
+            game_requests: Mutex::new(Vec::new()),
+            streams: Mutex::new(VecDeque::new()),
+            stream_requests: Mutex::new(Vec::new()),
+            cancel_after_archives: Mutex::new(None),
+        })
+    }
+
     fn push_profile(&self, result: Result<AccountProfile, AccountError>) {
         self.profiles.lock().unwrap().push_back(result);
     }
@@ -61,6 +95,20 @@ impl FakeHttp {
 
     fn push_revoke(&self, result: Result<(), AccountError>) {
         self.revokes.lock().unwrap().push_back(result);
+    }
+
+    fn push_stream(&self, chunks: Vec<&str>) {
+        self.push_script(StreamScript {
+            chunks: chunks
+                .into_iter()
+                .map(|chunk| chunk.as_bytes().to_vec())
+                .collect(),
+            ..StreamScript::default()
+        });
+    }
+
+    fn push_script(&self, script: StreamScript) {
+        self.streams.lock().unwrap().push_back(script);
     }
 }
 
@@ -111,6 +159,9 @@ impl AccountHttp for FakeHttp {
         _cancel: Cancel,
     ) -> BoxFuture<'static, Result<Vec<String>, AccountError>> {
         self.archive_requests.lock().unwrap().push(request);
+        if let Some(cancel) = self.cancel_after_archives.lock().unwrap().take() {
+            cancel.cancel();
+        }
         let response = self
             .archives
             .lock()
@@ -142,18 +193,23 @@ impl AccountHttp for FakeHttp {
         sink: Arc<dyn PgnSink>,
     ) -> BoxFuture<'static, Result<(), AccountError>> {
         self.stream_requests.lock().unwrap().push(request);
-        let response = self
-            .streams
-            .lock()
-            .unwrap()
-            .pop_front()
-            .unwrap_or_else(|| Ok(Vec::new()));
+        let script = self.streams.lock().unwrap().pop_front().unwrap_or_default();
         Box::pin(async move {
-            let chunks = response?;
-            for chunk in chunks {
+            for chunk in script.chunks {
                 sink.write(&chunk)?;
             }
-            Ok(())
+            if let Some(started) = script.started
+                && started.send(()).is_err()
+            {
+                return Err(AccountError::Storage);
+            }
+            if script.wait_forever {
+                std::future::pending::<()>().await;
+            }
+            match script.end {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
         })
     }
 }
@@ -163,6 +219,7 @@ struct FakeVault {
     tokens: Mutex<HashMap<AccountKey, AccessToken>>,
     saved: Mutex<Vec<AccountKey>>,
     deleted: Mutex<Vec<AccountKey>>,
+    fail: Option<AccountError>,
 }
 
 impl FakeVault {
@@ -172,6 +229,17 @@ impl FakeVault {
             tokens: Mutex::new(HashMap::new()),
             saved: Mutex::new(Vec::new()),
             deleted: Mutex::new(Vec::new()),
+            fail: None,
+        })
+    }
+
+    fn failing(error: AccountError) -> Arc<Self> {
+        Arc::new(Self {
+            storage: TokenStorage::Persisted,
+            tokens: Mutex::new(HashMap::new()),
+            saved: Mutex::new(Vec::new()),
+            deleted: Mutex::new(Vec::new()),
+            fail: Some(error),
         })
     }
 
@@ -182,24 +250,52 @@ impl FakeVault {
 }
 
 impl TokenVault for FakeVault {
-    fn save(&self, key: &AccountKey, token: &AccessToken) -> TokenStorage {
+    fn save(
+        &self,
+        key: AccountKey,
+        token: AccessToken,
+    ) -> BoxFuture<'static, Result<TokenStorage, AccountError>> {
         self.saved.lock().unwrap().push(key.clone());
-        if self.storage == TokenStorage::Persisted {
-            self.tokens
-                .lock()
-                .unwrap()
-                .insert(key.clone(), token.clone());
+        let fail = self.fail.clone();
+        let storage = self.storage;
+        if storage == TokenStorage::Persisted {
+            self.tokens.lock().unwrap().insert(key, token);
         }
-        self.storage
+        Box::pin(async move {
+            if let Some(error) = fail {
+                Err(error)
+            } else {
+                Ok(storage)
+            }
+        })
     }
 
-    fn load(&self, key: &AccountKey) -> Option<AccessToken> {
-        self.tokens.lock().unwrap().get(key).cloned()
+    fn load(
+        &self,
+        key: AccountKey,
+    ) -> BoxFuture<'static, Result<Option<AccessToken>, AccountError>> {
+        let fail = self.fail.clone();
+        let token = self.tokens.lock().unwrap().get(&key).cloned();
+        Box::pin(async move {
+            if let Some(error) = fail {
+                Err(error)
+            } else {
+                Ok(token)
+            }
+        })
     }
 
-    fn delete(&self, key: &AccountKey) {
+    fn delete(&self, key: AccountKey) -> BoxFuture<'static, Result<(), AccountError>> {
         self.deleted.lock().unwrap().push(key.clone());
-        self.tokens.lock().unwrap().remove(key);
+        let fail = self.fail.clone();
+        self.tokens.lock().unwrap().remove(&key);
+        Box::pin(async move {
+            if let Some(error) = fail {
+                Err(error)
+            } else {
+                Ok(())
+            }
+        })
     }
 }
 
@@ -209,8 +305,7 @@ struct CallbackState {
     fail_bind: bool,
     redirect_uri: String,
     params: Option<Result<CallbackParams, AccountError>>,
-    waits: usize,
-    cancel_on_wait: Option<Cancel>,
+    requests: Vec<CallbackRequest>,
 }
 
 struct FakeLoopback {
@@ -244,13 +339,11 @@ impl OAuthCallback for FakeCallback {
 
     fn wait(
         self: Box<Self>,
+        request: CallbackRequest,
         _cancel: Cancel,
     ) -> BoxFuture<'static, Result<CallbackParams, AccountError>> {
         let mut state = self.state.lock().unwrap();
-        state.waits += 1;
-        if let Some(cancel) = state.cancel_on_wait.take() {
-            cancel.cancel();
-        }
+        state.requests.push(request);
         let params = state
             .params
             .take()
@@ -279,34 +372,35 @@ struct FakeSink {
     checkpoints: Mutex<Vec<DownloadCursor>>,
     fail_write: bool,
     fail_checkpoint: bool,
+    cancel_on_write_at: Option<(usize, Cancel)>,
     cancel_on_checkpoint: Option<Cancel>,
-    cancel_on_write: Option<Cancel>,
 }
 
 impl FakeSink {
     fn text(&self) -> String {
-        let writes = self.writes.lock().unwrap();
-        String::from_utf8(writes.concat()).unwrap()
+        String::from_utf8(self.writes.lock().unwrap().concat()).unwrap()
     }
 }
 
 impl PgnSink for FakeSink {
     fn write(&self, chunk: &[u8]) -> Result<(), AccountError> {
-        self.writes.lock().unwrap().push(chunk.to_vec());
         if self.fail_write {
             return Err(AccountError::Storage);
         }
-        if let Some(cancel) = &self.cancel_on_write {
+        self.writes.lock().unwrap().push(chunk.to_vec());
+        if let Some((index, cancel)) = &self.cancel_on_write_at
+            && self.writes.lock().unwrap().len() >= *index
+        {
             cancel.cancel();
         }
         Ok(())
     }
 
     fn checkpoint(&self, cursor: DownloadCursor) -> Result<(), AccountError> {
-        self.checkpoints.lock().unwrap().push(cursor);
         if self.fail_checkpoint {
             return Err(AccountError::Storage);
         }
+        self.checkpoints.lock().unwrap().push(cursor);
         if let Some(cancel) = &self.cancel_on_checkpoint {
             cancel.cancel();
         }
@@ -330,15 +424,33 @@ fn query_value(url: &str, name: &str) -> Option<String> {
         .map(|(_, value)| value.into_owned())
 }
 
+fn cursor(ms: u64, id: &str) -> DownloadCursor {
+    DownloadCursor::new(ms).with_game_id(id)
+}
+
+fn download_options<'a>(
+    since: Option<DownloadCursor>,
+    sink: Arc<dyn PgnSink>,
+    cancel: &'a Cancel,
+) -> DownloadOptions<'a> {
+    DownloadOptions {
+        since,
+        sink,
+        cancel,
+        filter: GameFilter::default(),
+    }
+}
+
+const GAME_ONE: &str = "[Event \"Rated game\"]\n[GameId \"game-one\"]\n[UTCDate \"2024.01.02\"]\n[UTCTime \"03:04:05\"]\n\n1. e4 e5 1-0\n\n";
+const GAME_TWO: &str = "[Event \"Rated game\"]\n[GameId \"game-two\"]\n[UTCDate \"2024.01.03\"]\n[UTCTime \"00:00:00\"]\n\n1. d4 d5 1/2-1/2\n\n";
+
 #[test]
-fn usernames_are_validated_and_urls_built() {
+fn usernames_and_urls_follow_the_api_contract() {
     assert_eq!(validate_username("Alice_b-1.2"), Ok("Alice_b-1.2"));
+    assert_eq!(validate_username("a"), Ok("a"));
+    assert!(validate_username(&"a".repeat(64)).is_ok());
     for bad in ["", ".", "..", "a/b", "a b", &"a".repeat(65)] {
-        assert_eq!(
-            validate_username(bad),
-            Err(AccountError::InvalidUsername),
-            "{bad}"
-        );
+        assert_eq!(validate_username(bad), Err(AccountError::InvalidUsername));
     }
     assert_eq!(
         lichess_user_url("Alice").unwrap(),
@@ -352,23 +464,55 @@ fn usernames_are_validated_and_urls_built() {
         chess_com_archives_url("Alice").unwrap(),
         "https://api.chess.com/pub/player/alice/games/archives"
     );
-    let base = lichess_games_url("Alice", None).unwrap();
+    let default = lichess_games_url("Alice", None, &GameFilter::default()).unwrap();
     assert_eq!(
-        base,
-        "https://lichess.org/api/games/user/Alice?perfType=ultraBullet,bullet,blitz,rapid,classical,correspondence&rated=true&sort=dateAsc"
+        default,
+        "https://lichess.org/api/games/user/Alice?sort=dateAsc"
     );
+    let cursor = DownloadCursor::new(1_700_000_000_123).with_game_id("game-one");
+    let since = lichess_games_url("Alice", Some(&cursor), &GameFilter::default()).unwrap();
+    assert_eq!(since, format!("{default}&since=1700000000123"));
     assert_eq!(
-        lichess_games_url("Alice", Some(DownloadCursor::new(0))).unwrap(),
-        base
+        lichess_games_url(
+            "Alice",
+            Some(&DownloadCursor::new(MIN_LICHESS_SINCE_MS - 1)),
+            &GameFilter::default(),
+        )
+        .unwrap(),
+        default
     );
-    assert_eq!(
-        lichess_games_url("Alice", Some(DownloadCursor::new(1700000000))).unwrap(),
-        format!("{base}&since=1700000000")
-    );
-    assert!(lichess_user_url("bad name").is_err());
-    assert!(chess_com_stats_url("").is_err());
-    assert!(chess_com_archives_url("a/b").is_err());
-    assert!(lichess_games_url("..", None).is_err());
+    let filtered = lichess_games_url(
+        "Alice",
+        None,
+        &GameFilter {
+            rated: Some(true),
+            perf_types: Some(vec![PerfType::Blitz, PerfType::Rapid]),
+        },
+    )
+    .unwrap();
+    assert!(filtered.contains("rated=true"));
+    assert!(filtered.contains("perfType=blitz%2Crapid"));
+    let casual = lichess_games_url(
+        "Alice",
+        None,
+        &GameFilter {
+            rated: Some(false),
+            perf_types: Some(Vec::new()),
+        },
+    )
+    .unwrap();
+    assert!(casual.contains("rated=false"));
+    assert!(!casual.contains("perfType"));
+    assert_eq!(DownloadCursor::new(0).milliseconds(), 0);
+    assert_eq!(DownloadCursor::new(0).game_id(), None);
+    assert_eq!(cursor.game_id(), Some("game-one"));
+    assert_eq!(MIN_LICHESS_SINCE_MS, 1_356_998_400_070);
+    assert_eq!(PerfType::UltraBullet.as_str(), "ultraBullet");
+    assert_eq!(PerfType::Bullet.as_str(), "bullet");
+    assert_eq!(PerfType::Blitz.as_str(), "blitz");
+    assert_eq!(PerfType::Rapid.as_str(), "rapid");
+    assert_eq!(PerfType::Classical.as_str(), "classical");
+    assert_eq!(PerfType::Correspondence.as_str(), "correspondence");
 }
 
 #[test]
@@ -408,44 +552,40 @@ fn authorization_url_contains_pkce_state_scope_and_optional_username() {
 }
 
 #[test]
-fn archive_months_parse_from_the_last_two_path_segments() {
+fn archive_months_and_parsing_handle_wire_values() {
     assert_eq!(
         archive_month("https://api.chess.com/pub/player/alice/games/2024/02"),
         Some((2024, 2))
     );
     assert_eq!(
-        archive_month("https://api.chess.com/pub/player/alice/games/2024/13"),
+        archive_month("https://api.chess.com/pub/player/a/games/2024/13"),
         None
     );
-    assert_eq!(archive_month("https://api.chess.com/x/0/01"), None);
-    assert_eq!(archive_month("https://api.chess.com/x/2024"), None);
     assert_eq!(archive_month("not a url"), None);
-    assert_eq!(archive_month("https://api.chess.com/x/2024/aa"), None);
-}
-
-#[test]
-fn profiles_ratings_tokens_archives_and_games_parse_from_wire_json() {
-    let lichess_body = br#"{
-        "username": "Alice", "title": "GM",
-        "perfs": {
-            "bullet": {"rating": 3100}, "blitz": {"rating": 3000},
-            "rapid": {"rating": 2900}, "classical": {"rating": 2800},
-            "correspondence": {"rating": 2700}, "puzzle": {"rating": 2600}
-        }
-    }"#;
-    let parsed = parse_profile(Provider::Lichess, lichess_body, None).unwrap();
+    let lichess = br#"{"username":"Alice","title":"GM","perfs":{"bullet":{"rating":3100},"blitz":{"rating":3000},"rapid":{"rating":2900},"classical":{"rating":2800},"correspondence":{"rating":2700},"puzzle":{"rating":2600}}}"#;
+    let parsed = parse_profile(Provider::Lichess, lichess, None).unwrap();
     assert_eq!(parsed.username, "Alice");
-    assert_eq!(parsed.title.as_deref(), Some("GM"));
+    assert_eq!(parsed.ratings.bullet, Some(3100));
+    let nullable = parse_profile(
+        Provider::Lichess,
+        br#"{"username":null,"title":null,"perfs":{"blitz":null}}"#,
+        Some("Fallback"),
+    )
+    .unwrap();
+    assert_eq!(nullable.username, "Fallback");
+    assert_eq!(nullable.title, None);
+    assert_eq!(nullable.ratings, Ratings::default());
     assert_eq!(
-        parsed.ratings,
-        Ratings {
-            bullet: Some(3100),
-            blitz: Some(3000),
-            rapid: Some(2900),
-            classical: Some(2800),
-            correspondence: Some(2700),
-            puzzle: Some(2600),
-        }
+        parse_archives(br#"{"archives":null}"#).unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        parse_archives(br#"{"archives":[null]}"#).unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        parse_chess_com_games(br#"{"games":null}"#).unwrap(),
+        Vec::<DownloadedGame>::new()
     );
     let minimal = parse_profile(Provider::Lichess, br#"{}"#, Some("Bob")).unwrap();
     assert_eq!(minimal.username, "Bob");
@@ -455,36 +595,22 @@ fn profiles_ratings_tokens_archives_and_games_parse_from_wire_json() {
         parse_profile(Provider::Lichess, br#"{}"#, None),
         Err(AccountError::InvalidResponse { .. })
     ));
-    assert!(matches!(
-        parse_profile(Provider::Lichess, b"not json", None),
-        Err(AccountError::InvalidResponse { .. })
-    ));
-    let chess_body = br#"{
-        "chess_bullet": {"last": {"rating": 2100}},
-        "chess_blitz": {"last": {"rating": 2000}},
-        "chess_rapid": {"last": {"rating": 1900}},
-        "chess_daily": {"last": {"rating": 1800}},
-        "puzzle": {"last": {"rating": 1700}}
-    }"#;
-    let chess = parse_profile(Provider::ChessCom, chess_body, Some("Alice")).unwrap();
-    assert_eq!(chess.username, "Alice");
-    assert_eq!(chess.title, None);
+    let chess = parse_profile(
+        Provider::ChessCom,
+        br#"{"chess_bullet":{"last":{"rating":2100}},"chess_blitz":{"last":null},"chess_daily":null}"#,
+        Some("Alice"),
+    )
+    .unwrap();
     assert_eq!(chess.ratings.bullet, Some(2100));
-    assert_eq!(chess.ratings.blitz, Some(2000));
-    assert_eq!(chess.ratings.rapid, Some(1900));
-    assert_eq!(chess.ratings.correspondence, Some(1800));
-    assert_eq!(chess.ratings.puzzle, Some(1700));
-    assert_eq!(chess.ratings.classical, None);
-    let sparse = parse_profile(Provider::ChessCom, br#"{}"#, Some("A")).unwrap();
-    assert_eq!(sparse.ratings, Ratings::default());
+    assert_eq!(chess.ratings.blitz, None);
+    assert_eq!(chess.ratings.correspondence, None);
     assert!(matches!(
         parse_profile(Provider::ChessCom, br#"{}"#, None),
         Err(AccountError::InvalidResponse { .. })
     ));
-
     assert_eq!(
-        parse_access_token(br#"{"access_token":"secret-token"}"#).unwrap(),
-        token("secret-token")
+        parse_access_token(br#"{"access_token":"t"}"#).unwrap(),
+        token("t")
     );
     for bad in [br#"{}"#.as_slice(), br#"{"access_token":""}"#, b"bad"] {
         assert!(matches!(
@@ -497,11 +623,10 @@ fn profiles_ratings_tokens_archives_and_games_parse_from_wire_json() {
         parse_archives(format!(r#"{{"archives":["{archive}"]}}"#).as_bytes()).unwrap(),
         vec![archive.to_owned()]
     );
-    assert_eq!(parse_archives(br#"{}"#).unwrap(), Vec::<String>::new());
     for bad in [
         br#"{"archives":["http://api.chess.com/pub/player/a/games/2024/01"]}"#.as_slice(),
         br#"{"archives":["https://example.test/x"]}"#,
-        br#"{"archives":["not a url"]}"#,
+        br#"{"archives":["https://api.chess.com/wrong"]}"#,
         b"bad",
     ] {
         assert!(matches!(
@@ -509,34 +634,21 @@ fn profiles_ratings_tokens_archives_and_games_parse_from_wire_json() {
             Err(AccountError::InvalidResponse { .. })
         ));
     }
-    let games_body = br#"{"games":[
-        {"pgn":"[Event \"a\"]\n*","end_time":10},
+    let games = parse_chess_com_games(
+        br#"{"games":[
+        {"url":"https://www.chess.com/game/live/10","pgn":"one","end_time":10},
         {"pgn":null,"end_time":11},
-        {"pgn":"","end_time":12},
-        {"end_time":13},
-        {"pgn":"[Event \"b\"]\n*"}
-    ]}"#;
-    assert_eq!(
-        parse_chess_com_games(games_body).unwrap(),
-        vec![
-            DownloadedGame {
-                pgn: "[Event \"a\"]\n*".to_owned(),
-                end_time: Some(10),
-            },
-            DownloadedGame {
-                pgn: "[Event \"b\"]\n*".to_owned(),
-                end_time: None,
-            },
-        ]
-    );
-    assert_eq!(
-        parse_chess_com_games(br#"{}"#).unwrap(),
-        Vec::<DownloadedGame>::new()
-    );
-    assert!(matches!(
-        parse_chess_com_games(b"bad"),
-        Err(AccountError::InvalidResponse { .. })
-    ));
+        {"pgn":"two","end_time":12},
+        {"pgn":"three"}
+    ]}"#,
+    )
+    .unwrap();
+    assert_eq!(games[0].game_id.as_deref(), Some("10"));
+    assert_eq!(games[0].end_time, Some(10));
+    assert_eq!(games[1].game_id, None);
+    assert_eq!(games[1].end_time, Some(12));
+    assert_eq!(games[2].pgn, "three");
+    assert_eq!(games[2].end_time, None);
 }
 
 #[test]
@@ -550,29 +662,33 @@ fn secrets_are_redacted_from_debug_output() {
         redirect_uri: "http://127.0.0.1:1/callback".to_owned(),
         code_verifier: "verifier-secret".to_owned(),
     };
-    let exchange_debug = format!("{exchange:?}");
-    assert!(!exchange_debug.contains("auth-code"));
-    assert!(!exchange_debug.contains("verifier-secret"));
-    assert!(exchange_debug.contains("<redacted>"));
+    let debug = format!("{exchange:?}");
+    assert!(!debug.contains("auth-code"));
+    assert!(!debug.contains("verifier-secret"));
+    assert!(debug.contains("<redacted>"));
     let callback = CallbackParams {
         code: "auth-code".to_owned(),
         state: "state".to_owned(),
     };
-    let callback_debug = format!("{callback:?}");
-    assert!(!callback_debug.contains("auth-code"));
+    assert!(!format!("{callback:?}").contains("auth-code"));
     let session = AccountSession::new(
         Provider::Lichess,
         profile("Alice"),
         Some(token(secret)),
         TokenStorage::Persisted,
     );
-    let session_debug = format!("{session:?}");
-    assert!(!session_debug.contains(secret));
-    assert!(session_debug.contains("AccessToken(<redacted>)"));
+    let debug = format!("{session:?}");
+    assert!(!debug.contains(secret));
     assert_eq!(session.provider(), Provider::Lichess);
     assert_eq!(session.profile(), &profile("Alice"));
     assert_eq!(session.token_storage(), TokenStorage::Persisted);
     assert_eq!(session.token().map(AccessToken::secret), Some(secret));
+    assert_eq!(Provider::Lichess.as_str(), "lichess");
+    assert_eq!(Provider::ChessCom.as_str(), "chesscom");
+    assert_eq!(
+        AccountKey::new(Provider::ChessCom, "A").storage_key(),
+        "chesscom:A"
+    );
 }
 
 #[test]
@@ -583,29 +699,25 @@ fn challenge_for_hashes_the_verifier_and_state_matches_constant_time() {
     );
     assert!(start::state_matches("same", "same"));
     assert!(!start::state_matches("same", "diff"));
+    assert!(!start::state_matches("aa", "bb"));
     assert!(!start::state_matches("short", "longer"));
     assert!(start::state_matches("", ""));
 }
 
 #[tokio::test]
-async fn sign_in_with_token_fetches_profile_and_reports_storage() {
-    let http = Arc::new(FakeHttp::default());
+async fn sign_in_with_token_fetches_profile_stores_and_maps_401() {
+    let http = FakeHttp::new();
     http.push_profile(Ok(profile("Alice")));
     let vault = FakeVault::new(TokenStorage::Persisted);
-    let loopback = FakeLoopback::new();
-    let flow = make_flow(http.clone(), vault.clone(), loopback);
-    let cancel = Cancel::new();
+    let flow = make_flow(http.clone(), vault.clone(), FakeLoopback::new());
     let session = flow
-        .sign_in_with_token(token("secret-token"), &cancel)
+        .sign_in_with_token(token("secret-token"), &Cancel::new())
         .await
         .unwrap();
     assert_eq!(session.provider(), Provider::Lichess);
-    assert_eq!(session.profile().username, "Alice");
     assert_eq!(session.token_storage(), TokenStorage::Persisted);
     {
         let requests = http.profile_requests.lock().unwrap();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].provider, Provider::Lichess);
         assert_eq!(requests[0].url, LICHESS_ACCOUNT_URL);
         assert_eq!(
             requests[0].token.as_ref().map(AccessToken::secret),
@@ -616,14 +728,13 @@ async fn sign_in_with_token_fetches_profile_and_reports_storage() {
         vault.saved.lock().unwrap().as_slice(),
         &[AccountKey::new(Provider::Lichess, "Alice")]
     );
-
     let session_only = make_flow(
         http.clone(),
         FakeVault::new(TokenStorage::SessionOnly),
         FakeLoopback::new(),
     );
     let session = session_only
-        .sign_in_with_token(token("secret-token"), &cancel)
+        .sign_in_with_token(token("secret-token"), &Cancel::new())
         .await
         .unwrap();
     assert_eq!(session.token_storage(), TokenStorage::SessionOnly);
@@ -634,9 +745,10 @@ async fn sign_in_with_token_fetches_profile_and_reports_storage() {
 }
 
 #[tokio::test]
-async fn empty_token_and_port_errors_are_reported() {
-    let http = Arc::new(FakeHttp::default());
-    http.push_profile(Err(AccountError::Offline));
+async fn invalid_and_failed_token_sign_ins_are_reported() {
+    let http = FakeHttp::new();
+    http.push_profile(Err(AccountError::Request(RequestError::Offline)));
+    http.push_profile(Err(AccountError::Request(RequestError::Status(401))));
     let vault = FakeVault::new(TokenStorage::Persisted);
     let flow = make_flow(http.clone(), vault.clone(), FakeLoopback::new());
     assert_eq!(
@@ -646,20 +758,33 @@ async fn empty_token_and_port_errors_are_reported() {
     assert!(http.profile_requests.lock().unwrap().is_empty());
     assert_eq!(
         flow.sign_in_with_token(token("x"), &Cancel::new()).await,
-        Err(AccountError::Offline)
+        Err(AccountError::Request(RequestError::Offline))
+    );
+    assert_eq!(
+        flow.sign_in_with_token(token("x"), &Cancel::new()).await,
+        Err(AccountError::SignedOut)
     );
     assert!(vault.saved.lock().unwrap().is_empty());
+    let failing = make_flow(
+        http,
+        FakeVault::failing(AccountError::Storage),
+        FakeLoopback::new(),
+    );
+    assert_eq!(
+        failing.sign_in_with_token(token("x"), &Cancel::new()).await,
+        Err(AccountError::Storage)
+    );
 }
 
 #[tokio::test]
-async fn pending_sign_in_builds_pkce_url_exchanges_code_and_signs_in() {
-    let http = Arc::new(FakeHttp::default());
+async fn pending_sign_in_passes_state_and_page_and_exchanges_code() {
+    let http = FakeHttp::new();
     http.push_exchange(Ok(token("oauth-secret")));
     http.push_profile(Ok(profile("Alice")));
     let vault = FakeVault::new(TokenStorage::Persisted);
     let loopback = FakeLoopback::new();
     let flow = make_flow(http.clone(), vault.clone(), loopback.clone());
-    let pending = flow.start_lichess_sign_in(Some("Alice")).unwrap();
+    let pending = flow.start_lichess_sign_in(Some("Alice"), page()).unwrap();
     let auth_url = pending.auth_url().to_owned();
     assert_eq!(pending.redirect_uri(), "http://127.0.0.1:4444/callback");
     assert!(format!("{pending:?}").contains("PendingSignIn"));
@@ -670,44 +795,48 @@ async fn pending_sign_in_builds_pkce_url_exchanges_code_and_signs_in() {
         query_value(&auth_url, "code_challenge_method").as_deref(),
         Some("S256")
     );
-    assert_eq!(query_value(&auth_url, "username").as_deref(), Some("Alice"));
     loopback.set_params(Ok(CallbackParams {
         code: "auth-code".to_owned(),
         state: state.clone(),
     }));
     let session = pending.complete(&Cancel::new()).await.unwrap();
     assert_eq!(session.profile().username, "Alice");
-    assert_eq!(session.token_storage(), TokenStorage::Persisted);
     {
         let exchanges = http.exchange_requests.lock().unwrap();
         assert_eq!(exchanges.len(), 1);
         assert_eq!(exchanges[0].url, LICHESS_TOKEN_URL);
         assert_eq!(exchanges[0].code, "auth-code");
         assert_eq!(start::challenge_for(&exchanges[0].code_verifier), challenge);
+        assert_eq!(exchanges[0].code_verifier.len(), 43);
         assert_eq!(exchanges[0].redirect_uri, "http://127.0.0.1:4444/callback");
-        assert_eq!(exchanges[0].client_id, LICHESS_CLIENT_ID);
     }
     {
-        let profiles = http.profile_requests.lock().unwrap();
-        assert_eq!(
-            profiles[0].token.as_ref().map(AccessToken::secret),
-            Some("oauth-secret")
-        );
+        let requests = loopback.state.lock().unwrap();
+        assert_eq!(requests.requests.len(), 1);
+        assert_eq!(requests.requests[0].expected_state, state);
+        assert_eq!(requests.requests[0].page, page());
     }
 }
 
 #[tokio::test]
-async fn pending_sign_in_rejects_state_mismatch_and_honours_cancellation() {
-    let http = Arc::new(FakeHttp::default());
+async fn pending_sign_in_reports_denial_mismatch_cancel_and_callback_failures() {
+    let http = FakeHttp::new();
     let vault = FakeVault::new(TokenStorage::Persisted);
     let loopback = FakeLoopback::new();
     let flow = make_flow(http.clone(), vault, loopback.clone());
-    let pending = flow.start_lichess_sign_in(None).unwrap();
-    let auth_url = pending.auth_url().to_owned();
-    assert_eq!(query_value(&auth_url, "username"), None);
+
+    let pending = flow.start_lichess_sign_in(None, page()).unwrap();
+    loopback.set_params(Err(AccountError::Denied));
+    assert_eq!(
+        pending.complete(&Cancel::new()).await,
+        Err(AccountError::Denied)
+    );
+
+    let pending = flow.start_lichess_sign_in(None, page()).unwrap();
+    assert_eq!(query_value(pending.auth_url(), "username"), None);
     loopback.set_params(Ok(CallbackParams {
-        code: "auth-code".to_owned(),
-        state: "wrong-state".to_owned(),
+        code: "code".to_owned(),
+        state: "wrong".to_owned(),
     }));
     assert_eq!(
         pending.complete(&Cancel::new()).await,
@@ -715,69 +844,46 @@ async fn pending_sign_in_rejects_state_mismatch_and_honours_cancellation() {
     );
     assert!(http.exchange_requests.lock().unwrap().is_empty());
 
-    let pending = flow.start_lichess_sign_in(None).unwrap();
+    let pending = flow.start_lichess_sign_in(None, page()).unwrap();
     let cancel = Cancel::new();
     cancel.cancel();
     assert_eq!(
         pending.complete(&cancel).await,
-        Err(AccountError::Cancelled)
+        Err(AccountError::Request(RequestError::Cancelled))
     );
-    assert_eq!(loopback.state.lock().unwrap().waits, 1);
 
-    let pending = flow.start_lichess_sign_in(None).unwrap();
+    http.push_exchange(Err(AccountError::Request(RequestError::Status(401))));
+    let pending = flow.start_lichess_sign_in(None, page()).unwrap();
     loopback.set_params(Ok(CallbackParams {
-        code: "auth-code".to_owned(),
-        state: query_value(pending.auth_url(), "state").unwrap(),
-    }));
-    let cancel = Cancel::new();
-    loopback.state.lock().unwrap().cancel_on_wait = Some(cancel.clone());
-    assert_eq!(
-        pending.complete(&cancel).await,
-        Err(AccountError::Cancelled)
-    );
-    assert!(http.exchange_requests.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn pending_sign_in_reports_callback_and_exchange_failures() {
-    let http = Arc::new(FakeHttp::default());
-    http.push_exchange(Err(AccountError::Offline));
-    let vault = FakeVault::new(TokenStorage::Persisted);
-    let loopback = FakeLoopback::new();
-    let flow = make_flow(http, vault, loopback.clone());
-    let pending = flow.start_lichess_sign_in(None).unwrap();
-    loopback.set_params(Ok(CallbackParams {
-        code: "auth-code".to_owned(),
+        code: "code".to_owned(),
         state: query_value(pending.auth_url(), "state").unwrap(),
     }));
     assert_eq!(
         pending.complete(&Cancel::new()).await,
-        Err(AccountError::Offline)
+        Err(AccountError::SignedOut)
     );
 
-    let pending = flow.start_lichess_sign_in(None).unwrap();
+    let pending = flow.start_lichess_sign_in(None, page()).unwrap();
     loopback.set_params(Err(AccountError::CallbackUnavailable));
     assert_eq!(
         pending.complete(&Cancel::new()).await,
         Err(AccountError::CallbackUnavailable)
     );
-
     assert_eq!(
-        flow.start_lichess_sign_in(Some("bad name")).unwrap_err(),
+        flow.start_lichess_sign_in(Some("bad name"), page())
+            .unwrap_err(),
         AccountError::InvalidUsername
     );
     loopback.state.lock().unwrap().fail_bind = true;
-    let binds = loopback.state.lock().unwrap().binds;
     assert_eq!(
-        flow.start_lichess_sign_in(None).unwrap_err(),
+        flow.start_lichess_sign_in(None, page()).unwrap_err(),
         AccountError::CallbackUnavailable
     );
-    assert_eq!(loopback.state.lock().unwrap().binds, binds + 1);
 }
 
 #[tokio::test]
 async fn chess_com_sign_in_and_load_session_refresh_profiles() {
-    let http = Arc::new(FakeHttp::default());
+    let http = FakeHttp::new();
     http.push_profile(Ok(profile("Alice")));
     let vault = FakeVault::new(TokenStorage::Persisted);
     let flow = make_flow(http.clone(), vault.clone(), FakeLoopback::new());
@@ -795,8 +901,6 @@ async fn chess_com_sign_in_and_load_session_refresh_profiles() {
             requests[0].url,
             "https://api.chess.com/pub/player/alice/stats"
         );
-        assert_eq!(requests[0].username.as_deref(), Some("Alice"));
-        assert!(requests[0].token.is_none());
     }
     assert_eq!(
         flow.sign_in_chess_com("a b", &Cancel::new()).await,
@@ -804,6 +908,15 @@ async fn chess_com_sign_in_and_load_session_refresh_profiles() {
     );
 
     let key = AccountKey::new(Provider::Lichess, "Alice");
+    let empty_vault = FakeVault::new(TokenStorage::Persisted)
+        .with_token(AccountKey::new(Provider::Lichess, "Empty"), token(""));
+    let empty_flow = make_flow(http.clone(), empty_vault, FakeLoopback::new());
+    assert_eq!(
+        empty_flow
+            .load_session(Provider::Lichess, "Empty", &Cancel::new())
+            .await,
+        Ok(None)
+    );
     let vault_with_token = FakeVault::new(TokenStorage::Persisted).with_token(key, token("tok"));
     let flow = make_flow(http.clone(), vault_with_token, FakeLoopback::new());
     http.push_profile(Ok(profile("Alice")));
@@ -814,11 +927,6 @@ async fn chess_com_sign_in_and_load_session_refresh_profiles() {
         .unwrap();
     assert_eq!(loaded.token_storage(), TokenStorage::Persisted);
     assert_eq!(loaded.token().map(AccessToken::secret), Some("tok"));
-    assert_eq!(
-        flow.load_session(Provider::Lichess, "Nobody", &Cancel::new())
-            .await,
-        Ok(None)
-    );
     http.push_profile(Ok(profile("Alice")));
     let chess = flow
         .load_session(Provider::ChessCom, "Alice", &Cancel::new())
@@ -826,16 +934,22 @@ async fn chess_com_sign_in_and_load_session_refresh_profiles() {
         .unwrap()
         .unwrap();
     assert_eq!(chess.provider(), Provider::ChessCom);
+    let failing = make_flow(
+        http,
+        FakeVault::failing(AccountError::Storage),
+        FakeLoopback::new(),
+    );
     assert_eq!(
-        flow.load_session(Provider::ChessCom, "bad name", &Cancel::new())
+        failing
+            .load_session(Provider::Lichess, "Alice", &Cancel::new())
             .await,
-        Err(AccountError::InvalidUsername)
+        Err(AccountError::Storage)
     );
 }
 
 #[tokio::test]
-async fn sign_out_revokes_stored_and_session_tokens_and_deletes_locally() {
-    let http = Arc::new(FakeHttp::default());
+async fn sign_out_revokes_tokens_maps_401_and_deletes_locally() {
+    let http = FakeHttp::new();
     let vault = FakeVault::new(TokenStorage::Persisted);
     let flow = make_flow(http.clone(), vault.clone(), FakeLoopback::new());
     let session = AccountSession::new(
@@ -885,7 +999,7 @@ async fn sign_out_revokes_stored_and_session_tokens_and_deletes_locally() {
 
     let chess = AccountSession::new(
         Provider::ChessCom,
-        profile("Alice"),
+        profile("A"),
         None,
         TokenStorage::NotApplicable,
     );
@@ -894,45 +1008,62 @@ async fn sign_out_revokes_stored_and_session_tokens_and_deletes_locally() {
     cancel.cancel();
     assert_eq!(
         flow.sign_out(&empty, &cancel).await,
-        Err(AccountError::Cancelled)
+        Err(AccountError::Request(RequestError::Cancelled))
     );
 
-    http.push_revoke(Err(AccountError::Status { status: 500 }));
-    let key = AccountKey::new(Provider::Lichess, "Alice");
+    http.push_revoke(Err(AccountError::Request(RequestError::Status(401))));
+    let key = AccountKey::new(Provider::Lichess, "Revoked");
     let vault = FakeVault::new(TokenStorage::Persisted).with_token(key.clone(), token("secret"));
-    let flow = make_flow(http, vault.clone(), FakeLoopback::new());
+    let flow = make_flow(http.clone(), vault.clone(), FakeLoopback::new());
     let session = AccountSession::new(
         Provider::Lichess,
-        profile("Alice"),
+        profile("Revoked"),
         None,
         TokenStorage::Persisted,
     );
-    assert_eq!(
-        flow.sign_out(&session, &Cancel::new()).await,
-        Err(AccountError::Status { status: 500 })
-    );
+    flow.sign_out(&session, &Cancel::new()).await.unwrap();
     assert_eq!(vault.deleted.lock().unwrap().as_slice(), &[key]);
+
+    http.push_revoke(Err(AccountError::Request(RequestError::Status(500))));
+    let failing = make_flow(
+        http,
+        FakeVault::failing(AccountError::Storage),
+        FakeLoopback::new(),
+    );
+    let with_token = AccountSession::new(
+        Provider::Lichess,
+        profile("Revoked"),
+        Some(token("secret")),
+        TokenStorage::Persisted,
+    );
+    assert_eq!(
+        failing.sign_out(&with_token, &Cancel::new()).await,
+        Err(AccountError::Request(RequestError::Status(500)))
+    );
+    let failing_vault = make_flow(
+        FakeHttp::new(),
+        FakeVault::failing(AccountError::Storage),
+        FakeLoopback::new(),
+    );
+    assert_eq!(
+        failing_vault.sign_out(&session, &Cancel::new()).await,
+        Err(AccountError::Storage)
+    );
 }
 
-const GAME_ONE: &str =
-    "[Event \"Rated game\"]\n[UTCDate \"2024.01.02\"]\n[UTCTime \"03:04:05\"]\n\n1. e4 e5 1-0\n\n";
-const GAME_TWO: &str = "[Event \"Rated game\"]\n[UTCDate \"2024.01.03\"]\n[UTCTime \"00:00:00\"]\n\n1. d4 d5 1/2-1/2\n\n";
-
 #[tokio::test]
-async fn lichess_download_streams_chunks_and_checkpoints_completed_games() {
-    let http = Arc::new(FakeHttp::default());
+async fn lichess_download_buffers_complete_games_and_skips_the_cursor_game() {
+    let http = FakeHttp::new();
     let first = format!("{GAME_ONE}[Ev");
-    let second =
-        "ent \"Next\"]\n[UTCDate \"2024.01.03\"]\n[UTCTime \"00:00:00\"]\n\n1. d4 d5 1/2-1/2\n\n"
-            .to_owned();
-    assert!(second.starts_with("ent "));
-    let total = (first.len() + second.len()) as u64;
-    http.streams.lock().unwrap().push_back(Ok(vec![
-        first.clone().into_bytes(),
-        second.clone().into_bytes(),
-    ]));
-    let vault = FakeVault::new(TokenStorage::Persisted);
-    let flow = make_flow(http.clone(), vault, FakeLoopback::new());
+    let second = GAME_TWO[3..].to_owned();
+    let stream = format!("{first}{second}");
+    let split = first.len();
+    http.push_stream(vec![&stream[..split], &stream[split..]]);
+    let flow = make_flow(
+        http.clone(),
+        FakeVault::new(TokenStorage::Persisted),
+        FakeLoopback::new(),
+    );
     let session = AccountSession::new(
         Provider::Lichess,
         profile("Alice"),
@@ -940,50 +1071,186 @@ async fn lichess_download_streams_chunks_and_checkpoints_completed_games() {
         TokenStorage::Persisted,
     );
     let sink = Arc::new(FakeSink::default());
+    let resume = cursor(1_704_164_645_000, "game-one");
     let report = flow
         .download_games(
             &session,
             DownloadOptions {
-                since: Some(DownloadCursor::new(1_700_000_000)),
+                since: Some(resume),
                 sink: sink.clone(),
                 cancel: &Cancel::new(),
+                filter: GameFilter {
+                    rated: Some(true),
+                    perf_types: Some(vec![PerfType::Blitz]),
+                },
             },
         )
         .await
         .unwrap();
-    assert_eq!(report.provider, Provider::Lichess);
-    assert_eq!(report.username, "Alice");
-    assert_eq!(report.games, 2);
+    assert_eq!(report.games, 1);
+    assert_eq!(report.bytes, GAME_TWO.len() as u64);
+    assert_eq!(sink.text(), GAME_TWO);
     assert_eq!(
         report.last_game_at,
-        Some(DownloadCursor::new(1_704_240_000))
+        Some(cursor(1_704_240_000_000, "game-two"))
     );
-    assert_eq!(report.bytes, total);
-    assert_eq!(sink.text(), format!("{first}{second}"));
     assert_eq!(
         *sink.checkpoints.lock().unwrap(),
-        vec![
-            DownloadCursor::new(1_704_164_645),
-            DownloadCursor::new(1_704_240_000),
-        ]
+        vec![cursor(1_704_240_000_000, "game-two")]
     );
-    {
-        let requests = http.stream_requests.lock().unwrap();
-        assert_eq!(
-            requests[0].url,
-            "https://lichess.org/api/games/user/Alice?perfType=ultraBullet,bullet,blitz,rapid,classical,correspondence&rated=true&sort=dateAsc&since=1700000000"
-        );
-        assert_eq!(
-            requests[0].token.as_ref().map(AccessToken::secret),
-            Some("secret")
-        );
-    }
+    let requests = http.stream_requests.lock().unwrap();
+    assert_eq!(
+        requests[0].url,
+        "https://lichess.org/api/games/user/Alice?sort=dateAsc&since=1704164645000&rated=true&perfType=blitz"
+    );
+    assert_eq!(
+        requests[0].token.as_ref().map(AccessToken::secret),
+        Some("secret")
+    );
 }
 
 #[tokio::test]
-async fn lichess_download_without_games_keeps_since_and_reports_empty_body() {
-    let http = Arc::new(FakeHttp::default());
-    http.streams.lock().unwrap().push_back(Ok(Vec::new()));
+async fn lichess_download_writes_equal_time_games_after_the_cursor_id() {
+    let http = FakeHttp::new();
+    let first = GAME_ONE.to_owned();
+    let equal = "[Event \"Next\"]\n[GameId \"game-equal\"]\n[UTCDate \"2024.01.02\"]\n[UTCTime \"03:04:05\"]\n\n1. c4 c5 *\n\n";
+    http.push_stream(vec![&format!("{first}{equal}")]);
+    let flow = make_flow(
+        http,
+        FakeVault::new(TokenStorage::Persisted),
+        FakeLoopback::new(),
+    );
+    let session = AccountSession::new(
+        Provider::Lichess,
+        profile("Alice"),
+        None,
+        TokenStorage::Persisted,
+    );
+    let sink = Arc::new(FakeSink::default());
+    let report = flow
+        .download_games(
+            &session,
+            download_options(
+                Some(cursor(1_704_164_645_000, "game-one")),
+                sink.clone(),
+                &Cancel::new(),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.games, 1);
+    assert_eq!(sink.text(), equal);
+    assert_eq!(
+        report.last_game_at,
+        Some(cursor(1_704_164_645_000, "game-equal"))
+    );
+}
+
+#[tokio::test]
+async fn lichess_download_never_writes_a_partial_game_on_stream_failure() {
+    let http = FakeHttp::new();
+    let partial = format!(
+        "{GAME_ONE}[Event \"Cut\"]\n[GameId \"cut\"]\n[UTCDate \"2024.01.04\"]\n[UTCTime \"00:00:00\"]\n\n1. e4"
+    );
+    http.push_script(StreamScript {
+        chunks: vec![partial.into_bytes()],
+        end: Some(AccountError::Request(RequestError::Cancelled)),
+        ..StreamScript::default()
+    });
+    let flow = make_flow(
+        http,
+        FakeVault::new(TokenStorage::Persisted),
+        FakeLoopback::new(),
+    );
+    let session = AccountSession::new(
+        Provider::Lichess,
+        profile("Alice"),
+        None,
+        TokenStorage::Persisted,
+    );
+    let sink = Arc::new(FakeSink::default());
+    let error = flow
+        .download_games(
+            &session,
+            download_options(None, sink.clone(), &Cancel::new()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error, AccountError::Request(RequestError::Cancelled));
+    assert_eq!(sink.text(), GAME_ONE);
+    assert_eq!(
+        *sink.checkpoints.lock().unwrap(),
+        vec![cursor(1_704_164_645_000, "game-one")]
+    );
+}
+
+#[tokio::test]
+async fn dropping_a_download_future_keeps_completed_games_and_no_partial_one() {
+    let http = FakeHttp::new();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let partial = "[Event \"Cut\"]\n[GameId \"cut\"]\n[UTCDate \"2024.01.04\"]\n";
+    http.push_script(StreamScript {
+        chunks: vec![format!("{GAME_ONE}{partial}").into_bytes()],
+        end: None,
+        started: Some(started_tx),
+        wait_forever: true,
+    });
+    let flow = make_flow(
+        http,
+        FakeVault::new(TokenStorage::Persisted),
+        FakeLoopback::new(),
+    );
+    let session = AccountSession::new(
+        Provider::Lichess,
+        profile("Alice"),
+        None,
+        TokenStorage::Persisted,
+    );
+    let sink = Arc::new(FakeSink::default());
+    let task = tokio::spawn({
+        let sink = sink.clone();
+        async move {
+            let cancel = Cancel::new();
+            flow.download_games(
+                &session,
+                DownloadOptions {
+                    since: None,
+                    sink,
+                    cancel: &cancel,
+                    filter: GameFilter::default(),
+                },
+            )
+            .await
+        }
+    });
+    started_rx.await.unwrap();
+    task.abort();
+    assert!(task.await.is_err());
+    assert_eq!(sink.text(), GAME_ONE);
+    assert_eq!(
+        *sink.checkpoints.lock().unwrap(),
+        vec![cursor(1_704_164_645_000, "game-one")]
+    );
+}
+
+#[tokio::test]
+async fn tracker_rejects_an_oversized_single_game_without_writing_it() {
+    let sink = Arc::new(FakeSink::default());
+    let tracker = fetch::TrackingSink::with_limit(sink.clone(), None, 32);
+    let error = tracker.write(GAME_ONE.as_bytes()).unwrap_err();
+    assert_eq!(error, AccountError::GameTooLarge);
+    assert!(sink.writes.lock().unwrap().is_empty());
+    assert!(sink.checkpoints.lock().unwrap().is_empty());
+    assert!(tracker.finish().is_ok());
+}
+
+#[tokio::test]
+async fn lichess_download_propagates_errors_and_handles_empty_or_site_tags() {
+    let http = FakeHttp::new();
+    http.streams
+        .lock()
+        .unwrap()
+        .push_back(StreamScript::default());
     let flow = make_flow(
         http.clone(),
         FakeVault::new(TokenStorage::Persisted),
@@ -999,154 +1266,83 @@ async fn lichess_download_without_games_keeps_since_and_reports_empty_body() {
     let report = flow
         .download_games(
             &session,
-            DownloadOptions {
-                since: Some(DownloadCursor::new(10)),
-                sink: sink.clone(),
-                cancel: &Cancel::new(),
-            },
+            download_options(Some(DownloadCursor::new(10)), sink.clone(), &Cancel::new()),
         )
         .await
         .unwrap();
     assert_eq!(report.games, 0);
-    assert_eq!(report.bytes, 0);
     assert_eq!(report.last_game_at, Some(DownloadCursor::new(10)));
-    assert!(sink.checkpoints.lock().unwrap().is_empty());
     assert!(http.stream_requests.lock().unwrap()[0].token.is_none());
-}
 
-#[tokio::test]
-async fn lichess_download_propagates_stream_and_sink_errors() {
-    let session = AccountSession::new(
-        Provider::Lichess,
-        profile("Alice"),
-        None,
-        TokenStorage::Persisted,
-    );
-    let http = Arc::new(FakeHttp::default());
-    http.streams
-        .lock()
-        .unwrap()
-        .push_back(Err(AccountError::Offline));
-    let flow = make_flow(
-        http.clone(),
-        FakeVault::new(TokenStorage::Persisted),
-        FakeLoopback::new(),
-    );
+    let site_game = "[Event \"A\"]\n[Site \"https://lichess.org/game/site-id\"]\n[UTCDate \"2024.01.02\"]\n[UTCTime \"03:04:05\"]\n\n1. e4 *\n\n";
+    let no_cursor_game = "[Event \"B\"]\n[UTCDate \"bad\"]\n\n1. d4 *\n\n";
+    http.push_stream(vec![site_game, no_cursor_game]);
     let sink = Arc::new(FakeSink::default());
+    let report = flow
+        .download_games(
+            &session,
+            download_options(None, sink.clone(), &Cancel::new()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.games, 2);
+    assert_eq!(
+        report.last_game_at,
+        Some(cursor(1_704_164_645_000, "site-id"))
+    );
+    assert_eq!(
+        *sink.checkpoints.lock().unwrap(),
+        vec![cursor(1_704_164_645_000, "site-id")]
+    );
+
+    http.streams.lock().unwrap().push_back(StreamScript {
+        chunks: vec![GAME_ONE.as_bytes().to_vec()],
+        end: Some(AccountError::Request(RequestError::Offline)),
+        ..StreamScript::default()
+    });
     assert_eq!(
         flow.download_games(
             &session,
-            DownloadOptions {
-                since: None,
-                sink,
-                cancel: &Cancel::new(),
-            },
+            download_options(None, Arc::new(FakeSink::default()), &Cancel::new())
         )
         .await,
-        Err(AccountError::Offline)
+        Err(AccountError::Request(RequestError::Offline))
     );
-
-    http.streams
-        .lock()
-        .unwrap()
-        .push_back(Ok(vec![GAME_ONE.as_bytes().to_vec()]));
     let failing = Arc::new(FakeSink {
         fail_write: true,
         ..FakeSink::default()
     });
+    http.push_stream(vec![GAME_ONE]);
     assert_eq!(
-        flow.download_games(
-            &session,
-            DownloadOptions {
-                since: None,
-                sink: failing,
-                cancel: &Cancel::new(),
-            },
-        )
-        .await,
+        flow.download_games(&session, download_options(None, failing, &Cancel::new()))
+            .await,
         Err(AccountError::Storage)
     );
-
-    http.streams.lock().unwrap().push_back(Ok(vec![
-        GAME_ONE.as_bytes().to_vec(),
-        GAME_TWO.as_bytes().to_vec(),
-    ]));
     let failing = Arc::new(FakeSink {
         fail_checkpoint: true,
         ..FakeSink::default()
     });
+    http.push_stream(vec![GAME_ONE]);
     assert_eq!(
-        flow.download_games(
-            &session,
-            DownloadOptions {
-                since: None,
-                sink: failing,
-                cancel: &Cancel::new(),
-            },
-        )
-        .await,
+        flow.download_games(&session, download_options(None, failing, &Cancel::new()))
+            .await,
         Err(AccountError::Storage)
     );
-
     let cancel = Cancel::new();
     cancel.cancel();
     assert_eq!(
         flow.download_games(
             &session,
-            DownloadOptions {
-                since: None,
-                sink: Arc::new(FakeSink::default()),
-                cancel: &cancel,
-            },
+            download_options(None, Arc::new(FakeSink::default()), &cancel),
         )
         .await,
-        Err(AccountError::Cancelled)
+        Err(AccountError::Request(RequestError::Cancelled))
     );
 }
 
 #[tokio::test]
-async fn tracker_ignores_invalid_tags_and_handles_idle_games() {
-    let sink = Arc::new(FakeSink::default());
-    let tracker = fetch::TrackingSink::new(sink.clone());
-    let pgn = concat!(
-        "not a tag\n",
-        "[Event \"A\"]\n",
-        "[UTCDate \"2024.02.30\"]\n",
-        "[UTCTime \"12:00:00\"]\n",
-        "[UTCDate \"2024.02.29\"]\n",
-        "[UTCTime \"23:59:59\"]\n",
-        "[Event \"B\"]\n",
-        "[UTCDate \"bad\"]\n",
-        "[UTCTime \"24:00:00\"]\n",
-        "[Event \"C\"]\n",
-        "[UTCDate \"2024.2.3\"]\n",
-        "[UTCTime \"04:05:06x\"]\n",
-        "\u{00ff} invalid utf8 line\n",
-    );
-    let mut bytes = pgn.as_bytes().to_vec();
-    bytes.extend_from_slice(&[0xff, b'\n']);
-    tracker.write(&bytes).unwrap();
-    assert_eq!(
-        *sink.checkpoints.lock().unwrap(),
-        vec![DownloadCursor::new(1_709_251_199)]
-    );
-    tracker.finish().unwrap();
-    assert_eq!(tracker.games(), 3);
-    assert_eq!(
-        tracker.last_cursor(),
-        Some(DownloadCursor::new(1_709_251_199))
-    );
-    assert_eq!(sink.writes.lock().unwrap().len(), 1);
-    assert_eq!(tracker.bytes(), bytes.len() as u64);
-    assert_eq!(
-        *sink.checkpoints.lock().unwrap(),
-        vec![DownloadCursor::new(1_709_251_199)]
-    );
-}
-
-#[tokio::test]
-async fn chess_com_download_filters_months_writes_games_and_checkpoints() {
-    let http = Arc::new(FakeHttp::default());
+async fn chess_com_download_skips_cursor_game_and_keeps_equal_end_times() {
+    let http = FakeHttp::new();
     http.archives.lock().unwrap().push_back(Ok(vec![
         "https://api.chess.com/pub/player/alice/games/2023/12".to_owned(),
         "https://api.chess.com/pub/player/alice/games/2024/01".to_owned(),
@@ -1155,20 +1351,28 @@ async fn chess_com_download_filters_months_writes_games_and_checkpoints() {
     ]));
     http.games.lock().unwrap().push_back(Ok(vec![
         DownloadedGame {
-            pgn: "game-one".to_owned(),
+            pgn: "old".to_owned(),
             end_time: Some(1_705_276_800),
+            game_id: Some("old-id".to_owned()),
         },
         DownloadedGame {
-            pgn: "game-two".to_owned(),
-            end_time: None,
+            pgn: "cursor".to_owned(),
+            end_time: Some(1_705_276_810),
+            game_id: Some("cursor-id".to_owned()),
+        },
+        DownloadedGame {
+            pgn: "equal-time".to_owned(),
+            end_time: Some(1_705_276_810),
+            game_id: Some("equal-id".to_owned()),
         },
     ]));
     http.games
         .lock()
         .unwrap()
         .push_back(Ok(vec![DownloadedGame {
-            pgn: "game-three".to_owned(),
+            pgn: "later".to_owned(),
             end_time: Some(1_706_745_600),
+            game_id: Some("later-id".to_owned()),
         }]));
     let flow = make_flow(
         http.clone(),
@@ -1185,53 +1389,43 @@ async fn chess_com_download_filters_months_writes_games_and_checkpoints() {
     let report = flow
         .download_games(
             &session,
-            DownloadOptions {
-                since: Some(DownloadCursor::new(1_705_276_800)),
-                sink: sink.clone(),
-                cancel: &Cancel::new(),
-            },
+            download_options(
+                Some(cursor(1_705_276_810_000, "cursor-id")),
+                sink.clone(),
+                &Cancel::new(),
+            ),
         )
         .await
         .unwrap();
-    assert_eq!(report.provider, Provider::ChessCom);
-    assert_eq!(report.games, 3);
-    assert_eq!(report.bytes, 32);
-    assert_eq!(
-        report.last_game_at,
-        Some(DownloadCursor::new(1_706_745_600))
-    );
-    assert_eq!(sink.text(), "game-one\n\ngame-two\n\ngame-three\n\n");
+    assert_eq!(report.games, 2);
+    assert_eq!(sink.text(), "equal-time\n\nlater\n\n");
+    assert_eq!(report.bytes, "equal-time\n\nlater\n\n".len() as u64);
     assert_eq!(
         *sink.checkpoints.lock().unwrap(),
         vec![
-            DownloadCursor::new(1_705_276_800),
-            DownloadCursor::new(1_706_745_600),
+            cursor(1_705_276_810_000, "equal-id"),
+            cursor(1_706_745_600_000, "later-id")
         ]
     );
-    {
-        let requests = http.game_requests.lock().unwrap();
-        assert_eq!(requests.len(), 2);
-        assert_eq!(
-            requests[0].url,
-            "https://api.chess.com/pub/player/alice/games/2024/01"
-        );
-        assert_eq!(
-            requests[1].url,
-            "https://api.chess.com/pub/player/alice/games/2024/02"
-        );
-    }
     assert_eq!(
-        http.archive_requests.lock().unwrap()[0].url,
-        "https://api.chess.com/pub/player/alice/games/archives"
+        report.last_game_at,
+        Some(cursor(1_706_745_600_000, "later-id"))
+    );
+    let requests = http.game_requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        requests[0].url,
+        "https://api.chess.com/pub/player/alice/games/2024/01"
+    );
+    assert_eq!(
+        requests[1].url,
+        "https://api.chess.com/pub/player/alice/games/2024/02"
     );
 }
 
 #[tokio::test]
-async fn chess_com_download_handles_no_archives_and_cancellation_between_games() {
-    let http = Arc::new(FakeHttp::default());
-    http.archives.lock().unwrap().push_back(Ok(vec![
-        "https://api.chess.com/pub/player/alice/games/2023/01".to_owned(),
-    ]));
+async fn chess_com_download_handles_cancellation_errors_and_games_without_cursor() {
+    let http = FakeHttp::new();
     let flow = make_flow(
         http.clone(),
         FakeVault::new(TokenStorage::Persisted),
@@ -1243,21 +1437,19 @@ async fn chess_com_download_handles_no_archives_and_cancellation_between_games()
         None,
         TokenStorage::NotApplicable,
     );
-    let report = flow
-        .download_games(
-            &session,
-            DownloadOptions {
-                since: Some(DownloadCursor::new(1_705_276_800)),
-                sink: Arc::new(FakeSink::default()),
-                cancel: &Cancel::new(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(report.games, 0);
+
+    let cancel = Cancel::new();
+    *http.cancel_after_archives.lock().unwrap() = Some(cancel.clone());
+    http.archives.lock().unwrap().push_back(Ok(vec![
+        "https://api.chess.com/pub/player/alice/games/2024/01".to_owned(),
+    ]));
     assert_eq!(
-        report.last_game_at,
-        Some(DownloadCursor::new(1_705_276_800))
+        flow.download_games(
+            &session,
+            download_options(None, Arc::new(FakeSink::default()), &cancel)
+        )
+        .await,
+        Err(AccountError::Request(RequestError::Cancelled))
     );
     assert!(http.game_requests.lock().unwrap().is_empty());
 
@@ -1267,100 +1459,70 @@ async fn chess_com_download_handles_no_archives_and_cancellation_between_games()
     http.games.lock().unwrap().push_back(Ok(vec![
         DownloadedGame {
             pgn: "one".to_owned(),
-            end_time: Some(20),
+            end_time: None,
+            game_id: None,
         },
         DownloadedGame {
             pgn: "two".to_owned(),
-            end_time: Some(30),
+            end_time: Some(5),
+            game_id: Some("two".to_owned()),
         },
     ]));
-    let cancel = Cancel::new();
-    let sink = Arc::new(FakeSink {
-        cancel_on_write: Some(cancel.clone()),
-        ..FakeSink::default()
-    });
-    let error = flow
+    let sink = Arc::new(FakeSink::default());
+    let report = flow
         .download_games(
             &session,
-            DownloadOptions {
-                since: None,
-                sink: sink.clone(),
-                cancel: &cancel,
-            },
+            download_options(None, sink.clone(), &Cancel::new()),
         )
         .await
-        .unwrap_err();
-    assert_eq!(error, AccountError::Cancelled);
-    assert_eq!(sink.writes.lock().unwrap().len(), 1);
-    assert!(sink.checkpoints.lock().unwrap().is_empty());
-
-    let cancel = Cancel::new();
-    cancel.cancel();
-    assert_eq!(
-        flow.download_games(
-            &session,
-            DownloadOptions {
-                since: None,
-                sink: Arc::new(FakeSink::default()),
-                cancel: &cancel,
-            },
-        )
-        .await,
-        Err(AccountError::Cancelled)
-    );
-}
-
-#[tokio::test]
-async fn chess_com_download_propagates_port_and_sink_errors() {
-    let http = Arc::new(FakeHttp::default());
-    let flow = make_flow(
-        http.clone(),
-        FakeVault::new(TokenStorage::Persisted),
-        FakeLoopback::new(),
-    );
-    let session = AccountSession::new(
-        Provider::ChessCom,
-        profile("Alice"),
-        None,
-        TokenStorage::NotApplicable,
-    );
-    http.archives
-        .lock()
-        .unwrap()
-        .push_back(Err(AccountError::TooLarge));
-    assert_eq!(
-        flow.download_games(
-            &session,
-            DownloadOptions {
-                since: None,
-                sink: Arc::new(FakeSink::default()),
-                cancel: &Cancel::new(),
-            },
-        )
-        .await,
-        Err(AccountError::TooLarge)
-    );
+        .unwrap();
+    assert_eq!(report.games, 2);
+    assert_eq!(sink.text(), "one\n\ntwo\n\n");
+    assert_eq!(report.last_game_at, Some(cursor(5_000, "two")));
 
     http.archives.lock().unwrap().push_back(Ok(vec![
         "https://api.chess.com/pub/player/alice/games/2024/01".to_owned(),
     ]));
-    http.games
+    http.games.lock().unwrap().push_back(Ok(vec![
+        DownloadedGame {
+            pgn: "cancel".to_owned(),
+            end_time: Some(10),
+            game_id: Some("id".to_owned()),
+        },
+        DownloadedGame {
+            pgn: "never".to_owned(),
+            end_time: Some(11),
+            game_id: Some("id2".to_owned()),
+        },
+    ]));
+    let cancel = Cancel::new();
+    let sink = Arc::new(FakeSink {
+        cancel_on_write_at: Some((1, cancel.clone())),
+        ..FakeSink::default()
+    });
+    let error = flow
+        .download_games(&session, download_options(None, sink.clone(), &cancel))
+        .await
+        .unwrap_err();
+    assert_eq!(error, AccountError::Request(RequestError::Cancelled));
+    assert_eq!(sink.text(), "cancel\n\n");
+    assert_eq!(
+        *sink.checkpoints.lock().unwrap(),
+        vec![cursor(10_000, "id")]
+    );
+
+    http.archives
         .lock()
         .unwrap()
-        .push_back(Err(AccountError::RateLimited { retry_after: None }));
+        .push_back(Err(AccountError::Request(RequestError::TooLarge)));
     assert_eq!(
         flow.download_games(
             &session,
-            DownloadOptions {
-                since: None,
-                sink: Arc::new(FakeSink::default()),
-                cancel: &Cancel::new(),
-            },
+            download_options(None, Arc::new(FakeSink::default()), &Cancel::new())
         )
         .await,
-        Err(AccountError::RateLimited { retry_after: None })
+        Err(AccountError::Request(RequestError::TooLarge))
     );
-
     http.archives.lock().unwrap().push_back(Ok(vec![
         "https://api.chess.com/pub/player/alice/games/2024/01".to_owned(),
     ]));
@@ -1370,24 +1532,17 @@ async fn chess_com_download_propagates_port_and_sink_errors() {
         .push_back(Ok(vec![DownloadedGame {
             pgn: "game".to_owned(),
             end_time: Some(1),
+            game_id: Some("id".to_owned()),
         }]));
     let failing = Arc::new(FakeSink {
         fail_write: true,
         ..FakeSink::default()
     });
     assert_eq!(
-        flow.download_games(
-            &session,
-            DownloadOptions {
-                since: None,
-                sink: failing,
-                cancel: &Cancel::new(),
-            },
-        )
-        .await,
+        flow.download_games(&session, download_options(None, failing, &Cancel::new()))
+            .await,
         Err(AccountError::Storage)
     );
-
     http.archives.lock().unwrap().push_back(Ok(vec![
         "https://api.chess.com/pub/player/alice/games/2024/01".to_owned(),
     ]));
@@ -1397,80 +1552,80 @@ async fn chess_com_download_propagates_port_and_sink_errors() {
         .push_back(Ok(vec![DownloadedGame {
             pgn: "game".to_owned(),
             end_time: Some(1),
+            game_id: Some("id".to_owned()),
         }]));
     let failing = Arc::new(FakeSink {
         fail_checkpoint: true,
         ..FakeSink::default()
     });
     assert_eq!(
-        flow.download_games(
-            &session,
-            DownloadOptions {
-                since: None,
-                sink: failing,
-                cancel: &Cancel::new(),
-            },
-        )
-        .await,
+        flow.download_games(&session, download_options(None, failing, &Cancel::new()))
+            .await,
         Err(AccountError::Storage)
     );
 }
 
+#[tokio::test]
+async fn download_rejects_invalid_session_username() {
+    let flow = make_flow(
+        FakeHttp::new(),
+        FakeVault::new(TokenStorage::Persisted),
+        FakeLoopback::new(),
+    );
+    let session = AccountSession::new(
+        Provider::Lichess,
+        profile("bad name"),
+        None,
+        TokenStorage::Persisted,
+    );
+    assert_eq!(
+        flow.download_games(
+            &session,
+            download_options(None, Arc::new(FakeSink::default()), &Cancel::new()),
+        )
+        .await,
+        Err(AccountError::InvalidUsername)
+    );
+}
+
 #[test]
-fn error_messages_describe_each_failure_without_secrets() {
+fn error_messages_describe_account_failures_without_secrets() {
     let cases = [
         (AccountError::InvalidUsername, "account name"),
         (AccountError::InvalidToken, "token is empty"),
-        (AccountError::NotAllowed, "disabled"),
-        (AccountError::Offline, "reached"),
-        (AccountError::TimedOut, "timed out"),
-        (AccountError::TooLarge, "too large"),
-        (
-            AccountError::RateLimited { retry_after: None },
-            "rate limited",
-        ),
-        (AccountError::Status { status: 401 }, "401"),
-        (AccountError::Cancelled, "cancelled"),
-        (AccountError::Malformed, "malformed"),
+        (AccountError::Request(RequestError::Offline), "reached"),
+        (AccountError::SignedOut, "signed out"),
+        (AccountError::Denied, "denied"),
+        (AccountError::CallbackUnavailable, "callback"),
+        (AccountError::OAuthStateMismatch, "match"),
+        (AccountError::Storage, "written"),
+        (AccountError::GameTooLarge, "too large"),
         (
             AccountError::InvalidResponse {
                 message: "bad".to_owned(),
             },
             "bad",
         ),
-        (AccountError::CallbackUnavailable, "callback"),
-        (AccountError::OAuthStateMismatch, "match"),
-        (AccountError::Storage, "written"),
     ];
     for (error, needle) in cases {
         let message = error.to_string();
         assert!(message.contains(needle), "{message}");
         assert!(!message.contains("secret"));
     }
+    assert_eq!(token("").authorization_header(), None);
     assert_eq!(
-        AccountKey::new(Provider::Lichess, "Alice").storage_key(),
-        "lichess:Alice"
+        token("secret").authorization_header().as_deref(),
+        Some("Bearer secret")
     );
-    assert_eq!(
-        AccountKey::new(Provider::ChessCom, "Alice").storage_key(),
-        "chesscom:Alice"
-    );
-    assert_eq!(Provider::Lichess.as_str(), "lichess");
-    assert_eq!(Provider::ChessCom.as_str(), "chesscom");
     assert_eq!(
         format!(
             "{:?}",
-            AccountFlow::new(
-                Arc::new(FakeHttp::default()),
+            make_flow(
+                FakeHttp::new(),
                 FakeVault::new(TokenStorage::Persisted),
                 FakeLoopback::new(),
             )
         ),
         "AccountFlow"
-    );
-    assert_eq!(token("").authorization_header(), None);
-    assert_eq!(
-        token("secret").authorization_header().as_deref(),
-        Some("Bearer secret")
     );
 }

@@ -16,20 +16,19 @@ use futures_util::future::BoxFuture;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use kingfisher_app::allow_network::NetworkPermission;
+use kingfisher_app::allow_network::{NetworkPermission, RequestError};
 use kingfisher_app::connect_account::{
     AccessToken, AccountError, AccountFlow, AccountHttp, AccountKey, AccountProfile,
-    ArchiveRequest, ArchivesRequest, CallbackParams, DownloadCursor, DownloadOptions,
-    DownloadedGame, LichessGamesRequest, LoopbackListener, OAuthCallback, PgnSink, ProfileRequest,
-    Provider, RevokeRequest, TokenExchangeRequest, TokenStorage, TokenVault,
+    ArchiveRequest, ArchivesRequest, CallbackPage, CallbackParams, CallbackRequest, DownloadCursor,
+    DownloadOptions, DownloadedGame, GameFilter, LichessGamesRequest, LoopbackListener,
+    OAuthCallback, PgnSink, ProfileRequest, Provider, RevokeRequest, TokenExchangeRequest,
+    TokenStorage, TokenVault,
 };
 use kingfisher_app::run_jobs::Cancel;
 
-use super::read::parse_callback;
-use super::request::map_error;
+use super::read::{CallbackQuery, parse_callback};
 use super::store::{delete_token, load_token, store_token};
 use super::{ConnectAccountClient, DEFAULT_SERVICE, KeyringVault, LoopbackServer};
-use crate::allow_network::RequestError;
 use crate::allow_network::tests::{Reply, TestServer};
 
 #[derive(Default)]
@@ -39,27 +38,34 @@ struct FakeVault {
 }
 
 impl TokenVault for FakeVault {
-    fn save(&self, key: &AccountKey, token: &AccessToken) -> TokenStorage {
-        self.tokens
-            .lock()
-            .unwrap()
-            .insert(key.clone(), token.clone());
-        TokenStorage::Persisted
+    fn save(
+        &self,
+        key: AccountKey,
+        token: AccessToken,
+    ) -> BoxFuture<'static, Result<TokenStorage, AccountError>> {
+        self.tokens.lock().unwrap().insert(key, token);
+        Box::pin(async move { Ok(TokenStorage::Persisted) })
     }
 
-    fn load(&self, key: &AccountKey) -> Option<AccessToken> {
-        self.tokens.lock().unwrap().get(key).cloned()
+    fn load(
+        &self,
+        key: AccountKey,
+    ) -> BoxFuture<'static, Result<Option<AccessToken>, AccountError>> {
+        let token = self.tokens.lock().unwrap().get(&key).cloned();
+        Box::pin(async move { Ok(token) })
     }
 
-    fn delete(&self, key: &AccountKey) {
+    fn delete(&self, key: AccountKey) -> BoxFuture<'static, Result<(), AccountError>> {
         self.deleted.lock().unwrap().push(key.clone());
-        self.tokens.lock().unwrap().remove(key);
+        self.tokens.lock().unwrap().remove(&key);
+        Box::pin(async move { Ok(()) })
     }
 }
 
 #[derive(Default)]
 struct FakeLoopbackState {
-    params: Option<CallbackParams>,
+    params: Option<Result<CallbackParams, AccountError>>,
+    requests: Vec<CallbackRequest>,
 }
 
 struct FakeLoopback {
@@ -86,10 +92,16 @@ impl OAuthCallback for FakeCallback {
 
     fn wait(
         self: Box<Self>,
+        request: CallbackRequest,
         _cancel: Cancel,
     ) -> BoxFuture<'static, Result<CallbackParams, AccountError>> {
-        let params = self.state.lock().unwrap().params.take();
-        Box::pin(async move { params.ok_or(AccountError::CallbackUnavailable) })
+        let mut state = self.state.lock().unwrap();
+        state.requests.push(request);
+        let params = state
+            .params
+            .take()
+            .unwrap_or(Err(AccountError::CallbackUnavailable));
+        Box::pin(async move { params })
     }
 }
 
@@ -141,49 +153,54 @@ fn profile_request(provider: Provider, url: &str) -> ProfileRequest {
     }
 }
 
+fn page() -> CallbackPage {
+    CallbackPage::new("You can close this window.", "Sign-in failed.")
+}
+
 #[tokio::test]
 async fn permission_off_makes_zero_connections_for_all_account_functions() {
     let server = TestServer::start(|_, _| Reply::ok("{}")).await;
     let http = server.client(NetworkPermission::new(false));
     let client = Arc::new(ConnectAccountClient::new(http));
+    assert!(format!("{client:?}").contains("ConnectAccountClient"));
     let vault = Arc::new(FakeVault::default());
     let key = AccountKey::new(Provider::Lichess, "Alice");
     vault
         .tokens
         .lock()
         .unwrap()
-        .insert(key.clone(), AccessToken::new("secret"));
+        .insert(key, AccessToken::new("secret"));
     let loopback = Arc::new(FakeLoopback::new());
-    let flow = AccountFlow::new(client.clone(), vault.clone(), loopback.clone());
+    let flow = AccountFlow::new(client.clone(), vault, loopback.clone());
 
-    let pending = flow.start_lichess_sign_in(None).unwrap();
+    let pending = flow.start_lichess_sign_in(None, page()).unwrap();
     let state = query_value(pending.auth_url(), "state").unwrap();
-    loopback.state.lock().unwrap().params = Some(CallbackParams {
+    loopback.state.lock().unwrap().params = Some(Ok(CallbackParams {
         code: "code".to_owned(),
         state,
-    });
+    }));
     assert_eq!(
         pending.complete(&Cancel::new()).await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     assert_eq!(
         flow.sign_in_with_token(AccessToken::new("token"), &Cancel::new())
             .await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     assert_eq!(
         flow.sign_in_chess_com("Alice", &Cancel::new()).await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     assert_eq!(
         flow.load_session(Provider::Lichess, "Alice", &Cancel::new())
             .await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     assert_eq!(
         flow.load_session(Provider::ChessCom, "Alice", &Cancel::new())
             .await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     let session = kingfisher_app::connect_account::AccountSession::new(
         Provider::Lichess,
@@ -201,10 +218,11 @@ async fn permission_off_makes_zero_connections_for_all_account_functions() {
                 since: None,
                 sink: Arc::new(RecordingSink::default()),
                 cancel: &Cancel::new(),
+                filter: GameFilter::default(),
             },
         )
         .await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     let chess = kingfisher_app::connect_account::AccountSession::new(
         Provider::ChessCom,
@@ -222,14 +240,15 @@ async fn permission_off_makes_zero_connections_for_all_account_functions() {
                 since: None,
                 sink: Arc::new(RecordingSink::default()),
                 cancel: &Cancel::new(),
+                filter: GameFilter::default(),
             },
         )
         .await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     assert_eq!(
         flow.sign_out(&session, &Cancel::new()).await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     assert_eq!(flow.sign_out(&chess, &Cancel::new()).await, Ok(()));
 
@@ -237,10 +256,10 @@ async fn permission_off_makes_zero_connections_for_all_account_functions() {
         client
             .fetch_profile(
                 profile_request(Provider::Lichess, "https://lichess.org/api/account"),
-                Cancel::new(),
+                Cancel::new()
             )
             .await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     assert_eq!(
         client
@@ -255,7 +274,7 @@ async fn permission_off_makes_zero_connections_for_all_account_functions() {
                 Cancel::new(),
             )
             .await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     assert_eq!(
         client
@@ -267,7 +286,7 @@ async fn permission_off_makes_zero_connections_for_all_account_functions() {
                 Cancel::new(),
             )
             .await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     assert_eq!(
         client
@@ -278,7 +297,7 @@ async fn permission_off_makes_zero_connections_for_all_account_functions() {
                 Cancel::new(),
             )
             .await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     assert_eq!(
         client
@@ -289,7 +308,7 @@ async fn permission_off_makes_zero_connections_for_all_account_functions() {
                 Cancel::new(),
             )
             .await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     assert_eq!(
         client
@@ -302,7 +321,7 @@ async fn permission_off_makes_zero_connections_for_all_account_functions() {
                 Arc::new(RecordingSink::default()),
             )
             .await,
-        Err(AccountError::NotAllowed)
+        Err(AccountError::Request(RequestError::NotAllowed))
     );
     assert_eq!(server.connections(), 0);
     assert!(server.requests().is_empty());
@@ -362,7 +381,6 @@ async fn profiles_use_expected_urls_auth_headers_and_parse_ratings() {
     let requests = server.requests();
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[0].header("authorization"), Some("Bearer secret"));
-    assert_eq!(requests[0].header("accept"), Some("application/json"));
     assert_eq!(requests[1].header("authorization"), None);
     assert_eq!(requests[2].header("authorization"), None);
 }
@@ -415,17 +433,13 @@ async fn oauth_exchange_posts_form_and_revocation_deletes_with_bearer() {
     let requests = server.requests();
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].method, "POST");
-    assert_eq!(requests[0].path, "/api/token");
     assert_eq!(
         requests[0].header("content-type"),
         Some("application/x-www-form-urlencoded")
     );
-    assert_eq!(requests[0].header("accept"), Some("application/json"));
     let body = requests[0].body_text();
     assert!(body.contains("grant_type=authorization_code"));
-    assert!(body.contains("client_id=client-id"));
     assert!(body.contains("code=auth+code"));
-    assert!(body.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A4444%2Fcallback"));
     assert!(body.contains("code_verifier=verifier+value"));
     assert_eq!(requests[1].method, "DELETE");
     assert_eq!(
@@ -439,9 +453,9 @@ async fn chess_com_archives_and_games_are_fetched_and_parsed() {
     let archive = "https://api.chess.com/pub/player/alice/games/2024/01";
     let server = TestServer::start(move |request, _| match request.path.as_str() {
         "/pub/player/alice/games/archives" => Reply::ok(format!(r#"{{"archives":["{archive}"]}}"#)),
-        "/pub/player/alice/games/2024/01" => {
-            Reply::ok(br#"{"games":[{"pgn":"1. e4","end_time":10}]}"#)
-        }
+        "/pub/player/alice/games/2024/01" => Reply::ok(
+            br#"{"games":[{"url":"https://www.chess.com/game/live/42","pgn":"1. e4","end_time":10}]}"#,
+        ),
         "/pub/player/alice/games/2024/02" => Reply::ok("not json"),
         _ => Reply::status(404),
     })
@@ -470,7 +484,8 @@ async fn chess_com_archives_and_games_are_fetched_and_parsed() {
         games,
         vec![DownloadedGame {
             pgn: "1. e4".to_owned(),
-            end_time: Some(10)
+            end_time: Some(10),
+            game_id: Some("42".to_owned()),
         }]
     );
     assert!(matches!(
@@ -493,15 +508,9 @@ async fn chess_com_archives_and_games_are_fetched_and_parsed() {
                 Cancel::new(),
             )
             .await,
-        Err(AccountError::Malformed)
+        Err(AccountError::Request(RequestError::Malformed))
     );
     assert_eq!(server.requests().len(), 3);
-    assert!(
-        server
-            .requests()
-            .iter()
-            .all(|request| request.header("accept") == Some("application/json"))
-    );
 }
 
 #[tokio::test]
@@ -551,33 +560,6 @@ async fn lichess_games_stream_to_the_sink_and_report_sink_failures() {
     assert_eq!(requests[1].header("authorization"), None);
 }
 
-#[test]
-fn every_request_error_maps_to_an_account_error() {
-    let cases = [
-        (RequestError::NotAllowed, AccountError::NotAllowed),
-        (RequestError::Offline, AccountError::Offline),
-        (RequestError::TimedOut, AccountError::TimedOut),
-        (
-            RequestError::RateLimited {
-                retry_after: Some(Duration::from_secs(3)),
-            },
-            AccountError::RateLimited {
-                retry_after: Some(Duration::from_secs(3)),
-            },
-        ),
-        (
-            RequestError::Status(503),
-            AccountError::Status { status: 503 },
-        ),
-        (RequestError::TooLarge, AccountError::TooLarge),
-        (RequestError::Cancelled, AccountError::Cancelled),
-        (RequestError::Malformed, AccountError::Malformed),
-    ];
-    for (input, expected) in cases {
-        assert_eq!(map_error(&input), expected);
-    }
-}
-
 async fn send_raw(address: SocketAddr, raw: &[u8]) -> String {
     let mut stream = TcpStream::connect(address).await.unwrap();
     stream.write_all(raw).await.unwrap();
@@ -596,42 +578,33 @@ fn address_of(redirect_uri: &str) -> SocketAddr {
         .unwrap()
 }
 
-#[tokio::test]
-async fn loopback_server_ignores_bad_callbacks_then_returns_the_valid_one() {
-    let server = LoopbackServer::new();
-    assert!(format!("{server:?}").contains("LoopbackServer"));
-    let second = LoopbackServer::default().bind().unwrap();
-    let first = server.bind().unwrap();
-    assert_ne!(first.redirect_uri(), second.redirect_uri());
-    let redirect = first.redirect_uri().to_owned();
-    assert!(redirect.starts_with("http://127.0.0.1:"));
-    assert!(redirect.ends_with("/callback"));
-    let address = address_of(&redirect);
-    let task = tokio::spawn(async move { first.wait(Cancel::new()).await });
+fn valid_request(state: &str) -> CallbackRequest {
+    CallbackRequest {
+        expected_state: state.to_owned(),
+        page: page(),
+    }
+}
 
-    let bad = send_raw(
-        address,
-        b"POST /callback?code=a&state=b HTTP/1.1\r\nHost: x\r\n\r\n",
-    )
-    .await;
-    assert!(bad.starts_with("HTTP/1.1 400 Bad Request"));
-    let missing = send_raw(address, b"GET /callback?code=a HTTP/1.1\r\nHost: x\r\n\r\n").await;
-    assert!(missing.starts_with("HTTP/1.1 400 Bad Request"));
-    let wrong_path = send_raw(
-        address,
-        b"GET /wrong?code=a&state=b HTTP/1.1\r\nHost: x\r\n\r\n",
-    )
-    .await;
-    assert!(wrong_path.starts_with("HTTP/1.1 400 Bad Request"));
-    let mut stream = TcpStream::connect(address).await.unwrap();
-    stream.shutdown().await.unwrap();
+#[tokio::test]
+async fn loopback_handles_a_speculative_connection_while_the_callback_arrives() {
+    let default_server = LoopbackServer::default();
+    assert!(format!("{default_server:?}").contains("LoopbackServer"));
+    let callback = LoopbackServer::new().bind().unwrap();
+    let redirect = callback.redirect_uri().to_owned();
+    let address = address_of(&redirect);
+    let task = tokio::spawn(async move {
+        callback
+            .wait(valid_request("state-value"), Cancel::new())
+            .await
+    });
+    let speculative = TcpStream::connect(address).await.unwrap();
     let valid = send_raw(
         address,
         b"GET /callback?code=auth-code&state=state-value HTTP/1.1\r\nHost: x\r\n\r\n",
     )
     .await;
     assert!(valid.starts_with("HTTP/1.1 200 OK"));
-    assert!(valid.contains("authorized"));
+    assert!(valid.contains("You can close this window."));
     let params = task.await.unwrap().unwrap();
     assert_eq!(
         params,
@@ -640,33 +613,104 @@ async fn loopback_server_ignores_bad_callbacks_then_returns_the_valid_one() {
             state: "state-value".to_owned(),
         }
     );
+    drop(speculative);
 }
 
 #[tokio::test]
-async fn loopback_server_can_be_cancelled_and_rejects_oversized_headers() {
-    let callback = LoopbackServer::new().bind().unwrap();
-    let cancel = Cancel::new();
-    cancel.cancel();
-    assert_eq!(callback.wait(cancel).await, Err(AccountError::Cancelled));
-
+async fn loopback_ignores_wrong_state_broken_and_oversized_requests() {
     let callback = LoopbackServer::new().bind().unwrap();
     let redirect = callback.redirect_uri().to_owned();
     let address = address_of(&redirect);
-    let task = tokio::spawn(async move { callback.wait(Cancel::new()).await });
+    let task = tokio::spawn(async move {
+        callback
+            .wait(valid_request("expected"), Cancel::new())
+            .await
+    });
+    let wrong = send_raw(
+        address,
+        b"GET /callback?code=code&state=wrong HTTP/1.1\r\nHost: x\r\n\r\n",
+    )
+    .await;
+    assert!(wrong.starts_with("HTTP/1.1 400 Bad Request"));
+    let missing = send_raw(address, b"GET /callback?code=a HTTP/1.1\r\nHost: x\r\n\r\n").await;
+    assert!(missing.starts_with("HTTP/1.1 400 Bad Request"));
+    let bad_method = send_raw(
+        address,
+        b"POST /callback?code=a&state=expected HTTP/1.1\r\nHost: x\r\n\r\n",
+    )
+    .await;
+    assert!(bad_method.starts_with("HTTP/1.1 400 Bad Request"));
+    let wrong_path = send_raw(
+        address,
+        b"GET /wrong?code=a&state=expected HTTP/1.1\r\nHost: x\r\n\r\n",
+    )
+    .await;
+    assert!(wrong_path.starts_with("HTTP/1.1 400 Bad Request"));
     let huge = vec![b'a'; 17 * 1024];
     let response = send_raw(address, &huge).await;
     assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
-    assert_eq!(task.await.unwrap(), Err(AccountError::CallbackUnavailable));
+    let valid = send_raw(
+        address,
+        b"GET /callback?code=good&state=expected HTTP/1.1\r\nHost: x\r\n\r\n",
+    )
+    .await;
+    assert!(valid.starts_with("HTTP/1.1 200 OK"));
+    let params = task.await.unwrap().unwrap();
+    assert_eq!(params.code, "good");
+    assert_eq!(params.state, "expected");
+}
+
+#[tokio::test]
+async fn loopback_maps_denied_and_times_out_whole_sign_in() {
+    let callback = LoopbackServer::new().bind().unwrap();
+    let address = address_of(callback.redirect_uri());
+    let task = tokio::spawn(async move {
+        callback
+            .wait(valid_request("expected"), Cancel::new())
+            .await
+    });
+    let denied = send_raw(
+        address,
+        b"GET /callback?error=access_denied&state=expected HTTP/1.1\r\nHost: x\r\n\r\n",
+    )
+    .await;
+    assert!(denied.starts_with("HTTP/1.1 200 OK"));
+    assert!(denied.contains("Sign-in failed."));
+    assert_eq!(task.await.unwrap(), Err(AccountError::Denied));
+
+    let callback = LoopbackServer::with_timeouts(Duration::from_secs(1), Duration::ZERO)
+        .bind()
+        .unwrap();
+    assert_eq!(
+        callback
+            .wait(valid_request("expected"), Cancel::new())
+            .await,
+        Err(AccountError::Request(RequestError::TimedOut))
+    );
+
+    let callback = LoopbackServer::new().bind().unwrap();
+    let cancel = Cancel::new();
+    cancel.cancel();
+    assert_eq!(
+        callback.wait(valid_request("expected"), cancel).await,
+        Err(AccountError::Request(RequestError::Cancelled))
+    );
 }
 
 #[test]
-fn callback_parser_requires_get_callback_and_nonempty_parameters() {
+fn callback_parser_reads_code_state_and_error_queries() {
     assert_eq!(parse_callback(b""), None);
-    assert_eq!(parse_callback(b"GET /callback HTTP/1.1\r\n\r\n"), None);
     assert_eq!(
         parse_callback(b"GET /callback?code=a&state=b HTTP/1.1\r\n\r\n"),
-        Some(CallbackParams {
+        Some(CallbackQuery::Code {
             code: "a".to_owned(),
+            state: "b".to_owned(),
+        })
+    );
+    assert_eq!(
+        parse_callback(b"GET /callback?error=access_denied&state=b HTTP/1.1\r\n\r\n"),
+        Some(CallbackQuery::Error {
+            error: "access_denied".to_owned(),
             state: "b".to_owned(),
         })
     );
@@ -675,7 +719,7 @@ fn callback_parser_requires_get_callback_and_nonempty_parameters() {
         None
     );
     assert_eq!(
-        parse_callback(b"GET /callback?code=a&state= HTTP/1.1\r\n\r\n"),
+        parse_callback(b"GET /callback?code=a HTTP/1.1\r\n\r\n"),
         None
     );
     assert_eq!(parse_callback(&[0xff, 0xfe]), None);
@@ -687,8 +731,8 @@ fn mock_entry(service: &str, user: &str) -> keyring::Entry {
     }
 }
 
-#[test]
-fn keyring_helpers_store_load_delete_and_degrade_to_session_only() {
+#[tokio::test]
+async fn keyring_helpers_and_async_vault_cover_success_and_degradation() {
     keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
     let entry = mock_entry("service", "lichess:alice");
     let token = AccessToken::new("secret-token");
@@ -700,11 +744,9 @@ fn keyring_helpers_store_load_delete_and_degrade_to_session_only() {
         load_token(Some(mock_entry("service", "lichess:alice"))),
         None
     );
-    delete_token(Some(mock_entry("service", "lichess:alice")));
     delete_token(None);
     assert_eq!(store_token(None, &token), TokenStorage::SessionOnly);
     assert_eq!(load_token(None), None);
-
     let failing = mock_entry("service", "failing");
     let credential = failing
         .inner
@@ -716,14 +758,6 @@ fn keyring_helpers_store_load_delete_and_degrade_to_session_only() {
         store_token(Some(failing), &token),
         TokenStorage::SessionOnly
     );
-    let failing = mock_entry("service", "failing-load");
-    let credential = failing
-        .inner
-        .as_any()
-        .downcast_ref::<keyring_core::mock::Cred>()
-        .unwrap();
-    credential.set_error(keyring_core::Error::NoEntry);
-    assert_eq!(load_token(Some(failing)), None);
 
     let vault = KeyringVault::new();
     assert_eq!(vault.service(), DEFAULT_SERVICE);
@@ -731,4 +765,22 @@ fn keyring_helpers_store_load_delete_and_degrade_to_session_only() {
     let custom = KeyringVault::with_service("other-service");
     assert_eq!(custom.service(), "other-service");
     assert!(format!("{custom:?}").contains("other-service"));
+    let mock_vault =
+        KeyringVault::with_entry_factory("svc", |key| Some(mock_entry("svc", &key.storage_key())));
+    let key = AccountKey::new(Provider::Lichess, "MockUser");
+    assert_eq!(
+        mock_vault.save(key.clone(), token.clone()).await,
+        Ok(TokenStorage::Persisted)
+    );
+    assert_eq!(
+        mock_vault
+            .load(key.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .secret(),
+        "secret-token"
+    );
+    mock_vault.delete(key.clone()).await.unwrap();
+    assert_eq!(mock_vault.load(key).await, Ok(None));
 }

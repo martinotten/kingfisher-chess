@@ -1,6 +1,6 @@
 //! Failure of an engine catalogue or archive operation.
 
-use std::time::Duration;
+use crate::allow_network::RequestError;
 
 use super::verify::Checksum;
 
@@ -13,36 +13,9 @@ pub enum EngineError {
     /// The archive download URL is not a valid HTTPS URL.
     #[error("the archive download URL is not valid")]
     InvalidDownloadUrl,
-    /// Network access is disabled.
-    #[error("network access is disabled")]
-    NotAllowed,
-    /// The server could not be reached.
-    #[error("the server could not be reached")]
-    Offline,
-    /// The request timed out.
-    #[error("the request timed out")]
-    TimedOut,
-    /// The response was larger than allowed.
-    #[error("the response is too large")]
-    TooLarge,
-    /// The server asked the client to slow down.
-    #[error("the server rate limited the request")]
-    RateLimited {
-        /// Delay requested by the server, when it sent one.
-        retry_after: Option<Duration>,
-    },
-    /// The server answered with an unexpected status.
-    #[error("unexpected HTTP status {status}")]
-    Status {
-        /// HTTP status code.
-        status: u16,
-    },
-    /// The request was cancelled.
-    #[error("the request was cancelled")]
-    Cancelled,
-    /// The request or response could not be understood.
-    #[error("the request or response was malformed")]
-    Malformed,
+    /// The network request failed.
+    #[error(transparent)]
+    Request(#[from] RequestError),
     /// The catalogue or archive response could not be parsed.
     #[error("invalid engine response: {message}")]
     InvalidResponse {

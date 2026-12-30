@@ -7,17 +7,15 @@
 )]
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
-use kingfisher_app::allow_network::NetworkPermission;
+use kingfisher_app::allow_network::{NetworkPermission, RequestError};
 use kingfisher_app::install_engine::{
     ArchiveRequest, ArchiveSink, CatalogueRequest, Checksum, EngineCatalogue, EngineEntry,
-    EngineError, EngineHttp, EngineTarget,
+    EngineError, EngineHttp, EngineTarget, Verification,
 };
 use kingfisher_app::run_jobs::Cancel;
 
-use super::{EngineClient, map_error};
-use crate::allow_network::RequestError;
+use super::EngineClient;
 use crate::allow_network::tests::{Reply, TestServer};
 
 const GOOD_HASH: &str = "be2fcfb0b1df2a41a2532b2bbd7835b267ad3c90b127c33dc41d85395cf6ef9a";
@@ -53,14 +51,12 @@ fn entry() -> EngineEntry {
         path: "stockfish".to_owned(),
         elo: None,
         download_size: None,
-        checksum: Checksum::parse(GOOD_HASH).unwrap(),
+        checksum: Some(Checksum::parse(GOOD_HASH).unwrap()),
     }
 }
 
 fn catalogue_body() -> String {
-    format!(
-        r#"[{{"name":"Stockfish","version":"17","os":"linux","bmi2":false,"downloadLink":"https://example.test/archive.tar","path":"stockfish","checksum":"{GOOD_HASH}"}}]"#
-    )
+    r#"[{"name":"Stockfish","version":"17","os":"linux","bmi2":false,"downloadLink":"https://example.test/archive.tar","path":"stockfish"}]"#.to_owned()
 }
 
 #[tokio::test]
@@ -72,13 +68,13 @@ async fn permission_off_makes_zero_connections_for_all_engine_functions() {
     let catalogue = EngineCatalogue::new(client.clone());
     assert_eq!(
         catalogue.list(&target(), &Cancel::new()).await,
-        Err(EngineError::NotAllowed)
+        Err(EngineError::Request(RequestError::NotAllowed))
     );
     assert_eq!(
         catalogue
             .download(&entry(), Arc::new(RecordingSink::default()), &Cancel::new())
             .await,
-        Err(EngineError::NotAllowed)
+        Err(EngineError::Request(RequestError::NotAllowed))
     );
     assert_eq!(
         client
@@ -89,7 +85,7 @@ async fn permission_off_makes_zero_connections_for_all_engine_functions() {
                 Cancel::new(),
             )
             .await,
-        Err(EngineError::NotAllowed)
+        Err(EngineError::Request(RequestError::NotAllowed))
     );
     assert_eq!(
         client
@@ -101,7 +97,7 @@ async fn permission_off_makes_zero_connections_for_all_engine_functions() {
                 Arc::new(RecordingSink::default()),
             )
             .await,
-        Err(EngineError::NotAllowed)
+        Err(EngineError::Request(RequestError::NotAllowed))
     );
     assert_eq!(server.connections(), 0);
     assert!(server.requests().is_empty());
@@ -115,7 +111,7 @@ async fn catalogue_request_uses_query_endpoint_and_json_accept_header() {
     let entries = catalogue.list(&target(), &Cancel::new()).await.unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "Stockfish");
-    assert_eq!(entries[0].checksum.to_hex(), GOOD_HASH);
+    assert_eq!(entries[0].checksum, None);
     let requests = server.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].method, "GET");
@@ -130,7 +126,7 @@ async fn catalogue_request_uses_query_endpoint_and_json_accept_header() {
 }
 
 #[tokio::test]
-async fn archive_download_streams_to_sink_and_reports_sink_failure() {
+async fn archive_download_streams_to_sink_and_reports_unverified_hash() {
     let body = b"engine-archive-bytes";
     let server = TestServer::start(move |_, _| Reply::ok(body.to_vec())).await;
     let client = Arc::new(EngineClient::new(
@@ -138,11 +134,16 @@ async fn archive_download_streams_to_sink_and_reports_sink_failure() {
     ));
     let catalogue = EngineCatalogue::new(client);
     let sink = Arc::new(RecordingSink::default());
+    let mut unverified = entry();
+    unverified.checksum = None;
     let receipt = catalogue
-        .download(&entry(), sink.clone(), &Cancel::new())
+        .download(&unverified, sink.clone(), &Cancel::new())
         .await
         .unwrap();
     assert_eq!(receipt.bytes, body.len() as u64);
+    assert!(
+        matches!(receipt.verification, Verification::Unverified { computed } if computed == receipt.checksum)
+    );
     assert_eq!(sink.writes.lock().unwrap().concat(), body);
     let requests = server.requests();
     assert_eq!(requests.len(), 1);
@@ -162,7 +163,7 @@ async fn archive_download_streams_to_sink_and_reports_sink_failure() {
 }
 
 #[tokio::test]
-async fn engine_http_errors_map_to_flow_errors() {
+async fn engine_http_errors_map_through_the_shared_vocabulary() {
     let server = TestServer::start(|request, _| match request.path.as_str() {
         "/status" | "/status.tar" => Reply::status(503),
         _ => Reply::ok("[]"),
@@ -181,7 +182,7 @@ async fn engine_http_errors_map_to_flow_errors() {
             )
             .await
             .unwrap_err(),
-        EngineError::Status { status: 503 }
+        EngineError::Request(RequestError::Status(503))
     );
     assert_eq!(
         client
@@ -193,7 +194,7 @@ async fn engine_http_errors_map_to_flow_errors() {
                 Arc::new(RecordingSink::default()),
             )
             .await,
-        Err(EngineError::Status { status: 503 })
+        Err(EngineError::Request(RequestError::Status(503)))
     );
     assert_eq!(
         client
@@ -204,7 +205,7 @@ async fn engine_http_errors_map_to_flow_errors() {
                 Cancel::new(),
             )
             .await,
-        Err(EngineError::Malformed)
+        Err(EngineError::Request(RequestError::Malformed))
     );
     let before = server.requests().len();
     let cancel = Cancel::new();
@@ -218,34 +219,7 @@ async fn engine_http_errors_map_to_flow_errors() {
                 cancel,
             )
             .await,
-        Err(EngineError::Cancelled)
+        Err(EngineError::Request(RequestError::Cancelled))
     );
     assert_eq!(server.requests().len(), before);
-}
-
-#[test]
-fn every_request_error_maps_to_an_engine_error() {
-    let cases = [
-        (RequestError::NotAllowed, EngineError::NotAllowed),
-        (RequestError::Offline, EngineError::Offline),
-        (RequestError::TimedOut, EngineError::TimedOut),
-        (
-            RequestError::RateLimited {
-                retry_after: Some(Duration::from_secs(9)),
-            },
-            EngineError::RateLimited {
-                retry_after: Some(Duration::from_secs(9)),
-            },
-        ),
-        (
-            RequestError::Status(404),
-            EngineError::Status { status: 404 },
-        ),
-        (RequestError::TooLarge, EngineError::TooLarge),
-        (RequestError::Cancelled, EngineError::Cancelled),
-        (RequestError::Malformed, EngineError::Malformed),
-    ];
-    for (input, expected) in cases {
-        assert_eq!(map_error(&input), expected);
-    }
 }

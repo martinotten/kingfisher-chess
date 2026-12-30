@@ -9,15 +9,18 @@ use reqwest::StatusCode;
 use reqwest::header::{HeaderName, HeaderValue, LOCATION, RETRY_AFTER};
 use url::Url;
 
-use super::{HttpClient, Method, Request, RequestError, check_url, parse_retry};
+use super::{HttpClient, Method, Request, RequestError, check_url, is_sensitive, parse_retry};
 
 const MAX_REDIRECTS: u32 = 10;
 const MAX_ATTEMPTS: u32 = 3;
 
 struct Hop {
+    logical: Url,
     url: Url,
+    origin: check_url::Origin,
     method: Method,
     with_body: bool,
+    sensitive_headers: bool,
 }
 
 pub(super) async fn open_response(
@@ -25,11 +28,14 @@ pub(super) async fn open_response(
     request: &Request,
     cancel: &Cancel,
 ) -> Result<reqwest::Response, RequestError> {
-    let url = check_url::prepare_url(&request.url, client.base.as_ref())?;
+    let prepared = check_url::prepare_url(&request.url, client.base.as_ref())?;
     let mut state = Hop {
-        url,
+        logical: prepared.logical,
+        url: prepared.target,
+        origin: prepared.origin,
         method: request.method,
         with_body: request.method == Method::Post,
+        sensitive_headers: true,
     };
     let mut redirects = 0u32;
     let mut attempts = 1u32;
@@ -70,7 +76,16 @@ fn follow_redirect(
         .get(LOCATION)
         .and_then(|value| value.to_str().ok())
         .ok_or(RequestError::Status(status.as_u16()))?;
-    let url = check_url::resolve_redirect(&state.url, location, client.base.as_ref())?;
+    let current = check_url::PreparedUrl {
+        logical: state.logical.clone(),
+        target: state.url.clone(),
+        origin: state.origin.clone(),
+    };
+    let next = check_url::resolve_redirect(&current, location, client.base.as_ref())?;
+    let same_origin = next.origin == state.origin;
+    if !same_origin && state.method != Method::Get {
+        return Err(RequestError::Malformed);
+    }
     let switch_to_get = status == StatusCode::SEE_OTHER
         || (state.method == Method::Post && matches!(status.as_u16(), 301 | 302));
     let method = if switch_to_get {
@@ -79,9 +94,12 @@ fn follow_redirect(
         state.method
     };
     Ok(Some(Hop {
-        url,
+        logical: next.logical,
+        url: next.target,
+        origin: next.origin,
         method,
         with_body: !switch_to_get && state.with_body,
+        sensitive_headers: state.sensitive_headers && same_origin,
     }))
 }
 
@@ -133,11 +151,11 @@ async fn send_hop(
         Method::Post => reqwest::Method::POST,
         Method::Delete => reqwest::Method::DELETE,
     };
-    let mut builder = client
-        .inner
-        .request(method, state.url.clone())
-        .timeout(request.timeout);
+    let mut builder = client.inner.request(method, state.url.clone());
     for (name, value) in &request.headers {
+        if !state.sensitive_headers && is_sensitive(name) {
+            continue;
+        }
         let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| RequestError::Malformed)?;
         let value = HeaderValue::from_str(value).map_err(|_| RequestError::Malformed)?;
         builder = builder.header(name, value);
@@ -145,12 +163,13 @@ async fn send_hop(
     if state.with_body {
         builder = builder.body(request.body.clone());
     }
-    race(client, cancel, builder.send()).await
+    race(client, cancel, request.timeout, builder.send()).await
 }
 
 async fn race<F>(
     client: &HttpClient,
     cancel: &Cancel,
+    timeout: Duration,
     future: F,
 ) -> Result<reqwest::Response, RequestError>
 where
@@ -162,7 +181,10 @@ where
         biased;
         _ = cancel.cancelled() => Err(RequestError::Cancelled),
         _ = wait_disabled(watch) => Err(RequestError::NotAllowed),
-        result = future => result.map_err(|error| map_reqwest_error(&error)),
+        result = tokio::time::timeout(timeout, future) => match result {
+            Ok(result) => result.map_err(|error| map_reqwest_error(&error)),
+            Err(_) => Err(RequestError::TimedOut),
+        },
     }
 }
 

@@ -7,7 +7,6 @@
 )]
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::check_update::{
@@ -15,9 +14,9 @@ use kingfisher_app::check_update::{
 };
 use kingfisher_app::run_jobs::Cancel;
 
-use super::{UpdateClient, map_error};
-use crate::allow_network::RequestError;
+use super::UpdateClient;
 use crate::allow_network::tests::{Reply, TestServer};
+use kingfisher_app::allow_network::RequestError;
 
 #[tokio::test]
 async fn permission_off_makes_zero_connections_for_all_update_functions() {
@@ -30,7 +29,7 @@ async fn permission_off_makes_zero_connections_for_all_update_functions() {
         .check(UpdateChannel::Stable, "1.0.0", &Cancel::new())
         .await
         .unwrap_err();
-    assert_eq!(error, UpdateError::NotAllowed);
+    assert_eq!(error, UpdateError::Request(RequestError::NotAllowed));
     let error = client
         .fetch(
             UpdateRequest {
@@ -40,7 +39,7 @@ async fn permission_off_makes_zero_connections_for_all_update_functions() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error, UpdateError::NotAllowed);
+    assert_eq!(error, UpdateError::Request(RequestError::NotAllowed));
     assert_eq!(server.connections(), 0);
     assert!(server.requests().is_empty());
 }
@@ -101,7 +100,7 @@ async fn update_http_errors_map_to_flow_errors_and_never_download() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error, UpdateError::Status { status: 403 });
+    assert_eq!(error, UpdateError::Request(RequestError::Status(403)));
     let error = client
         .fetch(
             UpdateRequest {
@@ -111,7 +110,10 @@ async fn update_http_errors_map_to_flow_errors_and_never_download() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error, UpdateError::RateLimited { retry_after: None });
+    assert_eq!(
+        error,
+        UpdateError::Request(RequestError::RateLimited { retry_after: None })
+    );
     let error = client
         .fetch(
             UpdateRequest {
@@ -121,7 +123,7 @@ async fn update_http_errors_map_to_flow_errors_and_never_download() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error, UpdateError::Malformed);
+    assert_eq!(error, UpdateError::Request(RequestError::Malformed));
     assert_eq!(server.requests().len(), 2);
     assert!(
         server
@@ -129,31 +131,4 @@ async fn update_http_errors_map_to_flow_errors_and_never_download() {
             .iter()
             .all(|request| request.method == "GET")
     );
-}
-
-#[test]
-fn every_request_error_maps_to_update_error() {
-    let cases = [
-        (RequestError::NotAllowed, UpdateError::NotAllowed),
-        (RequestError::Offline, UpdateError::Offline),
-        (RequestError::TimedOut, UpdateError::TimedOut),
-        (
-            RequestError::RateLimited {
-                retry_after: Some(Duration::from_secs(7)),
-            },
-            UpdateError::RateLimited {
-                retry_after: Some(Duration::from_secs(7)),
-            },
-        ),
-        (
-            RequestError::Status(500),
-            UpdateError::Status { status: 500 },
-        ),
-        (RequestError::TooLarge, UpdateError::TooLarge),
-        (RequestError::Cancelled, UpdateError::Cancelled),
-        (RequestError::Malformed, UpdateError::Malformed),
-    ];
-    for (input, expected) in cases {
-        assert_eq!(map_error(&input), expected);
-    }
 }

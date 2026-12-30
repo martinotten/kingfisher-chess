@@ -17,19 +17,37 @@ pub use port::{ArchiveRequest, ArchiveSink, CatalogueRequest, EngineHttp};
 pub use query::{ENGINE_CATALOG_BASE_URL, EngineTarget};
 pub use verify::Checksum;
 
+use crate::allow_network::RequestError;
 use crate::run_jobs::Cancel;
 use verify::HashingSink;
 
-/// Result of a verified archive download.
+/// Whether an archive checksum was verified against the catalogue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verification {
+    /// The downloaded bytes matched the catalogue checksum.
+    Verified {
+        /// Checksum that matched.
+        checksum: Checksum,
+    },
+    /// The catalogue had no checksum; the computed hash is returned for the UI.
+    Unverified {
+        /// Hash computed from the downloaded bytes.
+        computed: Checksum,
+    },
+}
+
+/// Result of an archive download.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DownloadReceipt {
     /// Number of bytes received.
     pub bytes: u64,
-    /// Checksum that was verified against the catalogue entry.
+    /// Hash computed from the downloaded bytes.
     pub checksum: Checksum,
+    /// Whether the computed hash was verified against the catalogue.
+    pub verification: Verification,
 }
 
-/// Engine catalogue flow with verified streaming downloads.
+/// Engine catalogue flow with streaming downloads.
 pub struct EngineCatalogue {
     source: Arc<dyn EngineHttp>,
 }
@@ -47,7 +65,7 @@ impl EngineCatalogue {
         cancel: &Cancel,
     ) -> Result<Vec<EngineEntry>, EngineError> {
         if cancel.is_cancelled() {
-            return Err(EngineError::Cancelled);
+            return Err(RequestError::Cancelled.into());
         }
         let request = CatalogueRequest {
             url: target.catalog_url(),
@@ -56,7 +74,7 @@ impl EngineCatalogue {
         parse::parse_catalog(&body, target.os(), target.bmi2())
     }
 
-    /// Downloads `entry` into `sink` and verifies its checksum.
+    /// Downloads `entry` into `sink`; verifies the checksum when one is listed.
     pub async fn download(
         &self,
         entry: &EngineEntry,
@@ -64,7 +82,7 @@ impl EngineCatalogue {
         cancel: &Cancel,
     ) -> Result<DownloadReceipt, EngineError> {
         if cancel.is_cancelled() {
-            return Err(EngineError::Cancelled);
+            return Err(RequestError::Cancelled.into());
         }
         if !parse::valid_download_url(&entry.download_url) {
             return Err(EngineError::InvalidDownloadUrl);
@@ -80,13 +98,21 @@ impl EngineCatalogue {
                 target,
             )
             .await?;
-        let (checksum, bytes) = hashing.finish();
-        if checksum != entry.checksum {
-            return Err(EngineError::ChecksumMismatch {
-                expected: entry.checksum,
-                actual: checksum,
-            });
-        }
-        Ok(DownloadReceipt { bytes, checksum })
+        let (computed, bytes) = hashing.finish();
+        let verification = match entry.checksum {
+            Some(expected) if computed != expected => {
+                return Err(EngineError::ChecksumMismatch {
+                    expected,
+                    actual: computed,
+                });
+            }
+            Some(expected) => Verification::Verified { checksum: expected },
+            None => Verification::Unverified { computed },
+        };
+        Ok(DownloadReceipt {
+            bytes,
+            checksum: computed,
+            verification,
+        })
     }
 }

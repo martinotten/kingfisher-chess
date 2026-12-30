@@ -15,20 +15,14 @@ pub struct Checksum([u8; 32]);
 impl Checksum {
     /// Parses 64 hexadecimal digits.
     pub fn parse(text: &str) -> Option<Self> {
-        if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if text.len() != 64 {
             return None;
         }
-        let bytes: Vec<u8> = text
-            .as_bytes()
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| {
-                let pair = std::str::from_utf8(pair).ok()?;
-                u8::from_str_radix(pair, 16).ok()
-            })
-            .collect::<Option<Vec<u8>>>()?;
-        let bytes: [u8; 32] = bytes.try_into().ok()?;
+        let mut bytes = [0u8; 32];
+        for (slot, pair) in bytes.iter_mut().zip(text.as_bytes().as_chunks::<2>().0) {
+            let [high, low] = *pair;
+            *slot = (hex_value(high)? << 4) | hex_value(low)?;
+        }
         Some(Self(bytes))
     }
 
@@ -43,6 +37,15 @@ impl Checksum {
             text.push_str(&format!("{byte:02x}"));
         }
         text
+    }
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }
 

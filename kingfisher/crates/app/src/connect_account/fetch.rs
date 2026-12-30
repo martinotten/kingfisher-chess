@@ -1,46 +1,87 @@
-//! Incremental game downloads and PGN progress tracking.
+//! Incremental game downloads and complete-game buffering.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::allow_network::RequestError;
 use crate::run_jobs::Cancel;
 
+use super::calculate::{
+    ResumeFilter, filter_archives, game_id_from_url, parse_date, parse_time, tag_value,
+    timestamp_millis,
+};
 use super::error::AccountError;
+use super::parse::DownloadedGame;
 use super::port::{
     AccountHttp, ArchiveRequest, ArchivesRequest, DownloadCursor, LichessGamesRequest, PgnSink,
 };
-use super::query::{archive_month, chess_com_archives_url, lichess_games_url};
-use super::{AccountSession, DownloadOptions, DownloadReport};
+use super::query::{chess_com_archives_url, lichess_games_url};
+use super::{AccountSession, DownloadOptions, DownloadReport, map_signed_out};
 
-const SECONDS_PER_DAY: i64 = 86_400;
+/// Maximum bytes buffered for one game before failing.
+pub(crate) const MAX_GAME_BYTES: usize = 16 * 1024 * 1024;
 
-/// Splits a PGN stream into complete games so their end time can be saved.
+/// Buffers complete PGN games, writes them to the sink and checkpoints them.
 pub(crate) struct TrackingSink {
     inner: Arc<dyn PgnSink>,
     state: Mutex<TrackState>,
+    resume: Mutex<ResumeFilter>,
 }
 
-#[derive(Default)]
 struct TrackState {
     line: Vec<u8>,
+    buffer: Vec<u8>,
     seen_event: bool,
     date: Option<(i64, u32, u32)>,
     time: Option<(u32, u32, u32)>,
-    current: Option<DownloadCursor>,
+    game_id: Option<String>,
     last: Option<DownloadCursor>,
     games: usize,
     bytes: u64,
+    limit: usize,
+}
+
+struct CompletedGame {
+    bytes: Vec<u8>,
+    cursor: Option<DownloadCursor>,
 }
 
 impl TrackingSink {
-    pub(crate) fn new(inner: Arc<dyn PgnSink>) -> Self {
+    pub(crate) fn new(inner: Arc<dyn PgnSink>, since: Option<DownloadCursor>) -> Self {
+        Self::with_limit(inner, since, MAX_GAME_BYTES)
+    }
+
+    pub(crate) fn with_limit(
+        inner: Arc<dyn PgnSink>,
+        since: Option<DownloadCursor>,
+        limit: usize,
+    ) -> Self {
         Self {
             inner,
-            state: Mutex::new(TrackState::default()),
+            state: Mutex::new(TrackState {
+                line: Vec::new(),
+                buffer: Vec::new(),
+                seen_event: false,
+                date: None,
+                time: None,
+                game_id: None,
+                last: None,
+                games: 0,
+                bytes: 0,
+                limit,
+            }),
+            resume: Mutex::new(ResumeFilter::new(since)),
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, TrackState> {
         match self.state.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn lock_resume(&self) -> MutexGuard<'_, ResumeFilter> {
+        match self.resume.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         }
@@ -55,22 +96,36 @@ impl TrackingSink {
     }
 
     pub(crate) fn last_cursor(&self) -> Option<DownloadCursor> {
-        self.lock().last
+        self.lock().last.clone()
     }
 
     pub(crate) fn finish(&self) -> Result<(), AccountError> {
-        let cursors = {
+        let completed = {
             let mut state = self.lock();
-            let mut cursors = Vec::new();
-            state.finish_event(&mut cursors);
-            cursors
+            let mut completed = Vec::new();
+            state.finish_stream(&mut completed)?;
+            completed
         };
-        self.checkpoint_all(cursors)
+        self.deliver(completed)
     }
 
-    fn checkpoint_all(&self, cursors: Vec<DownloadCursor>) -> Result<(), AccountError> {
-        for cursor in cursors {
-            self.inner.checkpoint(cursor)?;
+    fn deliver(&self, completed: Vec<CompletedGame>) -> Result<(), AccountError> {
+        for game in completed {
+            if let Some(cursor) = &game.cursor
+                && !self.lock_resume().should_write(cursor)
+            {
+                continue;
+            }
+            self.inner.write(&game.bytes)?;
+            if let Some(cursor) = &game.cursor {
+                self.inner.checkpoint(cursor.clone())?;
+            }
+            let mut state = self.lock();
+            if let Some(cursor) = game.cursor {
+                state.last = Some(cursor);
+            }
+            state.games += 1;
+            state.bytes = state.bytes.saturating_add(game.bytes.len() as u64);
         }
         Ok(())
     }
@@ -78,13 +133,11 @@ impl TrackingSink {
 
 impl PgnSink for TrackingSink {
     fn write(&self, chunk: &[u8]) -> Result<(), AccountError> {
-        self.inner.write(chunk)?;
-        let cursors = {
+        let completed = {
             let mut state = self.lock();
-            state.bytes = state.bytes.saturating_add(chunk.len() as u64);
-            state.feed(chunk)
+            state.feed(chunk)?
         };
-        self.checkpoint_all(cursors)
+        self.deliver(completed)
     }
 
     fn checkpoint(&self, cursor: DownloadCursor) -> Result<(), AccountError> {
@@ -93,152 +146,96 @@ impl PgnSink for TrackingSink {
 }
 
 impl TrackState {
-    fn feed(&mut self, chunk: &[u8]) -> Vec<DownloadCursor> {
-        let mut cursors = Vec::new();
+    fn feed(&mut self, chunk: &[u8]) -> Result<Vec<CompletedGame>, AccountError> {
+        let mut completed = Vec::new();
         for &byte in chunk {
+            self.line.push(byte);
             if byte == b'\n' {
                 let line = std::mem::take(&mut self.line);
-                self.process_line(&line, &mut cursors);
-            } else if byte != b'\r' {
-                self.line.push(byte);
+                self.process_line(&line, &mut completed)?;
             }
         }
-        cursors
+        Ok(completed)
     }
 
-    fn process_line(&mut self, line: &[u8], cursors: &mut Vec<DownloadCursor>) {
-        let Ok(text) = std::str::from_utf8(line) else {
-            return;
-        };
-        let text = text.trim();
-        if text.starts_with("[Event ") {
-            self.finish_event(cursors);
+    fn finish_stream(&mut self, completed: &mut Vec<CompletedGame>) -> Result<(), AccountError> {
+        if !self.line.is_empty() {
+            let line = std::mem::take(&mut self.line);
+            self.process_line(&line, completed)?;
+        }
+        self.flush_game(completed);
+        Ok(())
+    }
+
+    fn process_line(
+        &mut self,
+        raw: &[u8],
+        completed: &mut Vec<CompletedGame>,
+    ) -> Result<(), AccountError> {
+        let text = std::str::from_utf8(raw).ok().map(str::trim);
+        let is_event = text.is_some_and(|line| line.starts_with("[Event "));
+        if is_event {
+            if self.seen_event {
+                self.flush_game(completed);
+            }
             self.seen_event = true;
-        } else if let Some(value) = tag_value(text, "[UTCDate \"") {
+            self.date = None;
+            self.time = None;
+            self.game_id = None;
+        }
+        if self.buffer.len().saturating_add(raw.len()) > self.limit {
+            return Err(AccountError::GameTooLarge);
+        }
+        self.buffer.extend_from_slice(raw);
+        if let Some(text) = text {
+            self.read_tag(text);
+        }
+        Ok(())
+    }
+
+    fn read_tag(&mut self, text: &str) {
+        if let Some(value) = tag_value(text, "[UTCDate \"") {
             self.date = parse_date(value);
-            self.update_cursor();
         } else if let Some(value) = tag_value(text, "[UTCTime \"") {
             self.time = parse_time(value);
-            self.update_cursor();
+        } else if let Some(value) = tag_value(text, "[GameId \"") {
+            if !value.is_empty() {
+                self.game_id = Some(value.to_owned());
+            }
+        } else if let Some(value) = tag_value(text, "[Site \"")
+            && self.game_id.is_none()
+        {
+            self.game_id = game_id_from_url(value);
         }
     }
 
-    fn finish_event(&mut self, cursors: &mut Vec<DownloadCursor>) {
-        if !self.seen_event {
+    fn flush_game(&mut self, completed: &mut Vec<CompletedGame>) {
+        if !self.seen_event && self.buffer.is_empty() {
             return;
         }
-        self.games += 1;
-        if let Some(cursor) = self.current.take() {
-            self.last = Some(cursor);
-            cursors.push(cursor);
+        let bytes = std::mem::take(&mut self.buffer);
+        let cursor = if self.seen_event {
+            self.current_cursor()
+        } else {
+            None
+        };
+        if !bytes.is_empty() {
+            completed.push(CompletedGame { bytes, cursor });
         }
         self.seen_event = false;
         self.date = None;
         self.time = None;
+        self.game_id = None;
     }
 
-    fn update_cursor(&mut self) {
-        let Some(date) = self.date else {
-            return;
-        };
-        let Some(time) = self.time else {
-            return;
-        };
-        self.current = timestamp(date, time).map(DownloadCursor::new);
+    fn current_cursor(&self) -> Option<DownloadCursor> {
+        let millis = timestamp_millis(self.date?, self.time?)?;
+        let mut cursor = DownloadCursor::new(millis);
+        if let Some(game_id) = &self.game_id {
+            cursor = cursor.with_game_id(game_id.clone());
+        }
+        Some(cursor)
     }
-}
-
-fn tag_value<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
-    line.strip_prefix(prefix)?.strip_suffix("\"]")
-}
-
-fn parse_date(value: &str) -> Option<(i64, u32, u32)> {
-    let mut parts = value.split('.');
-    let year = parts.next()?.parse::<i64>().ok()?;
-    let month = parts.next()?.parse::<u32>().ok()?;
-    let day = parts.next()?.parse::<u32>().ok()?;
-    if parts.next().is_some() || year < 1 || !(1..=12).contains(&month) {
-        return None;
-    }
-    if day == 0 || day > days_in_month(year, month) {
-        return None;
-    }
-    Some((year, month, day))
-}
-
-fn parse_time(value: &str) -> Option<(u32, u32, u32)> {
-    let mut parts = value.split(':');
-    let hour = parts.next()?.parse::<u32>().ok()?;
-    let minute = parts.next()?.parse::<u32>().ok()?;
-    let second = parts.next()?.parse::<u32>().ok()?;
-    if parts.next().is_some() || hour > 23 || minute > 59 || second > 59 {
-        return None;
-    }
-    Some((hour, minute, second))
-}
-
-fn days_in_month(year: i64, month: u32) -> u32 {
-    match month {
-        4 | 6 | 9 | 11 => 30,
-        2 if is_leap_year(year) => 29,
-        2 => 28,
-        _ => 31,
-    }
-}
-
-fn is_leap_year(year: i64) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-}
-
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let adjusted = year - i64::from(month <= 2);
-    let era = adjusted.div_euclid(400);
-    let year_of_era = adjusted.rem_euclid(400);
-    let shifted = month + if month > 2 { -3 } else { 9 };
-    let day_of_year = (153 * shifted + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
-
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let day_of_era = shifted.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let year = year_of_era + era * 400;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_prime = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
-    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
-    let year = year + i64::from(month <= 2);
-    (year, month as u32, day as u32)
-}
-
-fn timestamp(date: (i64, u32, u32), time: (u32, u32, u32)) -> Option<u64> {
-    let days = days_from_civil(date.0, i64::from(date.1), i64::from(date.2));
-    let seconds = days
-        .checked_mul(SECONDS_PER_DAY)?
-        .checked_add(i64::from(time.0) * 3600 + i64::from(time.1) * 60 + i64::from(time.2))?;
-    u64::try_from(seconds).ok()
-}
-
-fn utc_month(cursor: DownloadCursor) -> (i64, u32) {
-    let days = (cursor.seconds() / SECONDS_PER_DAY as u64) as i64;
-    let (year, month, _) = civil_from_days(days);
-    (year, month)
-}
-
-fn filter_archives(archives: Vec<String>, since: Option<DownloadCursor>) -> Vec<String> {
-    let (since_year, since_month) = utc_month(since.unwrap_or(DownloadCursor::new(0)));
-    let threshold = since_year * 12 + i64::from(since_month);
-    archives
-        .into_iter()
-        .filter(|archive| {
-            archive_month(archive)
-                .is_some_and(|(year, month)| i64::from(year) * 12 + i64::from(month) >= threshold)
-        })
-        .collect()
 }
 
 pub(crate) async fn download_lichess(
@@ -246,17 +243,18 @@ pub(crate) async fn download_lichess(
     session: &AccountSession,
     options: DownloadOptions<'_>,
 ) -> Result<DownloadReport, AccountError> {
-    let since = options.since;
-    let url = lichess_games_url(&session.profile.username, since)?;
+    let since = options.since.clone();
+    let url = lichess_games_url(&session.profile.username, since.as_ref(), &options.filter)?;
     let token = session.token.clone().filter(|token| !token.is_empty());
-    let tracker = Arc::new(TrackingSink::new(options.sink));
+    let tracker = Arc::new(TrackingSink::new(options.sink, since.clone()));
     let target: Arc<dyn PgnSink> = tracker.clone();
     http.stream_lichess_games(
         LichessGamesRequest { url, token },
         options.cancel.clone(),
         target,
     )
-    .await?;
+    .await
+    .map_err(map_signed_out)?;
     tracker.finish()?;
     Ok(DownloadReport {
         provider: session.provider,
@@ -272,58 +270,77 @@ pub(crate) async fn download_chess_com(
     session: &AccountSession,
     options: DownloadOptions<'_>,
 ) -> Result<DownloadReport, AccountError> {
-    let since = options.since;
+    let since = options.since.clone();
     let cancel = options.cancel;
     let list_url = chess_com_archives_url(&session.profile.username)?;
     let archives = http
         .list_archives(ArchivesRequest { url: list_url }, cancel.clone())
-        .await?;
-    let mut report = DownloadReport {
-        provider: session.provider,
-        username: session.profile.username.clone(),
-        games: 0,
-        bytes: 0,
-        last_game_at: since,
+        .await
+        .map_err(map_signed_out)?;
+    let mut writer = ChessWriter {
+        report: DownloadReport {
+            provider: session.provider,
+            username: session.profile.username.clone(),
+            games: 0,
+            bytes: 0,
+            last_game_at: since.clone(),
+        },
+        sink: options.sink,
+        resume: ResumeFilter::new(since.clone()),
+        cancel,
     };
-    for archive in filter_archives(archives, since) {
+    for archive in filter_archives(archives, since.as_ref()) {
         if cancel.is_cancelled() {
-            return Err(AccountError::Cancelled);
+            return Err(RequestError::Cancelled.into());
         }
         let games = http
             .fetch_games(ArchiveRequest { url: archive }, cancel.clone())
-            .await?;
-        write_games(&games, &options.sink, &mut report, cancel)?;
+            .await
+            .map_err(map_signed_out)?;
+        writer.write(&games)?;
     }
-    Ok(report)
+    Ok(writer.report)
 }
 
-fn write_games(
-    games: &[super::parse::DownloadedGame],
-    sink: &Arc<dyn PgnSink>,
-    report: &mut DownloadReport,
-    cancel: &Cancel,
-) -> Result<(), AccountError> {
-    for game in games {
-        if cancel.is_cancelled() {
-            return Err(AccountError::Cancelled);
-        }
-        sink.write(game.pgn.as_bytes())?;
-        if cancel.is_cancelled() {
-            return Err(AccountError::Cancelled);
-        }
-        sink.write(b"\n\n")?;
-        if cancel.is_cancelled() {
-            return Err(AccountError::Cancelled);
-        }
-        report.games += 1;
-        report.bytes = report.bytes.saturating_add(game.pgn.len() as u64 + 2);
-        if let Some(seconds) = game.end_time {
-            let cursor = DownloadCursor::new(seconds);
-            if report.last_game_at.is_none_or(|last| cursor > last) {
-                report.last_game_at = Some(cursor);
+struct ChessWriter<'a> {
+    report: DownloadReport,
+    sink: Arc<dyn PgnSink>,
+    resume: ResumeFilter,
+    cancel: &'a Cancel,
+}
+
+impl ChessWriter<'_> {
+    fn write(&mut self, games: &[DownloadedGame]) -> Result<(), AccountError> {
+        for game in games {
+            if self.cancel.is_cancelled() {
+                return Err(RequestError::Cancelled.into());
             }
-            sink.checkpoint(cursor)?;
+            let cursor = chess_cursor(game);
+            if let Some(cursor) = &cursor
+                && !self.resume.should_write(cursor)
+            {
+                continue;
+            }
+            let mut chunk = Vec::with_capacity(game.pgn.len() + 2);
+            chunk.extend_from_slice(game.pgn.as_bytes());
+            chunk.extend_from_slice(b"\n\n");
+            self.sink.write(&chunk)?;
+            if let Some(cursor) = &cursor {
+                self.sink.checkpoint(cursor.clone())?;
+                self.report.last_game_at = Some(cursor.clone());
+            }
+            self.report.games += 1;
+            self.report.bytes = self.report.bytes.saturating_add(chunk.len() as u64);
         }
+        Ok(())
     }
-    Ok(())
+}
+
+fn chess_cursor(game: &DownloadedGame) -> Option<DownloadCursor> {
+    let milliseconds = game.end_time?.saturating_mul(1000);
+    let mut cursor = DownloadCursor::new(milliseconds);
+    if let Some(game_id) = &game.game_id {
+        cursor = cursor.with_game_id(game_id.clone());
+    }
+    Some(cursor)
 }
