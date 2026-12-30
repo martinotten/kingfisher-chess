@@ -915,6 +915,37 @@ async fn unchanged_comment_does_not_edit_the_game(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn unchanged_comment_normalised_by_the_input_does_not_edit_the_game(cx: &mut TestAppContext) {
+    let mut game = EditedGame::from_tree(parse_game("1. e4 e5 2. Nf3 *").tree);
+    let cases = [
+        ("e4", "Tab\there"),
+        ("e5", "First\r\nSecond"),
+        ("Nf3", "Trailing blank line\n\n"),
+    ];
+    for (san, raw) in cases {
+        let node = node_named(&game, san);
+        drop(game.apply(Edit::SetComment {
+            node,
+            text: raw.to_owned(),
+        }));
+    }
+    let before = game.revision();
+    let unsaved_before = game.is_unsaved();
+    let (fixture, visual) = open_edited(cx, game);
+    for (san, raw) in cases {
+        let node = node_named(&fixture.game.borrow(), san);
+        select_via_reload(&fixture, visual, node);
+        let row = row_of_node(&fixture, visual, node);
+        click_row(visual, row);
+        open_comment_with_text(visual, "");
+        visual.simulate_keystrokes("ctrl-enter");
+        assert_eq!(fixture.game.borrow().revision(), before, "{san}");
+        assert_eq!(comments_of(&fixture, node), vec![raw.to_owned()], "{san}");
+        assert_eq!(fixture.game.borrow().is_unsaved(), unsaved_before, "{san}");
+    }
+}
+
+#[gpui::test]
 async fn finish_comment_applies_pending_text_without_focus_and_for_its_own_node(
     cx: &mut TestAppContext,
 ) {

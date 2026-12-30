@@ -32,6 +32,7 @@ impl EditGameView {
         let label = tr!(language, "edit.comment.label");
         let input = cx.new(|cx| TextInputView::new(cx, placeholder, label, true));
         input.update(cx, |input, cx| input.set_text(&existing, cx));
+        let initial = input.read(cx).text();
         let handle = input.read(cx).focus_handle(cx);
         let blur = cx.on_blur(&handle, window, |view, _window, cx| {
             view.finish_comment(cx);
@@ -40,7 +41,7 @@ impl EditGameView {
         self.comment = Some(CommentEdit {
             node,
             input: input.clone(),
-            initial: existing,
+            initial,
             _blur: Some(blur),
         });
         input.update(cx, |input, cx| input.focus(window, cx));
