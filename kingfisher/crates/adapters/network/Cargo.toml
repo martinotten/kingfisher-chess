@@ -19,3 +19,6 @@ tokio = { workspace = true, features = ["net"] }
 url.workspace = true
 kingfisher-app.workspace = true
 kingfisher-domain.workspace = true
+
+[dev-dependencies]
+keyring-core.workspace = true
