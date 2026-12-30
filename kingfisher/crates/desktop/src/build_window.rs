@@ -17,7 +17,7 @@ use tokio::runtime::Handle;
 
 use crate::choose_paths::GpuiPrompts;
 use crate::spawn_jobs::BlockingJobs;
-use crate::start_analysis::LocalAnalysis;
+use crate::start_analysis::{LocalAnalysis, LocalEngineProbe};
 
 /// Creates services with the real adapters for `data_dir`.
 pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Services {
@@ -35,6 +35,10 @@ pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Ser
         jobs: Arc::new(BlockingJobs::new(runtime.clone())),
         prompts: Arc::new(GpuiPrompts),
         analysis: Arc::new(LocalAnalysis::new(
+            runtime.clone(),
+            Arc::new(UciEngineLauncher::new()),
+        )),
+        engine_probe: Arc::new(LocalEngineProbe::new(
             runtime,
             Arc::new(UciEngineLauncher::new()),
         )),
@@ -99,6 +103,7 @@ mod tests {
                 .any(|item| matches!(item, StartupProblem::ChoiceStoreUnavailable))
         );
         assert!(services.choices.read("any.key").is_none());
+        assert!((services.clock)().as_secs() < 60);
         stop_runtime(runtime);
     }
 

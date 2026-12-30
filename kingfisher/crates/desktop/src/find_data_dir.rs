@@ -24,17 +24,52 @@ pub fn find_data_dir_with(env: impl Fn(&str) -> Option<OsString>, cwd: Option<Pa
     folder.join(DATA_FOLDER)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Platform {
+    #[cfg(any(test, target_os = "macos"))]
+    MacOs,
+    #[cfg(any(test, windows))]
+    Windows,
+    Other,
+}
+
+#[cfg(target_os = "macos")]
+fn current_platform() -> Platform {
+    Platform::MacOs
+}
+
+#[cfg(windows)]
+fn current_platform() -> Platform {
+    Platform::Windows
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn current_platform() -> Platform {
+    Platform::Other
+}
+
+fn platform_base_for(
+    platform: Platform,
+    env: &impl Fn(&str) -> Option<OsString>,
+) -> Option<PathBuf> {
+    match platform {
+        #[cfg(any(test, target_os = "macos"))]
+        Platform::MacOs => {
+            env("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+        }
+        #[cfg(any(test, windows))]
+        Platform::Windows => env("APPDATA").map(PathBuf::from),
+        Platform::Other => {
+            if let Some(data) = env("XDG_DATA_HOME").filter(|value| !value.is_empty()) {
+                return Some(PathBuf::from(data));
+            }
+            env("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+        }
+    }
+}
+
 fn platform_base(env: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    if cfg!(target_os = "macos") {
-        return env("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"));
-    }
-    if cfg!(windows) {
-        return env("APPDATA").map(PathBuf::from);
-    }
-    if let Some(data) = env("XDG_DATA_HOME").filter(|value| !value.is_empty()) {
-        return Some(PathBuf::from(data));
-    }
-    env("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+    platform_base_for(current_platform(), env)
 }
 
 #[cfg(test)]
@@ -60,24 +95,22 @@ mod tests {
     }
 
     #[test]
-    fn platform_base_uses_xdg_data_home_then_home_then_current_directory() {
-        let xdg = find_data_dir_with(
-            env_pairs(&[("XDG_DATA_HOME", "/data"), ("HOME", "/home/user")]),
-            Some(PathBuf::from("/cwd")),
+    fn platform_base_uses_platform_folders_and_falls_back_to_current_directory() {
+        let xdg = platform_base_for(
+            Platform::Other,
+            &env_pairs(&[("XDG_DATA_HOME", "/data"), ("HOME", "/home/user")]),
         );
-        let expected_xdg = if cfg!(target_os = "macos") {
-            PathBuf::from("/home/user/Library/Application Support").join(DATA_FOLDER)
-        } else if cfg!(windows) {
-            PathBuf::from("/cwd").join(DATA_FOLDER)
-        } else {
-            PathBuf::from("/data").join(DATA_FOLDER)
-        };
-        assert_eq!(xdg, expected_xdg);
-        let home = find_data_dir_with(
-            env_pairs(&[("HOME", "/home/user")]),
-            Some(PathBuf::from("/cwd")),
+        assert_eq!(xdg, Some(PathBuf::from("/data")));
+        let linux_home = platform_base_for(Platform::Other, &env_pairs(&[("HOME", "/home/user")]));
+        assert_eq!(linux_home, Some(PathBuf::from("/home/user/.local/share")));
+        let mac = platform_base_for(Platform::MacOs, &env_pairs(&[("HOME", "/home/user")]));
+        assert_eq!(
+            mac,
+            Some(PathBuf::from("/home/user/Library/Application Support"))
         );
-        assert!(home.to_string_lossy().ends_with(DATA_FOLDER));
+        let windows = platform_base_for(Platform::Windows, &env_pairs(&[("APPDATA", "/appdata")]));
+        assert_eq!(windows, Some(PathBuf::from("/appdata")));
+        assert_eq!(platform_base_for(Platform::Other, &env_pairs(&[])), None);
         let cwd = find_data_dir_with(env_pairs(&[]), Some(PathBuf::from("/cwd")));
         assert_eq!(cwd, PathBuf::from("/cwd").join(DATA_FOLDER));
         let bare = find_data_dir_with(env_pairs(&[]), None);

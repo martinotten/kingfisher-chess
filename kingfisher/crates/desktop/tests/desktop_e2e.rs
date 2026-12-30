@@ -14,12 +14,16 @@ use gpui::{TestAppContext, VisualTestContext};
 use kingfisher_app::analyse_position::{
     EngineConfig, EngineId, EngineStatus, PositionPath, SearchSettings,
 };
-use kingfisher_app::run_engine::EngineBinary;
+use kingfisher_app::run_engine::{EngineBinary, EngineError};
+use kingfisher_app::run_jobs::Cancel;
 use kingfisher_desktop::build_window::build_services;
-use kingfisher_desktop::start_analysis::LocalAnalysis;
+use kingfisher_desktop::choose_paths::{GpuiPrompts, map_prompt_result};
+use kingfisher_desktop::start_analysis::{LocalAnalysis, LocalEngineProbe};
 use kingfisher_desktop::start_runtime::{start_runtime, stop_runtime};
 use kingfisher_engine::run_engine::{EngineTimeouts, UciEngineLauncher};
-use kingfisher_ui::open_window::{Launch, Services, StartAnalysis, open_window};
+use kingfisher_ui::open_window::{
+    Launch, NewPathPrompt, ProbeEngine, PromptPaths, Services, StartAnalysis, open_window,
+};
 use shakmaty::Chess;
 use tempfile::tempdir;
 use tokio::runtime::Handle;
@@ -63,6 +67,7 @@ async fn open_real_workspace(
         },
         runtime.clone(),
     );
+    assert!((services.clock)().as_secs() < 60);
     let elapsed = Arc::new(std::sync::Mutex::new(Duration::ZERO));
     let clock = Arc::clone(&elapsed);
     services.clock = Arc::new(move || *clock.lock().expect("clock"));
@@ -171,6 +176,46 @@ fn write_bad_engines(directory: &Path) -> Vec<EngineConfig> {
 }
 
 #[test]
+fn real_probe_reports_the_uci_name_and_rejects_a_text_file() {
+    let runtime = start_runtime().expect("runtime");
+    let timeouts = EngineTimeouts {
+        handshake: Duration::from_millis(200),
+        ready: Duration::from_millis(200),
+        stop: Duration::from_millis(100),
+        close: Duration::from_millis(100),
+    };
+    let probe = LocalEngineProbe::new(
+        runtime.handle().clone(),
+        Arc::new(UciEngineLauncher::with_timeouts(timeouts)),
+    );
+    let directory = tempdir().expect("engine dir");
+    let script = directory.path().join("probe-engine.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nwhile read line; do case \"$line\" in uci) echo 'id name Probe Engine'; echo uciok ;; isready) echo readyok ;; quit) exit 0 ;; esac; done\n",
+    )
+    .expect("script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(&script).expect("meta").permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&script, permissions).expect("chmod");
+    }
+    let name = probe
+        .probe(&EngineBinary::new(&script), Cancel::new())
+        .expect("valid engine");
+    assert_eq!(name, "Probe Engine");
+    let text = directory.path().join("plain.txt");
+    std::fs::write(&text, "not an engine\n").expect("text");
+    assert!(matches!(
+        probe.probe(&EngineBinary::new(&text), Cancel::new()),
+        Err(EngineError::NotExecutable(_) | EngineError::NotAnEngine)
+    ));
+    stop_runtime(runtime);
+}
+
+#[test]
 fn real_engine_launcher_reports_bad_engines_without_hanging() {
     let runtime = start_runtime().expect("runtime");
     let timeouts = EngineTimeouts {
@@ -188,6 +233,7 @@ fn real_engine_launcher_reports_bad_engines_without_hanging() {
     let control = factory
         .start(position, write_bad_engines(directory.path()))
         .expect("analysis starts");
+    assert_eq!(control.configurations().len(), 3);
     for id in ["text", "dies", "silent"] {
         control
             .set_engine_enabled(&EngineId::new(id), true)
@@ -203,4 +249,126 @@ fn real_engine_launcher_reports_bad_engines_without_hanging() {
     assert!(all_failed, "{:?}", control.snapshot());
     drop(control);
     stop_runtime(runtime);
+}
+
+fn write_pid_engine(directory: &Path) -> (PathBuf, PathBuf) {
+    let pid_file = directory.join("engine.pid");
+    let script = directory.join("slow-engine.sh");
+    let body = format!(
+        "#!/bin/sh\necho $$ > \"{}\"\nwhile true; do sleep 1; done\n",
+        pid_file.display()
+    );
+    std::fs::write(&script, body).expect("slow engine script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(&script).expect("meta").permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&script, permissions).expect("chmod");
+    }
+    (script, pid_file)
+}
+
+#[test]
+fn closing_during_engine_start_stops_the_spawned_process() {
+    let runtime = start_runtime().expect("runtime");
+    let timeouts = EngineTimeouts {
+        handshake: Duration::from_secs(5),
+        ready: Duration::from_millis(200),
+        stop: Duration::from_millis(200),
+        close: Duration::from_millis(200),
+    };
+    let factory = LocalAnalysis::new(
+        runtime.handle().clone(),
+        Arc::new(UciEngineLauncher::with_timeouts(timeouts)),
+    );
+    let directory = tempdir().expect("engine dir");
+    let (script, pid_file) = write_pid_engine(directory.path());
+    let position = PositionPath::new(Chess::new(), Vec::new()).expect("position");
+    let control = factory
+        .start(position, vec![engine_config(script, "slow")])
+        .expect("analysis starts");
+    control
+        .set_engine_enabled(&EngineId::new("slow"), true)
+        .expect("toggle");
+    assert!(wait_for(|| pid_file.exists()), "engine starts");
+    let pid = std::fs::read_to_string(&pid_file)
+        .expect("pid readable")
+        .trim()
+        .parse::<u32>()
+        .expect("pid number");
+    drop(control);
+    #[cfg(target_os = "linux")]
+    assert!(
+        wait_for(|| !Path::new(&format!("/proc/{pid}")).exists()),
+        "spawned engine process {pid} is gone after drop"
+    );
+    #[cfg(not(target_os = "linux"))]
+    let _ = pid;
+    stop_runtime(runtime);
+}
+#[gpui::test]
+async fn platform_prompts_forward_selection_and_cancel_through_the_desktop_library(
+    cx: &mut TestAppContext,
+) {
+    let prompts = GpuiPrompts;
+    let selected = PathBuf::from("/tmp/picked.pgn");
+    let future = cx.read(|app| prompts.prompt_for_paths(app, "Pick", Path::new("/tmp")));
+    cx.simulate_path_prompt_response(|_| Some(vec![selected.clone()]));
+    assert_eq!(
+        cx.foreground_executor().spawn(future).await.expect("paths"),
+        Some(vec![selected])
+    );
+    let future = cx.read(|app| prompts.prompt_for_paths(app, "Pick", Path::new("/tmp")));
+    cx.simulate_path_prompt_response(|_| None);
+    assert_eq!(
+        cx.foreground_executor()
+            .spawn(future)
+            .await
+            .expect("cancel"),
+        None
+    );
+    let destination = PathBuf::from("/tmp/saved.pgn");
+    let future = cx.read(|app| {
+        prompts.prompt_for_new_path(
+            app,
+            NewPathPrompt {
+                title: "Save",
+                directory: Path::new("/tmp"),
+                suggested_name: Some("game.pgn"),
+            },
+        )
+    });
+    cx.simulate_new_path_selection(|_| Some(destination.clone()));
+    assert_eq!(
+        cx.foreground_executor()
+            .spawn(future)
+            .await
+            .expect("new path"),
+        Some(destination)
+    );
+}
+
+#[test]
+fn prompt_result_mapping_converts_platform_and_cancel_errors() {
+    let accepted: Result<Result<Option<PathBuf>, &str>, &str> =
+        Ok(Ok(Some(PathBuf::from("/tmp/ok.pgn"))));
+    assert_eq!(
+        map_prompt_result(accepted).ok(),
+        Some(Some(PathBuf::from("/tmp/ok.pgn")))
+    );
+    let rejected: Result<Result<Option<PathBuf>, &str>, &str> = Ok(Err("platform"));
+    assert_eq!(
+        map_prompt_result::<_, &str, &str>(rejected)
+            .err()
+            .map(|error| error.to_string()),
+        Some("platform".to_owned())
+    );
+    let closed: Result<Result<Option<PathBuf>, &str>, &str> = Err("closed");
+    assert_eq!(
+        map_prompt_result(closed)
+            .err()
+            .map(|error| error.to_string()),
+        Some("closed".to_owned())
+    );
 }

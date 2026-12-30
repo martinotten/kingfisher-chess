@@ -1,40 +1,23 @@
 //! Runs blocking jobs on the desktop Tokio runtime.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
-
-use kingfisher_app::run_jobs::JobSlot;
 use kingfisher_ui::open_window::SpawnJobs;
 use tokio::runtime::Handle;
 
-/// A job runner that keeps every slot alive until the application exits.
+/// Runs each job as one detached task on the desktop runtime.
 pub struct BlockingJobs {
     runtime: Handle,
-    slots: Arc<Mutex<HashMap<u64, JobSlot<()>>>>,
 }
 
 impl BlockingJobs {
     /// Creates a runner on the desktop runtime.
     pub fn new(runtime: Handle) -> Self {
-        Self {
-            runtime,
-            slots: Arc::new(Mutex::new(HashMap::new())),
-        }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, HashMap<u64, JobSlot<()>>> {
-        match self.slots.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        }
+        Self { runtime }
     }
 }
 
 impl SpawnJobs for BlockingJobs {
-    fn spawn_blocking(&self, key: u64, work: Box<dyn FnOnce() + Send + 'static>) {
-        let mut slot = JobSlot::new();
-        let _updates = slot.start_blocking(&self.runtime, move |_cancel, _report| work());
-        self.lock().insert(key, slot);
+    fn spawn_blocking(&self, work: Box<dyn FnOnce() + Send + 'static>) {
+        drop(self.runtime.spawn_blocking(work));
     }
 }
 
@@ -49,16 +32,33 @@ mod tests {
         let runtime = start_runtime().expect("runtime");
         let jobs = BlockingJobs::new(runtime.handle().clone());
         let (sender, receiver) = mpsc::channel();
-        jobs.spawn_blocking(
-            1,
-            Box::new(move || {
-                drop(sender.send(std::thread::current().name().map(str::to_owned)));
-            }),
-        );
+        jobs.spawn_blocking(Box::new(move || {
+            drop(sender.send(std::thread::current().name().map(str::to_owned)));
+        }));
         let name = receiver
             .recv_timeout(std::time::Duration::from_secs(2))
             .expect("job result");
         assert_eq!(name.as_deref(), Some("kingfisher-worker"));
+        stop_runtime(runtime);
+    }
+
+    #[test]
+    fn finished_jobs_do_not_accumulate_in_a_runner_map() {
+        let runtime = start_runtime().expect("runtime");
+        let jobs = BlockingJobs::new(runtime.handle().clone());
+        let (sender, receiver) = mpsc::channel();
+        for _ in 0..100 {
+            let sender = sender.clone();
+            jobs.spawn_blocking(Box::new(move || {
+                assert!(sender.send(1).is_ok());
+            }));
+        }
+        for _ in 0..100 {
+            receiver
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .expect("job finished");
+        }
+        assert_eq!(std::mem::size_of_val(&jobs), std::mem::size_of::<Handle>());
         stop_runtime(runtime);
     }
 }
