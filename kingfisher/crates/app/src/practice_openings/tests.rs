@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -828,6 +829,27 @@ fn stats_on_a_cyclic_repertoire_terminate_and_keep_the_first_line() {
     let stats = progress.stats(&rep, PracticeTime::utc(Timestamp(2)), DailyLimit(20));
     assert_eq!(stats.difficult_lines.len(), 1);
     assert!(stats.difficult_lines[0].line.is_empty());
+}
+
+#[test]
+fn line_search_handles_empty_targets_and_merged_transpositions() {
+    let rep = repertoire("1. e4 *", Color::White);
+    assert!(rep.lines_to(&BTreeSet::new()).is_empty());
+    let pgn = "[Event \"A\"]\n1. e4 c5 2. Nf3 d6 *\n\n[Event \"B\"]\n1. Nf3 c5 2. e4 d6 *";
+    let merged = repertoire(pgn, Color::White);
+    let target = key_after(pgn, Color::White, &["e4", "c5", "Nf3", "d6"]);
+    let lines = merged.lines_to(&BTreeSet::from([target.clone()]));
+    assert_eq!(
+        lines.get(&target).map(Vec::as_slice),
+        Some(
+            &[
+                "e4".to_owned(),
+                "c5".to_owned(),
+                "Nf3".to_owned(),
+                "d6".to_owned()
+            ][..]
+        )
+    );
 }
 
 #[test]

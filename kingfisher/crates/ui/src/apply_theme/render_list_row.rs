@@ -47,18 +47,26 @@ fn style_row(shape: RowShape) -> Stateful<Div> {
         .items_center()
         .w_full()
         .min_h(px(32.0_f32.max(MIN_HIT_SIZE)))
+        .min_w_0()
+        .py(px(theme.spacing.xs))
         .px(px(theme.spacing.md))
         .rounded(px(theme.radius.sm))
         .border_1()
         .border_color(border)
         .bg(background)
         .text_color(theme.palette.text)
-        .text_size(px(theme.text.md))
+        .text_size(px(theme.text.sm))
         .tab_index(0)
         .focus(focus_ring(theme))
         .cursor_pointer()
         .hover(move |style| style.bg(theme.palette.panel_hover))
-        .child(shape.label)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal()
+                .child(shape.label),
+        )
 }
 
 fn attach_row_click(element: Stateful<Div>, handler: Option<ClickHandler>) -> Stateful<Div> {

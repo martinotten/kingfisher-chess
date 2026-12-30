@@ -3,21 +3,28 @@
 use gpui::{AnyElement, Context, Div, Role, Stateful, div, list, prelude::*, px};
 use kingfisher_app::practice_openings::{CoverageGap, DifficultLine};
 
-use super::{PracticeOpeningsEvent, PracticeOpeningsView};
+use super::{DIFFICULT_ROW_HEIGHT, GAP_ROW_HEIGHT, PracticeOpeningsEvent, PracticeOpeningsView};
 use crate::apply_theme::{ListRow, Theme};
 use crate::translate_text::{Language, format_integer, format_number, tr, tr_args};
 
+const MAX_VISIBLE_ROWS_WIDE: usize = 4;
+
 impl PracticeOpeningsView {
-    pub(super) fn render_lists(&mut self, narrow: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn render_lists(&self, narrow: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
-        let difficult = self.render_difficult_section(cx);
-        let gaps = self.render_gap_section(cx);
+        let max_rows = if narrow { 3 } else { MAX_VISIBLE_ROWS_WIDE };
+        let difficult = self.render_difficult_section(max_rows, cx);
+        let gaps = self.render_gap_section(max_rows, cx);
         div()
             .id("practice-overview-lists")
             .flex()
             .flex_col()
             .flex_1()
-            .min_h_0()
+            .min_h(px(if narrow {
+                (48.0 * 3.0 + 20.0) * 2.0 + 12.0
+            } else {
+                180.0
+            }))
             .min_w_0()
             .gap(px(theme.spacing.md))
             .when(narrow, |root| root.flex_col())
@@ -26,7 +33,7 @@ impl PracticeOpeningsView {
             .child(gaps)
     }
 
-    fn render_difficult_section(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_difficult_section(&self, max_rows: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let count = self
@@ -59,10 +66,10 @@ impl PracticeOpeningsView {
                 .id("practice-difficult-list-box")
                 .debug_selector(|| "practice-difficult-list-box".to_owned())
                 .relative()
-                .flex_1()
-                .min_h_0()
+                .flex_none()
                 .min_w_0()
                 .w_full()
+                .h(px(count.min(max_rows) as f32 * DIFFICULT_ROW_HEIGHT))
                 .child(list(self.difficult_list.clone(), rows).size_full()),
         )
     }
@@ -94,7 +101,7 @@ impl PracticeOpeningsView {
             .into_any_element()
     }
 
-    fn render_gap_section(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_gap_section(&self, max_rows: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let count = self.state.as_ref().map_or(0, |state| state.gaps.gaps.len());
@@ -124,10 +131,10 @@ impl PracticeOpeningsView {
                 .id("practice-gap-list-box")
                 .debug_selector(|| "practice-gap-list-box".to_owned())
                 .relative()
-                .flex_1()
-                .min_h_0()
+                .flex_none()
                 .min_w_0()
                 .w_full()
+                .h(px(count.min(max_rows) as f32 * GAP_ROW_HEIGHT))
                 .child(list(self.gap_list.clone(), rows).size_full()),
         )
     }

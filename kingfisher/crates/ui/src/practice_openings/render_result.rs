@@ -2,15 +2,15 @@
 
 use gpui::{Context, Div, Role, Stateful, div, prelude::*, px};
 
-use super::read_state::PracticeResult;
-use super::render_training::totals_chips;
+use super::render_feedback::totals_chips;
 use super::{CommandId, PracticeOpeningsView};
 use crate::apply_theme::{ButtonKind, Theme};
 use crate::translate_text::{Language, tr};
+use kingfisher_app::practice_openings::PracticeResult;
 
 impl PracticeOpeningsView {
     pub(super) fn render_result(
-        &mut self,
+        &self,
         result: &PracticeResult,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -24,6 +24,8 @@ impl PracticeOpeningsView {
             .debug_selector(|| "practice-result".to_owned())
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h_0()
             .gap(px(theme.spacing.lg))
             .p(px(theme.spacing.lg))
             .w_full()

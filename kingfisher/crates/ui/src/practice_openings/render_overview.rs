@@ -1,25 +1,24 @@
 //! Repertoire overview: counts, settings, difficult lines and gaps.
 
 use gpui::{Context, Div, Role, Stateful, Window, div, prelude::*, px};
-use kingfisher_app::practice_openings::{Color, SessionMode};
+use kingfisher_app::practice_openings::{Color, PracticeAction, PracticeViewState, SessionMode};
 
-use super::read_state::{PracticeAction, PracticeViewState};
 use super::{CommandId, PracticeOpeningsView};
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::translate_text::{Language, format_integer, tr, tr_args};
 
 impl PracticeOpeningsView {
     pub(super) fn render_overview(
-        &mut self,
+        &self,
         state: &PracticeViewState,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let narrow = f32::from(window.viewport_size().width) < 900.0;
+        let narrow = self.view_width(window) < 700.0;
         let controls = self.render_overview_controls(state, language, cx);
-        let stats = self.render_stats(state, cx);
+        let stats = self.render_stats(state, narrow, cx);
         let lists = self.render_lists(narrow, cx);
         div()
             .id("practice-overview")
@@ -31,6 +30,7 @@ impl PracticeOpeningsView {
             .min_w_0()
             .gap(px(theme.spacing.md))
             .p(px(theme.spacing.lg))
+            .overflow_y_scroll()
             .child(title_line(state, language, theme))
             .child(controls)
             .child(stats)
@@ -38,7 +38,7 @@ impl PracticeOpeningsView {
     }
 
     fn render_overview_controls(
-        &mut self,
+        &self,
         state: &PracticeViewState,
         language: Language,
         cx: &mut Context<Self>,
@@ -61,7 +61,12 @@ impl PracticeOpeningsView {
             .child(start)
     }
 
-    fn render_stats(&self, state: &PracticeViewState, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_stats(
+        &self,
+        state: &PracticeViewState,
+        narrow: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let cards = [
@@ -90,9 +95,8 @@ impl PracticeOpeningsView {
             .id("practice-stats")
             .role(Role::Group)
             .aria_label(tr!(language, "practice.stats.label"))
-            .flex()
-            .flex_row()
-            .flex_wrap()
+            .grid()
+            .grid_cols(if narrow { 2 } else { 4 })
             .gap(px(theme.spacing.sm))
             .w_full()
             .min_w_0();
@@ -236,8 +240,7 @@ fn stat_card(cx: &gpui::App, id: &'static str, label: &'static str, value: usize
         .aria_label(aria)
         .flex()
         .flex_col()
-        .flex_1()
-        .min_w(px(120.0))
+        .min_w_0()
         .p(px(theme.spacing.sm))
         .rounded(px(theme.radius.sm))
         .border_1()

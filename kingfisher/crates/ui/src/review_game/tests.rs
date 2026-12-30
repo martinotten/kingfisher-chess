@@ -1,30 +1,41 @@
 #![allow(
     clippy::cognitive_complexity,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
     clippy::too_many_lines,
-    reason = "review view tests walk complete screens and full error tables"
+    reason = "review view tests drive complete screens, a scripted review runtime and full error tables"
 )]
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::{Focusable, Modifiers, TestAppContext, VisualTestContext};
-use kingfisher_app::review_game::{
-    GameReport, MoveReport, OpeningExit, PartialReview, PhaseReport, ReviewError, ReviewFailure,
-    ReviewLimit, ReviewOptions, ReviewProgress, ReviewSettings, ReviewSnapshot, ReviewStatus,
+use futures_util::future::BoxFuture;
+use gpui::{
+    Focusable, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
-use kingfisher_app::run_engine::{EngineError, OptionRejection};
-use kingfisher_domain::edit_tree::{Edit, EditError, Revision};
+use kingfisher_app::review_game::{
+    GameReport, GameReview, MoveReport, PartialReview, PhaseReport, ReviewEngine, ReviewError,
+    ReviewFailure, ReviewLimit, ReviewOptions, ReviewProgress, ReviewRequest, ReviewRuntimeBuilder,
+    ReviewSettings, ReviewSnapshot, ReviewStatus,
+};
+use kingfisher_app::run_engine::{
+    BestMove, EngineBinary, EngineDescription, EngineError, EngineLauncher, EngineLog,
+    EngineSession, LineSink, MultiPv, OptionRejection, OptionValue, ScoreBound, SearchEnd,
+    SearchLine, SearchRequest,
+};
+use kingfisher_domain::edit_tree::EditError;
 use kingfisher_domain::game_tree::NodeId;
 use kingfisher_domain::parse_pgn::parse_game;
 use kingfisher_domain::position_score::Score;
-use kingfisher_domain::rate_moves::{
-    Accuracy, Centipawns, ChartMode, ChartPoint, ChartSeries, GamePhase, GamePhases, GameRating,
-    MoveQuality,
-};
+use kingfisher_domain::rate_moves::{GamePhases, MoveQuality};
 use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Color, Position};
 
 use super::build_commands::{CommandId, build_commands};
+use super::draw_chart::ChartGeometry;
 use super::format_score::{format_accuracy, format_loss, format_score, phase_name};
 use super::read_state::{ReviewEngineChoice, ReviewGameState, start_ready};
 use super::render_rating::{accuracy_text, loss_text};
@@ -41,169 +52,209 @@ struct Fixture {
     events: Rc<RefCell<Vec<ReviewGameEvent>>>,
 }
 
-fn node_ids(pgn: &str) -> Vec<NodeId> {
-    parse_game(pgn).tree.main_line().skip(1).collect()
+struct ScriptedEngine {
+    scores: Arc<dyn Fn(usize) -> i32 + Send + Sync>,
 }
 
-fn snapshot_for(report: GameReport) -> ReviewSnapshot {
-    let total = report.moves.len();
-    let partial = PartialReview {
-        rating: report.rating.clone(),
-        moves: report.moves.clone(),
-    };
-    ReviewSnapshot {
-        status: ReviewStatus::Finished,
-        progress: ReviewProgress {
-            completed: total,
-            total,
-        },
-        partial,
-        report: Some(report),
+impl ScriptedEngine {
+    fn launcher(&self) -> Arc<dyn EngineLauncher> {
+        Arc::new(ScriptedLauncher {
+            scores: Arc::clone(&self.scores),
+        })
     }
 }
 
+struct ScriptedLauncher {
+    scores: Arc<dyn Fn(usize) -> i32 + Send + Sync>,
+}
+
+impl EngineLauncher for ScriptedLauncher {
+    fn launch(
+        &self,
+        _engine: EngineBinary,
+        _cancel: kingfisher_app::run_jobs::Cancel,
+    ) -> BoxFuture<'static, Result<Box<dyn EngineSession>, EngineError>> {
+        let scores = Arc::clone(&self.scores);
+        Box::pin(async move {
+            Ok(Box::new(ScriptedSession {
+                scores,
+                description: EngineDescription {
+                    name: "Scripted".to_owned(),
+                    author: "Tests".to_owned(),
+                    options: Vec::new(),
+                },
+                log: EngineLog::new(8),
+            }) as Box<dyn EngineSession>)
+        })
+    }
+}
+
+struct ScriptedSession {
+    scores: Arc<dyn Fn(usize) -> i32 + Send + Sync>,
+    description: EngineDescription,
+    log: EngineLog,
+}
+
+impl EngineSession for ScriptedSession {
+    fn description(&self) -> &EngineDescription {
+        &self.description
+    }
+
+    fn configure<'a>(
+        &'a mut self,
+        _options: &'a [OptionValue],
+    ) -> BoxFuture<'a, Result<(), EngineError>> {
+        Box::pin(async move { Ok(()) })
+    }
+
+    fn search<'a>(
+        &'a mut self,
+        request: SearchRequest,
+        _cancel: kingfisher_app::run_jobs::Cancel,
+        mut on_line: LineSink,
+    ) -> BoxFuture<'a, Result<SearchEnd, EngineError>> {
+        let score = (self.scores)(request.moves.len());
+        Box::pin(async move {
+            let mut position = request.position.clone();
+            for played in &request.moves {
+                position = position.clone().play(*played).unwrap_or(position);
+            }
+            let legal = position.legal_moves().iter().copied().collect::<Vec<_>>();
+            let candidates = if request.searchmoves.is_empty() {
+                legal.clone()
+            } else {
+                legal
+                    .iter()
+                    .copied()
+                    .filter(|mv| !request.searchmoves.contains(mv))
+                    .collect()
+            };
+            let played = candidates
+                .first()
+                .copied()
+                .or_else(|| request.searchmoves.first().copied())
+                .or_else(|| legal.first().copied())
+                .unwrap_or_else(|| panic!("position has a legal move"));
+            on_line.call(SearchLine {
+                multipv: MultiPv::default(),
+                depth: 10,
+                seldepth: 10,
+                nodes: 100,
+                nps: 1_000,
+                hashfull: 0,
+                tbhits: 0,
+                time: Duration::from_millis(1),
+                score: Score::Centipawns(score),
+                bound: ScoreBound::Exact,
+                wdl: None,
+                pv: vec![played],
+            });
+            Ok(SearchEnd {
+                best_move: BestMove::Move(played),
+                ponder: None,
+            })
+        })
+    }
+
+    fn log(&self) -> EngineLog {
+        self.log.clone()
+    }
+
+    fn close(self: Box<Self>) -> BoxFuture<'static, ()> {
+        Box::pin(async move {})
+    }
+}
+
+fn review_snapshot(
+    pgn: &str,
+    scores: impl Fn(usize) -> i32 + Send + Sync + 'static,
+) -> ReviewSnapshot {
+    let runtime = ReviewRuntimeBuilder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let engine = ScriptedEngine {
+        scores: Arc::new(scores),
+    };
+    let tree = parse_game(pgn).tree;
+    let mut review = GameReview::new(engine.launcher(), runtime.handle());
+    runtime.block_on(async {
+        review
+            .start(ReviewRequest {
+                tree,
+                revision: kingfisher_domain::edit_tree::Revision::from(0),
+                engine: ReviewEngine {
+                    binary: EngineBinary::new("/scripted/engine"),
+                    options: Vec::new(),
+                },
+                limit: ReviewLimit::Depth { plies: 2 },
+                options: ReviewOptions::default(),
+            })
+            .expect("scripted review starts");
+        let mut steps = 0;
+        while review.snapshot().is_running() {
+            review.changed().await;
+            steps += 1;
+            assert!(steps < 20_000, "review did not finish");
+        }
+        review.snapshot()
+    })
+}
+
 fn small_report() -> ReviewSnapshot {
-    let nodes = node_ids("1. e4 e5 2. Ke2 Nc6 *");
-    let specs = [
-        ("e4", Some(MoveQuality::Blunder)),
-        ("e5", Some(MoveQuality::Good)),
-        ("Ke2", Some(MoveQuality::Mistake)),
-        ("Nc6", Some(MoveQuality::Good)),
-    ];
-    let moves: Vec<MoveReport> = nodes
-        .iter()
-        .zip(specs)
-        .enumerate()
-        .map(|(index, (&node, (san, quality)))| MoveReport {
-            node,
-            side: if index % 2 == 0 {
-                Color::White
-            } else {
-                Color::Black
-            },
-            san: san.to_owned(),
-            is_null: false,
-            score_before: Some(Score::Centipawns(20)),
-            score_after: Some(if quality == Some(MoveQuality::Blunder) {
-                Score::Centipawns(-300)
-            } else {
-                Score::Centipawns(30)
-            }),
-            best_move: Some("d4".to_owned()),
-            quality,
-            accuracy: None,
-            centipawn_loss: None,
-            phase: GamePhase::Opening,
-        })
-        .collect();
-    let points: Vec<ChartPoint> = moves
-        .iter()
-        .enumerate()
-        .map(|(index, item)| ChartPoint {
-            score: item.score_after,
-            centipawns: None,
-            mate: None,
-            y_value: Some(if index % 2 == 0 { 0.35 } else { -0.25 }),
-            win_chance: None,
-            wdl: None,
-            annotation: None,
-            quality: item.quality,
-            terminal: None,
-        })
-        .collect();
-    let rating = GameRating {
-        white_accuracy: Accuracy::from_percent(88.5),
-        black_accuracy: Accuracy::from_percent(79.0),
-        white_centipawn_loss: Centipawns::new(25.0),
-        black_centipawn_loss: Centipawns::new(41.0),
-        ..GameRating::default()
-    };
-    let mut report = GameReport::empty(Revision::from(0));
-    report.rating = rating.clone();
-    report.phases = vec![PhaseReport {
-        phase: GamePhase::Opening,
-        plies: moves.len(),
-        rating,
-    }];
-    report.chart = ChartSeries {
-        mode: ChartMode::Cp,
-        points,
-        phases: GamePhases::default(),
-        gradient_offset: 0.0,
-    };
-    report.opening_left = Some(OpeningExit {
-        ply: 1,
-        move_number: 2,
-    });
-    report.moves = moves;
-    let report = report.with_edits(vec![Edit::SetTag {
-        name: "Annotator".to_owned(),
-        value: "Kingfisher".to_owned(),
-    }]);
-    snapshot_for(report)
+    review_snapshot("1. e4 e5 2. Ke2 Nc6 *", |index| {
+        if (1..=3).contains(&index) { -500 } else { 0 }
+    })
+}
+
+fn inaccuracy_report() -> ReviewSnapshot {
+    review_snapshot(
+        "1. e4 e5 2. Nf3 Nc6 *",
+        |index| {
+            if index == 0 { 20 } else { -60 }
+        },
+    )
 }
 
 fn long_report(plies: usize) -> ReviewSnapshot {
     let pgn = long_pgn(plies);
-    let nodes = node_ids(&pgn);
-    let moves: Vec<MoveReport> = nodes
-        .iter()
-        .enumerate()
-        .map(|(index, &node)| MoveReport {
-            node,
-            side: if index % 2 == 0 {
-                Color::White
-            } else {
-                Color::Black
-            },
-            san: format!("m{index}"),
-            is_null: false,
-            score_before: Some(Score::Centipawns(20)),
-            score_after: Some(Score::Centipawns(-300)),
-            best_move: Some("a3".to_owned()),
-            quality: Some(MoveQuality::Blunder),
-            accuracy: None,
-            centipawn_loss: None,
-            phase: GamePhase::Opening,
-        })
-        .collect();
-    let points: Vec<ChartPoint> = moves
-        .iter()
-        .enumerate()
-        .map(|(index, item)| ChartPoint {
-            score: item.score_after,
-            centipawns: None,
-            mate: None,
-            y_value: Some(if index % 2 == 0 { 0.4 } else { -0.4 }),
-            win_chance: None,
-            wdl: None,
-            annotation: None,
-            quality: item.quality,
-            terminal: None,
-        })
-        .collect();
-    let rating = GameRating {
-        white_accuracy: Accuracy::from_percent(88.5),
-        black_accuracy: Accuracy::from_percent(79.0),
-        white_centipawn_loss: Centipawns::new(25.0),
-        black_centipawn_loss: Centipawns::new(41.0),
-        ..GameRating::default()
-    };
-    let mut report = GameReport::empty(Revision::from(0));
-    report.rating = rating.clone();
-    report.phases = vec![PhaseReport {
-        phase: GamePhase::Opening,
-        plies: moves.len(),
-        rating,
-    }];
-    report.chart = ChartSeries {
-        mode: ChartMode::Cp,
-        points,
-        phases: GamePhases::default(),
-        gradient_offset: 0.0,
-    };
-    report.moves = moves;
-    snapshot_for(report)
+    review_snapshot(&pgn, |index| if index % 2 == 0 { 0 } else { -500 })
+}
+
+fn chart_point(visual: &mut VisualTestContext, index: usize, count: usize) -> Point<Pixels> {
+    let bounds = visual.debug_bounds("review-chart").expect("chart bounds");
+    let geometry = ChartGeometry::new(f32::from(bounds.size.width));
+    let x = geometry.x_for_index(index, count);
+    let y = geometry.zero_y();
+    point(bounds.origin.x + px(x), bounds.origin.y + px(y))
+}
+
+fn key_event(key: &str) -> KeyDownEvent {
+    KeyDownEvent {
+        keystroke: Keystroke {
+            modifiers: Modifiers::none(),
+            key: key.to_owned(),
+            key_char: None,
+        },
+        is_held: false,
+        prefer_character_input: false,
+    }
+}
+
+fn focused_element(visual: &mut VisualTestContext) -> String {
+    let tree = a11y(visual);
+    let value: serde_json::Value = serde_json::from_str(&tree).unwrap_or_default();
+    let key = value
+        .get("gpui_focus")
+        .and_then(|item| item.as_str())
+        .unwrap_or("");
+    value
+        .get("nodes")
+        .and_then(|nodes| nodes.get(key))
+        .and_then(|node| node.get("element_id"))
+        .and_then(|item| item.as_str())
+        .unwrap_or("")
+        .to_owned()
 }
 
 fn review_style(cx: &mut TestAppContext) {
@@ -412,7 +463,8 @@ async fn start_form_exposes_accessible_controls_and_updates_settings(cx: &mut Te
         "\"label\": \"Depth\"",
         "\"label\": \"Nodes\"",
         "\"label\": \"Compare with opening book\"",
-        "\"label\": \"Game report\"",
+        "\"label\": \"New report\"",
+        "\"label\": \"ms\"",
     ] {
         assert!(tree.contains(expected), "missing {expected} in {tree}");
     }
@@ -447,6 +499,7 @@ async fn start_form_exposes_accessible_controls_and_updates_settings(cx: &mut Te
         fixture.state.borrow().as_ref().unwrap().settings.limit,
         ReviewLimit::Depth { plies: 12 }
     );
+    assert!(a11y(visual).contains("plies"));
     let input = visual
         .debug_bounds("text-input-root")
         .expect("limit input bounds");
@@ -479,6 +532,7 @@ async fn start_form_exposes_accessible_controls_and_updates_settings(cx: &mut Te
         fixture.state.borrow().as_ref().unwrap().settings.limit,
         ReviewLimit::Time { millis: 500 }
     );
+    assert!(a11y(visual).contains("ms"));
     let input = visual
         .debug_bounds("text-input-root")
         .expect("limit input bounds");
@@ -496,6 +550,7 @@ async fn start_form_exposes_accessible_controls_and_updates_settings(cx: &mut Te
         fixture.state.borrow().as_ref().unwrap().settings.limit,
         ReviewLimit::Nodes { nodes: 1_000_000 }
     );
+    assert!(a11y(visual).contains("nodes"));
     let input = visual
         .debug_bounds("text-input-root")
         .expect("limit input bounds");
@@ -703,9 +758,40 @@ async fn action_error_is_dismissed_with_its_button_and_failed_save_does_not_star
 #[gpui::test]
 async fn finished_review_shows_ratings_phases_chart_mistakes_and_actions(cx: &mut TestAppContext) {
     let snapshot = small_report();
-    let report = snapshot.report.as_ref().expect("report");
-    assert!(!report.moves.is_empty());
-    let first_move = report.moves[0].node;
+    let (first_move, counts) = {
+        let report = snapshot.report.as_ref().expect("report");
+        assert!(!report.moves.is_empty());
+        let counts = [
+            format!(
+                "{} inaccuracies",
+                report
+                    .rating
+                    .quality_count(Color::White, MoveQuality::Dubious)
+                    + report
+                        .rating
+                        .quality_count(Color::Black, MoveQuality::Dubious)
+            ),
+            format!(
+                "{} mistakes",
+                report
+                    .rating
+                    .quality_count(Color::White, MoveQuality::Mistake)
+                    + report
+                        .rating
+                        .quality_count(Color::Black, MoveQuality::Mistake)
+            ),
+            format!(
+                "{} blunders",
+                report
+                    .rating
+                    .quality_count(Color::White, MoveQuality::Blunder)
+                    + report
+                        .rating
+                        .quality_count(Color::Black, MoveQuality::Blunder)
+            ),
+        ];
+        (report.moves[0].node, counts)
+    };
     let initial = ReviewGameState {
         snapshot,
         settings: ReviewSettings {
@@ -722,8 +808,7 @@ async fn finished_review_shows_ratings_phases_chart_mistakes_and_actions(cx: &mu
     assert!(visual.debug_bounds("review-result").is_some());
     assert!(visual.debug_bounds("review-rating-white").is_some());
     assert!(visual.debug_bounds("review-rating-black").is_some());
-    assert!(visual.debug_bounds("review-chart-track").is_some());
-    assert!(visual.debug_bounds("review-chart-point-0").is_some());
+    assert!(visual.debug_bounds("review-chart").is_some());
     assert!(visual.debug_bounds("review-mistakes-list-box").is_some());
     assert!(visual.debug_bounds("review-mistake-0").is_some());
     let tree = a11y(visual);
@@ -740,28 +825,46 @@ async fn finished_review_shows_ratings_phases_chart_mistakes_and_actions(cx: &mu
         "Black",
         "accuracy",
         "average loss",
+        "New report",
     ] {
         assert!(tree.contains(expected), "missing {expected} in {tree}");
     }
+    let per_player = [
+        format!(
+            "{} inaccuracies",
+            small_report()
+                .report
+                .as_ref()
+                .unwrap()
+                .rating
+                .quality_count(Color::White, MoveQuality::Dubious)
+        ),
+        format!(
+            "{} mistakes",
+            small_report()
+                .report
+                .as_ref()
+                .unwrap()
+                .rating
+                .quality_count(Color::Black, MoveQuality::Mistake)
+        ),
+    ];
+    for expected in per_player {
+        assert!(tree.contains(&expected), "missing {expected} in {tree}");
+    }
+    let _ = counts;
     let commands = fixture
         .view
         .read_with(visual, |view, _| view.commands(Language::English));
     assert!(command(&commands, CommandId::ApplyEdits).enabled);
     assert!(command(&commands, CommandId::Start).enabled);
+    assert_eq!(command(&commands, CommandId::Start).name, "New report");
 
     fixture.events.borrow_mut().clear();
-    click_debug(visual, "review-chart-point-0");
-    assert_eq!(
-        fixture.events.borrow().as_slice(),
-        &[ReviewGameEvent::ShowNode(first_move)]
-    );
     click_debug(visual, "review-mistake-0");
     assert_eq!(
         fixture.events.borrow().as_slice(),
-        &[
-            ReviewGameEvent::ShowNode(first_move),
-            ReviewGameEvent::ShowNode(first_move)
-        ]
+        &[ReviewGameEvent::ShowNode(first_move)]
     );
     click_debug(visual, "review-button-ApplyEdits");
     assert!(
@@ -770,17 +873,42 @@ async fn finished_review_shows_ratings_phases_chart_mistakes_and_actions(cx: &mu
             .borrow()
             .contains(&ReviewGameEvent::ApplyEdits)
     );
-    fixture.actions.borrow_mut().clear();
-    click_debug(visual, "review-button-Start");
-    assert_eq!(fixture.actions.borrow().as_slice(), &[ReviewAction::Start]);
+    draw(visual);
+    assert!(visual.debug_bounds("review-result-applied").is_some());
+    assert!(a11y(visual).contains("Report applied."));
+    let commands = fixture
+        .view
+        .read_with(visual, |view, _| view.commands(Language::English));
+    assert!(!command(&commands, CommandId::ApplyEdits).enabled);
+
+    let mut changed = fixture.state.borrow().clone().expect("state");
+    if let Some(report) = changed.snapshot.report.as_mut() {
+        report.moves[0].san.push('?');
+    }
+    fixture.view.update(visual, |view, cx| {
+        *fixture.state.borrow_mut() = Some(changed);
+        view.refresh(cx);
+    });
+    draw(visual);
+    assert!(visual.debug_bounds("review-result-applied").is_none());
+    let commands = fixture
+        .view
+        .read_with(visual, |view, _| view.commands(Language::English));
+    assert!(command(&commands, CommandId::ApplyEdits).enabled);
 }
 
 #[gpui::test]
-async fn long_review_chart_scrolls_and_mistake_list_only_builds_visible_rows(
+async fn long_review_chart_shows_whole_game_and_mistake_list_only_builds_visible_rows(
     cx: &mut TestAppContext,
 ) {
-    let snapshot = long_report(300);
-    let (first_node, mistakes) = {
+    let mut snapshot = long_report(300);
+    if let Some(report) = snapshot.report.as_mut() {
+        report.chart.phases = GamePhases {
+            middlegame_ply: Some(1),
+            endgame_ply: Some(2),
+        };
+    }
+    let (first_node, last_node, mistakes) = {
         let report = snapshot.report.as_ref().expect("report");
         assert_eq!(report.moves.len(), 300);
         let mistakes = report
@@ -789,11 +917,11 @@ async fn long_review_chart_scrolls_and_mistake_list_only_builds_visible_rows(
             .filter(|report| {
                 matches!(
                     report.quality,
-                    Some(MoveQuality::Mistake | MoveQuality::Blunder)
+                    Some(MoveQuality::Dubious | MoveQuality::Mistake | MoveQuality::Blunder)
                 )
             })
             .count();
-        (report.moves[0].node, mistakes)
+        (report.moves[0].node, report.moves[299].node, mistakes)
     };
     assert!(mistakes > 100, "only {mistakes} mistakes");
     let initial = ReviewGameState {
@@ -807,21 +935,23 @@ async fn long_review_chart_scrolls_and_mistake_list_only_builds_visible_rows(
         selected_node: first_node,
         can_start: true,
     };
-    let (_fixture, visual) = open(cx, Some(initial));
+    let (fixture, visual) = open(cx, Some(initial));
     draw(visual);
-    let track = visual
-        .debug_bounds("review-chart-track")
-        .expect("chart track");
-    let scroll = visual
-        .debug_bounds("review-chart-scroll")
-        .expect("chart scroll");
-    assert!(f32::from(track.size.width) > f32::from(scroll.size.width));
-    assert!(f32::from(track.size.width) >= 2_000.0);
-    assert!(visual.debug_bounds("review-chart-point-299").is_some());
+    let chart = visual.debug_bounds("review-chart").expect("chart bounds");
+    assert!(f32::from(chart.size.width) < 1_900.0);
+    assert!(visual.debug_bounds("review-chart-scroll").is_none());
     assert!(visual.debug_bounds("review-mistake-0").is_some());
     assert!(visual.debug_bounds("review-mistake-100").is_none());
     let tree = a11y(visual);
     assert!(!tree.contains("review-mistake-100"), "{tree}");
+    fixture.events.borrow_mut().clear();
+    let last = chart_point(visual, 299, 300);
+    visual.simulate_click(last, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(
+        fixture.events.borrow().as_slice(),
+        &[ReviewGameEvent::ShowNode(last_node)]
+    );
 }
 
 #[gpui::test]
@@ -834,7 +964,7 @@ async fn missing_and_empty_reports_render_safe_fallbacks(cx: &mut TestAppContext
     assert!(visual.debug_bounds("review-result-missing").is_some());
     assert!(a11y(visual).contains("No review result is available."));
 
-    let snapshot = snapshot_for(GameReport::empty(Revision::from(0)));
+    let snapshot = review_snapshot("*", |_| 0);
     initial.snapshot = snapshot;
     fixture.view.update(visual, |view, cx| {
         *fixture.state.borrow_mut() = Some(initial);
@@ -850,6 +980,11 @@ async fn missing_and_empty_reports_render_safe_fallbacks(cx: &mut TestAppContext
         "{tree}"
     );
     assert!(tree.contains("This game has no moves to review."), "{tree}");
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.on_chart_key(&key_event("right"), window, cx);
+        });
+    });
 
     let mut hidden = fixture
         .state
@@ -869,11 +1004,11 @@ async fn missing_and_empty_reports_render_safe_fallbacks(cx: &mut TestAppContext
 #[gpui::test]
 async fn table_commands_and_start_ready_cover_disabled_and_missing_cases(cx: &mut TestAppContext) {
     review_style(cx);
-    let none = build_commands(None, false, Language::English);
+    let none = build_commands(None, false, false, Language::English);
     assert!(none.iter().all(|command| !command.enabled));
     let mut initial = state(true);
     initial.can_start = false;
-    let unavailable = build_commands(Some(&initial), true, Language::English);
+    let unavailable = build_commands(Some(&initial), false, true, Language::English);
     assert!(!command(&unavailable, CommandId::Start).enabled);
     assert!(command(&unavailable, CommandId::DismissError).enabled);
     initial.can_start = true;
@@ -1076,16 +1211,143 @@ fn quality_labels_cover_all_six_qualities() {
         translate(Language::English, "review.mistakes.title"),
         "Mistakes"
     );
+    assert_eq!(
+        super::render_mistakes::quality_label(Language::English, MoveQuality::Dubious),
+        "Inaccuracy"
+    );
 }
 
 #[gpui::test]
-async fn chart_handles_empty_non_finite_points_and_keyboard_activation(cx: &mut TestAppContext) {
+async fn chart_supports_hover_click_drag_keyboard_and_one_tab_stop(cx: &mut TestAppContext) {
+    let snapshot = small_report();
+    let (nodes, sans, selected) = {
+        let report = snapshot.report.as_ref().expect("report");
+        assert!(report.moves.len() >= 4);
+        (
+            report
+                .moves
+                .iter()
+                .map(|item| item.node)
+                .collect::<Vec<_>>(),
+            report
+                .moves
+                .iter()
+                .map(|item| item.san.clone())
+                .collect::<Vec<_>>(),
+            report.moves[1].node,
+        )
+    };
+    let initial = ReviewGameState {
+        snapshot,
+        settings: ReviewSettings {
+            engine: Some(kingfisher_app::run_engine::EngineId::new("sf")),
+            limit: ReviewLimit::default(),
+            options: ReviewOptions::default(),
+        },
+        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        selected_node: selected,
+        can_start: true,
+    };
+    let (fixture, visual) = open(cx, Some(initial));
+    draw(visual);
+    let tree = a11y(visual);
+    assert!(tree.contains("\"role\": \"Slider\""), "{tree}");
+    assert!(tree.contains(&format!("1... {}", sans[1])), "{tree}");
+    let hover = chart_point(visual, 2, nodes.len());
+    visual.simulate_mouse_move(hover, None, Modifiers::none());
+    draw(visual);
+    let tree = a11y(visual);
+    assert!(
+        tree.contains(&format!("Move 2. {}", sans[2])),
+        "hover readout missing: {tree}"
+    );
+    visual.simulate_mouse_move(hover, None, Modifiers::none());
+    visual.simulate_mouse_up(hover, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.on_chart_mouse_move(
+                &MouseMoveEvent {
+                    position: point(px(-20.0), px(-20.0)),
+                    pressed_button: None,
+                    modifiers: Modifiers::none(),
+                },
+                window,
+                cx,
+            );
+        });
+    });
+
+    fixture.events.borrow_mut().clear();
+    visual.simulate_click(hover, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(
+        fixture.events.borrow().as_slice(),
+        &[ReviewGameEvent::ShowNode(nodes[2])]
+    );
+
+    fixture.events.borrow_mut().clear();
+    let start = chart_point(visual, 0, nodes.len());
+    let end = chart_point(visual, 3, nodes.len());
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        fixture
+            .events
+            .borrow()
+            .contains(&ReviewGameEvent::ShowNode(nodes[0]))
+    );
+    assert!(
+        fixture
+            .events
+            .borrow()
+            .contains(&ReviewGameEvent::ShowNode(nodes[3]))
+    );
+
+    for _ in 0..8 {
+        visual.update(|window, cx| window.focus_next(cx));
+        if focused_element(visual).contains("review-chart") {
+            break;
+        }
+    }
+    assert!(focused_element(visual).contains("review-chart"));
+    fixture.events.borrow_mut().clear();
+    visual.simulate_keystrokes("right");
+    visual.simulate_keystrokes("left");
+    visual.simulate_keystrokes("end");
+    visual.simulate_keystrokes("home");
+    visual.simulate_keystrokes("a");
+    visual.simulate_keystrokes("shift-right");
+    visual.run_until_parked();
+    let events = fixture.events.borrow().clone();
+    assert!(events.contains(&ReviewGameEvent::ShowNode(nodes[2])));
+    assert!(events.contains(&ReviewGameEvent::ShowNode(nodes[0])));
+    assert!(events.contains(&ReviewGameEvent::ShowNode(*nodes.last().unwrap())));
+    assert_eq!(events.len(), 4);
+    let mut at_start = fixture.state.borrow().clone().expect("state");
+    at_start.selected_node = nodes[0];
+    *fixture.state.borrow_mut() = Some(at_start);
+    fixture.view.update(visual, |view, cx| view.refresh(cx));
+    fixture.events.borrow_mut().clear();
+    visual.simulate_keystrokes("left");
+    visual.run_until_parked();
+    assert!(fixture.events.borrow().is_empty());
+    visual.update(|window, cx| window.focus_next(cx));
+    assert!(focused_element(visual).contains("review-mistake-0"));
+}
+
+#[gpui::test]
+async fn chart_handles_missing_points_and_no_better_move(cx: &mut TestAppContext) {
     let mut snapshot = small_report();
     let first_move = {
         let report = snapshot.report.as_mut().expect("report");
         report.chart.points[0].y_value = None;
         report.chart.points[1].y_value = Some(f64::NAN);
-        report.moves[0].best_move = None;
+        for item in &mut report.moves {
+            item.best_move = None;
+        }
         report.moves[0].node
     };
     let initial = ReviewGameState {
@@ -1101,28 +1363,55 @@ async fn chart_handles_empty_non_finite_points_and_keyboard_activation(cx: &mut 
     };
     let (fixture, visual) = open(cx, Some(initial));
     draw(visual);
-    assert!(visual.debug_bounds("review-chart-point-0").is_some());
-    assert!(visual.debug_bounds("review-chart-point-1").is_some());
+    assert!(visual.debug_bounds("review-chart").is_some());
     assert!(a11y(visual).contains("no better move"));
-
     fixture.events.borrow_mut().clear();
-    for _ in 0..3 {
-        visual.update(|window, cx| window.focus_next(cx));
-    }
+    let point = chart_point(visual, 2, 4);
+    visual.simulate_click(point, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(fixture.events.borrow().len(), 1);
+}
+
+#[gpui::test]
+async fn inaccuracy_is_listed_and_counted(cx: &mut TestAppContext) {
+    let snapshot = inaccuracy_report();
+    let (node, inaccuracies) = {
+        let report = snapshot.report.as_ref().expect("report");
+        assert_eq!(report.moves[0].quality, Some(MoveQuality::Dubious));
+        (
+            report.moves[0].node,
+            report
+                .rating
+                .quality_count(Color::White, MoveQuality::Dubious),
+        )
+    };
+    assert!(inaccuracies >= 1);
+    let initial = ReviewGameState {
+        snapshot,
+        settings: ReviewSettings {
+            engine: Some(kingfisher_app::run_engine::EngineId::new("sf")),
+            limit: ReviewLimit::default(),
+            options: ReviewOptions::default(),
+        },
+        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        selected_node: node,
+        can_start: true,
+    };
+    let (fixture, visual) = open(cx, Some(initial));
     draw(visual);
-    visual.simulate_keystrokes("a");
-    visual.simulate_keystrokes("shift-enter");
-    visual.run_until_parked();
-    assert!(fixture.events.borrow().is_empty());
-    visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    assert!(visual.debug_bounds("review-mistake-0").is_some());
+    let tree = a11y(visual);
+    assert!(tree.contains("Inaccuracy"), "{tree}");
+    assert!(
+        tree.contains(&format!("{inaccuracies} inaccuracies")),
+        "{tree}"
+    );
+    fixture.events.borrow_mut().clear();
+    click_debug(visual, "review-mistake-0");
     assert_eq!(
         fixture.events.borrow().as_slice(),
-        &[ReviewGameEvent::ShowNode(first_move)]
+        &[ReviewGameEvent::ShowNode(node)]
     );
-    visual.simulate_keystrokes("space");
-    visual.run_until_parked();
-    assert_eq!(fixture.events.borrow().len(), 2);
 }
 
 #[gpui::test]
@@ -1150,6 +1439,136 @@ async fn running_with_zero_total_progress_uses_complete_bar(cx: &mut TestAppCont
     let (_fixture, visual) = open(cx, Some(initial));
     draw(visual);
     assert!(a11y(visual).contains("0 of 0 positions analysed"));
+}
+
+#[gpui::test]
+async fn chart_paints_single_point_and_phase_markers_without_panicking(cx: &mut TestAppContext) {
+    let single = review_snapshot("1. e4 *", |index| if index == 0 { 20 } else { -60 });
+    let node = single
+        .report
+        .as_ref()
+        .and_then(|report| report.moves.first().map(|item| item.node))
+        .expect("single move");
+    let initial = ReviewGameState {
+        snapshot: single,
+        settings: ReviewSettings {
+            engine: Some(kingfisher_app::run_engine::EngineId::new("sf")),
+            limit: ReviewLimit::default(),
+            options: ReviewOptions::default(),
+        },
+        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        selected_node: node,
+        can_start: true,
+    };
+    let (fixture, visual) = open(cx, Some(initial));
+    draw(visual);
+    assert!(visual.debug_bounds("review-chart").is_some());
+    let _ = fixture;
+
+    let mut phased = small_report();
+    if let Some(report) = phased.report.as_mut() {
+        report.chart.phases = GamePhases {
+            middlegame_ply: Some(1),
+            endgame_ply: Some(2),
+        };
+    }
+    let first = phased
+        .report
+        .as_ref()
+        .and_then(|report| report.moves.first().map(|item| item.node))
+        .expect("move");
+    let initial = ReviewGameState {
+        snapshot: phased,
+        settings: ReviewSettings {
+            engine: Some(kingfisher_app::run_engine::EngineId::new("sf")),
+            limit: ReviewLimit::default(),
+            options: ReviewOptions::default(),
+        },
+        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        selected_node: first,
+        can_start: true,
+    };
+    let (fixture, visual) = open(cx, Some(initial));
+    draw(visual);
+    assert!(visual.debug_bounds("review-chart").is_some());
+    let _ = fixture;
+}
+
+#[gpui::test]
+async fn chart_paints_mistake_marker_for_mistake_quality(cx: &mut TestAppContext) {
+    let snapshot = review_snapshot(
+        "1. e4 e5 2. Nf3 Nc6 *",
+        |index| {
+            if index == 0 { 20 } else { -130 }
+        },
+    );
+    let node = {
+        let report = snapshot.report.as_ref().expect("report");
+        assert!(
+            report
+                .moves
+                .iter()
+                .any(|item| item.quality == Some(MoveQuality::Mistake)),
+            "expected a mistake"
+        );
+        report.moves[0].node
+    };
+    let initial = ReviewGameState {
+        snapshot,
+        settings: ReviewSettings {
+            engine: Some(kingfisher_app::run_engine::EngineId::new("sf")),
+            limit: ReviewLimit::default(),
+            options: ReviewOptions::default(),
+        },
+        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        selected_node: node,
+        can_start: true,
+    };
+    let (fixture, visual) = open(cx, Some(initial));
+    draw(visual);
+    assert!(visual.debug_bounds("review-chart").is_some());
+    let _ = fixture;
+}
+
+#[gpui::test]
+async fn chart_ignores_clicks_and_keys_when_state_or_chart_is_missing(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, None);
+    draw(visual);
+    assert!(visual.debug_bounds("review-game-missing").is_some());
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.on_chart_mouse_down(
+                &MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: point(px(10.0), px(10.0)),
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                    first_mouse: false,
+                },
+                window,
+                cx,
+            );
+            view.on_chart_mouse_up(&MouseUpEvent::default(), window, cx);
+            view.on_chart_key(&key_event("right"), window, cx);
+        });
+    });
+    assert!(fixture.events.borrow().is_empty());
+}
+
+#[test]
+fn chart_geometry_handles_empty_single_and_clamped_inputs() {
+    let geometry = ChartGeometry::new(300.0);
+    assert_eq!(geometry.nearest_index(0.0, 0), None);
+    assert_eq!(geometry.nearest_index(f32::NAN, 2), None);
+    assert_eq!(geometry.nearest_index(1.0, 1), Some(0));
+    assert_eq!(
+        geometry.x_for_index(0, 1),
+        geometry.left + geometry.plot_w / 2.0
+    );
+    assert_eq!(
+        geometry.nearest_index(geometry.left + geometry.plot_w + 50.0, 4),
+        Some(3)
+    );
 }
 
 fn long_pgn(plies: usize) -> String {

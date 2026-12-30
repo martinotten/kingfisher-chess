@@ -1,8 +1,10 @@
 //! The command table of the opening practice view.
 
-use kingfisher_app::practice_openings::HintLevel;
+use kingfisher_app::practice_openings::{
+    HintLevel, PracticeFeedback, PracticeSaveState, PracticeScreen, PracticeTraining,
+    PracticeViewState,
+};
 
-use super::read_state::{PracticeSaveState, PracticeScreen, PracticeViewState};
 use crate::translate_text::{Language, tr};
 
 /// Identity of one command of the practice view.
@@ -90,7 +92,7 @@ fn can_start(state: Option<&PracticeViewState>) -> bool {
     })
 }
 
-fn training(state: Option<&PracticeViewState>) -> Option<&super::read_state::PracticeTraining> {
+fn training(state: Option<&PracticeViewState>) -> Option<&PracticeTraining> {
     match state?.screen {
         PracticeScreen::Training(ref training) => Some(training),
         PracticeScreen::Overview | PracticeScreen::Result(_) => None,
@@ -108,8 +110,11 @@ fn can_hint(state: Option<&PracticeViewState>) -> bool {
 fn can_show_answer(state: Option<&PracticeViewState>) -> bool {
     training(state).is_some_and(|training| {
         training.card.is_some()
-            && training.feedback.is_none()
-            && training.hint_level != Some(HintLevel::Three)
+            && (training.feedback.is_none() && training.hint_level != Some(HintLevel::Three)
+                || matches!(
+                    training.feedback,
+                    Some(PracticeFeedback::Wrong { answer: None, .. })
+                ))
     })
 }
 

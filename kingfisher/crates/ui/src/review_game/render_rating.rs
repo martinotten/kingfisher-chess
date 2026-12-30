@@ -1,12 +1,12 @@
 //! Accuracy and average loss cards for both players.
 
 use gpui::{Div, Role, Stateful, div, prelude::*, px};
-use kingfisher_domain::rate_moves::{Accuracy, Centipawns, GameRating};
+use kingfisher_domain::rate_moves::{Accuracy, Centipawns, GameRating, MoveQuality};
 use shakmaty::Color;
 
 use super::format_score::{format_accuracy, format_loss};
 use crate::apply_theme::Theme;
-use crate::translate_text::{Language, tr, tr_args};
+use crate::translate_text::{Language, format_integer, tr, tr_args};
 
 fn player_name(language: Language, side: Color) -> &'static str {
     match side {
@@ -20,6 +20,9 @@ struct CardData {
     side: Color,
     accuracy: Option<Accuracy>,
     loss: Option<Centipawns>,
+    inaccuracies: usize,
+    mistakes: usize,
+    blunders: usize,
 }
 
 pub(super) fn rating_cards(rating: &GameRating, language: Language, theme: Theme) -> Stateful<Div> {
@@ -29,12 +32,18 @@ pub(super) fn rating_cards(rating: &GameRating, language: Language, theme: Theme
             side: Color::White,
             accuracy: rating.white_accuracy,
             loss: rating.white_centipawn_loss,
+            inaccuracies: rating.quality_count(Color::White, MoveQuality::Dubious),
+            mistakes: rating.quality_count(Color::White, MoveQuality::Mistake),
+            blunders: rating.quality_count(Color::White, MoveQuality::Blunder),
         },
         CardData {
             id: "review-rating-black",
             side: Color::Black,
             accuracy: rating.black_accuracy,
             loss: rating.black_centipawn_loss,
+            inaccuracies: rating.quality_count(Color::Black, MoveQuality::Dubious),
+            mistakes: rating.quality_count(Color::Black, MoveQuality::Mistake),
+            blunders: rating.quality_count(Color::Black, MoveQuality::Blunder),
         },
     ];
     let mut root = div()
@@ -53,18 +62,45 @@ pub(super) fn rating_cards(rating: &GameRating, language: Language, theme: Theme
     root
 }
 
+fn card_stats(data: &CardData, language: Language) -> [(&'static str, String); 5] {
+    [
+        (
+            tr!(language, "review.stat.accuracy"),
+            accuracy_text(language, data.accuracy),
+        ),
+        (
+            tr!(language, "review.stat.loss"),
+            loss_text(language, data.loss),
+        ),
+        (
+            tr!(language, "review.stat.inaccuracies"),
+            format_integer(language, data.inaccuracies as i64),
+        ),
+        (
+            tr!(language, "review.stat.mistakes"),
+            format_integer(language, data.mistakes as i64),
+        ),
+        (
+            tr!(language, "review.stat.blunders"),
+            format_integer(language, data.blunders as i64),
+        ),
+    ]
+}
+
 fn rating_card(data: &CardData, language: Language, theme: Theme) -> Stateful<Div> {
     let player = player_name(language, data.side);
-    let accuracy = accuracy_text(language, data.accuracy);
-    let loss = loss_text(language, data.loss);
+    let stats = card_stats(data, language);
     let aria = tr_args!(
         language,
         "review.player.stats",
         "player" => player,
-        "accuracy" => accuracy,
-        "loss" => loss
+        "accuracy" => stats[0].1.as_str(),
+        "loss" => stats[1].1.as_str(),
+        "inaccuracies" => stats[2].1.as_str(),
+        "mistakes" => stats[3].1.as_str(),
+        "blunders" => stats[4].1.as_str()
     );
-    div()
+    let mut card = div()
         .id(data.id)
         .debug_selector(move || data.id.to_owned())
         .role(Role::Group)
@@ -85,13 +121,11 @@ fn rating_card(data: &CardData, language: Language, theme: Theme) -> Stateful<Di
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.palette.text)
                 .child(player),
-        )
-        .child(stat_line(
-            theme,
-            tr!(language, "review.stat.accuracy"),
-            accuracy,
-        ))
-        .child(stat_line(theme, tr!(language, "review.stat.loss"), loss))
+        );
+    for (label, value) in stats {
+        card = card.child(stat_line(theme, label, value));
+    }
+    card
 }
 
 fn stat_line(theme: Theme, label: &'static str, value: String) -> Div {

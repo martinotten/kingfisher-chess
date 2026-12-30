@@ -3,11 +3,10 @@
 use std::sync::Arc;
 
 use gpui::{App, Context, div, prelude::*, px};
-use kingfisher_app::practice_openings::PracticeError;
+use kingfisher_app::practice_openings::{PracticeError, PracticeSaveState};
 
 use super::PracticeOpeningsView;
 use super::build_commands::{Command, CommandId, command_key};
-use super::read_state::PracticeSaveState;
 use super::render_problem::problem_box;
 use super::translate_errors::{notice_problem, practice_error_problem};
 use crate::apply_theme::{Button, ButtonKind, Theme};
@@ -45,7 +44,7 @@ impl PracticeOpeningsView {
             .render(cx)
     }
 
-    pub(super) fn render_notices(&mut self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+    pub(super) fn render_notices(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let language = Language::current(cx);
         let mut notices = Vec::new();
         if let Some(state) = self.state.as_ref()
@@ -108,7 +107,7 @@ impl PracticeOpeningsView {
     }
 
     fn render_save_failure(
-        &mut self,
+        &self,
         error: &PracticeError,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -123,6 +122,13 @@ impl PracticeOpeningsView {
             .flex_col()
             .gap(px(theme.spacing.xs))
             .child(problem_box(cx, "practice-save-problem", &problem))
-            .child(retry)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(theme.spacing.sm))
+                    .child(retry),
+            )
     }
 }

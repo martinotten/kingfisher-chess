@@ -1,8 +1,11 @@
 //! The whole-game review view: start form, progress, report and edits.
 
 mod build_commands;
+mod draw_chart;
 mod format_score;
 mod press_keys;
+mod read_limit;
+mod read_report;
 mod read_state;
 mod render_chart;
 mod render_mistakes;
@@ -17,17 +20,20 @@ mod translate_errors;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, IntoElement, ListAlignment, ListState, Render,
-    SharedString, Window, div, prelude::*, px,
+    App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, ListAlignment, ListState,
+    Pixels, Render, SharedString, Window, div, prelude::*, px,
 };
 use kingfisher_app::review_game::{ReviewError, ReviewLimit, ReviewSettings, ReviewStatus};
 use kingfisher_domain::game_tree::NodeId;
 use kingfisher_domain::rate_moves::MoveQuality;
 
 use self::build_commands::command_key;
+use self::read_limit::{LimitKind, defer_limit_update, limit_text, parse_limit};
+use self::read_report::{ReportKey, report_key};
 
 pub use self::build_commands::{Command, CommandId};
 pub use self::read_state::{ReviewAccess, ReviewAction, ReviewEngineChoice, ReviewGameState};
@@ -58,12 +64,20 @@ pub struct ReviewGameView {
     limit_input: Entity<TextInputView>,
     mistakes: Vec<usize>,
     mistake_list: ListState,
+    chart_focus: FocusHandle,
+    chart_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    chart_hover: Option<usize>,
+    chart_dragging: bool,
+    chart_drag_index: Option<usize>,
+    current_report: Option<ReportKey>,
+    applied_report: Option<ReportKey>,
 }
 
 impl ReviewGameView {
     /// Creates the view from its tab access.
     pub fn new(access: ReviewAccess, cx: &mut Context<Self>) -> Self {
         let state = access.read(cx);
+        let current_report = state.as_ref().and_then(report_key);
         let initial_limit = state.as_ref().map_or_else(
             || limit_text(ReviewLimit::default()),
             |state| limit_text(state.settings.limit),
@@ -94,6 +108,13 @@ impl ReviewGameView {
             limit_input,
             mistakes: Vec::new(),
             mistake_list: ListState::new(0, ListAlignment::Top, px(64.0)),
+            chart_focus: cx.focus_handle().tab_stop(true).tab_index(0),
+            chart_bounds: Rc::new(RefCell::new(None)),
+            chart_hover: None,
+            chart_dragging: false,
+            chart_drag_index: None,
+            current_report,
+            applied_report: None,
         };
         view.sync_mistakes();
         view
@@ -117,7 +138,12 @@ impl ReviewGameView {
 
     /// The command table with names, keys and enabled states.
     pub fn commands(&self, language: Language) -> Vec<Command> {
-        build_commands::build_commands(self.state.as_ref(), self.action_error.is_some(), language)
+        build_commands::build_commands(
+            self.state.as_ref(),
+            self.report_applied(),
+            self.action_error.is_some(),
+            language,
+        )
     }
 
     pub(super) fn command_entry(&self, id: CommandId, language: Language, _cx: &App) -> Command {
@@ -138,6 +164,11 @@ impl ReviewGameView {
     }
 
     fn install_state(&mut self, next: Option<ReviewGameState>, cx: &mut Context<Self>) {
+        let next_key = next.as_ref().and_then(report_key);
+        if self.current_report != next_key {
+            self.applied_report = None;
+        }
+        self.current_report = next_key;
         self.state = next;
         self.sync_mistakes();
         self.sync_limit_text(cx);
@@ -246,12 +277,20 @@ impl ReviewGameView {
         self.update_settings(settings, cx);
     }
 
+    fn report_applied(&self) -> bool {
+        self.current_report.is_some() && self.current_report == self.applied_report
+    }
+
     fn execute_command(&mut self, id: CommandId, cx: &mut Context<Self>) {
         match id {
             CommandId::Start => self.dispatch_action(&ReviewAction::Start, cx),
             CommandId::Cancel => self.dispatch_action(&ReviewAction::Cancel, cx),
             CommandId::Resume => self.dispatch_action(&ReviewAction::Resume, cx),
-            CommandId::ApplyEdits => self.emit_event(ReviewGameEvent::ApplyEdits, cx),
+            CommandId::ApplyEdits => {
+                self.applied_report = self.current_report.clone();
+                self.emit_event(ReviewGameEvent::ApplyEdits, cx);
+                cx.notify();
+            }
             CommandId::InstallEngine => self.emit_event(ReviewGameEvent::InstallEngine, cx),
             CommandId::DismissError => {
                 self.action_error = None;
@@ -305,73 +344,9 @@ impl Render for ReviewGameView {
     }
 }
 
-fn defer_limit_update(weak: gpui::WeakEntity<ReviewGameView>, text: String, cx: &mut App) {
-    cx.defer(move |cx| {
-        drop(weak.update(cx, |view, cx| view.update_limit_text(&text, cx)));
-    });
-}
-
-/// The three search limit kinds of the start form.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LimitKind {
-    /// Milliseconds per position.
-    Time,
-    /// Plies per position.
-    Depth,
-    /// Nodes per position.
-    Nodes,
-}
-
-impl LimitKind {
-    pub(super) const ALL: [Self; 3] = [Self::Time, Self::Depth, Self::Nodes];
-
-    pub(super) fn matches(self, limit: ReviewLimit) -> bool {
-        matches!(
-            (self, limit),
-            (Self::Time, ReviewLimit::Time { .. })
-                | (Self::Depth, ReviewLimit::Depth { .. })
-                | (Self::Nodes, ReviewLimit::Nodes { .. })
-        )
-    }
-
-    pub(super) fn default_limit(self) -> ReviewLimit {
-        match self {
-            Self::Time => ReviewLimit::Time { millis: 500 },
-            Self::Depth => ReviewLimit::Depth { plies: 12 },
-            Self::Nodes => ReviewLimit::Nodes { nodes: 1_000_000 },
-        }
-    }
-}
-
-fn limit_text(limit: ReviewLimit) -> String {
-    match limit {
-        ReviewLimit::Time { millis } => millis.to_string(),
-        ReviewLimit::Depth { plies } => plies.to_string(),
-        ReviewLimit::Nodes { nodes } => nodes.to_string(),
-    }
-}
-
-fn parse_limit(text: &str, current: ReviewLimit) -> Option<ReviewLimit> {
-    let text = text.trim();
-    match current {
-        ReviewLimit::Time { .. } => text
-            .parse::<u64>()
-            .ok()
-            .filter(|value| *value > 0)
-            .map(|millis| ReviewLimit::Time { millis }),
-        ReviewLimit::Depth { .. } => text
-            .parse::<u32>()
-            .ok()
-            .filter(|value| *value > 0)
-            .map(|plies| ReviewLimit::Depth { plies }),
-        ReviewLimit::Nodes { .. } => text
-            .parse::<u64>()
-            .ok()
-            .filter(|value| *value > 0)
-            .map(|nodes| ReviewLimit::Nodes { nodes }),
-    }
-}
-
 fn is_mistake(quality: Option<MoveQuality>) -> bool {
-    matches!(quality, Some(MoveQuality::Mistake | MoveQuality::Blunder))
+    matches!(
+        quality,
+        Some(MoveQuality::Dubious | MoveQuality::Mistake | MoveQuality::Blunder)
+    )
 }

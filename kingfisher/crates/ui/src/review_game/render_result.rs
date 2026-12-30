@@ -63,9 +63,10 @@ impl ReviewGameView {
 
     fn render_result_actions(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
+        let language = Language::current(cx);
         let apply = self.render_action_button(CommandId::ApplyEdits, ButtonKind::Primary, cx);
         let restart = self.render_action_button(CommandId::Start, ButtonKind::Secondary, cx);
-        div()
+        let mut actions = div()
             .id("review-result-actions")
             .flex()
             .flex_row()
@@ -73,7 +74,20 @@ impl ReviewGameView {
             .items_center()
             .gap(px(theme.spacing.sm))
             .child(apply)
-            .child(restart)
+            .child(restart);
+        if self.report_applied() {
+            actions = actions.child(
+                div()
+                    .id("review-result-applied")
+                    .debug_selector(|| "review-result-applied".to_owned())
+                    .role(Role::Status)
+                    .aria_label(tr!(language, "review.result.applied"))
+                    .text_size(px(theme.text.sm))
+                    .text_color(theme.palette.success)
+                    .child(tr!(language, "review.result.applied")),
+            );
+        }
+        actions
     }
 
     fn render_phases(

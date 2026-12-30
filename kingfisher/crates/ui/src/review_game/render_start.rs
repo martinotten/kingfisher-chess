@@ -1,10 +1,10 @@
 //! The review start form: engine, limit and report options.
 
 use gpui::{Context, Div, Role, Stateful, Window, div, prelude::*, px};
-use kingfisher_app::review_game::ReviewOptions;
+use kingfisher_app::review_game::{ReviewLimit, ReviewOptions};
 
 use super::read_state::ReviewGameState;
-use super::{CommandId, LimitKind, ReviewGameView, limit_text};
+use super::{CommandId, LimitKind, ReviewGameView};
 use crate::apply_theme::{Button, ButtonKind, Checkbox, EmptyState, ListRow, Theme, panel_header};
 use crate::translate_text::{Language, tr, tr_args};
 
@@ -103,7 +103,7 @@ impl ReviewGameView {
         form = form.child(self.render_engines(state, cx));
         form = form.child(self.render_limit(state, cx));
         form = form.child(self.render_options(state, cx));
-        form = form.child(self.render_start_actions(state, cx));
+        form = form.child(self.render_start_actions(cx));
         form
     }
 
@@ -186,11 +186,16 @@ impl ReviewGameView {
                 tr!(language, "review.limit.label"),
             ))
             .child(kinds)
-            .child(self.limit_editor(theme, language))
+            .child(self.limit_editor(state, theme, language))
     }
 
-    fn limit_editor(&self, theme: Theme, language: Language) -> Div {
-        let unit = tr!(language, "review.limit.input");
+    fn limit_editor(&self, state: &ReviewGameState, theme: Theme, language: Language) -> Div {
+        let label = tr!(language, "review.limit.input");
+        let unit = match state.settings.limit {
+            ReviewLimit::Time { .. } => tr!(language, "review.limit.unit.time"),
+            ReviewLimit::Depth { .. } => tr!(language, "review.limit.unit.depth"),
+            ReviewLimit::Nodes { .. } => tr!(language, "review.limit.unit.nodes"),
+        };
         div()
             .flex()
             .flex_row()
@@ -201,9 +206,18 @@ impl ReviewGameView {
                 div()
                     .text_size(px(theme.text.sm))
                     .text_color(theme.palette.muted_text)
+                    .child(label),
+            )
+            .child(div().w(px(104.0)).child(self.limit_input.clone()))
+            .child(
+                div()
+                    .id("review-limit-unit")
+                    .role(Role::Status)
+                    .aria_label(unit)
+                    .text_size(px(theme.text.sm))
+                    .text_color(theme.palette.muted_text)
                     .child(unit),
             )
-            .child(div().w(px(120.0)).child(self.limit_input.clone()))
     }
 
     fn render_options(&mut self, state: &ReviewGameState, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -246,20 +260,9 @@ impl ReviewGameView {
             .child(options)
     }
 
-    fn render_start_actions(
-        &mut self,
-        state: &ReviewGameState,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn render_start_actions(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
-        let language = Language::current(cx);
         let start = self.render_action_button(CommandId::Start, ButtonKind::Primary, cx);
-        let limit = limit_text(state.settings.limit);
-        let hint = tr_args!(
-            language,
-            "review.start.hint",
-            "value" => limit
-        );
         div()
             .id("review-start-actions")
             .flex()
@@ -269,15 +272,6 @@ impl ReviewGameView {
             .gap(px(theme.spacing.md))
             .w_full()
             .child(start)
-            .child(
-                div()
-                    .id("review-start-hint")
-                    .role(Role::Status)
-                    .aria_label(hint.clone())
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.muted_text)
-                    .child(hint),
-            )
     }
 
     pub(super) fn toggle_option(&mut self, index: usize, next: bool, cx: &mut Context<Self>) {

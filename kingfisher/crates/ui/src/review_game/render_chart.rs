@@ -1,22 +1,20 @@
-//! Scrollable evaluation chart with clickable move points and a current-move mark.
+//! The single-element evaluation chart: pointer, keyboard and hover access.
 
-use gpui::{Context, Div, KeyDownEvent, Role, Stateful, div, prelude::*, px};
-use kingfisher_app::review_game::GameReport;
+use std::rc::Rc;
+
+use gpui::{
+    Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Role,
+    Stateful, canvas, div, prelude::*, px,
+};
+use kingfisher_app::review_game::{GameReport, MoveReport};
+use kingfisher_domain::game_tree::NodeId;
 
 use super::ReviewGameView;
+use super::draw_chart::{CHART_HEIGHT, ChartGeometry, ChartScene, paint_chart};
 use super::format_score::format_score;
 use super::read_state::ReviewGameState;
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr, tr_args};
-
-pub(super) const CHART_COLUMN_WIDTH: f32 = 8.0;
-pub(super) const CHART_HEIGHT: f32 = 140.0;
-const DOT_SIZE: f32 = 6.0;
-
-fn is_activation(event: &KeyDownEvent) -> bool {
-    matches!(event.keystroke.key.as_str(), "enter" | "space")
-        && !event.keystroke.modifiers.modified()
-}
 
 fn move_label(index: usize, san: &str, side: shakmaty::Color) -> String {
     let number = index / 2 + 1;
@@ -26,20 +24,17 @@ fn move_label(index: usize, san: &str, side: shakmaty::Color) -> String {
     }
 }
 
-fn y_fraction(y_value: Option<f64>) -> Option<f32> {
-    let value = y_value?;
-    if !value.is_finite() {
-        return None;
-    }
-    Some((1.0 - value.clamp(-1.0, 1.0) as f32) / 2.0)
-}
-
-struct PointData<'a> {
-    index: usize,
-    report_move: &'a kingfisher_app::review_game::MoveReport,
-    score: Option<kingfisher_domain::position_score::Score>,
-    y_value: Option<f64>,
-    selected: bool,
+fn point_text(language: Language, report: &GameReport, index: usize) -> Option<String> {
+    let report_move: &MoveReport = report.moves.get(index)?;
+    let label = move_label(index, &report_move.san, report_move.side);
+    let score = report.chart.points.get(index).and_then(|point| point.score);
+    let score_text = format_score(language, score);
+    Some(tr_args!(
+        language,
+        "review.chart.point",
+        "move" => label,
+        "score" => score_text
+    ))
 }
 
 impl ReviewGameView {
@@ -74,195 +69,202 @@ impl ReviewGameView {
                     .child(tr!(language, "review.chart.empty")),
             );
         }
-        let count = report.moves.len();
-        let width = count as f32 * CHART_COLUMN_WIDTH;
-        let mut track = chart_track(width);
-        for (index, report_move) in report.moves.iter().enumerate() {
-            let point = report.chart.points.get(index);
-            track = track.child(self.render_point(
-                &PointData {
-                    index,
-                    report_move,
-                    score: point.and_then(|point| point.score),
-                    y_value: point.and_then(|point| point.y_value),
-                    selected: state.selected_node == report_move.node,
-                },
-                cx,
-            ));
-        }
-        root.child(chart_hint(language, theme))
-            .child(chart_scroll(track))
-    }
-
-    fn render_point(&self, data: &PointData<'_>, cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let label = move_label(data.index, &data.report_move.san, data.report_move.side);
-        let score_text = format_score(language, data.score);
-        let aria = tr_args!(
-            language,
-            "review.chart.point",
-            "move" => label,
-            "score" => score_text
-        );
-        let node = data.report_move.node;
-        let debug_id = format!("review-chart-point-{}", data.index);
-        let point = point_root(
-            cx,
-            PointChrome {
-                debug_id,
-                aria,
-                selected: data.selected,
-                node,
-            },
-        )
-        .child(
+        let scene = ChartScene::from_report(report, state.selected_node, self.chart_hover);
+        let (aria, readout) = chart_text(language, report, &scene);
+        root.child(chart_area(self, &scene, aria, cx)).child(
             div()
-                .absolute()
-                .top(px(CHART_HEIGHT / 2.0))
-                .left(px(0.0))
-                .right(px(0.0))
-                .h(px(1.0))
-                .bg(theme.palette.border),
-        );
-        let point = match y_fraction(data.y_value) {
-            Some(fraction) => point.child(marker(
-                data.index,
-                fraction * CHART_HEIGHT,
-                data.selected,
-                theme,
-            )),
-            None => point,
+                .id("review-chart-readout")
+                .debug_selector(|| "review-chart-readout".to_owned())
+                .role(Role::Status)
+                .aria_label(readout.clone())
+                .text_size(px(theme.text.xs))
+                .text_color(theme.palette.muted_text)
+                .child(readout),
+        )
+    }
+
+    pub(super) fn on_chart_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.chart_index_at(event.position, true) else {
+            return;
         };
-        if data.selected {
-            selected_point(point, theme)
-        } else {
-            point
+        self.chart_dragging = true;
+        self.chart_drag_index = Some(index);
+        self.chart_hover = Some(index);
+        self.emit_chart_node(index, cx);
+        cx.notify();
+    }
+
+    pub(super) fn on_chart_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = self.chart_index_at(event.position, self.chart_dragging);
+        if self.chart_hover != index {
+            self.chart_hover = index;
+            cx.notify();
         }
+        if self.chart_dragging
+            && index.is_some()
+            && self.chart_drag_index != index
+            && let Some(index) = index
+        {
+            self.chart_drag_index = Some(index);
+            self.emit_chart_node(index, cx);
+        }
+    }
+
+    pub(super) fn on_chart_mouse_up(
+        &mut self,
+        _event: &MouseUpEvent,
+        _window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.chart_dragging {
+            self.chart_dragging = false;
+            self.chart_drag_index = None;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn on_chart_key(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let Some((nodes, selected)) = self.chart_targets() else {
+            return;
+        };
+        let count = nodes.len();
+        if count == 0 {
+            return;
+        }
+        let current = selected.unwrap_or(0);
+        let next = match event.keystroke.key.as_str() {
+            "left" => current.saturating_sub(1),
+            "right" => (current + 1).min(count - 1),
+            "home" => 0,
+            "end" => count - 1,
+            _ => return,
+        };
+        cx.stop_propagation();
+        if selected != Some(next) {
+            nodes
+                .get(next)
+                .copied()
+                .into_iter()
+                .for_each(|node| self.emit_event(super::ReviewGameEvent::ShowNode(node), cx));
+        }
+    }
+
+    fn emit_chart_node(&self, index: usize, cx: &mut Context<Self>) {
+        self.chart_targets()
+            .and_then(|(nodes, _)| nodes.get(index).copied())
+            .into_iter()
+            .for_each(|node| self.emit_event(super::ReviewGameEvent::ShowNode(node), cx));
+    }
+
+    fn chart_targets(&self) -> Option<(Vec<NodeId>, Option<usize>)> {
+        let state = self.state.as_ref()?;
+        let report = state.snapshot.report.as_ref()?;
+        let nodes: Vec<NodeId> = report.moves.iter().map(|item| item.node).collect();
+        let selected = report
+            .moves
+            .iter()
+            .position(|item| item.node == state.selected_node);
+        Some((nodes, selected))
+    }
+
+    fn chart_index_at(&self, position: gpui::Point<gpui::Pixels>, clamp: bool) -> Option<usize> {
+        let bounds = (*self.chart_bounds.borrow())?;
+        let width = f32::from(bounds.size.width);
+        let height = f32::from(bounds.size.height);
+        let x = f32::from(position.x - bounds.origin.x);
+        let y = f32::from(position.y - bounds.origin.y);
+        if !clamp && (x < 0.0 || x > width || y < 0.0 || y > height) {
+            return None;
+        }
+        let count = self.state.as_ref()?.snapshot.report.as_ref()?.moves.len();
+        ChartGeometry::new(width).nearest_index(x, count)
     }
 }
 
-fn selected_point(point: Stateful<Div>, theme: Theme) -> Stateful<Div> {
-    point.bg(theme.palette.selection.opacity(0.14)).child(
-        div()
-            .absolute()
-            .top(px(0.0))
-            .left(px(0.0))
-            .right(px(0.0))
-            .h(px(2.0))
-            .bg(theme.palette.accent),
+fn chart_text(language: Language, report: &GameReport, scene: &ChartScene) -> (String, String) {
+    let selected = scene.selected;
+    let aria = selected
+        .and_then(|index| point_text(language, report, index))
+        .unwrap_or_else(|| tr!(language, "review.chart.none").to_owned());
+    let hover = scene.hover;
+    let readout = hover
+        .and_then(|index| point_text(language, report, index))
+        .or_else(|| selected.and_then(|index| point_text(language, report, index)))
+        .unwrap_or_else(|| tr!(language, "review.chart.hint").to_owned());
+    (aria, readout)
+}
+
+fn chart_area(
+    view: &ReviewGameView,
+    scene: &ChartScene,
+    aria: String,
+    cx: &mut Context<ReviewGameView>,
+) -> Stateful<Div> {
+    let theme = Theme::current(cx);
+    let bounds_slot = Rc::clone(&view.chart_bounds);
+    let scene = Rc::new(scene.clone());
+    let numeric = scene.selected.unwrap_or(0) as f64;
+    let count = scene.len();
+    let paint_scene = Rc::clone(&scene);
+    let canvas = canvas(
+        move |bounds, _, _| {
+            *bounds_slot.borrow_mut() = Some(bounds);
+            paint_scene
+        },
+        move |bounds, scene, window, _| {
+            paint_chart(bounds, window, &scene, theme);
+        },
     )
-}
-
-fn chart_track(width: f32) -> Stateful<Div> {
+    .size_full();
     div()
-        .id("review-chart-track")
-        .debug_selector(|| "review-chart-track".to_owned())
+        .id("review-chart")
+        .debug_selector(|| "review-chart".to_owned())
+        .role(Role::Slider)
+        .aria_label(aria)
+        .aria_numeric_value(numeric)
+        .aria_min_numeric_value(0.0)
+        .aria_max_numeric_value(count.saturating_sub(1) as f64)
         .relative()
-        .flex()
-        .flex_row()
-        .h(px(CHART_HEIGHT))
-        .w_full()
-        .min_w(px(width))
-        .flex_none()
-}
-
-fn chart_hint(language: Language, theme: Theme) -> Stateful<Div> {
-    let hint = tr!(language, "review.chart.hint");
-    div()
-        .id("review-chart-hint")
-        .role(Role::Status)
-        .aria_label(hint)
-        .text_size(px(theme.text.xs))
-        .text_color(theme.palette.muted_text)
-        .child(tr!(language, "review.chart.hint"))
-}
-
-fn chart_scroll(child: Stateful<Div>) -> Stateful<Div> {
-    div()
-        .id("review-chart-scroll")
-        .debug_selector(|| "review-chart-scroll".to_owned())
         .w_full()
         .min_w_0()
-        .overflow_x_scroll()
-        .child(child)
-}
-
-struct PointChrome {
-    debug_id: String,
-    aria: String,
-    selected: bool,
-    node: kingfisher_domain::game_tree::NodeId,
-}
-
-fn point_root(cx: &mut Context<ReviewGameView>, chrome: PointChrome) -> Stateful<Div> {
-    let theme = Theme::current(cx);
-    let PointChrome {
-        debug_id,
-        aria,
-        selected,
-        node,
-    } = chrome;
-    let id = debug_id.clone();
-    div()
-        .id(id)
-        .debug_selector(move || debug_id)
-        .role(Role::Button)
-        .aria_label(aria)
-        .aria_selected(selected)
-        .relative()
-        .flex_1()
-        .min_w(px(CHART_COLUMN_WIDTH))
         .h(px(CHART_HEIGHT))
-        .tab_index(0)
+        .rounded(px(theme.radius.sm))
+        .border_1()
+        .border_color(theme.palette.border)
+        .bg(theme.palette.background)
+        .overflow_hidden()
         .cursor_pointer()
+        .track_focus(&view.chart_focus)
         .focus(|style| crate::apply_theme::apply_focus(style, &theme))
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.emit_event(super::ReviewGameEvent::ShowNode(node), cx);
-        }))
-        .on_key_down(cx.listener(move |view, event, _, cx| {
-            if is_activation(event) {
-                cx.stop_propagation();
-                view.emit_event(super::ReviewGameEvent::ShowNode(node), cx);
-            }
-        }))
-}
-
-fn marker(index: usize, top: f32, selected: bool, theme: Theme) -> Stateful<Div> {
-    let center = CHART_HEIGHT / 2.0;
-    let upper = top.min(center);
-    let height = (top - center).abs();
-    let color = if selected {
-        theme.palette.accent
-    } else {
-        theme.palette.text
-    };
-    let dot_top = (top - DOT_SIZE / 2.0).clamp(0.0, CHART_HEIGHT - DOT_SIZE);
-    div()
-        .id(format!("review-chart-marker-{index}"))
-        .absolute()
-        .top(px(upper))
-        .left(px(0.0))
-        .right(px(0.0))
-        .flex()
-        .justify_center()
-        .h(px(height.max(1.0)))
-        .child(
-            div()
-                .relative()
-                .w(px(2.0))
-                .h_full()
-                .bg(color.opacity(0.65))
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(dot_top - upper))
-                        .left(px(-(DOT_SIZE - 2.0) / 2.0))
-                        .size(px(DOT_SIZE))
-                        .rounded(px(DOT_SIZE / 2.0))
-                        .bg(color),
-                ),
+        .on_key_down(cx.listener(ReviewGameView::on_chart_key))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(ReviewGameView::on_chart_mouse_down),
         )
+        .on_mouse_move(cx.listener(ReviewGameView::on_chart_mouse_move))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(ReviewGameView::on_chart_mouse_up),
+        )
+        .child(canvas)
 }
 
 fn section_heading(

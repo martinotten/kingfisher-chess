@@ -38,6 +38,7 @@ pub struct Command {
 /// Builds the command list for the current view state.
 pub(super) fn build_commands(
     state: Option<&ReviewGameState>,
+    applied: bool,
     has_error: bool,
     language: Language,
 ) -> Vec<Command> {
@@ -45,7 +46,11 @@ pub(super) fn build_commands(
         command(CommandId::Start, language, start_enabled(state)),
         command(CommandId::Cancel, language, running(state)),
         command(CommandId::Resume, language, can_resume(state)),
-        command(CommandId::ApplyEdits, language, can_apply(state)),
+        command(
+            CommandId::ApplyEdits,
+            language,
+            can_apply(state) && !applied,
+        ),
         command(CommandId::InstallEngine, language, no_engines(state)),
         command(CommandId::DismissError, language, has_error),
     ]

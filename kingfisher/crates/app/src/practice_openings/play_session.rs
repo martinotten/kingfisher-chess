@@ -56,6 +56,10 @@ pub struct CardView {
     pub key: PositionKey,
     /// Board before the answer.
     pub position: Chess,
+    /// SAN moves from the repertoire root to this card.
+    pub line: Vec<String>,
+    /// Squares of the move that reached this position.
+    pub last_move: Option<(shakmaty::Square, shakmaty::Square)>,
 }
 
 /// What happened when the current card was answered.
@@ -303,6 +307,7 @@ impl PracticeSession {
     }
 
     fn view(&self, key: &PositionKey) -> CardView {
+        let (line, last_move) = self.repertoire.line_to(key);
         CardView {
             key: key.clone(),
             position: self
@@ -310,6 +315,8 @@ impl PracticeSession {
                 .position(key)
                 .cloned()
                 .unwrap_or_else(Chess::default),
+            line,
+            last_move,
         }
     }
 }

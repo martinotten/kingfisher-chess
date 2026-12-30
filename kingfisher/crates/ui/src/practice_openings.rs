@@ -4,6 +4,8 @@ mod build_commands;
 mod press_keys;
 mod read_state;
 mod render_actions;
+mod render_feedback;
+mod render_layout;
 mod render_lists;
 mod render_overview;
 mod render_problem;
@@ -14,28 +16,27 @@ mod translate_errors;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, ListAlignment,
-    ListState, Render, WeakEntity, Window, div, prelude::*, px,
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
+    ListAlignment, ListState, Pixels, Render, WeakEntity, Window, div, prelude::*, px,
 };
-use kingfisher_app::practice_openings::{Color, Hint, PracticeError, SessionTotals};
+use kingfisher_app::practice_openings::{
+    Color, PracticeAction, PracticeError, PracticeScreen, PracticeViewState, SessionTotals,
+};
 use shakmaty::Chess;
 
 use crate::apply_theme::{Theme, panel_header};
-use crate::draw_board::{Circle, Coordinates, Orientation, ShapeColor};
-use crate::enter_move::{BoardState, EnterMoveView, Intent};
+pub(super) use crate::enter_move::{BoardState, EnterMoveView, Intent, square_name};
 use crate::translate_text::{Language, format_integer, tr};
 
 pub use self::build_commands::{Command, CommandId};
-pub use self::read_state::{
-    PracticeAccess, PracticeAction, PracticeFeedback, PracticeResult, PracticeSaveState,
-    PracticeScreen, PracticeTraining, PracticeViewState,
-};
+pub use self::read_state::PracticeAccess;
 
-const DIFFICULT_ROW_HEIGHT: f32 = 64.0;
-const GAP_ROW_HEIGHT: f32 = 56.0;
+const DIFFICULT_ROW_HEIGHT: f32 = 48.0;
+const GAP_ROW_HEIGHT: f32 = 48.0;
 
 type PracticeEventHandler = Rc<dyn Fn(PracticeOpeningsEvent, &mut App)>;
 
@@ -60,6 +61,7 @@ pub struct PracticeOpeningsView {
     focus_handle: FocusHandle,
     board: Entity<EnterMoveView>,
     board_side: f32,
+    bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     difficult_list: ListState,
     gap_list: ListState,
     difficult_count: usize,
@@ -88,6 +90,7 @@ impl PracticeOpeningsView {
             focus_handle: cx.focus_handle(),
             board,
             board_side: 360.0,
+            bounds: Rc::new(RefCell::new(None)),
             difficult_list: ListState::new(
                 difficult_count,
                 ListAlignment::Top,
@@ -148,38 +151,6 @@ impl PracticeOpeningsView {
         }
     }
 
-    fn sync_board(&mut self, cx: &mut Context<Self>) {
-        let state = self.state.as_ref();
-        let training = state.and_then(|state| match &state.screen {
-            PracticeScreen::Training(training) => Some((state, training)),
-            PracticeScreen::Overview | PracticeScreen::Result(_) => None,
-        });
-        let position = training
-            .and_then(|(_, training)| training.card.as_ref())
-            .map_or_else(Chess::default, |card| card.position.clone());
-        let orientation = match state.map_or(Color::White, |state| state.color) {
-            Color::White => Orientation::WhiteBottom,
-            Color::Black => Orientation::BlackBottom,
-        };
-        let read_only = training.is_none_or(|(_, training)| training.feedback.is_some());
-        let circles = training
-            .and_then(|(_, training)| training.hint.as_ref())
-            .map_or_else(Vec::new, hint_circles);
-        let board_state = BoardState {
-            position,
-            last_move: None,
-            orientation,
-            side: self.board_side,
-            coordinates: Coordinates::Outside,
-            premove_allowed: false,
-            circles,
-            arrows: Vec::new(),
-            read_only,
-        };
-        self.board
-            .update(cx, |board, cx| board.set_state(board_state, cx));
-    }
-
     fn dispatch_action(&mut self, action: PracticeAction, cx: &mut Context<Self>) {
         match self.access.update(cx, &action) {
             Ok(next) => {
@@ -210,9 +181,10 @@ impl PracticeOpeningsView {
     }
 
     fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let language = Language::current(cx);
         let theme = Theme::current(cx);
-        let Some(state) = self.state.clone() else {
+        self.stage_board(window, cx);
+        let Some(state) = self.state.as_ref() else {
+            let language = Language::current(cx);
             return div()
                 .id("practice-missing")
                 .debug_selector(|| "practice-missing".to_owned())
@@ -229,34 +201,13 @@ impl PracticeOpeningsView {
                 )
                 .into_any_element();
         };
-        self.stage_board(window, cx);
         match &state.screen {
-            PracticeScreen::Overview => self.render_overview(&state, window, cx).into_any_element(),
+            PracticeScreen::Overview => self.render_overview(state, window, cx).into_any_element(),
             PracticeScreen::Training(training) => self
                 .render_training(training, window, cx)
                 .into_any_element(),
             PracticeScreen::Result(result) => self.render_result(result, cx).into_any_element(),
         }
-    }
-
-    fn stage_board(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let viewport = window.viewport_size();
-        let width = f32::from(viewport.width);
-        let height = f32::from(viewport.height);
-        let narrow = width < 900.0;
-        let side = if narrow {
-            (width - 48.0).min(height * 0.45).clamp(180.0, 340.0)
-        } else {
-            (height - 160.0).clamp(240.0, 420.0)
-        };
-        if (self.board_side - side).abs() > 0.5 {
-            self.board_side = side;
-            self.sync_board(cx);
-        }
-    }
-
-    pub(super) fn board_element(&self) -> Entity<EnterMoveView> {
-        self.board.clone()
     }
 }
 
@@ -283,8 +234,10 @@ impl Render for PracticeOpeningsView {
             .min_h_0()
             .flex()
             .flex_col()
+            .relative()
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::on_key_capture))
+            .child(self.bounds_probe(cx.weak_entity()))
             .bg(theme.palette.background)
             .text_color(theme.palette.text)
             .child(
@@ -328,17 +281,6 @@ fn request_board_intent(
     window.defer(cx, move |_, cx| {
         drop(weak.update(cx, |view, cx| view.submit_move(played, cx)));
     });
-}
-
-fn hint_circles(hint: &Hint) -> Vec<Circle> {
-    match hint {
-        Hint::Squares { from, to } => from
-            .iter()
-            .chain(to.iter())
-            .map(|square| Circle::new(*square, ShapeColor::Yellow))
-            .collect(),
-        Hint::Piece { .. } | Hint::Answer { .. } => Vec::new(),
-    }
 }
 
 /// Formats session totals as accessible labels.
