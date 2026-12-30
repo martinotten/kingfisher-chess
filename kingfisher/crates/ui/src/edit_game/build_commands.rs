@@ -2,7 +2,7 @@
 
 use kingfisher_domain::game_tree::{GameTree, Glyph, NodeId};
 
-use super::read_state::GameSnapshot;
+use super::capture_game::GameSnapshot;
 use crate::translate_text::{Language, tr};
 
 /// Identity of one command of the game editor.
@@ -63,28 +63,156 @@ pub struct Command {
     pub enabled: bool,
 }
 
-/// All commands in menu order.
-pub(super) const COMMANDS: [CommandId; 20] = [
-    CommandId::Previous,
-    CommandId::Next,
-    CommandId::PreviousVariation,
-    CommandId::NextVariation,
-    CommandId::Start,
-    CommandId::End,
-    CommandId::Flip,
-    CommandId::Undo,
-    CommandId::Redo,
-    CommandId::Delete,
-    CommandId::Comment,
-    CommandId::Glyph1,
-    CommandId::Glyph2,
-    CommandId::Glyph3,
-    CommandId::Glyph4,
-    CommandId::Glyph5,
-    CommandId::Glyph6,
-    CommandId::Promote,
-    CommandId::MakeMain,
-    CommandId::OpenMenu,
+struct CommandSpec {
+    id: CommandId,
+    slug: &'static str,
+    key: &'static str,
+    glyph: Option<Glyph>,
+    name: fn(Language) -> &'static str,
+}
+
+/// The one table of editor commands: name, default key, slug and glyph.
+const COMMAND_TABLE: [CommandSpec; 20] = [
+    CommandSpec {
+        id: CommandId::Previous,
+        slug: "previous",
+        key: "Left",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.previous"),
+    },
+    CommandSpec {
+        id: CommandId::Next,
+        slug: "next",
+        key: "Right",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.next"),
+    },
+    CommandSpec {
+        id: CommandId::PreviousVariation,
+        slug: "previous-variation",
+        key: "Up",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.previous_variation"),
+    },
+    CommandSpec {
+        id: CommandId::NextVariation,
+        slug: "next-variation",
+        key: "Down",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.next_variation"),
+    },
+    CommandSpec {
+        id: CommandId::Start,
+        slug: "start",
+        key: "Home",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.start"),
+    },
+    CommandSpec {
+        id: CommandId::End,
+        slug: "end",
+        key: "End",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.end"),
+    },
+    CommandSpec {
+        id: CommandId::Flip,
+        slug: "flip",
+        key: "F",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.flip"),
+    },
+    CommandSpec {
+        id: CommandId::Undo,
+        slug: "undo",
+        key: "Ctrl/Cmd+Z",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.undo"),
+    },
+    CommandSpec {
+        id: CommandId::Redo,
+        slug: "redo",
+        key: "Ctrl/Cmd+Shift+Z",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.redo"),
+    },
+    CommandSpec {
+        id: CommandId::Delete,
+        slug: "delete",
+        key: "Delete",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.delete"),
+    },
+    CommandSpec {
+        id: CommandId::Comment,
+        slug: "comment",
+        key: "C",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.comment"),
+    },
+    CommandSpec {
+        id: CommandId::Glyph1,
+        slug: "glyph1",
+        key: "1",
+        glyph: Some(Glyph(3)),
+        name: |language| tr!(language, "edit.command.glyph1"),
+    },
+    CommandSpec {
+        id: CommandId::Glyph2,
+        slug: "glyph2",
+        key: "2",
+        glyph: Some(Glyph(1)),
+        name: |language| tr!(language, "edit.command.glyph2"),
+    },
+    CommandSpec {
+        id: CommandId::Glyph3,
+        slug: "glyph3",
+        key: "3",
+        glyph: Some(Glyph(5)),
+        name: |language| tr!(language, "edit.command.glyph3"),
+    },
+    CommandSpec {
+        id: CommandId::Glyph4,
+        slug: "glyph4",
+        key: "4",
+        glyph: Some(Glyph(6)),
+        name: |language| tr!(language, "edit.command.glyph4"),
+    },
+    CommandSpec {
+        id: CommandId::Glyph5,
+        slug: "glyph5",
+        key: "5",
+        glyph: Some(Glyph(2)),
+        name: |language| tr!(language, "edit.command.glyph5"),
+    },
+    CommandSpec {
+        id: CommandId::Glyph6,
+        slug: "glyph6",
+        key: "6",
+        glyph: Some(Glyph(4)),
+        name: |language| tr!(language, "edit.command.glyph6"),
+    },
+    CommandSpec {
+        id: CommandId::Promote,
+        slug: "promote",
+        key: "",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.promote"),
+    },
+    CommandSpec {
+        id: CommandId::MakeMain,
+        slug: "make-main",
+        key: "",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.make_main"),
+    },
+    CommandSpec {
+        id: CommandId::OpenMenu,
+        slug: "open-menu",
+        key: "Shift+F10",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.open_menu"),
+    },
 ];
 
 /// The six glyph commands in key order.
@@ -97,69 +225,28 @@ pub const GLYPH_COMMANDS: [CommandId; 6] = [
     CommandId::Glyph6,
 ];
 
+fn command_spec(id: CommandId) -> Option<&'static CommandSpec> {
+    COMMAND_TABLE.iter().find(|spec| spec.id == id)
+}
+
 /// The NAG a glyph command toggles.
 pub(crate) fn glyph_for_command(id: CommandId) -> Option<Glyph> {
-    match id {
-        CommandId::Glyph1 => Some(Glyph(3)),
-        CommandId::Glyph2 => Some(Glyph(1)),
-        CommandId::Glyph3 => Some(Glyph(5)),
-        CommandId::Glyph4 => Some(Glyph(6)),
-        CommandId::Glyph5 => Some(Glyph(2)),
-        CommandId::Glyph6 => Some(Glyph(4)),
-        _ => None,
-    }
+    command_spec(id).and_then(|spec| spec.glyph)
 }
 
 /// The translated menu name of a command.
 pub fn command_name(id: CommandId, language: Language) -> &'static str {
-    match id {
-        CommandId::Previous => tr!(language, "edit.command.previous"),
-        CommandId::Next => tr!(language, "edit.command.next"),
-        CommandId::PreviousVariation => tr!(language, "edit.command.previous_variation"),
-        CommandId::NextVariation => tr!(language, "edit.command.next_variation"),
-        CommandId::Start => tr!(language, "edit.command.start"),
-        CommandId::End => tr!(language, "edit.command.end"),
-        CommandId::Flip => tr!(language, "edit.command.flip"),
-        CommandId::Undo => tr!(language, "edit.command.undo"),
-        CommandId::Redo => tr!(language, "edit.command.redo"),
-        CommandId::Delete => tr!(language, "edit.command.delete"),
-        CommandId::Comment => tr!(language, "edit.command.comment"),
-        CommandId::Glyph1 => tr!(language, "edit.command.glyph1"),
-        CommandId::Glyph2 => tr!(language, "edit.command.glyph2"),
-        CommandId::Glyph3 => tr!(language, "edit.command.glyph3"),
-        CommandId::Glyph4 => tr!(language, "edit.command.glyph4"),
-        CommandId::Glyph5 => tr!(language, "edit.command.glyph5"),
-        CommandId::Glyph6 => tr!(language, "edit.command.glyph6"),
-        CommandId::Promote => tr!(language, "edit.command.promote"),
-        CommandId::MakeMain => tr!(language, "edit.command.make_main"),
-        CommandId::OpenMenu => tr!(language, "edit.command.open_menu"),
-    }
+    command_spec(id).map_or("", |spec| (spec.name)(language))
 }
 
 /// The default key label of a command.
 pub fn command_key(id: CommandId) -> &'static str {
-    match id {
-        CommandId::Previous => "Left",
-        CommandId::Next => "Right",
-        CommandId::PreviousVariation => "Up",
-        CommandId::NextVariation => "Down",
-        CommandId::Start => "Home",
-        CommandId::End => "End",
-        CommandId::Flip => "F",
-        CommandId::Undo => "Ctrl/Cmd+Z",
-        CommandId::Redo => "Ctrl/Cmd+Shift+Z",
-        CommandId::Delete => "Delete",
-        CommandId::Comment => "C",
-        CommandId::Glyph1 => "1",
-        CommandId::Glyph2 => "2",
-        CommandId::Glyph3 => "3",
-        CommandId::Glyph4 => "4",
-        CommandId::Glyph5 => "5",
-        CommandId::Glyph6 => "6",
-        CommandId::Promote => "",
-        CommandId::MakeMain => "",
-        CommandId::OpenMenu => "Shift+F10",
-    }
+    command_spec(id).map_or("", |spec| spec.key)
+}
+
+/// The stable slug used in element ids.
+pub(super) fn command_slug(id: CommandId) -> &'static str {
+    command_spec(id).map_or("other", |spec| spec.slug)
 }
 
 fn selected_node(tree: &GameTree, snapshot: &GameSnapshot) -> Option<NodeId> {
@@ -243,14 +330,13 @@ pub(crate) fn command_enabled(id: CommandId, snapshot: Option<&GameSnapshot>) ->
 
 /// Builds the command table for the current snapshot.
 pub(super) fn build_commands(snapshot: Option<&GameSnapshot>, language: Language) -> Vec<Command> {
-    COMMANDS
+    COMMAND_TABLE
         .iter()
-        .copied()
-        .map(|id| Command {
-            id,
-            name: command_name(id, language),
-            key: command_key(id),
-            enabled: command_enabled(id, snapshot),
+        .map(|spec| Command {
+            id: spec.id,
+            name: (spec.name)(language),
+            key: spec.key,
+            enabled: command_enabled(spec.id, snapshot),
         })
         .collect()
 }

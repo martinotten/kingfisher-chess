@@ -1,13 +1,13 @@
 //! The live analysis view of one game tab: engines, lines, eval bar and arrows.
 
 mod build_arrows;
+mod connect_analysis;
 mod format_score;
-mod read_access;
 mod render_analysis;
 mod render_analysis_lines;
 mod render_engine_card;
 mod render_eval_bar;
-mod resolve_error;
+mod translate_errors;
 
 #[cfg(test)]
 mod tests;
@@ -23,8 +23,8 @@ use shakmaty::Move;
 use crate::translate_text::{Language, tr};
 
 pub use self::build_arrows::{arrow_width, build_board_arrows};
+pub use self::connect_analysis::{AnalysisAccess, AnalysisAction};
 pub use self::format_score::top_score;
-pub use self::read_access::{AnalysisAccess, AnalysisAction};
 pub use self::render_eval_bar::EvalBar;
 
 /// The delay between two drawn analysis updates.

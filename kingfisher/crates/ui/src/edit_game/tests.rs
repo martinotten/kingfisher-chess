@@ -2,8 +2,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    Context, Entity, Focusable, IntoElement, Modifiers, MouseButton, Render, TestAppContext,
-    VisualTestContext, Window, point, prelude::*, px, size,
+    Context, Entity, FocusHandle, Focusable, IntoElement, Modifiers, MouseButton, Render,
+    TestAppContext, VisualTestContext, Window, point, prelude::*, px, size,
 };
 use kingfisher_app::edit_game::{EditedGame, Orientation};
 use kingfisher_domain::edit_tree::Edit;
@@ -12,7 +12,7 @@ use kingfisher_domain::parse_pgn::parse_game;
 use shakmaty::Square;
 use shakmaty::san::SanPlus;
 
-use super::read_notation_lines::RowKind;
+use super::build_notation_rows::RowKind;
 use super::{CommandId, EditGameEvent, EditGameView, GameAccess, GameSnapshot, board_orientation};
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::draw_board::{BoardGeometry, Orientation as BoardOrientation};
@@ -70,6 +70,10 @@ fn test_access(game: Rc<RefCell<EditedGame>>) -> GameAccess {
             Some(GameSnapshot::capture(&guard))
         },
     )
+}
+
+fn leak_id(id: String) -> &'static str {
+    Box::leak(id.into_boxed_str())
 }
 
 fn draw(visual: &mut VisualTestContext) {
@@ -476,6 +480,157 @@ async fn keyboard_context_menu_closes_with_escape_and_deletes_with_enter(cx: &mu
         fixture.game.borrow().tree().root()
     );
     assert!(comments_of(&fixture, e4).is_empty());
+}
+
+#[gpui::test]
+async fn keyboard_context_menu_opens_at_the_selected_row(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let e4 = node_named(&fixture.game.borrow(), "e4");
+    let e4_row = row_of_node(&fixture, visual, e4);
+    select_via_reload(&fixture, visual, e4);
+    click_row(visual, e4_row);
+    draw(visual);
+    visual.simulate_keystrokes("shift-f10");
+    let root = visual.debug_bounds("edit-game-view").expect("root bounds");
+    let row_bounds = visual
+        .debug_bounds(leak_id(format!("edit-notation-row-{e4_row}")))
+        .expect("row bounds");
+    let menu = visual
+        .debug_bounds("edit-context-menu")
+        .expect("menu bounds");
+    let expected_x = row_bounds.origin.x - root.origin.x;
+    let expected_y = row_bounds.origin.y - root.origin.y;
+    let menu_x = menu.origin.x - root.origin.x;
+    let menu_y = menu.origin.y - root.origin.y;
+    assert!(
+        (menu_x - expected_x).abs() <= px(1.0),
+        "menu x {menu_x} row {expected_x}"
+    );
+    assert!(
+        (menu_y - expected_y).abs() <= px(1.0),
+        "menu y {menu_y} row {expected_y}"
+    );
+}
+
+fn long_null_game(moves: usize) -> EditedGame {
+    let mut tree = GameTree::new(StartPosition::standard());
+    let mut parent = tree.root();
+    for _ in 0..moves {
+        let Ok(child) = tree.add_step(parent, Step::Null) else {
+            break;
+        };
+        parent = child;
+    }
+    EditedGame::from_tree(tree)
+}
+
+fn scroll_row_near_list_bottom(fixture: &Fixture, visual: &mut VisualTestContext, row: usize) {
+    let list = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("list bounds");
+    let visible = (f32::from(list.size.height) / 28.0).floor() as usize;
+    let start = row.saturating_sub(visible.saturating_sub(1));
+    fixture.view.update(visual, |view, cx| {
+        view.list_state.scroll_to(gpui::ListOffset {
+            item_ix: start,
+            offset_in_item: px(0.0),
+        });
+        cx.notify();
+    });
+    for _ in 0..3 {
+        visual.run_until_parked();
+        draw(visual);
+    }
+}
+
+fn assert_row_inside_list(visual: &mut VisualTestContext, row_id: &'static str, context: &str) {
+    let list = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("list bounds");
+    let row_bounds = visual.debug_bounds(row_id).expect(context);
+    assert!(
+        row_bounds.origin.y + row_bounds.size.height <= list.origin.y + list.size.height + px(1.0),
+        "{context}: row below list {row_bounds:?} {list:?}"
+    );
+    assert!(
+        row_bounds.origin.y >= list.origin.y - px(1.0),
+        "{context}: row above list {row_bounds:?} {list:?}"
+    );
+}
+
+#[gpui::test]
+async fn selected_row_stays_fully_visible_when_comment_editor_opens(cx: &mut TestAppContext) {
+    let (fixture, visual) = open_edited(cx, long_null_game(120));
+    focus_board(visual);
+    visual.simulate_keystrokes("end");
+    for _ in 0..3 {
+        visual.run_until_parked();
+        draw(visual);
+    }
+    let selected = fixture.game.borrow().selected();
+    let row = row_of_node(&fixture, visual, selected);
+    let row_id = leak_id(format!("edit-notation-row-{row}"));
+    scroll_row_near_list_bottom(&fixture, visual, row);
+    assert_row_inside_list(visual, row_id, "before comment editor");
+    visual.simulate_keystrokes("c");
+    for _ in 0..4 {
+        visual.run_until_parked();
+        draw(visual);
+    }
+    assert!(visual.debug_bounds("edit-comment-editor").is_some());
+    assert_row_inside_list(visual, row_id, "after comment editor opens");
+}
+
+struct KeyClaimLine {
+    focus: FocusHandle,
+    keys: Rc<RefCell<Vec<String>>>,
+}
+
+impl KeyClaimLine {
+    fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            focus: cx.focus_handle().tab_stop(true).tab_index(0),
+            keys: Rc::new(RefCell::new(Vec::new())),
+        }
+    }
+}
+
+impl Focusable for KeyClaimLine {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for KeyClaimLine {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        gpui::div()
+            .id("key-claim-line")
+            .track_focus(&self.focus)
+            .key_context("analysis_line")
+            .on_key_down(cx.listener(|line, event: &gpui::KeyDownEvent, _, _| {
+                line.keys.borrow_mut().push(event.keystroke.key.clone());
+            }))
+            .child("line")
+    }
+}
+
+#[gpui::test]
+async fn analysis_line_context_keeps_arrows_from_the_game_view(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let stub = fixture.view.update(visual, |view, cx| {
+        let stub = cx.new(KeyClaimLine::new);
+        view.set_analysis_panel(stub.clone().into(), cx);
+        stub
+    });
+    draw(visual);
+    let handle = stub.read_with(visual, |line, cx| line.focus_handle(cx));
+    visual.update(|window, cx| window.focus(&handle, cx));
+    let before = fixture.game.borrow().selected();
+    visual.simulate_keystrokes("left");
+    visual.simulate_keystrokes("right");
+    assert_eq!(fixture.game.borrow().selected(), before);
+    let keys = stub.read_with(visual, |line, _| line.keys.borrow().clone());
+    assert_eq!(keys, vec!["left".to_owned(), "right".to_owned()]);
 }
 
 fn selected_comments(fixture: &Fixture, node: NodeId) -> Vec<String> {

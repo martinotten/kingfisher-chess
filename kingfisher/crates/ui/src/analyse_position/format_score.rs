@@ -23,8 +23,18 @@ pub(super) fn format_score(language: Language, score: Option<Score>) -> String {
     };
     match score {
         Score::Centipawns(cp) => format_centipawns(language, cp),
+        Score::Mate(0) => format_centipawns(language, 0),
         Score::Mate(mate) if mate > 0 => format!("M{mate}"),
         Score::Mate(mate) => format!("-M{}", mate.abs()),
+    }
+}
+
+/// Resolves an ambiguous mate zero when the shown position is checkmate.
+pub(super) fn score_for_position(score: Score, position: &Chess) -> Score {
+    if position.is_checkmate() {
+        score.resolve_mate_zero(position.turn())
+    } else {
+        score
     }
 }
 
@@ -51,7 +61,13 @@ pub fn top_score(snapshot: &AnalysisSnapshot) -> Option<Score> {
         .engines
         .iter()
         .filter(|engine| engine.enabled)
-        .find_map(|engine| engine.lines.lines().first().map(|line| line.score))
+        .find_map(|engine| {
+            engine
+                .lines
+                .lines()
+                .first()
+                .map(|line| score_for_position(line.score, &snapshot.position))
+        })
 }
 
 /// Compact nodes-per-second text with a fixed layout.

@@ -3,7 +3,7 @@
 use gpui::{AnyElement, Context, IntoElement, Role, Stateful, div, prelude::*, px};
 use kingfisher_app::analyse_position::AnalysisSnapshot;
 
-use super::resolve_error::{Problem, analyse_error_problem, problem_aria};
+use super::translate_errors::{Problem, analyse_error_problem, problem_aria};
 use super::{AnalysisEvent, AnalysisView};
 use crate::apply_theme::{Button, ButtonKind, EmptyState, Theme, panel_header};
 use crate::translate_text::{Language, tr};

@@ -197,3 +197,15 @@ fn skip_variation(item: &NotationItem, depth: usize) -> Option<usize> {
         _ => Some(depth),
     }
 }
+
+pub(super) fn build_row_index(rows: &[NotationRow]) -> std::collections::HashMap<NodeId, usize> {
+    let mut index = std::collections::HashMap::new();
+    for (position, row) in rows.iter().enumerate() {
+        if let RowKind::Move { moves } = &row.kind {
+            for cell in moves {
+                index.entry(cell.node).or_insert(position);
+            }
+        }
+    }
+    index
+}

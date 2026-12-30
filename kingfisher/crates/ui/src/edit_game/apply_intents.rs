@@ -7,7 +7,7 @@ use kingfisher_domain::game_tree::Step;
 use shakmaty::Move;
 
 use super::EditGameView;
-use super::read_shapes::{drawn_shape, node_shape_list, toggle_shape};
+use super::apply_shapes::{drawn_shape, node_shape_list, toggle_shape};
 use crate::enter_move::Intent;
 
 #[derive(Clone, Copy)]

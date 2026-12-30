@@ -6,8 +6,8 @@ use gpui::{
 use kingfisher_app::analyse_position::{EngineAnalysis, EngineStatus, ShownLines};
 use kingfisher_app::run_engine::{EngineError, SearchLine};
 
-use super::format_score::{LineToken, build_line_tokens, format_score};
-use super::resolve_error::{engine_error_problem, problem_aria};
+use super::format_score::{LineToken, build_line_tokens, format_score, score_for_position};
+use super::translate_errors::{engine_error_problem, problem_aria};
 use super::{AnalysisEvent, AnalysisView, LineKey};
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr, tr_args};
@@ -149,6 +149,7 @@ impl AnalysisView {
             .debug_selector(move || debug_id)
             .role(Role::ListItem)
             .track_focus(&focus)
+            .key_context("analysis_line")
             .tab_index(0)
             .flex()
             .items_center()
@@ -326,7 +327,13 @@ impl AnalysisView {
 
 fn line_score(item: LineRowRef<'_>, language: Language, theme: Theme) -> Stateful<Div> {
     let score_caption = tr!(language, "analysis.stat.score");
-    let score = format_score(language, Some(item.line.score));
+    let score = format_score(
+        language,
+        Some(score_for_position(
+            item.line.score,
+            item.engine.lines.position(),
+        )),
+    );
     let score_value = score.clone();
     let score_aria = tr_args!(
         language,

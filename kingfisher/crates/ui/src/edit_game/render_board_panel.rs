@@ -8,7 +8,9 @@ use shakmaty::Color;
 
 use super::{EditGameView, GameSnapshot};
 use crate::apply_theme::Theme;
+use crate::draw_board::Orientation as BoardOrientation;
 use crate::translate_text::{Language, tr};
+use kingfisher_app::edit_game::Orientation;
 
 const STACK_BREAKPOINT: f32 = 900.0;
 const PANEL_MIN_WIDTH: f32 = 320.0;
@@ -213,13 +215,15 @@ impl EditGameView {
 
     fn bounds_probe(&self, weak: WeakEntity<EditGameView>) -> impl IntoElement {
         let slot = std::rc::Rc::clone(&self.bounds);
+        let pending = std::rc::Rc::clone(&self.comment_scroll_pending);
         canvas(
             move |bounds, window, cx| {
-                let changed = update_bounds(&slot, bounds);
-                if !changed {
-                    return;
+                if pending.replace(false) {
+                    schedule_reveal_after_comment(weak.clone(), window, cx);
                 }
-                schedule_bounds_refresh(weak, window, cx);
+                if update_bounds(&slot, bounds) {
+                    schedule_bounds_refresh(weak, window, cx);
+                }
             },
             |_, _, _, _| (),
         )
@@ -272,4 +276,21 @@ fn schedule_bounds_refresh(
     window.defer(cx, move |_window, cx| {
         drop(weak.update(cx, |view, cx| view.refresh_layout(cx)));
     });
+}
+
+fn schedule_reveal_after_comment(
+    weak: WeakEntity<EditGameView>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    window.defer(cx, move |_window, cx| {
+        drop(weak.update(cx, |view, cx| view.reveal_selected_after_comment(cx)));
+    });
+}
+
+pub(crate) fn board_orientation(orientation: Orientation) -> BoardOrientation {
+    match orientation {
+        Orientation::White => BoardOrientation::WhiteBottom,
+        Orientation::Black => BoardOrientation::BlackBottom,
+    }
 }

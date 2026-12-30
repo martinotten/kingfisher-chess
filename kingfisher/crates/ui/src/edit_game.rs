@@ -1,22 +1,23 @@
 //! The editor view of one game tab: board, players, move list and commands.
 
+mod apply_intents;
+mod apply_shapes;
+mod build_commands;
+mod build_notation_rows;
+mod capture_game;
 mod enter_comment;
-mod read_notation_lines;
-mod read_shapes;
-mod read_state;
+mod press_keys;
 mod render_board_panel;
 mod render_context_menu;
 mod render_notation;
 mod render_notation_row;
 mod render_players;
-mod resolve_error;
-mod resolve_intent;
-mod resolve_key;
+mod translate_errors;
 
 #[cfg(test)]
 mod tests;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -24,22 +25,20 @@ use gpui::{
     AnyView, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
     ListAlignment, ListState, Pixels, Render, Subscription, Window, div, prelude::*, px,
 };
-use kingfisher_app::edit_game::{EditGameError, EditedGame, Orientation};
+use kingfisher_app::edit_game::{EditGameError, EditedGame};
 use kingfisher_domain::game_tree::NodeId;
 
-use self::read_notation_lines::{NotationRow, build_rows};
-use self::read_shapes::board_shapes;
+use self::apply_intents::request_intent;
+use self::apply_shapes::board_shapes;
+use self::build_notation_rows::{NotationRow, build_row_index, build_rows};
 use self::render_notation_row::ROW_HEIGHT;
-use self::resolve_intent::request_intent;
 use crate::apply_theme::EmptyState;
-use crate::draw_board::Orientation as BoardOrientation;
 use crate::enter_move::{BoardState, EnterMoveView};
 use crate::translate_text::{Language, tr};
 
-mod resolve_command;
-
-pub use self::read_state::{GameAccess, GameSnapshot};
-pub use self::resolve_command::{Command, CommandId, GLYPH_COMMANDS, command_key, command_name};
+pub use self::build_commands::{Command, CommandId, GLYPH_COMMANDS, command_key, command_name};
+pub use self::capture_game::{GameAccess, GameSnapshot};
+pub(crate) use self::render_board_panel::board_orientation;
 
 /// Events the game view reports to its owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +93,7 @@ pub struct EditGameView {
     edit_error: Option<EditGameError>,
     event_handler: Option<EditEventHandler>,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    comment_scroll_pending: Rc<Cell<bool>>,
     analysis_panel: Option<AnyView>,
     eval_bar: Option<AnyView>,
 }
@@ -131,6 +131,7 @@ impl EditGameView {
             edit_error: None,
             event_handler: None,
             bounds: Rc::new(RefCell::new(None)),
+            comment_scroll_pending: Rc::new(Cell::new(false)),
             analysis_panel: None,
             eval_bar: None,
         };
@@ -174,7 +175,7 @@ impl EditGameView {
 
     /// The command table with names, keys and enabled states.
     pub fn commands(&self, language: Language) -> Vec<Command> {
-        resolve_command::build_commands(self.snapshot.as_ref(), language)
+        build_commands::build_commands(self.snapshot.as_ref(), language)
     }
 
     pub(crate) fn command_entry(&self, id: CommandId, language: Language) -> Command {
@@ -182,7 +183,7 @@ impl EditGameView {
             id,
             name: command_name(id, language),
             key: command_key(id),
-            enabled: resolve_command::command_enabled(id, self.snapshot.as_ref()),
+            enabled: build_commands::command_enabled(id, self.snapshot.as_ref()),
         }
     }
 
@@ -307,6 +308,13 @@ impl EditGameView {
         }
     }
 
+    pub(crate) fn reveal_selected_after_comment(&mut self, cx: &mut Context<Self>) {
+        if self.comment.is_some() {
+            self.scroll_selected();
+            cx.notify();
+        }
+    }
+
     fn scroll_selected(&mut self) {
         let selected = self.snapshot.as_ref().map(|item| item.selected);
         let Some(row) = selected.and_then(|node| self.row_index.get(&node).copied()) else {
@@ -365,33 +373,6 @@ impl EditGameView {
                 )
                 .render(cx),
             )
-    }
-}
-
-fn build_row_index(rows: &[NotationRow]) -> HashMap<NodeId, usize> {
-    let mut index = HashMap::new();
-    for (position, row) in rows.iter().enumerate() {
-        if let read_notation_lines::RowKind::Move { moves } = &row.kind {
-            insert_move_cells(&mut index, moves, position);
-        }
-    }
-    index
-}
-
-fn insert_move_cells(
-    index: &mut HashMap<NodeId, usize>,
-    moves: &[read_notation_lines::MoveCell],
-    position: usize,
-) {
-    for cell in moves {
-        index.entry(cell.node).or_insert(position);
-    }
-}
-
-fn board_orientation(orientation: Orientation) -> BoardOrientation {
-    match orientation {
-        Orientation::White => BoardOrientation::WhiteBottom,
-        Orientation::Black => BoardOrientation::BlackBottom,
     }
 }
 

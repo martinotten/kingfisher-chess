@@ -73,6 +73,14 @@ fn plain_key(event: &KeyDownEvent) -> bool {
     !modifiers.control && !modifiers.platform && !modifiers.alt && !modifiers.function
 }
 
+fn analysis_line_focused(window: &Window) -> bool {
+    window.context_stack().iter().any(|context| {
+        context
+            .primary()
+            .is_some_and(|entry| entry.key.as_ref() == "analysis_line")
+    })
+}
+
 impl EditGameView {
     pub(crate) fn select_node(
         &mut self,
@@ -100,8 +108,7 @@ impl EditGameView {
         if self.handle_menu_key(event, window, cx) {
             return;
         }
-        if self.analysis_line_focused(window, cx)
-            && matches!(event.keystroke.key.as_str(), "left" | "right")
+        if analysis_line_focused(window) && matches!(event.keystroke.key.as_str(), "left" | "right")
         {
             return;
         }
@@ -118,16 +125,6 @@ impl EditGameView {
         window.prevent_default();
         cx.stop_propagation();
         self.execute_command(id, window, cx);
-    }
-
-    fn analysis_line_focused(&self, window: &Window, cx: &App) -> bool {
-        let Some(view) = self.analysis_panel.clone() else {
-            return false;
-        };
-        let Ok(panel) = view.downcast::<crate::analyse_position::AnalysisView>() else {
-            return false;
-        };
-        panel.read(cx).line_focused(window, cx)
     }
 
     fn handle_comment_key(
@@ -170,16 +167,8 @@ impl EditGameView {
         match id {
             CommandId::Comment => self.start_comment(window, cx),
             CommandId::OpenMenu => {
-                if let Some(node) = selected {
-                    self.open_context_menu(
-                        super::ContextMenuRequest {
-                            node,
-                            x: 24.0,
-                            y: 96.0,
-                        },
-                        window,
-                        cx,
-                    );
+                if let Some(request) = self.selected_row_menu_request() {
+                    self.open_context_menu(request, window, cx);
                 }
             }
             CommandId::Promote => self.apply_to_selected(selected, cx, Edit::Promote),
@@ -226,7 +215,7 @@ impl EditGameView {
         let Some(node) = selected else {
             return;
         };
-        let Some(glyph) = super::resolve_command::glyph_for_command(id) else {
+        let Some(glyph) = super::build_commands::glyph_for_command(id) else {
             return;
         };
         self.update_result(cx, |game| {

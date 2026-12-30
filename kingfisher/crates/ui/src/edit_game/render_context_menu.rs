@@ -26,22 +26,6 @@ struct MenuItemShape {
     active: bool,
 }
 
-fn command_slug(id: CommandId) -> &'static str {
-    match id {
-        CommandId::Promote => "promote",
-        CommandId::MakeMain => "make-main",
-        CommandId::Delete => "delete",
-        CommandId::Comment => "comment",
-        CommandId::Glyph1 => "glyph1",
-        CommandId::Glyph2 => "glyph2",
-        CommandId::Glyph3 => "glyph3",
-        CommandId::Glyph4 => "glyph4",
-        CommandId::Glyph5 => "glyph5",
-        CommandId::Glyph6 => "glyph6",
-        _ => "other",
-    }
-}
-
 fn menu_item_colours(active: bool, theme: Theme) -> (gpui::Rgba, gpui::Rgba) {
     if active {
         (theme.palette.selection, theme.palette.selection_text)
@@ -51,6 +35,18 @@ fn menu_item_colours(active: bool, theme: Theme) -> (gpui::Rgba, gpui::Rgba) {
 }
 
 impl EditGameView {
+    pub(crate) fn selected_row_menu_request(&self) -> Option<ContextMenuRequest> {
+        let snapshot = self.snapshot.as_ref()?;
+        let row = self.row_index.get(&snapshot.selected).copied()?;
+        let bounds = self.list_state.bounds_for_item(row)?;
+        let (x, y) = self.local_point(bounds.origin);
+        Some(ContextMenuRequest {
+            node: snapshot.selected,
+            x,
+            y,
+        })
+    }
+
     pub(crate) fn open_context_menu(
         &mut self,
         request: ContextMenuRequest,
@@ -152,7 +148,7 @@ impl EditGameView {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let entry = self.command_entry(shape.id, language);
-        let slug = command_slug(shape.id);
+        let slug = super::build_commands::command_slug(shape.id);
         let (background, foreground) = menu_item_colours(shape.active, theme);
         let label = entry.name;
         let key = entry.key;

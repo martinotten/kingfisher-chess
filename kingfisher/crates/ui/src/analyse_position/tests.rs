@@ -3,8 +3,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement, Render, Styled,
-    TestAppContext, VisualTestContext, Window, div, px,
+    AppContext as _, Entity, Modifiers, ParentElement, Styled, TestAppContext, VisualTestContext,
+    px,
 };
 use kingfisher_app::analyse_position::{
     AnalyseError, AnalysisSnapshot, EngineAnalysis, EngineId, EngineStatus, EvalArrow,
@@ -13,7 +13,7 @@ use kingfisher_app::analyse_position::{
 use kingfisher_app::run_engine::{EngineError, MultiPv, OptionRejection, ScoreBound, SearchLine};
 use kingfisher_domain::position_score::Score;
 use shakmaty::uci::UciMove;
-use shakmaty::{Chess, Move, Position, Square};
+use shakmaty::{Chess, Color, Move, Position, Square};
 
 use super::format_score::{format_score, score_aria};
 use super::{
@@ -22,7 +22,6 @@ use super::{
 };
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::draw_board::{Orientation, ShapeColor};
-use crate::edit_game::{EditGameView, GameAccess, GameSnapshot};
 use crate::translate_text::{Language, translate};
 
 struct Fixture {
@@ -370,6 +369,24 @@ fn formats_scores_and_aria_in_both_languages() {
     );
     assert_eq!(format_score(Language::English, None), "—");
     assert_eq!(
+        format_score(Language::English, Some(Score::Mate(0))),
+        "0.00"
+    );
+    assert_eq!(
+        format_score(
+            Language::English,
+            Some(Score::Mate(0).resolve_mate_zero(Color::White))
+        ),
+        "-M1"
+    );
+    assert_eq!(
+        format_score(
+            Language::English,
+            Some(Score::Mate(0).resolve_mate_zero(Color::Black))
+        ),
+        "M1"
+    );
+    assert_eq!(
         score_aria(Language::English, Some(Score::Mate(2))),
         "Evaluation M2"
     );
@@ -425,100 +442,6 @@ async fn clicking_and_keyboard_activate_line_moves_with_prefix_moves(cx: &mut Te
     assert_eq!(last_line_moves(&fixture).len(), 1);
 }
 
-struct JointWindow {
-    edit: Entity<EditGameView>,
-}
-
-impl Render for JointWindow {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.edit.clone())
-    }
-}
-
-fn open_joint(
-    cx: &mut TestAppContext,
-    snapshot: AnalysisSnapshot,
-    events: Rc<RefCell<Vec<AnalysisEvent>>>,
-) -> (Entity<JointWindow>, &mut VisualTestContext) {
-    cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
-    let state = Rc::new(RefCell::new(snapshot));
-    let error = Rc::new(RefCell::new(None));
-    let gone = Rc::new(Cell::new(false));
-    let access = build_access(&state, &error, &gone);
-    let (root, visual) = cx.add_window_view(move |_, cx| {
-        let analysis = cx.new(move |cx| {
-            let mut view = AnalysisView::new(access, cx);
-            view.set_event_handler(move |event, _| events.borrow_mut().push(event));
-            view
-        });
-        let edit = cx.new(|cx| EditGameView::new(joint_game_access(), cx));
-        edit.update(cx, |view, cx| {
-            view.set_analysis_panel(analysis.into(), cx);
-        });
-        JointWindow { edit }
-    });
-    visual.simulate_accessibility_activation();
-    visual.update(|window, _| {
-        window.refresh();
-        window.activate_window();
-    });
-    visual.run_until_parked();
-    (root, visual)
-}
-
-fn joint_game_access() -> GameAccess {
-    let game = Rc::new(RefCell::new(
-        kingfisher_app::edit_game::EditedGame::from_tree(
-            kingfisher_domain::parse_pgn::parse_game("1. e4 e5 *").tree,
-        ),
-    ));
-    let reader = Rc::clone(&game);
-    GameAccess::new(
-        move |_| Some(GameSnapshot::capture(&reader.borrow())),
-        move |_, change| {
-            let mut guard = game.borrow_mut();
-            change(&mut guard);
-            Some(GameSnapshot::capture(&guard))
-        },
-    )
-}
-
-#[gpui::test]
-async fn focused_line_keeps_arrows_from_the_game_view(cx: &mut TestAppContext) {
-    let start = start();
-    let snapshot = AnalysisSnapshot {
-        position: start.clone(),
-        allowed: true,
-        engines: vec![ready_engine(&start)],
-    };
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let (root, visual) = open_joint(cx, snapshot, Rc::clone(&events));
-    let token = visual
-        .debug_bounds("analysis-token-Stockfish 17.1-0-0")
-        .expect("first token bounds");
-    visual.simulate_click(token.center(), Modifiers::none());
-    events.borrow_mut().clear();
-    let selected = |root: &Entity<JointWindow>, visual: &mut VisualTestContext| {
-        root.read_with(visual, |joint, cx| {
-            joint
-                .edit
-                .read(cx)
-                .snapshot()
-                .map(|snapshot| snapshot.selected)
-        })
-    };
-    let before = selected(&root, visual);
-    visual.simulate_keystrokes("right");
-    visual.simulate_keystrokes("enter");
-    assert_eq!(before, selected(&root, visual));
-    let line = events.borrow();
-    assert_eq!(line.len(), 1, "{line:?}");
-    match &line[0] {
-        AnalysisEvent::PlayLine { moves } => assert_eq!(moves.len(), 2),
-        other => panic!("expected PlayLine, got {other:?}"),
-    }
-}
-
 #[gpui::test]
 async fn line_is_one_stop_and_arrow_keys_choose_then_enter_plays(cx: &mut TestAppContext) {
     let start = start();
@@ -538,6 +461,12 @@ async fn line_is_one_stop_and_arrow_keys_choose_then_enter_plays(cx: &mut TestAp
     assert_eq!(focused_line(&fixture, visual), Some(second_line));
     visual.update(|window, cx| window.focus_prev(cx));
     assert_eq!(focused_line(&fixture, visual), Some(first_line));
+    let context = visual.update(|window, _| window.context_stack());
+    assert!(context.iter().any(|entry| {
+        entry
+            .primary()
+            .is_some_and(|primary| primary.key.as_ref() == "analysis_line")
+    }));
     fixture.events.borrow_mut().clear();
     visual.simulate_keystrokes("right");
     assert!(fixture.events.borrow().is_empty());
@@ -900,10 +829,10 @@ fn assert_analyse_errors(language: Language) {
         AnalyseError::DuplicateEngine(EngineId::new("x")),
         AnalyseError::IllegalMove,
     ] {
-        let problem = super::resolve_error::analyse_error_problem(language, &error);
+        let problem = super::translate_errors::analyse_error_problem(language, &error);
         assert!(!problem.message.is_empty());
         assert!(!problem.action.is_empty());
-        assert!(!super::resolve_error::problem_aria(language, &problem).is_empty());
+        assert!(!super::translate_errors::problem_aria(language, &problem).is_empty());
     }
 }
 
@@ -940,10 +869,10 @@ fn engine_errors() -> Vec<EngineError> {
 
 fn assert_engine_errors(language: Language) {
     for error in engine_errors() {
-        let problem = super::resolve_error::engine_error_problem(language, &error);
+        let problem = super::translate_errors::engine_error_problem(language, &error);
         assert!(!problem.message.is_empty());
         assert!(!problem.action.is_empty());
-        assert!(!super::resolve_error::problem_aria(language, &problem).is_empty());
+        assert!(!super::translate_errors::problem_aria(language, &problem).is_empty());
     }
 }
 

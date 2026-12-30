@@ -5,7 +5,7 @@ use gpui::{
 };
 use kingfisher_app::analyse_position::{EngineAnalysis, EngineStatus, ShownLines};
 
-use super::format_score::{format_score, format_speed};
+use super::format_score::{format_score, format_speed, score_for_position};
 
 use super::AnalysisView;
 use crate::apply_theme::Theme;
@@ -274,7 +274,10 @@ impl AnalysisView {
         let score_caption = tr!(language, "analysis.stat.score");
         let depth_caption = tr!(language, "analysis.stat.depth");
         let speed_caption = tr!(language, "analysis.stat.speed");
-        let score = format_score(language, best.map(|line| line.score));
+        let score = format_score(
+            language,
+            best.map(|line| score_for_position(line.score, engine.lines.position())),
+        );
         let depth = best.map_or_else(|| "—".to_owned(), |line| line.depth.to_string());
         let speed = best.map_or_else(|| "—".to_owned(), |line| format_speed(language, line.nps));
         div()

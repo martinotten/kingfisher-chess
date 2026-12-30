@@ -7,7 +7,7 @@ use gpui::{
 use kingfisher_domain::game_tree::{Glyph, NodeId, Outcome};
 use shakmaty::Color;
 
-use super::read_notation_lines::{MoveCell, NotationRow, RowKind};
+use super::build_notation_rows::{MoveCell, NotationRow, RowKind};
 use super::{ContextMenuRequest, EditGameView};
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr, tr_args};

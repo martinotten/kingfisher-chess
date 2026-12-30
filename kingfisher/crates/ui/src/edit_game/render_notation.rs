@@ -14,17 +14,6 @@ const TOOLBAR: [CommandId; 5] = [
     CommandId::Delete,
 ];
 
-fn toolbar_slug(id: CommandId) -> &'static str {
-    match id {
-        CommandId::Undo => "undo",
-        CommandId::Redo => "redo",
-        CommandId::Flip => "flip",
-        CommandId::Comment => "comment",
-        CommandId::Delete => "delete",
-        _ => "other",
-    }
-}
-
 impl EditGameView {
     pub(crate) fn render_notation_panel(
         &self,
@@ -90,7 +79,7 @@ impl EditGameView {
             .gap(px(theme.spacing.xs));
         for id in TOOLBAR {
             let entry = self.command_entry(id, language);
-            let slug = toolbar_slug(id);
+            let slug = super::build_commands::command_slug(id);
             let button = Button::new(
                 format!("edit-toolbar-{slug}"),
                 entry.name,
@@ -118,7 +107,7 @@ impl EditGameView {
         let error = self.edit_error.as_ref()?;
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let problem = super::resolve_error::edit_error_problem(language, error);
+        let problem = super::translate_errors::edit_error_problem(language, error);
         let aria = crate::translate_text::tr_args!(
             language,
             "edit.error.aria",
@@ -191,7 +180,7 @@ impl EditGameView {
     }
 }
 
-fn edit_error_body(problem: &super::resolve_error::EditProblem, theme: Theme) -> gpui::Div {
+fn edit_error_body(problem: &super::translate_errors::EditProblem, theme: Theme) -> gpui::Div {
     gpui::div()
         .flex()
         .flex_col()

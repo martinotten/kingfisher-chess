@@ -44,6 +44,7 @@ impl EditGameView {
             _blur: Some(blur),
         });
         input.update(cx, |input, cx| input.focus(window, cx));
+        self.comment_scroll_pending.set(true);
         cx.notify();
     }
 
