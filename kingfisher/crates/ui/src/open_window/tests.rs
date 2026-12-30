@@ -5,6 +5,8 @@
     reason = "workspace routes exercise several focus contexts in one window"
 )]
 
+mod arrange_questions;
+
 use kingfisher_app::run_engine::EngineId;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -3025,7 +3027,7 @@ async fn missing_game_during_save_offers_save_as(cx: &mut TestAppContext) {
     draw(&mut visual);
     edit_glyph_with_keys(&mut visual);
     settle(&mut visual, &harness);
-    harness.fs.put(&path, PGN_ONE);
+    harness.fs.put(&path, &format!("{PGN_ONE}\n{PGN_TWO}"));
     draw(&mut visual);
     click_debug(&mut visual, "toolbar-save");
     harness.jobs.run_one();

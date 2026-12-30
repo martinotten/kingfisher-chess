@@ -2356,3 +2356,34 @@ async fn side_panel_keys_and_accessors_are_safe(cx: &mut TestAppContext) {
     });
     draw(visual);
 }
+
+#[gpui::test]
+async fn new_child_move_reveals_the_next_row_instead_of_keeping_the_old_offset(
+    cx: &mut TestAppContext,
+) {
+    let pgn = cyclic_game(40);
+    let (fixture, visual) = open(cx, &pgn);
+    resize_to_window(visual);
+    reload_path(&fixture, visual, &[0; 20]);
+    scroll_selected_mid_list(&fixture, visual, 0);
+    let old_bounds = selected_row_bounds(&fixture, visual);
+    let old_selected = fixture.game.borrow().selected();
+    let mv = "e2e4"
+        .parse::<shakmaty::uci::UciMove>()
+        .expect("uci")
+        .to_move(&shakmaty::Chess::new())
+        .expect("legal");
+    fixture.view.update(visual, |view, cx| {
+        view.update_game(cx, |game| {
+            game.play_move(mv, kingfisher_app::edit_game::PlayChoice::NewVariation)
+                .expect("variation");
+        });
+    });
+    settle(visual);
+    assert_ne!(fixture.game.borrow().selected(), old_selected);
+    let new_bounds = selected_row_bounds(&fixture, visual);
+    assert!(
+        new_bounds.origin.y > old_bounds.origin.y,
+        "new row {new_bounds:?} should stay below old row {old_bounds:?}"
+    );
+}

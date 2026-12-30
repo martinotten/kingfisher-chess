@@ -98,6 +98,8 @@ impl Workspace {
             Some(DialogState::SessionWriteFailed) => self.handle_session_failed_choice(choice, cx),
             None => {}
         }
+        self.drain_pending_closes(cx);
+        self.arm_timer(cx);
     }
 
     fn handle_session_failed_choice(&mut self, choice: &'static str, cx: &mut Context<Self>) {
@@ -289,6 +291,10 @@ impl Workspace {
             .dialogs
             .can_drain(self.saving.any_saving(), self.chooser.is_some())
         {
+            return;
+        }
+        self.ask_waiting_question(cx);
+        if self.dialogs.dialog.is_some() {
             return;
         }
         while let Some(pending) = self.dialogs.pending_closes.pop_front() {

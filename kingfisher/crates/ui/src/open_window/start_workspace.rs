@@ -240,9 +240,12 @@ impl Workspace {
     }
 
     fn next_deadline(&self) -> Option<Duration> {
+        // An open question holds back auto-save, so its deadline must not wake the window.
+        let asking = self.dialogs.dialog.is_some();
         self.saving
             .auto_savers
             .values()
+            .filter(|_| !asking)
             .filter_map(kingfisher_app::save_game::AutoSave::deadline)
             .chain(self.session.deadline())
             .min()

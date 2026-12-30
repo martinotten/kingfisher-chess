@@ -47,14 +47,14 @@ impl EditGameView {
         let prefix = old
             .iter()
             .zip(next)
-            .take_while(|(old, new)| old == new)
+            .take_while(|(old, new)| old.eq(new))
             .count();
         let suffix = old
             .iter()
             .skip(prefix)
             .rev()
             .zip(next.iter().skip(prefix).rev())
-            .take_while(|(old, new)| old == new)
+            .take_while(|(old, new)| old.eq(new))
             .count();
         let old_end = old.len().saturating_sub(suffix);
         let new_end = next.len().saturating_sub(suffix);

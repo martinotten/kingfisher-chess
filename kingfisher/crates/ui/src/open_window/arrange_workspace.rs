@@ -110,6 +110,8 @@ impl SaveState {
 
 pub(super) struct Dialogs {
     pub(super) dialog: Option<super::DialogState>,
+    /// Questions that came up while another one was open, one per tab.
+    waiting: VecDeque<super::SaveQuestion>,
     pub(super) pending_closes: VecDeque<PendingClose>,
     pub(super) quit_queue: VecDeque<TabId>,
     pub(super) quit_running: bool,
@@ -120,11 +122,22 @@ impl Dialogs {
     pub(super) fn new() -> Self {
         Self {
             dialog: None,
+            waiting: VecDeque::new(),
             pending_closes: VecDeque::new(),
             quit_queue: VecDeque::new(),
             quit_running: false,
             flush_after_quit: false,
         }
+    }
+
+    /// Keeps `question` until the open one is answered, replacing an older one of the same tab.
+    pub(super) fn wait_with(&mut self, question: super::SaveQuestion) {
+        self.waiting.retain(|other| other.tab_id != question.tab_id);
+        self.waiting.push_back(question);
+    }
+
+    pub(super) fn take_waiting(&mut self) -> Option<super::SaveQuestion> {
+        self.waiting.pop_front()
     }
 
     pub(super) fn push_pending_close(&mut self, pending: PendingClose) {

@@ -9,7 +9,12 @@ use crate::save_game::save_error_spec;
 use crate::translate_text::Language;
 
 impl Workspace {
+    /// Asks `question`, or keeps it until the open question is answered.
     pub(super) fn show_save_question(&mut self, question: SaveQuestion, cx: &mut Context<Self>) {
+        if self.dialogs.dialog.is_some() {
+            self.dialogs.wait_with(question);
+            return;
+        }
         let language = Language::current(cx);
         let spec = save_error_spec(language, &question.error);
         self.decision_dialog
@@ -17,6 +22,20 @@ impl Workspace {
         self.dialogs.dialog = Some(DialogState::Save(question));
         self.focus_active(cx);
         cx.notify();
+    }
+
+    /// Asks the next waiting question whose tab still has something to save.
+    pub(super) fn ask_waiting_question(&mut self, cx: &mut Context<Self>) {
+        while let Some(question) = self.dialogs.take_waiting() {
+            let unsaved = self
+                .tabs
+                .tab(question.tab_id)
+                .is_some_and(|tab| tab.content().is_unsaved());
+            if unsaved {
+                self.show_save_question(question, cx);
+                return;
+            }
+        }
     }
 
     pub(super) fn handle_save_choice(
