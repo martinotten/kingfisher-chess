@@ -154,6 +154,10 @@ pub struct Choice<T>;  // key + validation: Choice::new("save_game.auto_save", |
   answer the user can react to, never a silent overwrite.
 - Auto-save and manual save run through the same queue per file, so that two tabs with games of one
   file never overwrite each other.
+- "Overwrite" replaces our game even when the other program rewrote it: the only game of the file, or
+  the one at the same place that still names the same players. Otherwise the user is asked again.
+- One question is open at a time. It stays until it is answered: auto-save pauses, and a question that
+  comes up meanwhile waits for its turn.
 - `arrange_tabs` owns `TabContent` and never looks into it. `restore_session` stores for every tab what
   is needed to continue, including unsaved changes as PGN, and writes atomically.
 

@@ -93,3 +93,5 @@ composer.
 - Use cases are tested without GPUI. Adapters pass the same contract tests as the fakes.
 - Tests never use the real network.
 - A pin tests the real caller, not a helper.
+- A flow counts as built in when a journey in `desktop/tests/e2e` uses it: the whole program with real
+  files, databases, jobs and engine processes, driven by keys and clicks, checked by what is on disk.

@@ -346,7 +346,6 @@ impl Workspace {
         if matches!(continuation, SaveContinuation::QuitSave) {
             self.dialogs.stop_quit_saves();
         }
-        self.hide_decision_dialog(cx);
         self.drain_pending_closes(cx);
         cx.notify();
     }

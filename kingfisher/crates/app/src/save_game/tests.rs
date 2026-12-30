@@ -360,6 +360,104 @@ fn changed_elsewhere_asks_then_overwrite_relocates_shifted_game_by_content() {
     assert_eq!(saved.place.stamp, port.stamp("games.pgn").unwrap());
 }
 
+fn overwrite(port: &FakePort, place: crate::locate_game::FilePlace, pgn: &str) -> SaveOutcome {
+    let request = SaveRequest::in_place(place, pgn.to_owned(), Revision::from(2));
+    let first = service().save(port, request.clone()).unwrap();
+    assert!(matches!(
+        expect_decision(first),
+        SaveGameError::ChangedElsewhere(_)
+    ));
+    service().save(port, request.overwrite_changed()).unwrap()
+}
+
+#[test]
+fn overwrite_replaces_the_same_game_when_another_program_edited_it() {
+    let port = FakePort::default();
+    port.insert(
+        "games.pgn",
+        b"[White \"A\"]\n\n1. e4 *\n\n[White \"B\"]\n\n1. d4 *".to_vec(),
+    );
+    let place = place_for(&port, "games.pgn", 1);
+    port.insert(
+        "games.pgn",
+        b"[White \"A\"]\n\n1. e4 e5 *\n\n[White \"B\"]\n\n1. d4 Nf6 *".to_vec(),
+    );
+    let saved = expect_saved(overwrite(&port, place, "[White \"B\"]\n\n1. d4 d5 *"));
+    assert_eq!(saved.place.index, 1);
+    assert_eq!(
+        port.bytes("games.pgn").unwrap(),
+        b"[White \"A\"]\n\n1. e4 e5 *\n\n[White \"B\"]\n\n1. d4 d5 *"
+    );
+}
+
+#[test]
+fn overwrite_replaces_the_only_game_even_with_other_players() {
+    let port = FakePort::default();
+    port.insert("one.pgn", b"[White \"A\"]\n\n1. e4 *".to_vec());
+    let place = place_for(&port, "one.pgn", 0);
+    port.insert("one.pgn", b"[White \"Z\"]\n\n1. c4 *".to_vec());
+    expect_saved(overwrite(&port, place, "[White \"A\"]\n\n1. e4 e5 *"));
+    assert_eq!(
+        port.bytes("one.pgn").unwrap(),
+        b"[White \"A\"]\n\n1. e4 e5 *"
+    );
+}
+
+#[test]
+fn overwrite_fills_a_file_another_program_emptied() {
+    let port = FakePort::default();
+    port.insert("one.pgn", b"[White \"A\"]\n\n1. e4 *".to_vec());
+    let place = place_for(&port, "one.pgn", 0);
+    port.insert("one.pgn", Vec::new());
+    expect_saved(overwrite(&port, place, "[White \"A\"]\n\n1. e4 e5 *"));
+    assert_eq!(
+        port.bytes("one.pgn").unwrap(),
+        b"[White \"A\"]\n\n1. e4 e5 *"
+    );
+}
+
+#[test]
+fn overwrite_never_replaces_a_game_of_other_players_among_several() {
+    for tag in ["White", "Black", "Event", "Site", "Date", "Round"] {
+        let port = FakePort::default();
+        port.insert(
+            "games.pgn",
+            format!("[Other \"A\"]\n\n1. e4 *\n\n[{tag} \"B\"]\n\n1. d4 *").into_bytes(),
+        );
+        let place = place_for(&port, "games.pgn", 1);
+        let changed = format!("[Other \"A\"]\n\n1. e4 *\n\n[{tag} \"C\"]\n\n1. c4 *").into_bytes();
+        port.insert("games.pgn", changed.clone());
+        let outcome = overwrite(&port, place, &format!("[{tag} \"B\"]\n\n1. d4 d5 *"));
+        assert!(matches!(
+            expect_decision(outcome),
+            SaveGameError::GameMissing { index: 1, .. }
+        ));
+        assert_eq!(port.bytes("games.pgn").unwrap(), changed, "{tag}");
+    }
+}
+
+#[test]
+fn overwrite_does_not_guess_among_several_games_without_players() {
+    for players in ["", "[White \"?\"]\n[Black \"\"]\n"] {
+        let port = FakePort::default();
+        let head = format!("{players}[Event \"E\"]\n\n");
+        port.insert(
+            "games.pgn",
+            format!("{head}1. e4 *\n\n{head}1. d4 *").into_bytes(),
+        );
+        let place = place_for(&port, "games.pgn", 1);
+        port.insert(
+            "games.pgn",
+            format!("{head}1. e4 *\n\n{head}1. c4 *").into_bytes(),
+        );
+        let outcome = overwrite(&port, place, &format!("{head}1. d4 d5 *"));
+        assert!(matches!(
+            expect_decision(outcome),
+            SaveGameError::GameMissing { .. }
+        ));
+    }
+}
+
 #[test]
 fn vanished_file_reports_conflict_and_overwrite_creates_it() {
     let port = FakePort::default();

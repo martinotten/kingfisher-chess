@@ -1,0 +1,153 @@
+//! Starts the program on a profile and drives it like a person: keys, clicks, looking, quitting.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
+use kingfisher_app::install_engine::InstalledEngines;
+use kingfisher_desktop::build_window::build_services;
+use kingfisher_desktop::start_runtime::{start_runtime, stop_runtime};
+use kingfisher_ui::open_window::{Launch, Workspace, open_window};
+use tokio::runtime::Runtime;
+
+use crate::play_uci_engine::{ENGINE_NAME, engine_binary};
+
+/// How long a journey waits for something a person would expect within a moment.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// One run of the program, from its start to its end.
+pub(crate) struct Program<'a> {
+    cx: &'a TestAppContext,
+    visual: VisualTestContext,
+    runtime: Runtime,
+    _window: WindowHandle<Workspace>,
+}
+
+/// Puts the journey engine on the list of installed engines of `profile`.
+pub(crate) fn install_engine(profile: &Path) -> String {
+    let (store, _) = kingfisher_files::remember_choice::open(profile).expect("choices open");
+    let mut engines = InstalledEngines::default();
+    let id = engines
+        .add(engine_binary(), ENGINE_NAME)
+        .expect("engine is added")
+        .id()
+        .as_str()
+        .to_owned();
+    engines.save(&store).expect("engine list is stored");
+    id
+}
+
+impl<'a> Program<'a> {
+    /// Starts the program with the real adapters, as `kingfisher <paths>` does.
+    pub(crate) async fn start(
+        cx: &'a mut TestAppContext,
+        profile: &Path,
+        paths: &[PathBuf],
+    ) -> Self {
+        cx.executor().allow_parking();
+        let runtime = start_runtime().expect("runtime starts");
+        let launch = Launch {
+            paths: paths.to_vec(),
+            errors: Vec::new(),
+        };
+        let services = build_services(profile.to_path_buf(), launch, runtime.handle().clone());
+        let window = open_window(&cx.to_async(), services)
+            .await
+            .expect("the window opens");
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.simulate_accessibility_activation();
+        visual.update(|window, _| window.activate_window());
+        Self {
+            cx,
+            visual,
+            runtime,
+            _window: window,
+        }
+    }
+
+    /// Lets the program work for a moment and draws the window again.
+    fn go_on(&mut self) {
+        std::thread::sleep(Duration::from_millis(10));
+        self.visual
+            .executor()
+            .advance_clock(Duration::from_millis(10));
+        self.visual.run_until_parked();
+        self.visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        self.visual.run_until_parked();
+    }
+
+    /// Waits until `check` holds; `what` names the missing thing in the failure.
+    pub(crate) fn wait_until(&mut self, what: &str, mut check: impl FnMut(&mut Self) -> bool) {
+        let start = Instant::now();
+        while !check(self) {
+            assert!(start.elapsed() < PATIENCE, "waited in vain for: {what}");
+            self.go_on();
+        }
+    }
+
+    /// Whether the element is on screen.
+    pub(crate) fn shows(&mut self, element: &str) -> bool {
+        self.visual.debug_bounds(name(element)).is_some()
+    }
+
+    /// Waits until the element is on screen.
+    pub(crate) fn wait_for(&mut self, element: &str) {
+        self.wait_until(element, |program| program.shows(element));
+    }
+
+    /// Waits for the element and clicks its middle.
+    pub(crate) fn click(&mut self, element: &str) {
+        self.wait_for(element);
+        let bounds = self.visual.debug_bounds(name(element)).expect("just seen");
+        self.visual
+            .simulate_click(bounds.center(), Modifiers::none());
+        self.go_on();
+    }
+
+    /// Presses keys, separated by spaces.
+    pub(crate) fn press(&mut self, keys: &str) {
+        self.visual.simulate_keystrokes(keys);
+        self.go_on();
+    }
+
+    /// Presses the key that saves on this system.
+    pub(crate) fn press_save(&mut self) {
+        self.press(if cfg!(target_os = "macos") {
+            "cmd-s"
+        } else {
+            "ctrl-s"
+        });
+    }
+
+    /// Asks the window to close, as its close button does.
+    pub(crate) fn ask_to_quit(&mut self) {
+        self.visual.simulate_close();
+        self.visual.run_until_parked();
+    }
+
+    /// Waits until the window is gone and ends the program.
+    pub(crate) fn wait_for_end(self) {
+        let Self {
+            cx,
+            visual,
+            runtime,
+            ..
+        } = self;
+        let start = Instant::now();
+        while !cx.windows().is_empty() {
+            assert!(start.elapsed() < PATIENCE, "the window stays open");
+            std::thread::sleep(Duration::from_millis(10));
+            visual.executor().advance_clock(Duration::from_millis(10));
+            visual.run_until_parked();
+        }
+        stop_runtime(runtime);
+    }
+}
+
+/// GPUI looks elements up by names that live as long as the program.
+fn name(element: &str) -> &'static str {
+    Box::leak(element.to_owned().into_boxed_str())
+}
