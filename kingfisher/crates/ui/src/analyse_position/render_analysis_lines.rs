@@ -8,6 +8,7 @@ use kingfisher_app::analyse_position::{EngineAnalysis, EngineStatus, ShownLines}
 use kingfisher_app::run_engine::{EngineError, SearchLine};
 
 use super::format_score::{LineToken, build_line_tokens, format_score, score_for_position};
+use super::render_line_parts::{LINE_GAP, line_area, no_legal_badge};
 use super::translate_errors::engine_error_problem;
 use super::{AnalysisEvent, AnalysisView, LineKey};
 use crate::apply_theme::Theme;
@@ -15,7 +16,6 @@ use crate::report_problem::aria_label;
 use crate::translate_text::{Language, tr, tr_args};
 
 const LINE_HEIGHT: f32 = 46.0;
-const LINE_GAP: f32 = 4.0;
 
 #[derive(Clone, Copy)]
 struct LineRowRef<'a> {
@@ -370,36 +370,4 @@ fn line_score(item: LineRowRef<'_>, language: Language, theme: Theme) -> Statefu
         .text_size(px(theme.text.sm))
         .text_color(theme.palette.text)
         .child(score)
-}
-
-fn line_area(engine: &EngineAnalysis, cx: &gpui::App) -> Stateful<Div> {
-    let language = Language::current(cx);
-    let name = engine.id.as_str().to_owned();
-    let area_id = format!("analysis-lines-{}", engine.id.as_str());
-    let aria = tr_args!(language, "analysis.lines.label", "engine" => name);
-    div()
-        .id(area_id.clone())
-        .debug_selector(move || area_id)
-        .role(Role::List)
-        .aria_label(aria)
-        .flex()
-        .flex_col()
-        .gap(px(LINE_GAP))
-        .w_full()
-        .min_w_0()
-        .overflow_hidden()
-}
-
-fn no_legal_badge(engine: &EngineAnalysis, language: Language, theme: Theme) -> Stateful<Div> {
-    let message = tr!(language, "analysis.no_legal_moves");
-    div()
-        .id(SharedString::from(format!(
-            "analysis-no-legal-moves-{}",
-            engine.id.as_str()
-        )))
-        .role(Role::Status)
-        .aria_label(message)
-        .text_size(px(theme.text.sm))
-        .text_color(theme.palette.muted_text)
-        .child(message)
 }

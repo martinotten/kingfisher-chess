@@ -7,6 +7,7 @@ mod render_analysis;
 mod render_analysis_lines;
 mod render_engine_card;
 mod render_eval_bar;
+mod render_line_parts;
 mod translate_errors;
 
 #[cfg(test)]
