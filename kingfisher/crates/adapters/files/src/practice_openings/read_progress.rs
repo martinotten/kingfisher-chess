@@ -6,9 +6,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use kingfisher_app::practice_openings::{
-    Color, PositionKey, PracticeError, PracticeNotice, ProgressLoad, RepertoireProgress,
-    RepertoireRef,
+    PositionKey, PracticeError, PracticeNotice, ProgressLoad, RepertoireProgress, RepertoireRef,
 };
+use shakmaty::Color;
 
 use super::FilePracticeStore;
 use super::encode_file::{Decoded, content_hash, decode, is_progress_file_name, progress_path};

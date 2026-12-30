@@ -12,7 +12,6 @@ mod schedule_progress;
 mod tests;
 
 pub use kingfisher_domain::schedule_review::{ReviewGrade, Timestamp};
-pub use shakmaty::Color;
 
 pub use self::error::PracticeError;
 pub use self::find_gaps::{CoverageGap, CoverageReport};
