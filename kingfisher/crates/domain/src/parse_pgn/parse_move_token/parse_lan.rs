@@ -13,7 +13,7 @@ pub(super) fn lan_to_move(pos: &Chess, word: &str) -> Option<Move> {
     verify_role(role, mv).then_some(mv)
 }
 
-fn compact_lan(rest: &str) -> Option<String> {
+pub(super) fn compact_lan(rest: &str) -> Option<String> {
     let bytes = rest.as_bytes();
     if (bytes.len() == 5 || bytes.len() == 6) && matches!(bytes.get(2), Some(b'-' | b'x')) {
         let from = rest.get(..2)?;
@@ -26,7 +26,7 @@ fn compact_lan(rest: &str) -> Option<String> {
     None
 }
 
-fn split_piece_prefix(word: &str) -> (Option<Role>, &str) {
+pub(super) fn split_piece_prefix(word: &str) -> (Option<Role>, &str) {
     let mut chars = word.chars();
     let Some(first) = chars.next() else {
         return (None, word);
@@ -49,7 +49,7 @@ fn split_piece_prefix(word: &str) -> (Option<Role>, &str) {
     (None, word)
 }
 
-fn looks_like_square(text: &str) -> bool {
+pub(super) fn looks_like_square(text: &str) -> bool {
     let mut chars = text.chars();
     matches!(
         (chars.next(), chars.next()),
@@ -57,7 +57,7 @@ fn looks_like_square(text: &str) -> bool {
     )
 }
 
-fn normalize_promotion_case(compact: &str) -> Option<String> {
+pub(super) fn normalize_promotion_case(compact: &str) -> Option<String> {
     let mut chars: Vec<char> = compact.chars().collect();
     if let Some(last) = chars.get_mut(4) {
         if !matches!(*last, 'q' | 'r' | 'b' | 'n' | 'Q' | 'R' | 'B' | 'N') {

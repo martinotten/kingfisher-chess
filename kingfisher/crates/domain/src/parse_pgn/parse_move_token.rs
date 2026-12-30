@@ -8,6 +8,8 @@ use crate::game_tree::{Glyph, Step};
 mod parse_lan;
 
 use parse_lan::lan_to_move;
+#[cfg(test)]
+use parse_lan::{compact_lan, looks_like_square, normalize_promotion_case, split_piece_prefix};
 
 /// Removes a leading move number such as `12.` or `3...`; returns the rest.
 pub(super) fn strip_move_number(word: &str) -> &str {
