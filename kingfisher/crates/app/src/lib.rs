@@ -1,6 +1,7 @@
 //! Use cases, tab and job state, and the ports they need.
 
 pub mod allow_network;
+pub mod check_update;
 pub mod explore_online;
 pub mod probe_tablebase;
 pub mod remember_choice;
