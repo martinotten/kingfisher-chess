@@ -9,6 +9,7 @@ mod render_context_menu;
 mod render_notation;
 mod render_notation_row;
 mod render_players;
+mod resolve_error;
 mod resolve_intent;
 mod resolve_key;
 
@@ -23,7 +24,7 @@ use gpui::{
     AnyView, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
     ListAlignment, ListState, Pixels, Render, Subscription, Window, div, prelude::*, px,
 };
-use kingfisher_app::edit_game::{EditedGame, Orientation};
+use kingfisher_app::edit_game::{EditGameError, EditedGame, Orientation};
 use kingfisher_domain::game_tree::NodeId;
 
 use self::read_notation_lines::{NotationRow, build_rows};
@@ -90,6 +91,7 @@ pub struct EditGameView {
     row_index: HashMap<NodeId, usize>,
     context_menu: Option<ContextMenu>,
     comment: Option<CommentEdit>,
+    edit_error: Option<EditGameError>,
     event_handler: Option<EditEventHandler>,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     analysis_panel: Option<AnyView>,
@@ -126,6 +128,7 @@ impl EditGameView {
             row_index: HashMap::new(),
             context_menu: None,
             comment: None,
+            edit_error: None,
             event_handler: None,
             bounds: Rc::new(RefCell::new(None)),
             analysis_panel: None,
@@ -196,6 +199,7 @@ impl EditGameView {
         self.rows_version = None;
         self.comment = None;
         self.context_menu = None;
+        self.edit_error = None;
         cx.notify();
     }
 
@@ -240,6 +244,25 @@ impl EditGameView {
             Some(next) => self.install_snapshot(previous.as_ref(), next, cx),
             None => self.clear_snapshot(cx),
         }
+    }
+
+    pub(crate) fn update_result<F>(&mut self, cx: &mut Context<Self>, mut change: F)
+    where
+        F: FnMut(&mut EditedGame) -> Result<(), EditGameError>,
+    {
+        let previous = self.snapshot.clone();
+        let mut failure = None;
+        let next = self.access.update(cx, &mut |game| {
+            if let Err(error) = change(game) {
+                failure = Some(error);
+            }
+        });
+        match next {
+            Some(next) => self.install_snapshot(previous.as_ref(), next, cx),
+            None => self.clear_snapshot(cx),
+        }
+        self.edit_error = failure;
+        cx.notify();
     }
 
     fn rebuild_rows(&mut self) {

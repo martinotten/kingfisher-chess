@@ -193,9 +193,11 @@ impl EditGameView {
             return;
         };
         let mut edit = Some(edit(node));
-        self.update_game(cx, |game| {
+        self.update_result(cx, |game| {
             if let Some(edit) = edit.take() {
-                drop(game.apply(edit));
+                game.apply(edit).map(|_| ())
+            } else {
+                Ok(())
             }
         });
     }
@@ -212,8 +214,8 @@ impl EditGameView {
         let Some(glyph) = super::resolve_command::glyph_for_command(id) else {
             return;
         };
-        self.update_game(cx, |game| {
-            drop(game.apply(Edit::ToggleGlyph { node, glyph }));
+        self.update_result(cx, |game| {
+            game.apply(Edit::ToggleGlyph { node, glyph }).map(|_| ())
         });
     }
 

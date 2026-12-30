@@ -85,9 +85,7 @@ impl EditGameView {
             PlayChoice::NewMainLine
         };
         self.context_menu = None;
-        self.update_game(cx, |game| {
-            drop(game.play_move(mv, choice));
-        });
+        self.update_result(cx, |game| game.play_move(mv, choice).map(|_| ()));
     }
 
     fn toggle_drawn_shape(&mut self, input: ShapeInput, cx: &mut Context<Self>) {
@@ -103,11 +101,12 @@ impl EditGameView {
         };
         let mut shapes = node_shape_list(node);
         toggle_shape(&mut shapes, shape);
-        self.update_game(cx, |game| {
-            drop(game.apply(Edit::SetShapes {
+        self.update_result(cx, |game| {
+            game.apply(Edit::SetShapes {
                 node: node_id,
                 shapes: shapes.clone(),
-            }));
+            })
+            .map(|_| ())
         });
     }
 }

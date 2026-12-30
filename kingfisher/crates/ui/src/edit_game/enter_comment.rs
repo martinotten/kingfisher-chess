@@ -63,11 +63,12 @@ impl EditGameView {
         let text = edit.input.read(cx).text();
         if text != edit.initial {
             let node = edit.node;
-            self.update_game(cx, |game| {
-                drop(game.apply(Edit::SetComment {
+            self.update_result(cx, |game| {
+                game.apply(Edit::SetComment {
                     node,
                     text: text.clone(),
-                }));
+                })
+                .map(|_| ())
             });
         } else {
             cx.notify();

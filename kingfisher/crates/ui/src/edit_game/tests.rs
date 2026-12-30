@@ -808,6 +808,31 @@ async fn lower_player_sits_directly_under_the_board(cx: &mut TestAppContext) {
     let _ = fixture.game.borrow();
 }
 
+#[gpui::test]
+async fn rejected_edit_shows_message_and_can_be_dismissed(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.simulate_keystrokes("right");
+    let e4 = fixture.game.borrow().selected();
+    open_comment_with_text(visual, " lost");
+    drop(fixture.game.borrow_mut().apply(Edit::Delete(e4)));
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    visual.run_until_parked();
+    fixture
+        .view
+        .update(visual, |view, cx| view.finish_comment(cx));
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("edit-error").is_some());
+    let tree = a11y_tree(visual);
+    let text = serde_json::to_string(&tree).unwrap_or_default();
+    assert!(
+        text.contains("The move is no longer in the game."),
+        "{text}"
+    );
+    let dismiss = visual.debug_bounds("edit-error-dismiss").expect("dismiss");
+    visual.simulate_click(dismiss.center(), Modifiers::none());
+    assert!(visual.debug_bounds("edit-error").is_none());
+}
+
 fn variation_toggle_point(
     visual: &mut VisualTestContext,
     fixture: &Fixture,
