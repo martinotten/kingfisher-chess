@@ -114,16 +114,28 @@ impl RepertoireProgress {
     /// Keeps unchanged cards, drops removed cards and adds new cards due now.
     pub fn sync(&mut self, cards: &[Card], now: Timestamp) {
         self.ensure_day(now);
-        let current: BTreeSet<&PositionKey> = cards.iter().map(|card| &card.key).collect();
-        self.cards.retain(|key, _| current.contains(key));
+        let mut missing: Vec<&Card> = Vec::new();
+        let mut existing = 0_usize;
         for card in cards {
-            self.cards
-                .entry(card.key.clone())
-                .or_insert_with(|| CardProgress {
+            if self.cards.contains_key(&card.key) {
+                existing += 1;
+            } else {
+                missing.push(card);
+            }
+        }
+        if existing != self.cards.len() {
+            let current: BTreeSet<&PositionKey> = cards.iter().map(|card| &card.key).collect();
+            self.cards.retain(|key, _| current.contains(key));
+        }
+        for card in missing {
+            self.cards.insert(
+                card.key.clone(),
+                CardProgress {
                     review: new_card(now),
                     mistakes: 0,
                     reviews: 0,
-                });
+                },
+            );
         }
     }
 

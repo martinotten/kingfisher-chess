@@ -11,6 +11,8 @@ mod schedule_progress;
 #[cfg(test)]
 mod tests;
 
+pub use shakmaty::Color;
+
 pub use self::error::PracticeError;
 pub use self::find_gaps::{CoverageGap, CoverageReport};
 pub use self::open_repertoire::OpenedRepertoire;

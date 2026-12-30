@@ -174,8 +174,12 @@ impl PracticeSession {
         options: SessionOptions,
         now: Timestamp,
     ) -> Self {
-        progress.sync(repertoire.cards(), now);
-        let queue = build_queue(&repertoire, &progress, now, options.daily_new_limit);
+        let (mut queue, complete) =
+            scan_queue(&repertoire, &progress, now, options.daily_new_limit);
+        if !complete || progress.cards.len() != repertoire.cards().len() {
+            progress.sync(repertoire.cards(), now);
+            queue = build_queue(&repertoire, &progress, now, options.daily_new_limit);
+        }
         let mut session = Self {
             repertoire,
             progress,
@@ -429,23 +433,36 @@ fn build_queue(
     now: Timestamp,
     daily_limit: DailyLimit,
 ) -> VecDeque<PositionKey> {
+    scan_queue(repertoire, progress, now, daily_limit).0
+}
+
+fn scan_queue(
+    repertoire: &Repertoire,
+    progress: &RepertoireProgress,
+    now: Timestamp,
+    daily_limit: DailyLimit,
+) -> (VecDeque<PositionKey>, bool) {
+    let used = progress.new_cards_today(now) as usize;
+    let allowed = daily_limit.0.saturating_sub(used);
     let mut due = Vec::new();
-    let mut new = Vec::new();
+    let mut new = Vec::with_capacity(allowed.min(repertoire.cards().len()));
+    let mut complete = true;
     for (order, card) in repertoire.cards().iter().enumerate() {
         let Some(entry) = progress.cards.get(&card.key) else {
+            complete = false;
             continue;
         };
         if is_new(&entry.review) {
-            new.push(card.key.clone());
+            if new.len() < allowed {
+                new.push(card.key.clone());
+            }
         } else if is_due(&entry.review, now) {
             due.push((entry.review.due, order, card.key.clone()));
         }
     }
     due.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
-    let used = progress.new_cards_today(now) as usize;
-    let allowed = daily_limit.0.saturating_sub(used);
     let mut queue = VecDeque::new();
     queue.extend(due.into_iter().map(|(_, _, key)| key));
-    queue.extend(new.into_iter().take(allowed));
-    queue
+    queue.extend(new);
+    (queue, complete)
 }

@@ -278,3 +278,62 @@ fn collect_edges(tree: &GameTree, root_key: PositionKey) -> Vec<GameEdge> {
     }
     edges
 }
+
+#[cfg(test)]
+pub(super) fn synthetic_cards(count: usize) -> Repertoire {
+    let position = Chess::default();
+    let root_key = PositionKey::of(&position);
+    let mut repertoire = Repertoire {
+        color: Color::White,
+        nodes: BTreeMap::new(),
+        roots: vec![root_key.clone()],
+        cards: Vec::with_capacity(count),
+        card_index: BTreeMap::new(),
+    };
+    repertoire.nodes.insert(
+        root_key.clone(),
+        GraphNode {
+            position: position.clone(),
+            edges: Vec::new(),
+        },
+    );
+    for index in 0..count {
+        let key = PositionKey(format!("synthetic-{index}"));
+        let edge = Edge {
+            chess_move: Move::Normal {
+                role: shakmaty::Role::Pawn,
+                from: shakmaty::Square::A2,
+                capture: None,
+                to: shakmaty::Square::A3,
+                promotion: None,
+            },
+            san: "a3".into(),
+            child: root_key.clone(),
+        };
+        repertoire.nodes.insert(
+            key.clone(),
+            GraphNode {
+                position: position.clone(),
+                edges: vec![edge],
+            },
+        );
+        repertoire
+            .card_index
+            .insert(key.clone(), repertoire.cards.len());
+        repertoire.cards.push(Card {
+            key,
+            position: position.clone(),
+            expected: vec![ExpectedMove {
+                chess_move: Move::Normal {
+                    role: shakmaty::Role::Pawn,
+                    from: shakmaty::Square::A2,
+                    capture: None,
+                    to: shakmaty::Square::A3,
+                    promotion: None,
+                },
+                san: "a3".into(),
+            }],
+        });
+    }
+    repertoire
+}
