@@ -56,7 +56,7 @@ pub(super) fn scan_queue(
             due.push((entry.review.due, order, card.key.clone()));
         }
     }
-    due.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+    due.sort_by_key(|(due, order, _)| (*due, *order));
     let mut queue = VecDeque::new();
     queue.extend(due.into_iter().map(|(_, _, key)| key));
     queue.extend(new);
