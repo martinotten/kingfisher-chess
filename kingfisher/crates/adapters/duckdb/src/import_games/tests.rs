@@ -282,14 +282,14 @@ fn cancelling_during_the_sorting_phase_is_prompt() {
     let db = dir.path().join("sorting-cancel.duckdb");
     create_database(&db);
     let mut first = String::new();
-    for index in 0..40 {
+    for index in 0..400 {
         first.push_str(&format!("[Event \"A{index}\"]\n\n1. e4 *\n\n"));
     }
     let first_file = source(dir.path(), "first.pgn", &first);
     let mut events = Vec::new();
     import(&db, &[first_file], &Cancel::new(), &mut events).unwrap();
     let mut second = String::new();
-    for index in 0..40 {
+    for index in 0..400 {
         second.push_str(&format!("[Event \"B{index}\"]\n\n1. d4 *\n\n"));
     }
     let file = source(dir.path(), "second.pgn", &second);
@@ -326,7 +326,7 @@ fn cancelling_the_index_phase_keeps_all_games_and_a_repeat_completes_the_index()
     let db = dir.path().join("cancel-index.duckdb");
     create_database(&db);
     let mut text = String::new();
-    for index in 0..4 {
+    for index in 0..40 {
         text.push_str(&format!("[Event \"E{index}\"]\n\n1. e4 *\n\n"));
     }
     let file = source(dir.path(), "games.pgn", &text);
@@ -348,7 +348,7 @@ fn cancelling_the_index_phase_keeps_all_games_and_a_repeat_completes_the_index()
         on_event: &mut on_event,
     });
     assert_eq!(result, Err(ImportGamesError::Cancelled));
-    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM games;"), 4);
+    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM games;"), 40);
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM positions;"), 0);
     let outcome = open_database(&db).unwrap();
     assert_eq!(outcome.database().position_index_boundary().unwrap(), 0);
@@ -356,10 +356,10 @@ fn cancelling_the_index_phase_keeps_all_games_and_a_repeat_completes_the_index()
     let mut events = Vec::new();
     let summary = import(&db, &[file], &Cancel::new(), &mut events).unwrap();
     assert_eq!(summary.games, 0);
-    assert_eq!(summary.skipped_games, 4);
-    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM positions;"), 8);
+    assert_eq!(summary.skipped_games, 40);
+    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM positions;"), 80);
     let outcome = open_database(&db).unwrap();
-    assert_eq!(outcome.database().position_index_boundary().unwrap(), 4);
+    assert_eq!(outcome.database().position_index_boundary().unwrap(), 40);
 }
 
 #[test]
