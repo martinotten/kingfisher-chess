@@ -29,4 +29,4 @@ mod tests;
 pub use describe_game::{NO_MOVE_BYTE, StoredGame, StoredPosition};
 pub use error::StoreError;
 pub use load_game::{decode_stored_pgn, decode_tags};
-pub use save_game::{encode_parsed_tree, encode_pgn, encode_tree, position_hash};
+pub use save_game::{encode_parsed_tree, position_hash};

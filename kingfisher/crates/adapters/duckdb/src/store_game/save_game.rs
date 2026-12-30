@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use kingfisher_domain::game_tree::{
     GameTree, INITIAL_FEN, Node, NodeId, Outcome, StartPosition, Step,
 };
-use kingfisher_domain::parse_pgn::parse_game;
 use kingfisher_domain::write_pgn::{PgnOptions, write_pgn};
 use sha2::{Digest, Sha256};
 use shakmaty::zobrist::Zobrist64;
@@ -16,18 +15,6 @@ use super::encode_tags;
 use super::error::StoreError;
 use super::read_columns;
 use super::sort_moves;
-
-/// Parses one PGN game and encodes it for storage.
-pub fn encode_pgn(pgn: &str) -> Result<StoredGame, StoreError> {
-    let parsed = parse_game(pgn);
-    encode_parsed_tree(&parsed.tree)
-}
-
-/// Encodes an arbitrary tree by normalising it through PGN first.
-pub fn encode_tree(tree: &GameTree) -> Result<StoredGame, StoreError> {
-    let written = write_pgn(tree, PgnOptions::default());
-    encode_pgn(&written)
-}
 
 /// Encodes a tree that already came from [`parse_game`].
 pub fn encode_parsed_tree(tree: &GameTree) -> Result<StoredGame, StoreError> {

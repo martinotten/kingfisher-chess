@@ -5,10 +5,17 @@ use kingfisher_domain::write_pgn::{PgnOptions, write_pgn};
 use proptest::prelude::*;
 use shakmaty::{Chess, Move, Position, Square};
 
-use super::{
-    StoreError, decode_stored_pgn, decode_tags, encode_parsed_tree, encode_pgn, encode_tree,
-    position_hash,
-};
+use super::{StoreError, decode_stored_pgn, decode_tags, encode_parsed_tree, position_hash};
+
+fn encode_pgn(pgn: &str) -> Result<super::StoredGame, StoreError> {
+    let parsed = parse_game(pgn);
+    encode_parsed_tree(&parsed.tree)
+}
+
+fn encode_tree(tree: &GameTree) -> Result<super::StoredGame, StoreError> {
+    let written = write_pgn(tree, PgnOptions::default());
+    encode_pgn(&written)
+}
 
 const CASES: &str = include_str!("../../../../domain/tests/fixtures/cases.json");
 const CORPUS: &str = include_str!("../../../../domain/tests/fixtures/corpus.jsonl");
