@@ -246,6 +246,26 @@ fn more_than_a_quarter_new_positions_are_compacted_into_one_sorted_run() {
 }
 
 #[test]
+fn decoding_eight_megabytes_of_invalid_bytes_is_linear() {
+    use std::time::{Duration, Instant};
+    let bytes = vec![0xE0_u8; 8 * 1024 * 1024];
+    let mut decoder = super::open_source::TextDecoder::default();
+    let mut out = String::new();
+    let start = Instant::now();
+    for chunk in bytes.chunks(64 * 1024) {
+        decoder.push(chunk, &mut out);
+    }
+    decoder.finish(&mut out);
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "decoding took {elapsed:?}"
+    );
+    assert_eq!(out.chars().count(), bytes.len());
+    assert!(out.chars().all(|ch| ch == 'à'));
+}
+
+#[test]
 fn a_repeated_import_compacts_runs_left_by_an_interrupted_import() {
     let dir = tempdir().unwrap();
     let db = dir.path().join("interrupted.duckdb");

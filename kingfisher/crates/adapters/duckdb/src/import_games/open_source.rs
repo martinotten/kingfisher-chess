@@ -80,39 +80,22 @@ impl TextDecoder {
     pub(crate) fn push(&mut self, bytes: &[u8], out: &mut String) {
         let mut data = std::mem::take(&mut self.carry);
         data.extend_from_slice(bytes);
-        loop {
-            let error = match std::str::from_utf8(&data) {
+        let mut index = 0;
+        while index < data.len() {
+            let error = match std::str::from_utf8(slice_from(&data, index)) {
                 Ok(text) => {
                     out.push_str(text);
                     break;
                 }
                 Err(error) => error,
             };
-            let Some(next) = self.step_error(&data, &error, out) else {
-                break;
-            };
-            data = next;
+            let (next, carry) = decode_error(&data, index, &error, out);
+            if let Some(carry) = carry {
+                self.carry = carry;
+                return;
+            }
+            index = next;
         }
-    }
-
-    fn step_error(
-        &mut self,
-        data: &[u8],
-        error: &std::str::Utf8Error,
-        out: &mut String,
-    ) -> Option<Vec<u8>> {
-        let valid = error.valid_up_to();
-        push_valid(data, valid, out);
-        let Some(len) = error.error_len() else {
-            self.carry = data.get(valid..).unwrap_or_default().to_vec();
-            return None;
-        };
-        let end = valid.saturating_add(len);
-        if let Some(invalid) = data.get(valid..end) {
-            out.push_str(&decode_text(invalid));
-        }
-        let rest = data.get(end..).unwrap_or_default().to_vec();
-        if rest.is_empty() { None } else { Some(rest) }
     }
 
     pub(crate) fn finish(&mut self, out: &mut String) {
@@ -123,8 +106,56 @@ impl TextDecoder {
     }
 }
 
-fn push_valid(data: &[u8], valid: usize, out: &mut String) {
-    if let Some(prefix) = data.get(..valid)
+fn decode_error(
+    data: &[u8],
+    index: usize,
+    error: &std::str::Utf8Error,
+    out: &mut String,
+) -> (usize, Option<Vec<u8>>) {
+    let valid_end = index.saturating_add(error.valid_up_to());
+    push_valid(data, index, valid_end, out);
+    let Some(len) = error.error_len() else {
+        return (0, Some(data.get(valid_end..).unwrap_or_default().to_vec()));
+    };
+    let end = valid_end.saturating_add(len);
+    if let Some(invalid) = data.get(valid_end..end) {
+        push_invalid(invalid, out);
+    }
+    (end, None)
+}
+
+fn slice_from(data: &[u8], index: usize) -> &[u8] {
+    data.get(index..).unwrap_or_default()
+}
+
+fn push_invalid(invalid: &[u8], out: &mut String) {
+    if let [byte] = invalid {
+        out.push(decode_single_byte(*byte));
+    } else {
+        out.push_str(&decode_text(invalid));
+    }
+}
+
+/// The Windows-1252 mapping used by `decode_text`, without a String allocation.
+fn decode_single_byte(byte: u8) -> char {
+    const HIGH: [char; 32] = [
+        '\u{20ac}', '\u{0081}', '\u{201a}', '\u{0192}', '\u{201e}', '\u{2026}', '\u{2020}',
+        '\u{2021}', '\u{02c6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{008d}',
+        '\u{017d}', '\u{008f}', '\u{0090}', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}',
+        '\u{2022}', '\u{2013}', '\u{2014}', '\u{02dc}', '\u{2122}', '\u{0161}', '\u{203a}',
+        '\u{0153}', '\u{009d}', '\u{017e}', '\u{0178}',
+    ];
+    match byte {
+        0x80..=0x9f => HIGH
+            .get(usize::from(byte - 0x80))
+            .copied()
+            .unwrap_or('\u{fffd}'),
+        _ => char::from(byte),
+    }
+}
+
+fn push_valid(data: &[u8], start: usize, end: usize, out: &mut String) {
+    if let Some(prefix) = data.get(start..end)
         && let Ok(text) = std::str::from_utf8(prefix)
     {
         out.push_str(text);
