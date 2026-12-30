@@ -327,6 +327,7 @@ async fn board_moves_play_main_line_and_become_a_variation_when_needed(cx: &mut 
     visual.simulate_keystrokes("home");
     play_squares(visual, "e2", "e4");
     assert_eq!(select_path(&fixture), vec![0]);
+    assert_eq!(root_children(&fixture.game.borrow()).len(), 2);
     assert!(
         fixture
             .events
@@ -2161,4 +2162,152 @@ async fn selected_move_cell_is_the_only_selected_move_button(cx: &mut TestAppCon
     };
     assert_eq!(selected_for("Move 1. e4"), Some(Some(true)));
     assert_eq!(selected_for("Move e5"), Some(Some(false)));
+}
+
+#[gpui::test]
+async fn splice_changed_rows_rejects_only_unchanged_ranges(cx: &mut TestAppContext) {
+    use super::build_notation_rows::NotationRow;
+    use kingfisher_domain::game_tree::Outcome;
+    let (fixture, visual) = open(cx, "1. e4 *");
+    let row = |outcome| NotationRow {
+        kind: RowKind::Result(outcome),
+        depth: 0,
+        node: None,
+        collapsed: false,
+    };
+    let old = vec![
+        row(Outcome::WhiteWins),
+        row(Outcome::Draw),
+        row(Outcome::BlackWins),
+    ];
+    let same = old.clone();
+    let deleted = vec![row(Outcome::WhiteWins), row(Outcome::BlackWins)];
+    fixture.view.update(visual, |view, _| {
+        view.rows = old;
+        view.list_state.reset(3);
+        assert!(!view.splice_changed_rows(&same));
+        assert!(view.splice_changed_rows(&deleted));
+        assert_eq!(view.list_state.item_count(), 2);
+    });
+}
+
+#[gpui::test]
+async fn context_menu_marks_only_the_active_choice_and_hides_empty_keys(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let c5 = node_named(&fixture.game.borrow(), "c5");
+    let c5_row = row_of_node(&fixture, visual, c5);
+    right_click_row(visual, c5_row);
+    draw(visual);
+    assert!(visual.debug_bounds("edit-menu-key-delete").is_some());
+    assert!(visual.debug_bounds("edit-menu-key-promote").is_none());
+    let selected = |visual: &mut VisualTestContext, label: &str| {
+        let tree = a11y_tree(visual);
+        let nodes = tree
+            .get("nodes")
+            .and_then(serde_json::Value::as_object)
+            .expect("nodes");
+        nodes.values().find_map(|node| {
+            let aria = node.get("aria")?;
+            (aria.get("label").and_then(serde_json::Value::as_str) == Some(label))
+                .then(|| aria.get("selected").and_then(serde_json::Value::as_bool))
+                .flatten()
+        })
+    };
+    assert_eq!(selected(visual, "Promote"), Some(true));
+    assert_eq!(selected(visual, "Delete from here"), Some(false));
+    visual.simulate_keystrokes("down");
+    draw(visual);
+    assert_eq!(selected(visual, "Promote"), Some(false));
+    assert_eq!(selected(visual, "Make main line"), Some(true));
+}
+
+#[gpui::test]
+async fn notation_rows_indent_by_depth_and_report_collapsed_state(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    draw(visual);
+    let (row_index, depth, node) = fixture.view.read_with(visual, |view, _| {
+        view.rows
+            .iter()
+            .enumerate()
+            .find_map(|(index, row)| {
+                (matches!(row.kind, RowKind::VariationStart)).then_some((
+                    index,
+                    row.depth,
+                    row.node.expect("node"),
+                ))
+            })
+            .expect("variation row")
+    });
+    let row = visual
+        .debug_bounds(leak_id(format!("edit-notation-row-{row_index}")))
+        .expect("row bounds");
+    let toggle = visual
+        .debug_bounds(leak_id(format!("edit-variation-toggle-{node}")))
+        .expect("toggle bounds");
+    let expected = 8.0 + depth as f32 * 16.0;
+    assert!(
+        (f32::from(toggle.origin.x - row.origin.x) - expected).abs() < 0.5,
+        "indent {} expected {expected}",
+        f32::from(toggle.origin.x - row.origin.x)
+    );
+    let expanded_for = |visual: &mut VisualTestContext, label: &str| {
+        let tree = a11y_tree(visual);
+        let nodes = tree
+            .get("nodes")
+            .and_then(serde_json::Value::as_object)
+            .expect("nodes");
+        nodes.values().find_map(|node| {
+            let aria = node.get("aria")?;
+            (aria.get("label").and_then(serde_json::Value::as_str) == Some(label))
+                .then(|| aria.get("expanded").and_then(serde_json::Value::as_bool))
+                .flatten()
+        })
+    };
+    assert_eq!(expanded_for(visual, "Collapse variation"), Some(true));
+    visual.simulate_click(toggle.center(), Modifiers::none());
+    draw(visual);
+    assert_eq!(expanded_for(visual, "Expand variation"), Some(false));
+}
+
+#[gpui::test]
+async fn start_position_change_with_same_selection_reports_position_event(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. e4 *");
+    reload_path(&fixture, visual, &[]);
+    fixture.events.borrow_mut().clear();
+    fixture.view.update(visual, |view, cx| {
+        view.update_game(cx, |game| {
+            game.replace_start_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
+                .expect("valid start");
+        });
+    });
+    let events = fixture.events.borrow().clone();
+    assert!(
+        events.contains(&EditGameEvent::ContentChanged),
+        "{events:?}"
+    );
+    assert!(
+        events.contains(&EditGameEvent::PositionChanged),
+        "{events:?}"
+    );
+}
+
+#[gpui::test]
+async fn content_change_above_keeps_the_selected_row_on_screen(cx: &mut TestAppContext) {
+    let pgn = cyclic_game(40).replacen("1. Nf3 Nf6 ", "1. Nf3 Nf6 (1... d5 2. d4) ", 1);
+    let (fixture, visual) = open(cx, &pgn);
+    resize_to_window(visual);
+    reload_path(&fixture, visual, &[0; 12]);
+    scroll_selected_mid_list(&fixture, visual, 4);
+    let selected = fixture.game.borrow().selected();
+    let before = selected_row_bounds(&fixture, visual);
+    let variation = node_named(&fixture.game.borrow(), "d5");
+    fixture.view.update(visual, |view, cx| {
+        view.update_game(cx, |game| {
+            game.delete(variation).expect("delete variation");
+        });
+    });
+    settle(visual);
+    assert_eq!(fixture.game.borrow().selected(), selected);
+    let after = selected_row_bounds(&fixture, visual);
+    assert_eq!(after, before);
 }

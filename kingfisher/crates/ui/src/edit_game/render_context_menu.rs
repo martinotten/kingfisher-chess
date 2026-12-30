@@ -1,6 +1,9 @@
 //! The move context menu with mouse and keyboard activation.
 
-use gpui::{Context, Div, KeyDownEvent, MouseButton, Role, Stateful, Window, div, prelude::*, px};
+use gpui::{
+    Context, Div, KeyDownEvent, MouseButton, Role, SharedString, Stateful, Window, div, prelude::*,
+    px,
+};
 
 use super::{CommandId, ContextMenu, ContextMenuRequest, EditGameView};
 use crate::apply_theme::Theme;
@@ -168,6 +171,7 @@ impl EditGameView {
             .debug_selector(move || debug_id)
             .role(Role::MenuItem)
             .aria_label(label)
+            .aria_selected(shape.active)
             .tab_index(0)
             .flex()
             .items_center()
@@ -187,8 +191,11 @@ impl EditGameView {
             }))
             .child(div().min_w_0().truncate().child(label))
             .when(!key.is_empty(), |item| {
+                let key_id = format!("edit-menu-key-{slug}");
                 item.child(
                     div()
+                        .id(SharedString::from(key_id.clone()))
+                        .debug_selector(move || key_id)
                         .flex_none()
                         .text_color(theme.palette.muted_text)
                         .child(key),

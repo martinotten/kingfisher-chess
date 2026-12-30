@@ -1185,6 +1185,19 @@ async fn eval_bar_exposes_and_clears_the_current_score(cx: &mut TestAppContext) 
         view.read_with(visual, |root, cx| root.bar.read(cx).score()),
         Some(Score::Centipawns(200))
     );
+    assert_eq!(
+        view.read_with(visual, |root, cx| root.bar.read(cx).orientation()),
+        Orientation::WhiteBottom
+    );
+    view.update(visual, |root, cx| {
+        root.bar.update(cx, |bar, cx| {
+            bar.set_orientation(Orientation::BlackBottom, cx)
+        });
+    });
+    assert_eq!(
+        view.read_with(visual, |root, cx| root.bar.read(cx).orientation()),
+        Orientation::BlackBottom
+    );
     view.update(visual, |root, cx| {
         root.bar.update(cx, |bar, cx| bar.set_score(None, cx));
     });

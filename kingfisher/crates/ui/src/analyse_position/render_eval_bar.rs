@@ -44,6 +44,11 @@ impl EvalBar {
         self.score
     }
 
+    /// The orientation the bar follows.
+    pub fn orientation(&self) -> Orientation {
+        self.orientation
+    }
+
     /// White's share of the bar from 0 to 100.
     pub fn white_percent(&self) -> f32 {
         self.score
@@ -75,8 +80,10 @@ fn eval_texts(language: Language, score: Option<Score>) -> EvalTexts {
     }
 }
 
-fn section(height: f32, background: gpui::Rgba) -> impl IntoElement {
+fn section(id: &'static str, height: f32, background: gpui::Rgba) -> impl IntoElement {
     div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
         .w_full()
         .flex_none()
         .h(relative(height.clamp(0.0, 1.0)))
@@ -124,9 +131,15 @@ fn fill_bar(bar: Stateful<Div>, value: f32, style: BarStyle) -> Stateful<Div> {
     let light = theme.palette.board_light;
     let dark = theme.palette.board_dark;
     let (top, bottom) = if top_is_white {
-        (section(white, light), section(1.0 - white, dark))
+        (
+            section("eval-fill-top", white, light),
+            section("eval-fill-bottom", 1.0 - white, dark),
+        )
     } else {
-        (section(1.0 - white, dark), section(white, light))
+        (
+            section("eval-fill-top", 1.0 - white, dark),
+            section("eval-fill-bottom", white, light),
+        )
     };
     bar.child(top).child(bottom).child(
         div()
@@ -168,5 +181,74 @@ impl Render for EvalBar {
             animation,
             move |bar, value| fill_bar(bar, value, style),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext, div, px};
+
+    use super::*;
+    use crate::apply_theme::ThemeSettings;
+
+    struct FillRoot {
+        value: f32,
+        orientation: Orientation,
+    }
+
+    impl Render for FillRoot {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let style = BarStyle {
+                theme: Theme::current(cx),
+                orientation: self.orientation,
+                label: "0.0".to_owned(),
+            };
+            let bar = div()
+                .id("fill-bar")
+                .w(px(40.0))
+                .h(px(200.0))
+                .flex()
+                .flex_col();
+            fill_bar(bar, self.value, style)
+        }
+    }
+
+    fn fill_heights(visual: &mut VisualTestContext) -> (f32, f32) {
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.refresh();
+        });
+        visual.run_until_parked();
+        let top = visual.debug_bounds("eval-fill-top").expect("top");
+        let bottom = visual.debug_bounds("eval-fill-bottom").expect("bottom");
+        (f32::from(top.size.height), f32::from(bottom.size.height))
+    }
+
+    #[gpui::test]
+    async fn fill_bar_splits_exactly_by_value_and_orientation(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::apply_theme::apply_theme(cx, ThemeSettings::default(), false);
+        });
+        let (root, visual) = cx.add_window_view(|_, _| FillRoot {
+            value: 75.0,
+            orientation: Orientation::WhiteBottom,
+        });
+        let (top, bottom) = fill_heights(visual);
+        assert!((top - 50.0).abs() < 0.01, "top {top}");
+        assert!((bottom - 150.0).abs() < 0.01, "bottom {bottom}");
+        root.update(visual, |root, cx| {
+            root.orientation = Orientation::BlackBottom;
+            cx.notify();
+        });
+        let (top, bottom) = fill_heights(visual);
+        assert!((top - 150.0).abs() < 0.01, "top {top}");
+        assert!((bottom - 50.0).abs() < 0.01, "bottom {bottom}");
+        root.update(visual, |root, cx| {
+            root.value = 40.0;
+            cx.notify();
+        });
+        let (top, bottom) = fill_heights(visual);
+        assert!((top - 80.0).abs() < 0.01, "top {top}");
+        assert!((bottom - 120.0).abs() < 0.01, "bottom {bottom}");
     }
 }

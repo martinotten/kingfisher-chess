@@ -254,7 +254,9 @@ impl EditGameView {
         } else {
             false
         };
-        if !rebuilt && selected_changed {
+        if rebuilt {
+            // Rebuilding rows already schedules reveal or keeps the old offset.
+        } else if selected_changed {
             self.scroll_selected_if_needed();
         }
         self.sync_board(cx);

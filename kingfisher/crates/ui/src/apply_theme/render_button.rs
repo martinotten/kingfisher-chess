@@ -101,7 +101,7 @@ fn style_button(shape: ButtonShape, disabled_label: &'static str) -> Stateful<Di
     } else {
         theme.spacing.md
     };
-    div()
+    let button = div()
         .id(shape.id)
         .debug_selector(move || debug_id)
         .role(Role::Button)
@@ -119,20 +119,19 @@ fn style_button(shape: ButtonShape, disabled_label: &'static str) -> Stateful<Di
         .text_color(colors.text)
         .text_size(px(theme.text.md))
         .tab_index(0)
-        .focus(focus_ring(theme))
-        .when(disabled, |button| {
-            button
-                .bg(theme.palette.panel)
-                .border_color(theme.palette.panel)
-                .text_color(theme.palette.muted_text)
-                .aria_description(disabled_label)
-        })
-        .when(!disabled, |button| {
-            button
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover).border_color(hover))
-        })
-        .child(shape.body)
+        .focus(focus_ring(theme));
+    let button = if disabled {
+        button
+            .bg(theme.palette.panel)
+            .border_color(theme.palette.panel)
+            .text_color(theme.palette.muted_text)
+            .aria_description(disabled_label)
+    } else {
+        button
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover).border_color(hover))
+    };
+    button.child(shape.body)
 }
 
 fn attach_handler(element: Stateful<Div>, handler: Option<ClickHandler>) -> Stateful<Div> {
