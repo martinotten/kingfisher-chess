@@ -104,7 +104,7 @@ impl Editor {
 | `analyse_position` | flow | Live analysis per tab, several engines and lines. |
 | `review_game` | flow | Whole-game report. |
 | `install_engine` | flow | Engine list, detection of options, catalogue download. |
-| `create_database`, `import_games`, `find_games`, `explore_position`, `compare_players`, `export_games`, `clean_database` | flows | Game databases. |
+| `create_database`, `import_games`, `import_old_database`, `find_games`, `explore_position`, `compare_players`, `export_games`, `clean_database` | flows | Game databases. |
 | `practice_openings` | flow | Repertoire training. |
 | `solve_puzzles` | flow | Puzzle databases and sessions. |
 | `play_engine` | flow | Games against engines or on one board, clocks, takeback, opening book. |
@@ -142,6 +142,21 @@ pub trait ChoiceStore: Send + Sync { fn read(&self, key: &str) -> Option<String>
 pub struct Choice<T>;  // key + validation: Choice::new("save_game.auto_save", |v: &T| bool)
 ```
 
+### Opening, editing and saving a game
+
+- A file on disk is `FileText`: decoded text plus what is needed to write it back byte for byte
+  (encoding, byte order mark, line ending, `FileStamp`). Only the bytes of the changed game change.
+- A tab holds an `EditedGame`: the `Editor`, where the game came from (`GameOrigin`: nothing yet, a
+  file and the game's place in it, a database game) and the `Revision` that was last saved. "Unsaved"
+  is `editor.revision() != saved revision` and nothing else.
+- `save_game` decides (what to write, whether to ask) and gives a finished `SavePlan` to its port. The
+  port never decides. A foreign change, a read-only file or a character the encoding cannot hold is an
+  answer the user can react to, never a silent overwrite.
+- Auto-save and manual save run through the same queue per file, so that two tabs with games of one
+  file never overwrite each other.
+- `arrange_tabs` owns `TabContent` and never looks into it. `restore_session` stores for every tab what
+  is needed to continue, including unsaved changes as PGN, and writes atomically.
+
 ### `run_engine`
 
 ```rust
@@ -163,9 +178,29 @@ yields `EngineError::Silent`. Dropping a session kills the process and its child
 | --- | --- |
 | `engine` | `run_engine` |
 | `files` | `write_atomically` (shared), `remember_choice`, `open_game`, `save_game`, `browse_files`, `restore_session`, `practice_openings`, `play_engine` (opening books), `install_engine` |
-| `duckdb` | `open_database` (shared), then one module per database flow and `solve_puzzles` |
+| `duckdb` | `open_database` (shared), `store_game` (shared: a game read back equals the game written), then one module per database flow and `solve_puzzles` |
 | `network` | `allow_network` (the only HTTP client), `connect_account`, `explore_online`, `probe_tablebase`, `install_engine`, `check_update` |
 | `sound` | `play_sound` |
+
+### Database format
+
+One DuckDB file per database, without any loadable extension. The format has a version number; a newer
+one opens read-only with a message, it is never rewritten.
+
+- `games`: one row per game. Columns for what people filter and sort by (players, ratings, titles,
+  event, site, round, date, result, time control, ply count), `start_fen` for non-standard starts,
+  `moves` (main line, one byte per move: index into the ordered legal moves), `tags` (every tag as
+  written, in order) and `movetext` only if the game has more than a plain main line. PGN -> database
+  -> PGN keeps everything `parse_pgn` keeps. Partial dates such as `2024.??.??` stay as written and
+  sort sensibly.
+- `positions`: one row per game and distinct position: truncated Zobrist hash, game, next move. Sorted
+  by hash inside each import, so that a lookup reads few blocks. An exact position is answered from
+  here. Partial positions and material patterns replay `moves` in parallel in Rust.
+- Imports are one transaction per batch, cancellable; after a crash the database is as after the last
+  finished batch and a repeated import does not duplicate the games of finished batches.
+
+Old databases (SQLite and DuckDB with AIX encoded moves) are read by `import_old_database` only. It
+opens them read-only and writes a new file.
 
 `write_atomically`: a file is completely old or completely new. Writes to a temporary file in the same
 folder, syncs, keeps the permissions, follows symbolic links, renames. A `FileStamp` (size, time,

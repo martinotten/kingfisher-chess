@@ -1,0 +1,285 @@
+use crate::game_tree::{Outcome, StartPosition, Tag};
+
+/// Header information read before the movetext.
+pub(super) struct Header {
+    pub(super) tags: Vec<Tag>,
+    pub(super) start: StartPosition,
+    pub(super) outcome: Outcome,
+    pub(super) movetext_start: usize,
+    pub(super) line_start: bool,
+    pub(super) leading_escapes: String,
+    pub(super) failure: Option<HeaderFailure>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HeaderFailure {
+    InvalidFen { offset: usize },
+    UnsupportedVariant { offset: usize },
+}
+
+pub(super) fn read_header(text: &str) -> Header {
+    let mut state = HeaderState::default();
+    let mut line_blank = true;
+    while let Some(ch) = char_at(text, state.pos) {
+        if ch.is_whitespace() {
+            line_blank = update_blank(line_blank, ch);
+            state.pos += ch.len_utf8();
+            continue;
+        }
+        if !line_blank {
+            break;
+        }
+        if ch == '%' {
+            state.visit_escape(text);
+            line_blank = true;
+            continue;
+        }
+        if ch == '[' && state.visit_tag(text) {
+            line_blank = false;
+            continue;
+        }
+        break;
+    }
+    state.finish(line_blank)
+}
+
+#[derive(Default)]
+struct HeaderState {
+    tags: Vec<Tag>,
+    fen: Option<(String, usize)>,
+    variant: Option<(String, usize)>,
+    pos: usize,
+    leading_escapes: String,
+}
+
+impl HeaderState {
+    fn visit_escape(&mut self, text: &str) {
+        let end = line_end_after(text, self.pos);
+        self.leading_escapes.push_str(slice(text, self.pos, end));
+        self.pos = end;
+    }
+
+    fn visit_tag(&mut self, text: &str) -> bool {
+        let Some(parsed) = parse_tag(text, self.pos) else {
+            return false;
+        };
+        let tag = parsed.tag;
+        if tag.name == "FEN" && self.fen.is_none() {
+            self.fen = Some((tag.value.clone(), parsed.value_start));
+        }
+        if tag.name == "Variant" && self.variant.is_none() {
+            self.variant = Some((tag.value.clone(), parsed.value_start));
+        }
+        self.tags.push(tag);
+        self.pos = parsed.end;
+        true
+    }
+
+    fn finish(self, line_start: bool) -> Header {
+        let start_result = build_start(self.fen.as_ref(), self.variant.as_ref());
+        let (start, failure) = match start_result {
+            Ok(start) => (start, None),
+            Err(failure) => (fallback_start(self.variant.as_ref()), Some(failure)),
+        };
+        let mut tags = self.tags;
+        start.ensure_tags(&mut tags);
+        let outcome = tags
+            .iter()
+            .find(|tag| tag.name == "Result")
+            .and_then(|tag| Outcome::from_token(tag.value.trim()))
+            .unwrap_or(Outcome::Unknown);
+        Header {
+            tags,
+            start,
+            outcome,
+            movetext_start: self.pos,
+            line_start,
+            leading_escapes: self.leading_escapes,
+            failure,
+        }
+    }
+}
+
+fn update_blank(line_blank: bool, ch: char) -> bool {
+    if ch == '\n' {
+        true
+    } else {
+        line_blank && ch.is_whitespace()
+    }
+}
+
+fn build_start(
+    fen: Option<&(String, usize)>,
+    variant: Option<&(String, usize)>,
+) -> Result<StartPosition, HeaderFailure> {
+    if let Some((name, offset)) = variant
+        && !is_supported_variant(name)
+    {
+        return Err(HeaderFailure::UnsupportedVariant { offset: *offset });
+    }
+    let mode = if variant.is_some_and(|(name, _)| is_chess960(name)) {
+        Some(shakmaty::CastlingMode::Chess960)
+    } else {
+        None
+    };
+    match fen {
+        Some((value, offset)) => match mode {
+            Some(mode) => StartPosition::from_fen_with_mode(value, mode)
+                .map_err(|_| HeaderFailure::InvalidFen { offset: *offset }),
+            None => StartPosition::from_fen(value)
+                .map_err(|_| HeaderFailure::InvalidFen { offset: *offset }),
+        },
+        None => match mode {
+            Some(mode) => StartPosition::from_fen_with_mode(crate::game_tree::INITIAL_FEN, mode)
+                .map_err(|_| HeaderFailure::InvalidFen { offset: 0 }),
+            None => Ok(StartPosition::standard()),
+        },
+    }
+}
+
+fn fallback_start(variant: Option<&(String, usize)>) -> StartPosition {
+    let mode = variant
+        .filter(|(name, _)| is_chess960(name))
+        .map_or(shakmaty::CastlingMode::Standard, |_| {
+            shakmaty::CastlingMode::Chess960
+        });
+    StartPosition::from_fen_with_mode(crate::game_tree::INITIAL_FEN, mode)
+        .unwrap_or_else(|_| StartPosition::standard())
+}
+
+fn is_chess960(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "chess960" | "fischerandom" | "fischerrandom" | "fischer random" | "fischer-random"
+    )
+}
+
+fn is_supported_variant(name: &str) -> bool {
+    let lowered = name.trim().to_ascii_lowercase();
+    lowered.is_empty()
+        || matches!(
+            lowered.as_str(),
+            "standard"
+                | "chess"
+                | "chess960"
+                | "fischerandom"
+                | "fischerrandom"
+                | "fischer random"
+                | "fischer-random"
+        )
+}
+
+pub(super) struct ParsedTag {
+    pub(super) tag: Tag,
+    pub(super) value_start: usize,
+    pub(super) end: usize,
+}
+
+pub(super) fn parse_tag(text: &str, start: usize) -> Option<ParsedTag> {
+    if char_at(text, start) != Some('[') {
+        return None;
+    }
+    let mut pos = start + 1;
+    pos = skip_spaces(text, pos);
+    let name_start = pos;
+    while let Some(ch) = char_at(text, pos) {
+        if ch.is_whitespace() || ch == '"' || ch == ']' {
+            break;
+        }
+        pos += ch.len_utf8();
+    }
+    let name = slice(text, name_start, pos).to_string();
+    if name.is_empty() {
+        return None;
+    }
+    pos = skip_spaces(text, pos);
+    if char_at(text, pos) != Some('"') {
+        return None;
+    }
+    pos += 1;
+    let value_start = pos;
+    let (value, after_value) = read_tag_value(text, pos);
+    pos = after_value;
+    while let Some(ch) = char_at(text, pos) {
+        if ch == ']' {
+            pos += 1;
+            break;
+        }
+        if ch == '\n' || ch == '\r' {
+            break;
+        }
+        pos += ch.len_utf8();
+    }
+    Some(ParsedTag {
+        tag: Tag::new(name, value),
+        value_start,
+        end: pos,
+    })
+}
+
+fn read_tag_value(text: &str, mut pos: usize) -> (String, usize) {
+    let mut value = String::new();
+    while let Some(ch) = char_at(text, pos) {
+        if ch == '\n' || ch == '\r' {
+            break;
+        }
+        if ch == '"' {
+            return (value, pos + 1);
+        }
+        if ch == '\\' {
+            pos += 1;
+            match char_at(text, pos) {
+                Some('"') => value.push('"'),
+                Some('\\') => value.push('\\'),
+                Some('n') => value.push('\n'),
+                Some('r') => value.push('\r'),
+                Some(other) => {
+                    value.push('\\');
+                    value.push(other);
+                }
+                None => value.push('\\'),
+            }
+            pos += char_len(text, pos);
+            continue;
+        }
+        value.push(ch);
+        pos += ch.len_utf8();
+    }
+    (value, pos)
+}
+
+fn skip_spaces(text: &str, mut pos: usize) -> usize {
+    while let Some(ch) = char_at(text, pos) {
+        if ch != ' ' && ch != '\t' {
+            break;
+        }
+        pos += ch.len_utf8();
+    }
+    pos
+}
+
+fn line_end_after(text: &str, start: usize) -> usize {
+    let mut pos = start;
+    while let Some(ch) = char_at(text, pos) {
+        pos += ch.len_utf8();
+        if ch == '\n' {
+            break;
+        }
+    }
+    pos
+}
+
+fn char_len(text: &str, pos: usize) -> usize {
+    char_at(text, pos).map_or(0, char::len_utf8)
+}
+
+fn char_at(text: &str, pos: usize) -> Option<char> {
+    text.get(pos..)?.chars().next()
+}
+
+fn slice(text: &str, start: usize, end: usize) -> &str {
+    text.get(start..end).unwrap_or("")
+}
+
+#[cfg(test)]
+mod tests;

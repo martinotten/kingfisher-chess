@@ -1,5 +1,4 @@
-# Register of shared modules and composers. Both lists are empty while the
-# workspace has no flow modules yet. Entries look like this:
+# Register of shared modules and composers. Entries look like this:
 #
 # [[shared]]
 # module = "app::run_jobs"                    # <crate short name>::<top-level module>
@@ -11,18 +10,24 @@
 # reason = "The settings page brings the flows' own settings together."
 
 verbs = [
+    "allow",
     "analyse",
     "apply",
+    "arrange",
+    "browse",
     "build",
     "calculate",
     "cancel",
     "capture",
     "check",
     "choose",
+    "clean",
     "click",
     "close",
     "collect",
+    "compare",
     "compute",
+    "connect",
     "convert",
     "copy",
     "count",
@@ -34,7 +39,9 @@ verbs = [
     "draw",
     "edit",
     "encode",
+    "enter",
     "evaluate",
+    "explore",
     "export",
     "fetch",
     "filter",
@@ -56,25 +63,30 @@ verbs = [
     "lock",
     "mark",
     "move",
+    "name",
     "navigate",
     "observe",
     "open",
     "parse",
     "pick",
     "play",
+    "practice",
     "press",
     "preview",
     "print",
+    "probe",
     "publish",
     "query",
     "quit",
+    "rate",
     "read",
     "record",
     "refresh",
     "reload",
+    "remember",
     "remove",
-    "render",
     "rename",
+    "render",
     "replay",
     "report",
     "request",
@@ -83,6 +95,7 @@ verbs = [
     "restart",
     "restore",
     "resume",
+    "review",
     "run",
     "save",
     "scan",
@@ -92,6 +105,7 @@ verbs = [
     "send",
     "show",
     "shuffle",
+    "solve",
     "sort",
     "spawn",
     "split",
@@ -139,3 +153,13 @@ forbidden = [
 ]
 
 roles = ["port", "error", "tests"]
+
+[[shared]]
+module = "domain::game_tree"
+rule = "Every node is reachable from its parent and holds the position after its move."
+users = ["domain::edit_tree", "domain::parse_pgn", "domain::write_pgn"]
+
+[[shared]]
+module = "app::run_jobs"
+rule = "A result counts only for the run that asked for it."
+users = ["app::run_engine", "engine::run_engine"]

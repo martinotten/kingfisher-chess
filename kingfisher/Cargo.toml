@@ -39,6 +39,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 shakmaty = "0.30"
 proptest = "1"
+process-wrap = { version = "11.1", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop", "creation-flags"] }
 syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
 thiserror = "2"
