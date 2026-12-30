@@ -71,7 +71,16 @@ impl<'a> BatchWriter<'a> {
                 |row| row.get(0),
             )
             .map_err(|error| map_database_error(database, &error))?;
-        let next_id = next_game_id(max_id)?;
+        let stored_highest =
+            store_schema::read_counter(connection, store_schema::HIGHEST_GAME_ID_KEY)
+                .map_err(|error| map_database_error(database, &error))?;
+        let indexed_through =
+            store_schema::read_counter(connection, store_schema::POSITIONS_THROUGH_KEY)
+                .map_err(|error| map_database_error(database, &error))?;
+        let highest = max_id
+            .max(i64::from(stored_highest))
+            .max(i64::from(indexed_through));
+        let next_id = next_game_id(highest)?;
         let known_fingerprints = load_fingerprints(connection, database)?;
         Ok(Self {
             connection,
@@ -108,9 +117,18 @@ impl<'a> BatchWriter<'a> {
         self.connection
             .execute_batch("BEGIN TRANSACTION;")
             .map_err(|error| map_database_error(self.database, &error))?;
-        let result = self
-            .append_games(&accepted, cancel)
-            .and_then(|next_id| self.commit().map(|()| next_id));
+        let result = self.append_games(&accepted, cancel).and_then(|next_id| {
+            let highest = next_id
+                .checked_sub(1)
+                .ok_or_else(|| ImportGamesError::DatabaseFailed("game id overflow".to_owned()))?;
+            store_schema::write_info(
+                self.connection,
+                store_schema::HIGHEST_GAME_ID_KEY,
+                &highest.to_string(),
+            )
+            .map_err(|error| map_database_error(self.database, &error))?;
+            self.commit().map(|()| next_id)
+        });
         match result {
             Ok(next_id) => {
                 self.next_id = next_id;
@@ -402,7 +420,10 @@ mod tests {
         let bad_columns = dir.path().join("bad-columns.duckdb");
         let partial = Connection::open(&bad_columns).unwrap();
         partial
-            .execute_batch("CREATE TABLE games (id UINTEGER, fingerprint UBIGINT);")
+            .execute_batch(
+                "CREATE TABLE db_info (name VARCHAR PRIMARY KEY, value VARCHAR NOT NULL);
+                 CREATE TABLE games (id UINTEGER, fingerprint UBIGINT);",
+            )
             .unwrap();
         let mut writer = BatchWriter::new(&partial, &bad_columns).unwrap();
         let game = prepared("[White \"A\"]\n\n1. e4 *", 1);

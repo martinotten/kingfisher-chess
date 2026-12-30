@@ -292,17 +292,130 @@ fn fingerprints_cover_all_content() {
 }
 
 #[test]
-fn the_plain_fast_path_matches_the_tree_encoding() {
+fn the_plain_fast_path_matches_the_tree_encoding_on_corpus_and_mutations() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
     let mut fast_count = 0;
+    let mut compared = 0;
     for text in fixture_pgns().into_iter().chain(corpus_pgns()) {
-        let Some(fast) = super::encode_plain_pgn(&text).unwrap() else {
-            continue;
-        };
-        fast_count += 1;
-        let full = encode_pgn(&text).unwrap();
-        assert_eq!(fast, full);
+        check_fast_path(&text, &mut fast_count, &mut compared);
+        for _ in 0..2 {
+            let mutated = mutate_game(&text, &mut seed);
+            check_fast_path(&mutated, &mut fast_count, &mut compared);
+        }
     }
-    assert!(fast_count > 0);
+    assert!(compared > 700, "only {compared} games compared");
+    assert!(fast_count > 0, "no corpus game took the fast path");
+}
+
+fn check_fast_path(text: &str, fast_count: &mut usize, compared: &mut usize) {
+    *compared += 1;
+    let Some(fast) = super::encode_plain_pgn(text).unwrap() else {
+        return;
+    };
+    *fast_count += 1;
+    let parsed = parse_game(text);
+    assert!(parsed.notes.is_empty(), "fast path dropped notes: {text}");
+    let full = super::encode_parsed_tree(&parsed.tree).unwrap();
+    assert_eq!(fast, full, "fast path differs for:\n{text}");
+}
+
+const MUTATION_TOKENS: &[&str] = &[
+    " ",
+    "\n",
+    "\r\n",
+    "\t",
+    "\u{a0}",
+    "e.p.",
+    "0-0",
+    "O-O-O",
+    "0-0-0",
+    "1-0",
+    "0-1",
+    "1/2-1/2",
+    "*",
+    "e4",
+    "exd5",
+    "dxe8=Q",
+    "e8Q",
+    "N1f3",
+    "Ngf3",
+    "--",
+    "Z0",
+    "..",
+    "...",
+    "1.",
+    "1.e4",
+    "!",
+    "?!",
+    "+",
+    "#",
+    "=",
+    "+-",
+    "N",
+    "$1",
+    "{x}",
+    "(e4)",
+    ";c\n",
+    "%esc\n",
+    "[A \"b\"]",
+    "\\",
+    "\"",
+    "'",
+    "ä",
+    "½-½",
+    "/",
+    "e2e4",
+    "e7e8q",
+    "ed",
+    "Qh4xe1",
+    "P",
+    "Pe4",
+    "e4+",
+    "e4#",
+    "e4++",
+    "]",
+    "[",
+    "\u{feff}",
+    "0",
+    "\u{0b}",
+    "\u{0c}",
+    "\u{85}",
+];
+
+fn mutate_game(text: &str, seed: &mut u64) -> String {
+    let mut mutated = text.to_owned();
+    let edits = 1 + (next_random(seed) % 2) as usize;
+    for _ in 0..edits {
+        apply_mutation(&mut mutated, seed);
+    }
+    mutated
+}
+
+fn apply_mutation(mutated: &mut String, seed: &mut u64) {
+    if mutated.is_empty() {
+        return;
+    }
+    let mut start = (next_random(seed) as usize % mutated.len()).min(mutated.len());
+    while !mutated.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = (start + 1 + next_random(seed) as usize % 3).min(mutated.len());
+    while !mutated.is_char_boundary(end) {
+        end += 1;
+    }
+    let token = MUTATION_TOKENS[next_random(seed) as usize % MUTATION_TOKENS.len()];
+    if next_random(seed).is_multiple_of(3) {
+        mutated.replace_range(start..end, token);
+    } else {
+        mutated.insert_str(start, token);
+    }
+}
+
+fn next_random(seed: &mut u64) -> u64 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    *seed
 }
 
 fn fixture_pgns() -> Vec<String> {
@@ -321,8 +434,8 @@ fn corpus_pgns() -> Vec<String> {
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter_map(|value| {
             value
-                .get("input")
-                .and_then(|input| input.get("pgn"))
+                .as_array()
+                .and_then(|parts| parts.first())
                 .and_then(|pgn| pgn.as_str())
                 .map(str::to_owned)
         })
