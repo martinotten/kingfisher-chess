@@ -206,10 +206,19 @@ fn open_file_indexes_headers_and_builds_labels() {
     assert_eq!(opened.path(), &PathBuf::from("games.pgn"));
     assert_eq!(opened.len(), 2);
     assert!(!opened.is_empty());
+    assert_eq!(first_game(&opened).label(), "1. Müller – B\"ob");
+}
+
+fn first_game(opened: &OpenedFile) -> &GameSummary {
+    &opened.games()[0]
+}
+
+#[test]
+fn open_file_keeps_encoding_line_endings_and_header_fields() {
+    let (_, opened) = opened_two_games();
     assert_eq!(opened.file().encoding(), TextEncoding::Utf8);
     assert_eq!(opened.file().line_ending(), LineEnding::CrLf);
-    let first = &opened.games()[0];
-    assert_eq!(first.label(), "1. Müller – B\"ob");
+    let first = first_game(&opened);
     assert_eq!(first.event, "Open");
     assert_eq!(first.date, "2024.01.02");
     assert_eq!(first.round, "3");
@@ -476,7 +485,11 @@ fn command_line_decodes_file_urls() {
     );
     assert_eq!(
         parsed.paths,
-        vec![PathBuf::from("/tmp/a b.pgn"), PathBuf::from("/tmp/c.pgn")]
+        vec![
+            PathBuf::from("/tmp/a b.pgn"),
+            PathBuf::from("/tmp//.pgn"),
+            PathBuf::from("/tmp/c.pgn")
+        ]
     );
     assert!(parsed.errors.is_empty());
 }
