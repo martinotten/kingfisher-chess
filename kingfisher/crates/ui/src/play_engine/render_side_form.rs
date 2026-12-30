@@ -6,7 +6,8 @@ use kingfisher_app::play_engine::{
 };
 
 use super::PlayEngineView;
-use super::render_setup::{Choice, SetupState, edit_choice, field_feedback, input_wrap};
+use super::render_field_feedback::field_feedback;
+use super::render_setup::{Choice, SetupState, edit_choice, input_wrap};
 use super::render_side_labels::{
     field_label, name_input_id, side_field, side_heading, side_heading_row, side_slug,
     strength_kind_label, strength_slug, strength_value_label,

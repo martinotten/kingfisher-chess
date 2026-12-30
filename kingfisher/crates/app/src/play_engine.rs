@@ -21,11 +21,13 @@
 //! [`remember_choice`](crate::remember_choice).
 
 mod apply_effects;
+mod apply_pgn_tags;
 mod build_search;
 mod check_game_end;
 mod choose_book_move;
 mod choose_book_start;
 mod choose_random;
+mod close_play_game;
 mod collect_events;
 mod compute_book_hash;
 mod create_game;
@@ -35,9 +37,12 @@ mod describe_form;
 mod describe_game;
 mod describe_setup;
 mod describe_snapshot;
+mod describe_tab_actions;
 mod edit_move_tree;
 mod edit_setup;
 mod error;
+mod locate_failure_field;
+mod play_draw;
 mod play_game;
 mod play_move;
 mod port;
@@ -74,6 +79,7 @@ pub use describe_snapshot::{
     EngineChoice, GameSnapshot, MoveSnapshot, PlayScreen, PlaySessionId, PlaySnapshot,
     PlayerSnapshot, SetupView, StartFailure, StartFailureReason, StartFailureReason as StartReason,
 };
+pub use describe_tab_actions::{PlayAction, PlayEffects, PlayFinished, PlayStart, StartedGame};
 pub use error::{BookEntryProblem, BookError, PlayError, SetupError, SetupField, SetupProblem};
 pub use play_game::{PlayDeps, PlayGame};
 pub use port::OpeningBookFiles;
@@ -83,7 +89,7 @@ pub use remember_settings::{
     StrengthSetting,
 };
 pub use run_clock::{ChessClock, ClockError, ClockTimes, Millis, Period, TimeControl, Timestamp};
-pub use run_tab::{PlayAction, PlayEffects, PlayFinished, PlayStart, PlayTab, StartedGame};
+pub use run_tab::PlayTab;
 
 #[cfg(test)]
 mod tests;

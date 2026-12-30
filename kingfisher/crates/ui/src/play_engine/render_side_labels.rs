@@ -113,8 +113,9 @@ pub(super) fn strength_kind_label(language: Language, kind: StrengthKind) -> &'s
 
 pub(super) fn strength_value_label(language: Language, kind: StrengthKind) -> &'static str {
     match kind {
-        StrengthKind::TimeControl => tr!(language, "play.setup.strength.depth_label"),
-        StrengthKind::Depth => tr!(language, "play.setup.strength.depth_label"),
+        StrengthKind::TimeControl | StrengthKind::Depth => {
+            tr!(language, "play.setup.strength.depth_label")
+        }
         StrengthKind::Nodes => tr!(language, "play.setup.strength.nodes_label"),
         StrengthKind::MoveTime => tr!(language, "play.setup.strength.move_time_seconds_label"),
     }

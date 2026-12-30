@@ -1,99 +1,22 @@
 //! One play tab: setup form, start job, running game, rematch and close.
 
 use kingfisher_domain::edit_tree::Revision;
-use shakmaty::Move;
-use shakmaty::uci::UciMove;
 
 use super::collect_events::GameEvents;
 use super::describe_form::{SetupEdit, SetupForm};
-use super::describe_game::{BackgroundEvent, EngineFailureChoice, GameState, Takeback};
-use super::describe_setup::GameSetup;
+use super::describe_game::{BackgroundEvent, GameState, Takeback};
 use super::describe_snapshot::{
     EngineChoice, GameContent, PlayScreen, PlaySessionId, PlaySnapshot, SetupView, StartFailure,
-    StartFailureReason, start_failure,
+    StartFailureReason,
 };
+use super::describe_tab_actions::{PlayAction, PlayEffects, PlayFinished, PlayStart, StartedGame};
 use super::error::PlayError;
+use super::locate_failure_field::start_failure;
 use super::play_game::PlayGame;
 use super::remember_settings::{PlaySettings, SettingName};
 use super::run_clock::Timestamp;
 use crate::remember_choice::ChoiceStore;
 use crate::run_jobs::Cancel;
-
-/// One change the play view asks the tab to perform.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PlayAction {
-    /// Edit the setup form.
-    EditSetup(SetupEdit),
-    /// Start the prepared game.
-    StartGame,
-    /// Cancel a running start job.
-    CancelStart,
-    /// Play a person's move.
-    PlayMove(Move),
-    /// Queue a premove for the side not to move.
-    QueuePremove(UciMove),
-    /// Remove the queued premove.
-    CancelPremove,
-    /// Take back the last move.
-    TakeBack,
-    /// Resign for the side that resigns from the board.
-    Resign,
-    /// Abort the game.
-    Abort,
-    /// Offer a draw to the other person.
-    OfferDraw,
-    /// Accept the pending draw offer.
-    AcceptDraw,
-    /// Claim a threefold or fifty-move draw.
-    ClaimDraw,
-    /// Decide after an engine failure.
-    ResolveFailure(EngineFailureChoice),
-    /// Let the running clock reach the current time.
-    Tick,
-    /// Flip the board.
-    Flip,
-    /// Start a rematch with the same settings.
-    PlayAgain,
-}
-
-/// A start request the composer runs as a job.
-pub struct PlayStart {
-    /// Session the started game belongs to.
-    pub session: PlaySessionId,
-    /// Validated setup for the new game.
-    pub setup: GameSetup,
-    /// Cancellation signal passed to the start job.
-    pub cancel: Cancel,
-}
-
-/// A started game and its background event stream.
-pub struct StartedGame {
-    /// The running game.
-    pub game: PlayGame,
-    /// Replies of engines and opening book lookups.
-    pub events: GameEvents,
-}
-
-/// What the composer must do after applying an action.
-#[derive(Default)]
-pub struct PlayEffects {
-    /// Run this start job, or none.
-    pub start: Option<PlayStart>,
-    /// Cancel the running start job.
-    pub cancel_start: bool,
-    /// Close this old game in a job.
-    pub close_game: Option<PlayGame>,
-    /// Save these changed remembered settings.
-    pub settings: Option<PlaySettings>,
-}
-
-/// Result of finishing a start job.
-pub struct PlayFinished {
-    /// Whether the result became the tab's game.
-    pub accepted: bool,
-    /// A stale game that must be closed and dropped.
-    pub close: Option<PlayGame>,
-}
 
 enum Stage {
     Setup {

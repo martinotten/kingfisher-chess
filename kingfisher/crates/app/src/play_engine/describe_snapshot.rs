@@ -11,12 +11,12 @@ use shakmaty::{Chess, Color, Position, Square};
 
 use super::describe_clock::{ClockFace, clock_face, next_clock_change as delay_until_change};
 use super::describe_form::SetupForm;
-use super::describe_game::{BookFault, DrawReason, GameState};
+use super::describe_game::{DrawReason, GameState};
 use super::describe_setup::{ColourChoice, GameSetup, SidePlayer, SideSetup};
-use super::error::{PlayError, SetupError, SetupField, SetupProblem};
+use super::error::SetupError;
 use super::play_game::PlayGame;
 use super::run_clock::{ClockTimes, Millis, Timestamp};
-use crate::run_engine::{EngineBinary, EngineError};
+use crate::run_engine::EngineBinary;
 
 /// Identifies one game of a play tab so late events of an older game are ignored.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -43,30 +43,7 @@ pub struct EngineChoice {
     pub binary: EngineBinary,
 }
 
-/// Why a start attempt failed and which field is responsible.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StartFailure {
-    /// Field on the setup form that gets the message.
-    pub field: SetupField,
-    /// The failure itself.
-    pub reason: StartFailureReason,
-}
-
-/// A failure while starting a game that can be shown at a field.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StartFailureReason {
-    /// A setup rule was broken.
-    Setup(SetupProblem),
-    /// The opening book could not be read.
-    Book(BookFault),
-    /// An engine could not be started.
-    Engine {
-        /// Side whose engine failed to start.
-        side: Color,
-        /// The engine failure.
-        error: EngineError,
-    },
-}
+pub use super::locate_failure_field::{StartFailure, StartFailureReason};
 
 /// The setup screen with its computed problems.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -307,66 +284,6 @@ impl PlayGame {
             }
         }
         (moves, last_move)
-    }
-}
-
-/// Maps a start error to the field where the user can fix it.
-pub(crate) fn start_failure(error: PlayError, form: &SetupForm) -> Option<StartFailure> {
-    match error {
-        PlayError::Setup(error) => Some(StartFailure {
-            field: error.field,
-            reason: StartFailureReason::Setup(error.problem),
-        }),
-        PlayError::Book(error) => Some(StartFailure {
-            field: SetupField::OpeningBook,
-            reason: StartFailureReason::Book(BookFault::from(error)),
-        }),
-        PlayError::EngineStart { side, source } => Some(StartFailure {
-            field: engine_field(form, side, &source),
-            reason: StartFailureReason::Engine {
-                side,
-                error: source,
-            },
-        }),
-        _ => None,
-    }
-}
-
-fn engine_field(form: &SetupForm, side: Color, error: &EngineError) -> SetupField {
-    match form.colours {
-        ColourChoice::FirstWhite => side_field(side == Color::White),
-        ColourChoice::FirstBlack => side_field(side == Color::Black),
-        ColourChoice::Random => match error {
-            EngineError::NotFound(path) | EngineError::NotExecutable(path) => {
-                let binary = EngineBinary::new(path.clone());
-                if side_matches(&form.first, &binary) {
-                    SetupField::FirstPlayer
-                } else if side_matches(&form.second, &binary) {
-                    SetupField::SecondPlayer
-                } else {
-                    SetupField::FirstPlayer
-                }
-            }
-            _ => SetupField::FirstPlayer,
-        },
-    }
-}
-
-fn side_matches(side: &super::describe_form::SideForm, binary: &EngineBinary) -> bool {
-    matches!(
-        &side.player,
-        super::describe_form::PlayerForm::Engine {
-            binary: Some(chosen),
-            ..
-        } if chosen == binary
-    )
-}
-
-fn side_field(first: bool) -> SetupField {
-    if first {
-        SetupField::FirstPlayer
-    } else {
-        SetupField::SecondPlayer
     }
 }
 

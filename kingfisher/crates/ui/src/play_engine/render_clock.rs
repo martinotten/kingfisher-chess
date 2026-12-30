@@ -5,7 +5,8 @@ use kingfisher_app::play_engine::{ClockForm, ClockPreset, SetupEdit, SideSlot};
 
 use super::PlayEngineView;
 use super::render_clock_parts::{clock_fields, preset_rows, side_title};
-use super::render_setup::{Choice, SetupState, edit_choice, field_feedback, section_card};
+use super::render_field_feedback::field_feedback;
+use super::render_setup::{Choice, SetupState, edit_choice, section_card};
 use crate::apply_theme::{Checkbox, Theme};
 use crate::translate_text::{Language, tr};
 

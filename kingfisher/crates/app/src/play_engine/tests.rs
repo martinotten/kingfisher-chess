@@ -5242,8 +5242,8 @@ impl EngineLauncher for SlowLauncher {
         Box::pin(async move {
             active.fetch_add(1, Ordering::SeqCst);
             let _guard = ActiveProcess(Arc::clone(&active));
-            cancel.cancelled().await;
-            Err(EngineError::Cancelled)
+            let _ = cancel;
+            std::future::pending::<Result<Box<dyn EngineSession>, EngineError>>().await
         })
     }
 }
@@ -5626,4 +5626,843 @@ async fn snapshot_exposes_draw_claims_offers_and_abort_question() {
         Some(DrawReason::ThreefoldRepetition)
     );
     game.close().await;
+}
+
+struct CancelOnConfigureLauncher {
+    closed: Arc<AtomicUsize>,
+}
+
+struct CancelOnConfigureSession {
+    cancel: Cancel,
+    closed: Arc<AtomicUsize>,
+    description: crate::run_engine::EngineDescription,
+    log: crate::run_engine::EngineLog,
+}
+
+impl EngineLauncher for CancelOnConfigureLauncher {
+    fn launch(
+        &self,
+        _engine: EngineBinary,
+        cancel: Cancel,
+    ) -> BoxFuture<'static, Result<Box<dyn EngineSession>, EngineError>> {
+        let closed = Arc::clone(&self.closed);
+        Box::pin(async move {
+            Ok(Box::new(CancelOnConfigureSession {
+                cancel,
+                closed,
+                description: crate::run_engine::EngineDescription {
+                    name: "Cancel".into(),
+                    author: "Test".into(),
+                    options: Vec::new(),
+                },
+                log: crate::run_engine::EngineLog::new(16),
+            }) as Box<dyn EngineSession>)
+        })
+    }
+}
+
+impl EngineSession for CancelOnConfigureSession {
+    fn description(&self) -> &crate::run_engine::EngineDescription {
+        &self.description
+    }
+
+    fn configure<'a>(
+        &'a mut self,
+        _options: &'a [OptionValue],
+    ) -> BoxFuture<'a, Result<(), EngineError>> {
+        let cancel = self.cancel.clone();
+        Box::pin(async move {
+            cancel.cancel();
+            Ok(())
+        })
+    }
+
+    fn search<'a>(
+        &'a mut self,
+        _request: SearchRequest,
+        _cancel: Cancel,
+        _on_line: crate::run_engine::LineSink,
+    ) -> BoxFuture<'a, Result<SearchEnd, EngineError>> {
+        Box::pin(async { Err(EngineError::InvalidRequest) })
+    }
+
+    fn log(&self) -> crate::run_engine::EngineLog {
+        self.log.clone()
+    }
+
+    fn close(self: Box<Self>) -> BoxFuture<'static, ()> {
+        let closed = Arc::clone(&self.closed);
+        Box::pin(async move {
+            closed.fetch_add(1, Ordering::SeqCst);
+        })
+    }
+}
+
+#[test]
+fn minute_clock_parsing_formatting_presets_and_swaps_cover_units() {
+    use super::describe_clock::{format_minutes, parse_minutes};
+    assert_eq!(parse_minutes(" 1.5 "), Ok(Millis(90_000)));
+    assert_eq!(parse_minutes("0.00001"), Ok(Millis(1)));
+    assert_eq!(parse_minutes("2"), Ok(Millis(120_000)));
+    assert_eq!(parse_minutes(""), Err(SetupProblem::NotANumber));
+    assert_eq!(parse_minutes("é"), Err(SetupProblem::NotANumber));
+    assert_eq!(parse_minutes("1."), Err(SetupProblem::NotANumber));
+    assert_eq!(parse_minutes("1.123456"), Err(SetupProblem::NotANumber));
+    assert_eq!(parse_minutes("1.x"), Err(SetupProblem::NotANumber));
+    assert_eq!(parse_minutes("x"), Err(SetupProblem::NotANumber));
+    assert_eq!(
+        parse_minutes("99999999999999999999999999999999999999999999"),
+        Err(SetupProblem::NumberTooLarge)
+    );
+    assert_eq!(
+        parse_minutes("999999999999999999999999999999"),
+        Err(SetupProblem::NumberTooLarge)
+    );
+    assert_eq!(format_minutes(Millis(60_000)), "1");
+    assert_eq!(format_minutes(Millis(90_000)), "1.5");
+    assert_eq!(format_minutes(Millis(60_001)), "1.00002");
+
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::SetColours(ColourChoice::FirstBlack));
+    form.apply(SetupEdit::SwapSides);
+    assert_eq!(form.colours, ColourChoice::FirstWhite);
+    form.apply(SetupEdit::SwapSides);
+    assert_eq!(form.colours, ColourChoice::FirstBlack);
+    form.apply(SetupEdit::SetColours(ColourChoice::Random));
+    form.apply(SetupEdit::SetSideName(SideSlot::First, "A".into()));
+    form.apply(SetupEdit::SetSideName(SideSlot::Second, "B".into()));
+    form.apply(SetupEdit::SwapSides);
+    assert_eq!(form.first.name, "B");
+    assert_eq!(form.second.name, "A");
+    form.apply(SetupEdit::SetColours(ColourChoice::FirstWhite));
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::Second,
+        binary: Some(EngineBinary::new("/engine")),
+    });
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::Second,
+        StrengthKind::TimeControl,
+    ));
+    form.apply(SetupEdit::SetClockPreset {
+        side: SideSlot::First,
+        preset: None,
+    });
+    assert_eq!(form.first.clock, ClockForm::Unlimited);
+    assert_eq!(form.second.clock, ClockForm::Unlimited);
+    let PlayerForm::Engine { strength, .. } = &form.second.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::MoveTime);
+    assert_eq!(strength.value, "1");
+    form.apply(SetupEdit::SetDifferentClocks(true));
+    for (preset, minutes, increment) in [
+        (ClockPreset::OneZero, "1", "0"),
+        (ClockPreset::ThreeTwo, "3", "2"),
+        (ClockPreset::FiveZero, "5", "0"),
+        (ClockPreset::TenFive, "10", "5"),
+        (ClockPreset::FifteenTen, "15", "10"),
+    ] {
+        form.apply(SetupEdit::SetClockPreset {
+            side: SideSlot::Second,
+            preset: Some(preset),
+        });
+        assert_eq!(
+            form.second.clock,
+            ClockForm::Timed {
+                initial_minutes: minutes.into(),
+                increment_seconds: increment.into()
+            }
+        );
+    }
+    assert_eq!(form.first.clock, ClockForm::Unlimited);
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::Second,
+        StrengthKind::TimeControl,
+    ));
+    form.apply(SetupEdit::SetClockPreset {
+        side: SideSlot::Second,
+        preset: None,
+    });
+    let PlayerForm::Engine { strength, .. } = &form.second.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::MoveTime);
+    form.apply(SetupEdit::SetClockPreset {
+        side: SideSlot::First,
+        preset: Some(ClockPreset::ThreeTwo),
+    });
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::Second,
+        StrengthKind::TimeControl,
+    ));
+    form.apply(SetupEdit::SetClockPreset {
+        side: SideSlot::Second,
+        preset: None,
+    });
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::Second,
+        StrengthKind::TimeControl,
+    ));
+    form.apply(SetupEdit::SetDifferentClocks(false));
+    assert_eq!(form.second.clock, form.first.clock);
+    let PlayerForm::Engine { strength, .. } = &form.second.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::TimeControl);
+    assert_eq!(form.side(SideSlot::First).name, "B");
+    assert_eq!(form.side(SideSlot::Second).name, "A");
+    assert_eq!(ClockPreset::OneZero.minutes(), 1);
+    assert_eq!(ClockPreset::OneZero.increment_seconds(), 0);
+    assert_eq!(ClockPreset::ThreeTwo.minutes(), 3);
+    assert_eq!(ClockPreset::ThreeTwo.increment_seconds(), 2);
+    assert_eq!(ClockPreset::FiveZero.minutes(), 5);
+    assert_eq!(ClockPreset::TenFive.minutes(), 10);
+    assert_eq!(ClockPreset::TenFive.increment_seconds(), 5);
+    assert_eq!(ClockPreset::FifteenTen.minutes(), 15);
+    assert_eq!(ClockPreset::FifteenTen.increment_seconds(), 10);
+}
+
+#[test]
+fn start_failure_maps_every_colour_choice_and_error_kind_to_its_field() {
+    use super::locate_failure_field::start_failure;
+    let mut form = SetupForm::default();
+    let setup_error = SetupError {
+        field: SetupField::FirstClock,
+        problem: SetupProblem::NotANumber,
+    };
+    assert_eq!(
+        start_failure(PlayError::Setup(setup_error), &form),
+        Some(StartFailure {
+            field: SetupField::FirstClock,
+            reason: StartFailureReason::Setup(SetupProblem::NotANumber),
+        })
+    );
+    assert_eq!(
+        start_failure(
+            PlayError::Book(BookError::NotFound(PathBuf::from("book.bin"))),
+            &form
+        ),
+        Some(StartFailure {
+            field: SetupField::OpeningBook,
+            reason: StartFailureReason::Book(BookFault::Missing(PathBuf::from("book.bin"))),
+        })
+    );
+    assert_eq!(start_failure(PlayError::GameOver, &form), None);
+    assert_eq!(
+        start_failure(
+            PlayError::EngineStart {
+                side: Color::White,
+                source: EngineError::Silent,
+            },
+            &form
+        )
+        .unwrap()
+        .field,
+        SetupField::FirstPlayer
+    );
+    assert_eq!(
+        start_failure(
+            PlayError::EngineStart {
+                side: Color::Black,
+                source: EngineError::Silent,
+            },
+            &form
+        )
+        .unwrap()
+        .field,
+        SetupField::SecondPlayer
+    );
+    form.apply(SetupEdit::SetColours(ColourChoice::FirstBlack));
+    assert_eq!(
+        start_failure(
+            PlayError::EngineStart {
+                side: Color::White,
+                source: EngineError::Silent,
+            },
+            &form
+        )
+        .unwrap()
+        .field,
+        SetupField::SecondPlayer
+    );
+    assert_eq!(
+        start_failure(
+            PlayError::EngineStart {
+                side: Color::Black,
+                source: EngineError::Silent,
+            },
+            &form
+        )
+        .unwrap()
+        .field,
+        SetupField::FirstPlayer
+    );
+    form.apply(SetupEdit::SetColours(ColourChoice::Random));
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/a")),
+    });
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::Second,
+        binary: Some(EngineBinary::new("/b")),
+    });
+    assert_eq!(
+        start_failure(
+            PlayError::EngineStart {
+                side: Color::White,
+                source: EngineError::NotFound(PathBuf::from("/a")),
+            },
+            &form
+        )
+        .unwrap()
+        .field,
+        SetupField::FirstPlayer
+    );
+    assert_eq!(
+        start_failure(
+            PlayError::EngineStart {
+                side: Color::White,
+                source: EngineError::NotExecutable(PathBuf::from("/b")),
+            },
+            &form
+        )
+        .unwrap()
+        .field,
+        SetupField::SecondPlayer
+    );
+    assert_eq!(
+        start_failure(
+            PlayError::EngineStart {
+                side: Color::White,
+                source: EngineError::NotFound(PathBuf::from("/c")),
+            },
+            &form
+        )
+        .unwrap()
+        .field,
+        SetupField::FirstPlayer
+    );
+    assert_eq!(
+        start_failure(
+            PlayError::EngineStart {
+                side: Color::White,
+                source: EngineError::Silent,
+            },
+            &form
+        )
+        .unwrap()
+        .field,
+        SetupField::FirstPlayer
+    );
+}
+
+#[test]
+fn setup_form_fills_custom_and_stem_engine_names_and_rejects_zero_move_time() {
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/opt/engine")),
+    });
+    form.apply(SetupEdit::SetSideName(SideSlot::First, "Custom".into()));
+    let choices = vec![
+        EngineChoice {
+            name: String::new(),
+            binary: EngineBinary::new("/"),
+        },
+        EngineChoice {
+            name: "Named".into(),
+            binary: EngineBinary::new("/opt/engine"),
+        },
+    ];
+    let setup = form.setup_for("2026.12.30".into(), &choices).unwrap();
+    assert_eq!(setup.first.name, "Custom");
+    form.apply(SetupEdit::SetSideName(SideSlot::First, String::new()));
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/")),
+    });
+    let setup = form.setup_for("2026.12.30".into(), &choices).unwrap();
+    assert!(setup.first.name.is_empty());
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::MoveTime,
+    ));
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "0".into()));
+    assert_eq!(
+        form.problems_with(&choices)[0].problem,
+        SetupProblem::ZeroStrength
+    );
+}
+
+#[tokio::test]
+async fn draw_and_resign_helpers_cover_pending_and_finished_states() {
+    let mut game = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
+    assert_eq!(game.draw_offer(), None);
+    assert!(matches!(
+        game.accept_draw_now(Timestamp(0)),
+        Err(PlayError::NoDrawOffer)
+    ));
+    game.offer_draw_now(Timestamp(0)).unwrap();
+    assert_eq!(game.draw_offer(), Some(Color::White));
+    game.accept_draw_now(Timestamp(0)).unwrap();
+    assert_eq!(
+        game.state(),
+        &GameState::Over(GameResult::Draw(DrawReason::Agreement))
+    );
+    assert!(matches!(
+        game.resign_now(Timestamp(0)),
+        Err(PlayError::GameOver)
+    ));
+    let mut setup = hvh_setup(timed(600_000, 0));
+    setup.start = StartChoice::Fen("4k3/8/8/8/8/8/8/4KR2 w - - 99 1".into());
+    let mut game = hvh_game(setup, Timestamp(0)).await;
+    game.make_move(
+        move_at("4k3/8/8/8/8/8/8/4KR2 w - - 99 1", "f1f2"),
+        Timestamp(0),
+    )
+    .unwrap();
+    game.claim_draw_now(Timestamp(0)).unwrap();
+    assert_eq!(
+        game.state(),
+        &GameState::Over(GameResult::Draw(DrawReason::FiftyMoveRule))
+    );
+    let mut game = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
+    game.resign_now(Timestamp(0)).unwrap();
+    assert_eq!(
+        game.state(),
+        &GameState::Over(GameResult::BlackWins(WinReason::Resignation))
+    );
+    let setup = hvh_setup(timed(60_000, 0));
+    let mut prepared = TestGame::prepare(
+        setup,
+        PlayDeps::new(
+            Arc::new(NoopLauncher),
+            Arc::new(FakeBooks::default()),
+            tokio::runtime::Handle::current(),
+            RandomSource::seeded(7),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        prepared.resign_now(Timestamp(0)),
+        Err(PlayError::NotStarted)
+    ));
+    prepared.close().await;
+}
+
+#[tokio::test]
+async fn cancelled_prepare_and_cancel_during_configure_close_sessions() {
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let setup = hvh_setup(timed(60_000, 0));
+    let deps = PlayDeps::new(
+        Arc::new(NoopLauncher),
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    assert!(matches!(
+        PlayGame::prepare_with_cancel(setup.clone(), deps, &cancel).await,
+        Err(PlayError::StartCancelled)
+    ));
+    let closed = Arc::new(AtomicUsize::new(0));
+    let launcher = Arc::new(CancelOnConfigureLauncher {
+        closed: Arc::clone(&closed),
+    });
+    let setup = game_setup(
+        engine_side("Engine", Strength::Depth(1), timed(60_000, 0)),
+        human_side("Human", timed(60_000, 0)),
+    );
+    let deps = PlayDeps::new(
+        launcher,
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    let cancel = Cancel::new();
+    assert!(matches!(
+        PlayGame::prepare_with_cancel(setup, deps, &cancel).await,
+        Err(PlayError::StartCancelled)
+    ));
+    assert_eq!(closed.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn play_tab_loads_settings_updates_engines_and_finishes_cancelled_or_stale_starts() {
+    let mut broken = PlayTab::new(PlaySettings::default(), Vec::new());
+    assert!(broken.take_events().is_none());
+    broken
+        .apply(
+            &PlayAction::EditSetup(SetupEdit::UseEngine {
+                side: SideSlot::First,
+                binary: None,
+            }),
+            Timestamp(0),
+            "2026.12.30",
+        )
+        .unwrap();
+    let failed = broken
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    assert!(failed.start.is_none());
+    broken
+        .apply(
+            &PlayAction::EditSetup(SetupEdit::UsePerson(SideSlot::First)),
+            Timestamp(0),
+            "2026.12.30",
+        )
+        .unwrap();
+    let PlayScreen::Setup(broken_view) = broken.snapshot(Timestamp(0)).screen else {
+        panic!("setup expected");
+    };
+    assert!(broken_view.failure.is_none());
+    let store = MemoryStore::new();
+    let (mut tab, replaced) = PlayTab::load(&store, engine_choices());
+    assert!(replaced.is_empty());
+    assert_eq!(
+        tab.remembered_settings().first.name,
+        tab.remembered_settings().first.name
+    );
+    let PlayScreen::Setup(view) = tab.snapshot(Timestamp(0)).screen else {
+        panic!("setup expected");
+    };
+    assert!(matches!(view.form.second.player, PlayerForm::Engine { .. }));
+    tab.set_engines(Vec::new());
+    assert!(tab.snapshot(Timestamp(0)).engines.is_empty());
+    tab.apply(
+        &PlayAction::EditSetup(SetupEdit::UsePerson(SideSlot::Second)),
+        Timestamp(0),
+        "2026.12.30",
+    )
+    .unwrap();
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    let finished = tab.finish_start(start.session, Err(PlayError::StartCancelled), Timestamp(0));
+    assert!(!finished.accepted);
+    let PlayScreen::Setup(view) = tab.snapshot(Timestamp(0)).screen else {
+        panic!("setup expected");
+    };
+    assert!(view.failure.is_none());
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    let deps = PlayDeps::new(
+        Arc::new(NoopLauncher),
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    let (game, events) =
+        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
+            .await
+            .unwrap();
+    let stale = tab.finish_start(
+        PlaySessionId::new(99),
+        Ok(StartedGame { game, events }),
+        Timestamp(0),
+    );
+    assert!(!stale.accepted);
+    let stale_game = stale.close.expect("stale game is closed");
+    stale_game.close().await;
+    let stale_err = tab.finish_start(
+        PlaySessionId::new(99),
+        Err(PlayError::GameOver),
+        Timestamp(0),
+    );
+    assert!(stale_err.close.is_none());
+    assert!(matches!(
+        tab.snapshot(Timestamp(0)).screen,
+        PlayScreen::Starting
+    ));
+    tab.close().await;
+}
+
+#[tokio::test]
+async fn play_tab_applies_game_actions_background_events_and_errors() {
+    let mut settings = PlaySettings::default();
+    settings.first.clock = ClockSetting::Timed {
+        initial_millis: 600_000,
+        increment_millis: 0,
+    };
+    settings.second.clock = settings.first.clock;
+    let mut tab = PlayTab::new(settings.clone(), Vec::new());
+    let uci = uci("e2e4");
+    assert!(
+        tab.apply(
+            &PlayAction::PlayMove(start_move("e2e4")),
+            Timestamp(0),
+            "2026.12.30"
+        )
+        .is_ok()
+    );
+    assert!(tab.remembered_settings().first.clock == settings.first.clock);
+    assert!(
+        tab.apply(&PlayAction::PlayAgain, Timestamp(0), "2026.12.30")
+            .is_ok()
+    );
+    let dummy_event = BackgroundEvent::Engine(EngineReply {
+        side: Color::White,
+        token: super::describe_game::SearchToken::new(1),
+        result: Err(EngineError::Silent),
+    });
+    tab.apply_background(PlaySessionId::new(0), dummy_event, Timestamp(0))
+        .unwrap();
+    tab.apply_background(
+        PlaySessionId::new(99),
+        BackgroundEvent::Engine(EngineReply {
+            side: Color::White,
+            token: super::describe_game::SearchToken::new(1),
+            result: Err(EngineError::Silent),
+        }),
+        Timestamp(0),
+    )
+    .unwrap();
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    let deps = PlayDeps::new(
+        Arc::new(NoopLauncher),
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    let (game, events) =
+        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
+            .await
+            .unwrap();
+    let finished = tab.finish_start(
+        start.session,
+        Ok(StartedGame { game, events }),
+        Timestamp(0),
+    );
+    assert!(finished.accepted);
+    assert!(
+        tab.apply(&PlayAction::PlayAgain, Timestamp(100), "2026.12.30")
+            .unwrap()
+            .start
+            .is_none()
+    );
+    tab.apply(&PlayAction::Flip, Timestamp(100), "2026.12.30")
+        .unwrap();
+    tab.apply(
+        &PlayAction::EditSetup(SetupEdit::SwapSides),
+        Timestamp(100),
+        "2026.12.30",
+    )
+    .unwrap();
+    tab.apply(&PlayAction::StartGame, Timestamp(100), "2026.12.30")
+        .unwrap();
+    assert!(
+        !tab.apply(&PlayAction::CancelStart, Timestamp(100), "2026.12.30")
+            .unwrap()
+            .cancel_start
+    );
+    assert!(
+        tab.apply(&PlayAction::QueuePremove(uci), Timestamp(100), "2026.12.30")
+            .is_err()
+    );
+    assert!(
+        tab.apply(&PlayAction::CancelPremove, Timestamp(100), "2026.12.30")
+            .is_err()
+    );
+    tab.apply(
+        &PlayAction::PlayMove(start_move("e2e4")),
+        Timestamp(100),
+        "2026.12.30",
+    )
+    .unwrap();
+    tab.apply(
+        &PlayAction::PlayMove(move_at(
+            "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+            "e7e5",
+        )),
+        Timestamp(200),
+        "2026.12.30",
+    )
+    .unwrap();
+    tab.apply(&PlayAction::TakeBack, Timestamp(300), "2026.12.30")
+        .unwrap();
+    assert!(
+        tab.apply_background(
+            start.session,
+            BackgroundEvent::Engine(EngineReply {
+                side: Color::White,
+                token: super::describe_game::SearchToken::new(1),
+                result: Err(EngineError::Silent),
+            }),
+            Timestamp(400),
+        )
+        .is_err()
+    );
+    tab.apply(&PlayAction::OfferDraw, Timestamp(400), "2026.12.30")
+        .unwrap();
+    assert!(
+        tab.apply(&PlayAction::AcceptDraw, Timestamp(500), "2026.12.30")
+            .is_ok()
+    );
+    tab.close().await;
+
+    let mut setup = hvh_setup(timed(600_000, 0));
+    setup.start = StartChoice::Fen("4k3/8/8/8/8/8/8/4KR2 w - - 99 1".into());
+    let timed_clock = ClockSetting::Timed {
+        initial_millis: 600_000,
+        increment_millis: 0,
+    };
+    let settings = PlaySettings {
+        start: setup.start.clone(),
+        first: SideSettings {
+            clock: timed_clock,
+            ..SideSettings::default()
+        },
+        second: SideSettings {
+            clock: timed_clock,
+            ..SideSettings::default()
+        },
+        ..PlaySettings::default()
+    };
+    let mut tab = PlayTab::new(settings, Vec::new());
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    let deps = PlayDeps::new(
+        Arc::new(NoopLauncher),
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    let (game, events) =
+        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
+            .await
+            .unwrap();
+    tab.finish_start(
+        start.session,
+        Ok(StartedGame { game, events }),
+        Timestamp(0),
+    );
+    tab.apply(
+        &PlayAction::PlayMove(move_at("4k3/8/8/8/8/8/8/4KR2 w - - 99 1", "f1f2")),
+        Timestamp(100),
+        "2026.12.30",
+    )
+    .unwrap();
+    tab.apply(&PlayAction::ClaimDraw, Timestamp(200), "2026.12.30")
+        .unwrap();
+    let PlayScreen::Game(game) = tab.snapshot(Timestamp(200)).screen else {
+        panic!("game expected");
+    };
+    assert_eq!(
+        game.state,
+        GameState::Over(GameResult::Draw(DrawReason::FiftyMoveRule))
+    );
+    tab.close().await;
+
+    let engine = FakeEngine::new();
+    engine.push_search(FakeSearch::Immediate(Err(EngineError::Silent)));
+    let mut settings = PlaySettings::default();
+    settings.first.clock = ClockSetting::Timed {
+        initial_millis: 60_000,
+        increment_millis: 0,
+    };
+    settings.second.clock = settings.first.clock;
+    settings.first.player = PlayerSetting::Engine {
+        binary: EngineBinary::new("/engine"),
+        options: Vec::new(),
+        strength: StrengthSetting::Depth(1),
+    };
+    let mut tab = PlayTab::new(
+        settings,
+        vec![EngineChoice {
+            name: "Engine".into(),
+            binary: EngineBinary::new("/engine"),
+        }],
+    );
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    let deps = engine_deps(&engine, Arc::new(FakeBooks::default()), 7);
+    let (game, events) =
+        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
+            .await
+            .unwrap();
+    tab.finish_start(
+        start.session,
+        Ok(StartedGame { game, events }),
+        Timestamp(0),
+    );
+    tab.apply_background(
+        PlaySessionId::new(1),
+        BackgroundEvent::Engine(EngineReply {
+            side: Color::White,
+            token: super::describe_game::SearchToken::new(999),
+            result: Err(EngineError::Silent),
+        }),
+        Timestamp(500),
+    )
+    .unwrap();
+    let mut events = tab.take_events().unwrap();
+    let event = next_event(&mut events).await.unwrap();
+    tab.apply_background(start.session, event, Timestamp(100))
+        .unwrap();
+    let PlayScreen::Game(game) = tab.snapshot(Timestamp(100)).screen else {
+        panic!("game expected");
+    };
+    assert!(matches!(
+        game.state,
+        GameState::EngineThinking {
+            paused: Some(EngineFailure::Engine(EngineError::Silent)),
+            ..
+        }
+    ));
+    tab.apply(
+        &PlayAction::ResolveFailure(EngineFailureChoice::End),
+        Timestamp(200),
+        "2026.12.30",
+    )
+    .unwrap();
+    let PlayScreen::Game(game) = tab.snapshot(Timestamp(200)).screen else {
+        panic!("game expected");
+    };
+    assert!(matches!(game.state, GameState::Over(_)));
+    tab.close().await;
+
+    let mut settings = PlaySettings::default();
+    settings.first.clock = ClockSetting::Timed {
+        initial_millis: 60_000,
+        increment_millis: 0,
+    };
+    settings.second.clock = settings.first.clock;
+    let mut tab = PlayTab::new(settings, Vec::new());
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    let deps = PlayDeps::new(
+        Arc::new(NoopLauncher),
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    let (game, events) =
+        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
+            .await
+            .unwrap();
+    tab.finish_start(
+        start.session,
+        Ok(StartedGame { game, events }),
+        Timestamp(0),
+    );
+    tab.apply(&PlayAction::Abort, Timestamp(100), "2026.12.30")
+        .unwrap();
+    let PlayScreen::Game(game) = tab.snapshot(Timestamp(100)).screen else {
+        panic!("game expected");
+    };
+    assert_eq!(game.state, GameState::Over(GameResult::Aborted));
+    tab.close().await;
 }

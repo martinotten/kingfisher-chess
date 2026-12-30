@@ -7,9 +7,8 @@ use kingfisher_app::play_engine::{
 
 use super::PlayEngineView;
 use super::build_commands::CommandId;
-use super::render_setup::{
-    Choice, SetupState, edit_choice, field_feedback, input_wrap, section_card,
-};
+use super::render_field_feedback::field_feedback;
+use super::render_setup::{Choice, SetupState, edit_choice, input_wrap, section_card};
 use super::render_setup_sections_book::render_book_fields;
 use super::translate_errors::setup_error_text;
 use crate::apply_theme::{Button, ButtonKind, Checkbox, Theme};

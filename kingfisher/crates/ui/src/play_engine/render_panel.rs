@@ -7,10 +7,8 @@ use shakmaty::Color;
 use super::PlayEngineView;
 use super::build_commands::{CommandId, command_slug};
 use super::compute_layout::{BoardLayout, NARROW_PANEL_WIDTH};
-use super::translate_errors::{
-    draw_reason_text, engine_failure_text, play_error_problem, result_outcome_text,
-    result_reason_text,
-};
+use super::translate_errors::{engine_failure_text, play_error_problem};
+use super::translate_results::{draw_reason_text, result_outcome_text, result_reason_text};
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::report_problem::{Notice, Problem, aria_label, render_notice};
 use crate::translate_text::{Language, tr, tr_args};

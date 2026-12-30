@@ -2,12 +2,14 @@
 
 mod build_commands;
 mod build_inputs;
-mod clock_view;
+mod build_move_rows;
 mod compute_layout;
 mod connect_play;
 mod press_keys;
 mod render_clock;
 mod render_clock_parts;
+mod render_clock_view;
+mod render_field_feedback;
 mod render_game;
 mod render_moves;
 mod render_panel;
@@ -22,6 +24,7 @@ mod resolve_actions;
 mod schedule_clock;
 mod sync_board;
 mod translate_errors;
+mod translate_results;
 
 #[cfg(test)]
 mod tests;
@@ -41,7 +44,8 @@ use self::build_commands::{
     Command, CommandId, build_commands, command_enabled, command_key, command_name,
 };
 use self::build_inputs::{SetupInputs, build_inputs, sync_inputs};
-use self::clock_view::PlayClockView;
+use self::build_move_rows::group_moves;
+use self::render_clock_view::PlayClockView;
 use self::resolve_actions::request_intent;
 use crate::apply_theme::EmptyState;
 use crate::enter_move::EnterMoveView;
@@ -377,28 +381,6 @@ impl Render for PlayEngineView {
         }
         root
     }
-}
-
-fn group_moves(moves: &[kingfisher_app::play_engine::MoveSnapshot]) -> Vec<MoveRow> {
-    use shakmaty::Color;
-    let mut rows: Vec<MoveRow> = Vec::new();
-    for mv in moves {
-        let last = rows.last_mut();
-        if let Some(row) = last
-            && row.number == mv.number
-            && mv.side == Color::Black
-            && row.black.is_none()
-        {
-            row.black = Some(mv.san.clone());
-            continue;
-        }
-        rows.push(MoveRow {
-            number: mv.number,
-            white: (mv.side == Color::White).then(|| mv.san.clone()),
-            black: (mv.side == Color::Black).then(|| mv.san.clone()),
-        });
-    }
-    rows
 }
 
 fn clock_faces(snapshot: Option<&PlaySnapshot>) -> (Option<ClockFace>, Option<ClockFace>) {

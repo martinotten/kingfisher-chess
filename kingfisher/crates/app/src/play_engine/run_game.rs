@@ -14,8 +14,7 @@ use super::check_game_end::{current_count, key_of};
 use super::describe_game::{
     BookFault, DrawReason, EngineFailure, GameEvent, GameResult, GameState, SearchToken,
 };
-use super::describe_setup::{BookFormat, BookSetup, EnginePlayer, SidePlayer, SideSetup};
-use super::edit_move_tree::format_time_control_tag;
+use super::describe_setup::{BookFormat, BookSetup, EnginePlayer, SidePlayer};
 use super::error::{PlayError, SetupError};
 use super::resolve_setup::{ResolvedSetup, StartContent};
 
@@ -349,34 +348,6 @@ impl GameCore {
         Ok(applied.created.unwrap_or_else(|| self.editor.selected()))
     }
 
-    pub(super) fn set_initial_tags(&mut self) -> Result<(), PlayError> {
-        let time_control =
-            format_time_control_tag(&self.setup.white.clock, &self.setup.black.clock);
-        let white = pgn_name(&self.setup.white);
-        let black = pgn_name(&self.setup.black);
-        let date = self.setup.date.clone();
-        self.edit(Edit::SetTag {
-            name: "White".into(),
-            value: white,
-        })?;
-        self.edit(Edit::SetTag {
-            name: "Black".into(),
-            value: black,
-        })?;
-        self.edit(Edit::SetTag {
-            name: "Date".into(),
-            value: date,
-        })?;
-        self.edit(Edit::SetOutcome(
-            kingfisher_domain::game_tree::Outcome::Unknown,
-        ))?;
-        self.edit(Edit::SetTag {
-            name: "TimeControl".into(),
-            value: time_control,
-        })?;
-        Ok(())
-    }
-
     pub(super) fn finish_game(
         &mut self,
         result: GameResult,
@@ -395,13 +366,5 @@ impl GameCore {
         self.set_result_tags(result)?;
         out.events.push(GameEvent::GameOver { result });
         Ok(())
-    }
-}
-
-fn pgn_name(side: &SideSetup) -> String {
-    if side.name.trim().is_empty() {
-        "?".into()
-    } else {
-        side.name.clone()
     }
 }

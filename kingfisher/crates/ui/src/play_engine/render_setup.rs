@@ -4,13 +4,12 @@ use gpui::{
     App, Context, Div, Entity, Role, SharedString, Stateful, WeakEntity, div, prelude::*, px,
 };
 use kingfisher_app::play_engine::{
-    ColourChoice, EngineChoice, SetupEdit, SetupError, SetupField, SetupForm, SideSlot,
-    StartFailure,
+    ColourChoice, EngineChoice, SetupEdit, SetupError, SetupForm, SideSlot, StartFailure,
 };
 
 use super::PlayEngineView;
 use super::render_setup_sections::engines_banner;
-use super::translate_errors::{play_error_problem, setup_failure_text, setup_problem_text};
+use super::translate_errors::play_error_problem;
 use crate::apply_theme::{Button, ButtonKind, Checkbox, Theme, panel_header};
 use crate::enter_text::TextInputView;
 use crate::report_problem::{Notice, render_notice};
@@ -45,16 +44,6 @@ pub(super) struct SetupState<'a> {
     pub(super) problems: &'a [SetupError],
     pub(super) failure: Option<&'a StartFailure>,
     pub(super) engines: &'a [EngineChoice],
-}
-
-impl SetupState<'_> {
-    pub(super) fn problem_at(&self, field: SetupField) -> Option<&SetupError> {
-        self.problems.iter().find(|error| error.field == field)
-    }
-
-    pub(super) fn failure_at(&self, field: SetupField) -> Option<&StartFailure> {
-        self.failure.filter(|failure| failure.field == field)
-    }
 }
 
 /// One selectable button that applies a setup edit.
@@ -101,66 +90,6 @@ pub(super) fn input_wrap(
                 .child(label),
         )
         .child(input)
-}
-
-/// Shows setup problems and a start failure under their field.
-pub(super) fn field_feedback(
-    language: Language,
-    theme: Theme,
-    field: SetupField,
-    state: &SetupState<'_>,
-) -> Div {
-    let mut area = div().flex().flex_col().gap(px(theme.spacing.xs));
-    if let Some(error) = state.problem_at(field) {
-        area = area.child(field_error(language, theme, field, error));
-    }
-    if let Some(failure) = state.failure_at(field) {
-        area = area.child(failure_error(language, theme, field, failure));
-    }
-    area
-}
-
-pub(super) fn field_error(
-    language: Language,
-    theme: Theme,
-    field: SetupField,
-    error: &SetupError,
-) -> Stateful<Div> {
-    let text = setup_problem_text(language, &error.problem);
-    field_alert(theme, format!("play-error-{}", field_slug(field)), text)
-}
-
-fn failure_error(
-    language: Language,
-    theme: Theme,
-    field: SetupField,
-    failure: &StartFailure,
-) -> Stateful<Div> {
-    let text = setup_failure_text(language, &failure.reason);
-    field_alert(theme, format!("play-failure-{}", field_slug(field)), text)
-}
-
-fn field_alert(theme: Theme, id: String, text: String) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(move || id)
-        .role(Role::Alert)
-        .aria_label(text.clone())
-        .text_size(px(theme.text.xs))
-        .text_color(theme.palette.danger)
-        .child(text)
-}
-
-pub(super) fn field_slug(field: SetupField) -> &'static str {
-    match field {
-        SetupField::FirstPlayer => "first-player",
-        SetupField::SecondPlayer => "second-player",
-        SetupField::FirstClock => "first-clock",
-        SetupField::SecondClock => "second-clock",
-        SetupField::StartPosition => "start-position",
-        SetupField::OpeningBook => "opening-book",
-        SetupField::Date => "date",
-    }
 }
 
 impl PlayEngineView {

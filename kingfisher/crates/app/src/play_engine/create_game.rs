@@ -129,17 +129,11 @@ async fn launch_side(
     side: Color,
     cancel: &Cancel,
 ) -> Result<Option<Box<dyn EngineSession>>, PlayError> {
-    if cancel.is_cancelled() {
-        return Err(PlayError::StartCancelled);
-    }
     let SidePlayer::Engine(engine) = core.side_player(side) else {
         return Ok(None);
     };
-    let launched = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Err(PlayError::StartCancelled),
-        result = launch_configured(launcher.as_ref(), &engine.binary, &engine.options, cancel) => result,
-    };
+    let launched =
+        launch_configured(launcher.as_ref(), &engine.binary, &engine.options, cancel).await;
     let session = match launched {
         Ok(session) if cancel.is_cancelled() => {
             close_session_bounded(session).await;
