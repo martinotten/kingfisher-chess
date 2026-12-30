@@ -1,5 +1,6 @@
 //! Debounced session writes with snapshots, backoff and out-of-order safety.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::arrange_tabs::Tabs;
@@ -23,6 +24,7 @@ pub struct WriteSession {
     backoff: Duration,
     failure_reported: bool,
     in_flight: Option<u64>,
+    gate: Arc<Mutex<Option<u64>>>,
 }
 
 impl WriteSession {
@@ -42,6 +44,7 @@ impl WriteSession {
             backoff: debounce,
             failure_reported: false,
             in_flight: None,
+            gate: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -86,7 +89,11 @@ impl WriteSession {
         let revision = self.revision;
         self.due_at = None;
         self.in_flight = Some(revision);
-        Ok(Some(SessionWriteRequest { revision, bytes }))
+        Ok(Some(SessionWriteRequest {
+            revision,
+            bytes,
+            gate: Arc::clone(&self.gate),
+        }))
     }
 
     /// Takes a snapshot request for an immediate write, without I/O.
@@ -102,7 +109,11 @@ impl WriteSession {
         let revision = self.revision;
         self.due_at = None;
         self.in_flight = Some(revision);
-        Ok(SessionWriteRequest { revision, bytes })
+        Ok(SessionWriteRequest {
+            revision,
+            bytes,
+            gate: Arc::clone(&self.gate),
+        })
     }
 
     /// Takes in a finished request on the UI thread. Changes made while the
@@ -182,6 +193,7 @@ impl Default for WriteSession {
 pub struct SessionWriteRequest {
     revision: u64,
     bytes: Vec<u8>,
+    gate: Arc<Mutex<Option<u64>>>,
 }
 
 impl SessionWriteRequest {
@@ -191,12 +203,27 @@ impl SessionWriteRequest {
     }
 
     /// Writes the captured bytes through `port`; run this on any thread.
+    /// Older revisions wait for the shared writer lock and are skipped if a
+    /// newer revision was already written.
     pub fn run(self, port: &dyn SessionFilePort) -> SessionWriteResult {
-        let outcome = port.write_session(&self.bytes);
+        let outcome = self.write_ordered(port);
         SessionWriteResult {
             revision: self.revision,
             outcome,
         }
+    }
+
+    fn write_ordered(&self, port: &dyn SessionFilePort) -> Result<(), RestoreSessionError> {
+        let mut gate = match self.gate.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if gate.is_some_and(|written| self.revision < written) {
+            return Ok(());
+        }
+        port.write_session(&self.bytes)?;
+        *gate = Some(gate.map_or(self.revision, |written| written.max(self.revision)));
+        Ok(())
     }
 }
 

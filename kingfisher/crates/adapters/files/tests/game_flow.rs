@@ -1125,14 +1125,8 @@ fn closing_the_only_copy_of_a_clean_game_asks_when_its_file_is_missing() {
     );
 }
 
-#[test]
-fn saving_while_another_tab_of_the_file_is_opening_keeps_the_new_stamp() {
-    let dir = tempdir().unwrap();
-    let profile = dir.path().join("profile");
-    fs::create_dir(&profile).unwrap();
-    let path = dir.path().join("opening.pgn");
-    fs::write(&path, TWO_GAMES).unwrap();
-    let opened = open_file(&FileGameReader, &path).unwrap();
+fn open_two_tabs(path: &std::path::Path) -> Tabs {
+    let opened = open_file(&FileGameReader, path).unwrap();
     let mut tabs = Tabs::new();
     tabs.clear();
     for index in 0..2 {
@@ -1140,6 +1134,17 @@ fn saving_while_another_tab_of_the_file_is_opening_keeps_the_new_stamp() {
             opened.open_game(index).unwrap(),
         )));
     }
+    tabs
+}
+
+#[test]
+fn saving_while_another_tab_of_the_file_is_opening_keeps_the_new_stamp() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let path = dir.path().join("opening.pgn");
+    fs::write(&path, TWO_GAMES).unwrap();
+    let tabs = open_two_tabs(&path);
     let session_port = FileSessionPort::new(&profile);
     WriteSession::new().flush(&session_port, &tabs).unwrap();
     let restored = restore(&session_port).unwrap();
@@ -1178,5 +1183,32 @@ fn saving_while_another_tab_of_the_file_is_opening_keeps_the_new_stamp() {
                 current_request(&final_tabs, final_ids[1]).unwrap(),
             )
             .unwrap(),
+    );
+}
+
+#[test]
+fn a_quit_flush_wins_against_a_slower_older_session_write() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let path = dir.path().join("flush.pgn");
+    fs::write(&path, TWO_GAMES).unwrap();
+    let (mut tabs, id) = open_tab_for(&path);
+    let session_port = FileSessionPort::new(&profile);
+    let mut writer = WriteSession::with_debounce(Duration::ZERO);
+    edit_comment(&mut tabs, id, "old");
+    writer.schedule_save(Duration::ZERO);
+    let slow = writer
+        .take_write_request(&tabs, Duration::ZERO)
+        .unwrap()
+        .unwrap();
+    edit_comment(&mut tabs, id, "newest");
+    writer.schedule_save(Duration::ZERO);
+    writer.flush(&session_port, &tabs).unwrap();
+    slow.run(&session_port);
+    assert!(
+        fs::read_to_string(session_port.path())
+            .unwrap()
+            .contains("newest")
     );
 }
