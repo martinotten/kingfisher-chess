@@ -999,3 +999,31 @@ fn forced_chess960_start_with_ordinary_fen_writes_variant() {
     truth(written.contains("[Variant \"Chess960\"]"));
     same(&parse_game(&written).tree, editor.tree());
 }
+
+#[test]
+fn escape_only_unread_stays_on_the_node_when_playing_a_move() {
+    let tree = tree_of("1. e4\n% escaped\n");
+    let e4 = node_named(&tree, "e4");
+    same(tree.node(e4).unwrap().unread(), "% escaped\n");
+    let before = tree.clone();
+    let mut editor = Editor::new(tree);
+    editor.select(e4);
+    let position = editor.tree().node(e4).unwrap().position().clone();
+    let mv = shakmaty::uci::UciMove::from_ascii(b"e7e5")
+        .unwrap()
+        .to_move(&position)
+        .unwrap();
+    editor.apply(Edit::Play(Step::Move(mv))).unwrap();
+    same(editor.tree().node(e4).unwrap().unread(), "% escaped\n");
+    same(
+        editor.tree().node(e4).unwrap().comments(),
+        [] as [String; 0],
+    );
+    same(editor.tree().children(e4).unwrap().len(), 1);
+    let written = write_pgn(editor.tree(), PgnOptions::default());
+    let reopened = parse_game(&written);
+    truth(reopened.notes.is_empty());
+    same(&reopened.tree, editor.tree());
+    truth(editor.undo());
+    same(editor.tree(), &before);
+}

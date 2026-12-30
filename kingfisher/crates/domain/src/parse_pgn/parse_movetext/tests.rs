@@ -1,5 +1,6 @@
 use crate::game_tree::{GameTree, Glyph, NodeId, Outcome, StartPosition, Step};
 use crate::parse_pgn::parse_game;
+use crate::parse_pgn::read_movetext::tokenize;
 
 use super::*;
 
@@ -207,4 +208,41 @@ fn append_unread_ignores_missing_node() {
     let mut tree = GameTree::new(StartPosition::standard());
     append_unread(&mut tree, NodeId(99), "x");
     same(tree.children(tree.root()).unwrap().len(), 0);
+}
+
+#[test]
+fn stray_closer_on_illegal_main_line_stays_in_unread() {
+    let parsed = parse_game("1. e4 Xx5 ) *");
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    same(parsed.tree.node(e4).unwrap().unread(), "Xx5 )");
+    same(parsed.tree.outcome(), Outcome::Unknown);
+}
+
+#[test]
+fn unclosed_variation_illegal_keeps_pending_comments() {
+    let parsed = parse_game("1. e4 ( {remark} Qz9 *");
+    let e4 = parsed.tree.children(parsed.tree.root()).unwrap()[0];
+    same(parsed.tree.node(e4).unwrap().comments(), ["remark"]);
+    same(parsed.tree.outcome(), Outcome::Unknown);
+}
+
+fn result_before(text: &str) -> Option<Outcome> {
+    let tokens = tokenize(text, 0, true);
+    let parser = MovetextParser::new(text, 0, tokens, GameTree::new(StartPosition::standard()));
+    let (_, result) = parser.find_result_before(text.len());
+    result.map(|(outcome, _)| outcome)
+}
+
+#[test]
+fn find_result_ignores_results_inside_nested_variations() {
+    same(result_before("1. e4 0-1"), Some(Outcome::BlackWins));
+    same(result_before("1. e4 (1... 1-0)"), None);
+    same(
+        result_before("1. e4 (1... 1-0) 0-1"),
+        Some(Outcome::BlackWins),
+    );
+    same(
+        result_before("1. e4 0-1 (1... 1-0)"),
+        Some(Outcome::BlackWins),
+    );
 }

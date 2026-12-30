@@ -81,3 +81,17 @@ fn display_width_counts_characters() {
     same(display_width("äö"), 2);
     same(display_width(""), 0);
 }
+
+#[test]
+fn token_wrap_boundary_and_close_paren_column_are_exact() {
+    let mut writer = TokenWriter::new();
+    writer.token(&"a".repeat(78));
+    writer.token("b");
+    same(writer.into_string(), format!("{} b", "a".repeat(78)));
+    let mut writer = TokenWriter::new();
+    writer.open_paren();
+    writer.token("a");
+    writer.close_paren();
+    writer.token(&"x".repeat(77));
+    same(writer.into_string(), format!("(a)\n{}", "x".repeat(77)));
+}
