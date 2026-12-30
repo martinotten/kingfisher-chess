@@ -200,6 +200,6 @@ fn fold_modes_are_read_from_metadata_or_detected_for_older_databases() {
         let path = dir.path().join(format!("{name}.duckdb"));
         fold_database(&path, stored, white);
         let connection = Connection::open(&path).unwrap();
-        assert_eq!(read_fold_mode(&connection, &path, 1).unwrap(), expected);
+        assert_eq!(read_fold_mode(&connection).unwrap(), expected);
     }
 }

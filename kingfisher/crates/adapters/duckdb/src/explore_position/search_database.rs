@@ -27,7 +27,7 @@ pub(crate) fn open_search(path: &Path) -> Result<SearchDatabase, ExplorePosition
         .query_row("SELECT MAX(id) FROM games;", [], |row| row.get(0))
         .map_err(|error| ExplorePositionError::DatabaseFailed(error.to_string()))?;
     let cutoff = cutoff.unwrap_or(0);
-    let fold = crate::filter_games::read_fold_mode(&connection, database.path(), cutoff)
+    let fold = crate::filter_games::read_fold_mode(&connection)
         .map_err(|error| ExplorePositionError::DatabaseFailed(error.to_string()))?;
     Ok(SearchDatabase {
         connection,

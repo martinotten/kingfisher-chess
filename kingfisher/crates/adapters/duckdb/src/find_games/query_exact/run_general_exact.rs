@@ -14,8 +14,6 @@ use super::super::read_game_row::{GAME_ROW_COLUMNS, read_game_row};
 use super::super::replay_fields::ReplayFieldsOwned;
 use super::{ExactContext, GeneralState};
 
-const FETCH_CHUNK: usize = 256;
-
 pub(super) fn run(
     context: &ExactContext<'_>,
     job: &mut FindGamesJob<'_>,
@@ -120,20 +118,9 @@ impl ExactContext<'_> {
         keys: &[(u32, i64)],
         state: &mut GeneralState,
     ) -> Result<(), FindGamesError> {
-        let mut offset = 0;
-        let mut first = true;
-        while offset < keys.len() && state.returned < state.limit {
-            let chunk_size = if first {
-                const INITIAL_FETCH_CHUNK: usize = 1;
-                INITIAL_FETCH_CHUNK.min(keys.len())
-            } else {
-                FETCH_CHUNK
-            };
-            first = false;
-            let chunk: Vec<(u32, i64)> =
-                keys.iter().copied().skip(offset).take(chunk_size).collect();
-            offset = offset.saturating_add(chunk.len());
-            let candidates = self.fetch_candidates(&chunk, job.cancel)?;
+        let fetch_chunk = job.request.limit.max(1);
+        for chunk_keys in keys.chunks(fetch_chunk) {
+            let candidates = self.fetch_candidates(chunk_keys, job.cancel)?;
             let full = self.scan_candidates(job, candidates, state)?;
             emit_pending(&mut state.pending, job.on_event);
             if full {

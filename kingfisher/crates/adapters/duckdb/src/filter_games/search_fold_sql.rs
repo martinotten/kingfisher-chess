@@ -1,8 +1,6 @@
 //! SQL text folding expressions and stored fold-mode detection.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::OnceLock;
 
 use duckdb::Connection;
 use kingfisher_app::filter_games::{FoldMode, SPECIAL_REPLACEMENTS, fold_mode_for_text};
@@ -41,25 +39,6 @@ fn build_full_fold_case() -> String {
     )
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct FoldCacheKey {
-    path: PathBuf,
-    cutoff: u32,
-    len: u64,
-    modified: u64,
-}
-
-fn fold_cache() -> &'static Mutex<HashMap<FoldCacheKey, FoldMode>> {
-    static CACHE: OnceLock<Mutex<HashMap<FoldCacheKey, FoldMode>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn lock_cache() -> MutexGuard<'static, HashMap<FoldCacheKey, FoldMode>> {
-    fold_cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 pub(crate) fn parse_fold_mode(value: &str) -> Option<FoldMode> {
     match value.trim() {
         "ascii" => Some(FoldMode::Ascii),
@@ -77,39 +56,12 @@ pub(crate) fn fold_mode_name(mode: FoldMode) -> &'static str {
     }
 }
 
-fn fold_cache_key(path: &Path, cutoff: u32) -> FoldCacheKey {
-    let metadata = std::fs::metadata(path).ok();
-    let len = metadata.as_ref().map_or(0, std::fs::Metadata::len);
-    let modified = metadata
-        .and_then(|value| value.modified().ok())
-        .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |value| {
-            u64::try_from(value.as_nanos()).unwrap_or(u64::MAX)
-        });
-    FoldCacheKey {
-        path: path.to_path_buf(),
-        cutoff,
-        len,
-        modified,
+/// Reads the stored fold mode, detecting it only for older databases.
+pub(crate) fn read_fold_mode(connection: &Connection) -> duckdb::Result<FoldMode> {
+    match stored_fold_mode(connection)? {
+        Some(mode) => Ok(mode),
+        None => detect_fold_mode(connection),
     }
-}
-
-/// Reads the stored fold mode or detects and caches it for an older database.
-pub(crate) fn read_fold_mode(
-    connection: &Connection,
-    path: &Path,
-    cutoff: u32,
-) -> duckdb::Result<FoldMode> {
-    let key = fold_cache_key(path, cutoff);
-    if let Some(mode) = lock_cache().get(&key).copied() {
-        return Ok(mode);
-    }
-    let mode = match stored_fold_mode(connection)? {
-        Some(mode) => mode,
-        None => detect_fold_mode(connection)?,
-    };
-    lock_cache().insert(key, mode);
-    Ok(mode)
 }
 
 fn stored_fold_mode(connection: &Connection) -> duckdb::Result<Option<FoldMode>> {

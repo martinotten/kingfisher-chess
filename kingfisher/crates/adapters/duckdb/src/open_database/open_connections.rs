@@ -182,9 +182,7 @@ pub fn open_database(path: &Path) -> Result<OpenOutcome, OpenError> {
 }
 
 /// Opens a read-only connection for one search call without registering a handle.
-pub(crate) fn open_read_only_for_search(
-    path: &Path,
-) -> Result<(std::path::PathBuf, Connection), OpenError> {
+pub(crate) fn open_read_only_for_search(path: &Path) -> Result<Connection, OpenError> {
     let (canonical, _) = check_source::preflight(path)?;
     let config = config_for(&canonical, AccessMode::ReadOnly, false)?;
     let connection = Connection::open_with_flags(&canonical, config)
@@ -193,7 +191,7 @@ pub(crate) fn open_read_only_for_search(
     if version < CURRENT_FORMAT_VERSION {
         return Err(OpenError::OlderFormat(canonical));
     }
-    Ok((canonical, connection))
+    Ok(connection)
 }
 
 fn slot_for(path: &Path) -> Arc<PathSlot> {
