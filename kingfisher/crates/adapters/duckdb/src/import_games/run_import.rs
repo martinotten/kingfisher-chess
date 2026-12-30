@@ -91,7 +91,7 @@ fn run_sources(
         }
     }
     writer.finish(state.cancel, &mut || state.report_sorting())?;
-    finish_writes(connection, request)?;
+    write_batch::checkpoint(connection, &request.database)?;
     state.finish_progress();
     Ok(ImportSummary {
         bytes_read: state.stats.bytes_read,
@@ -112,6 +112,10 @@ impl RunState<'_> {
     fn finish_progress(&mut self) {
         let progress = self.stats.progress();
         (self.on_event)(ImportEvent::Progress(progress));
+    }
+
+    fn sync_bytes(&mut self, stream: &GameStream) {
+        self.stats.bytes_read = self.bytes_done.saturating_add(stream.bytes_read());
     }
 
     fn report_sorting(&mut self) {
@@ -148,12 +152,13 @@ fn run_source(
     let limits = write_batch::batch_limits();
     loop {
         if state.cancel.is_cancelled() {
-            return Err(cancelled(state, &stream));
+            state.sync_bytes(&stream);
+            return Err(ImportGamesError::Cancelled);
         }
         let raw = match stream.next_batch(limits, state.cancel) {
             Ok(raw) => raw,
             Err(error) => {
-                state.stats.bytes_read = state.bytes_done.saturating_add(stream.bytes_read());
+                state.sync_bytes(&stream);
                 return Err(error);
             }
         };
@@ -165,29 +170,20 @@ fn run_source(
         let prepared = match parse_batch(&raw, first_index, state.cancel) {
             Ok(prepared) => prepared,
             Err(error) => {
-                state.stats.bytes_read = state.bytes_done.saturating_add(stream.bytes_read());
+                state.sync_bytes(&stream);
                 return Err(error);
             }
         };
         state.report_damage(source, &prepared);
         let cancel = state.cancel;
         if let Err(error) = writer.write_batch(&prepared, cancel, &mut state.stats) {
-            state.stats.bytes_read = state.bytes_done.saturating_add(stream.bytes_read());
+            state.sync_bytes(&stream);
             return Err(error);
         }
-        state.stats.bytes_read = state.bytes_done.saturating_add(stream.bytes_read());
+        state.sync_bytes(&stream);
         state.finish_progress();
     }
     Ok(stream.bytes_read())
-}
-
-fn cancelled(state: &mut RunState<'_>, stream: &GameStream) -> ImportGamesError {
-    state.stats.bytes_read = state.bytes_done.saturating_add(stream.bytes_read());
-    ImportGamesError::Cancelled
-}
-
-fn finish_writes(connection: &Connection, request: &ImportRequest) -> Result<(), ImportGamesError> {
-    write_batch::checkpoint(connection, &request.database)
 }
 
 pub(crate) fn map_open_error(path: &Path, error: &OpenError) -> ImportGamesError {

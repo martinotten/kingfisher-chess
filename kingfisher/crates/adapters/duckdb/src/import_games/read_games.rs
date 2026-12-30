@@ -28,6 +28,13 @@ pub(crate) struct BatchLimits {
     pub(crate) max_bytes: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StreamState {
+    Reading { eof: bool },
+    Discarding { skip_to_newline: bool, eof: bool },
+    Finished,
+}
+
 /// A streaming reader of PGN games with bounded memory.
 pub(crate) struct GameStream {
     input: InputStream,
@@ -35,10 +42,7 @@ pub(crate) struct GameStream {
     pending: String,
     pending_offset: u64,
     scan_at: usize,
-    ready: bool,
-    eof: bool,
-    discarding: bool,
-    skip_to_newline: bool,
+    state: StreamState,
 }
 
 impl GameStream {
@@ -49,10 +53,7 @@ impl GameStream {
             pending: String::new(),
             pending_offset: 0,
             scan_at: SCAN_MIN,
-            ready: false,
-            eof: false,
-            discarding: false,
-            skip_to_newline: false,
+            state: StreamState::Reading { eof: false },
         })
     }
 
@@ -75,38 +76,44 @@ impl GameStream {
             if out.len() >= limits.max_games || bytes >= limits.max_bytes {
                 return Ok(out);
             }
-            if self.discarding && self.recover_from_discard() {
+            if matches!(self.state, StreamState::Discarding { .. }) && self.recover_from_discard() {
                 continue;
             }
-            if self.discarding && self.eof {
+            if matches!(self.state, StreamState::Discarding { .. }) && self.is_eof() {
                 self.pending.clear();
+                self.state = StreamState::Finished;
                 return Ok(out);
             }
-            if !self.discarding && self.pending.len() > MAX_GAME_BYTES {
+            if !matches!(self.state, StreamState::Discarding { .. })
+                && self.pending.len() > MAX_GAME_BYTES
+            {
                 self.report_oversized(&mut out);
                 continue;
             }
-            if self.pending.is_empty() && self.eof {
+            if matches!(self.state, StreamState::Finished) && self.pending.is_empty() {
                 return Ok(out);
             }
-            if !self.ready && !self.eof && self.pending.len() < self.scan_at {
+            if !self.is_eof() && self.pending.len() < self.scan_at {
                 self.read_more()?;
                 continue;
             }
-            let before = out.len();
             self.scan_into(limits, &mut out, &mut bytes)?;
-            if self.eof && self.ready {
-                return Ok(out);
-            }
             if out.len() >= limits.max_games || bytes >= limits.max_bytes {
                 return Ok(out);
             }
-            if self.eof {
+            if self.is_eof() && self.pending.is_empty() {
+                self.state = StreamState::Finished;
+            }
+            if self.is_eof() {
                 return Ok(out);
             }
-            if out.len() > before {
-                continue;
-            }
+        }
+    }
+
+    fn is_eof(&self) -> bool {
+        match self.state {
+            StreamState::Reading { eof } | StreamState::Discarding { eof, .. } => eof,
+            StreamState::Finished => true,
         }
     }
 
@@ -120,7 +127,16 @@ impl GameStream {
             }
         };
         if count == 0 {
-            self.eof = true;
+            self.state = match self.state {
+                StreamState::Reading { .. } => StreamState::Reading { eof: true },
+                StreamState::Discarding {
+                    skip_to_newline, ..
+                } => StreamState::Discarding {
+                    skip_to_newline,
+                    eof: true,
+                },
+                StreamState::Finished => StreamState::Finished,
+            };
             self.decoder.finish(&mut self.pending);
             return Ok(());
         }
@@ -138,10 +154,10 @@ impl GameStream {
         let ranges = split_games(&self.pending);
         if ranges.is_empty() {
             self.drain_all();
-            self.ready = false;
             return Ok(());
         }
-        let available = if self.eof {
+        let eof = self.is_eof();
+        let available = if eof {
             ranges.len()
         } else {
             ranges.len().saturating_sub(1)
@@ -165,19 +181,12 @@ impl GameStream {
             emitted += 1;
         }
         self.consume_ranges(&ranges, emitted);
-        self.ready = self.eof && emitted < ranges.len() || !self.eof && emitted < available;
-        if emitted == 0 {
-            self.scan_at = self.pending.len().saturating_mul(2).max(SCAN_MIN);
-        } else if self.ready {
-            self.scan_at = SCAN_MIN;
-        } else {
-            self.scan_at = self.pending.len().saturating_mul(2).max(SCAN_MIN);
-        }
+        self.scan_at = self.pending.len().saturating_mul(2).max(SCAN_MIN);
         Ok(())
     }
 
     fn consume_ranges(&mut self, ranges: &[std::ops::Range<usize>], emitted: usize) {
-        let keep_index = if self.eof && emitted == ranges.len() {
+        let keep_index = if matches!(self.state, StreamState::Finished) && emitted == ranges.len() {
             ranges.len()
         } else {
             emitted
@@ -193,6 +202,7 @@ impl GameStream {
     }
 
     fn report_oversized(&mut self, out: &mut Vec<RawGame>) {
+        let eof = self.is_eof();
         out.push(RawGame {
             text: String::new(),
             offset: self.pending_offset,
@@ -200,32 +210,42 @@ impl GameStream {
         });
         if let Some(start) = next_game_start(&self.pending) {
             self.consume_prefix(start);
-            self.discarding = false;
-            self.ready = false;
+            self.state = StreamState::Reading { eof };
             self.scan_at = SCAN_MIN;
             return;
         }
-        self.drop_until_next_line();
-        self.discarding = true;
-        self.ready = false;
+        let skip_to_newline = self.drop_until_next_line();
+        self.state = StreamState::Discarding {
+            skip_to_newline,
+            eof,
+        };
     }
 
     fn recover_from_discard(&mut self) -> bool {
+        let StreamState::Discarding {
+            skip_to_newline,
+            eof,
+        } = self.state
+        else {
+            return false;
+        };
         if self.pending.is_empty() {
             return false;
         }
-        if self.skip_to_newline && !self.consume_through_newline() {
+        if skip_to_newline && !self.consume_through_newline() {
             return false;
         }
         if let Some(start) = find_tag_line(&self.pending) {
             self.consume_prefix(start);
-            self.discarding = false;
-            self.skip_to_newline = false;
-            self.ready = false;
+            self.state = StreamState::Reading { eof };
             self.scan_at = SCAN_MIN;
             return true;
         }
-        self.drop_until_next_line();
+        let skip_to_newline = self.drop_until_next_line();
+        self.state = StreamState::Discarding {
+            skip_to_newline,
+            eof,
+        };
         false
     }
 
@@ -238,21 +258,20 @@ impl GameStream {
         };
         let drop = position.saturating_add(1);
         self.consume_prefix(drop);
-        self.skip_to_newline = false;
         true
     }
 
-    fn drop_until_next_line(&mut self) {
+    fn drop_until_next_line(&mut self) -> bool {
         let text = std::mem::take(&mut self.pending);
         let tail_start = text.rfind('\n').map_or(0, |position| position + 1);
         let tail = text.get(tail_start..).unwrap_or_default();
         if is_tag_prefix(tail) && !tail.is_empty() {
             self.pending = tail.to_owned();
             self.pending_offset = self.pending_offset.saturating_add(tail_start as u64);
-            self.skip_to_newline = false;
+            false
         } else {
             self.pending_offset = self.pending_offset.saturating_add(text.len() as u64);
-            self.skip_to_newline = !text.ends_with('\n');
+            !text.ends_with('\n')
         }
     }
 
@@ -384,10 +403,7 @@ mod tests {
             pending: pending.to_owned(),
             pending_offset: offset,
             scan_at: SCAN_MIN,
-            ready: true,
-            eof: false,
-            discarding: false,
-            skip_to_newline: false,
+            state: StreamState::Reading { eof: false },
         }
     }
 
@@ -444,8 +460,7 @@ mod tests {
         assert_eq!(out[0].offset, 50);
         assert_eq!(stream.pending_offset, 55);
         assert!(stream.pending.starts_with("[Event"));
-        assert!(!stream.discarding);
-        assert!(!stream.ready);
+        assert_eq!(stream.state, StreamState::Reading { eof: false });
         assert_eq!(stream.scan_at, SCAN_MIN);
     }
 
@@ -457,66 +472,95 @@ mod tests {
         assert!(out[0].too_large);
         assert!(stream.pending.is_empty());
         assert_eq!(stream.pending_offset, 20);
-        assert!(stream.discarding);
-        assert!(!stream.skip_to_newline);
+        assert_eq!(
+            stream.state,
+            StreamState::Discarding {
+                skip_to_newline: false,
+                eof: false
+            }
+        );
     }
 
     #[test]
     fn recovery_skips_to_the_next_line_before_looking_for_a_tag() {
         let mut stream = test_stream("junk\n[Event \"Next\"]\n", 5);
-        stream.discarding = true;
-        stream.skip_to_newline = true;
+        stream.state = StreamState::Discarding {
+            skip_to_newline: true,
+            eof: false,
+        };
         assert!(stream.recover_from_discard());
         assert_eq!(stream.pending_offset, 10);
         assert!(stream.pending.starts_with("[Event"));
-        assert!(!stream.discarding);
-        assert!(!stream.skip_to_newline);
+        assert_eq!(stream.state, StreamState::Reading { eof: false });
     }
 
     #[test]
     fn recovery_consumes_a_whole_line_when_no_newline_arrives() {
         let mut stream = test_stream("junk", 3);
-        stream.discarding = true;
-        stream.skip_to_newline = true;
+        stream.state = StreamState::Discarding {
+            skip_to_newline: true,
+            eof: false,
+        };
         assert!(!stream.recover_from_discard());
         assert!(stream.pending.is_empty());
         assert_eq!(stream.pending_offset, 7);
-        assert!(stream.skip_to_newline);
+        assert_eq!(
+            stream.state,
+            StreamState::Discarding {
+                skip_to_newline: true,
+                eof: false
+            }
+        );
         assert!(!stream.recover_from_discard());
     }
 
     #[test]
     fn recovery_finds_a_tag_after_junk_without_skipping_to_newline() {
         let mut stream = test_stream("junk\n[White \"Next\"]\n", 0);
-        stream.discarding = true;
+        stream.state = StreamState::Discarding {
+            skip_to_newline: false,
+            eof: false,
+        };
         assert!(stream.recover_from_discard());
         assert_eq!(stream.pending_offset, 5);
         assert!(stream.pending.starts_with("[White"));
-        assert!(!stream.discarding);
+        assert_eq!(stream.state, StreamState::Reading { eof: false });
     }
 
     #[test]
     fn recovery_keeps_a_partial_tag_prefix_for_the_next_chunk() {
         let mut stream = test_stream("junk\n[", 0);
-        stream.discarding = true;
+        stream.state = StreamState::Discarding {
+            skip_to_newline: false,
+            eof: false,
+        };
         assert!(!stream.recover_from_discard());
         assert_eq!(stream.pending, "[");
         assert_eq!(stream.pending_offset, 5);
-        assert!(!stream.skip_to_newline);
+        assert_eq!(
+            stream.state,
+            StreamState::Discarding {
+                skip_to_newline: false,
+                eof: false
+            }
+        );
         stream.pending.push_str("Event \"Next\"]");
         assert!(stream.recover_from_discard());
         assert!(stream.pending.starts_with("[Event"));
-        assert!(!stream.discarding);
+        assert_eq!(stream.state, StreamState::Reading { eof: false });
     }
 
     #[test]
     fn recovery_ends_at_a_tag_line_that_arrives_at_the_end_of_a_chunk() {
         let mut stream = test_stream("junk\n[Ev", 0);
-        stream.discarding = true;
+        stream.state = StreamState::Discarding {
+            skip_to_newline: false,
+            eof: false,
+        };
         assert!(stream.recover_from_discard());
         assert_eq!(stream.pending, "[Ev");
         assert_eq!(stream.pending_offset, 5);
-        assert!(!stream.discarding);
+        assert_eq!(stream.state, StreamState::Reading { eof: false });
         stream.pending.push_str("ent \"Next\"]");
         assert_eq!(find_tag_line(&stream.pending), Some(0));
     }
@@ -524,22 +568,43 @@ mod tests {
     #[test]
     fn recovery_drops_an_unusable_tail_and_marks_mid_line() {
         let mut stream = test_stream("junk\n[%cal", 0);
-        stream.discarding = true;
+        stream.state = StreamState::Discarding {
+            skip_to_newline: false,
+            eof: false,
+        };
         assert!(!stream.recover_from_discard());
         assert!(stream.pending.is_empty());
         assert_eq!(stream.pending_offset, 10);
-        assert!(stream.skip_to_newline);
+        assert_eq!(
+            stream.state,
+            StreamState::Discarding {
+                skip_to_newline: true,
+                eof: false
+            }
+        );
     }
 
     #[test]
     fn recovery_with_trailing_newline_starts_a_fresh_line() {
         let mut stream = test_stream("junk\n", 0);
-        stream.discarding = true;
+        stream.state = StreamState::Discarding {
+            skip_to_newline: false,
+            eof: false,
+        };
         assert!(!stream.recover_from_discard());
         assert!(stream.pending.is_empty());
-        assert!(!stream.skip_to_newline);
+        assert_eq!(
+            stream.state,
+            StreamState::Discarding {
+                skip_to_newline: false,
+                eof: false
+            }
+        );
         stream.pending = "more".to_owned();
-        stream.eof = true;
+        stream.state = StreamState::Discarding {
+            skip_to_newline: false,
+            eof: true,
+        };
         assert!(
             stream
                 .next_batch(
@@ -582,9 +647,10 @@ mod tests {
     #[test]
     fn recovery_continues_into_scanning_the_recovered_game() {
         let mut stream = test_stream("[Event \"Next\"]\n\n1. e4 *", 0);
-        stream.discarding = true;
-        stream.eof = true;
-        stream.ready = true;
+        stream.state = StreamState::Discarding {
+            skip_to_newline: false,
+            eof: false,
+        };
         let games = stream
             .next_batch(
                 BatchLimits {
