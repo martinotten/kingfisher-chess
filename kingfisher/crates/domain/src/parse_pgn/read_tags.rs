@@ -118,32 +118,74 @@ fn update_blank(line_blank: bool, ch: char) -> bool {
     }
 }
 
-fn build_start(
-    fen: Option<&(String, usize)>,
-    variant: Option<&(String, usize)>,
-) -> Result<StartPosition, HeaderFailure> {
-    if let Some((name, offset)) = variant
+/// The fallback start position used when the header start is invalid.
+pub fn fallback_start_from_tags(tags: &[Tag]) -> StartPosition {
+    let variant = tags
+        .iter()
+        .find(|tag| tag.name == "Variant")
+        .map(|tag| (tag.value.clone(), 0_usize));
+    fallback_start(variant.as_ref())
+}
+
+/// Builds the start position from the first `Variant` and `FEN` tags.
+///
+/// Returns `None` when the variant is unsupported or the FEN is invalid.
+pub fn start_from_tags(tags: &[Tag]) -> Option<StartPosition> {
+    let fen = tags
+        .iter()
+        .find(|tag| tag.name == "FEN")
+        .map(|tag| tag.value.as_str());
+    let variant = tags
+        .iter()
+        .find(|tag| tag.name == "Variant")
+        .map(|tag| tag.value.as_str());
+    resolve_start(fen, variant).ok()
+}
+
+enum StartFailure {
+    InvalidFen,
+    UnsupportedVariant,
+}
+
+fn resolve_start(fen: Option<&str>, variant: Option<&str>) -> Result<StartPosition, StartFailure> {
+    if let Some(name) = variant
         && !is_supported_variant(name)
     {
-        return Err(HeaderFailure::UnsupportedVariant { offset: *offset });
+        return Err(StartFailure::UnsupportedVariant);
     }
-    let mode = if variant.is_some_and(|(name, _)| is_chess960(name)) {
+    let mode = if variant.is_some_and(is_chess960) {
         Some(shakmaty::CastlingMode::Chess960)
     } else {
         None
     };
-    match fen {
-        Some((value, offset)) => match mode {
-            Some(mode) => StartPosition::from_fen_with_mode(value, mode)
-                .map_err(|_| HeaderFailure::InvalidFen { offset: *offset }),
-            None => StartPosition::from_fen(value)
-                .map_err(|_| HeaderFailure::InvalidFen { offset: *offset }),
-        },
-        None => match mode {
-            Some(mode) => StartPosition::from_fen_with_mode(crate::game_tree::INITIAL_FEN, mode)
-                .map_err(|_| HeaderFailure::InvalidFen { offset: 0 }),
-            None => Ok(StartPosition::standard()),
-        },
+    match (fen, mode) {
+        (Some(value), Some(mode)) => {
+            StartPosition::from_fen_with_mode(value, mode).map_err(|_| StartFailure::InvalidFen)
+        }
+        (Some(value), None) => StartPosition::from_fen(value).map_err(|_| StartFailure::InvalidFen),
+        (None, Some(mode)) => {
+            StartPosition::from_fen_with_mode(crate::game_tree::INITIAL_FEN, mode)
+                .map_err(|_| StartFailure::InvalidFen)
+        }
+        (None, None) => Ok(StartPosition::standard()),
+    }
+}
+
+fn build_start(
+    fen: Option<&(String, usize)>,
+    variant: Option<&(String, usize)>,
+) -> Result<StartPosition, HeaderFailure> {
+    match resolve_start(
+        fen.map(|(value, _)| value.as_str()),
+        variant.map(|(value, _)| value.as_str()),
+    ) {
+        Ok(start) => Ok(start),
+        Err(StartFailure::UnsupportedVariant) => Err(HeaderFailure::UnsupportedVariant {
+            offset: variant.map_or(0, |(_, offset)| *offset),
+        }),
+        Err(StartFailure::InvalidFen) => Err(HeaderFailure::InvalidFen {
+            offset: fen.map_or(0, |(_, offset)| *offset),
+        }),
     }
 }
 
@@ -228,6 +270,27 @@ pub(super) fn parse_tag(text: &str, start: usize) -> Option<ParsedTag> {
 }
 
 fn read_tag_value(text: &str, mut pos: usize) -> (String, usize) {
+    let start = pos;
+    let bytes = text.as_bytes();
+    while let Some(&byte) = bytes.get(pos) {
+        match byte {
+            b'"' => {
+                let value = text.get(start..pos).unwrap_or("").to_owned();
+                return (value, pos + 1);
+            }
+            b'\n' | b'\r' => {
+                let value = text.get(start..pos).unwrap_or("").to_owned();
+                return (value, pos);
+            }
+            b'\\' => break,
+            _ => pos += 1,
+        }
+    }
+    if pos >= bytes.len() {
+        let value = text.get(start..pos).unwrap_or("").to_owned();
+        return (value, pos);
+    }
+    pos = start;
     let mut value = String::new();
     while let Some(ch) = char_at(text, pos) {
         if ch == '\n' || ch == '\r' {

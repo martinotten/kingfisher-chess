@@ -9,7 +9,7 @@
 mod format_pgn;
 mod write_tokens;
 
-use crate::game_tree::GameTree;
+use crate::game_tree::{GameTree, Tag};
 use crate::read_comment::extract_markups;
 
 pub use crate::read_comment::comment_text;
@@ -58,6 +58,18 @@ fn format_comment(comment: &str, options: PgnOptions) -> Option<String> {
 /// Serializes `tree` as PGN using `options`.
 pub fn write_pgn(tree: &GameTree, options: PgnOptions) -> String {
     format_pgn::format_pgn(tree, options)
+}
+
+/// Formats tags as a PGN header including the blank separator line.
+pub fn format_tag_header(tags: &[Tag]) -> String {
+    let mut output = String::new();
+    format_pgn::write_tags(&mut output, tags);
+    output
+}
+
+/// Formats the effective PGN header of `tree`, including derived start tags.
+pub fn format_tree_header(tree: &GameTree) -> String {
+    format_tag_header(&format_pgn::effective_tags(tree))
 }
 
 #[cfg(test)]
