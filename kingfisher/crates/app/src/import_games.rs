@@ -11,7 +11,9 @@ use tokio::runtime::Handle;
 
 use crate::run_jobs::{JobSlot, Updates};
 
-pub use describe_request::{Damage, DamageKind, ImportProgress, ImportRequest, ImportSummary};
+pub use describe_request::{
+    Damage, DamageKind, ImportPhase, ImportProgress, ImportRequest, ImportSummary,
+};
 pub use error::ImportGamesError;
 pub use port::{ImportEvent, ImportGamesPort, ImportJob};
 pub use report_update::ImportUpdate;

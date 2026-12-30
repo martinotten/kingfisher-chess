@@ -1,7 +1,11 @@
 //! Helpers for cancellation checks and appending sorted position rows.
 
-use duckdb::Connection;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use duckdb::Connection;
 
 use kingfisher_app::import_games::ImportGamesError;
 use kingfisher_app::run_jobs::Cancel;
@@ -46,20 +50,43 @@ pub(crate) fn sort_positions(
     if cancel.is_cancelled() {
         return Err(ImportGamesError::Cancelled);
     }
-    connection
-        .execute_batch(
-            "BEGIN TRANSACTION;
-             DROP TABLE IF EXISTS positions_sorted;
-             CREATE TABLE positions_sorted AS
-                 SELECT hash, game_id, next_move FROM positions ORDER BY hash;
-             DROP TABLE positions;
-             ALTER TABLE positions_sorted RENAME TO positions;
-             DELETE FROM db_info WHERE name = 'position_runs';
-             INSERT INTO db_info (name, value) VALUES ('position_runs', '1');
-             COMMIT;",
-        )
-        .map_err(|error| rollback_after_error(connection, database, &error))?;
-    Ok(())
+    let stop = Arc::new(AtomicBool::new(false));
+    let interrupt = connection.interrupt_handle();
+    let cancel_token = cancel.clone();
+    let stop_flag = Arc::clone(&stop);
+    let watcher = std::thread::spawn(move || {
+        while !stop_flag.load(Ordering::Relaxed) {
+            if cancel_token.is_cancelled() {
+                interrupt.interrupt();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+    let result = connection.execute_batch(
+        "BEGIN TRANSACTION;
+         DROP TABLE IF EXISTS positions_sorted;
+         CREATE TABLE positions_sorted AS
+             SELECT hash, game_id, next_move FROM positions ORDER BY hash;
+         DROP TABLE positions;
+         ALTER TABLE positions_sorted RENAME TO positions;
+         DELETE FROM db_info WHERE name = 'position_runs';
+         INSERT INTO db_info (name, value) VALUES ('position_runs', '1');
+         COMMIT;",
+    );
+    stop.store(true, Ordering::Relaxed);
+    let _joined = watcher.join();
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let mapped = rollback_after_error(connection, database, &error);
+            if cancel.is_cancelled() {
+                Err(ImportGamesError::Cancelled)
+            } else {
+                Err(mapped)
+            }
+        }
+    }
 }
 
 fn rollback_after_error(

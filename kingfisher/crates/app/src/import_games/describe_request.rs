@@ -11,6 +11,16 @@ pub struct ImportRequest {
     pub sources: Vec<PathBuf>,
 }
 
+/// Which phase an import is in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImportPhase {
+    /// Reading and storing games.
+    #[default]
+    Reading,
+    /// Sorting and compacting stored positions.
+    Sorting,
+}
+
 /// Counters reported while an import runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ImportProgress {
@@ -20,6 +30,8 @@ pub struct ImportProgress {
     pub games: u64,
     /// Damaged games seen so far.
     pub damaged_games: u64,
+    /// Current import phase.
+    pub phase: ImportPhase,
 }
 
 /// How a game's text was damaged.

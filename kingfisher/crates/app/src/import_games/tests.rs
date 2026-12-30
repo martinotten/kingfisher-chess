@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use super::{
     Damage, DamageKind, ImportEvent, ImportGamesError, ImportGamesFlow, ImportGamesPort, ImportJob,
-    ImportProgress, ImportRequest, ImportSummary, ImportUpdate,
+    ImportPhase, ImportProgress, ImportRequest, ImportSummary, ImportUpdate,
 };
 
 struct FakeImporter {
@@ -72,6 +72,7 @@ async fn progress_damage_and_summary_arrive_in_order() {
                 bytes_read: 10,
                 games: 2,
                 damaged_games: 1,
+                phase: ImportPhase::Reading,
             }),
             ImportEvent::Damaged(damage()),
         ],
@@ -85,7 +86,8 @@ async fn progress_damage_and_summary_arrive_in_order() {
         Some(ImportUpdate::Progress(ImportProgress {
             bytes_read: 10,
             games: 2,
-            damaged_games: 1
+            damaged_games: 1,
+            phase: ImportPhase::Reading,
         }))
     ));
     assert_eq!(

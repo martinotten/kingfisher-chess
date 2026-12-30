@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use duckdb::Connection;
 use kingfisher_app::import_games::{
-    Damage, DamageKind, ImportEvent, ImportGamesError, ImportGamesPort, ImportJob, ImportRequest,
-    ImportSummary,
+    Damage, DamageKind, ImportEvent, ImportGamesError, ImportGamesPort, ImportJob, ImportPhase,
+    ImportRequest, ImportSummary,
 };
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_domain::game_tree::Outcome;
@@ -361,6 +361,76 @@ fn write_unfinished_runs(db: &Path, text: &str) {
         let prepared = super::parse_batch::parse_batch(&raw, index as u64 + 1, &cancel).unwrap();
         writer.write_batch(&prepared, &cancel, &mut stats).unwrap();
     }
+}
+
+#[test]
+fn compacting_positions_is_reported_as_a_sorting_phase() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("sorting-phase.duckdb");
+    create_database(&db);
+    let mut first = String::new();
+    for index in 0..20 {
+        first.push_str(&format!("[Event \"A{index}\"]\n\n1. e4 *\n\n"));
+    }
+    let first_file = source(dir.path(), "first.pgn", &first);
+    let mut events = Vec::new();
+    import(&db, &[first_file], &Cancel::new(), &mut events).unwrap();
+    let mut second = String::new();
+    for index in 0..20 {
+        second.push_str(&format!("[Event \"B{index}\"]\n\n1. d4 *\n\n"));
+    }
+    let second_file = source(dir.path(), "second.pgn", &second);
+    events.clear();
+    import(&db, &[second_file], &Cancel::new(), &mut events).unwrap();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ImportEvent::Progress(progress)
+            if progress.phase == ImportPhase::Sorting && progress.games == 20
+    )));
+}
+
+#[test]
+fn cancelling_during_the_sorting_phase_is_prompt() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("sorting-cancel.duckdb");
+    create_database(&db);
+    let mut first = String::new();
+    for index in 0..400 {
+        first.push_str(&format!("[Event \"A{index}\"]\n\n1. e4 *\n\n"));
+    }
+    let first_file = source(dir.path(), "first.pgn", &first);
+    let mut events = Vec::new();
+    import(&db, &[first_file], &Cancel::new(), &mut events).unwrap();
+    let mut second = String::new();
+    for index in 0..400 {
+        second.push_str(&format!("[Event \"B{index}\"]\n\n1. d4 *\n\n"));
+    }
+    let file = source(dir.path(), "second.pgn", &second);
+    let cancel = Cancel::new();
+    let request = ImportRequest {
+        database: db,
+        sources: vec![file],
+    };
+    let mut sorting_at = None;
+    let mut on_event = |event: ImportEvent| {
+        if let ImportEvent::Progress(progress) = event
+            && progress.phase == ImportPhase::Sorting
+        {
+            sorting_at = Some(std::time::Instant::now());
+            cancel.cancel();
+        }
+    };
+    let result = DuckDbImporter::new().import_games(ImportJob {
+        request: &request,
+        cancel: &cancel,
+        on_event: &mut on_event,
+    });
+    let elapsed = sorting_at.expect("sorting phase reported").elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(1),
+        "cancel took {elapsed:?}, result {result:?}"
+    );
+    assert_eq!(result, Err(ImportGamesError::Cancelled));
 }
 
 #[test]

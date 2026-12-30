@@ -4,7 +4,8 @@ use std::path::Path;
 
 use duckdb::Connection;
 use kingfisher_app::import_games::{
-    Damage, ImportEvent, ImportGamesError, ImportGamesPort, ImportJob, ImportRequest, ImportSummary,
+    Damage, ImportEvent, ImportGamesError, ImportGamesPort, ImportJob, ImportPhase, ImportProgress,
+    ImportRequest, ImportSummary,
 };
 use kingfisher_app::run_jobs::Cancel;
 
@@ -89,7 +90,7 @@ fn run_sources(
             }
         }
     }
-    writer.finish(state.cancel)?;
+    writer.finish(state.cancel, &mut || state.report_sorting())?;
     finish_writes(connection, request)?;
     state.finish_progress();
     Ok(ImportSummary {
@@ -110,6 +111,12 @@ struct RunState<'a> {
 impl RunState<'_> {
     fn finish_progress(&mut self) {
         let progress = self.stats.progress();
+        (self.on_event)(ImportEvent::Progress(progress));
+    }
+
+    fn report_sorting(&mut self) {
+        let mut progress: ImportProgress = self.stats.progress();
+        progress.phase = ImportPhase::Sorting;
         (self.on_event)(ImportEvent::Progress(progress));
     }
 

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use duckdb::types::Value;
 use duckdb::{Connection, params};
-use kingfisher_app::import_games::{ImportGamesError, ImportProgress};
+use kingfisher_app::import_games::{ImportGamesError, ImportPhase, ImportProgress};
 use kingfisher_app::run_jobs::Cancel;
 
 use super::parse_batch::PreparedGame;
@@ -34,6 +34,7 @@ impl ImportStats {
             bytes_read: self.bytes_read,
             games: self.games,
             damaged_games: self.damaged_games,
+            phase: ImportPhase::Reading,
         }
     }
 }
@@ -248,13 +249,18 @@ impl<'a> BatchWriter<'a> {
         Ok((next_id, positions))
     }
 
-    pub(crate) fn finish(&mut self, cancel: &Cancel) -> Result<(), ImportGamesError> {
+    pub(crate) fn finish(
+        &mut self,
+        cancel: &Cancel,
+        on_sort: &mut dyn FnMut(),
+    ) -> Result<(), ImportGamesError> {
         self.ensure_ready()?;
         if cancel.is_cancelled() {
             return Err(ImportGamesError::Cancelled);
         }
         let added = self.position_rows.saturating_sub(self.initial_rows);
         if needs_rewrite(self.position_runs, self.position_rows, added) {
+            on_sort();
             sort_positions(self.connection, self.database, cancel)?;
             self.position_runs = 1;
         }
@@ -416,7 +422,10 @@ mod tests {
             Ok(())
         );
         assert_eq!(stats.games, 0);
-        assert_eq!(writer.finish(&stopped), Err(ImportGamesError::Cancelled));
+        assert_eq!(
+            writer.finish(&stopped, &mut || {}),
+            Err(ImportGamesError::Cancelled)
+        );
         connection.execute_batch("BEGIN TRANSACTION;").unwrap();
         assert_eq!(writer.rollback(), Ok(()));
     }
