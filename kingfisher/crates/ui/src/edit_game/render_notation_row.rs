@@ -194,6 +194,7 @@ impl EditGameView {
             .role(Role::Button)
             .aria_label(look.aria)
             .aria_selected(look.selected)
+            .key_context("edit_move")
             .tab_index(0)
             .flex()
             .items_center()
@@ -357,4 +358,36 @@ fn unread_row(base: Stateful<Div>, text: &str, language: Language, theme: Theme)
                 .whitespace_normal()
                 .child(label),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Keystroke, Modifiers};
+
+    fn event(key: &str, modifiers: Modifiers) -> KeyDownEvent {
+        KeyDownEvent {
+            keystroke: Keystroke {
+                modifiers,
+                key: key.to_owned(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        }
+    }
+
+    #[test]
+    fn activation_accepts_plain_enter_and_space_only() {
+        assert!(is_activation(&event("enter", Modifiers::none())));
+        assert!(is_activation(&event("space", Modifiers::none())));
+        assert!(!is_activation(&event(
+            "enter",
+            Modifiers {
+                shift: true,
+                ..Modifiers::none()
+            }
+        )));
+        assert!(!is_activation(&event("x", Modifiers::none())));
+    }
 }

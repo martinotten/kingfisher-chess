@@ -202,14 +202,8 @@ impl EditGameView {
         let Some(node) = selected else {
             return;
         };
-        let mut edit = Some(edit(node));
-        self.update_result(cx, |game| {
-            if let Some(edit) = edit.take() {
-                game.apply(edit).map(|_| ())
-            } else {
-                Ok(())
-            }
-        });
+        let edit = edit(node);
+        self.update_result(cx, |game| game.apply(edit.clone()).map(|_| ()));
     }
 
     fn execute_glyph(
@@ -273,5 +267,69 @@ impl EditGameView {
             }
             _ => {}
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::Keystroke;
+
+    fn event(key: &str, modifiers: gpui::Modifiers) -> KeyDownEvent {
+        KeyDownEvent {
+            keystroke: Keystroke {
+                modifiers,
+                key: key.to_owned(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        }
+    }
+
+    #[test]
+    fn modified_function_and_context_keys_map_safely() {
+        assert_eq!(secondary_command("x", false), None);
+        assert_eq!(secondary_command("z", false), Some(CommandId::Undo));
+        assert_eq!(secondary_command("z", true), Some(CommandId::Redo));
+        let alt = gpui::Modifiers {
+            alt: true,
+            ..gpui::Modifiers::default()
+        };
+        assert_eq!(command_for_event(&event("f", alt)), None);
+        let function = gpui::Modifiers {
+            function: true,
+            ..gpui::Modifiers::default()
+        };
+        assert_eq!(command_for_event(&event("f", function)), None);
+        assert_eq!(
+            command_for_event(&event("contextmenu", gpui::Modifiers::default())),
+            Some(CommandId::OpenMenu)
+        );
+        assert_eq!(
+            command_for_event(&event("f10", gpui::Modifiers::default())),
+            None
+        );
+    }
+
+    #[test]
+    fn shift_and_unbound_keys_choose_the_expected_command() {
+        let shift = gpui::Modifiers {
+            shift: true,
+            ..gpui::Modifiers::default()
+        };
+        assert_eq!(command_for_event(&event("f", shift)), None);
+        assert_eq!(
+            command_for_event(&event("up", shift)),
+            Some(CommandId::Start)
+        );
+        assert_eq!(
+            command_for_event(&event("left", shift)),
+            Some(CommandId::PreviousBranchingPoint)
+        );
+        assert_eq!(
+            command_for_event(&event("q", gpui::Modifiers::default())),
+            None
+        );
     }
 }

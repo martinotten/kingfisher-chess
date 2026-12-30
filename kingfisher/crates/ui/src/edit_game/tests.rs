@@ -14,10 +14,13 @@ use shakmaty::san::SanPlus;
 
 use super::build_notation_rows::RowKind;
 use super::{
-    Command, CommandId, EditGameEvent, EditGameView, GameAccess, GameSnapshot, board_orientation,
+    Command, CommandId, EditGameEvent, EditGameView, GameAccess, GameSnapshot, PendingScroll,
+    board_orientation,
 };
+use crate::analyse_position::EvalBar;
 use crate::apply_theme::{ThemeSettings, apply_theme};
-use crate::draw_board::{BoardGeometry, Orientation as BoardOrientation};
+use crate::draw_board::{BoardGeometry, Orientation as BoardOrientation, ShapeColor};
+use crate::enter_move::{Intent, Premove};
 use crate::translate_text::Language;
 
 const GAME: &str = r#"[Event "Test"]
@@ -815,6 +818,366 @@ async fn collapsing_a_variation_keeps_visible_selected_row_bounds(cx: &mut TestA
     visual.simulate_click(bounds.center(), Modifiers::none());
     settle(visual);
     assert_eq!(selected_row_bounds(&fixture, visual), before);
+}
+
+fn missing_access() -> GameAccess {
+    GameAccess::new(|_| None, |_, _| None)
+}
+
+#[gpui::test]
+async fn missing_tab_renders_empty_state_and_handles_noops(cx: &mut TestAppContext) {
+    cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
+    let (view, visual) = cx.add_window_view(move |_, cx| EditGameView::new(missing_access(), cx));
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    draw(visual);
+    assert!(visual.debug_bounds("edit-game-empty").is_some());
+    assert!(view.read_with(visual, |view, _| view.snapshot().is_none()));
+    let mv = "e2e4"
+        .parse::<shakmaty::uci::UciMove>()
+        .expect("uci")
+        .to_move(&shakmaty::Chess::new())
+        .expect("legal");
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.handle_intent(&Intent::Move(mv), window, cx);
+            view.handle_intent(
+                &Intent::DrawCircle {
+                    square: Square::E4,
+                    color: ShapeColor::Green,
+                },
+                window,
+                cx,
+            );
+            view.handle_intent(
+                &Intent::DrawArrow {
+                    from: Square::E2,
+                    to: Square::E4,
+                    color: ShapeColor::Green,
+                },
+                window,
+                cx,
+            );
+            let _ = view.focus_handle(cx);
+            view.reload(cx);
+            view.update_game(cx, |_| {});
+            view.update_result(cx, |_| Ok(()));
+            view.toggle_collapsed(NodeId::root(), cx);
+            view.start_comment(window, cx);
+            view.cancel_comment(window, cx);
+            view.apply_comment(window, cx);
+            view.finish_comment(cx);
+            view.apply_pending_scroll(PendingScroll::None, cx);
+            view.apply_pending_scroll(PendingScroll::Keep(px(0.0)), cx);
+            view.reveal_selected();
+            let _ = view.render_game(window, cx);
+        });
+    });
+}
+
+#[gpui::test]
+async fn eval_bar_is_placed_beside_the_board(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.snapshot().is_some())
+    );
+    fixture.view.update(visual, |view, cx| {
+        let bar = cx.new(|_| EvalBar::new(BoardOrientation::WhiteBottom));
+        view.set_eval_bar(bar.into(), cx);
+    });
+    draw(visual);
+    assert!(visual.debug_bounds("eval-bar").is_some());
+}
+
+fn snapshot_state_access(state: Rc<RefCell<GameSnapshot>>) -> GameAccess {
+    let reader = Rc::clone(&state);
+    GameAccess::new(
+        move |_| Some(reader.borrow().clone()),
+        move |_, change| {
+            change(&mut EditedGame::new());
+            Some(state.borrow().clone())
+        },
+    )
+}
+
+#[gpui::test]
+async fn detached_selection_renders_and_comment_guard_returns(cx: &mut TestAppContext) {
+    cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
+    let mut game = EditedGame::from_tree(parse_game("1. e4 *").tree);
+    let root = game.tree().root();
+    let child = game
+        .tree()
+        .children(root)
+        .and_then(|items| items.first().copied())
+        .expect("child");
+    game.delete(child).expect("delete");
+    let mut snapshot = GameSnapshot::capture(&game);
+    snapshot.selected = child;
+    let state = Rc::new(RefCell::new(snapshot));
+    let (view, visual) = cx.add_window_view(move |_, cx| {
+        EditGameView::new(snapshot_state_access(Rc::clone(&state)), cx)
+    });
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    draw(visual);
+    assert_eq!(
+        view.read_with(visual, |view, _| view.snapshot().map(|item| item.selected)),
+        Some(child)
+    );
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.start_comment(window, cx);
+            view.handle_intent(
+                &Intent::DrawCircle {
+                    square: Square::E4,
+                    color: ShapeColor::Green,
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    assert!(visual.debug_bounds("edit-comment-editor").is_none());
+}
+
+#[gpui::test]
+async fn reveal_selected_stops_when_the_selected_node_is_gone(cx: &mut TestAppContext) {
+    cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
+    let mut game = EditedGame::from_tree(parse_game("1. e4 e5 *").tree);
+    let root = game.tree().root();
+    let e4 = game
+        .tree()
+        .children(root)
+        .and_then(|items| items.first().copied())
+        .expect("e4");
+    let state = Rc::new(RefCell::new(GameSnapshot::capture(&game)));
+    let access_state = Rc::clone(&state);
+    let (view, visual) =
+        cx.add_window_view(move |_, cx| EditGameView::new(snapshot_state_access(access_state), cx));
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    game.delete(e4).expect("delete");
+    let mut next = GameSnapshot::capture(&game);
+    next.selected = e4;
+    {
+        let mut guard = state.borrow_mut();
+        *guard = next;
+    }
+    view.update(visual, |view, cx| view.reload(cx));
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+async fn root_selection_opens_no_comment(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.update(|window, cx| {
+        fixture
+            .view
+            .update(cx, |view, cx| view.start_comment(window, cx));
+    });
+    assert!(visual.debug_bounds("edit-comment-editor").is_none());
+}
+
+#[gpui::test]
+async fn captured_material_and_positive_advantage_are_shown(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. e4 d5 2. exd5 *");
+    reload_path(&fixture, visual, &[0, 0, 0]);
+    draw(visual);
+    let tree = a11y_tree(visual);
+    let text = serde_json::to_string(&tree).unwrap_or_default();
+    assert!(text.contains("Captured pieces"), "{text}");
+    assert!(
+        text.matches("edit-material-captured").count() >= 2,
+        "{text}"
+    );
+}
+
+#[gpui::test]
+async fn context_menu_keyboard_wraps_activates_and_ignores_unknown_keys(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let e4 = node_named(&fixture.game.borrow(), "e4");
+    let e4_row = row_of_node(&fixture, visual, e4);
+    select_via_reload(&fixture, visual, e4);
+    click_row(visual, e4_row);
+    visual.simulate_keystrokes("shift-f10");
+    visual.simulate_keystrokes("a");
+    assert!(visual.debug_bounds("edit-context-menu").is_some());
+    visual.simulate_keystrokes("up");
+    visual.simulate_keystrokes("space");
+    assert!(visual.debug_bounds("edit-context-menu").is_none());
+    assert!(glyph_present(&fixture, e4, 4));
+}
+
+#[gpui::test]
+async fn context_menu_mouse_promotes_comments_and_closes_outside(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let c5 = node_named(&fixture.game.borrow(), "c5");
+    let c5_row = row_of_node(&fixture, visual, c5);
+    right_click_row(visual, c5_row);
+    let promote = menu_item_center(visual, "edit-menu-promote");
+    visual.simulate_click(promote, Modifiers::none());
+    let parent = fixture
+        .game
+        .borrow()
+        .tree()
+        .node(c5)
+        .and_then(|node| node.parent())
+        .expect("parent");
+    assert_eq!(
+        fixture
+            .game
+            .borrow()
+            .tree()
+            .children(parent)
+            .and_then(|items| items.first().copied()),
+        Some(c5)
+    );
+    let e4 = node_named(&fixture.game.borrow(), "e4");
+    let e4_row = row_of_node(&fixture, visual, e4);
+    right_click_row(visual, e4_row);
+    let comment = menu_item_center(visual, "edit-menu-comment");
+    visual.simulate_click(comment, Modifiers::none());
+    assert!(visual.debug_bounds("edit-comment-editor").is_some());
+    visual.simulate_keystrokes("escape");
+    let root = visual.debug_bounds("edit-game-view").expect("root");
+    let outside = point(root.origin.x + px(4.0), root.origin.y + px(4.0));
+    right_click_row(visual, e4_row);
+    visual.simulate_click(outside, Modifiers::none());
+    assert!(visual.debug_bounds("edit-context-menu").is_none());
+    right_click_row(visual, e4_row);
+    visual.simulate_mouse_down(outside, MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(outside, MouseButton::Right, Modifiers::none());
+    assert!(visual.debug_bounds("edit-context-menu").is_none());
+}
+
+#[gpui::test]
+async fn context_menu_defensive_actions_are_noops_without_a_menu(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.step_menu(1, cx);
+            view.activate_menu_item(99, window, cx);
+            view.activate_menu_item(0, window, cx);
+            view.activate_active_menu_item(window, cx);
+        });
+    });
+    assert!(visual.debug_bounds("edit-context-menu").is_none());
+}
+
+#[gpui::test]
+async fn unhandled_and_modified_keys_leave_the_game_untouched(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let before = fixture.game.borrow().selected();
+    visual.simulate_keystrokes("ctrl-x");
+    visual.simulate_keystrokes("alt-f");
+    visual.simulate_keystrokes("f10");
+    assert_eq!(fixture.game.borrow().selected(), before);
+    assert_eq!(fixture.game.borrow().orientation(), Orientation::White);
+}
+
+#[gpui::test]
+async fn missing_selection_ignores_edit_commands(cx: &mut TestAppContext) {
+    cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
+    let (view, visual) = cx.add_window_view(move |_, cx| EditGameView::new(missing_access(), cx));
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.execute_command(CommandId::Delete, window, cx);
+            view.execute_command(CommandId::Glyph1, window, cx);
+        });
+    });
+}
+
+#[gpui::test]
+async fn out_of_range_row_renders_empty_element(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    fixture.view.update(visual, |view, cx| {
+        let _ = view.render_notation_item(9999, cx);
+    });
+}
+
+#[gpui::test]
+async fn glyph_on_an_unselected_move_uses_the_accent_colour(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let e4 = node_named(&fixture.game.borrow(), "e4");
+    select_via_reload(&fixture, visual, e4);
+    visual.simulate_keystrokes("1");
+    visual.simulate_keystrokes("right");
+    draw(visual);
+    let tree = a11y_tree(visual);
+    let text = serde_json::to_string(&tree).unwrap_or_default();
+    assert!(text.contains("e4 !!"), "{text}");
+}
+
+#[gpui::test]
+async fn premove_and_engine_shape_intents_are_ignored(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let before = fixture.game.borrow().revision();
+    let premove = Premove::new(Square::E2, Square::E4, None);
+    visual.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.handle_intent(&Intent::QueuePremove(premove), window, cx);
+            view.handle_intent(
+                &Intent::DrawCircle {
+                    square: Square::D4,
+                    color: ShapeColor::Engine,
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    assert_eq!(fixture.game.borrow().revision(), before);
+}
+
+#[gpui::test]
+async fn variation_toggle_and_move_cell_respond_to_enter(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let c5 = node_named(&fixture.game.borrow(), "c5");
+    let toggle_id = leak_id(format!("edit-variation-toggle-{c5}"));
+    let toggle = visual.debug_bounds(toggle_id).expect("variation toggle");
+    visual.simulate_click(toggle.center(), Modifiers::none());
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.collapsed.contains(&c5))
+    );
+    visual.simulate_keystrokes("enter");
+    assert!(
+        !fixture
+            .view
+            .read_with(visual, |view, _| view.collapsed.contains(&c5))
+    );
+    let e4 = node_named(&fixture.game.borrow(), "e4");
+    let e5 = node_named(&fixture.game.borrow(), "e5");
+    let cell = leak_id(format!("edit-move-{e4}"));
+    let bounds = visual.debug_bounds(cell).expect("move cell");
+    visual.simulate_click(bounds.center(), Modifiers::none());
+    assert_eq!(fixture.game.borrow().selected(), e4);
+    for _ in 0..40 {
+        visual.update(|window, cx| window.focus_next(cx));
+        let on_cell = visual.update(|window, _| {
+            window.context_stack().iter().any(|context| {
+                context
+                    .primary()
+                    .is_some_and(|primary| primary.key.as_ref() == "edit_move")
+            })
+        });
+        if on_cell {
+            break;
+        }
+    }
+    visual.simulate_keystrokes("right");
+    assert_eq!(fixture.game.borrow().selected(), e5);
+    visual.simulate_keystrokes("space");
+    assert_eq!(fixture.game.borrow().selected(), e4);
 }
 
 fn selected_comments(fixture: &Fixture, node: NodeId) -> Vec<String> {

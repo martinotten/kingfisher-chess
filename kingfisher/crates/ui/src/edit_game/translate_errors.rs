@@ -102,3 +102,53 @@ fn fen_message(language: Language, problem: FenProblem) -> &'static str {
         FenProblem::InvalidFullmoves => tr!(language, "edit.error.fen_fullmoves"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kingfisher_domain::game_tree::{NodeId, Step, TreeError};
+
+    fn edit_errors() -> Vec<EditError> {
+        vec![
+            EditError::UnknownNode(NodeId::root()),
+            EditError::RootNotRemovable,
+            EditError::Tree(TreeError::UnknownNode(NodeId::root())),
+            EditError::Tree(TreeError::RootNotRemovable),
+            EditError::Tree(TreeError::IllegalStep(Step::Null)),
+            EditError::Tree(TreeError::InvalidFen("bad".into())),
+            EditError::Tree(TreeError::BranchConflict),
+            EditError::Tree(TreeError::InvalidChildOrder),
+            EditError::Tree(TreeError::IncompatiblePosition),
+            EditError::InvalidChildren,
+            EditError::InvalidTagName("bad".into()),
+            EditError::InvalidTagValue("bad".into()),
+            EditError::StartTag,
+        ]
+    }
+
+    #[test]
+    fn every_edit_and_fen_error_translates_to_a_message_and_action() {
+        let mut errors: Vec<EditGameError> =
+            edit_errors().into_iter().map(EditGameError::Edit).collect();
+        for problem in [
+            FenProblem::InvalidFen,
+            FenProblem::InvalidBoard,
+            FenProblem::InvalidPocket,
+            FenProblem::InvalidTurn,
+            FenProblem::InvalidCastling,
+            FenProblem::InvalidEnPassantSquare,
+            FenProblem::InvalidRemainingChecks,
+            FenProblem::InvalidHalfmoveClock,
+            FenProblem::InvalidFullmoves,
+        ] {
+            errors.push(EditGameError::FenProblem(problem));
+        }
+        errors.push(EditGameError::IllegalPosition(Vec::new()));
+        errors.push(EditGameError::InvalidFullmove);
+        for error in errors {
+            let problem = edit_error_problem(Language::English, &error);
+            assert!(!problem.message.is_empty());
+            assert!(!problem.action.is_empty());
+        }
+    }
+}

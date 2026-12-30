@@ -209,3 +209,52 @@ pub(super) fn build_row_index(rows: &[NotationRow]) -> std::collections::HashMap
     }
     index
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kingfisher_domain::game_tree::Outcome;
+
+    fn move_item(side: Color, number: u32) -> NotationItem {
+        NotationItem::Move {
+            node: NodeId::root(),
+            depth: 0,
+            number,
+            side,
+            san: "x".into(),
+            glyphs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn unmatched_black_moves_and_empty_unread_text_are_handled() {
+        let collapsed = HashSet::new();
+        let rows = build_rows(
+            &[
+                move_item(Color::White, 1),
+                move_item(Color::Black, 2),
+                NotationItem::Unread {
+                    node: NodeId::root(),
+                    depth: 0,
+                    text: String::new(),
+                },
+                NotationItem::Result(Outcome::Draw),
+            ],
+            &collapsed,
+        );
+        assert_eq!(rows.len(), 3);
+        assert!(matches!(&rows[0].kind, RowKind::Move { moves } if moves.len() == 1));
+        assert!(matches!(&rows[1].kind, RowKind::Move { moves } if moves.len() == 1));
+        let rows = build_rows(
+            &[
+                NotationItem::VariationStart {
+                    depth: 0,
+                    node: NodeId::root(),
+                },
+                move_item(Color::White, 1),
+            ],
+            &collapsed,
+        );
+        assert!(matches!(rows[0].kind, RowKind::VariationStart));
+    }
+}

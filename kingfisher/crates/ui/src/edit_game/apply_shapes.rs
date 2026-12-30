@@ -81,3 +81,43 @@ pub(crate) fn drawn_shape(from: Square, to: Option<Square>, color: ShapeColor) -
         brush: brush_for_color(color)?,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kingfisher_domain::game_tree::{GameTree, StartPosition};
+
+    #[test]
+    fn every_shape_colour_maps_both_ways_and_engine_is_not_editable() {
+        for (brush, color) in [
+            (ShapeBrush::Green, ShapeColor::Green),
+            (ShapeBrush::Red, ShapeColor::Red),
+            (ShapeBrush::Yellow, ShapeColor::Yellow),
+            (ShapeBrush::Blue, ShapeColor::Blue),
+        ] {
+            assert_eq!(color_for_brush(brush), color);
+            assert_eq!(brush_for_color(color), Some(brush));
+            let shape = drawn_shape(Square::E4, Some(Square::E5), color).expect("shape");
+            assert_eq!(shape.brush, brush);
+        }
+        assert_eq!(brush_for_color(ShapeColor::Engine), None);
+        assert_eq!(drawn_shape(Square::E4, None, ShapeColor::Engine), None);
+    }
+
+    #[test]
+    fn toggle_shape_adds_and_removes_a_matching_shape() {
+        let mut shapes = Vec::new();
+        let shape = Shape {
+            from: Square::A1,
+            to: Some(Square::B2),
+            brush: ShapeBrush::Red,
+        };
+        toggle_shape(&mut shapes, shape);
+        assert_eq!(shapes, vec![shape]);
+        toggle_shape(&mut shapes, shape);
+        assert!(shapes.is_empty());
+        let node = GameTree::new(StartPosition::standard());
+        let (circles, arrows) = board_shapes(node.node(node.root()).expect("root"));
+        assert!(circles.is_empty() && arrows.is_empty());
+    }
+}

@@ -15,7 +15,7 @@ use kingfisher_domain::position_score::Score;
 use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Color, Move, Position, Square};
 
-use super::format_score::{format_score, score_aria};
+use super::format_score::{format_score, format_speed, score_aria, score_for_position};
 use super::{
     AnalysisAccess, AnalysisAction, AnalysisEvent, AnalysisView, CommandId, EvalBar, LineKey,
     UPDATE_INTERVAL, arrow_width, build_board_arrows, top_score,
@@ -302,6 +302,28 @@ fn mixed_snapshot() -> AnalysisSnapshot {
         thinking_engine(&start),
         no_moves_engine(&start),
         off_engine(&start),
+        engine(
+            "Off While Enabled",
+            true,
+            EngineSpec {
+                status: EngineStatus::Off,
+                lines: ShownLines::Empty {
+                    position: start.clone(),
+                },
+                line_count: 1,
+            },
+        ),
+        engine(
+            "Starting Engine",
+            true,
+            EngineSpec {
+                status: EngineStatus::Starting,
+                lines: ShownLines::Waiting {
+                    position: start.clone(),
+                },
+                line_count: 1,
+            },
+        ),
     ];
     AnalysisSnapshot {
         position: start,
@@ -390,6 +412,17 @@ fn formats_scores_and_aria_in_both_languages() {
         score_aria(Language::English, Some(Score::Mate(2))),
         "Evaluation M2"
     );
+}
+
+#[test]
+fn format_speed_and_checkmate_mate_zero_are_resolved() {
+    assert_eq!(format_speed(Language::English, 1_500), "1.5k/s");
+    let mut mate = start();
+    for uci in ["f2f3", "e7e5", "g2g4", "d8h4"] {
+        mate = position_after(&mate, uci);
+    }
+    assert!(mate.is_checkmate());
+    assert_eq!(score_for_position(Score::Mate(0), &mate), Score::Mate(-1));
 }
 
 #[gpui::test]
@@ -481,6 +514,135 @@ async fn line_is_one_stop_and_arrow_keys_choose_then_enter_plays(cx: &mut TestAp
     assert_eq!(last_line_moves(&fixture).len(), 1);
 }
 
+#[gpui::test]
+async fn keyboard_toggles_engine_switches_and_ignores_other_keys(cx: &mut TestAppContext) {
+    let start = start();
+    let snapshot = AnalysisSnapshot {
+        position: start.clone(),
+        allowed: true,
+        engines: vec![ready_engine(&start)],
+    };
+    let (fixture, visual) = open(cx, snapshot);
+    visual.update(|window, cx| window.focus_next(cx));
+    visual.simulate_keystrokes("a");
+    visual.run_until_parked();
+    assert!(fixture.state.borrow().engines[0].enabled);
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert!(!fixture.state.borrow().engines[0].enabled);
+    visual.simulate_keystrokes("space");
+    visual.run_until_parked();
+    assert!(fixture.state.borrow().engines[0].enabled);
+}
+
+#[gpui::test]
+async fn duplicate_pending_cooldown_and_missing_display_are_safe(cx: &mut TestAppContext) {
+    let (a, b, c) = snapshot_variants();
+    let (fixture, visual) = open(cx, a);
+    fixture
+        .view
+        .update(visual, |view, cx| view.receive_snapshot(b.clone(), cx));
+    fixture
+        .view
+        .update(visual, |view, cx| view.start_cooldown(cx));
+    fixture
+        .view
+        .update(visual, |view, cx| view.receive_snapshot(c.clone(), cx));
+    fixture
+        .view
+        .update(visual, |view, cx| view.receive_snapshot(c.clone(), cx));
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.pending.is_some())
+    );
+    visual.executor().advance_clock(UPDATE_INTERVAL);
+    visual.run_until_parked();
+    fixture.gone.set(true);
+    fixture.view.update(visual, |view, cx| view.refresh(cx));
+    fixture.view.update(visual, |view, cx| view.refresh(cx));
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.snapshot().is_none())
+    );
+    let _ = b;
+}
+
+#[gpui::test]
+async fn emit_event_without_handler_and_missing_update_are_harmless(cx: &mut TestAppContext) {
+    cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
+    let start = start();
+    let snapshot = AnalysisSnapshot {
+        position: start.clone(),
+        allowed: true,
+        engines: vec![ready_engine(&start)],
+    };
+    let state = Rc::new(RefCell::new(snapshot));
+    let reader = Rc::clone(&state);
+    let access = AnalysisAccess::new(move |_| Some(reader.borrow().clone()), |_, _| Ok(None));
+    let (view, visual) = cx.add_window_view(move |_, cx| AnalysisView::new(access, cx));
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| window.refresh());
+    view.update(visual, |view, cx| {
+        view.emit_event(AnalysisEvent::InstallEngine, cx);
+    });
+    let switch = visual
+        .debug_bounds("analysis-switch-Stockfish 17.1")
+        .expect("switch");
+    visual.simulate_click(switch.center(), Modifiers::none());
+    visual.run_until_parked();
+    assert!(view.read_with(visual, |view, _| view.snapshot().is_none()));
+    assert!(visual.debug_bounds("analysis-view-missing").is_some());
+}
+
+#[gpui::test]
+async fn empty_pv_line_ignores_unhandled_and_modified_keys(cx: &mut TestAppContext) {
+    let start = start();
+    let lines = vec![SearchLine {
+        multipv: MultiPv::new(1).unwrap_or_default(),
+        depth: 10,
+        seldepth: 12,
+        nodes: 10,
+        nps: 500,
+        hashfull: 0,
+        tbhits: 0,
+        time: Duration::from_millis(1),
+        score: Score::Centipawns(0),
+        bound: ScoreBound::Exact,
+        wdl: None,
+        pv: Vec::new(),
+    }];
+    let snapshot = AnalysisSnapshot {
+        position: start.clone(),
+        allowed: true,
+        engines: vec![engine(
+            "Empty Line",
+            true,
+            EngineSpec {
+                status: EngineStatus::Finished,
+                lines: ShownLines::Ready {
+                    position: start,
+                    lines,
+                },
+                line_count: 1,
+            },
+        )],
+    };
+    let (fixture, visual) = open(cx, snapshot);
+    visual.update(|window, cx| window.focus_next(cx));
+    visual.update(|window, cx| window.focus_next(cx));
+    assert_eq!(
+        focused_line(&fixture, visual),
+        Some(("Empty Line".to_owned(), 0))
+    );
+    visual.simulate_keystrokes("right");
+    visual.simulate_keystrokes("enter");
+    visual.simulate_keystrokes("shift-right");
+    visual.simulate_keystrokes("x");
+    assert!(fixture.events.borrow().is_empty());
+}
+
 fn focused_line(fixture: &Fixture, visual: &mut VisualTestContext) -> Option<(String, usize)> {
     visual.update(|window, cx| {
         let view = fixture.view.read(cx);
@@ -514,11 +676,13 @@ async fn token_choice_is_only_visible_on_the_focused_line(cx: &mut TestAppContex
         engines: vec![ready_engine(&start)],
     };
     let (fixture, visual) = open(cx, snapshot);
+    assert!(!visual.update(|window, cx| fixture.view.read(cx).line_focused(window, cx)));
     assert_eq!(line_cursor(&fixture, visual, "Stockfish 17.1", 0), None);
     let token = visual
         .debug_bounds("analysis-token-Stockfish 17.1-0-1")
         .expect("second token");
     visual.simulate_click(token.center(), Modifiers::none());
+    assert!(visual.update(|window, cx| fixture.view.read(cx).line_focused(window, cx)));
     assert_eq!(line_cursor(&fixture, visual, "Stockfish 17.1", 0), Some(1));
     let other = visual
         .debug_bounds("analysis-token-Stockfish 17.1-1-0")
@@ -1069,7 +1233,9 @@ fn line_tokens_number_san_and_stop_at_illegal_moves() {
     assert_eq!(tokens[2].label, "2. Nf3");
     assert_eq!(tokens[2].moves.len(), 3);
     let black = pv(&start, &["e2e4", "e7e5"]);
-    let after_e4 = start.play(black[0]).expect("e4");
+    let after_e4 = start.clone().play(black[0]).expect("e4");
     let tokens = super::format_score::build_line_tokens(&after_e4, &black[1..]);
     assert_eq!(tokens[0].label, "1... e5");
+    let repeated = super::format_score::build_line_tokens(&start, &[moves[0], moves[0]]);
+    assert_eq!(repeated.len(), 1);
 }

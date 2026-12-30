@@ -378,3 +378,44 @@ pub(super) fn build_commands(snapshot: Option<&GameSnapshot>, language: Language
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kingfisher_app::edit_game::EditedGame;
+    use kingfisher_domain::parse_pgn::parse_game;
+
+    fn snapshot(pgn: &str, path: &[usize]) -> GameSnapshot {
+        let mut game = EditedGame::from_tree(parse_game(pgn).tree);
+        game.go_to_path(path);
+        GameSnapshot::capture(&game)
+    }
+
+    #[test]
+    fn command_states_cover_missing_selection_and_variations() {
+        for id in [CommandId::Flip, CommandId::Previous, CommandId::Delete] {
+            assert!(!command_enabled(id, None));
+        }
+        let mut game = EditedGame::from_tree(parse_game("1. e4 *").tree);
+        let root = game.tree().root();
+        let child = game
+            .tree()
+            .children(root)
+            .and_then(|items| items.first().copied())
+            .expect("child");
+        game.delete(child).expect("delete");
+        let mut detached = GameSnapshot::capture(&game);
+        detached.selected = child;
+        assert_eq!(detached.selected, child);
+        assert!(!command_enabled(
+            CommandId::PreviousVariation,
+            Some(&detached)
+        ));
+        assert!(!command_enabled(CommandId::Promote, Some(&detached)));
+        let variation = snapshot("1. e4 e5 (1... c5 2. Nf3) *", &[0, 1, 0]);
+        assert!(command_enabled(CommandId::Promote, Some(&variation)));
+        assert!(command_enabled(CommandId::MakeMain, Some(&variation)));
+        let mainline = snapshot("1. e4 e5 *", &[0, 0]);
+        assert!(!command_enabled(CommandId::MakeMain, Some(&mainline)));
+    }
+}

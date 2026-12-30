@@ -106,14 +106,18 @@ impl EditGameView {
         handled
     }
 
-    fn activate_active_menu_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn activate_active_menu_item(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(menu) = self.context_menu.as_ref() {
             let index = menu.active;
             self.activate_menu_item(index, window, cx);
         }
     }
 
-    fn step_menu(&mut self, offset: isize, cx: &mut Context<Self>) {
+    pub(super) fn step_menu(&mut self, offset: isize, cx: &mut Context<Self>) {
         let Some(menu) = self.context_menu.as_mut() else {
             return;
         };
@@ -122,7 +126,12 @@ impl EditGameView {
         cx.notify();
     }
 
-    fn activate_menu_item(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn activate_menu_item(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(id) = MENU_ITEMS.get(index).copied() else {
             return;
         };
