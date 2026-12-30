@@ -153,7 +153,10 @@ impl<'a> BatchWriter<'a> {
         let mut batch_seen = HashSet::new();
         let mut accepted = Vec::new();
         for game in games {
-            let fingerprint = game.stored.fingerprint;
+            let Some(stored) = &game.stored else {
+                continue;
+            };
+            let fingerprint = stored.fingerprint;
             if existing.contains(&fingerprint) || !batch_seen.insert(fingerprint) {
                 stats.skipped_games = stats.skipped_games.saturating_add(1);
             } else {
@@ -174,7 +177,10 @@ impl<'a> BatchWriter<'a> {
         let mut unique = HashSet::new();
         let mut existing = HashSet::new();
         for game in games {
-            let fingerprint = game.stored.fingerprint;
+            let Some(stored) = &game.stored else {
+                continue;
+            };
+            let fingerprint = stored.fingerprint;
             if !unique.insert(fingerprint) {
                 continue;
             }
@@ -214,7 +220,10 @@ impl<'a> BatchWriter<'a> {
         }
         let mut positions = Vec::new();
         for (id, game) in assignments {
-            for position in &game.stored.positions {
+            let Some(stored) = &game.stored else {
+                continue;
+            };
+            for position in &stored.positions {
                 positions.push((position.hash, id, position.next_move));
             }
         }
@@ -317,7 +326,9 @@ fn append_game(
     game: &PreparedGame,
     id: u32,
 ) -> duckdb::Result<()> {
-    let stored = &game.stored;
+    let Some(stored) = &game.stored else {
+        return Ok(());
+    };
     let tags = stored.tags_blob();
     appender.append_row(params![
         id,

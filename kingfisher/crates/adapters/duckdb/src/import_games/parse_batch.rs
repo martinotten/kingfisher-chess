@@ -14,7 +14,7 @@ const PARALLEL_MIN_GAMES: usize = 16;
 
 /// One parsed game together with its source place and damage.
 pub(crate) struct PreparedGame {
-    pub(crate) stored: StoredGame,
+    pub(crate) stored: Option<StoredGame>,
     pub(crate) offset: u64,
     pub(crate) index: u64,
     pub(crate) damage: Option<DamageKind>,
@@ -89,12 +89,20 @@ fn parse_chunk(
 }
 
 fn prepare_game(raw: &RawGame, index: u64) -> Result<PreparedGame, ImportGamesError> {
+    if raw.too_large {
+        return Ok(PreparedGame {
+            stored: None,
+            offset: raw.offset,
+            index,
+            damage: Some(DamageKind::TooLarge),
+        });
+    }
     let parsed = parse_game(&raw.text);
     let damage = parsed.notes.first().map(|note| damage_kind(note.kind));
     let stored = store_game::encode_parsed_tree(&parsed.tree)
         .map_err(|_| ImportGamesError::DatabaseFailed)?;
     Ok(PreparedGame {
-        stored,
+        stored: Some(stored),
         offset: raw.offset,
         index,
         damage,

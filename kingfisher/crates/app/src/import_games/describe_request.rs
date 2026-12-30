@@ -33,6 +33,8 @@ pub enum DamageKind {
     IllegalMove,
     /// A comment had no closing brace.
     UnterminatedComment,
+    /// The game exceeded the per-game size limit and was skipped.
+    TooLarge,
 }
 
 /// One damaged game and where it was found.

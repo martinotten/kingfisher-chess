@@ -12,11 +12,13 @@ use super::open_source::{InputStream, TextDecoder, open_input};
 
 const CHUNK_BYTES: usize = 64 * 1024;
 const SCAN_MIN: usize = 1024 * 1024;
+pub(crate) const MAX_GAME_BYTES: usize = 64 * 1024 * 1024;
 
 /// One game's text and its byte offset in the uncompressed stream.
 pub(crate) struct RawGame {
     pub(crate) text: String,
     pub(crate) offset: u64,
+    pub(crate) too_large: bool,
 }
 
 /// Limits for one batch handed to parsing.
@@ -35,6 +37,8 @@ pub(crate) struct GameStream {
     scan_at: usize,
     ready: bool,
     eof: bool,
+    discarding: bool,
+    skip_to_newline: bool,
 }
 
 impl GameStream {
@@ -47,6 +51,8 @@ impl GameStream {
             scan_at: SCAN_MIN,
             ready: false,
             eof: false,
+            discarding: false,
+            skip_to_newline: false,
         })
     }
 
@@ -67,6 +73,17 @@ impl GameStream {
             }
             if out.len() >= limits.max_games || batch_bytes(&out) >= limits.max_bytes {
                 return Ok(out);
+            }
+            if self.discarding && self.recover_from_discard() {
+                continue;
+            }
+            if self.discarding && self.eof {
+                self.pending.clear();
+                return Ok(out);
+            }
+            if !self.discarding && self.pending.len() > MAX_GAME_BYTES {
+                self.report_oversized(&mut out);
+                continue;
             }
             if self.pending.is_empty() && self.eof {
                 return Ok(out);
@@ -144,6 +161,7 @@ impl GameStream {
             out.push(RawGame {
                 text: text.to_owned(),
                 offset: self.pending_offset + range.start as u64,
+                too_large: false,
             });
             bytes = bytes.saturating_add(len);
             emitted += 1;
@@ -176,10 +194,165 @@ impl GameStream {
         }
     }
 
+    fn report_oversized(&mut self, out: &mut Vec<RawGame>) {
+        out.push(RawGame {
+            text: String::new(),
+            offset: self.pending_offset,
+            too_large: true,
+        });
+        if let Some(start) = next_game_start(&self.pending) {
+            self.consume_prefix(start);
+            self.discarding = false;
+            self.ready = false;
+            self.scan_at = SCAN_MIN;
+            return;
+        }
+        self.drop_until_next_line();
+        self.discarding = true;
+        self.ready = false;
+    }
+
+    fn recover_from_discard(&mut self) -> bool {
+        if self.pending.is_empty() {
+            return false;
+        }
+        if self.skip_to_newline && !self.consume_through_newline() {
+            return false;
+        }
+        if let Some(start) = find_tag_line(&self.pending) {
+            self.consume_prefix(start);
+            self.discarding = false;
+            self.skip_to_newline = false;
+            self.ready = false;
+            self.scan_at = SCAN_MIN;
+            return true;
+        }
+        self.drop_until_next_line();
+        false
+    }
+
+    fn consume_through_newline(&mut self) -> bool {
+        let Some(position) = self.pending.find('\n') else {
+            let len = self.pending.len();
+            self.pending.clear();
+            self.pending_offset = self.pending_offset.saturating_add(len as u64);
+            return false;
+        };
+        let drop = position.saturating_add(1);
+        self.consume_prefix(drop);
+        self.skip_to_newline = false;
+        true
+    }
+
+    fn drop_until_next_line(&mut self) {
+        let text = std::mem::take(&mut self.pending);
+        let tail_start = text.rfind('\n').map_or(0, |position| position + 1);
+        let tail = text.get(tail_start..).unwrap_or_default();
+        if is_tag_prefix(tail) && !tail.is_empty() {
+            self.pending = tail.to_owned();
+            self.pending_offset = self.pending_offset.saturating_add(tail_start as u64);
+            self.skip_to_newline = false;
+        } else {
+            self.pending_offset = self.pending_offset.saturating_add(text.len() as u64);
+            self.skip_to_newline = !text.ends_with('\n');
+        }
+    }
+
+    fn consume_prefix(&mut self, count: usize) {
+        let tail = self.pending.split_off(count.min(self.pending.len()));
+        self.pending = tail;
+        self.pending_offset = self.pending_offset.saturating_add(count as u64);
+    }
+
     fn drain_all(&mut self) {
         let len = self.pending.len();
         self.pending.clear();
         self.pending_offset = self.pending_offset.saturating_add(len as u64);
+    }
+}
+
+fn next_game_start(text: &str) -> Option<usize> {
+    let after_header = skip_header_tags(text);
+    find_tag_line(text.get(after_header..).unwrap_or_default())
+        .map(|offset| after_header.saturating_add(offset))
+}
+
+fn skip_header_tags(text: &str) -> usize {
+    let mut cursor = leading_whitespace(text, 0);
+    let mut saw_tag = false;
+    while let Some(line) = line_at(text, cursor) {
+        if !is_tag_line(line.text) {
+            break;
+        }
+        saw_tag = true;
+        cursor = line.next;
+    }
+    if saw_tag { cursor } else { 0 }
+}
+
+fn find_tag_line(text: &str) -> Option<usize> {
+    let mut cursor = 0;
+    while let Some(line) = line_at(text, cursor) {
+        if is_tag_line(line.text) {
+            return Some(cursor);
+        }
+        if line.next == cursor {
+            break;
+        }
+        cursor = line.next;
+    }
+    None
+}
+
+struct TextLine<'a> {
+    text: &'a str,
+    next: usize,
+}
+
+fn line_at(text: &str, start: usize) -> Option<TextLine<'_>> {
+    if start > text.len() {
+        return None;
+    }
+    let rest = text.get(start..)?;
+    let end = rest.find('\n').map_or(text.len(), |offset| start + offset);
+    let next = if end >= text.len() {
+        text.len()
+    } else {
+        end + 1
+    };
+    let line = text.get(start..end).unwrap_or_default();
+    Some(TextLine {
+        text: line.trim_end_matches('\r'),
+        next,
+    })
+}
+
+fn leading_whitespace(text: &str, start: usize) -> usize {
+    let rest = text.get(start..).unwrap_or_default();
+    start.saturating_add(rest.len().saturating_sub(rest.trim_start().len()))
+}
+
+fn is_tag_line(line: &str) -> bool {
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    let bytes = trimmed.as_bytes();
+    if bytes.first() != Some(&b'[') {
+        return false;
+    }
+    match bytes.get(1) {
+        Some(byte) => byte.is_ascii_alphabetic() || *byte == b'_',
+        None => false,
+    }
+}
+
+fn is_tag_prefix(line: &str) -> bool {
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    if !trimmed.starts_with('[') {
+        return false;
+    }
+    let bytes = trimmed.as_bytes();
+    match bytes.get(1) {
+        Some(byte) => byte.is_ascii_alphabetic() || *byte == b'_',
+        None => true,
     }
 }
 

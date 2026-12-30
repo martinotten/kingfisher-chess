@@ -246,6 +246,46 @@ fn more_than_a_quarter_new_positions_are_compacted_into_one_sorted_run() {
 }
 
 #[test]
+fn an_oversized_game_is_reported_damaged_and_streaming_continues() {
+    use std::time::{Duration, Instant};
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("oversized.duckdb");
+    create_database(&db);
+    let huge = "a".repeat(super::read_games::MAX_GAME_BYTES + 1024);
+    let text = format!("1. e4 {{{huge}\n[Event \"Next\"]\n\n1. d4 *");
+    let file = source(dir.path(), "huge.pgn", &text);
+    let cancel = Cancel::new();
+    let request = ImportRequest {
+        database: db.clone(),
+        sources: vec![file],
+    };
+    let mut events = Vec::new();
+    let started = Instant::now();
+    let mut on_event = |event: ImportEvent| events.push(event);
+    let summary = DuckDbImporter::new()
+        .import_games(ImportJob {
+            request: &request,
+            cancel: &cancel,
+            on_event: &mut on_event,
+        })
+        .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "oversized game took too long"
+    );
+    assert_eq!(summary.games, 1);
+    assert_eq!(summary.damaged_games, 1);
+    let damages = damage_events(&events);
+    assert_eq!(damages.len(), 1);
+    assert_eq!(damages[0].kind, DamageKind::TooLarge);
+    assert_eq!(damages[0].game, 1);
+    assert_eq!(damages[0].byte_offset, 0);
+    let games = exported_pgn(&db);
+    assert_eq!(games.len(), 1);
+    assert!(games[0].contains("[Event \"Next\"]"));
+}
+
+#[test]
 fn decoding_eight_megabytes_of_invalid_bytes_is_linear() {
     use std::time::{Duration, Instant};
     let bytes = vec![0xE0_u8; 8 * 1024 * 1024];
@@ -316,6 +356,7 @@ fn write_unfinished_runs(db: &Path, text: &str) {
         let raw = [super::read_games::RawGame {
             text: text[range].to_owned(),
             offset: 0,
+            too_large: false,
         }];
         let prepared = super::parse_batch::parse_batch(&raw, index as u64 + 1, &cancel).unwrap();
         writer.write_batch(&prepared, &cancel, &mut stats).unwrap();
