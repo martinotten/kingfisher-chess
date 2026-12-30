@@ -276,3 +276,20 @@ fn stored_paths_report_nul_foreign_platform_and_wrong_shape_errors() {
     assert!(serde_json::from_str::<ManyPaths>("[{\"windows\":[97]}]").is_err());
     assert!(serde_json::from_str::<ManyPaths>("\"bad\\u0000path\"").is_err());
 }
+
+#[test]
+fn locating_on_an_empty_file_requires_index_zero_and_an_empty_key() {
+    use super::find_place::{Located, locate_game};
+
+    let place = |index: usize, key: GameKey| FilePlace {
+        path: PathBuf::from("empty.pgn"),
+        index,
+        key,
+        stamp: stamp(1),
+    };
+    let empty_key = GameKey::of_text("");
+    let other_key = GameKey::of_text("1. e4 *");
+    assert_eq!(locate_game("", &place(0, empty_key)), Located::Empty);
+    assert_eq!(locate_game("", &place(0, other_key)), Located::Missing);
+    assert_eq!(locate_game("", &place(1, empty_key)), Located::Missing);
+}
