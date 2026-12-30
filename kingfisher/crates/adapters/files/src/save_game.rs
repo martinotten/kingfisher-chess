@@ -19,7 +19,7 @@ impl FileSavePort {
     fn written_file(
         &self,
         plan: &SavePlan,
-        stamp: kingfisher_app::open_game::FileStamp,
+        stamp: kingfisher_app::locate_game::FileStamp,
     ) -> WrittenFile {
         let resolved = clean_canonical_path(
             &fs::canonicalize(&plan.path).unwrap_or(plan.path.clone()),

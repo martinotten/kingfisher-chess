@@ -25,7 +25,7 @@ pub use error::{EditGameError, FenProblem, PositionProblem};
 pub use play_step::PlayChoice;
 pub use read_notation::NotationItem;
 
-use crate::open_game::{FilePlace, OpenedGame};
+use crate::locate_game::{FilePlace, OpenedGame, TabIssue, WriteOrder};
 
 /// Which side of the board is at the bottom.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -41,6 +41,10 @@ pub enum Orientation {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DatabasePlace {
     /// Path of the database file.
+    #[serde(
+        serialize_with = "crate::locate_game::serialize_path",
+        deserialize_with = "crate::locate_game::deserialize_path"
+    )]
     pub path: PathBuf,
     /// Identifier of the game inside the database.
     pub game_id: u64,
@@ -73,6 +77,8 @@ pub struct EditedGame {
     editor: Editor,
     origin: GameOrigin,
     saved_revision: Option<Revision>,
+    saved_order: Option<WriteOrder>,
+    file_issue: Option<TabIssue>,
     orientation: Orientation,
     notation: Mutex<Option<CachedNotation>>,
     pgn_cache: Mutex<Option<CachedPgn>>,
@@ -124,6 +130,8 @@ impl EditedGame {
             editor,
             origin,
             saved_revision,
+            saved_order: None,
+            file_issue: None,
             orientation: Orientation::White,
             notation: Mutex::new(None),
             pgn_cache: Mutex::new(None),
@@ -154,6 +162,21 @@ impl EditedGame {
         &self.origin
     }
 
+    /// Order of the newest save applied to this game, if any.
+    pub const fn saved_order(&self) -> Option<WriteOrder> {
+        self.saved_order
+    }
+
+    /// File problem found while restoring or checking this game's file.
+    pub const fn file_issue(&self) -> Option<&TabIssue> {
+        self.file_issue.as_ref()
+    }
+
+    /// Replaces the file problem of this game.
+    pub fn set_file_issue(&mut self, issue: Option<TabIssue>) {
+        self.file_issue = issue;
+    }
+
     /// Replaces the origin after save-as or another flow re-associates it.
     pub fn set_origin(&mut self, origin: GameOrigin) {
         self.origin = origin;
@@ -177,6 +200,33 @@ impl EditedGame {
     /// Marks `revision` as saved. Later edits stay unsaved.
     pub fn mark_saved(&mut self, revision: Revision) {
         self.saved_revision = Some(revision);
+    }
+
+    /// Applies a finished save if it is newer than the last applied write of
+    /// this game, whatever content revision it captured.
+    pub fn apply_saved_place(
+        &mut self,
+        revision: Revision,
+        place: FilePlace,
+        order: WriteOrder,
+    ) -> bool {
+        if self.saved_order.is_some_and(|last| order <= last) {
+            return false;
+        }
+        self.origin = GameOrigin::File(place);
+        self.saved_revision = Some(revision);
+        self.saved_order = Some(order);
+        self.file_issue = None;
+        true
+    }
+
+    /// Updates the file stamp when another game of the same file was saved.
+    pub fn update_file_stamp(&mut self, saved: &FilePlace) {
+        if let GameOrigin::File(place) = &mut self.origin
+            && place.path == saved.path
+        {
+            place.stamp = saved.stamp;
+        }
     }
 
     /// Board orientation.

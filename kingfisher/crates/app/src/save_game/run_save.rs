@@ -1,15 +1,17 @@
 //! The shared save service: per-file queue, conflict checks and outcomes.
 
 use std::collections::HashMap;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::open_game::{FilePlace, FileStamp, FileText, OpenGameError, OpenedFile, OpenedGame};
+use crate::locate_game::{
+    FilePlace, FileStamp, FileText, LocateGameError, Located, OpenedFile, OpenedGame, WriteOrder,
+    locate_game,
+};
 
 use super::build_save::{PlanResult, PrepareInputs, PreparedSave, prepare};
 use super::error::{SaveGameError, SaveOutcome, SavedGame};
-use super::find_game::{Located, locate_game};
 use super::port::SaveFilePort;
 use super::save_request::SaveRequest;
 
@@ -19,6 +21,7 @@ use super::save_request::SaveRequest;
 pub struct SaveService {
     pub(super) known: Mutex<HashMap<PathBuf, FileStamp>>,
     pub(super) locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+    next_order: AtomicU64,
 }
 
 impl SaveService {
@@ -42,6 +45,11 @@ impl SaveService {
 
     fn record_stamp(&self, path: &Path, stamp: FileStamp) {
         lock_or_recover(&self.known).insert(path.to_path_buf(), stamp);
+    }
+
+    fn next_order(&self) -> WriteOrder {
+        let previous = self.next_order.fetch_add(1, Ordering::SeqCst);
+        WriteOrder::new(previous.saturating_add(1))
     }
 
     /// Saves one snapshot through the per-file queue.
@@ -101,9 +109,14 @@ fn write_prepared(
                 key: prepared.key,
                 stamp: written.stamp,
             };
+            let order = service.next_order();
             service.record_stamp(&written.path, written.stamp);
             service.record_stamp(&prepared.plan.path, written.stamp);
-            Ok(SaveOutcome::Saved(SavedGame { revision, place }))
+            Ok(SaveOutcome::Saved(SavedGame {
+                revision,
+                place,
+                order,
+            }))
         }
         Err(error) if error.needs_decision() => Ok(SaveOutcome::NeedsDecision(error)),
         Err(error) => Err(error),
@@ -136,7 +149,7 @@ pub fn reload_game(
     let index = reload_index(&located, place.index);
     opened
         .open_game(index)
-        .map_err(|error| open_error(&place.path, error))
+        .map_err(|error| open_error(&place.path, &error))
 }
 
 fn reload_index(located: &Located, remembered: usize) -> usize {
@@ -147,16 +160,13 @@ fn reload_index(located: &Located, remembered: usize) -> usize {
     }
 }
 
-pub(super) fn open_error(path: &Path, error: OpenGameError) -> SaveGameError {
+pub(super) fn open_error(path: &Path, error: &LocateGameError) -> SaveGameError {
     match error {
-        OpenGameError::GameOutOfRange { index, .. } => SaveGameError::GameMissing {
+        LocateGameError::GameOutOfRange { index, .. } => SaveGameError::GameMissing {
             path: path.to_path_buf(),
-            index,
+            index: *index,
         },
-        other => SaveGameError::Io {
-            path: path.to_path_buf(),
-            source: io::Error::other(other.to_string()),
-        },
+        LocateGameError::Utf16(_) => SaveGameError::EncodingUnsupported(path.to_path_buf()),
     }
 }
 

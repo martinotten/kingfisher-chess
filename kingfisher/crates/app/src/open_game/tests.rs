@@ -7,9 +7,8 @@ use kingfisher_domain::game_tree::Outcome;
 use kingfisher_domain::parse_pgn::{ParseNoteKind, split_games};
 use shakmaty::Position;
 
-use super::list_games::summarize_game;
-use super::read_text::{self, encode_windows_1252};
 use super::*;
+use crate::locate_game::{FileStamp, GameKey, GameSummary, LineEnding, OpenedFile, TextEncoding};
 use crate::remember_choice::{ChoiceStore, MemoryStore};
 
 fn stamp(seed: u8) -> FileStamp {
@@ -92,98 +91,6 @@ impl GameFileReader for FakeReader {
     }
 }
 
-#[test]
-fn file_text_decodes_utf8_with_and_without_bom_and_keeps_format() {
-    let plain = FileText::decode(Path::new("a"), b"1. e4 *\r\n".to_vec(), stamp(1)).unwrap();
-    assert_eq!(plain.text(), "1. e4 *\r\n");
-    assert_eq!(plain.encoding(), TextEncoding::Utf8);
-    assert!(!plain.has_bom());
-    assert_eq!(plain.line_ending(), LineEnding::CrLf);
-    assert_eq!(plain.stamp(), stamp(1));
-
-    let mut bytes = vec![0xef, 0xbb, 0xbf];
-    bytes.extend_from_slice("Überraschung\r1. e4 *".as_bytes());
-    let bom = FileText::decode(Path::new("a"), bytes, stamp(2)).unwrap();
-    assert_eq!(bom.text(), "Überraschung\r1. e4 *");
-    assert_eq!(bom.encoding(), TextEncoding::Utf8);
-    assert!(bom.has_bom());
-    assert_eq!(bom.line_ending(), LineEnding::Cr);
-}
-
-#[test]
-fn file_text_decodes_windows_1252_and_mixed_line_endings() {
-    let bytes = b"[White \"M\xfcller\"]\n\n1. e4 *\r\n2. d4 *\r";
-    let file = FileText::decode(Path::new("legacy"), bytes.to_vec(), stamp(3)).unwrap();
-    assert!(file.text().contains("Müller"));
-    assert_eq!(file.encoding(), TextEncoding::Windows1252);
-    assert!(!file.has_bom());
-    assert_eq!(file.line_ending(), LineEnding::Lf);
-    let bom = [0xef, 0xbb, 0xbf, 0xff];
-    let decoded = FileText::decode(Path::new("bom-legacy"), bom.to_vec(), stamp(4)).unwrap();
-    assert!(decoded.has_bom());
-    assert_eq!(decoded.encoding(), TextEncoding::Windows1252);
-    assert!(decoded.text().contains('ÿ'));
-}
-
-#[test]
-fn utf16_byte_order_marks_are_refused_with_a_typed_error() {
-    for bytes in [&[0xff, 0xfe, 0x41, 0x00][..], &[0xfe, 0xff, 0x00, 0x41][..]] {
-        let error = FileText::decode(Path::new("wide.pgn"), bytes.to_vec(), stamp(0)).unwrap_err();
-        assert!(matches!(error, OpenGameError::Utf16(_)));
-    }
-}
-
-#[test]
-fn line_ending_detection_uses_the_dominant_or_first_tie() {
-    assert_eq!(read_text::detect_line_ending("1. e4 *"), LineEnding::Lf);
-    assert_eq!(
-        read_text::detect_line_ending("a\r\nb\r\nc\n"),
-        LineEnding::CrLf
-    );
-    assert_eq!(read_text::detect_line_ending("a\nb\r\n"), LineEnding::Lf);
-    assert_eq!(read_text::detect_line_ending("a\rb\rc\r\n"), LineEnding::Cr);
-    assert_eq!(
-        read_text::detect_line_ending("a\r\nb\rc\r\n"),
-        LineEnding::CrLf
-    );
-    assert_eq!(read_text::detect_line_ending("a\r\nb\rc\n"), LineEnding::Lf);
-}
-
-#[test]
-fn windows_1252_encoding_round_trips_special_characters() {
-    let sample = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸÿ\u{81}\u{8d}\u{8f}\u{90}\u{9d}";
-    let bytes = encode_windows_1252(sample).unwrap();
-    assert_eq!(
-        encode_text(sample, TextEncoding::Windows1252).unwrap(),
-        bytes
-    );
-    assert_eq!(
-        FileText::decode(Path::new("x"), bytes, stamp(0))
-            .unwrap()
-            .text(),
-        sample
-    );
-    assert_eq!(encode_windows_1252("Ж"), Err('Ж'));
-    assert_eq!(encode_windows_1252("Ā"), Err('Ā'));
-    assert_eq!(encode_text("ok", TextEncoding::Utf8).unwrap(), b"ok");
-    assert_eq!(encode_windows_1252("\u{80}"), Err('\u{80}'));
-    assert_eq!(encode_windows_1252("\u{7f}"), Ok(vec![0x7f]));
-}
-
-#[test]
-fn windows_1252_encoding_accepts_exactly_the_latin1_and_extra_characters() {
-    for code in 0..=0xff_u32 {
-        let ch = char::from_u32(code).unwrap();
-        let expected =
-            !(0x80..=0x9f).contains(&code) || matches!(code, 0x81 | 0x8d | 0x8f | 0x90 | 0x9d);
-        assert_eq!(
-            encode_windows_1252(&ch.to_string()).is_ok(),
-            expected,
-            "{code}"
-        );
-    }
-}
-
 fn two_game_source() -> String {
     "% escape line\r\n[Event \"Open\"]\r\n[White \"Müller\"]\r\n[Black \"B\\\"ob\"]\r\n[Date \"2024.01.02\"]\r\n[Round \"3\"]\r\n[Result \"1-0\"]\r\n\r\n1. e4 e5 1-0\r\n\r\n[Event \"Only Tags\"]\r\n[White \"Ś\"]\r\n[Result \"bad\"]\r\n[Annotator \"someone\"]\r\n\r\n1. Xx5 *\r\n".to_owned()
 }
@@ -260,84 +167,13 @@ fn open_file_parses_one_game_with_absolute_note_offsets_and_place() {
     assert_eq!(game.place.stamp, stamp(9));
     assert!(matches!(
         opened.open_game(2),
-        Err(OpenGameError::GameOutOfRange { index: 2, count: 2 })
+        Err(crate::locate_game::LocateGameError::GameOutOfRange { index: 2, count: 2 })
     ));
 }
 
 fn split_slice(source: &str, index: usize) -> &str {
     let ranges = split_games(source);
     source.get(ranges[index].clone()).unwrap()
-}
-
-#[test]
-fn summary_tags_match_the_parsed_game_for_every_domain_fixture() {
-    let corpus = include_str!("../../../domain/tests/fixtures/corpus.jsonl");
-    for line in corpus.lines() {
-        let value: serde_json::Value = serde_json::from_str(line).unwrap();
-        let pgn = value[0].as_str().unwrap();
-        assert_summary_matches_tags(pgn);
-    }
-    let cases = include_str!("../../../domain/tests/fixtures/cases.json");
-    let root: serde_json::Value = serde_json::from_str(cases).unwrap();
-    for fixture in root["fixtures"].as_array().unwrap() {
-        let pgn = fixture["input"]["pgn"].as_str().unwrap();
-        if split_games(pgn).is_empty() {
-            assert!(
-                kingfisher_domain::parse_pgn::parse_game(pgn)
-                    .tree
-                    .tags()
-                    .is_empty()
-            );
-        } else {
-            assert_summary_matches_tags(pgn);
-        }
-    }
-}
-
-fn assert_summary_matches_tags(pgn: &str) {
-    let ranges = split_games(pgn);
-    assert!(!ranges.is_empty(), "{pgn}");
-    for (index, range) in ranges.iter().enumerate() {
-        let slice = pgn.get(range.clone()).unwrap();
-        let parsed = kingfisher_domain::parse_pgn::parse_game(slice);
-        let summary = summarize_game(pgn, range, index);
-        let tags = parsed.tree.tags();
-        let value = |name: &str| {
-            tags.iter()
-                .rev()
-                .find(|tag| tag.name == name)
-                .map(|tag| tag.value.clone())
-        };
-        assert_eq!(
-            summary.white,
-            value("White").unwrap_or_else(|| "?".into()),
-            "{pgn}"
-        );
-        assert_eq!(
-            summary.black,
-            value("Black").unwrap_or_else(|| "?".into()),
-            "{pgn}"
-        );
-        assert_eq!(
-            summary.event,
-            value("Event").unwrap_or_else(|| "?".into()),
-            "{pgn}"
-        );
-        assert_eq!(
-            summary.date,
-            value("Date").unwrap_or_else(|| "????.??.??".into()),
-            "{pgn}"
-        );
-        assert_eq!(
-            summary.round,
-            value("Round").unwrap_or_else(|| "?".into()),
-            "{pgn}"
-        );
-        let result = value("Result")
-            .and_then(|token| Outcome::from_token(&token))
-            .unwrap_or(Outcome::Unknown);
-        assert_eq!(summary.result, result, "{pgn}");
-    }
 }
 
 #[test]
@@ -601,37 +437,6 @@ fn dropped_paths_keep_only_pgn_extension_regardless_of_case() {
 }
 
 #[test]
-fn game_key_matches_exact_text() {
-    let key = GameKey::of_text("1. e4 *");
-    assert!(key.matches("1. e4 *"));
-    assert!(!key.matches("1. e4 * "));
-}
-
-#[test]
-fn normalizing_line_endings_replaces_every_style() {
-    assert_eq!(
-        normalize_line_endings("a\r\nb\rc\n", LineEnding::Lf),
-        "a\nb\nc\n"
-    );
-    assert_eq!(normalize_line_endings("a\r\nb", LineEnding::CrLf), "a\r\nb");
-    assert_eq!(normalize_line_endings("a\n", LineEnding::Cr), "a\r");
-    assert_eq!(LineEnding::Cr.as_str(), "\r");
-}
-
-#[test]
-fn file_stamp_exposes_its_parts_and_compares_content_only() {
-    let mut value = stamp(1);
-    assert!(value.has_same_content(&FileStamp::new(99, None, [1; 32])));
-    assert_eq!(value.len(), 7);
-    assert!(!value.is_empty());
-    assert!(FileStamp::new(0, None, [0; 32]).is_empty());
-    value = FileStamp::new(1, Some(2), [3; 32]);
-    assert_eq!(value.len(), 1);
-    assert_eq!(value.modified_nanos(), Some(2));
-    assert_eq!(value.sha256(), [3; 32]);
-}
-
-#[test]
 fn file_urls_handle_windows_drive_paths_but_keep_posix_leading_slashes() {
     assert_eq!(
         parse_file_url_for("file:///C:/a.pgn", true).unwrap(),
@@ -695,4 +500,26 @@ fn cloned_opened_files_share_one_decoded_text() {
     let clone = opened.clone();
     assert!(std::ptr::eq(opened.file(), clone.file()));
     assert_eq!(clone.len(), opened.len());
+}
+
+#[test]
+fn open_file_refuses_utf16_and_open_error_converts_locate_errors() {
+    let reader = FakeReader::new();
+    reader.insert("wide.pgn", vec![0xff, 0xfe, 0x41, 0x00], stamp(0));
+    assert!(matches!(
+        open_file(&reader, Path::new("wide.pgn")),
+        Err(OpenGameError::Utf16(_))
+    ));
+    let converted = OpenGameError::from(crate::locate_game::LocateGameError::Utf16(PathBuf::from(
+        "wide.pgn",
+    )));
+    assert!(matches!(converted, OpenGameError::Utf16(_)));
+    let converted = OpenGameError::from(crate::locate_game::LocateGameError::GameOutOfRange {
+        index: 2,
+        count: 1,
+    });
+    assert!(matches!(
+        converted,
+        OpenGameError::GameOutOfRange { index: 2, count: 1 }
+    ));
 }

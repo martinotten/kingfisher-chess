@@ -119,10 +119,10 @@ fn save_service_round_trips_through_real_atomic_writes() {
     let port = FileSavePort;
     let read = port.read_file(&path).unwrap().unwrap();
     let stamp = read.stamp;
-    let place = kingfisher_app::open_game::FilePlace {
+    let place = kingfisher_app::locate_game::FilePlace {
         path: fs::canonicalize(&path).unwrap(),
         index: 0,
-        key: kingfisher_app::open_game::GameKey::of_text("[Event \"A\"]\n\n1. e4 *"),
+        key: kingfisher_app::locate_game::GameKey::of_text("[Event \"A\"]\n\n1. e4 *"),
         stamp,
     };
     let service = kingfisher_app::save_game::SaveService::new();

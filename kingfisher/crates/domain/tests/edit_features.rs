@@ -78,7 +78,12 @@ fn play_creates_selects_and_undo_keeps_same_ids() {
     let mut editor = Editor::new(tree_of("1. e4 *"));
     let initial_rev = editor.revision();
     let root = editor.tree().root();
-    let applied = editor.apply(Edit::Play(Step::Null)).unwrap();
+    let applied = editor
+        .apply(Edit::Play {
+            step: Step::Null,
+            place: kingfisher_domain::edit_tree::PlayPlace::Variation,
+        })
+        .unwrap();
     truth(applied.changed);
     let null = applied.created.unwrap();
     same(editor.selected(), null);
@@ -94,7 +99,12 @@ fn play_creates_selects_and_undo_keeps_same_ids() {
     same(editor.selected(), null);
     same(editor.revision(), revision_one);
     editor.select(root);
-    let again = editor.apply(Edit::Play(Step::Null)).unwrap();
+    let again = editor
+        .apply(Edit::Play {
+            step: Step::Null,
+            place: kingfisher_domain::edit_tree::PlayPlace::Variation,
+        })
+        .unwrap();
     truth(!again.changed);
     same(again.created, None);
     same(editor.selected(), null);
@@ -841,7 +851,10 @@ fn apply_all_can_replace_start_and_play_in_one_step() {
     let applied = editor
         .apply_all(vec![
             Edit::ReplaceStart(start),
-            Edit::Play(Step::Move(mv)),
+            Edit::Play {
+                step: Step::Move(mv),
+                place: kingfisher_domain::edit_tree::PlayPlace::Variation,
+            },
             Edit::SetComment {
                 node: NodeId::root(),
                 text: "new root".into(),
@@ -880,7 +893,12 @@ fn editing_after_unread_moves_text_into_a_comment_and_undo_restores_it() {
         .unwrap()
         .to_move(&position)
         .unwrap();
-    let applied = editor.apply(Edit::Play(Step::Move(mv))).unwrap();
+    let applied = editor
+        .apply(Edit::Play {
+            step: Step::Move(mv),
+            place: kingfisher_domain::edit_tree::PlayPlace::Variation,
+        })
+        .unwrap();
     truth(applied.changed);
     let a6 = applied.created.unwrap();
     same(editor.tree().children(e4).unwrap(), [a6]);
@@ -1013,7 +1031,12 @@ fn escape_only_unread_stays_on_the_node_when_playing_a_move() {
         .unwrap()
         .to_move(&position)
         .unwrap();
-    editor.apply(Edit::Play(Step::Move(mv))).unwrap();
+    editor
+        .apply(Edit::Play {
+            step: Step::Move(mv),
+            place: kingfisher_domain::edit_tree::PlayPlace::Variation,
+        })
+        .unwrap();
     same(editor.tree().node(e4).unwrap().unread(), "% escaped\n");
     same(
         editor.tree().node(e4).unwrap().comments(),
@@ -1047,7 +1070,7 @@ fn play_placed_is_one_undo_step_for_main_line_and_overwrite() {
     let c5 = move_named(&tree, "e4");
     let before = main.tree().clone();
     let applied = main
-        .apply(Edit::PlayPlaced {
+        .apply(Edit::Play {
             step: Step::Move(c5),
             place: PlayPlace::MainLine,
         })
@@ -1064,7 +1087,7 @@ fn play_placed_is_one_undo_step_for_main_line_and_overwrite() {
     let c5 = move_named(&tree, "e4");
     let before = overwrite.tree().clone();
     let applied = overwrite
-        .apply(Edit::PlayPlaced {
+        .apply(Edit::Play {
             step: Step::Move(c5),
             place: PlayPlace::Overwrite,
         })
@@ -1091,7 +1114,7 @@ fn play_placed_overwrite_can_promote_an_existing_variation_atomically() {
     let c5 = San::from_ascii(b"c5").unwrap().to_move(&position).unwrap();
     let before = editor.tree().clone();
     editor
-        .apply(Edit::PlayPlaced {
+        .apply(Edit::Play {
             step: Step::Move(c5),
             place: PlayPlace::Overwrite,
         })
@@ -1124,7 +1147,7 @@ fn play_placed_illegal_overwrite_leaves_tree_and_selection_unchanged() {
     let revision = editor.revision();
     assert!(
         editor
-            .apply(Edit::PlayPlaced {
+            .apply(Edit::Play {
                 step: Step::Move(illegal),
                 place: PlayPlace::Overwrite,
             })
@@ -1133,4 +1156,37 @@ fn play_placed_illegal_overwrite_leaves_tree_and_selection_unchanged() {
     assert_eq!(editor.tree(), &before);
     assert_eq!(editor.selected(), e4);
     assert_eq!(editor.revision(), revision);
+}
+
+#[test]
+fn overwrite_promotes_an_existing_variation_that_is_not_first_in_the_remaining_list() {
+    use kingfisher_domain::edit_tree::PlayPlace;
+    use shakmaty::san::San;
+
+    let mut editor = Editor::new(tree_of("1. e4 e5 (1... d6) (1... c5) *"));
+    let e4 = node_named(editor.tree(), "e4");
+    editor.select(e4);
+    let position = editor.tree().node(e4).unwrap().position().clone();
+    let c5 = San::from_ascii(b"c5").unwrap().to_move(&position).unwrap();
+    let before = editor.tree().clone();
+    editor
+        .apply(Edit::Play {
+            step: Step::Move(c5),
+            place: PlayPlace::Overwrite,
+        })
+        .unwrap();
+    let children = editor.tree().children(e4).unwrap();
+    assert_eq!(children.len(), 2);
+    assert_eq!(
+        editor.tree().node(children[0]).unwrap().step(),
+        Some(Step::Move(c5))
+    );
+    assert_eq!(
+        editor.tree().node(children[1]).unwrap().step(),
+        Some(Step::Move(
+            San::from_ascii(b"d6").unwrap().to_move(&position).unwrap()
+        ))
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.tree(), &before);
 }

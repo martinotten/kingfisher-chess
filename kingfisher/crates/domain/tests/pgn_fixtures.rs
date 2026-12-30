@@ -126,7 +126,12 @@ fn op_move(editor: &mut Editor, op: &Value) {
     let parent = node_at(editor.tree(), &path_value(&op["path"]));
     assert!(editor.select(parent));
     let mv = parse_move_at(editor.tree(), parent, op["san"].as_str().unwrap());
-    editor.apply(Edit::Play(Step::Move(mv))).unwrap();
+    editor
+        .apply(Edit::Play {
+            step: Step::Move(mv),
+            place: kingfisher_domain::edit_tree::PlayPlace::Variation,
+        })
+        .unwrap();
 }
 
 fn op_annotate(editor: &mut Editor, op: &Value) {

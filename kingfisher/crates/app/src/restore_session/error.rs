@@ -3,7 +3,8 @@
 use std::io;
 use std::path::PathBuf;
 
-use crate::arrange_tabs::{ArrangeTabsError, TabIssue, TabTitle};
+use crate::arrange_tabs::{ArrangeTabsError, TabTitle};
+use crate::locate_game::TabIssue;
 
 /// The current session file format version.
 pub const SESSION_VERSION: u64 = 1;
@@ -32,6 +33,13 @@ pub enum RestoreSessionError {
     /// A tab operation failed while installing or activating restored tabs.
     #[error(transparent)]
     Tabs(#[from] ArrangeTabsError),
+    /// The session could not be encoded as JSON.
+    #[error("the session could not be encoded: {source}")]
+    Encode {
+        /// Underlying JSON encoding error.
+        #[source]
+        source: serde_json::Error,
+    },
 }
 
 /// Something the user should be told when opening the session file.
