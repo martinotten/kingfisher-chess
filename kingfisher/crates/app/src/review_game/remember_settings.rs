@@ -1,11 +1,11 @@
 //! Remembered review settings, stored one key per meaning.
 
 use crate::remember_choice::{Choice, ChoiceStore, StoreError};
+use crate::run_engine::EngineId;
 
 use super::describe_review::{
     ReviewLimit, ReviewOptions, ReviewSettingName, ReviewSettings, ReviewSettingsLoad,
 };
-use super::select_engine::EngineId;
 
 /// Key of the chosen installed engine identifier.
 pub const ENGINE_KEY: &str = "review_game.engine";

@@ -4,6 +4,7 @@
     reason = "tests create Tokio runtimes to drive jobs; production runtimes belong to desktop"
 )]
 
+use crate::run_engine::EngineId;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use futures_util::future::BoxFuture;

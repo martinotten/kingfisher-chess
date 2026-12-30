@@ -6,6 +6,7 @@ mod read_snapshot;
 mod reload_engine;
 mod run_timers;
 
+use crate::run_engine::EngineId;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use shakmaty::{Chess, Move, Position};
 
 use crate::run_engine::SearchLine;
 
-use super::publish_analysis::{EngineConfig, EngineId, EngineStatus, PositionPath, SearchSettings};
+use super::publish_analysis::{EngineConfig, EngineStatus, PositionPath, SearchSettings};
 use super::send_commands::{Effect, Event, SearchToken};
 use super::store_results::{CacheEntry, CacheKey, ResultCache};
 

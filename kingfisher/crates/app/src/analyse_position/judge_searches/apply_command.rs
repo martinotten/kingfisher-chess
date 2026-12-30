@@ -1,8 +1,9 @@
 //! User commands applied to the pure analysis state.
 
+use crate::run_engine::EngineId;
 use std::time::Duration;
 
-use super::super::publish_analysis::{EngineId, EngineStatus, PositionPath, SearchSettings};
+use super::super::publish_analysis::{EngineStatus, PositionPath, SearchSettings};
 use super::super::send_commands::{Command, Effect};
 use super::{Decision, EngineState, Outcome};
 

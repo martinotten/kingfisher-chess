@@ -1,8 +1,9 @@
 //! Recomputes one engine's desired work for the currently shown position.
 
+use crate::run_engine::EngineId;
 use std::time::Duration;
 
-use super::super::publish_analysis::{EngineId, EngineStatus};
+use super::super::publish_analysis::EngineStatus;
 use super::super::send_commands::Effect;
 use super::super::store_results::CacheEntry;
 use super::{Decision, EngineState, NAVIGATION_DELAY};

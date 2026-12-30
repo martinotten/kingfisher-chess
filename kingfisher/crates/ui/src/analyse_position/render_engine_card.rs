@@ -232,7 +232,7 @@ impl AnalysisView {
 
     fn key_switch(
         &mut self,
-        id: &kingfisher_app::analyse_position::EngineId,
+        id: &kingfisher_app::run_engine::EngineId,
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) {

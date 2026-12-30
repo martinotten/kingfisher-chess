@@ -1,5 +1,6 @@
 //! Ports and runtime handles the workspace needs from the desktop layer.
 
+use kingfisher_app::run_engine::EngineId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,7 +8,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use gpui::App;
 use kingfisher_app::analyse_position::{
-    AnalyseError, Analysis, AnalysisSnapshot, EngineConfig, EngineId, PositionPath,
+    AnalyseError, Analysis, AnalysisSnapshot, EngineConfig, PositionPath,
 };
 use kingfisher_app::open_game::{GameFileReader, OpenGameError};
 use kingfisher_app::remember_choice::ChoiceStore;

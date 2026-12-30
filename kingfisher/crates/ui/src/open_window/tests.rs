@@ -4,6 +4,7 @@
     reason = "workspace routes exercise several focus contexts in one window"
 )]
 
+use kingfisher_app::run_engine::EngineId;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,8 +16,8 @@ use gpui::{
     App, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle,
 };
 use kingfisher_app::analyse_position::{
-    AnalyseError, AnalysisSnapshot, EngineAnalysis, EngineConfig, EngineId, EngineStatus,
-    PositionPath, ShownLines,
+    AnalyseError, AnalysisSnapshot, EngineAnalysis, EngineConfig, EngineStatus, PositionPath,
+    ShownLines,
 };
 use kingfisher_app::install_engine::{INSTALLED_ENGINES_KEY, InstalledEngines, stable_engine_id};
 use kingfisher_app::locate_game::FileStamp;
@@ -2148,10 +2149,7 @@ async fn installing_an_engine_adds_it_to_the_stored_list_and_restarts_analysis(
     draw(&mut visual);
     assert_eq!(harness.analysis.starts(), 2);
     let engine_id = stable_engine_id(Path::new("/engines/stockfish"));
-    assert_eq!(
-        harness.analysis.last_engine_ids(),
-        vec![EngineId::new(engine_id.clone())]
-    );
+    assert_eq!(harness.analysis.last_engine_ids(), vec![engine_id.clone()]);
     let stored = harness.choices.read(INSTALLED_ENGINES_KEY).expect("stored");
     assert!(stored.contains("/engines/stockfish"));
     let card_id: &'static str = Box::leak(format!("analysis-engine-{engine_id}").into_boxed_str());
@@ -2215,7 +2213,7 @@ async fn stored_engines_are_loaded_and_an_invalid_list_is_reset_with_a_report(
     open_empty_game(&mut visual, &harness, &handle);
     assert_eq!(
         harness.analysis.last_engine_ids(),
-        vec![EngineId::new(stable_engine_id(Path::new("/engines/lc0")))]
+        vec![stable_engine_id(Path::new("/engines/lc0"))]
     );
     // Invalid JSON resets to the default and reports the reset.
     let harness2 = Harness::new();

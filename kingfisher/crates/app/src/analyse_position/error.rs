@@ -1,8 +1,7 @@
 //! Failures returned by the analysis façade before a command is queued.
 
+use crate::run_engine::EngineId;
 use thiserror::Error;
-
-use super::publish_analysis::EngineId;
 
 /// Why an analysis operation was refused.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]

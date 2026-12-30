@@ -1,9 +1,10 @@
 //! Access closures and actions for one tab's live analysis.
 
+use kingfisher_app::run_engine::EngineId;
 use std::rc::Rc;
 
 use gpui::App;
-use kingfisher_app::analyse_position::{AnalyseError, AnalysisSnapshot, EngineId};
+use kingfisher_app::analyse_position::{AnalyseError, AnalysisSnapshot};
 
 /// One change the analysis view asks its owner to perform.
 #[derive(Clone, Debug, PartialEq, Eq)]

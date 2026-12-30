@@ -13,12 +13,13 @@ mod translate_errors;
 #[cfg(test)]
 mod tests;
 
+use kingfisher_app::run_engine::EngineId;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{App, Context, FocusHandle, Render, Task, Window};
-use kingfisher_app::analyse_position::{AnalyseError, AnalysisSnapshot, EngineId};
+use kingfisher_app::analyse_position::{AnalyseError, AnalysisSnapshot};
 use shakmaty::Move;
 
 use crate::translate_text::{Language, tr};

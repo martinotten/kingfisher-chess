@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui::Context;
-use kingfisher_app::analyse_position::{EngineConfig, EngineId, SearchSettings};
+use kingfisher_app::analyse_position::{EngineConfig, SearchSettings};
 use kingfisher_app::run_engine::{EngineBinary, EngineError};
 use kingfisher_app::run_jobs::Cancel;
 
@@ -18,7 +18,7 @@ impl Workspace {
             .iter()
             .map(|installed| {
                 EngineConfig::named(
-                    EngineId::new(installed.id()),
+                    installed.id().clone(),
                     installed.name(),
                     installed.binary().clone(),
                     SearchSettings::default(),

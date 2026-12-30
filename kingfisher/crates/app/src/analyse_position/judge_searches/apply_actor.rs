@@ -1,5 +1,6 @@
 //! Engine events applied to the pure analysis state.
 
+use crate::run_engine::EngineId;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -7,7 +8,7 @@ use shakmaty::{Chess, Move, Position};
 
 use crate::run_engine::{EngineError, SearchLine};
 
-use super::super::publish_analysis::{EngineId, EngineStatus, SearchSettings};
+use super::super::publish_analysis::{EngineStatus, SearchSettings};
 use super::super::send_commands::{Effect, EngineSearch, LineReport};
 use super::super::store_results::{CacheEntry, CacheKey};
 use super::{Decision, EngineState, Outcome, UPDATE_INTERVAL};

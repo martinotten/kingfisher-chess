@@ -4,6 +4,7 @@
     reason = "tests drive review jobs on a Tokio runtime"
 )]
 
+use crate::run_engine::EngineId;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -748,7 +749,7 @@ fn settings_round_trip_per_key_and_report_invalid_values() {
     assert!(defaults.settings.engine.is_none());
     let mut settings = ReviewSettings::default();
     assert_eq!(settings, defaults.settings);
-    settings.engine = Some(super::EngineId::new("stockfish-16"));
+    settings.engine = Some(EngineId::new("stockfish-16"));
     settings.limit = ReviewLimit::Nodes { nodes: 1000 };
     settings.options.only_mark_mistakes = true;
     settings.options.add_better_variation = false;
@@ -1400,7 +1401,7 @@ fn review_engine_validation_accepts_only_safe_binaries_and_options() {
 
 #[test]
 fn settings_build_a_request_with_the_chosen_engine() {
-    let engine_id = super::EngineId::new("stockfish-16");
+    let engine_id = EngineId::new("stockfish-16");
     assert_eq!(engine_id.as_str(), "stockfish-16");
     let settings = ReviewSettings {
         engine: Some(engine_id),

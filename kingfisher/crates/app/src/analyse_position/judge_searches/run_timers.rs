@@ -1,9 +1,10 @@
 //! Deadlines for delayed search starts and throttled line updates.
 
+use crate::run_engine::EngineId;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use super::super::publish_analysis::{EngineId, EngineStatus, PositionPath, SearchSettings};
+use super::super::publish_analysis::{EngineStatus, PositionPath, SearchSettings};
 use super::super::send_commands::{Effect, StartSearchEffect};
 use super::{ActiveSearch, Decision, EngineState, Outcome};
 use crate::run_engine::EngineBinary;

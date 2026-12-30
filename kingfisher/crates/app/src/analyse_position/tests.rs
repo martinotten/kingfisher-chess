@@ -4,6 +4,7 @@
     reason = "tests create paused Tokio runtimes to drive the async analysis driver"
 )]
 
+use crate::run_engine::EngineId;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -31,7 +32,7 @@ use crate::run_jobs::Cancel;
 use super::judge_searches::{Decision, NAVIGATION_DELAY, UPDATE_INTERVAL};
 use super::publish_analysis::AnalysisSnapshot;
 use super::publish_analysis::{
-    EngineConfig, EngineId, EngineStatus, PositionPath, SearchSettings, ShownLines,
+    EngineConfig, EngineStatus, PositionPath, SearchSettings, ShownLines,
 };
 use super::send_commands::{Command, Effect, EngineSearch, Event, LineReport, SearchToken};
 use super::store_results::{CACHE_CAPACITY, CacheEntry, CacheKey, ResultCache};

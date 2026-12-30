@@ -6,14 +6,13 @@
     reason = "integration helpers seed real files and assert real adapter setup in temporary folders"
 )]
 
+use kingfisher_app::run_engine::EngineId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{TestAppContext, VisualTestContext};
-use kingfisher_app::analyse_position::{
-    EngineConfig, EngineId, EngineStatus, PositionPath, SearchSettings,
-};
+use kingfisher_app::analyse_position::{EngineConfig, EngineStatus, PositionPath, SearchSettings};
 use kingfisher_app::run_engine::{EngineBinary, EngineError};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_desktop::build_window::build_services;

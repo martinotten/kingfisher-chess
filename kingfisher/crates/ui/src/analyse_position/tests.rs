@@ -1,3 +1,4 @@
+use kingfisher_app::run_engine::EngineId;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -7,8 +8,8 @@ use gpui::{
     px,
 };
 use kingfisher_app::analyse_position::{
-    AnalyseError, AnalysisSnapshot, EngineAnalysis, EngineId, EngineStatus, EvalArrow,
-    SearchSettings, ShownLines, evaluate_bar,
+    AnalyseError, AnalysisSnapshot, EngineAnalysis, EngineStatus, EvalArrow, SearchSettings,
+    ShownLines, evaluate_bar,
 };
 use kingfisher_app::run_engine::{EngineError, MultiPv, OptionRejection, ScoreBound, SearchLine};
 use kingfisher_domain::position_score::Score;

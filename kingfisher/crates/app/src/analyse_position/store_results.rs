@@ -1,12 +1,13 @@
 //! Bounded per-tab cache of analysis results by position, engine and settings.
 
+use crate::run_engine::EngineId;
 use std::collections::{BTreeMap, HashMap};
 
 use shakmaty::{Chess, Move};
 
 use crate::run_engine::SearchLine;
 
-use super::publish_analysis::{EngineId, SearchSettings};
+use super::publish_analysis::SearchSettings;
 
 pub(super) const CACHE_CAPACITY: usize = 32;
 

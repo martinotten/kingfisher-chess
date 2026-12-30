@@ -8,7 +8,6 @@ mod read_engine_lines;
 mod read_mainline;
 mod remember_settings;
 mod run_searches;
-mod select_engine;
 mod store_state;
 
 #[cfg(test)]
@@ -36,7 +35,6 @@ pub use self::remember_settings::{
     ADD_EVALUATIONS_KEY, ADD_VARIATION_KEY, COMPARE_WITH_BOOK_KEY, ENGINE_KEY, LIMIT_KEY,
     ONLY_MISTAKES_KEY, OVERWRITE_MARKS_KEY,
 };
-pub use self::select_engine::EngineId;
 pub use self::store_state::{ReviewProgress, ReviewSnapshot, ReviewStatus};
 
 /// State and background job of one whole-game review.

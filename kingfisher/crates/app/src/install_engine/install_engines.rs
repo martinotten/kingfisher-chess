@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::remember_choice::{Choice, ChoiceStore, StoreError};
-use crate::run_engine::{EngineBinary, EngineError, EngineLauncher};
+use crate::run_engine::{EngineBinary, EngineError, EngineId, EngineLauncher};
 use crate::run_jobs::Cancel;
 use std::path::Path;
 
@@ -27,14 +27,14 @@ pub enum InstalledEngineError {
 /// One engine the user installed, with its stable id and UCI name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalledEngine {
-    id: String,
+    id: EngineId,
     name: String,
     binary: EngineBinary,
 }
 
 impl InstalledEngine {
     /// Stable identifier derived from the binary path.
-    pub fn id(&self) -> &str {
+    pub fn id(&self) -> &EngineId {
         &self.id
     }
 
@@ -124,9 +124,9 @@ impl InstalledEngines {
     }
 
     /// Removes the engine with `id`, returning whether it was installed.
-    pub fn remove(&mut self, id: &str) -> bool {
+    pub fn remove(&mut self, id: &EngineId) -> bool {
         let before = self.entries.len();
-        self.entries.retain(|engine| engine.id != id);
+        self.entries.retain(|engine| engine.id != *id);
         self.entries.len() != before
     }
 
@@ -142,13 +142,13 @@ impl InstalledEngines {
 }
 
 /// Stable identifier for an engine binary path.
-pub fn stable_engine_id(path: &std::path::Path) -> String {
+pub fn stable_engine_id(path: &std::path::Path) -> EngineId {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in path.to_string_lossy().as_bytes() {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    format!("engine-{hash:016x}")
+    EngineId::new(format!("engine-{hash:016x}"))
 }
 
 /// Performs a UCI handshake and returns the engine's `id name`.
@@ -174,7 +174,7 @@ pub async fn identify_engine(
 fn choice() -> Choice<InstalledEngines> {
     Choice::new(INSTALLED_ENGINES_KEY, |installed: &InstalledEngines| {
         installed.entries.iter().enumerate().all(|(index, engine)| {
-            !engine.id.is_empty()
+            !engine.id.as_str().is_empty()
                 && !engine.name.is_empty()
                 && !engine.binary.path.as_os_str().is_empty()
                 && installed
@@ -277,7 +277,10 @@ mod tests {
             .add(EngineBinary::new("/b/stockfish"), "Stockfish 17")
             .unwrap();
         assert_ne!(first.id(), second.id());
-        assert_eq!(first.id(), stable_engine_id(&PathBuf::from("/a/stockfish")));
+        assert_eq!(
+            first.id(),
+            &stable_engine_id(&PathBuf::from("/a/stockfish"))
+        );
         assert_eq!(first.name(), "Stockfish 17");
         assert_eq!(
             installed

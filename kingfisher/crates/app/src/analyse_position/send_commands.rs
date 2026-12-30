@@ -1,6 +1,7 @@
 //! Internal commands, effects and shared notifications between the pure state
 //! machine and the asynchronous driver.
 
+use crate::run_engine::EngineId;
 use std::sync::{Mutex, MutexGuard};
 
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -8,7 +9,7 @@ use tokio::sync::{Mutex as AsyncMutex, watch};
 use crate::run_engine::{EngineBinary, EngineError, OptionValue, SearchLine, SearchRequest};
 use crate::run_jobs::Cancel;
 
-use super::publish_analysis::{EngineId, PositionPath, SearchSettings};
+use super::publish_analysis::{PositionPath, SearchSettings};
 
 /// Names one search a decision started so stale results can be dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

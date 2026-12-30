@@ -13,6 +13,7 @@ mod store_results;
 #[cfg(test)]
 mod tests;
 
+use crate::run_engine::EngineId;
 use std::sync::Arc;
 
 use tokio::runtime::Handle;
@@ -28,8 +29,8 @@ pub use self::build_arrows::{EvalArrow, EvalLine, arrows_for_lines, build_eval_a
 pub use self::error::AnalyseError;
 pub use self::evaluate_bar::{BarEvaluation, evaluate_bar};
 pub use self::publish_analysis::{
-    AnalysisSnapshot, EngineAnalysis, EngineConfig, EngineId, EngineStatus, PositionPath,
-    SearchSettings, ShownLines,
+    AnalysisSnapshot, EngineAnalysis, EngineConfig, EngineStatus, PositionPath, SearchSettings,
+    ShownLines,
 };
 
 /// The live analysis state one tab owns.

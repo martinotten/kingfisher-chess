@@ -1,5 +1,6 @@
 //! Requests, limits, options and remembered settings of a game review.
 
+use crate::run_engine::EngineId;
 use std::time::Duration;
 
 use kingfisher_domain::edit_tree::Revision;
@@ -7,8 +8,6 @@ use kingfisher_domain::game_tree::GameTree;
 use serde::{Deserialize, Serialize};
 
 use crate::run_engine::{EngineBinary, OptionValue, SearchLimit};
-
-use super::select_engine::EngineId;
 
 /// How long or how deeply the engine searches each reviewed position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

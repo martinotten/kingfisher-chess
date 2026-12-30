@@ -1,5 +1,6 @@
 //! Asynchronous driver: applies events, schedules timers and runs actor work.
 
+use crate::run_engine::EngineId;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -12,7 +13,6 @@ use crate::run_engine::{EngineBinary, EngineError, EngineLauncher};
 use crate::run_jobs::{JobEnd, JobSlot, Updates};
 
 use super::judge_searches::Decision;
-use super::publish_analysis::EngineId;
 use super::run_engine_job::{EngineJob, run_engine_job};
 use super::send_commands::{
     ActorCommand, ActorControl, ActorEvent, Command, Effect, EngineSearch, Event, LineReport,
