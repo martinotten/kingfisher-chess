@@ -106,7 +106,7 @@ impl MoveMachine {
     fn press_escape_key(&mut self) -> KeyResult {
         if self.cursor_mode {
             self.cursor_mode = false;
-            self.clear_move_state();
+            self.cancel();
             return KeyResult::Consumed(None);
         }
         if self.has_active_move_state() || self.shape_from.is_some() || !self.typed.is_empty() {
@@ -130,6 +130,9 @@ impl MoveMachine {
                 return KeyResult::Consumed(self.pick_promotion(role));
             }
             return KeyResult::Consumed(None);
+        }
+        if !self.cursor_mode {
+            return KeyResult::Propagated;
         }
         if character.is_ascii_graphic() {
             if self.typed.len() < 12 {

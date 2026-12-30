@@ -116,6 +116,14 @@ impl EnterMoveView {
         &self.machine
     }
 
+    /// Whether the board currently owns plain keys: cursor mode, typed move
+    /// entry or an open promotion choice.
+    pub fn is_entering(&self) -> bool {
+        self.machine.cursor_mode()
+            || !self.machine.typed().is_empty()
+            || self.machine.promotion().is_some()
+    }
+
     /// The current complete board state.
     pub fn state(&self) -> BoardState {
         BoardState {

@@ -68,6 +68,11 @@ pub(crate) fn command_for_event(event: &KeyDownEvent) -> Option<CommandId> {
     plain_command(key, modifiers.shift).or_else(|| letter_command(key))
 }
 
+fn plain_key(event: &KeyDownEvent) -> bool {
+    let modifiers = event.keystroke.modifiers;
+    !modifiers.control && !modifiers.platform && !modifiers.alt && !modifiers.function
+}
+
 impl EditGameView {
     pub(crate) fn select_node(
         &mut self,
@@ -93,6 +98,9 @@ impl EditGameView {
             return;
         }
         if self.handle_menu_key(event, window, cx) {
+            return;
+        }
+        if self.board.read(cx).is_entering() && plain_key(event) {
             return;
         }
         let Some(id) = command_for_event(event) else {

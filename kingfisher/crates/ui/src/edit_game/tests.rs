@@ -611,6 +611,52 @@ async fn collapsing_a_variation_hides_children_and_navigation_expands_it(cx: &mu
     assert_eq!(result_rows, 1);
 }
 
+fn board_typed(fixture: &Fixture, visual: &mut VisualTestContext) -> String {
+    fixture.view.read_with(visual, |view, cx| {
+        view.board.read(cx).machine().typed().to_owned()
+    })
+}
+
+fn board_cursor_mode(fixture: &Fixture, visual: &mut VisualTestContext) -> bool {
+    fixture.view.read_with(visual, |view, cx| {
+        view.board.read(cx).machine().cursor_mode()
+    })
+}
+
+#[gpui::test]
+async fn board_cursor_mode_owns_all_plain_keys(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.simulate_keystrokes("right");
+    let selected = fixture.game.borrow().selected();
+    visual.simulate_keystrokes("space");
+    assert!(board_cursor_mode(&fixture, visual));
+    visual.simulate_input("Kb6");
+    visual.simulate_input("c5");
+    visual.simulate_input("f3");
+    assert_eq!(board_typed(&fixture, visual), "Kb6c5f3");
+    assert!(visual.debug_bounds("edit-comment-editor").is_none());
+    assert_eq!(fixture.game.borrow().orientation(), Orientation::White);
+    assert!(!glyph_present(&fixture, selected, 4));
+    assert!(board_cursor_mode(&fixture, visual));
+}
+
+#[gpui::test]
+async fn outside_cursor_letters_are_ignored_and_commands_run(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.simulate_keystrokes("right");
+    let selected = fixture.game.borrow().selected();
+    visual.simulate_input("Kb");
+    assert_eq!(board_typed(&fixture, visual), "");
+    assert!(!board_cursor_mode(&fixture, visual));
+    visual.simulate_keystrokes("6");
+    assert!(glyph_present(&fixture, selected, 4));
+    visual.simulate_keystrokes("c");
+    assert!(visual.debug_bounds("edit-comment-editor").is_some());
+    visual.simulate_keystrokes("escape");
+    visual.simulate_keystrokes("f");
+    assert_eq!(fixture.game.borrow().orientation(), Orientation::Black);
+}
+
 #[gpui::test]
 async fn disabled_commands_and_missing_tab_are_handled(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, "");
