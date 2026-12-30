@@ -22,6 +22,7 @@ pub mod play_sound;
 pub mod practice_openings;
 pub mod probe_tablebase;
 pub mod remember_choice;
+pub mod remember_window;
 pub mod restore_session;
 pub mod review_game;
 pub mod run_engine;

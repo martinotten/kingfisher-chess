@@ -1,0 +1,283 @@
+//! Constructing the workspace, its views and its background job pump.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{App, AppContext as _, Context, Task, WeakEntity};
+use kingfisher_app::remember_window::{WindowPlacement, save as save_window_placement};
+use kingfisher_app::restore_session::WriteSession;
+
+use super::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
+use super::{JobFailure, Services, Workspace};
+use crate::arrange_tabs::{TabBarItem, TabBarState, TabBarView, TabEvent};
+use crate::open_game::{StartEvent, StartPageView, StartRecent, StartState};
+use crate::save_game::DecisionDialogView;
+use crate::translate_text::{Language, tr};
+
+pub(super) fn defer_update(
+    cx: &mut App,
+    weak: WeakEntity<Workspace>,
+    update: impl FnOnce(&mut Workspace, &mut Context<Workspace>) + 'static,
+) {
+    cx.defer(move |cx| {
+        drop(weak.update(cx, |workspace, cx| update(workspace, cx)));
+    });
+}
+
+pub(super) fn defer_start_event(weak: WeakEntity<Workspace>, event: StartEvent, cx: &mut App) {
+    defer_update(cx, weak, move |workspace, cx| {
+        workspace.on_start_event(event, cx);
+    });
+}
+
+fn defer_tab_event(weak: WeakEntity<Workspace>, event: TabEvent, cx: &mut App) {
+    defer_update(cx, weak, move |workspace, cx| {
+        workspace.on_tab_event(event, cx);
+    });
+}
+
+fn defer_dialog_choice(weak: WeakEntity<Workspace>, id: &'static str, cx: &mut App) {
+    defer_update(cx, weak, move |workspace, cx| {
+        workspace.handle_dialog_choice(id, cx);
+    });
+}
+
+impl Workspace {
+    pub(super) fn new(cx: &mut Context<Self>, services: Services) -> Self {
+        let focus_handle = cx.focus_handle();
+        let start_page = cx.new(StartPageView::new);
+        let tab_bar = cx.new(TabBarView::new);
+        let decision_dialog = cx.new(DecisionDialogView::new);
+        let launch_paths = services.launch.paths.clone();
+        let launch_errors = launch_error_texts(&services);
+        let startup_problems = services.startup_problems.clone();
+        let mut workspace = Self {
+            services,
+            tabs: kingfisher_app::arrange_tabs::Tabs::new(),
+            focus_handle,
+            start_page,
+            tab_bar,
+            decision_dialog,
+            chooser: None,
+            dialogs: Dialogs::new(),
+            active: ActivePanel::new(),
+            activating: HashSet::new(),
+            saving: SaveState::new(),
+            recent: RecentState::new(),
+            engines: kingfisher_app::install_engine::InstalledEngines::default(),
+            init_done: false,
+            launch_paths,
+            session: WriteSession::new(),
+            window_handle: None,
+            window_placement: None,
+            _window_bounds_subscription: None,
+            problems: std::collections::VecDeque::new(),
+            timer_task: Task::ready(()),
+        };
+        workspace.wire_views(cx);
+        workspace.report_launch_messages(&launch_errors, &startup_problems, cx);
+        workspace.sync_tabs(cx);
+        workspace.sync_start_page(cx);
+        workspace.start_restore(cx);
+        workspace
+    }
+
+    fn wire_views(&mut self, cx: &mut Context<Self>) {
+        let weak = cx.weak_entity();
+        self.start_page.update(cx, |view, cx| {
+            let weak = weak.clone();
+            view.set_event_handler(move |event, cx| defer_start_event(weak.clone(), event, cx));
+            cx.notify();
+        });
+        let weak = cx.weak_entity();
+        self.tab_bar.update(cx, |view, cx| {
+            let weak = weak.clone();
+            view.set_event_handler(move |event, cx| defer_tab_event(weak.clone(), event, cx));
+            cx.notify();
+        });
+        let weak = cx.weak_entity();
+        self.decision_dialog.update(cx, |view, cx| {
+            let weak = weak.clone();
+            view.set_event_handler(move |id, cx| defer_dialog_choice(weak.clone(), id, cx));
+            cx.notify();
+        });
+    }
+
+    fn report_launch_messages(
+        &mut self,
+        raw_errors: &[String],
+        startup: &[super::StartupProblem],
+        cx: &mut Context<Self>,
+    ) {
+        let language = Language::current(cx);
+        for message in raw_errors {
+            let problem = crate::report_problem::Problem::new(
+                format!("{} {message}", tr!(language, "open.error.launch")),
+                tr!(language, "open.action.check_input"),
+            );
+            self.emit_problem(problem, cx);
+        }
+        for item in startup {
+            let problem = super::report_problems::choice_problem(language, item);
+            self.emit_problem(problem, cx);
+        }
+    }
+
+    pub(super) fn attach_window(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let placement = super::resolve_window::capture(window);
+        self.window_placement = Some(placement);
+        self.persist_window_placement(placement, cx);
+        self._window_bounds_subscription =
+            Some(cx.observe_window_bounds(window, |workspace, window, cx| {
+                workspace.window_bounds_changed(window, cx)
+            }));
+    }
+
+    fn window_bounds_changed(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let placement = super::resolve_window::capture(window);
+        if self.window_placement == Some(placement) {
+            return;
+        }
+        self.window_placement = Some(placement);
+        self.persist_window_placement(placement, cx);
+    }
+
+    fn persist_window_placement(&mut self, placement: WindowPlacement, cx: &mut Context<Self>) {
+        let choices = Arc::clone(&self.services.choices);
+        self.spawn_job(
+            cx,
+            move || save_window_placement(choices.as_ref(), placement),
+            |workspace, result, cx| match result {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    let language = Language::current(cx);
+                    workspace.emit_problem(
+                        super::report_problems::store_write_problem(language, &error),
+                        cx,
+                    );
+                }
+                Err(failure) => {
+                    let language = Language::current(cx);
+                    workspace.emit_problem(
+                        super::report_problems::job_failure_problem(language, failure),
+                        cx,
+                    );
+                }
+            },
+        );
+    }
+
+    fn next_deadline(&self) -> Option<Duration> {
+        self.saving
+            .auto_savers
+            .values()
+            .filter_map(kingfisher_app::save_game::AutoSave::deadline)
+            .chain(self.session.deadline())
+            .min()
+    }
+
+    pub(super) fn arm_timer(&mut self, cx: &mut Context<Self>) {
+        self.timer_task = Task::ready(());
+        let Some(deadline) = self.next_deadline() else {
+            return;
+        };
+        let now = self.services.now();
+        let delay = deadline.saturating_sub(now);
+        self.timer_task = cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(delay).await;
+            drop(weak.update(cx, |workspace, cx| workspace.tick(cx)));
+        });
+    }
+
+    pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
+        self.tick_auto_save(cx);
+        self.tick_session(cx);
+        self.arm_timer(cx);
+    }
+
+    pub(super) fn spawn_job<T, F, G>(&mut self, cx: &mut Context<Self>, work: F, done: G)
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+        G: FnOnce(&mut Self, Result<T, JobFailure>, &mut Context<Self>) + 'static,
+    {
+        let (sender, receiver) = futures_channel::oneshot::channel();
+        let jobs = Arc::clone(&self.services.jobs);
+        jobs.spawn_blocking(Box::new(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+                .map_err(|_| JobFailure::Panicked);
+            drop(sender.send(result));
+        }));
+        cx.spawn(async move |weak, cx| {
+            let result = receiver.await.unwrap_or(Err(JobFailure::Cancelled));
+            drop(weak.update(cx, |workspace, cx| done(workspace, result, cx)));
+        })
+        .detach();
+    }
+
+    pub(super) fn sync_tabs(&mut self, cx: &mut Context<Self>) {
+        let items = self
+            .tabs
+            .tabs()
+            .iter()
+            .map(|tab| TabBarItem {
+                id: tab.id(),
+                title: tab.title(),
+                unsaved: tab.content().is_unsaved(),
+                issue: tab.content().has_file_issue(),
+            })
+            .collect();
+        let state = TabBarState {
+            items,
+            active: self.tabs.active(),
+            closed_count: self.tabs.closed_count(),
+        };
+        self.tab_bar.update(cx, |bar, cx| bar.set_state(state, cx));
+    }
+
+    pub(super) fn sync_start_page(&mut self, cx: &mut Context<Self>) {
+        let state = StartState {
+            recent: self
+                .recent
+                .entries
+                .iter()
+                .map(|entry| StartRecent {
+                    path: entry.path.clone(),
+                    available: entry.available,
+                })
+                .collect(),
+            auto_save: self.saving.auto_save_setting.enabled,
+        };
+        self.start_page
+            .update(cx, |page, cx| page.set_state(state, cx));
+    }
+
+    fn on_start_event(&mut self, event: StartEvent, cx: &mut Context<Self>) {
+        match event {
+            StartEvent::NewGame => self.new_game(cx),
+            StartEvent::OpenFile => self.prompt_open_files(cx),
+            StartEvent::OpenRecent(path) => self.open_paths(vec![path], cx),
+            StartEvent::ToggleAutoSave(enabled) => self.set_auto_save(enabled, cx),
+        }
+    }
+
+    fn on_tab_event(&mut self, event: TabEvent, cx: &mut Context<Self>) {
+        match event {
+            TabEvent::Activate(id) => self.activate_tab(id, cx),
+            TabEvent::Close(id) => self.request_close_tab(id, Some(id), cx),
+            TabEvent::Reorder(id, to) => self.reorder_tab(id, to, cx),
+            TabEvent::NewTab => self.new_tab(cx),
+            TabEvent::ReopenClosed => self.reopen_closed_tab(cx),
+        }
+    }
+}
+
+fn launch_error_texts(services: &Services) -> Vec<String> {
+    services
+        .launch
+        .errors
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}

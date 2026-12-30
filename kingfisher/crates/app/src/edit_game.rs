@@ -249,6 +249,15 @@ impl EditedGame {
         self.editor.apply(edit).map_err(Into::into)
     }
 
+    /// Applies several edits all or nothing as one undo step.
+    ///
+    /// # Errors
+    ///
+    /// Returns the domain edit error when an edit is not valid; the game is unchanged.
+    pub fn apply_all(&mut self, edits: Vec<Edit>) -> Result<Applied, EditGameError> {
+        self.editor.apply_all(edits).map_err(Into::into)
+    }
+
     /// Plays a step below the selected node using `choice`.
     ///
     /// # Errors
@@ -265,6 +274,31 @@ impl EditedGame {
     /// Returns [`EditGameError::Edit`] when the move is not legal.
     pub fn play_move(&mut self, mv: Move, choice: PlayChoice) -> Result<Applied, EditGameError> {
         self.play_step(Step::Move(mv), choice)
+    }
+
+    /// Plays several legal moves as one undo step.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditGameError::Edit`] when a move is not legal; the game is unchanged.
+    pub fn play_line(
+        &mut self,
+        moves: &[Move],
+        choice: PlayChoice,
+    ) -> Result<Applied, EditGameError> {
+        let place = match choice {
+            PlayChoice::NewVariation => kingfisher_domain::edit_tree::PlayPlace::Variation,
+            PlayChoice::NewMainLine => kingfisher_domain::edit_tree::PlayPlace::MainLine,
+            PlayChoice::Overwrite => kingfisher_domain::edit_tree::PlayPlace::Overwrite,
+        };
+        let edits = moves
+            .iter()
+            .map(|mv| Edit::Play {
+                step: Step::Move(*mv),
+                place,
+            })
+            .collect();
+        self.apply_all(edits)
     }
 
     /// Whether there is a step to undo.

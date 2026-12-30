@@ -107,6 +107,7 @@ pub struct EditGameView {
     scroll_fix: Rc<Cell<PendingScroll>>,
     analysis_panel: Option<AnyView>,
     eval_bar: Option<AnyView>,
+    analysis_arrows: Vec<crate::draw_board::Arrow>,
 }
 
 impl EditGameView {
@@ -145,6 +146,7 @@ impl EditGameView {
             scroll_fix: Rc::new(Cell::new(PendingScroll::None)),
             analysis_panel: None,
             eval_bar: None,
+            analysis_arrows: Vec::new(),
         };
         view.rebuild_rows(None);
         view.scroll_selected_to_top();
@@ -184,16 +186,30 @@ impl EditGameView {
         cx.notify();
     }
 
-    /// The command table with names, keys and enabled states.
-    pub fn commands(&self, language: Language) -> Vec<Command> {
-        build_commands::build_commands(self.snapshot.as_ref(), language)
+    /// Replaces the arrows drawn from the live analysis onto the board.
+    pub fn set_analysis_arrows(
+        &mut self,
+        arrows: Vec<crate::draw_board::Arrow>,
+        cx: &mut Context<Self>,
+    ) {
+        self.analysis_arrows = arrows;
+        self.sync_board(cx);
     }
 
-    pub(crate) fn command_entry(&self, id: CommandId, language: Language) -> Command {
+    /// The command table with names, keys and enabled states.
+    pub fn commands(&self, language: Language, cx: &App) -> Vec<Command> {
+        build_commands::build_commands(
+            self.snapshot.as_ref(),
+            language,
+            cx.platform_info().is_mac(),
+        )
+    }
+
+    pub(crate) fn command_entry(&self, id: CommandId, language: Language, cx: &App) -> Command {
         Command {
             id,
             name: command_name(id, language),
-            key: command_key(id),
+            key: command_key(id, language, cx.platform_info().is_mac()),
             enabled: build_commands::command_enabled(id, self.snapshot.as_ref()),
         }
     }
@@ -324,10 +340,11 @@ impl EditGameView {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
-        let (circles, arrows) = snapshot
+        let (circles, mut arrows) = snapshot
             .selected_node()
             .map(board_shapes)
             .unwrap_or_default();
+        arrows.extend(self.analysis_arrows.iter().cloned());
         let state = BoardState {
             position: snapshot.position().clone(),
             last_move: snapshot.last_move(),

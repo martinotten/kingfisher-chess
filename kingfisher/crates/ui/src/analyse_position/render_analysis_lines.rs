@@ -1,5 +1,9 @@
 //! Reserved line slots, principal variations and failure text of an engine card.
 
+mod render_tokens;
+
+use self::render_tokens::TokenLineRef;
+
 use gpui::{
     Context, Div, FocusHandle, KeyDownEvent, Role, SharedString, Stateful, Window, div, prelude::*,
     px,
@@ -7,7 +11,7 @@ use gpui::{
 use kingfisher_app::analyse_position::{EngineAnalysis, EngineStatus, ShownLines};
 use kingfisher_app::run_engine::{EngineError, SearchLine};
 
-use super::format_score::{LineToken, build_line_tokens, format_score, score_for_position};
+use super::format_score::{build_line_tokens, format_score, score_for_position};
 use super::render_line_parts::{LINE_GAP, line_area, no_legal_badge};
 use super::translate_errors::engine_error_problem;
 use super::{AnalysisEvent, AnalysisView, LineKey};
@@ -30,24 +34,6 @@ struct LineSlotRef<'a> {
     engine: &'a EngineAnalysis,
     index: usize,
     window: &'a Window,
-}
-
-#[derive(Clone, Copy)]
-struct TokenRef<'a> {
-    key: &'a LineKey,
-    index: usize,
-    token: &'a LineToken,
-    selected: bool,
-    focus: &'a FocusHandle,
-}
-
-#[derive(Clone, Copy)]
-struct TokenLineRef<'a> {
-    key: &'a LineKey,
-    tokens: &'a [LineToken],
-    cursor: usize,
-    focused: bool,
-    focus: &'a FocusHandle,
 }
 
 impl AnalysisView {
@@ -190,73 +176,7 @@ impl AnalysisView {
             focused,
             focus: &focus,
         };
-        line.child(self.token_row(line_ref, cx))
-    }
-
-    fn token_row(&self, line: TokenLineRef<'_>, cx: &mut Context<Self>) -> Div {
-        let theme = Theme::current(cx);
-        let mut row = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(theme.spacing.xs))
-            .flex_1()
-            .min_w_0()
-            .max_h(px(LINE_HEIGHT))
-            .overflow_hidden();
-        for (index, token) in line.tokens.iter().enumerate() {
-            row = row.child(self.token_span(
-                TokenRef {
-                    key: line.key,
-                    index,
-                    token,
-                    selected: index == line.cursor && line.focused,
-                    focus: line.focus,
-                },
-                cx,
-            ));
-        }
-        row
-    }
-
-    fn token_span(&self, item: TokenRef<'_>, cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = Theme::current(cx);
-        let debug_id = format!(
-            "analysis-token-{}-{}-{}",
-            item.key.engine.as_str(),
-            item.key.index,
-            item.index
-        );
-        let click_key = item.key.clone();
-        let click_index = item.index;
-        let click_focus = item.focus.clone();
-        let (background, foreground) = if item.selected {
-            (theme.palette.selection, theme.palette.selection_text)
-        } else {
-            (theme.palette.panel, theme.palette.accent_foreground)
-        };
-        let language = Language::current(cx);
-        let token_label = item.token.label.clone();
-        let aria = tr_args!(language, "analysis.play_to", "move" => token_label);
-        div()
-            .id(SharedString::from(debug_id.clone()))
-            .debug_selector(move || debug_id)
-            .role(Role::Button)
-            .aria_label(aria)
-            .flex_none()
-            .px(px(theme.spacing.xs))
-            .py(px(1.0))
-            .rounded(px(theme.radius.xs))
-            .text_size(px(theme.text.sm))
-            .text_color(foreground)
-            .cursor_pointer()
-            .hover(move |style| style.bg(theme.palette.panel_hover))
-            .on_click(cx.listener(move |view, _, window, cx| {
-                window.focus(&click_focus, cx);
-                view.click_line_token(&click_key, click_index, cx);
-            }))
-            .when(item.selected, |span| span.bg(background))
-            .child(item.token.label.clone())
+        line.child(self.token_row(&line_ref, cx))
     }
 
     fn ensure_line_focus(&mut self, key: &LineKey, cx: &mut Context<Self>) -> FocusHandle {
@@ -298,12 +218,6 @@ impl AnalysisView {
         let cursor = self.line_cursors.entry(key.clone()).or_insert(0);
         *cursor = (*cursor as isize + offset).clamp(0, last) as usize;
         cx.notify();
-    }
-
-    fn click_line_token(&mut self, key: &LineKey, index: usize, cx: &mut Context<Self>) {
-        self.line_cursors.insert(key.clone(), index);
-        cx.notify();
-        self.play_line_at_index(key, index, cx);
     }
 
     fn play_line_at_cursor(&self, key: &LineKey, cx: &mut Context<Self>) {

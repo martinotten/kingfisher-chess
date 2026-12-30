@@ -42,6 +42,7 @@ impl Decision {
         };
         EngineAnalysis {
             id: engine.config.id.clone(),
+            name: engine.config.name.clone(),
             settings: engine.config.settings.clone(),
             enabled: engine.enabled,
             status: engine.status.clone(),

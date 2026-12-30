@@ -146,6 +146,15 @@ impl TabContent {
         }
     }
 
+    /// Whether the tab's file is missing, changed or unreadable.
+    pub fn has_file_issue(&self) -> bool {
+        match self {
+            Self::Start => false,
+            Self::Game(game) => game.file_issue().is_some(),
+            Self::Pending(pending) => pending.issue.is_some(),
+        }
+    }
+
     /// Whether closing this tab needs a save or discard decision: either it
     /// has unsaved edits or its file is missing, changed or unreadable.
     pub fn needs_decision(&self) -> bool {

@@ -71,6 +71,8 @@ impl AnalysisView {
 
     fn render_no_engines(&self, language: Language, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
+        let title = tr!(language, "analysis.empty.title");
+        let description = tr!(language, "analysis.empty.description");
         let button = Button::new(
             "analysis-install-engine",
             tr!(language, "analysis.empty.install"),
@@ -83,17 +85,27 @@ impl AnalysisView {
         div()
             .id("analysis-no-engines")
             .debug_selector(|| "analysis-no-engines".to_owned())
+            .role(Role::Group)
+            .aria_label(title.to_owned())
+            .aria_description(description)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(theme.spacing.sm))
+            .w_full()
+            .p(px(theme.spacing.xs))
             .bg(theme.palette.background)
             .rounded(px(theme.radius.sm))
             .child(
-                EmptyState::new(
-                    "analysis-empty-state",
-                    tr!(language, "analysis.empty.title"),
-                    tr!(language, "analysis.empty.description"),
-                )
-                .action(button)
-                .render(cx),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(theme.text.sm))
+                    .text_color(theme.palette.text)
+                    .child(title),
             )
+            .child(button)
     }
 
     fn render_engines(

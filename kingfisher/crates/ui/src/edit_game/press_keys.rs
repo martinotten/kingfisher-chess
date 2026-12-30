@@ -56,13 +56,22 @@ fn letter_command(key: &str, shift: bool) -> Option<CommandId> {
 }
 
 /// Maps a key event to an editor command.
-pub(crate) fn command_for_event(event: &KeyDownEvent) -> Option<CommandId> {
+pub(crate) fn command_for_event(event: &KeyDownEvent, cx: &App) -> Option<CommandId> {
+    command_for_event_on(event, cx.platform_info().is_mac())
+}
+
+fn command_for_event_on(event: &KeyDownEvent, is_mac: bool) -> Option<CommandId> {
     let key = event.keystroke.key.as_str();
     let modifiers = event.keystroke.modifiers;
     if modifiers.function || modifiers.alt {
         return None;
     }
-    if modifiers.control || modifiers.platform {
+    let secondary = if is_mac {
+        modifiers.platform
+    } else {
+        modifiers.control
+    };
+    if secondary {
         return secondary_command(key, modifiers.shift);
     }
     if key == "f10" {
@@ -121,11 +130,11 @@ impl EditGameView {
         if self.board.read(cx).is_entering() && plain_key(event) {
             return;
         }
-        let Some(id) = command_for_event(event) else {
+        let Some(id) = command_for_event(event, cx) else {
             return;
         };
         let language = Language::current(cx);
-        if !self.command_entry(id, language).enabled {
+        if !self.command_entry(id, language, cx).enabled {
             return;
         }
         window.prevent_default();
@@ -147,7 +156,7 @@ impl EditGameView {
             self.cancel_comment(window, cx);
             return;
         }
-        if key == "enter" && (modifiers.control || modifiers.platform) {
+        if key == "enter" && modifiers.secondary(cx) {
             window.prevent_default();
             cx.stop_propagation();
             self.apply_comment(window, cx);
@@ -296,20 +305,67 @@ mod tests {
             alt: true,
             ..gpui::Modifiers::default()
         };
-        assert_eq!(command_for_event(&event("f", alt)), None);
+        assert_eq!(command_for_event_on(&event("f", alt), false), None);
         let function = gpui::Modifiers {
             function: true,
             ..gpui::Modifiers::default()
         };
-        assert_eq!(command_for_event(&event("f", function)), None);
+        assert_eq!(command_for_event_on(&event("f", function), false), None);
         assert_eq!(
-            command_for_event(&event("contextmenu", gpui::Modifiers::default())),
+            command_for_event_on(&event("contextmenu", gpui::Modifiers::default()), false),
             Some(CommandId::OpenMenu)
         );
         assert_eq!(
-            command_for_event(&event("f10", gpui::Modifiers::default())),
+            command_for_event_on(&event("f10", gpui::Modifiers::default()), false),
             None
         );
+    }
+
+    #[test]
+    fn mac_uses_platform_as_the_secondary_modifier_and_ctrl_tab_stays_ctrl() {
+        let platform = gpui::Modifiers {
+            platform: true,
+            ..gpui::Modifiers::default()
+        };
+        let control = gpui::Modifiers {
+            control: true,
+            ..gpui::Modifiers::default()
+        };
+        assert_eq!(
+            command_for_event_on(&event("z", platform), true),
+            Some(CommandId::Undo)
+        );
+        assert_eq!(command_for_event_on(&event("z", control), true), None);
+        assert_eq!(
+            command_for_event_on(&event("z", control), false),
+            Some(CommandId::Undo)
+        );
+        assert_eq!(command_for_event_on(&event("tab", control), true), None);
+    }
+
+    #[test]
+    fn plain_keys_accept_only_unmodified_key_presses() {
+        assert!(plain_key(&event("right", gpui::Modifiers::default())));
+        for modifiers in [
+            gpui::Modifiers {
+                control: true,
+                ..gpui::Modifiers::default()
+            },
+            gpui::Modifiers {
+                platform: true,
+                ..gpui::Modifiers::default()
+            },
+            gpui::Modifiers {
+                alt: true,
+                ..gpui::Modifiers::default()
+            },
+            gpui::Modifiers {
+                function: true,
+                ..gpui::Modifiers::default()
+            },
+        ] {
+            assert!(!plain_key(&event("right", modifiers)));
+        }
     }
 
     #[test]
@@ -318,17 +374,17 @@ mod tests {
             shift: true,
             ..gpui::Modifiers::default()
         };
-        assert_eq!(command_for_event(&event("f", shift)), None);
+        assert_eq!(command_for_event_on(&event("f", shift), false), None);
         assert_eq!(
-            command_for_event(&event("up", shift)),
+            command_for_event_on(&event("up", shift), false),
             Some(CommandId::Start)
         );
         assert_eq!(
-            command_for_event(&event("left", shift)),
+            command_for_event_on(&event("left", shift), false),
             Some(CommandId::PreviousBranchingPoint)
         );
         assert_eq!(
-            command_for_event(&event("q", gpui::Modifiers::default())),
+            command_for_event_on(&event("q", gpui::Modifiers::default()), false),
             None
         );
     }

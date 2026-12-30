@@ -120,6 +120,8 @@ impl Default for SearchSettings {
 pub struct EngineConfig {
     /// Identifier of the engine in this tab.
     pub id: EngineId,
+    /// Name the engine reported in its UCI handshake.
+    pub name: String,
     /// Binary started for this engine.
     pub binary: EngineBinary,
     /// Settings used for this engine.
@@ -127,10 +129,27 @@ pub struct EngineConfig {
 }
 
 impl EngineConfig {
-    /// Creates an engine configuration.
+    /// Creates an engine configuration whose display name is its id.
     pub fn new(id: EngineId, binary: EngineBinary, settings: SearchSettings) -> Self {
+        let name = id.as_str().to_owned();
         Self {
             id,
+            name,
+            binary,
+            settings,
+        }
+    }
+
+    /// Creates an engine configuration with its reported UCI name.
+    pub fn named(
+        id: EngineId,
+        name: impl Into<String>,
+        binary: EngineBinary,
+        settings: SearchSettings,
+    ) -> Self {
+        Self {
+            id,
+            name: name.into(),
             binary,
             settings,
         }
@@ -204,6 +223,8 @@ impl ShownLines {
 pub struct EngineAnalysis {
     /// Identifier of the engine.
     pub id: EngineId,
+    /// Display name the engine reported in its UCI handshake.
+    pub name: String,
     /// Current settings of the engine.
     pub settings: SearchSettings,
     /// Whether the user turned the engine on.

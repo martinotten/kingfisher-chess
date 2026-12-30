@@ -1303,6 +1303,72 @@ fn an_older_request_result_does_not_clear_a_newer_request_in_flight() {
 }
 
 #[test]
+fn session_deadline_reports_debounce_retry_and_in_flight_and_can_be_abandoned() {
+    let _port = FakePort::default();
+    let tabs = Tabs::new();
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(100));
+    assert_eq!(writer.deadline(), None);
+    writer.schedule_save(Duration::from_millis(20));
+    assert_eq!(writer.deadline(), Some(Duration::from_millis(120)));
+    let _request = writer
+        .take_write_request(&tabs, Duration::from_millis(120))
+        .unwrap()
+        .unwrap();
+    assert_eq!(writer.deadline(), None);
+    writer.abandon_in_flight();
+    assert_eq!(writer.deadline(), Some(Duration::ZERO));
+    let failing = port_with_failure();
+    let request = writer
+        .take_write_request(&tabs, Duration::from_millis(120))
+        .unwrap()
+        .unwrap();
+    let result = request.run(&failing);
+    assert!(
+        writer
+            .take_write_result(result, Duration::from_millis(150))
+            .is_err()
+    );
+    assert_eq!(writer.deadline(), Some(Duration::from_millis(250)));
+}
+
+fn port_with_failure() -> impl SessionFilePort {
+    struct FailingPort;
+    impl SessionFilePort for FailingPort {
+        fn read_session(&self) -> Result<Option<Vec<u8>>, RestoreSessionError> {
+            Ok(None)
+        }
+        fn quarantine_session(
+            &self,
+            _reason: crate::restore_session::QuarantineReason,
+        ) -> Result<PathBuf, RestoreSessionError> {
+            Err(RestoreSessionError::Io {
+                path: PathBuf::from("tabs.json"),
+                source: std::io::Error::other("backup"),
+            })
+        }
+        fn write_session(&self, _bytes: &[u8]) -> Result<(), RestoreSessionError> {
+            Err(RestoreSessionError::Io {
+                path: PathBuf::from("tabs.json"),
+                source: std::io::Error::other("write"),
+            })
+        }
+        fn file_meta(
+            &self,
+            _path: &std::path::Path,
+        ) -> Result<Option<crate::restore_session::FileMeta>, RestoreSessionError> {
+            Ok(None)
+        }
+        fn file_stamp(
+            &self,
+            _path: &std::path::Path,
+        ) -> Result<Option<crate::locate_game::FileStamp>, RestoreSessionError> {
+            Ok(None)
+        }
+    }
+    FailingPort
+}
+
+#[test]
 fn a_fresh_writer_has_no_due_request() {
     let port = FakePort::default();
     let tabs = Tabs::new();

@@ -1,0 +1,179 @@
+//! Ports and runtime handles the workspace needs from the desktop layer.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use gpui::App;
+use kingfisher_app::analyse_position::{
+    AnalyseError, Analysis, AnalysisSnapshot, EngineConfig, EngineId, PositionPath,
+};
+use kingfisher_app::open_game::{GameFileReader, OpenGameError};
+use kingfisher_app::remember_choice::ChoiceStore;
+use kingfisher_app::restore_session::SessionFilePort;
+use kingfisher_app::run_engine::{EngineBinary, EngineError};
+use kingfisher_app::run_jobs::Cancel;
+use kingfisher_app::save_game::{SaveFilePort, SaveService};
+
+/// The files and arguments passed when the window starts.
+#[derive(Debug, Default)]
+pub struct Launch {
+    /// PGN paths to open as tabs.
+    pub paths: Vec<PathBuf>,
+    /// Arguments that could not be used as paths.
+    pub errors: Vec<OpenGameError>,
+}
+
+/// A failure while asking the operating system for a path.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct PromptError {
+    message: String,
+}
+
+impl PromptError {
+    /// Creates a prompt failure from the platform message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+/// One prompt asking where a new file should be saved.
+#[derive(Clone, Copy, Debug)]
+pub struct NewPathPrompt<'a> {
+    /// Dialog title.
+    pub title: &'a str,
+    /// Starting directory.
+    pub directory: &'a Path,
+    /// Suggested file name.
+    pub suggested_name: Option<&'a str>,
+}
+
+/// The two file dialogs behind one injected interface.
+pub trait PromptPaths: Send + Sync {
+    /// Asks for one or more existing files.
+    fn prompt_for_paths(
+        &self,
+        cx: &App,
+        title: &str,
+        directory: &Path,
+    ) -> BoxFuture<'static, Result<Option<Vec<PathBuf>>, PromptError>>;
+
+    /// Asks where a new file should be saved.
+    fn prompt_for_new_path(
+        &self,
+        cx: &App,
+        prompt: NewPathPrompt<'_>,
+    ) -> BoxFuture<'static, Result<Option<PathBuf>, PromptError>>;
+}
+
+/// Runs blocking jobs off the UI thread.
+pub trait SpawnJobs: Send + Sync {
+    /// Runs `work` on the job runtime and drops its handle when the work finishes.
+    fn spawn_blocking(&self, work: Box<dyn FnOnce() + Send + 'static>);
+}
+
+/// The visible control surface of one tab's live analysis.
+pub trait AnalysisControl {
+    /// The current analysis snapshot.
+    fn snapshot(&self) -> AnalysisSnapshot;
+    /// The configured engines.
+    fn configurations(&self) -> Vec<EngineConfig>;
+    /// Tells the analysis to follow a new position.
+    fn navigate(&self, position: PositionPath);
+    /// Turns one engine on or off.
+    fn set_engine_enabled(&self, engine: &EngineId, enabled: bool) -> Result<(), AnalyseError>;
+    /// Resolves when the visible state changes.
+    fn changed(&self) -> BoxFuture<'_, ()>;
+}
+
+impl AnalysisControl for Analysis {
+    fn snapshot(&self) -> AnalysisSnapshot {
+        Analysis::snapshot(self)
+    }
+
+    fn configurations(&self) -> Vec<EngineConfig> {
+        Analysis::configurations(self)
+    }
+
+    fn navigate(&self, position: PositionPath) {
+        Analysis::navigate(self, position);
+    }
+
+    fn set_engine_enabled(&self, engine: &EngineId, enabled: bool) -> Result<(), AnalyseError> {
+        Analysis::set_engine_enabled(self, engine, enabled)
+    }
+
+    fn changed(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move { Analysis::changed(self).await })
+    }
+}
+
+/// Creates live analyses with the runtime the desktop layer owns.
+pub trait StartAnalysis: Send + Sync {
+    /// Starts analysis for a position with the chosen engines.
+    fn start(
+        &self,
+        position: PositionPath,
+        engines: Vec<EngineConfig>,
+    ) -> Result<Box<dyn AnalysisControl>, AnalyseError>;
+}
+
+/// Checks that a selected file is a UCI engine and reports its name.
+pub trait ProbeEngine: Send + Sync {
+    /// Runs the UCI handshake and returns the name from `id name`.
+    fn probe(&self, binary: &EngineBinary, cancel: Cancel) -> Result<String, EngineError>;
+}
+
+/// A problem found while preparing stored files before the window opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartupProblem {
+    /// The choice store could not be opened.
+    ChoiceStoreUnavailable,
+    /// An unreadable choice file was moved aside to this backup.
+    ChoiceFileMoved(PathBuf),
+    /// A newer choice file format stays untouched and is used from memory.
+    ChoiceNewerFormat(u64),
+    /// The profile folder could not be created.
+    DataFolderUnavailable(PathBuf),
+}
+
+/// Everything the workspace needs from its environment.
+pub struct Services {
+    /// Reads PGN files.
+    pub reader: Arc<dyn GameFileReader>,
+    /// Writes PGN saves.
+    pub save_port: Arc<dyn SaveFilePort>,
+    /// Restores and writes the session file.
+    pub session_port: Arc<dyn SessionFilePort>,
+    /// Stores remembered choices.
+    pub choices: Arc<dyn ChoiceStore>,
+    /// Runs blocking jobs.
+    pub jobs: Arc<dyn SpawnJobs>,
+    /// Shows file dialogs.
+    pub prompts: Arc<dyn PromptPaths>,
+    /// Starts live engine analysis.
+    pub analysis: Arc<dyn StartAnalysis>,
+    /// Checks candidate engine binaries before adding them to the list.
+    pub engine_probe: Arc<dyn ProbeEngine>,
+    /// Monotonic elapsed time for debounces.
+    pub clock: Arc<dyn Fn() -> Duration + Send + Sync>,
+    /// Shared per-file save queue.
+    pub save_service: Arc<SaveService>,
+    /// Profile folder used as dialog starting point.
+    pub data_dir: PathBuf,
+    /// Command line paths and parsing failures.
+    pub launch: Launch,
+    /// Problems from opening the profile before the window.
+    pub startup_problems: Vec<StartupProblem>,
+}
+
+impl Services {
+    /// The current elapsed time.
+    pub fn now(&self) -> Duration {
+        (self.clock)()
+    }
+}

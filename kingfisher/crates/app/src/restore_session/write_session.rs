@@ -63,6 +63,19 @@ impl WriteSession {
         self.revision != self.written_revision
     }
 
+    /// The next write deadline, or `None` when nothing is waiting or a write is in flight.
+    pub fn deadline(&self) -> Option<Duration> {
+        if self.in_flight.is_some() || !self.is_pending() {
+            return None;
+        }
+        Some(self.retry_at.or(self.due_at).unwrap_or(Duration::ZERO))
+    }
+
+    /// Releases a write whose job vanished without returning a result.
+    pub fn abandon_in_flight(&mut self) {
+        self.in_flight = None;
+    }
+
     fn is_due(&self, now: Duration) -> bool {
         if self.in_flight.is_some() || !self.is_pending() {
             return false;
@@ -242,4 +255,11 @@ pub struct SessionWriteResult {
     number: u64,
     gate: Arc<Mutex<Option<u64>>>,
     outcome: Result<(), RestoreSessionError>,
+}
+
+impl SessionWriteResult {
+    /// The failure of this write, if it failed.
+    pub fn error(&self) -> Option<&RestoreSessionError> {
+        self.outcome.as_ref().err()
+    }
 }

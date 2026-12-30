@@ -156,7 +156,7 @@ impl EditGameView {
     fn render_menu_item(&self, shape: MenuItemShape, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let entry = self.command_entry(shape.id, language);
+        let entry = self.command_entry(shape.id, language, cx);
         let slug = super::build_commands::command_slug(shape.id);
         let (background, foreground) = menu_item_colours(shape.active, theme);
         let label = entry.name;
@@ -265,5 +265,23 @@ impl EditGameView {
             .bg(theme.palette.panel)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(items)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_and_inactive_menu_items_use_distinct_colours() {
+        let theme = Theme::default();
+        assert_eq!(
+            menu_item_colours(true, theme),
+            (theme.palette.selection, theme.palette.selection_text)
+        );
+        assert_eq!(
+            menu_item_colours(false, theme),
+            (theme.palette.panel, theme.palette.text)
+        );
     }
 }

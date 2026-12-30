@@ -612,6 +612,15 @@ fn file_issues_ask_for_a_decision_in_close_others_and_quit() {
     let id = fixture.tabs.open_new(TabContent::game(game));
     assert!(fixture.tabs.needs_decision());
     assert!(fixture.tabs.tab(id).unwrap().needs_decision());
+    assert!(fixture.tabs.tab(id).unwrap().content().has_file_issue());
+    assert!(
+        !fixture
+            .tabs
+            .tab(fixture.first)
+            .unwrap()
+            .content()
+            .has_file_issue()
+    );
     assert_eq!(
         fixture.tabs.close_others(fixture.first).unwrap(),
         CloseOutcome::NeedsDecision(vec![id])

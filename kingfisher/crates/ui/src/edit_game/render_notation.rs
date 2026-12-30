@@ -1,11 +1,11 @@
 //! The move list panel with toolbar, virtualised rows and comment editor.
 
-use gpui::{Context, Div, Stateful, div, list, prelude::*, px};
+use gpui::{App, Context, Div, Stateful, div, list, prelude::*, px};
 
-use super::{CommandId, EditGameView, GameSnapshot};
+use super::{CommandId, EditGameView};
 use crate::apply_theme::{Button, ButtonKind, Theme, panel_header};
 use crate::report_problem::{Notice, render_notice};
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, shortcut_text, tr, tr_args};
 
 const TOOLBAR: [CommandId; 5] = [
     CommandId::Undo,
@@ -16,14 +16,10 @@ const TOOLBAR: [CommandId; 5] = [
 ];
 
 impl EditGameView {
-    pub(crate) fn render_notation_panel(
-        &self,
-        snapshot: &GameSnapshot,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    pub(crate) fn render_notation_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let language = Language::current(cx);
         let theme = Theme::current(cx);
-        let header = self.render_notation_header(snapshot, language, cx);
+        let header = self.render_notation_header(language, cx);
         let rows = cx.processor(|view, index: usize, _, cx| view.render_notation_item(index, cx));
         let list = div()
             .id("edit-notation-list-box")
@@ -55,23 +51,14 @@ impl EditGameView {
             .children(self.render_edit_error(cx))
             .child(list);
         if self.comment.is_some() {
-            panel = panel.child(self.render_comment_editor(language, theme));
+            panel = panel.child(self.render_comment_editor(language, theme, cx));
         }
         panel
     }
 
-    fn render_notation_header(
-        &self,
-        snapshot: &GameSnapshot,
-        language: Language,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn render_notation_header(&self, language: Language, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
-        let title = if snapshot.saved_revision == Some(snapshot.revision) {
-            tr!(language, "edit.notation.header")
-        } else {
-            tr!(language, "edit.notation.header.unsaved")
-        };
+        let title = tr!(language, "edit.notation.header");
         let mut toolbar = div()
             .flex()
             .flex_row()
@@ -79,7 +66,7 @@ impl EditGameView {
             .items_center()
             .gap(px(theme.spacing.xs));
         for id in TOOLBAR {
-            let entry = self.command_entry(id, language);
+            let entry = self.command_entry(id, language, cx);
             let slug = super::build_commands::command_slug(id);
             let button = Button::new(
                 format!("edit-toolbar-{slug}"),
@@ -121,12 +108,13 @@ impl EditGameView {
         ))
     }
 
-    fn render_comment_editor(&self, language: Language, theme: Theme) -> Stateful<Div> {
+    fn render_comment_editor(&self, language: Language, theme: Theme, cx: &App) -> Stateful<Div> {
         let Some(edit) = self.comment.as_ref() else {
             return div().id("edit-comment-editor-missing");
         };
         let label = tr!(language, "edit.comment.label");
-        let hint = tr!(language, "edit.comment.hint");
+        let save = shortcut_text(language, cx.platform_info().is_mac(), "Enter");
+        let hint = tr_args!(language, "edit.comment.hint", "shortcut" => save);
         div()
             .id("edit-comment-editor")
             .debug_selector(|| "edit-comment-editor".to_owned())
@@ -150,6 +138,9 @@ impl EditGameView {
             .child(edit.input.clone())
             .child(
                 div()
+                    .id("edit-comment-hint")
+                    .role(gpui::Role::Status)
+                    .aria_label(hint.clone())
                     .text_size(px(theme.text.xs))
                     .text_color(theme.palette.muted_text)
                     .child(hint),

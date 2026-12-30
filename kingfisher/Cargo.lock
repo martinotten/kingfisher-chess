@@ -3616,6 +3616,7 @@ dependencies = [
 name = "kingfisher-desktop"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "gpui",
  "gpui_platform",
  "kingfisher-app",
@@ -3626,6 +3627,9 @@ dependencies = [
  "kingfisher-network",
  "kingfisher-sound",
  "kingfisher-ui",
+ "shakmaty",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -3718,6 +3722,8 @@ dependencies = [
 name = "kingfisher-ui"
 version = "0.1.0"
 dependencies = [
+ "futures-channel",
+ "futures-util",
  "gpui",
  "kingfisher-app",
  "kingfisher-domain",

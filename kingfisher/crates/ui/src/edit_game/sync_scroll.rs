@@ -66,7 +66,7 @@ impl EditGameView {
         true
     }
 
-    fn keep_selected_offset(&mut self, offset: Pixels) {
+    pub(super) fn keep_selected_offset(&mut self, offset: Pixels) {
         let Some(row) = self.selected_row() else {
             return;
         };
@@ -96,7 +96,7 @@ impl EditGameView {
         self.row_index.get(&selected).copied()
     }
 
-    fn selected_row_visible(&self, row: usize) -> bool {
+    pub(super) fn selected_row_visible(&self, row: usize) -> bool {
         let Some(bounds) = self.list_state.bounds_for_item(row) else {
             return false;
         };

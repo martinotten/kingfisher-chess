@@ -17,7 +17,6 @@ use super::{
     Command, CommandId, EditGameEvent, EditGameView, GameAccess, GameSnapshot, PendingScroll,
     board_orientation,
 };
-use crate::analyse_position::EvalBar;
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::draw_board::{BoardGeometry, Orientation as BoardOrientation, ShapeColor};
 use crate::enter_move::{Intent, Premove};
@@ -207,6 +206,7 @@ fn assert_opening_a11y(visual: &mut VisualTestContext) {
         "(2812)",
         "King pawn",
         "Move 1. e4",
+        "Move Nc6",
         "Unread text: Zx9",
         "Result: 1-0",
     ] {
@@ -214,17 +214,17 @@ fn assert_opening_a11y(visual: &mut VisualTestContext) {
     }
 }
 
-fn command_key(commands: &[Command], id: CommandId) -> Option<&'static str> {
+fn command_key(commands: &[Command], id: CommandId) -> Option<&str> {
     commands
         .iter()
         .find(|command| command.id == id)
-        .map(|command| command.key)
+        .map(|command| command.key.as_str())
 }
 
 fn assert_command_table(fixture: &Fixture, visual: &mut VisualTestContext) {
     let commands = fixture
         .view
-        .read_with(visual, |view, _| view.commands(Language::English));
+        .read_with(visual, |view, cx| view.commands(Language::English, cx));
     let flip = commands
         .iter()
         .find(|command| command.id == CommandId::Flip)
@@ -426,12 +426,12 @@ async fn glyph_keys_toggle_annotations_delete_and_undo_redo(cx: &mut TestAppCont
     );
     let commands = fixture
         .view
-        .read_with(visual, |view, _| view.commands(Language::English));
+        .read_with(visual, |view, cx| view.commands(Language::English, cx));
     let redo = commands
         .iter()
         .find(|c| c.id == CommandId::Redo)
         .expect("redo");
-    assert_eq!(redo.key, "Ctrl/Cmd+Shift+Z");
+    assert_eq!(redo.key, "Ctrl+Shift+Z");
 }
 
 fn right_click_row(visual: &mut VisualTestContext, row: usize) {
@@ -876,6 +876,16 @@ async fn missing_tab_renders_empty_state_and_handles_noops(cx: &mut TestAppConte
     });
 }
 
+struct DummyEvalBar;
+
+impl Render for DummyEvalBar {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        gpui::div()
+            .debug_selector(|| "eval-bar".to_owned())
+            .size(px(40.0))
+    }
+}
+
 #[gpui::test]
 async fn eval_bar_is_placed_beside_the_board(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, GAME);
@@ -885,11 +895,20 @@ async fn eval_bar_is_placed_beside_the_board(cx: &mut TestAppContext) {
             .read_with(visual, |view, _| view.snapshot().is_some())
     );
     fixture.view.update(visual, |view, cx| {
-        let bar = cx.new(|_| EvalBar::new(BoardOrientation::WhiteBottom));
+        let bar = cx.new(|_| DummyEvalBar);
         view.set_eval_bar(bar.into(), cx);
     });
     draw(visual);
     assert!(visual.debug_bounds("eval-bar").is_some());
+    let board = visual.debug_bounds("enter-move-hit").expect("board");
+    let column = visual
+        .debug_bounds("edit-game-board-column")
+        .expect("board column");
+    assert_eq!(
+        column.size.width - board.size.width,
+        px(48.0),
+        "the eval bar must widen the board column"
+    );
 }
 
 fn snapshot_state_access(state: Rc<RefCell<GameSnapshot>>) -> GameAccess {
@@ -991,10 +1010,16 @@ async fn captured_material_and_positive_advantage_are_shown(cx: &mut TestAppCont
     let tree = a11y_tree(visual);
     let text = serde_json::to_string(&tree).unwrap_or_default();
     assert!(text.contains("Captured pieces"), "{text}");
-    assert!(
-        text.matches("edit-material-captured").count() >= 2,
-        "{text}"
-    );
+    assert_eq!(text.matches("edit-material-captured").count(), 1, "{text}");
+}
+
+#[gpui::test]
+async fn start_position_shows_no_empty_captured_material_strokes(cx: &mut TestAppContext) {
+    let (_fixture, visual) = open(cx, "1. e4 *");
+    draw(visual);
+    let text = serde_json::to_string(&a11y_tree(visual)).unwrap_or_default();
+    assert!(!text.contains("Captured pieces"), "{text}");
+    assert!(!text.contains("edit-material-captured"), "{text}");
 }
 
 #[gpui::test]
@@ -1250,6 +1275,37 @@ async fn comment_blur_applies_and_keys_do_not_change_selection_inside_field(
         comments.iter().any(|text| text.contains('x')),
         "{comments:?}"
     );
+}
+
+fn comment_hint_tree(cx: &mut TestAppContext) -> String {
+    let (_fixture, visual) = open(cx, "1. e4 *");
+    visual.simulate_keystrokes("right d");
+    draw(visual);
+    serde_json::to_string(&a11y_tree(visual)).unwrap_or_default()
+}
+
+#[gpui::test]
+async fn comment_hint_uses_ctrl_on_linux_and_cmd_on_mac(cx: &mut TestAppContext) {
+    let english = comment_hint_tree(cx);
+    assert!(english.contains("Ctrl+Enter saves"), "{english}");
+    assert!(!english.contains("Ctrl/Cmd"), "{english}");
+}
+
+#[gpui::test]
+async fn comment_hint_uses_cmd_on_mac(cx: &mut TestAppContext) {
+    cx.set_platform_info(gpui::PlatformInfo {
+        os: gpui::OperatingSystem::Mac,
+        target: gpui::PlatformTarget::Native,
+    });
+    let tree = comment_hint_tree(cx);
+    assert!(tree.contains("Cmd+Enter saves"), "{tree}");
+}
+
+#[gpui::test]
+async fn comment_hint_translates_the_secondary_modifier(cx: &mut TestAppContext) {
+    cx.update(|cx| Language::German.apply(cx));
+    let tree = comment_hint_tree(cx);
+    assert!(tree.contains("Strg+Enter speichert"), "{tree}");
 }
 
 #[gpui::test]
@@ -1743,7 +1799,7 @@ async fn outside_cursor_letters_are_ignored_and_commands_run(cx: &mut TestAppCon
 fn command_enabled(fixture: &Fixture, visual: &mut VisualTestContext, id: CommandId) -> bool {
     fixture
         .view
-        .read_with(visual, |view, _| view.commands(Language::English))
+        .read_with(visual, |view, cx| view.commands(Language::English, cx))
         .into_iter()
         .find(|command| command.id == id)
         .is_some_and(|command| command.enabled)
@@ -1832,7 +1888,7 @@ async fn disabled_commands_and_missing_tab_are_handled(cx: &mut TestAppContext) 
     let (fixture, visual) = open(cx, "");
     let commands = fixture
         .view
-        .read_with(visual, |view, _| view.commands(Language::English));
+        .read_with(visual, |view, cx| view.commands(Language::English, cx));
     for id in [
         CommandId::Previous,
         CommandId::Delete,
@@ -1856,4 +1912,253 @@ async fn disabled_commands_and_missing_tab_are_handled(cx: &mut TestAppContext) 
     assert_eq!(children, Some(0));
     let label = crate::translate_text::translate(Language::German, "edit.view.label");
     assert_eq!(label, "Partie-Editor");
+}
+
+#[test]
+fn snapshot_position_and_last_move_follow_selection_and_fallbacks() {
+    let mut game = EditedGame::from_tree(parse_game("1. e4 e5 *").tree);
+    game.go_to_path(&[0]);
+    let snapshot = GameSnapshot::capture(&game);
+    assert_eq!(snapshot.position(), game.position());
+    assert_eq!(snapshot.last_move(), Some((Square::E2, Square::E4)));
+    let mut detached = snapshot;
+    let other = long_null_game(50);
+    let mut leaf = other.tree().root();
+    while let Some(child) = other
+        .tree()
+        .children(leaf)
+        .and_then(|children| children.first().copied())
+    {
+        leaf = child;
+    }
+    detached.selected = leaf;
+    assert_eq!(detached.position(), detached.tree.start().position());
+    assert_eq!(detached.last_move(), None);
+}
+
+#[gpui::test]
+async fn reload_clears_the_view_when_the_tab_disappears(cx: &mut TestAppContext) {
+    cx.update(|cx| apply_theme(cx, ThemeSettings::default(), false));
+    let game = EditedGame::from_tree(parse_game("1. e4 e5 *").tree);
+    let state = Rc::new(RefCell::new(Some(GameSnapshot::capture(&game))));
+    let reader = Rc::clone(&state);
+    let access = GameAccess::new(move |_| reader.borrow().clone(), |_, _| None);
+    let (view, visual) = cx.add_window_view(move |_, cx| EditGameView::new(access, cx));
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    draw(visual);
+    assert!(view.read_with(visual, |view, _| view.snapshot().is_some()));
+    *state.borrow_mut() = None;
+    view.update(visual, |view, cx| view.reload(cx));
+    assert!(view.read_with(visual, |view, _| {
+        view.snapshot().is_none()
+            && view.rows.is_empty()
+            && view.row_index.is_empty()
+            && view.rows_version.is_none()
+            && view.comment.is_none()
+            && view.context_menu.is_none()
+            && view.edit_error.is_none()
+    }));
+}
+
+#[gpui::test]
+async fn content_and_position_changes_emit_only_their_events(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. e4 e5 *");
+    fixture.events.borrow_mut().clear();
+    fixture.view.update(visual, |view, cx| {
+        view.update_game(cx, |game| {
+            game.set_tag("White", "Alice").expect("tag");
+        });
+    });
+    assert_eq!(
+        fixture.events.borrow().as_slice(),
+        &[EditGameEvent::ContentChanged]
+    );
+    fixture.events.borrow_mut().clear();
+    fixture.view.update(visual, |view, cx| {
+        view.update_game(cx, |game| {
+            assert!(game.next_move());
+        });
+    });
+    assert_eq!(
+        fixture.events.borrow().as_slice(),
+        &[EditGameEvent::PositionChanged]
+    );
+}
+
+#[gpui::test]
+async fn sync_scroll_reports_row_splices(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let c5 = node_named(&fixture.game.borrow(), "c5");
+    fixture.view.update(visual, |view, _| {
+        assert!(!view.rebuild_rows(None));
+        view.collapsed.insert(c5);
+        view.collapsed_version = view.collapsed_version.wrapping_add(1);
+        assert!(view.rebuild_rows(None));
+        assert_eq!(view.list_state.item_count(), view.rows.len());
+        assert!(!view.rebuild_rows(None));
+        view.collapsed.remove(&c5);
+        view.collapsed_version = view.collapsed_version.wrapping_add(1);
+        assert!(view.rebuild_rows(None));
+        assert_eq!(view.list_state.item_count(), view.rows.len());
+    });
+}
+
+fn scroll_list_to(fixture: &Fixture, visual: &mut VisualTestContext, item_ix: usize) {
+    fixture.view.update(visual, |view, cx| {
+        view.list_state.scroll_to(gpui::ListOffset {
+            item_ix,
+            offset_in_item: px(0.0),
+        });
+        cx.notify();
+    });
+    settle(visual);
+}
+
+#[gpui::test]
+async fn visible_selected_offset_requires_a_fully_visible_row(cx: &mut TestAppContext) {
+    let (fixture, visual) = open_edited(cx, long_null_game(80));
+    resize_to_window(visual);
+    draw(visual);
+    visual.simulate_keystrokes("end");
+    settle(visual);
+    let selected = fixture.game.borrow().selected();
+    let row = row_of_node(&fixture, visual, selected);
+    scroll_list_to(&fixture, visual, row);
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.visible_selected_offset(selected))
+            .is_some()
+    );
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.selected_row_visible(row))
+    );
+    scroll_list_to(&fixture, visual, 0);
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.visible_selected_offset(selected))
+            .is_none()
+    );
+    assert!(
+        !fixture
+            .view
+            .read_with(visual, |view, _| view.selected_row_visible(row))
+    );
+    assert!(
+        !fixture
+            .view
+            .read_with(visual, |view, _| view.selected_row_visible(9999))
+    );
+}
+
+#[gpui::test]
+async fn keep_selected_offset_scrolls_the_selected_row_to_the_requested_offset(
+    cx: &mut TestAppContext,
+) {
+    let pgn = cyclic_game(40);
+    let (fixture, visual) = open_edited(cx, EditedGame::from_tree(parse_game(&pgn).tree));
+    resize_to_window(visual);
+    reload_path(&fixture, visual, &[0; 24]);
+    settle(visual);
+    scroll_selected_mid_list(&fixture, visual, 4);
+    settle(visual);
+    let selected = fixture.game.borrow().selected();
+    fixture
+        .view
+        .update(visual, |view, _| view.keep_selected_offset(px(0.0)));
+    settle(visual);
+    let offset = fixture
+        .view
+        .read_with(visual, |view, _| view.visible_selected_offset(selected))
+        .expect("selected row is visible after preserving offset");
+    assert!(f32::from(offset).abs() < 1.0, "selected offset {offset:?}");
+}
+
+#[gpui::test]
+async fn local_point_subtracts_the_view_origin(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    fixture.view.update(visual, |view, _| {
+        *view.bounds.borrow_mut() = Some(gpui::Bounds {
+            origin: gpui::point(px(50.0), px(70.0)),
+            size: size(px(400.0), px(300.0)),
+        });
+        let (x, y) = view.local_point(gpui::point(px(62.0), px(77.0)));
+        assert!((x - 12.0).abs() < 0.001, "x {x}");
+        assert!((y - 7.0).abs() < 0.001, "y {y}");
+    });
+}
+
+#[gpui::test]
+async fn comment_keys_are_ignored_when_the_comment_field_is_not_focused(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. e4 e5 *");
+    visual.simulate_keystrokes("right");
+    let selected = fixture.game.borrow().selected();
+    visual.simulate_keystrokes("d");
+    assert!(visual.debug_bounds("edit-comment-editor").is_some());
+    fixture.view.update(visual, |view, _| {
+        assert!(
+            view.comment
+                .as_ref()
+                .is_some_and(|edit| edit.node == selected)
+        );
+        if let Some(edit) = view.comment.as_mut() {
+            edit._blur = None;
+        }
+    });
+    visual.update(|window, cx| {
+        let focus = fixture.view.read(cx).list_focus.clone();
+        window.focus(&focus, cx);
+    });
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.comment.is_some())
+    );
+    visual.simulate_keystrokes("right");
+    assert_ne!(fixture.game.borrow().selected(), selected);
+}
+
+#[gpui::test]
+async fn modified_enter_does_not_activate_an_open_context_menu(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let c5 = node_named(&fixture.game.borrow(), "c5");
+    let c5_row = row_of_node(&fixture, visual, c5);
+    select_via_reload(&fixture, visual, c5);
+    click_row(visual, c5_row);
+    visual.simulate_keystrokes("shift-f10");
+    assert!(visual.debug_bounds("edit-context-menu").is_some());
+    let before = fixture.game.borrow().tree().clone();
+    visual.simulate_keystrokes("ctrl-enter");
+    assert!(visual.debug_bounds("edit-context-menu").is_some());
+    assert_eq!(fixture.game.borrow().tree(), &before);
+    visual.simulate_keystrokes("escape");
+}
+
+#[gpui::test]
+async fn selected_move_cell_is_the_only_selected_move_button(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. e4 e5 *");
+    let e4 = node_named(&fixture.game.borrow(), "e4");
+    select_via_reload(&fixture, visual, e4);
+    draw(visual);
+    let tree = a11y_tree(visual);
+    let nodes = tree
+        .get("nodes")
+        .and_then(serde_json::Value::as_object)
+        .expect("nodes");
+    let selected_for = |label: &str| {
+        nodes.values().find_map(|node| {
+            let aria = node.get("aria")?;
+            if aria.get("label").and_then(serde_json::Value::as_str) != Some(label) {
+                return None;
+            }
+            Some(aria.get("selected").and_then(serde_json::Value::as_bool))
+        })
+    };
+    assert_eq!(selected_for("Move 1. e4"), Some(Some(true)));
+    assert_eq!(selected_for("Move e5"), Some(Some(false)));
 }

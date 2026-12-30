@@ -2,7 +2,10 @@
 
 use std::rc::Rc;
 
-use gpui::{App, ClickEvent, Div, Rgba, Role, SharedString, Stateful, Window, div, prelude::*, px};
+use gpui::{
+    App, ClickEvent, Div, FocusHandle, Rgba, Role, SharedString, Stateful, Window, div, prelude::*,
+    px,
+};
 
 use crate::translate_text::{Language, tr};
 
@@ -32,6 +35,7 @@ pub struct Button {
     icon: Option<SharedString>,
     on_click: Option<ClickHandler>,
     disabled: bool,
+    focus: Option<FocusHandle>,
 }
 
 struct ButtonColors {
@@ -164,6 +168,7 @@ impl Button {
             icon: None,
             on_click: None,
             disabled: false,
+            focus: None,
         }
     }
 
@@ -180,7 +185,14 @@ impl Button {
             icon: Some(symbol.into()),
             on_click: None,
             disabled: false,
+            focus: None,
         }
+    }
+
+    /// Focuses this button through `handle` instead of the default tab order handle.
+    pub fn track_focus(mut self, handle: FocusHandle) -> Self {
+        self.focus = Some(handle);
+        self
     }
 
     /// Sets the click handler.
@@ -206,6 +218,7 @@ impl Button {
         let is_icon = self.icon.is_some();
         let body = self.icon.unwrap_or_else(|| self.label.clone());
         let disabled = self.disabled;
+        let focus = self.focus;
         let shape = ButtonShape {
             id: self.id,
             label: self.label,
@@ -215,7 +228,10 @@ impl Button {
             colors,
             theme,
         };
-        let element = style_button(shape, tr!(language, "common.disabled"));
+        let mut element = style_button(shape, tr!(language, "common.disabled"));
+        if let Some(handle) = focus {
+            element = element.track_focus(&handle);
+        }
         if disabled {
             element
         } else {

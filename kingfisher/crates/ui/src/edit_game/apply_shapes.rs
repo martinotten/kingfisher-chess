@@ -85,6 +85,7 @@ pub(crate) fn drawn_shape(from: Square, to: Option<Square>, color: ShapeColor) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kingfisher_domain::edit_tree::Edit;
     use kingfisher_domain::game_tree::{GameTree, StartPosition};
 
     #[test]
@@ -116,8 +117,39 @@ mod tests {
         assert_eq!(shapes, vec![shape]);
         toggle_shape(&mut shapes, shape);
         assert!(shapes.is_empty());
+        for changed in [
+            Shape {
+                from: Square::A1,
+                to: Some(Square::B3),
+                brush: ShapeBrush::Red,
+            },
+            Shape {
+                from: Square::A1,
+                to: Some(Square::B2),
+                brush: ShapeBrush::Blue,
+            },
+        ] {
+            let mut single = vec![shape];
+            toggle_shape(&mut single, changed);
+            assert_eq!(single.len(), 2);
+        }
         let node = GameTree::new(StartPosition::standard());
         let (circles, arrows) = board_shapes(node.node(node.root()).expect("root"));
         assert!(circles.is_empty() && arrows.is_empty());
+        let mut game = kingfisher_app::edit_game::EditedGame::new();
+        let selected = game.selected();
+        game.apply(Edit::SetShapes {
+            node: selected,
+            shapes: vec![Shape {
+                from: Square::A1,
+                to: Some(Square::A1),
+                brush: ShapeBrush::Green,
+            }],
+        })
+        .expect("degenerate arrow is stored");
+        let node = game.tree().node(selected).expect("selected node");
+        let (circles, arrows) = board_shapes(node);
+        assert_eq!(circles.len(), 1);
+        assert!(arrows.is_empty());
     }
 }

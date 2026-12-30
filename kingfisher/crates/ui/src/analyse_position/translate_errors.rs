@@ -7,7 +7,7 @@ use crate::report_problem::Problem;
 use crate::translate_text::{Language, tr, tr_args};
 
 /// Describes an [`AnalyseError`].
-pub(super) fn analyse_error_problem(language: Language, error: &AnalyseError) -> Problem {
+pub(crate) fn analyse_error_problem(language: Language, error: &AnalyseError) -> Problem {
     match error {
         AnalyseError::UnknownEngine(id) => {
             let engine = id.as_str().to_owned();
@@ -31,7 +31,7 @@ pub(super) fn analyse_error_problem(language: Language, error: &AnalyseError) ->
 }
 
 /// Describes a failure of one engine.
-pub(super) fn engine_error_problem(language: Language, error: &EngineError) -> Problem {
+pub(crate) fn engine_error_problem(language: Language, error: &EngineError) -> Problem {
     match error {
         EngineError::NotFound(path) => {
             let path = path.display().to_string();

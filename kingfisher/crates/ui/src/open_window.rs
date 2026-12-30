@@ -1,36 +1,194 @@
-//! Opens the empty Kingfisher window and provides its root view.
+//! The Kingfisher window, its tabs, file routes and dialogs.
 
+mod analyse_engines;
+mod analyse_tab;
+mod arrange_window;
+mod arrange_workspace;
+mod choose_save;
+mod close_window;
+mod navigate_tabs;
+mod navigate_window;
+mod open_files;
+mod press_shortcuts;
+mod render_workspace;
+mod report_problems;
+mod resolve_window;
+mod restore_session;
+mod save_auto;
+mod save_tab;
+mod start_environment;
+mod start_workspace;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{HashSet, VecDeque};
+use std::path::PathBuf;
+
+use crate::report_problem::Problem;
+use crate::save_game::DecisionDialogView;
 use gpui::{
-    AppContext as _, AsyncApp, Bounds, Context, Render, Role, SharedString, TitlebarOptions,
-    Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, rgb, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Render,
+    SharedString, Subscription, Task, TitlebarOptions, Window, WindowHandle, WindowOptions,
+    prelude::*, px, size,
 };
+use kingfisher_app::arrange_tabs::{TabId, Tabs};
+use kingfisher_app::install_engine::InstalledEngines;
+use kingfisher_app::locate_game::OpenedFile;
+use kingfisher_app::remember_window::WindowPlacement;
+use kingfisher_app::restore_session::WriteSession;
+use kingfisher_app::save_game::SaveRequest;
+
+use self::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
+pub use self::start_environment::{
+    AnalysisControl, Launch, NewPathPrompt, ProbeEngine, PromptError, PromptPaths, Services,
+    SpawnJobs, StartAnalysis, StartupProblem,
+};
+use crate::apply_theme::{ThemeSettings, apply_theme};
+use crate::arrange_tabs::TabBarView;
+use crate::open_game::{GameChooserView, StartPageView};
 
 const WINDOW_TITLE: &str = "Kingfisher";
-const DEFAULT_WIDTH: f32 = 960.0;
-const DEFAULT_HEIGHT: f32 = 640.0;
+const DEFAULT_WIDTH: f32 = 1280.0;
+const DEFAULT_HEIGHT: f32 = 820.0;
 const MIN_WIDTH: f32 = 640.0;
 const MIN_HEIGHT: f32 = 480.0;
 
-/// The root view of the Kingfisher window.
-pub struct KingfisherView;
+/// One row of the game chooser with where it lives in its opened file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ChooserTarget {
+    pub(super) file: usize,
+    pub(super) game: usize,
+}
 
-impl Render for KingfisherView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("kingfisher")
-            .role(Role::Application)
-            .aria_label(WINDOW_TITLE)
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgb(0xffffff))
-            .child(
-                div()
-                    .text_xl()
-                    .text_color(rgb(0x111111))
-                    .child(WINDOW_TITLE),
-            )
+pub(super) struct ChooserState {
+    pub(super) files: Vec<OpenedFile>,
+    pub(super) targets: Vec<ChooserTarget>,
+    pub(super) view: Entity<GameChooserView>,
+}
+
+pub(super) struct SaveQuestion {
+    pub(super) tab_id: TabId,
+    pub(super) request: SaveRequest,
+    pub(super) continuation: SaveContinuation,
+    pub(super) error: kingfisher_app::save_game::SaveGameError,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SaveContinuation {
+    Manual,
+    Auto,
+    CloseTab,
+    QuitSave,
+}
+
+pub(super) struct SaveTask {
+    pub(super) tab_id: TabId,
+    pub(super) request: SaveRequest,
+    pub(super) continuation: SaveContinuation,
+}
+
+pub(super) enum DialogState {
+    Save(SaveQuestion),
+    CloseTab(TabId),
+    Quit { changed: Vec<TabId> },
+    SessionWriteFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PendingClose {
+    Tab(TabId),
+    Quit,
+}
+
+/// What went wrong before a background job could return its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum JobFailure {
+    /// The job panicked.
+    Panicked,
+    /// The job was dropped without running or sending a result.
+    Cancelled,
+}
+
+/// The root view of the Kingfisher window.
+pub struct Workspace {
+    services: Services,
+    tabs: Tabs,
+    focus_handle: FocusHandle,
+    start_page: Entity<StartPageView>,
+    tab_bar: Entity<TabBarView>,
+    decision_dialog: Entity<DecisionDialogView>,
+    chooser: Option<ChooserState>,
+    dialogs: Dialogs,
+    active: ActivePanel,
+    activating: HashSet<TabId>,
+    saving: SaveState,
+    recent: RecentState,
+    engines: InstalledEngines,
+    init_done: bool,
+    launch_paths: Vec<PathBuf>,
+    session: WriteSession,
+    window_handle: Option<AnyWindowHandle>,
+    window_placement: Option<WindowPlacement>,
+    _window_bounds_subscription: Option<Subscription>,
+    problems: VecDeque<Problem>,
+    timer_task: Task<()>,
+}
+
+impl Workspace {
+    fn emit_problem(&mut self, problem: Problem, cx: &mut Context<Self>) {
+        self.problems.push_back(problem);
+        cx.notify();
+    }
+
+    /// Runs a user route after committing an open comment editor.
+    fn run_route<R>(
+        &mut self,
+        cx: &mut Context<Self>,
+        route: impl FnOnce(&mut Self, &mut Context<Self>) -> R,
+    ) -> R {
+        self.finish_active_comment(cx);
+        route(self, cx)
+    }
+
+    fn finish_active_comment(&mut self, cx: &mut Context<Self>) {
+        let Some((tab_id, view)) = self.active.view.clone() else {
+            return;
+        };
+        let pending = view.update(cx, |view, cx| view.take_pending_comment(cx));
+        let Some((node, text)) = pending else {
+            return;
+        };
+        let snapshot = self.apply_game_update(
+            tab_id,
+            &mut |game| {
+                drop(game.apply(kingfisher_domain::edit_tree::Edit::SetComment {
+                    node,
+                    text: text.clone(),
+                }));
+            },
+            cx,
+        );
+        if snapshot.is_some() {
+            view.update(cx, |view, cx| view.reload(cx));
+            self.focus_active(cx);
+        }
+    }
+
+    fn dismiss_problem(&mut self, cx: &mut Context<Self>) {
+        self.problems.pop_front();
+        cx.notify();
+    }
+}
+
+impl Focusable for Workspace {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_workspace(window, cx)
     }
 }
 
@@ -46,11 +204,19 @@ pub struct OpenWindowError {
 /// # Errors
 ///
 /// Returns [`OpenWindowError`] when GPUI cannot create the window.
-pub async fn open_window(cx: &AsyncApp) -> Result<WindowHandle<KingfisherView>, OpenWindowError> {
-    let bounds =
-        cx.update(|cx| Bounds::centered(None, size(px(DEFAULT_WIDTH), px(DEFAULT_HEIGHT)), cx));
+pub async fn open_window(
+    cx: &gpui::AsyncApp,
+    services: Services,
+) -> Result<WindowHandle<Workspace>, OpenWindowError> {
+    let remembered = kingfisher_app::remember_window::load(services.choices.as_ref()).0;
+    let (bounds, maximized) = cx.update(|cx| {
+        apply_theme(cx, ThemeSettings::default(), false);
+        let fallback = Bounds::centered(None, size(px(DEFAULT_WIDTH), px(DEFAULT_HEIGHT)), cx);
+        let screens = resolve_window::screens(cx);
+        resolve_window::resolve(remembered, &screens, fallback)
+    });
     let mut options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(resolve_window::window_bounds(bounds, maximized)),
         ..Default::default()
     };
     options.window_min_size = Some(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
@@ -58,81 +224,30 @@ pub async fn open_window(cx: &AsyncApp) -> Result<WindowHandle<KingfisherView>, 
         title: Some(SharedString::from(WINDOW_TITLE)),
         ..Default::default()
     });
-    let opening = cx.open_window(options, |_, cx| cx.new(|_| KingfisherView));
-    opening.await.map_err(|error| OpenWindowError {
-        source: error.into(),
-    })
+    let opening = cx.open_window(options, |window, cx| {
+        let workspace = cx.new(|cx| Workspace::new(cx, services));
+        let window_handle = window.window_handle();
+        workspace.update(cx, |workspace, cx| {
+            workspace.window_handle = Some(window_handle);
+            workspace.attach_window(window, cx);
+        });
+        let focus = workspace.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        let weak = workspace.downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            weak.update(cx, |workspace, cx| workspace.request_quit(window, cx))
+                .unwrap_or(true)
+        });
+        workspace
+    });
+    opening.await.map_err(open_window_error)
 }
 
-#[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-    use std::sync::Arc;
-
-    use gpui::{
-        Bounds, HeadlessAppContext, NoopTextSystem, TestAppContext, VisualTestContext, point, px,
-        size,
-    };
-
-    use super::*;
-
-    #[gpui::test]
-    async fn opens_a_centred_window_with_the_kingfisher_root_view(cx: &mut TestAppContext) {
-        let async_app = cx.to_async();
-        let handle = open_window(&async_app).await.expect("the window opens");
-        assert_eq!(cx.windows().len(), 1);
-        assert!(handle.root(cx).is_ok(), "the root view is KingfisherView");
-
-        let mut visual = VisualTestContext::from_window(handle.into(), cx);
-        let expected = Bounds::new(point(px(480.0), px(220.0)), size(px(960.0), px(640.0)));
-        let actual = visual.update(|window, _| window.bounds());
-        assert_eq!(actual, expected);
-    }
-
-    #[gpui::test]
-    async fn renders_the_accessible_kingfisher_name_on_a_plain_background(cx: &mut TestAppContext) {
-        let async_app = cx.to_async();
-        let handle = open_window(&async_app).await.expect("the window opens");
-        let mut visual = VisualTestContext::from_window(handle.into(), cx);
-        visual.simulate_accessibility_activation();
-        visual.update(|window, _| window.refresh());
-
-        let tree = visual
-            .update(|window, _| window.debug_a11y_tree_json())
-            .expect("the rendered frame exposes an accessibility tree");
-        assert!(tree.contains("\"window_title\": \"Kingfisher\""), "{tree}");
-        assert!(tree.contains("\"role\": \"Application\""), "{tree}");
-        assert!(tree.contains("\"label\": \"Kingfisher\""), "{tree}");
-    }
-
-    #[gpui::test]
-    fn reports_gpui_errors_when_the_window_cannot_open() {
-        let mut app = HeadlessAppContext::with_platform(
-            Arc::new(NoopTextSystem::new()),
-            Arc::new(()),
-            || Err(std::io::Error::other("renderer unavailable").into()),
-        );
-        let async_app = app.update(|cx| cx.to_async());
-        let result = Rc::new(RefCell::new(None));
-        let slot = Rc::clone(&result);
-        app.foreground_executor()
-            .spawn(async move {
-                *slot.borrow_mut() = Some(open_window(&async_app).await);
-            })
-            .detach();
-        app.run_until_parked();
-
-        let error = result
-            .borrow_mut()
-            .take()
-            .expect("open_window completed")
-            .expect_err("the window fails to open");
-        assert_eq!(
-            error.to_string(),
-            "could not open the Kingfisher window: renderer unavailable"
-        );
-        let source = std::error::Error::source(&error).expect("the GPUI error is kept as source");
-        assert_eq!(source.to_string(), "renderer unavailable");
+fn open_window_error<E>(error: E) -> OpenWindowError
+where
+    E: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    OpenWindowError {
+        source: error.into(),
     }
 }

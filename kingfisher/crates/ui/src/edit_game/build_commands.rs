@@ -3,7 +3,7 @@
 use kingfisher_domain::game_tree::{GameTree, Glyph, NodeId};
 
 use super::capture_game::GameSnapshot;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, shortcut_text, tr};
 
 /// Identity of one command of the game editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -66,7 +66,7 @@ pub struct Command {
     /// Translated visible name.
     pub name: &'static str,
     /// Human-readable default key, empty when unbound.
-    pub key: &'static str,
+    pub key: String,
     /// Whether the command currently applies.
     pub enabled: bool,
 }
@@ -161,14 +161,14 @@ const COMMAND_TABLE: [CommandSpec; 24] = [
     CommandSpec {
         id: CommandId::Undo,
         slug: "undo",
-        key: "Ctrl/Cmd+Z",
+        key: "Z",
         glyph: None,
         name: |language| tr!(language, "edit.command.undo"),
     },
     CommandSpec {
         id: CommandId::Redo,
         slug: "redo",
-        key: "Ctrl/Cmd+Shift+Z",
+        key: "Shift+Z",
         glyph: None,
         name: |language| tr!(language, "edit.command.redo"),
     },
@@ -275,9 +275,14 @@ pub fn command_name(id: CommandId, language: Language) -> &'static str {
     command_spec(id).map_or("", |spec| (spec.name)(language))
 }
 
-/// The default key label of a command.
-pub fn command_key(id: CommandId) -> &'static str {
-    command_spec(id).map_or("", |spec| spec.key)
+/// The default key label of a command for the platform and language.
+pub fn command_key(id: CommandId, language: Language, is_mac: bool) -> String {
+    let key = command_spec(id).map_or("", |spec| spec.key);
+    if matches!(id, CommandId::Undo | CommandId::Redo) {
+        shortcut_text(language, is_mac, key)
+    } else {
+        key.to_owned()
+    }
 }
 
 /// The stable slug used in element ids.
@@ -367,13 +372,17 @@ pub(crate) fn command_enabled(id: CommandId, snapshot: Option<&GameSnapshot>) ->
 }
 
 /// Builds the command table for the current snapshot.
-pub(super) fn build_commands(snapshot: Option<&GameSnapshot>, language: Language) -> Vec<Command> {
+pub(super) fn build_commands(
+    snapshot: Option<&GameSnapshot>,
+    language: Language,
+    is_mac: bool,
+) -> Vec<Command> {
     COMMAND_TABLE
         .iter()
         .map(|spec| Command {
             id: spec.id,
             name: (spec.name)(language),
-            key: spec.key,
+            key: command_key(spec.id, language, is_mac),
             enabled: command_enabled(spec.id, snapshot),
         })
         .collect()
@@ -417,5 +426,50 @@ mod tests {
         assert!(command_enabled(CommandId::MakeMain, Some(&variation)));
         let mainline = snapshot("1. e4 e5 *", &[0, 0]);
         assert!(!command_enabled(CommandId::MakeMain, Some(&mainline)));
+    }
+
+    #[test]
+    fn command_keys_follow_platform_and_language() {
+        assert_eq!(command_key(CommandId::Flip, Language::English, false), "F");
+        assert_eq!(
+            command_key(CommandId::Previous, Language::English, false),
+            "Left"
+        );
+        assert_eq!(
+            command_key(CommandId::OpenMenu, Language::English, false),
+            "Shift+F10"
+        );
+        assert_eq!(
+            command_key(CommandId::Undo, Language::English, false),
+            "Ctrl+Z"
+        );
+        assert_eq!(
+            command_key(CommandId::Undo, Language::English, true),
+            "Cmd+Z"
+        );
+        assert_eq!(
+            command_key(CommandId::Redo, Language::German, false),
+            "Strg+Shift+Z"
+        );
+        assert_eq!(
+            command_key(CommandId::Redo, Language::German, true),
+            "Cmd+Shift+Z"
+        );
+    }
+
+    #[test]
+    fn command_states_reject_single_variations_and_promote_mainline_and_root() {
+        let single = snapshot("1. e4 *", &[0]);
+        assert!(!command_enabled(
+            CommandId::PreviousVariation,
+            Some(&single)
+        ));
+        assert!(!command_enabled(CommandId::NextVariation, Some(&single)));
+        let root = snapshot("1. e4 *", &[]);
+        assert!(!command_enabled(CommandId::Promote, Some(&root)));
+        let mainline = snapshot("1. e4 e5 *", &[0, 0]);
+        assert!(!command_enabled(CommandId::Promote, Some(&mainline)));
+        let variation = snapshot("1. e4 e5 (1... c5 2. Nf3) *", &[0, 1, 0]);
+        assert!(command_enabled(CommandId::Promote, Some(&variation)));
     }
 }

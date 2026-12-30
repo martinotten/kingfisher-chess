@@ -27,6 +27,7 @@ pub use self::build_arrows::{arrow_width, build_board_arrows};
 pub use self::connect_analysis::{AnalysisAccess, AnalysisAction};
 pub use self::format_score::top_score;
 pub use self::render_eval_bar::EvalBar;
+pub(crate) use self::translate_errors::engine_error_problem;
 
 /// The delay between two drawn analysis updates.
 pub const UPDATE_INTERVAL: Duration = Duration::from_millis(50);
@@ -85,6 +86,7 @@ pub struct AnalysisView {
     draws: u64,
     line_focus: HashMap<LineKey, FocusHandle>,
     line_cursors: HashMap<LineKey, usize>,
+    pressed_token: Option<(LineKey, usize, Vec<Move>)>,
 }
 
 impl AnalysisView {
@@ -102,6 +104,7 @@ impl AnalysisView {
             draws: 0,
             line_focus: HashMap::new(),
             line_cursors: HashMap::new(),
+            pressed_token: None,
         }
     }
 

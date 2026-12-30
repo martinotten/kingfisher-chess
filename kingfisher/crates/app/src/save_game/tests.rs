@@ -917,11 +917,12 @@ fn auto_save_disable_and_cancel_drop_pending_work() {
     let store = MemoryStore::new();
     let mut auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(100));
     auto.schedule(Duration::from_millis(0));
-    auto.set_enabled(&store, false).unwrap();
+    auto.set_enabled(false);
     assert!(!auto.is_pending());
-    assert!(!AutoSaveSetting::load(&store).0.enabled);
-    auto.set_enabled(&store, true).unwrap();
+    assert_eq!(auto.setting(), AutoSaveSetting { enabled: false });
     assert!(AutoSaveSetting::load(&store).0.enabled);
+    auto.set_enabled(true);
+    assert!(auto.setting().enabled);
     auto.schedule(Duration::from_millis(0));
     auto.cancel();
     assert!(!auto.is_pending());
@@ -1499,7 +1500,7 @@ fn sendable_auto_save_requests_and_results_are_send() {
 fn auto_save_disabled_schedule_does_nothing_and_result_reports_its_revision() {
     let store = MemoryStore::new();
     let mut disabled = AutoSave::load(&store).0;
-    disabled.set_enabled(&store, false).unwrap();
+    disabled.set_enabled(false);
     disabled.schedule(Duration::from_millis(0));
     assert!(!disabled.is_pending());
     let port = FakePort::default();
@@ -1520,6 +1521,32 @@ fn auto_save_disabled_schedule_does_nothing_and_result_reports_its_revision() {
     assert!(
         matches!(auto.take_result(result), AutoSaveEvent::Saved(saved) if saved.revision == Revision::from(7))
     );
+}
+
+#[test]
+fn auto_save_deadline_and_due_follow_schedule_and_enabled_state() {
+    let mut auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(100));
+    assert_eq!(auto.deadline(), None);
+    assert!(!auto.is_due(Duration::from_secs(1)));
+    auto.schedule(Duration::from_millis(20));
+    assert_eq!(auto.deadline(), Some(Duration::from_millis(120)));
+    assert!(!auto.is_due(Duration::from_millis(119)));
+    assert!(auto.is_due(Duration::from_millis(120)));
+    auto.set_enabled(false);
+    assert_eq!(auto.deadline(), None);
+    assert!(!auto.is_due(Duration::from_millis(500)));
+}
+
+#[test]
+fn auto_save_pause_suspends_deadline_and_resume_restores_it() {
+    let mut auto = AutoSave::with_debounce(AutoSaveSetting::default(), Duration::from_millis(100));
+    auto.schedule(Duration::from_millis(20));
+    auto.pause();
+    assert!(auto.is_paused());
+    assert_eq!(auto.deadline(), None);
+    assert!(!auto.is_due(Duration::from_millis(500)));
+    auto.resume();
+    assert_eq!(auto.deadline(), Some(Duration::from_millis(120)));
 }
 
 #[test]

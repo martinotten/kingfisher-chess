@@ -290,6 +290,20 @@ fn filled_recent() -> (MemoryStore, RecentFiles, FakeReader) {
 }
 
 #[test]
+fn recent_remember_updates_memory_without_writing_the_store() {
+    let store = MemoryStore::new();
+    let mut recent = RecentFiles::default();
+    recent.remember(PathBuf::from("/games/a.pgn"));
+    recent.remember(PathBuf::from("/games/b.pgn"));
+    recent.remember(PathBuf::from("/games/a.pgn"));
+    assert_eq!(
+        recent.paths(),
+        &[PathBuf::from("/games/a.pgn"), PathBuf::from("/games/b.pgn")]
+    );
+    assert!(store.read(crate::open_game::RECENT_KEY).is_none());
+}
+
+#[test]
 fn recent_files_keep_the_ten_newest_in_deduplicated_order() {
     let (store, mut recent, _) = filled_recent();
     assert_eq!(recent.paths().len(), RECENT_LIMIT);

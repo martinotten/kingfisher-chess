@@ -14,7 +14,7 @@ use kingfisher_app::edit_game::Orientation;
 
 const STACK_BREAKPOINT: f32 = 900.0;
 const PANEL_MIN_WIDTH: f32 = 320.0;
-const PLAYER_AND_ENTRY_SPACE: f32 = 220.0;
+const PLAYER_ROW_HEIGHT: f32 = 72.0;
 
 struct BoardLayout {
     width: f32,
@@ -30,14 +30,17 @@ struct ContentParts {
 }
 
 fn board_side_for(layout: &BoardLayout, theme: &Theme) -> f32 {
-    let margin = theme.spacing.lg * 2.0 + theme.spacing.lg;
+    let outer = theme.spacing.lg * 2.0;
     if layout.stacked {
-        let by_width = (layout.width - theme.spacing.lg * 2.0 - layout.eval_space).max(200.0);
+        let by_width = (layout.width - outer - layout.eval_space).max(200.0);
         let by_height = (layout.height * 0.45).max(200.0);
         by_width.min(by_height)
     } else {
-        let by_width = (layout.width - PANEL_MIN_WIDTH - margin - layout.eval_space).max(200.0);
-        let by_height = (layout.height - PLAYER_AND_ENTRY_SPACE).max(200.0);
+        let by_width =
+            (layout.width - PANEL_MIN_WIDTH - outer - theme.spacing.lg - layout.eval_space)
+                .max(200.0);
+        let overhead = outer + PLAYER_ROW_HEIGHT + theme.spacing.xs * 2.0;
+        let by_height = (layout.height - overhead).max(200.0);
         by_width.min(by_height)
     }
 }
@@ -64,7 +67,7 @@ impl EditGameView {
         };
         let parts = ContentParts {
             board: self.render_board_column(&snapshot, cx),
-            notation: self.render_notation_panel(&snapshot, cx),
+            notation: self.render_notation_panel(cx),
             stacked: staged.stacked,
         };
         let content = if parts.stacked {
@@ -142,7 +145,7 @@ impl EditGameView {
             .flex()
             .flex_col()
             .flex_1()
-            .min_w_0()
+            .min_w(px(PANEL_MIN_WIDTH))
             .min_h_0()
             .h_full()
             .gap(px(theme.spacing.lg))
@@ -251,10 +254,9 @@ fn analysis_slot(analysis: Option<gpui::AnyView>) -> Stateful<gpui::Div> {
         .id("edit-analysis-slot")
         .debug_selector(|| "edit-analysis-slot".to_owned())
         .flex()
-        .flex_1()
-        .min_h(px(180.0))
+        .flex_none()
+        .w_full()
         .min_w_0()
-        .overflow_y_scroll()
         .children(analysis)
 }
 
@@ -294,5 +296,98 @@ pub(crate) fn board_orientation(orientation: Orientation) -> BoardOrientation {
     match orientation {
         Orientation::White => BoardOrientation::WhiteBottom,
         Orientation::Black => BoardOrientation::BlackBottom,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::{Bounds, TestAppContext, point, size};
+
+    use super::*;
+    use crate::apply_theme::Theme;
+    use crate::edit_game::{EditGameView, GameAccess};
+
+    fn layout(width: f32, height: f32, stacked: bool, eval_space: f32) -> BoardLayout {
+        BoardLayout {
+            width,
+            height,
+            stacked,
+            eval_space,
+        }
+    }
+
+    fn spaced_theme(lg: f32, xs: f32) -> Theme {
+        let mut theme = Theme::default();
+        theme.spacing.lg = lg;
+        theme.spacing.xs = xs;
+        theme
+    }
+
+    #[test]
+    fn board_side_follows_each_layout_term_exactly() {
+        let theme = spaced_theme(10.0, 4.0);
+        assert_eq!(
+            board_side_for(&layout(298.0, 1000.0, true, 48.0), &theme),
+            230.0
+        );
+        assert_eq!(
+            board_side_for(&layout(800.0, 500.0, true, 0.0), &theme),
+            225.0
+        );
+        assert_eq!(
+            board_side_for(&layout(100.0, 100.0, true, 0.0), &theme),
+            200.0
+        );
+        assert_eq!(
+            board_side_for(&layout(700.0, 1000.0, false, 0.0), &theme),
+            350.0
+        );
+        assert_eq!(
+            board_side_for(&layout(748.0, 1000.0, false, 48.0), &theme),
+            350.0
+        );
+        assert_eq!(
+            board_side_for(&layout(1000.0, 450.0, false, 0.0), &theme),
+            350.0
+        );
+        assert_eq!(
+            board_side_for(&layout(100.0, 100.0, false, 0.0), &theme),
+            200.0
+        );
+    }
+
+    #[test]
+    fn bounds_updates_report_only_size_changes() {
+        let slot = Rc::new(RefCell::new(None));
+        let first = Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: size(px(100.0), px(50.0)),
+        };
+        assert!(update_bounds(&slot, first));
+        assert!(!update_bounds(&slot, first));
+        let moved = Bounds {
+            origin: point(px(20.0), px(10.0)),
+            size: size(px(100.0), px(50.0)),
+        };
+        assert!(!update_bounds(&slot, moved));
+        let resized = Bounds {
+            origin: point(px(20.0), px(10.0)),
+            size: size(px(120.0), px(50.0)),
+        };
+        assert!(update_bounds(&slot, resized));
+    }
+
+    #[gpui::test]
+    async fn layout_breakpoint_is_exact(cx: &mut TestAppContext) {
+        let (view, visual) = cx
+            .add_window_view(|_, cx| EditGameView::new(GameAccess::new(|_| None, |_, _| None), cx));
+        visual.simulate_accessibility_activation();
+        view.update(visual, |view, cx| {
+            assert!(view.stage_layout(899.0, 800.0, cx).stacked);
+            assert!(!view.stage_layout(900.0, 800.0, cx).stacked);
+        });
     }
 }
