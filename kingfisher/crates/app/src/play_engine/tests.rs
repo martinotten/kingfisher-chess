@@ -1624,9 +1624,6 @@ async fn premoves_play_after_the_opponent_move_and_illegal_ones_are_reported() {
             paused: None
         }
     ));
-    game.set_premove(uci("d7d5")).unwrap();
-    game.cancel_premove().unwrap();
-    assert_eq!(game.premove(), None);
     game.close().await;
 }
 
@@ -2383,6 +2380,8 @@ async fn premove_after_an_engine_reply_starts_the_next_search() {
     );
     engine.wait_searches(2).await;
     assert_eq!(engine.requests()[1].moves.len(), 3);
+    game.set_premove(uci("b1c3")).unwrap();
+    game.cancel_premove().unwrap();
     let event = game.next_background().await.unwrap();
     game.apply_background(event, Timestamp(300)).unwrap();
     assert_eq!(game.state(), &GameState::WhoseTurn(Color::White));
