@@ -785,3 +785,86 @@ fn saving_one_game_updates_the_stamp_of_every_open_and_closed_tab_of_that_file()
     let game_b = into.tab(ids[1]).unwrap().content().as_game().unwrap();
     assert!(!game_b.is_unsaved());
 }
+
+fn clean_session_tabs(path: &std::path::Path) -> Tabs {
+    let opened = open_file(&FileGameReader, path).unwrap();
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    tabs.open(TabContent::game(EditedGame::from_opened(
+        opened.open_game(0).unwrap(),
+    )));
+    tabs
+}
+
+fn touch_with_different_time(path: &std::path::Path) {
+    use std::time::{Duration, SystemTime};
+    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_modified(SystemTime::now() + Duration::from_secs(600))
+        .unwrap();
+}
+
+#[test]
+fn a_touched_clean_file_stays_clean_across_two_session_restores() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let path = dir.path().join("touch.pgn");
+    fs::write(&path, b"[Event \"Touch\"]\n\n1. e4 *").unwrap();
+    let tabs = clean_session_tabs(&path);
+    let session_port = FileSessionPort::new(&profile);
+    let mut session = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    session.flush(&session_port, &tabs).unwrap();
+    touch_with_different_time(&path);
+    for round in 0..2 {
+        let mut restored = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+        assert!(restored.reports().is_empty(), "round {round}");
+        assert!(!restored.tabs()[0].unsaved, "round {round}");
+        let mut into = Tabs::new();
+        let ids = restored.install(&session_port, &mut into).unwrap();
+        let game = into.tab(ids[0]).unwrap().content().as_game().unwrap();
+        assert!(!game.is_unsaved(), "round {round}");
+        let mut writer = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+        writer.flush(&session_port, &into).unwrap();
+        let _ = &mut writer;
+    }
+}
+
+#[test]
+fn a_missing_file_once_does_not_make_a_clean_game_unsaved_forever() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    fs::create_dir(&profile).unwrap();
+    let path = dir.path().join("share.pgn");
+    let original = b"[Event \"Share\"]\n\n1. d4 *";
+    fs::write(&path, original).unwrap();
+    let tabs = clean_session_tabs(&path);
+    let session_port = FileSessionPort::new(&profile);
+    let mut session = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    session.flush(&session_port, &tabs).unwrap();
+    fs::remove_file(&path).unwrap();
+    let mut restored = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    let reports = restored.reports();
+    assert_eq!(reports.len(), 1);
+    assert!(matches!(reports[0].issue, TabIssue::FileMissing { .. }));
+    assert!(!restored.tabs()[0].unsaved);
+    let mut into = Tabs::new();
+    let ids = restored.install(&session_port, &mut into).unwrap();
+    let game = into.tab(ids[0]).unwrap().content().as_game().unwrap();
+    assert!(!game.is_unsaved());
+    let mut writer = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    writer.flush(&session_port, &into).unwrap();
+    fs::write(&path, original).unwrap();
+    touch_with_different_time(&path);
+    let mut again = restore_with_debounce(&session_port, Duration::from_millis(10)).unwrap();
+    assert!(again.reports().is_empty());
+    assert!(!again.tabs()[0].unsaved);
+    let mut final_tabs = Tabs::new();
+    let final_ids = again.install(&session_port, &mut final_tabs).unwrap();
+    let final_game = final_tabs
+        .tab(final_ids[0])
+        .unwrap()
+        .content()
+        .as_game()
+        .unwrap();
+    assert!(!final_game.is_unsaved());
+}

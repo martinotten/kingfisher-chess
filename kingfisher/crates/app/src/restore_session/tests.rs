@@ -525,7 +525,7 @@ fn damaged_active_and_empty_tab_lists_are_repaired() {
 fn issue_port() -> FakePort {
     let port = FakePort::default();
     port.set_stamp("same.pgn", stamp(1));
-    port.set_stamp("changed.pgn", stamp(9));
+    port.set_stamp("changed.pgn", FileStamp::new(11, Some(9), [9; 32]));
     port.failing_stamps
         .lock()
         .unwrap()
@@ -576,10 +576,8 @@ fn activation_hashes_a_time_changed_file_and_clears_a_false_alarm() {
     store(&port, &file);
     let mut session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
     assert_eq!(port.hash_checks.load(Ordering::SeqCst), 0);
-    assert!(matches!(
-        session.reports()[0].issue,
-        TabIssue::FileChanged { .. }
-    ));
+    assert!(session.reports().is_empty());
+    assert!(!session.tabs()[0].unsaved);
     let mut tabs = Tabs::new();
     let ids = session.install(&port, &mut tabs).unwrap();
     assert_eq!(port.hash_checks.load(Ordering::SeqCst), 1);
@@ -588,18 +586,19 @@ fn activation_hashes_a_time_changed_file_and_clears_a_false_alarm() {
 }
 
 #[test]
-fn file_issues_keep_the_unsaved_text_and_mark_the_tab_unsaved() {
+fn file_issues_keep_the_unsaved_text_separate_from_unsaved_state() {
     let port = issue_port();
     store(&port, &issue_file());
     let mut session = restore_with_debounce(&port, Duration::from_millis(10)).unwrap();
-    assert!(session.tabs()[1].unsaved);
+    assert!(!session.tabs()[1].unsaved);
+    assert!(session.tabs()[1].issue.is_some());
     let mut tabs = Tabs::new();
     let ids = session.install(&port, &mut tabs).unwrap();
     session.activate(&port, &mut tabs, ids[1]).unwrap();
     let game = tabs.tab(ids[1]).unwrap().content().as_game().unwrap();
-    assert!(game.is_unsaved());
+    assert!(!game.is_unsaved());
     assert_eq!(game.tree(), &parse_game("1. e4 {unsaved text} *").tree);
-    assert_eq!(port.hash_checks.load(Ordering::SeqCst), 1);
+    assert_eq!(port.hash_checks.load(Ordering::SeqCst), 0);
 }
 
 fn many_tabs_file(count: usize) -> StoredFile {
@@ -738,11 +737,11 @@ fn activation_of_time_changed_file_reports_missing_and_unreadable() {
     let mut tabs = Tabs::new();
     let ids = session.install(&port, &mut tabs).unwrap();
     let active = tabs.tab(ids[1]).unwrap().content().as_game().unwrap();
-    assert!(active.is_unsaved());
+    assert!(!active.is_unsaved());
     port.stamps.lock().unwrap().remove(Path::new("gone.pgn"));
     session.activate(&port, &mut tabs, ids[0]).unwrap();
     let missing = tabs.tab(ids[0]).unwrap().content().as_game().unwrap();
-    assert!(missing.is_unsaved());
+    assert!(!missing.is_unsaved());
     session.ensure_active(&port, &mut tabs).unwrap();
 }
 

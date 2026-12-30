@@ -29,7 +29,7 @@ enum MetaStatus {
     Matching,
     Missing,
     Changed,
-    NeedsHash,
+    NotChecked,
     Unreadable,
 }
 
@@ -130,7 +130,7 @@ fn meta_status(place: &crate::locate_game::FilePlace, meta: Option<FileMeta>) ->
     if meta.modified_nanos == place.stamp.modified_nanos() {
         MetaStatus::Matching
     } else {
-        MetaStatus::NeedsHash
+        MetaStatus::NotChecked
     }
 }
 
@@ -154,7 +154,7 @@ fn check_origin_meta(
         MetaStatus::Matching => (None, false),
         MetaStatus::Missing => (Some(TabIssue::FileMissing { path }), false),
         MetaStatus::Changed => (Some(TabIssue::FileChanged { path }), false),
-        MetaStatus::NeedsHash => (Some(TabIssue::FileChanged { path }), true),
+        MetaStatus::NotChecked => (None, true),
         MetaStatus::Unreadable => (Some(TabIssue::FileUnreadable { path }), false),
     }
 }
@@ -172,7 +172,7 @@ fn build_entries(
             StoredContent::Game { origin, .. } => check_origin_meta(origin, &mut cache, port),
         };
         let title = title_for_content(&content);
-        let unsaved = content_unsaved(&content) || issue.is_some();
+        let unsaved = content_unsaved(&content);
         infos.push(RestoredTabInfo {
             index,
             title,
@@ -308,7 +308,7 @@ impl RestoredSession {
         };
         let mut pending = pending;
         refresh_pending(&mut pending, port);
-        let dirty = pending.unsaved || pending.issue.is_some();
+        let dirty = pending.unsaved;
         let tree = parse_game(&pending.pgn).tree;
         let mut game = EditedGame::from_restored(tree, pending.origin, dirty);
         game.set_orientation(pending.orientation);

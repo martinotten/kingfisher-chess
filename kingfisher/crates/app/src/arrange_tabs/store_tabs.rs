@@ -160,12 +160,12 @@ impl TabContent {
         }
     }
 
-    /// Whether this tab has changes that need a decision before closing.
+    /// Whether this tab has unsaved edits that need a decision before closing.
     pub fn is_unsaved(&self) -> bool {
         match self {
             Self::Start => false,
             Self::Game(game) => game.is_unsaved(),
-            Self::Pending(pending) => pending.unsaved || pending.issue.is_some(),
+            Self::Pending(pending) => pending.unsaved,
         }
     }
 

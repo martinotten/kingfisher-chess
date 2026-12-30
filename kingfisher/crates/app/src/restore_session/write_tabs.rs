@@ -20,7 +20,7 @@ fn stored_content(content: &TabContent) -> StoredContent {
             origin: pending.origin.clone(),
             orientation: pending.orientation,
             selected: pending.selected.clone(),
-            unsaved: pending.unsaved || pending.issue.is_some(),
+            unsaved: pending.unsaved,
         },
     }
 }
