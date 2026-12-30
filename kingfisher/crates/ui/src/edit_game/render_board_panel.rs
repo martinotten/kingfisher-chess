@@ -45,7 +45,6 @@ impl EditGameView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
-        self.note_comment_blur(window, cx);
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let viewport = window.viewport_size();

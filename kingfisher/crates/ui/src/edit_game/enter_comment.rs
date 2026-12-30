@@ -32,12 +32,16 @@ impl EditGameView {
         let label = tr!(language, "edit.comment.label");
         let input = cx.new(|cx| TextInputView::new(cx, placeholder, label, true));
         input.update(cx, |input, cx| input.set_text(&existing, cx));
+        let handle = input.read(cx).focus_handle(cx);
+        let blur = cx.on_blur(&handle, window, |view, _window, cx| {
+            view.finish_comment(cx);
+        });
         self.context_menu = None;
-        self.comment_blur_pending = false;
         self.comment = Some(CommentEdit {
             node,
             input: input.clone(),
             initial: existing,
+            _blur: Some(blur),
         });
         input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
@@ -51,57 +55,33 @@ impl EditGameView {
         cx.notify();
     }
 
-    pub(super) fn note_comment_blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(edit) = self.comment.as_ref() else {
-            self.comment_blur_pending = false;
-            return;
-        };
-        if self.comment_blur_pending || edit.input.read(cx).focus_handle(cx).is_focused(window) {
-            return;
-        }
-        self.comment_blur_pending = true;
-        let weak = cx.weak_entity();
-        window.defer(cx, move |window, cx| {
-            finish_blur(&weak, window, cx);
-        });
-    }
-
-    pub(super) fn apply_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.comment_blur_pending = false;
-        let focused = self
-            .comment
-            .as_ref()
-            .is_some_and(|edit| edit.input.read(cx).focus_handle(cx).is_focused(window));
+    /// Applies pending comment text to the node it belongs to without needing focus.
+    pub fn finish_comment(&mut self, cx: &mut Context<Self>) {
         let Some(edit) = self.comment.take() else {
             return;
         };
         let text = edit.input.read(cx).text();
-        if text == edit.initial {
-            if focused {
-                window.focus(&self.list_focus, cx);
-            }
+        if text != edit.initial {
+            let node = edit.node;
+            self.update_game(cx, |game| {
+                drop(game.apply(Edit::SetComment {
+                    node,
+                    text: text.clone(),
+                }));
+            });
+        } else {
             cx.notify();
-            return;
         }
-        let node = edit.node;
-        self.update_game(cx, |game| {
-            drop(game.apply(Edit::SetComment {
-                node,
-                text: text.clone(),
-            }));
-        });
+    }
+
+    pub(super) fn apply_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self
+            .comment
+            .as_ref()
+            .is_some_and(|edit| edit.input.read(cx).focus_handle(cx).is_focused(window));
+        self.finish_comment(cx);
         if focused {
             window.focus(&self.list_focus, cx);
         }
     }
-}
-
-fn finish_blur(weak: &gpui::WeakEntity<EditGameView>, window: &mut Window, cx: &mut gpui::App) {
-    let Some(entity) = weak.upgrade() else {
-        return;
-    };
-    entity.update(cx, |view, cx| {
-        view.comment_blur_pending = false;
-        view.apply_comment(window, cx);
-    });
 }

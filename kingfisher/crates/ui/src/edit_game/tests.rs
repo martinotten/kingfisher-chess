@@ -46,7 +46,11 @@ fn open<'a>(cx: &'a mut TestAppContext, pgn: &str) -> (Fixture, &'a mut VisualTe
         view
     });
     visual.simulate_accessibility_activation();
-    visual.update(|window, _| window.refresh());
+    visual.update(|window, _| {
+        window.refresh();
+        window.activate_window();
+    });
+    visual.run_until_parked();
     focus_board(visual);
     (Fixture { game, view, events }, visual)
 }
@@ -564,6 +568,56 @@ async fn unchanged_comment_does_not_edit_the_game(cx: &mut TestAppContext) {
     visual.simulate_keystrokes("ctrl-enter");
     assert_eq!(fixture.game.borrow().revision(), before);
     assert_eq!(comments_of(&fixture, e5), original_e5);
+}
+
+#[gpui::test]
+async fn finish_comment_applies_pending_text_without_focus_and_for_its_own_node(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.simulate_keystrokes("right");
+    let e4 = fixture.game.borrow().selected();
+    open_comment_with_text(visual, " pending");
+    assert!(visual.debug_bounds("edit-comment-editor").is_some());
+    fixture
+        .view
+        .update(visual, |view, cx| view.finish_comment(cx));
+    let comments = selected_comments(&fixture, e4);
+    assert!(
+        comments.iter().any(|text| text.contains("pending")),
+        "{comments:?}"
+    );
+    assert!(visual.debug_bounds("edit-comment-editor").is_none());
+    focus_board(visual);
+    visual.simulate_keystrokes("right");
+    let e5 = fixture.game.borrow().selected();
+    assert_eq!(e5, node_named(&fixture.game.borrow(), "e5"));
+    open_comment_with_text(visual, " second");
+    select_via_reload(&fixture, visual, e4);
+    fixture
+        .view
+        .update(visual, |view, cx| view.finish_comment(cx));
+    let comments = selected_comments(&fixture, e5);
+    assert!(
+        comments.iter().any(|text| text.contains("second")),
+        "{comments:?}"
+    );
+}
+
+#[gpui::test]
+async fn finish_comment_after_node_removal_closes_without_panicking(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.simulate_keystrokes("right");
+    let e4 = fixture.game.borrow().selected();
+    open_comment_with_text(visual, " lost");
+    drop(fixture.game.borrow_mut().apply(Edit::Delete(e4)));
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    visual.run_until_parked();
+    fixture
+        .view
+        .update(visual, |view, cx| view.finish_comment(cx));
+    assert!(visual.debug_bounds("edit-comment-editor").is_none());
+    assert!(fixture.game.borrow().tree().node(e4).is_none());
 }
 
 fn variation_toggle_point(

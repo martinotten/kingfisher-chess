@@ -21,7 +21,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyView, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
-    Pixels, Render, UniformListScrollHandle, Window, div, prelude::*,
+    Pixels, Render, Subscription, UniformListScrollHandle, Window, div, prelude::*,
 };
 use kingfisher_app::edit_game::{EditedGame, Orientation};
 use kingfisher_domain::game_tree::NodeId;
@@ -68,6 +68,7 @@ struct CommentEdit {
     node: NodeId,
     input: Entity<crate::enter_text::TextInputView>,
     initial: String,
+    _blur: Option<Subscription>,
 }
 
 type EditEventHandler = Rc<dyn Fn(EditGameEvent, &mut App)>;
@@ -88,7 +89,6 @@ pub struct EditGameView {
     row_index: HashMap<NodeId, usize>,
     context_menu: Option<ContextMenu>,
     comment: Option<CommentEdit>,
-    comment_blur_pending: bool,
     event_handler: Option<EditEventHandler>,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     analysis_panel: Option<AnyView>,
@@ -125,7 +125,6 @@ impl EditGameView {
             row_index: HashMap::new(),
             context_menu: None,
             comment: None,
-            comment_blur_pending: false,
             event_handler: None,
             bounds: Rc::new(RefCell::new(None)),
             analysis_panel: None,
