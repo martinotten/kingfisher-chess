@@ -7,4 +7,5 @@ pub mod edit_game;
 pub mod enter_move;
 pub mod enter_text;
 pub mod open_window;
+pub mod report_problem;
 pub mod translate_text;

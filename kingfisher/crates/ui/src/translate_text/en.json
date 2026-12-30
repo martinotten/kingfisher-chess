@@ -132,7 +132,6 @@
   "analysis.state.off": "Off",
   "analysis.state.thinking": "Thinking",
   "analysis.view.label": "Analysis",
-  "analysis.problem.aria": "{message} {action}",
   "common.disabled": "Disabled",
   "edit.error.unknown_node": "The move is no longer in the game.",
   "edit.error.root": "The starting position cannot be deleted.",
@@ -154,7 +153,6 @@
   "edit.error.fen_checks": "Remaining checks are not allowed in standard chess.",
   "edit.error.fen_halfmove": "The halfmove clock must be a number.",
   "edit.error.fen_fullmoves": "The fullmove number must be a number.",
-  "edit.error.aria": "{message} {action}",
   "edit.error.action.choose_move": "Select another move.",
   "edit.error.action.retry": "Try again.",
   "edit.error.action.tag_name": "Use letters, digits and underscores.",
@@ -165,5 +163,6 @@
   "edit.command.variation_start": "Start of variation",
   "edit.command.variation_end": "End of variation",
   "edit.command.previous_branching": "Previous branching point",
-  "edit.command.next_branching": "Next branching point"
+  "edit.command.next_branching": "Next branching point",
+  "problem.aria": "{message} {action}"
 }

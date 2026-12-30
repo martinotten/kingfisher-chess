@@ -4,6 +4,7 @@ use gpui::{Context, Div, Stateful, div, list, prelude::*, px};
 
 use super::{CommandId, EditGameView, GameSnapshot};
 use crate::apply_theme::{Button, ButtonKind, Theme, panel_header};
+use crate::report_problem::{Notice, render_notice};
 use crate::translate_text::{Language, tr};
 
 const TOOLBAR: [CommandId; 5] = [
@@ -105,43 +106,19 @@ impl EditGameView {
 
     fn render_edit_error(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let error = self.edit_error.as_ref()?;
-        let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let problem = super::translate_errors::edit_error_problem(language, error);
-        let aria = crate::translate_text::tr_args!(
-            language,
-            "edit.error.aria",
-            "message" => problem.message,
-            "action" => problem.action
-        );
-        let dismiss = Button::new(
-            "edit-error-dismiss",
-            tr!(language, "common.dismiss"),
-            ButtonKind::Quiet,
-        )
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.edit_error = None;
-            cx.notify();
-        }))
-        .render(cx);
-        Some(
-            div()
-                .id("edit-error")
-                .debug_selector(|| "edit-error".to_owned())
-                .role(gpui::Role::Alert)
-                .aria_label(aria)
-                .flex()
-                .items_start()
-                .justify_between()
-                .gap(px(theme.spacing.sm))
-                .p(px(theme.spacing.sm))
-                .rounded(px(theme.radius.sm))
-                .border_1()
-                .border_color(theme.palette.danger)
-                .bg(theme.palette.danger_surface)
-                .child(edit_error_body(&problem, theme))
-                .child(dismiss),
-        )
+        let problem = super::translate_errors::edit_error_problem(Language::current(cx), error);
+        Some(render_notice(
+            cx,
+            Notice {
+                id: "edit-error",
+                dismiss_id: "edit-error-dismiss",
+                problem: &problem,
+            },
+            cx.listener(|view, _, _, cx| {
+                view.edit_error = None;
+                cx.notify();
+            }),
+        ))
     }
 
     fn render_comment_editor(&self, language: Language, theme: Theme) -> Stateful<Div> {
@@ -178,24 +155,4 @@ impl EditGameView {
                     .child(hint),
             )
     }
-}
-
-fn edit_error_body(problem: &super::translate_errors::EditProblem, theme: Theme) -> gpui::Div {
-    gpui::div()
-        .flex()
-        .flex_col()
-        .gap(px(theme.spacing.xs))
-        .min_w_0()
-        .child(
-            gpui::div()
-                .text_size(px(theme.text.sm))
-                .text_color(theme.palette.danger)
-                .child(problem.message),
-        )
-        .child(
-            gpui::div()
-                .text_size(px(theme.text.xs))
-                .text_color(theme.palette.text)
-                .child(problem.action),
-        )
 }

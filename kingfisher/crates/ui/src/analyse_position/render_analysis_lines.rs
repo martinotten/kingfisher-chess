@@ -8,9 +8,10 @@ use kingfisher_app::analyse_position::{EngineAnalysis, EngineStatus, ShownLines}
 use kingfisher_app::run_engine::{EngineError, SearchLine};
 
 use super::format_score::{LineToken, build_line_tokens, format_score, score_for_position};
-use super::translate_errors::{engine_error_problem, problem_aria};
+use super::translate_errors::engine_error_problem;
 use super::{AnalysisEvent, AnalysisView, LineKey};
 use crate::apply_theme::Theme;
+use crate::report_problem::aria_label;
 use crate::translate_text::{Language, tr, tr_args};
 
 const LINE_HEIGHT: f32 = 46.0;
@@ -116,7 +117,7 @@ impl AnalysisView {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let problem = engine_error_problem(language, error);
-        let aria = problem_aria(language, &problem);
+        let aria = aria_label(language, &problem);
         div()
             .id("analysis-engine-failure")
             .debug_selector(|| "analysis-engine-failure".to_owned())

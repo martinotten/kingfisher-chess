@@ -3,34 +3,8 @@
 use kingfisher_app::analyse_position::AnalyseError;
 use kingfisher_app::run_engine::{EngineError, OptionRejection};
 
+use crate::report_problem::Problem;
 use crate::translate_text::{Language, tr, tr_args};
-
-/// A translated failure message with one concrete next step.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Problem {
-    /// What went wrong.
-    pub message: String,
-    /// What the user can do next.
-    pub action: &'static str,
-}
-
-impl Problem {
-    fn new(message: String, action: &'static str) -> Self {
-        Self { message, action }
-    }
-}
-
-/// Accessible text combining a failure message and its next step.
-pub(super) fn problem_aria(language: Language, problem: &Problem) -> String {
-    let message = problem.message.clone();
-    let action = problem.action;
-    tr_args!(
-        language,
-        "analysis.problem.aria",
-        "message" => message,
-        "action" => action
-    )
-}
 
 /// Describes an [`AnalyseError`].
 pub(super) fn analyse_error_problem(language: Language, error: &AnalyseError) -> Problem {

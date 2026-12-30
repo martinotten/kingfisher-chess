@@ -3,9 +3,10 @@
 use gpui::{AnyElement, Context, IntoElement, Role, Stateful, Window, div, prelude::*, px};
 use kingfisher_app::analyse_position::AnalysisSnapshot;
 
-use super::translate_errors::{Problem, analyse_error_problem, problem_aria};
+use super::translate_errors::analyse_error_problem;
 use super::{AnalysisEvent, AnalysisView};
 use crate::apply_theme::{Button, ButtonKind, EmptyState, Theme, panel_header};
+use crate::report_problem::{Notice, render_notice};
 use crate::translate_text::{Language, tr};
 
 impl AnalysisView {
@@ -121,57 +122,18 @@ impl AnalysisView {
 
     fn render_action_error(&self, cx: &mut Context<Self>) -> Option<Stateful<gpui::Div>> {
         let error = self.action_error.as_ref()?;
-        let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let problem = analyse_error_problem(language, error);
-        let aria = problem_aria(language, &problem);
-        let dismiss = Button::new(
-            "analysis-error-dismiss",
-            tr!(language, "common.dismiss"),
-            ButtonKind::Quiet,
-        )
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.action_error = None;
-            cx.notify();
-        }))
-        .render(cx);
-        Some(
-            div()
-                .id("analysis-action-error")
-                .debug_selector(|| "analysis-action-error".to_owned())
-                .role(Role::Alert)
-                .aria_label(aria)
-                .flex()
-                .items_start()
-                .justify_between()
-                .gap(px(theme.spacing.sm))
-                .p(px(theme.spacing.sm))
-                .rounded(px(theme.radius.sm))
-                .border_1()
-                .border_color(theme.palette.danger)
-                .bg(theme.palette.danger_surface)
-                .child(problem_body(problem, theme))
-                .child(dismiss),
-        )
+        let problem = analyse_error_problem(Language::current(cx), error);
+        Some(render_notice(
+            cx,
+            Notice {
+                id: "analysis-action-error",
+                dismiss_id: "analysis-error-dismiss",
+                problem: &problem,
+            },
+            cx.listener(|view, _, _, cx| {
+                view.action_error = None;
+                cx.notify();
+            }),
+        ))
     }
-}
-
-fn problem_body(problem: Problem, theme: Theme) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(theme.spacing.xs))
-        .min_w_0()
-        .child(
-            div()
-                .text_size(px(theme.text.sm))
-                .text_color(theme.palette.danger)
-                .child(problem.message),
-        )
-        .child(
-            div()
-                .text_size(px(theme.text.xs))
-                .text_color(theme.palette.text)
-                .child(problem.action),
-        )
 }

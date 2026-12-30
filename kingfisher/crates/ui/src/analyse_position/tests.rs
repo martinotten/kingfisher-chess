@@ -935,6 +935,13 @@ impl gpui::Render for Root {
 }
 
 #[test]
+fn error_problems_use_the_shared_notice_value() {
+    let problem = crate::report_problem::Problem::new("Engine missing", "Install it");
+    assert_eq!(problem.message, "Engine missing");
+    assert_eq!(problem.action, "Install it");
+}
+
+#[test]
 fn errors_format_every_variant_and_suggest_a_next_step() {
     for language in [Language::English, Language::German] {
         assert_analyse_errors(language);
@@ -951,7 +958,7 @@ fn assert_analyse_errors(language: Language) {
         let problem = super::translate_errors::analyse_error_problem(language, &error);
         assert!(!problem.message.is_empty());
         assert!(!problem.action.is_empty());
-        assert!(!super::translate_errors::problem_aria(language, &problem).is_empty());
+        assert!(!crate::report_problem::aria_label(language, &problem).is_empty());
     }
 }
 
@@ -991,7 +998,7 @@ fn assert_engine_errors(language: Language) {
         let problem = super::translate_errors::engine_error_problem(language, &error);
         assert!(!problem.message.is_empty());
         assert!(!problem.action.is_empty());
-        assert!(!super::translate_errors::problem_aria(language, &problem).is_empty());
+        assert!(!crate::report_problem::aria_label(language, &problem).is_empty());
     }
 }
 

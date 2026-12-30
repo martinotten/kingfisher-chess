@@ -132,7 +132,6 @@
   "analysis.state.off": "Aus",
   "analysis.state.thinking": "Denkt",
   "analysis.view.label": "Analyse",
-  "analysis.problem.aria": "{message} {action}",
   "common.disabled": "Deaktiviert",
   "edit.error.unknown_node": "Der Zug ist nicht mehr in der Partie.",
   "edit.error.root": "Die Startstellung kann nicht gelöscht werden.",
@@ -154,7 +153,6 @@
   "edit.error.fen_checks": "Verbleibende Prüfungen sind im Standardschach nicht erlaubt.",
   "edit.error.fen_halfmove": "Die Halbzugzählung muss eine Zahl sein.",
   "edit.error.fen_fullmoves": "Die Zugnummer muss eine Zahl sein.",
-  "edit.error.aria": "{message} {action}",
   "edit.error.action.choose_move": "Wähle einen anderen Zug.",
   "edit.error.action.retry": "Versuche es erneut.",
   "edit.error.action.tag_name": "Verwende Buchstaben, Ziffern und Unterstriche.",
@@ -165,5 +163,6 @@
   "edit.command.variation_start": "Anfang der Variante",
   "edit.command.variation_end": "Ende der Variante",
   "edit.command.previous_branching": "Vorheriger Verzweigungspunkt",
-  "edit.command.next_branching": "Nächster Verzweigungspunkt"
+  "edit.command.next_branching": "Nächster Verzweigungspunkt",
+  "problem.aria": "{message} {action}"
 }
