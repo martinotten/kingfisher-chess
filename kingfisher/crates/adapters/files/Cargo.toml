@@ -13,7 +13,9 @@ workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+same-file.workspace = true
 thiserror.workspace = true
+trash.workspace = true
 kingfisher-app.workspace = true
 kingfisher-domain.workspace = true
 
