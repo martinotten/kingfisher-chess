@@ -104,7 +104,8 @@ impl AnalysisView {
         match next {
             Some(next) => self.receive_snapshot(next, cx),
             None => {
-                if self.displayed.take().is_some() | self.pending.take().is_some() {
+                self.pending = None;
+                if self.displayed.take().is_some() {
                     cx.notify();
                 }
             }
@@ -145,7 +146,11 @@ impl AnalysisView {
     }
 
     fn receive_snapshot(&mut self, next: AnalysisSnapshot, cx: &mut Context<Self>) {
-        if self.displayed.as_ref() == Some(&next) || self.pending.as_ref() == Some(&next) {
+        if self.displayed.as_ref() == Some(&next) {
+            self.pending = None;
+            return;
+        }
+        if self.pending.as_ref() == Some(&next) {
             return;
         }
         if self.cooldown {

@@ -511,6 +511,77 @@ async fn updates_are_throttled_and_unchanged_state_does_nothing(cx: &mut TestApp
     );
 }
 
+fn snapshot_variants() -> (AnalysisSnapshot, AnalysisSnapshot, AnalysisSnapshot) {
+    let start = start();
+    let a = AnalysisSnapshot {
+        position: start.clone(),
+        allowed: true,
+        engines: vec![ready_engine(&start)],
+    };
+    let mut b = a.clone();
+    b.allowed = false;
+    let c = AnalysisSnapshot {
+        position: start,
+        allowed: true,
+        engines: Vec::new(),
+    };
+    (a, b, c)
+}
+
+#[gpui::test]
+async fn stale_pending_snapshot_is_dropped_when_latest_matches_displayed(cx: &mut TestAppContext) {
+    let (a, b, c) = snapshot_variants();
+    let (fixture, visual) = open(cx, a);
+    fixture.view.update(visual, |view, cx| {
+        view.receive_snapshot(c.clone(), cx);
+        view.receive_snapshot(b.clone(), cx);
+        view.receive_snapshot(c.clone(), cx);
+    });
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.pending.is_none())
+    );
+    visual.executor().advance_clock(UPDATE_INTERVAL);
+    visual.run_until_parked();
+    assert_eq!(draws(&fixture, visual), 1);
+    assert_eq!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.snapshot().cloned()),
+        Some(c)
+    );
+}
+
+#[gpui::test]
+async fn missing_tab_clears_pending_snapshot(cx: &mut TestAppContext) {
+    let (a, b, c) = snapshot_variants();
+    let (fixture, visual) = open(cx, a);
+    fixture.view.update(visual, |view, cx| {
+        view.receive_snapshot(c, cx);
+        view.receive_snapshot(b, cx);
+    });
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.pending.is_some())
+    );
+    fixture.gone.set(true);
+    fixture.view.update(visual, |view, cx| view.refresh(cx));
+    visual.executor().advance_clock(UPDATE_INTERVAL);
+    visual.run_until_parked();
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.snapshot().is_none())
+    );
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.pending.is_none())
+    );
+}
+
 fn draws(fixture: &Fixture, visual: &mut VisualTestContext) -> u64 {
     fixture.view.read_with(visual, |view, _| view.draws)
 }
