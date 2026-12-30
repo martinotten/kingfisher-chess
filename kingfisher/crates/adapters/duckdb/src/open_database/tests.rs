@@ -302,6 +302,42 @@ fn a_newer_format_still_opens_in_a_read_only_folder() {
 }
 
 #[test]
+fn a_database_with_flipped_bytes_is_not_reported_as_locked() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("flipped.duckdb");
+    make_database(&path, "Title", "Description");
+    let mut bytes = fs::read(&path).unwrap();
+    let start = 4096.min(bytes.len().saturating_sub(1));
+    let end = (start + 4096).min(bytes.len());
+    for byte in &mut bytes[start..end] {
+        *byte ^= 0x5a;
+    }
+    fs::write(&path, bytes).unwrap();
+    let result = open_database(&path);
+    match result {
+        Ok(_) => panic!("flipped database opened"),
+        Err(error) => {
+            assert!(!matches!(error, OpenError::Locked(_)), "{error:?}");
+            assert!(
+                matches!(error, OpenError::NotADatabase(_) | OpenError::Failed(_)),
+                "{error:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_message_mentioning_a_block_is_not_a_lock() {
+    let path = Path::new("/tmp/x.duckdb");
+    let result = map_engine_error(path, "failed to read block 42: checksum mismatch");
+    assert!(!matches!(result, OpenError::Locked(_)));
+    assert!(matches!(
+        result,
+        OpenError::NotADatabase(_) | OpenError::Failed(_)
+    ));
+}
+
+#[test]
 fn io_error_messages_map_to_distinct_variants() {
     let path = Path::new("/tmp/x.duckdb");
     let cases: [(&std::io::Error, OpenError); 6] = [

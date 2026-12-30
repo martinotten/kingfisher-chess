@@ -100,12 +100,20 @@ pub(crate) fn is_permission(kind: io::ErrorKind, raw: Option<i32>) -> bool {
 /// Classifies an error message returned by the DuckDB engine.
 pub(crate) fn map_engine_error(path: &Path, message: &str) -> OpenError {
     let lowered = message.to_ascii_lowercase();
-    if lowered.contains("lock") {
+    if lowered.contains("could not set lock")
+        || lowered.contains("cannot set lock")
+        || lowered.contains("lock is held")
+        || lowered.contains("conflicting lock")
+        || lowered.contains("database is locked")
+    {
         return OpenError::Locked(path.to_path_buf());
     }
     if lowered.contains("not a valid duckdb")
         || lowered.contains("could not read enough bytes")
         || lowered.contains("corrupt")
+        || lowered.contains("checksum")
+        || lowered.contains("failed to read block")
+        || lowered.contains("could not read block")
     {
         return OpenError::NotADatabase(path.to_path_buf());
     }
