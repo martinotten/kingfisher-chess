@@ -183,7 +183,7 @@ impl PracticeOpeningsView {
 
     fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = Theme::current(cx);
-        self.stage_board(window, cx);
+        self.stage_board(cx);
         let Some(state) = self.state.as_ref() else {
             let language = Language::current(cx);
             return div()

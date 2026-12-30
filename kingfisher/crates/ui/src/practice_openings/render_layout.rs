@@ -47,15 +47,12 @@ impl PracticeOpeningsView {
             .update(cx, |board, cx| board.set_state(board_state, cx));
     }
 
-    pub(super) fn stage_board(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let viewport = window.viewport_size();
-        let own = *self.bounds.borrow();
-        let width = own.map_or(f32::from(viewport.width), |bounds| {
-            f32::from(bounds.size.width)
-        });
-        let height = own.map_or(f32::from(viewport.height), |bounds| {
-            f32::from(bounds.size.height)
-        });
+    pub(super) fn stage_board(&mut self, cx: &mut Context<Self>) {
+        let Some(own) = *self.bounds.borrow() else {
+            return;
+        };
+        let width = f32::from(own.size.width);
+        let height = f32::from(own.size.height);
         let outer = 32.0;
         let side = if width < STACK_BREAKPOINT {
             let by_width = (width - outer).max(160.0);
@@ -72,12 +69,10 @@ impl PracticeOpeningsView {
         }
     }
 
-    pub(super) fn view_width(&self, window: &Window) -> f32 {
+    pub(super) fn view_width(&self) -> f32 {
         self.bounds
             .borrow()
-            .map_or(f32::from(window.viewport_size().width), |bounds| {
-                f32::from(bounds.size.width)
-            })
+            .map_or(0.0, |bounds| f32::from(bounds.size.width))
     }
 
     pub(super) fn board_element(&self) -> Entity<EnterMoveView> {

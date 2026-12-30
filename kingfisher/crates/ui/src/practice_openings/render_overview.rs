@@ -11,12 +11,12 @@ impl PracticeOpeningsView {
     pub(super) fn render_overview(
         &self,
         state: &PracticeViewState,
-        window: &Window,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let narrow = self.view_width(window) < 700.0;
+        let narrow = self.view_width() < 700.0;
         let controls = self.render_overview_controls(state, language, cx);
         let stats = self.render_stats(state, narrow, cx);
         let lists = self.render_lists(narrow, cx);

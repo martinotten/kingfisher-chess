@@ -14,11 +14,11 @@ impl PracticeOpeningsView {
     pub(super) fn render_training(
         &self,
         training: &PracticeTraining,
-        window: &Window,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
-        let narrow = self.view_width(window) < 700.0;
+        let narrow = self.view_width() < 700.0;
         let board = div()
             .id("practice-board-column")
             .debug_selector(|| "practice-board-column".to_owned())

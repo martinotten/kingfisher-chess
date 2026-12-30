@@ -62,8 +62,20 @@ pub(super) struct InFlightSave {
 }
 
 impl PracticeFlow {
-    /// Takes the next progress write when no other write is running.
+    /// Takes the next progress write when a save is due and no write is running.
     pub fn take_save_request(&mut self) -> Option<PracticeSaveRequest> {
+        if !matches!(self.view.save, PracticeSaveState::Saving) {
+            return None;
+        }
+        self.build_save_request()
+    }
+
+    /// Takes one explicit save attempt for closing a tab or the window.
+    pub fn take_closing_save_request(&mut self) -> Option<PracticeSaveRequest> {
+        self.build_save_request()
+    }
+
+    fn build_save_request(&mut self) -> Option<PracticeSaveRequest> {
         if self.in_flight.is_some() || !self.unsaved {
             return None;
         }

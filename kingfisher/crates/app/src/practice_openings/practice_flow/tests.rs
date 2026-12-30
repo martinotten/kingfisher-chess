@@ -30,6 +30,7 @@ struct TestStore {
     loaded: Mutex<ColourProgress>,
     saved: Mutex<Vec<(Color, RepertoireProgress)>>,
     failures: AtomicUsize,
+    always_fail: std::sync::atomic::AtomicBool,
     read_failures: AtomicUsize,
     notice: Option<PracticeNotice>,
 }
@@ -63,6 +64,7 @@ impl TestStore {
             loaded: Mutex::new(ColourProgress::default()),
             saved: Mutex::new(Vec::new()),
             failures: AtomicUsize::new(0),
+            always_fail: std::sync::atomic::AtomicBool::new(false),
             read_failures: AtomicUsize::new(0),
             notice: None,
         }
@@ -70,6 +72,10 @@ impl TestStore {
 
     fn fail_next(&self) {
         self.failures.store(1, Ordering::SeqCst);
+    }
+
+    fn fail_always(&self) {
+        self.always_fail.store(true, Ordering::SeqCst);
     }
 
     fn fail_next_read(&self) {
@@ -120,8 +126,10 @@ impl PracticeStore for TestStore {
         progress: &RepertoireProgress,
     ) -> Result<(), PracticeError> {
         let failures = self.failures.load(Ordering::SeqCst);
-        if failures > 0 {
-            self.failures.store(failures - 1, Ordering::SeqCst);
+        if self.always_fail.load(Ordering::SeqCst) || failures > 0 {
+            if failures > 0 {
+                self.failures.store(failures - 1, Ordering::SeqCst);
+            }
             return Err(PracticeError::Write {
                 path: repertoire.path.to_path_buf(),
                 source: io::Error::other("disk full"),
@@ -162,6 +170,18 @@ fn training(flow: &mut PracticeFlow) -> PracticeTraining {
 
 fn card(flow: &mut PracticeFlow) -> CardView {
     training(flow).card.expect("card")
+}
+
+fn after_e4_e5() -> Chess {
+    let mut position = Chess::default();
+    for san in ["e4", "e5"] {
+        let next = position
+            .clone()
+            .play(played(&position, san))
+            .expect("legal move");
+        position = next;
+    }
+    position
 }
 
 fn played(position: &Chess, san: &str) -> Move {
@@ -485,56 +505,81 @@ fn progress_changed_during_a_save_keeps_saving_and_writes_latest_next() {
 }
 
 #[test]
-fn failed_write_keeps_unsaved_progress_and_allows_a_last_request_without_retry() {
+fn pumping_requests_after_failure_stops_after_one_write() {
     let store = TestStore::new(PGN);
-    store.fail_next();
+    store.fail_always();
     let mut flow = open_flow(&store, Color::White);
-    assert!(!flow.has_unsaved());
     flow.apply(PracticeAction::StartSession, at(0)).unwrap();
     answer(&mut flow, "e4");
-    let first = flow.take_save_request().unwrap();
-    let failed = first.run(&store);
-    flow.take_save_result(failed);
+    let mut writes = 0;
+    while let Some(request) = flow.take_save_request() {
+        writes += 1;
+        assert!(writes <= 1, "save route looped after a failed write");
+        let result = request.run(&store);
+        flow.take_save_result(result);
+    }
+    assert_eq!(writes, 1);
     assert!(matches!(
         snapshot(&mut flow).save,
         PracticeSaveState::Failed(_)
     ));
     assert!(flow.has_unsaved());
+    assert!(flow.take_save_request().is_none());
+}
 
-    let retry = flow
-        .take_save_request()
-        .expect("last request after failure");
+#[test]
+fn retry_new_progress_and_closing_attempt_reopen_saves_after_failure() {
+    let store = TestStore::new(PGN);
+    store.fail_always();
+    let mut flow = open_flow(&store, Color::White);
+    flow.apply(PracticeAction::StartSession, at(0)).unwrap();
+    answer(&mut flow, "e4");
+    let first = flow.take_save_request().unwrap();
+    let failed = first.run(&store);
+    flow.take_save_result(failed);
+    assert!(flow.take_save_request().is_none());
+
+    flow.apply(PracticeAction::RetrySave, at(0)).unwrap();
+    let retry = flow.take_save_request().expect("explicit retry request");
     assert_eq!(retry.order(), 2);
-    let result = retry.run(&store);
+    let failed = retry.run(&store);
+    flow.take_save_result(failed);
+    assert!(flow.take_save_request().is_none());
+
+    flow.apply(PracticeAction::Next, at(0)).unwrap();
+    answer(&mut flow, "Nf3");
+    let newer = flow.take_save_request().expect("new progress saves");
+    assert_eq!(newer.order(), 3);
+    let failed = newer.run(&store);
+    flow.take_save_result(failed);
+    assert!(flow.take_save_request().is_none());
+
+    let closing = flow
+        .take_closing_save_request()
+        .expect("closing attempt after failure");
+    assert_eq!(closing.order(), 4);
+    let failed = closing.run(&store);
+    flow.take_save_result(failed);
+    assert!(flow.has_unsaved());
+}
+
+#[test]
+fn closing_attempt_writes_unsaved_progress_after_failed_save() {
+    let store = TestStore::new(PGN);
+    store.fail_next();
+    let mut flow = open_flow(&store, Color::White);
+    flow.apply(PracticeAction::StartSession, at(0)).unwrap();
+    answer(&mut flow, "e4");
+    let first = flow.take_save_request().unwrap();
+    let failed = first.run(&store);
+    flow.take_save_result(failed);
+    assert!(flow.take_save_request().is_none());
+    let closing = flow.take_closing_save_request().expect("closing attempt");
+    assert_eq!(closing.order(), 2);
+    let result = closing.run(&store);
     flow.take_save_result(result);
     assert!(matches!(snapshot(&mut flow).save, PracticeSaveState::Saved));
     assert!(!flow.has_unsaved());
-    assert_eq!(store.writes(), 1);
-
-    let other_store = TestStore::new(PGN);
-    other_store.fail_next();
-    let mut other = open_flow(&other_store, Color::White);
-    other.apply(PracticeAction::StartSession, at(0)).unwrap();
-    answer(&mut other, "e4");
-    let first = other.take_save_request().unwrap();
-    let failed = first.run(&other_store);
-    other.take_save_result(failed);
-    assert!(other.has_unsaved());
-    other.apply(PracticeAction::RetrySave, at(0)).unwrap();
-    assert!(matches!(
-        snapshot(&mut other).save,
-        PracticeSaveState::Saving
-    ));
-    let retry = other.take_save_request().expect("retry request");
-    assert_eq!(retry.order(), 2);
-    let result = retry.run(&other_store);
-    other.take_save_result(result);
-    assert!(matches!(
-        snapshot(&mut other).save,
-        PracticeSaveState::Saved
-    ));
-    assert!(!other.has_unsaved());
-    assert_eq!(other_store.writes(), 1);
 }
 
 #[test]
@@ -728,21 +773,90 @@ fn colour_open_keeps_old_colour_on_failure_and_ignores_stale_results() {
     assert!(flow.take_open_result(mismatched, at(2)).is_ok());
     flow.apply(PracticeAction::SetColor(Color::White), at(2))
         .unwrap();
+    let returned = snapshot(&mut flow);
+    assert_eq!(returned.color, Color::White);
+    assert!(matches!(returned.screen, PracticeScreen::Overview));
     let stale = request.run(&store);
     flow.take_open_result(stale, at(2)).unwrap();
-    let still_loading = snapshot(&mut flow);
-    assert_eq!(still_loading.color, Color::White);
-    assert!(matches!(
-        still_loading.screen,
-        PracticeScreen::Loading(Color::White)
-    ));
-    let current = flow.take_open_request(at(2)).expect("white open");
+    let still_open = snapshot(&mut flow);
+    assert_eq!(still_open.color, Color::White);
+    assert!(matches!(still_open.screen, PracticeScreen::Overview));
+    flow.apply(PracticeAction::SetColor(Color::Black), at(2))
+        .unwrap();
+    let current = flow.take_open_request(at(2)).expect("new black open");
     assert_eq!(current.order(), stale_order + 1);
     let result = current.run(&store);
     flow.take_open_result(result, at(2)).unwrap();
     let done = snapshot(&mut flow);
-    assert_eq!(done.color, Color::White);
+    assert_eq!(done.color, Color::Black);
     assert!(matches!(done.screen, PracticeScreen::Overview));
+}
+
+#[test]
+fn loading_colour_ignores_every_action_but_colour() {
+    let store = TestStore::new(PGN);
+    let mut flow = open_flow(&store, Color::White);
+    flow.apply(PracticeAction::StartSession, at(0)).unwrap();
+    answer(&mut flow, "e4");
+    flow.apply(PracticeAction::Next, at(0)).unwrap();
+    let second = card(&mut flow).key;
+    let progress_before = flow.progress().clone();
+    flow.apply(PracticeAction::SetColor(Color::Black), at(1))
+        .unwrap();
+    let position = after_e4_e5();
+    let move_now = played(&position, "Nf3");
+    for action in [
+        PracticeAction::SetMode(SessionMode::WholeLines),
+        PracticeAction::StartSession,
+        PracticeAction::RevealHint,
+        PracticeAction::ShowAnswer,
+        PracticeAction::Answer(move_now),
+        PracticeAction::Next,
+        PracticeAction::BackToOverview,
+        PracticeAction::RetrySave,
+    ] {
+        flow.apply(action, at(1)).unwrap();
+    }
+    let state = snapshot(&mut flow);
+    assert!(matches!(
+        state.screen,
+        PracticeScreen::Loading(Color::Black)
+    ));
+    assert_eq!(state.mode, SessionMode::SinglePositions);
+    assert_eq!(flow.progress(), &progress_before);
+    assert!(flow.take_save_request().is_some());
+
+    flow.apply(PracticeAction::SetColor(Color::White), at(1))
+        .unwrap();
+    let restored = snapshot(&mut flow);
+    assert_eq!(restored.color, Color::White);
+    match restored.screen {
+        PracticeScreen::Training(training) => {
+            assert_eq!(training.card.expect("card").key, second);
+            assert_eq!(training.totals.correct, 1);
+        }
+        other => panic!("expected old training, got {other:?}"),
+    }
+}
+
+#[test]
+fn choosing_open_colour_while_loading_returns_without_reopening() {
+    let store = TestStore::new(PGN);
+    let mut flow = open_flow(&store, Color::White);
+    flow.apply(PracticeAction::SetColor(Color::Black), at(1))
+        .unwrap();
+    let request = flow.take_open_request(at(1)).expect("black open");
+    flow.apply(PracticeAction::SetColor(Color::White), at(1))
+        .unwrap();
+    let returned = snapshot(&mut flow);
+    assert_eq!(returned.color, Color::White);
+    assert!(matches!(returned.screen, PracticeScreen::Overview));
+    assert!(flow.take_open_request(at(1)).is_none());
+    let stale = request.run(&store);
+    flow.take_open_result(stale, at(1)).unwrap();
+    let after = snapshot(&mut flow);
+    assert_eq!(after.color, Color::White);
+    assert!(matches!(after.screen, PracticeScreen::Overview));
 }
 
 #[test]

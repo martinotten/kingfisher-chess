@@ -229,6 +229,12 @@ impl PracticeFlow {
         action: PracticeAction,
         now: PracticeTime,
     ) -> Result<(), PracticeError> {
+        if matches!(self.view.screen, PracticeScreen::Loading(_)) {
+            if let PracticeAction::SetColor(color) = action {
+                self.change_color(color);
+            }
+            return Ok(());
+        }
         match action {
             PracticeAction::SetColor(color) => self.change_color(color),
             PracticeAction::SetMode(mode) => self.view.mode = mode,

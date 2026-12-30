@@ -131,11 +131,15 @@ impl PracticeFlow {
 
     pub(super) fn change_color(&mut self, color: Color) {
         let already_loading = matches!(self.view.screen, PracticeScreen::Loading(_));
-        if let Some(target) = &self.desired_open {
-            if target.color == color {
-                return;
+        if color == self.opened.repertoire.color() {
+            if already_loading {
+                self.restore_previous();
             }
-        } else if color == self.opened.repertoire.color() {
+            return;
+        }
+        if let Some(target) = &self.desired_open
+            && target.color == color
+        {
             return;
         }
         if !already_loading {
