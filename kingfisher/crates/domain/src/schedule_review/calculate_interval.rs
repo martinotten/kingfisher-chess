@@ -186,6 +186,39 @@ mod tests {
     use crate::schedule_review::{CardState, Days, new_card};
 
     #[test]
+    fn fuzz_fraction_is_a_stable_hash_of_card_and_review_count() {
+        let new = new_card(Timestamp(1_768_478_400_000));
+        assert!((fuzz_fraction(&new, 1) - 0.916_533_073_974_460_9).abs() < 1e-15);
+        let card = ReviewCard {
+            due: Timestamp(1_768_478_400_000),
+            stability: 10.0,
+            difficulty: 5.0,
+            elapsed_days: Days(0),
+            scheduled_days: Days(0),
+            reps: 2,
+            lapses: 0,
+            state: CardState::Review,
+            last_review: None,
+        };
+        assert!((fuzz_fraction(&card, 3) - 0.027_694_321_651_303_59).abs() < 1e-15);
+    }
+
+    #[test]
+    fn fuzzing_is_skipped_when_disabled_or_short() {
+        let card = new_card(Timestamp(0));
+        let frame = ReviewContext {
+            card: &card,
+            review_number: 1,
+            elapsed: Days(0),
+        };
+        let plain = Scheduler::new(ReviewParameters::default());
+        assert_eq!(plain.apply_fuzz(Days(10), &frame), Days(10));
+        let fuzzed = Scheduler::new(ReviewParameters::app_defaults());
+        assert_eq!(fuzzed.apply_fuzz(Days(2), &frame), Days(2));
+        assert!(fuzzed.apply_fuzz(Days(3), &frame).0 >= 2);
+    }
+
+    #[test]
     fn fuzzing_stays_inside_the_fuzz_range() {
         let scheduler = Scheduler::new(ReviewParameters::app_defaults());
         let card = ReviewCard {

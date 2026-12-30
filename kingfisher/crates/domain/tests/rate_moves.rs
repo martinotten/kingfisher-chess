@@ -64,6 +64,9 @@ fn win_chance_matches_the_logistic_curve() {
     assert_eq!(WinChance::from_percent(150.0).unwrap().value(), 100.0);
     assert_eq!(WinChance::from_percent(-10.0).unwrap().value(), 0.0);
     assert_eq!(WinChance::from_percent(f64::NAN), None);
+    assert_eq!(Centipawns::new(f64::NAN), None);
+    assert_eq!(Centipawns::new(f64::INFINITY), None);
+    assert_eq!(Centipawns::new(5.0).unwrap().value(), 5.0);
 }
 
 #[test]
@@ -498,6 +501,29 @@ fn mate_zero_counts_for_the_mating_side_in_game_rating() {
     let rating = rate_game(&moves, INITIAL_EVAL);
     assert_eq!(rating.white_centipawn_loss, Some(cp(0.0)));
     assert_eq!(rating.white_accuracy.unwrap().value(), 100.0);
+}
+
+#[test]
+fn accuracy_cards_require_positive_accuracy_for_both_sides() {
+    let white_zero = GameRating {
+        white_accuracy: Some(Accuracy::from_percent(0.0).unwrap()),
+        black_accuracy: Some(Accuracy::from_percent(50.0).unwrap()),
+        ..GameRating::default()
+    };
+    assert!(!white_zero.shows_accuracy_cards());
+    let black_zero = GameRating {
+        white_accuracy: Some(Accuracy::from_percent(50.0).unwrap()),
+        black_accuracy: Some(Accuracy::from_percent(0.0).unwrap()),
+        ..GameRating::default()
+    };
+    assert!(!black_zero.shows_accuracy_cards());
+    assert!(!GameRating::default().shows_accuracy_cards());
+    let positive = GameRating {
+        white_accuracy: Some(Accuracy::from_percent(1.0).unwrap()),
+        black_accuracy: Some(Accuracy::from_percent(1.0).unwrap()),
+        ..GameRating::default()
+    };
+    assert!(positive.shows_accuracy_cards());
 }
 
 #[test]
@@ -983,6 +1009,14 @@ fn wdl_series_plots_supplied_expectations_and_ignores_zeros() {
     second.wdl = None;
     let zeros = build_chart_series(&[first, second], ChartMode::Wdl);
     assert!(!zeros.is_wdl_available());
+    let mut only_loss = RatedMove::new(Color::White, None);
+    only_loss.wdl = Some(Wdl {
+        win: 0,
+        draw: 0,
+        loss: 1,
+    });
+    let single = build_chart_series(&[only_loss], ChartMode::Wdl);
+    assert!(single.is_wdl_available());
     assert_eq!(ChartMode::default(), ChartMode::Cp);
 }
 

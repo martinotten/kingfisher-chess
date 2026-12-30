@@ -196,6 +196,63 @@ fn default_new_card_schedule_and_no_fuzz_intervals() {
 }
 
 #[test]
+fn new_card_delays_use_learning_minutes_and_easy_days() {
+    let scheduler = Scheduler::default();
+    let start = Timestamp(1_768_478_400_000);
+    let choices = scheduler.schedule(&new_card(start), start);
+    assert_eq!(choices.again.card.due, Timestamp(start.0 + 60_000));
+    assert_eq!(choices.hard.card.due, Timestamp(start.0 + 5 * 60_000));
+    assert_eq!(choices.good.card.due, Timestamp(start.0 + 10 * 60_000));
+    assert_eq!(choices.easy.card.due, Timestamp(start.0 + 11 * 86_400_000));
+}
+
+#[test]
+fn learning_reviews_use_minutes_for_again_and_hard_and_days_for_good() {
+    let scheduler = Scheduler::default();
+    let start = Timestamp(1_768_478_400_000);
+    let learning = scheduler.schedule(&new_card(start), start).good.card;
+    let next = Timestamp(start.0 + 600_000);
+    let again = scheduler.schedule_grade(&learning, next, ReviewGrade::Again);
+    assert_eq!(again.card.scheduled_days, Days(0));
+    assert_eq!(again.card.due, Timestamp(start.0 + 600_000 + 5 * 60_000));
+    let good = scheduler.schedule_grade(&learning, next, ReviewGrade::Good);
+    assert_eq!(good.card.scheduled_days, Days(4));
+    assert_eq!(good.card.due, Timestamp(start.0 + 600_000 + 4 * 86_400_000));
+    let hard = scheduler.schedule_grade(&learning, next, ReviewGrade::Hard);
+    assert_eq!(hard.card.scheduled_days, Days(0));
+    assert_eq!(hard.card.due, Timestamp(start.0 + 600_000 + 10 * 60_000));
+}
+
+#[test]
+fn review_hard_interval_uses_days_when_positive() {
+    let scheduler = Scheduler::default();
+    let start = Timestamp(1_768_478_400_000);
+    let card = ReviewCard {
+        due: start,
+        stability: 10.0,
+        difficulty: 5.0,
+        elapsed_days: Days(5),
+        scheduled_days: Days(10),
+        reps: 2,
+        lapses: 0,
+        state: CardState::Review,
+        last_review: Some(Timestamp(start.0 - 5 * 86_400_000)),
+    };
+    let choices = scheduler.schedule(&card, start);
+    assert_eq!(choices.again.card.due, Timestamp(start.0 + 5 * 60_000));
+    assert_eq!(choices.again.card.scheduled_days, Days(0));
+    for item in [&choices.hard, &choices.good, &choices.easy] {
+        assert!(item.card.scheduled_days >= Days(1));
+        assert_eq!(
+            item.card.due,
+            Timestamp(start.0 + item.card.scheduled_days.0 * 86_400_000)
+        );
+    }
+    assert!(choices.hard.card.scheduled_days < choices.good.card.scheduled_days);
+    assert!(choices.good.card.scheduled_days < choices.easy.card.scheduled_days);
+}
+
+#[test]
 fn default_parameters_match_fsrs_defaults() {
     let parameters = ReviewParameters::default();
     assert_eq!(parameters.request_retention, 0.9);

@@ -129,6 +129,10 @@ fn win_chance(centipawns: Centipawns) -> f64 {
     calculate_win_chance(centipawns).value()
 }
 
+fn exceeds(value: f64, limit: f64) -> bool {
+    value > limit
+}
+
 /// Grades a move from the evaluations around it.
 pub fn judge_move(context: &MoveContext<'_>) -> Option<MoveQuality> {
     let mover = context.mover;
@@ -136,13 +140,13 @@ pub fn judge_move(context: &MoveContext<'_>) -> Option<MoveQuality> {
     let prev_cp = normalize_score(previous, mover)?;
     let next_cp = normalize_score(context.current, mover)?;
     let diff = win_chance(prev_cp) - win_chance(next_cp);
-    if diff > 20.0 {
+    if exceeds(diff, 20.0) {
         return Some(MoveQuality::Blunder);
     }
-    if diff > 10.0 {
+    if exceeds(diff, 10.0) {
         return Some(MoveQuality::Mistake);
     }
-    if diff > 5.0 {
+    if exceeds(diff, 5.0) {
         return Some(MoveQuality::Dubious);
     }
     praise(context, next_cp)
@@ -154,20 +158,35 @@ fn praise(context: &MoveContext<'_>, next_cp: Centipawns) -> Option<MoveQuality>
     let best_cp = normalize_score(best.score, mover)?;
     let fallback_cp = normalize_score(fallback.score, mover)?;
     let best_gap = win_chance(best_cp) - win_chance(fallback_cp);
-    let is_best = best_gap > 10.0 && best.san == context.played_san;
+    let is_best = exceeds(best_gap, 10.0) && best.san == context.played_san;
     if !is_best {
-        return (context.sacrifice && next_cp.value() > -200.0).then_some(MoveQuality::Interesting);
+        return (context.sacrifice && exceeds(next_cp.value(), -200.0))
+            .then_some(MoveQuality::Interesting);
     }
     if context.sacrifice {
         return Some(MoveQuality::Brilliant);
     }
     let earlier = context.two_moves_ago.unwrap_or(Score::Centipawns(0));
     let earlier_cp = normalize_score(earlier, mover)?;
-    (win_chance(best_cp) - win_chance(earlier_cp) > 5.0).then_some(MoveQuality::Good)
+    exceeds(win_chance(best_cp) - win_chance(earlier_cp), 5.0).then_some(MoveQuality::Good)
 }
 
 fn candidate_pair<'a>(
     candidates: &'a [RankedMove<'a>],
 ) -> Option<(&'a RankedMove<'a>, &'a RankedMove<'a>)> {
     Some((candidates.first()?, candidates.get(1)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exceeds;
+
+    #[test]
+    fn exceeding_a_threshold_is_strict() {
+        assert!(!exceeds(20.0, 20.0));
+        assert!(exceeds(20.001, 20.0));
+        assert!(!exceeds(5.0, 5.0));
+        assert!(!exceeds(-200.0, -200.0));
+        assert!(exceeds(-199.0, -200.0));
+    }
 }

@@ -216,8 +216,5 @@ pub fn gradient_offset(points: &[ChartPoint]) -> f64 {
     if data_max <= 0.0 {
         return 0.0;
     }
-    if data_min >= 0.0 {
-        return 1.0;
-    }
-    data_max / (data_max - data_min)
+    data_max / (data_max - data_min.min(0.0))
 }
