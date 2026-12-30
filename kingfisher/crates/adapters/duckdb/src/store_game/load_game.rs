@@ -52,7 +52,7 @@ fn decode_parts(
     movetext: Option<&str>,
     outcome: Outcome,
 ) -> Result<String, StoreError> {
-    let header = encode_tags::format_tag_header(tags);
+    let header = kingfisher_domain::write_pgn::format_tag_header(tags);
     match movetext {
         Some(text) => Ok(format!("{header}{text}")),
         None => build_plain_pgn(&header, moves, outcome),

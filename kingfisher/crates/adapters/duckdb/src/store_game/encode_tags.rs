@@ -32,36 +32,6 @@ pub(crate) fn decode_tags_inner(bytes: &[u8]) -> Result<Vec<Tag>, StoreError> {
     }
 }
 
-/// Formats tags as the PGN header, including the blank separator line.
-pub(crate) fn format_tag_header(tags: &[Tag]) -> String {
-    let mut out = String::new();
-    for tag in tags {
-        out.push('[');
-        out.push_str(&tag.name);
-        out.push_str(" \"");
-        escape_tag_value(&mut out, &tag.value);
-        out.push_str("\"]\n");
-    }
-    if !tags.is_empty() {
-        out.push('\n');
-    }
-    out
-}
-
-fn escape_tag_value(out: &mut String, value: &str) {
-    for ch in value.chars() {
-        match ch {
-            '\\' | '"' => {
-                out.push('\\');
-                out.push(ch);
-            }
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            _ => out.push(ch),
-        }
-    }
-}
-
 fn push_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
     push_len(out, bytes.len());
     out.extend_from_slice(bytes);

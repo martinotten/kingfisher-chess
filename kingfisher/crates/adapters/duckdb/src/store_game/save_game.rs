@@ -2,13 +2,12 @@
 
 use std::collections::HashSet;
 
-use kingfisher_domain::game_tree::{
-    GameTree, INITIAL_FEN, Node, NodeId, Outcome, StartPosition, Step,
-};
-use kingfisher_domain::write_pgn::{PgnOptions, write_pgn};
+use kingfisher_domain::game_tree::{GameTree, Node, NodeId, Outcome, Step};
+use kingfisher_domain::parse_pgn::start_from_tags;
+use kingfisher_domain::write_pgn::{PgnOptions, format_tree_header, write_pgn};
 use sha2::{Digest, Sha256};
 use shakmaty::zobrist::Zobrist64;
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Position};
+use shakmaty::{Chess, EnPassantMode, Position};
 
 use super::describe_game::{NO_MOVE_BYTE, StoredGame, StoredPosition};
 use super::encode_tags;
@@ -24,7 +23,7 @@ pub fn encode_parsed_tree(tree: &GameTree) -> Result<StoredGame, StoreError> {
     let movetext = if is_plain(tree) {
         None
     } else {
-        Some(extract_movetext(tree)?)
+        Some(extract_movetext(tree))
     };
     let blob = encode_tags::encode_tags(tree.tags());
     let outcome = tree.outcome();
@@ -107,33 +106,7 @@ fn is_plain(tree: &GameTree) -> bool {
 }
 
 fn start_is_readable(tree: &GameTree) -> bool {
-    let variant = tag_value(tree.tags(), "Variant");
-    let mode = match variant.map(|value| value.trim().to_ascii_lowercase()) {
-        None => None,
-        Some(name) if is_chess960_name(&name) => Some(CastlingMode::Chess960),
-        Some(name) if matches!(name.as_str(), "" | "standard" | "chess") => None,
-        Some(_) => return false,
-    };
-    let fen = tag_value(tree.tags(), "FEN");
-    match (fen, mode) {
-        (Some(fen), Some(mode)) => StartPosition::from_fen_with_mode(fen, mode).is_ok(),
-        (Some(fen), None) => StartPosition::from_fen(fen).is_ok(),
-        (None, Some(mode)) => StartPosition::from_fen_with_mode(INITIAL_FEN, mode).is_ok(),
-        (None, None) => true,
-    }
-}
-
-fn is_chess960_name(name: &str) -> bool {
-    matches!(
-        name,
-        "chess960" | "fischerandom" | "fischerrandom" | "fischer random" | "fischer-random"
-    )
-}
-
-fn tag_value<'a>(tags: &'a [kingfisher_domain::game_tree::Tag], name: &str) -> Option<&'a str> {
-    tags.iter()
-        .find(|tag| tag.name == name)
-        .map(|tag| tag.value.as_str())
+    start_from_tags(tree.tags()).is_some()
 }
 
 fn node_is_plain(node: &Node) -> bool {
@@ -144,12 +117,16 @@ fn node_is_plain(node: &Node) -> bool {
         && node.unread().is_empty()
 }
 
-fn extract_movetext(tree: &GameTree) -> Result<String, StoreError> {
+fn extract_movetext(tree: &GameTree) -> String {
     let full = write_pgn(tree, PgnOptions::default());
-    let header = encode_tags::format_tag_header(tree.tags());
-    full.strip_prefix(&header)
-        .map(str::to_owned)
-        .ok_or(StoreError::Damaged)
+    let header = format_tree_header(tree);
+    if let Some(text) = full.strip_prefix(&header) {
+        return text.to_owned();
+    }
+    let fallback = full
+        .find("\n\n")
+        .map_or(full.as_str(), |index| &full[index + 2..]);
+    fallback.to_owned()
 }
 
 fn fingerprint(outcome: Outcome, tags_blob: &[u8], moves: &[u8], movetext: Option<&str>) -> u64 {
