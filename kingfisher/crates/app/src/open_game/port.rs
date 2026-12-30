@@ -2,8 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::locate_game::FileStamp;
+
 use super::error::OpenGameError;
-use super::read_file::FileStamp;
 
 /// Bytes of a PGN file together with its resolved path and stamp.
 #[derive(Clone, Debug)]

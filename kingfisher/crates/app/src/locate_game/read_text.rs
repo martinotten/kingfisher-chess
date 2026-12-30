@@ -140,6 +140,10 @@ fn encode_windows_1252_char(ch: char) -> Option<u8> {
 }
 
 /// Converts all line endings in `text` to `ending`.
+pub fn normalize_line_endings(text: &str, ending: LineEnding) -> String {
+    convert_line_endings(text, ending)
+}
+
 pub(super) fn convert_line_endings(text: &str, ending: LineEnding) -> String {
     let target = ending.as_str();
     let mut output = String::with_capacity(text.len());

@@ -32,7 +32,5 @@ pub(super) fn play_step(
         PlayChoice::NewMainLine => PlayPlace::MainLine,
         PlayChoice::Overwrite => PlayPlace::Overwrite,
     };
-    editor
-        .apply(Edit::PlayPlaced { step, place })
-        .map_err(Into::into)
+    editor.apply(Edit::Play { step, place }).map_err(Into::into)
 }

@@ -20,6 +20,7 @@ pub use error::{CloseDecision, SaveGameError, SaveOutcome, SavedGame, decide_clo
 pub use port::{PlanExpectation, ReadFile, SaveFilePort, SavePlan, WrittenFile};
 pub use run_save::{SaveService, reload_game};
 pub use save_auto::{
-    AUTO_SAVE_DEBOUNCE_MS, AUTO_SAVE_KEY, AutoSave, AutoSaveEvent, AutoSaveSetting, SaveIo,
+    AUTO_SAVE_DEBOUNCE_MS, AUTO_SAVE_KEY, AutoSave, AutoSaveEvent, AutoSaveRequest, AutoSaveResult,
+    AutoSaveSetting,
 };
 pub use save_request::{ConflictPolicy, EncodingPolicy, ExistingTarget, SaveRequest, SaveTarget};

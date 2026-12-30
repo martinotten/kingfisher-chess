@@ -92,7 +92,10 @@ fn play_index(editor: &mut Editor, index: u16) {
         return;
     }
     let mv = moves[usize::from(index) % moves.len()];
-    let _applied = editor.apply(Edit::Play(Step::Move(mv)));
+    let _applied = editor.apply(Edit::Play {
+        step: Step::Move(mv),
+        place: kingfisher_domain::edit_tree::PlayPlace::Variation,
+    });
 }
 
 fn tag_name(kind: u8) -> &'static str {
@@ -110,7 +113,10 @@ fn apply_tree_op(editor: &mut Editor, op: TreeOp) {
                 .node(selected)
                 .is_some_and(|node| node.position().is_check());
             if !checked {
-                let _applied = editor.apply(Edit::Play(Step::Null));
+                let _applied = editor.apply(Edit::Play {
+                    step: Step::Null,
+                    place: kingfisher_domain::edit_tree::PlayPlace::Variation,
+                });
             }
         }
         TreeOp::Comment(text) => {
@@ -417,7 +423,10 @@ fn play_new_unused_move(
         return Err(kingfisher_domain::edit_tree::EditError::InvalidChildren);
     }
     let mv = moves[usize::from(selector) % moves.len()];
-    editor.apply(Edit::Play(Step::Move(mv)))
+    editor.apply(Edit::Play {
+        step: Step::Move(mv),
+        place: kingfisher_domain::edit_tree::PlayPlace::Variation,
+    })
 }
 
 fn apply_editor_other(
@@ -451,7 +460,10 @@ fn apply_editor_other(
             editor.apply(Edit::SetOutcome(outcome))
         }
         12 => editor.apply(Edit::ReplaceStart(start_for(cmd.a))),
-        _ => editor.apply(Edit::Play(Step::Null)),
+        _ => editor.apply(Edit::Play {
+            step: Step::Null,
+            place: kingfisher_domain::edit_tree::PlayPlace::Variation,
+        }),
     }
 }
 
@@ -535,7 +547,7 @@ proptest! {
             let position = editor.tree().node(target).unwrap().position().clone();
             let moves: Vec<Move> = position.legal_moves().iter().copied().collect();
             let mv = moves[usize::from(selector) % moves.len()];
-            let _applied = editor.apply(Edit::Play(Step::Move(mv))).unwrap();
+            let _applied = editor.apply(Edit::Play { step: Step::Move(mv), place: kingfisher_domain::edit_tree::PlayPlace::Variation }).unwrap();
         }
         let node = editor.tree().node(target).unwrap();
         prop_assert!(node.unread().is_empty());

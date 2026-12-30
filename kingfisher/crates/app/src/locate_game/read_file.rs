@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::error::OpenGameError;
+use super::error::LocateGameError;
 use super::read_text::{LineEnding, TextEncoding, decode_body, detect_line_ending};
 
 const UTF8_BOM: [u8; 3] = [0xef, 0xbb, 0xbf];
@@ -68,7 +68,7 @@ impl FileText {
     ///
     /// # Errors
     ///
-    /// Returns [`OpenGameError::Utf16`] for files starting with a UTF-16 byte
+    /// Returns [`LocateGameError::Utf16`] for files starting with a UTF-16 byte
     /// order mark. UTF-16 is refused because an in-place save must keep the
     /// file's bytes and would otherwise have to rewrite unrelated games to
     /// UTF-16.
@@ -76,9 +76,9 @@ impl FileText {
         path: &Path,
         mut bytes: Vec<u8>,
         stamp: FileStamp,
-    ) -> Result<Self, OpenGameError> {
+    ) -> Result<Self, LocateGameError> {
         if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
-            return Err(OpenGameError::Utf16(path.to_path_buf()));
+            return Err(LocateGameError::Utf16(path.to_path_buf()));
         }
         let bom = bytes.starts_with(&UTF8_BOM);
         if bom {

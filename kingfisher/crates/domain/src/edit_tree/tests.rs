@@ -346,7 +346,10 @@ mod edit_details {
         let missing = NodeId(99);
         let expected = Some(EditError::UnknownNode(NodeId(99)));
         let cases = [
-            Edit::Play(Step::Null),
+            Edit::Play {
+                step: Step::Null,
+                place: crate::edit_tree::PlayPlace::Variation,
+            },
             Edit::SetComment {
                 node: missing,
                 text: "x".into(),
@@ -361,7 +364,7 @@ mod edit_details {
             },
         ];
         for edit in cases {
-            let selected = if matches!(edit, Edit::Play(_)) {
+            let selected = if matches!(edit, Edit::Play { .. }) {
                 missing
             } else {
                 root
@@ -629,7 +632,10 @@ mod edit_details {
                 node: root,
                 glyph: Glyph(1),
             },
-            Edit::Play(bad_step),
+            Edit::Play {
+                step: bad_step,
+                place: crate::edit_tree::PlayPlace::Variation,
+            },
         ]);
         truth(result.is_err());
         same(editor.tree(), &before);
@@ -650,7 +656,15 @@ mod edit_details {
         )
         .unwrap();
         truth(matches!(planned.selection, SelectionPlan::Keep));
-        let planned = build_plan(&tree, root, Edit::Play(Step::Null)).unwrap();
+        let planned = build_plan(
+            &tree,
+            root,
+            Edit::Play {
+                step: Step::Null,
+                place: crate::edit_tree::PlayPlace::Variation,
+            },
+        )
+        .unwrap();
         truth(matches!(planned.selection, SelectionPlan::Node(NodeId(1))));
         truth(planned.created == Some(NodeId(1)));
     }

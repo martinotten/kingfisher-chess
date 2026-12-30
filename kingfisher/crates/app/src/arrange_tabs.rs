@@ -4,8 +4,11 @@ mod store_tabs;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
+
+use crate::locate_game::WriteOrder;
 use store_tabs::Tab as StoredTab;
-pub use store_tabs::{PendingGame, Tab, TabContent, TabId, TabIssue, TabTitle};
+pub use store_tabs::{PendingGame, Tab, TabContent, TabId, TabTitle};
 
 /// Maximum number of closed tabs kept for reopening.
 pub const CLOSED_LIMIT: usize = 20;
@@ -31,7 +34,6 @@ pub enum CloseOutcome {
 }
 
 struct ClosedTab {
-    title: TabTitle,
     content: TabContent,
 }
 
@@ -41,6 +43,7 @@ pub struct Tabs {
     active: Option<TabId>,
     next_id: u64,
     closed: Vec<ClosedTab>,
+    file_orders: HashMap<std::path::PathBuf, WriteOrder>,
 }
 
 impl Default for Tabs {
@@ -57,6 +60,7 @@ impl Tabs {
             active: None,
             next_id: 1,
             closed: Vec::new(),
+            file_orders: HashMap::new(),
         };
         tabs.open(TabContent::Start);
         tabs
@@ -68,9 +72,9 @@ impl Tabs {
         id
     }
 
-    fn push_tab(&mut self, content: TabContent, title: TabTitle) -> TabId {
+    fn push_tab(&mut self, content: TabContent) -> TabId {
         let id = self.next_id();
-        self.tabs.push(StoredTab { id, title, content });
+        self.tabs.push(StoredTab { id, content });
         self.active = Some(id);
         id
     }
@@ -127,8 +131,7 @@ impl Tabs {
     /// Opens `content` as its own new tab even when the same file game is
     /// already open elsewhere.
     pub fn open_new(&mut self, content: TabContent) -> TabId {
-        let title = content.title();
-        self.push_tab(content, title)
+        self.push_tab(content)
     }
 
     fn find_open_file(&self, content: &TabContent) -> Option<TabId> {
@@ -159,11 +162,38 @@ impl Tabs {
         Ok(())
     }
 
+    /// Applies a finished save to every tab of that file: the saving tab gets
+    /// the new place and save point, all other open and closed tabs of the
+    /// same path only get the new file stamp so their game keeps its place.
+    pub fn apply_saved(&mut self, tab_id: TabId, saved: &crate::locate_game::SavedUpdate) {
+        let newest = self
+            .file_orders
+            .get(&saved.place.path)
+            .is_none_or(|last| saved.order > *last);
+        if newest {
+            self.file_orders
+                .insert(saved.place.path.clone(), saved.order);
+        }
+        for tab in &mut self.tabs {
+            if tab.id == tab_id {
+                tab.content.apply_saved(saved, true);
+            } else if newest {
+                tab.content.apply_saved(saved, false);
+            }
+        }
+        if newest {
+            for closed in &mut self.closed {
+                closed.content.apply_saved(saved, false);
+            }
+        }
+    }
+
     /// Removes all tabs and closed history without reusing tab ids.
     pub fn clear(&mut self) {
         self.tabs.clear();
         self.active = None;
         self.closed.clear();
+        self.file_orders.clear();
     }
 
     /// Activates an open tab.
@@ -213,7 +243,6 @@ impl Tabs {
 
     fn remember_closed(&mut self, tab: Tab) {
         self.closed.push(ClosedTab {
-            title: tab.title,
             content: tab.content,
         });
         if self.closed.len() > CLOSED_LIMIT {
@@ -228,7 +257,7 @@ impl Tabs {
     /// Returns [`ArrangeTabsError::UnknownTab`] for a closed id.
     pub fn close(&mut self, id: TabId) -> Result<CloseOutcome, ArrangeTabsError> {
         let tab = self.tab(id).ok_or(ArrangeTabsError::UnknownTab(id))?;
-        if tab.content.is_unsaved() {
+        if tab.content.needs_decision() {
             return Ok(CloseOutcome::NeedsDecision(vec![id]));
         }
         let removed = self.remove(id)?;
@@ -259,7 +288,7 @@ impl Tabs {
         let changed: Vec<TabId> = self
             .tabs
             .iter()
-            .filter(|tab| tab.id != keep && tab.content.is_unsaved())
+            .filter(|tab| tab.id != keep && tab.content.needs_decision())
             .map(|tab| tab.id)
             .collect();
         if !changed.is_empty() {
@@ -296,12 +325,18 @@ impl Tabs {
         Ok(others)
     }
 
+    /// Whether closing the window needs a save or discard decision for any
+    /// open tab. Unsaved edits and unresolved file issues both ask.
+    pub fn needs_decision(&self) -> bool {
+        self.tabs.iter().any(|tab| tab.content.needs_decision())
+    }
+
     /// Reopens the most recently closed tab with a fresh id as its own tab,
     /// even when a game of the same file is open elsewhere.
     pub fn reopen_closed(&mut self) -> Option<TabId> {
         self.closed
             .pop()
-            .map(|closed| self.push_tab(closed.content, closed.title))
+            .map(|closed| self.push_tab(closed.content))
     }
 
     /// Number of tabs available for reopening.

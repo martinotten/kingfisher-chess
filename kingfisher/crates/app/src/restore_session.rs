@@ -6,14 +6,21 @@
 
 mod error;
 mod port;
+mod resolve_tab;
 mod restore_tabs;
-mod schedule_save;
 mod store_session;
 #[cfg(test)]
 mod tests;
+mod write_session;
 mod write_tabs;
 
-pub use crate::arrange_tabs::TabIssue;
 pub use error::{RestoreNotice, RestoreSessionError, RestoredTabInfo, SESSION_VERSION, TabReport};
 pub use port::{FileMeta, QuarantineReason, SessionFilePort};
-pub use restore_tabs::{RestoredSession, SESSION_DEBOUNCE_MS, restore, restore_with_debounce};
+pub use resolve_tab::{
+    ActivateTab, ActivatedTab, CheckTab, CheckedTab, apply_activation, apply_check,
+    take_activation, take_check,
+};
+pub use restore_tabs::{RestoredTabs, restore};
+pub use write_session::{
+    SESSION_DEBOUNCE_MS, SessionWriteRequest, SessionWriteResult, WriteSession,
+};

@@ -53,6 +53,17 @@ pub enum SaveGameError {
     },
 }
 
+impl SavedGame {
+    /// The update tabs apply to their game and to every tab of the file.
+    pub fn update(&self) -> crate::locate_game::SavedUpdate {
+        crate::locate_game::SavedUpdate {
+            revision: self.revision,
+            place: self.place.clone(),
+            order: self.order,
+        }
+    }
+}
+
 impl SaveGameError {
     /// Whether this is an answer the user can resolve instead of a failure.
     pub const fn needs_decision(&self) -> bool {
@@ -66,7 +77,9 @@ pub struct SavedGame {
     /// Content revision that was written.
     pub revision: kingfisher_domain::edit_tree::Revision,
     /// New place of the game in the file.
-    pub place: crate::open_game::FilePlace,
+    pub place: crate::locate_game::FilePlace,
+    /// Order of this write among the writes of the file.
+    pub order: crate::locate_game::WriteOrder,
 }
 
 /// Result of a save attempt.
