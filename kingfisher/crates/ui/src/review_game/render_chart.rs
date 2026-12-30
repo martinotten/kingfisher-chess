@@ -150,12 +150,13 @@ impl ReviewGameView {
             return;
         }
         let current = selected.unwrap_or(0);
-        let next = match event.keystroke.key.as_str() {
-            "left" => current.saturating_sub(1),
-            "right" => (current + 1).min(count - 1),
-            "home" => 0,
-            "end" => count - 1,
-            _ => return,
+        let key = event.keystroke.key.as_str();
+        if !matches!(key, "left" | "right" | "home" | "end") {
+            return;
+        }
+        let Some(next) = next_chart_index(key, current, count) else {
+            cx.stop_propagation();
+            return;
         };
         cx.stop_propagation();
         if selected != Some(next) {
@@ -185,7 +186,11 @@ impl ReviewGameView {
         Some((nodes, selected))
     }
 
-    fn chart_index_at(&self, position: gpui::Point<gpui::Pixels>, clamp: bool) -> Option<usize> {
+    pub(super) fn chart_index_at(
+        &self,
+        position: gpui::Point<gpui::Pixels>,
+        clamp: bool,
+    ) -> Option<usize> {
         let bounds = (*self.chart_bounds.borrow())?;
         let width = f32::from(bounds.size.width);
         let height = f32::from(bounds.size.height);
@@ -196,6 +201,17 @@ impl ReviewGameView {
         }
         let count = self.state.as_ref()?.snapshot.report.as_ref()?.moves.len();
         ChartGeometry::new(width).nearest_index(x, count)
+    }
+}
+
+pub(super) fn next_chart_index(key: &str, current: usize, count: usize) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    match key {
+        "left" => Some(current.saturating_sub(1)),
+        "right" => (current < last).then_some(current + 1),
+        "home" => Some(0),
+        "end" => Some(last),
+        _ => None,
     }
 }
 

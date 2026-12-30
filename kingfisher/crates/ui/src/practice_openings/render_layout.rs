@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{Bounds, Context, Entity, IntoElement, Pixels, WeakEntity, Window, canvas, prelude::*};
+use gpui::{Bounds, Context, Entity, IntoElement, Pixels, WeakEntity, canvas, prelude::*};
 use kingfisher_app::practice_openings::{Color, Hint, PracticeScreen};
 
 use super::{BoardState, EnterMoveView, PracticeOpeningsView};
@@ -63,7 +63,7 @@ impl PracticeOpeningsView {
             let by_height = (height - outer).max(160.0);
             by_width.min(by_height)
         };
-        if (self.board_side - side).abs() > 0.5 {
+        if self.board_side != side {
             self.board_side = side;
             self.sync_board(cx);
         }
@@ -83,9 +83,12 @@ impl PracticeOpeningsView {
         let slot = Rc::clone(&self.bounds);
         canvas(
             move |bounds, window, cx| {
-                if update_bounds(&slot, bounds) {
-                    schedule_bounds_refresh(weak, window, cx);
+                if !update_bounds(&slot, bounds) {
+                    return;
                 }
+                window.defer(cx, move |_window, cx| {
+                    drop(weak.update(cx, |_, cx| cx.notify()));
+                });
             },
             |_, _, _, _| (),
         )
@@ -95,22 +98,15 @@ impl PracticeOpeningsView {
     }
 }
 
-fn update_bounds(slot: &Rc<RefCell<Option<Bounds<Pixels>>>>, bounds: Bounds<Pixels>) -> bool {
+pub(super) fn update_bounds(
+    slot: &Rc<RefCell<Option<Bounds<Pixels>>>>,
+    bounds: Bounds<Pixels>,
+) -> bool {
     let mut guard = slot.borrow_mut();
     let current = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let previous = guard.map(|old| (f32::from(old.size.width), f32::from(old.size.height)));
     *guard = Some(bounds);
     previous != Some(current)
-}
-
-fn schedule_bounds_refresh(
-    weak: WeakEntity<PracticeOpeningsView>,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) {
-    window.defer(cx, move |_window, cx| {
-        drop(weak.update(cx, |_, cx| cx.notify()));
-    });
 }
 
 fn hint_circles(hint: &Hint) -> Vec<Circle> {

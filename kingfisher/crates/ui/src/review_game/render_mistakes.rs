@@ -22,7 +22,7 @@ pub(super) fn quality_label(language: Language, quality: MoveQuality) -> &'stati
     }
 }
 
-fn move_text(index: usize, report: &MoveReport) -> String {
+pub(super) fn move_text(index: usize, report: &MoveReport) -> String {
     let number = index / 2 + 1;
     match report.side {
         shakmaty::Color::White => format!("{number}. {}", report.san),

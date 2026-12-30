@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Bounds, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size,
+};
 use kingfisher_app::practice_openings::{
     CardView, Color, CoverageGap, CoverageReport, DifficultLine, Hint, HintLevel, PositionKey,
     PracticeAction, PracticeError, PracticeFeedback, PracticeNotice, PracticeResult,
@@ -267,6 +269,30 @@ fn board_bounds(visual: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
         .expect("the board has bounds")
 }
 
+fn background_of(visual: &mut VisualTestContext, id: &'static str) -> String {
+    draw(visual);
+    let bounds = visual
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("missing {id}"));
+    let quads = visual.update(|window, _| window.painted_quads());
+    let scale = visual.update(|window, _| window.scale_factor());
+    let left = f32::from(bounds.origin.x) * scale;
+    let top = f32::from(bounds.origin.y) * scale;
+    let width = f32::from(bounds.size.width) * scale;
+    let height = f32::from(bounds.size.height) * scale;
+    let mut found: Option<String> = None;
+    for quad in quads {
+        let close = (quad.bounds.origin.x.as_f32() - left).abs() < 1.5
+            && (quad.bounds.origin.y.as_f32() - top).abs() < 1.5
+            && (quad.bounds.size.width.as_f32() - width).abs() < 1.5
+            && (quad.bounds.size.height.as_f32() - height).abs() < 1.5;
+        if close {
+            found = Some(format!("{:?}", quad.background));
+        }
+    }
+    found.unwrap_or_else(|| panic!("no quad for {id}"))
+}
+
 fn square_point(
     visual: &mut VisualTestContext,
     orientation: BoardOrientation,
@@ -453,6 +479,10 @@ async fn overview_lists_are_virtualised_and_p_key_emits_start(cx: &mut TestAppCo
     assert!(tree.contains("line-0"), "{tree}");
     assert!(tree.contains("gap-0"), "{tree}");
     focus_view(&fixture, visual);
+    fixture.actions.borrow_mut().clear();
+    visual.simulate_keystrokes("ctrl-p");
+    settle(visual);
+    assert!(actions(&fixture).is_empty());
     visual.simulate_keystrokes("p");
     settle(visual);
     assert_eq!(last_action(&fixture), Some(PracticeAction::StartSession));
@@ -962,9 +992,13 @@ async fn result_screen_shows_summary_actions_and_list_counts_follow_state(cx: &m
     set_state(&fixture, visual, Some(overview_without_lists()));
     draw(visual);
     assert!(a11y(visual).contains("No difficult lines yet."));
+    assert!(visual.debug_bounds("practice-difficult-0").is_none());
+    assert!(visual.debug_bounds("practice-gap-0").is_none());
     set_state(&fixture, visual, Some(overview_with_lists()));
     draw(visual);
     assert!(a11y(visual).contains("club-repertoire.pgn · White"));
+    assert!(visual.debug_bounds("practice-difficult-0").is_some());
+    assert!(visual.debug_bounds("practice-gap-0").is_some());
 }
 
 #[gpui::test]
@@ -1030,6 +1064,179 @@ async fn training_shows_full_line_opponent_reply_and_ignores_shape_intent(cx: &m
     });
     settle(visual);
     assert!(actions(&fixture).is_empty());
+}
+
+#[gpui::test]
+async fn correct_feedback_does_not_show_the_repeat_note(cx: &mut TestAppContext) {
+    let mut state = training_state(Some(card(Chess::default(), &[], None)));
+    training_mut(&mut state).feedback = Some(PracticeFeedback::Correct {
+        played: Some("e4".to_owned()),
+        opponent: None,
+    });
+    let (_fixture, visual) = open(cx, state);
+    draw(visual);
+    let tree = a11y(visual);
+    assert!(tree.contains("Correct: e4."), "{tree}");
+    assert!(
+        !tree.contains("The card will be asked again later."),
+        "correct feedback leaked repeat note: {tree}"
+    );
+}
+
+#[test]
+fn update_bounds_reports_only_real_size_changes() {
+    let slot = Rc::new(RefCell::new(None));
+    let small = Bounds::new(point(px(0.0), px(0.0)), size(px(400.0), px(700.0)));
+    let moved = Bounds::new(point(px(20.0), px(10.0)), size(px(400.0), px(700.0)));
+    let larger = Bounds::new(point(px(0.0), px(0.0)), size(px(420.0), px(700.0)));
+    assert!(super::render_layout::update_bounds(&slot, small));
+    assert!(!super::render_layout::update_bounds(&slot, small));
+    assert!(!super::render_layout::update_bounds(&slot, moved));
+    assert!(super::render_layout::update_bounds(&slot, larger));
+}
+
+#[gpui::test]
+async fn bounds_probe_refreshes_the_view_after_the_first_paint(cx: &mut TestAppContext) {
+    let state = training_state(Some(card(Chess::default(), &[], None)));
+    let (fixture, visual) = open(cx, state);
+    visual.simulate_resize(size(px(420.0), px(700.0)));
+    visual.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.refresh();
+    });
+    visual.run_until_parked();
+    assert!((board_state(&fixture, visual).side - 315.0).abs() < 0.01);
+}
+
+#[gpui::test]
+async fn board_sizes_exactly_from_view_bounds_and_refresh_after_probe(cx: &mut TestAppContext) {
+    let state = training_state(Some(card(Chess::default(), &[], None)));
+    let (fixture, visual) = open(cx, state);
+    for (width, height, expected) in [
+        (420.0, 700.0, 315.0),
+        (340.0, 500.0, 225.0),
+        (900.0, 700.0, 572.0),
+        (700.0, 700.0, 372.0),
+    ] {
+        visual.simulate_resize(size(px(width), px(height)));
+        settle(visual);
+        let side = board_state(&fixture, visual).side;
+        assert!(
+            (side - expected).abs() < 0.01,
+            "at {width}x{height}: {side} != {expected}"
+        );
+    }
+    visual.simulate_resize(size(px(420.0), px(700.0)));
+    settle(visual);
+    draw(visual);
+    let bounds = visual
+        .debug_bounds("practice-board-column")
+        .expect("board column");
+    let probe = visual.debug_bounds("practice-openings-view").expect("view");
+    assert!(bounds.origin.x >= probe.origin.x);
+}
+
+#[gpui::test]
+async fn overview_layouts_follow_exact_width_and_show_selected_controls(cx: &mut TestAppContext) {
+    let mut state = overview_with_lists();
+    Arc::make_mut(&mut state.stats).difficult_lines = (0..5)
+        .map(|index| DifficultLine {
+            card: key(),
+            line: vec![format!("line-{index}")],
+            mistakes: 1,
+            lapses: 0,
+            difficulty: 5.0,
+        })
+        .collect();
+    Arc::make_mut(&mut state.gaps).gaps = (0..5)
+        .map(|index| CoverageGap {
+            line: vec![format!("gap-{index}")],
+            opponent_move: "e5".to_owned(),
+            position: key(),
+            games: Some(10),
+        })
+        .collect();
+    let (_fixture, visual) = open(cx, state);
+    visual.simulate_resize(size(px(700.0), px(800.0)));
+    settle(visual);
+    draw(visual);
+    let due = visual.debug_bounds("practice-stat-due").expect("due");
+    let new = visual.debug_bounds("practice-stat-new").expect("new");
+    let learned = visual
+        .debug_bounds("practice-stat-learned")
+        .expect("learned");
+    let total = visual.debug_bounds("practice-stat-total").expect("total");
+    assert_eq!(due.origin.y, new.origin.y);
+    assert_eq!(due.origin.y, learned.origin.y);
+    assert_eq!(due.origin.y, total.origin.y);
+    let difficult = visual
+        .debug_bounds("practice-difficult-section")
+        .expect("difficult");
+    let gap = visual.debug_bounds("practice-gap-section").expect("gap");
+    assert_eq!(difficult.origin.y, gap.origin.y);
+    assert!(gap.origin.x > difficult.origin.x);
+    let list_box = visual
+        .debug_bounds("practice-difficult-list-box")
+        .expect("list box");
+    assert!((f32::from(list_box.size.height) - 4.0 * 48.0).abs() < 0.1);
+    let gap_box = visual
+        .debug_bounds("practice-gap-list-box")
+        .expect("gap list box");
+    assert!((f32::from(gap_box.size.height) - 4.0 * 48.0).abs() < 0.1);
+    let primary = background_of(visual, "practice-button-Practice");
+    assert_eq!(background_of(visual, "practice-color-white"), primary);
+    assert_ne!(background_of(visual, "practice-color-black"), primary);
+    assert_eq!(background_of(visual, "practice-mode-single"), primary);
+    assert_ne!(background_of(visual, "practice-mode-whole"), primary);
+
+    visual.simulate_resize(size(px(699.0), px(800.0)));
+    settle(visual);
+    draw(visual);
+    let due = visual.debug_bounds("practice-stat-due").expect("due");
+    let learned = visual
+        .debug_bounds("practice-stat-learned")
+        .expect("learned");
+    assert!(learned.origin.y > due.origin.y);
+    let difficult = visual
+        .debug_bounds("practice-difficult-section")
+        .expect("difficult");
+    let gap = visual.debug_bounds("practice-gap-section").expect("gap");
+    assert!(gap.origin.y > difficult.origin.y);
+    let list_box = visual
+        .debug_bounds("practice-difficult-list-box")
+        .expect("list box");
+    assert!((f32::from(list_box.size.height) - 3.0 * 48.0).abs() < 0.1);
+    let gap_box = visual
+        .debug_bounds("practice-gap-list-box")
+        .expect("gap list box");
+    assert!((f32::from(gap_box.size.height) - 3.0 * 48.0).abs() < 0.1);
+}
+
+#[gpui::test]
+async fn training_layout_switches_at_the_exact_width_boundary(cx: &mut TestAppContext) {
+    let state = training_state(Some(card(Chess::default(), &[], None)));
+    let (_fixture, visual) = open(cx, state);
+    visual.simulate_resize(size(px(700.0), px(700.0)));
+    settle(visual);
+    draw(visual);
+    let board = visual
+        .debug_bounds("practice-board-column")
+        .expect("board column");
+    let panel = visual
+        .debug_bounds("practice-training-panel")
+        .expect("panel");
+    assert_eq!(board.origin.y, panel.origin.y);
+    assert!(panel.origin.x > board.origin.x);
+    visual.simulate_resize(size(px(699.0), px(700.0)));
+    settle(visual);
+    draw(visual);
+    let board = visual
+        .debug_bounds("practice-board-column")
+        .expect("board column");
+    let panel = visual
+        .debug_bounds("practice-training-panel")
+        .expect("panel");
+    assert!(panel.origin.y > board.origin.y);
 }
 
 #[test]

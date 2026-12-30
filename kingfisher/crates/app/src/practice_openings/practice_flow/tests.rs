@@ -786,6 +786,8 @@ fn colour_open_keeps_old_colour_on_failure_and_ignores_stale_results() {
     let current = flow.take_open_request(at(2)).expect("new black open");
     assert_eq!(current.order(), stale_order + 1);
     let result = current.run(&store);
+    assert_eq!(result.order(), stale_order + 1);
+    assert_eq!(result.color(), Color::Black);
     flow.take_open_result(result, at(2)).unwrap();
     let done = snapshot(&mut flow);
     assert_eq!(done.color, Color::Black);
@@ -837,6 +839,19 @@ fn loading_colour_ignores_every_action_but_colour() {
         }
         other => panic!("expected old training, got {other:?}"),
     }
+}
+
+#[test]
+fn open_result_without_a_matching_target_is_ignored() {
+    let store = TestStore::new(PGN);
+    let mut flow = open_flow(&store, Color::White);
+    flow.apply(PracticeAction::SetColor(Color::Black), at(1))
+        .unwrap();
+    let request = flow.take_open_request(at(1)).unwrap();
+    flow.desired_open = None;
+    let result = request.run(&store);
+    assert!(flow.take_open_result(result, at(1)).is_ok());
+    assert_eq!(flow.snapshot(at(1)).color, Color::White);
 }
 
 #[test]

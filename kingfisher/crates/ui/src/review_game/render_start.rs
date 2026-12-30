@@ -10,7 +10,7 @@ use crate::translate_text::{Language, tr, tr_args};
 
 const OPTION_COUNT: usize = 5;
 
-fn option_label(language: Language, index: usize) -> &'static str {
+pub(super) fn option_label(language: Language, index: usize) -> &'static str {
     match index {
         0 => tr!(language, "review.option.only_mistakes"),
         1 => tr!(language, "review.option.variation"),
@@ -20,7 +20,7 @@ fn option_label(language: Language, index: usize) -> &'static str {
     }
 }
 
-fn option_value(options: &ReviewOptions, index: usize) -> bool {
+pub(super) fn option_value(options: &ReviewOptions, index: usize) -> bool {
     match index {
         0 => options.only_mark_mistakes,
         1 => options.add_better_variation,
@@ -284,7 +284,7 @@ impl ReviewGameView {
     }
 }
 
-fn needs_engine(state: &ReviewGameState) -> bool {
+pub(super) fn needs_engine(state: &ReviewGameState) -> bool {
     state.settings.engine.as_ref().is_none_or(|selected| {
         !state
             .engines

@@ -158,7 +158,7 @@ fn progress_text(language: Language, progress: ReviewProgress) -> String {
     )
 }
 
-fn progress_fraction(progress: ReviewProgress) -> f32 {
+pub(super) fn progress_fraction(progress: ReviewProgress) -> f32 {
     if progress.total == 0 {
         return 1.0;
     }

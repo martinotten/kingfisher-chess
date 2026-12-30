@@ -181,7 +181,7 @@ impl PracticeFlow {
     }
 
     pub(super) fn cancel_after_save_failure(&mut self) {
-        if self.desired_open.is_some() || matches!(self.view.screen, PracticeScreen::Loading(_)) {
+        if self.desired_open.is_some() {
             self.restore_previous();
         }
     }

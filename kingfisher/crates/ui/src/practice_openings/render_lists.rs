@@ -8,6 +8,7 @@ use crate::apply_theme::{ListRow, Theme};
 use crate::translate_text::{Language, format_integer, format_number, tr, tr_args};
 
 const MAX_VISIBLE_ROWS_WIDE: usize = 4;
+const NARROW_LISTS_MIN_HEIGHT: f32 = 340.0;
 
 impl PracticeOpeningsView {
     pub(super) fn render_lists(&self, narrow: bool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -17,11 +18,12 @@ impl PracticeOpeningsView {
         let gaps = self.render_gap_section(max_rows, cx);
         div()
             .id("practice-overview-lists")
+            .debug_selector(|| "practice-overview-lists".to_owned())
             .flex()
             .flex_col()
             .flex_1()
             .min_h(px(if narrow {
-                (48.0 * 3.0 + 20.0) * 2.0 + 12.0
+                NARROW_LISTS_MIN_HEIGHT
             } else {
                 180.0
             }))
@@ -42,6 +44,7 @@ impl PracticeOpeningsView {
             .map_or(0, |state| state.stats.difficult_lines.len());
         let section = div()
             .id("practice-difficult-section")
+            .debug_selector(|| "practice-difficult-section".to_owned())
             .flex()
             .flex_col()
             .flex_1()
@@ -107,6 +110,7 @@ impl PracticeOpeningsView {
         let count = self.state.as_ref().map_or(0, |state| state.gaps.gaps.len());
         let section = div()
             .id("practice-gap-section")
+            .debug_selector(|| "practice-gap-section".to_owned())
             .flex()
             .flex_col()
             .flex_1()
