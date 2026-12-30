@@ -168,6 +168,7 @@ users = [
     "app::practice_openings",
     "app::restore_session",
     "app::review_game",
+    "app::save_game",
     "domain::edit_tree",
     "domain::parse_pgn",
     "domain::rate_moves",
