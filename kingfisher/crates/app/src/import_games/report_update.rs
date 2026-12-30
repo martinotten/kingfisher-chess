@@ -1,7 +1,7 @@
 //! Updates delivered by an import job.
 
-use super::error::ImportGamesError;
 use super::describe_request::{Damage, ImportProgress, ImportSummary};
+use super::error::ImportGamesError;
 
 /// One value delivered by the import job.
 #[derive(Clone, Debug, PartialEq, Eq)]

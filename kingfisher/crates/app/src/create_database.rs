@@ -1,8 +1,8 @@
 //! Create an empty game database.
 
+mod describe_request;
 mod error;
 mod port;
-mod describe_request;
 
 use std::sync::Arc;
 
@@ -10,9 +10,9 @@ use tokio::runtime::Handle;
 
 use crate::run_jobs::{JobSlot, Updates};
 
+pub use describe_request::{CreateDatabaseRequest, CreatedDatabase};
 pub use error::CreateDatabaseError;
 pub use port::CreateDatabasePort;
-pub use describe_request::{CreateDatabaseRequest, CreatedDatabase};
 
 /// Starts database creation jobs and owns their state.
 pub struct CreateDatabaseFlow {

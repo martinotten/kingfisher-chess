@@ -1,8 +1,8 @@
 //! Import PGN sources into a game database.
 
+mod describe_request;
 mod error;
 mod port;
-mod describe_request;
 mod report_update;
 
 use std::sync::Arc;
@@ -11,11 +11,9 @@ use tokio::runtime::Handle;
 
 use crate::run_jobs::{JobSlot, Updates};
 
+pub use describe_request::{Damage, DamageKind, ImportProgress, ImportRequest, ImportSummary};
 pub use error::ImportGamesError;
 pub use port::{ImportEvent, ImportGamesPort, ImportJob};
-pub use describe_request::{
-    Damage, DamageKind, ImportProgress, ImportRequest, ImportSummary,
-};
 pub use report_update::ImportUpdate;
 
 /// Starts import jobs and owns their state.
@@ -47,14 +45,7 @@ impl ImportGamesFlow {
         let port = Arc::clone(&self.port);
         Ok(self.slot.start_blocking(runtime, move |cancel, reporter| {
             let result = {
-                let mut on_event = |event| match event {
-                    ImportEvent::Progress(progress) => {
-                        reporter.report_latest(ImportUpdate::Progress(progress));
-                    }
-                    ImportEvent::Damaged(damage) => {
-                        reporter.report(ImportUpdate::Damaged(damage));
-                    }
-                };
+                let mut on_event = |event| report_event(event, &reporter);
                 port.import_games(ImportJob {
                     request: &request,
                     cancel: &cancel,
@@ -73,6 +64,17 @@ impl ImportGamesFlow {
     /// Whether an import job is running.
     pub fn is_running(&self) -> bool {
         self.slot.is_running()
+    }
+}
+
+fn report_event(event: ImportEvent, reporter: &crate::run_jobs::Reporter<ImportUpdate>) {
+    match event {
+        ImportEvent::Progress(progress) => {
+            reporter.report_latest(ImportUpdate::Progress(progress));
+        }
+        ImportEvent::Damaged(damage) => {
+            reporter.report(ImportUpdate::Damaged(damage));
+        }
     }
 }
 

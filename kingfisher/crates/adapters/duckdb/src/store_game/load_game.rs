@@ -7,9 +7,9 @@ use kingfisher_domain::parse_pgn::parse_game;
 use shakmaty::san::SanPlus;
 use shakmaty::{Chess, Color, Position};
 
-use super::error::StoreError;
 use super::describe_game::{NO_MOVE_BYTE, StoredGame};
 use super::encode_tags;
+use super::error::StoreError;
 
 /// Decodes a tag blob written by the store.
 pub fn decode_tags(bytes: &[u8]) -> Result<Vec<Tag>, StoreError> {
@@ -30,7 +30,12 @@ pub fn decode_stored_pgn(
 impl StoredGame {
     /// Writes the stored game back as PGN with everything the parser kept.
     pub fn to_pgn(&self) -> Result<String, StoreError> {
-        decode_parts(&self.tags, &self.moves, self.movetext.as_deref(), self.outcome)
+        decode_parts(
+            &self.tags,
+            &self.moves,
+            self.movetext.as_deref(),
+            self.outcome,
+        )
     }
 
     /// Rebuilds the parsed game tree from this stored game.
@@ -92,8 +97,7 @@ fn apply_byte(position: Chess, byte: u8) -> Result<(String, Chess), StoreError> 
     }
     let legal = position.legal_moves();
     let chess_move = legal
-        .iter()
-        .nth(usize::from(byte))
+        .get(usize::from(byte))
         .copied()
         .ok_or(StoreError::InvalidMove)?;
     let san = SanPlus::from_move(position.clone(), chess_move).to_string();

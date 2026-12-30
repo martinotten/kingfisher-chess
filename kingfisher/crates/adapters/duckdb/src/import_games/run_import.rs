@@ -4,8 +4,7 @@ use std::path::Path;
 
 use duckdb::Connection;
 use kingfisher_app::import_games::{
-    Damage, ImportEvent, ImportGamesError, ImportGamesPort, ImportJob, ImportRequest,
-    ImportSummary,
+    Damage, ImportEvent, ImportGamesError, ImportGamesPort, ImportJob, ImportRequest, ImportSummary,
 };
 use kingfisher_app::run_jobs::Cancel;
 
@@ -32,9 +31,14 @@ impl ImportGamesPort for DuckDbImporter {
 }
 
 fn run_import(job: ImportJob<'_>) -> Result<ImportSummary, ImportGamesError> {
-    let database_path = &job.request.database;
-    let outcome = open_database(database_path)
-        .map_err(|error| map_open_error(database_path, error))?;
+    let ImportJob {
+        request,
+        cancel,
+        on_event,
+    } = job;
+    let database_path = &request.database;
+    let outcome =
+        open_database(database_path).map_err(|error| map_open_error(database_path, &error))?;
     let database = match outcome {
         OpenOutcome::Writable(database) => database,
         OpenOutcome::NewerFormat(newer) => {
@@ -45,21 +49,22 @@ fn run_import(job: ImportJob<'_>) -> Result<ImportSummary, ImportGamesError> {
     };
     let session = database
         .write_session()
-        .map_err(|error| map_open_error(database_path, error))?;
-    run_sources(session.connection(), job)
+        .map_err(|error| map_open_error(database_path, &error))?;
+    run_sources(session.connection(), request, cancel, on_event)
 }
 
 fn run_sources(
     connection: &Connection,
-    job: ImportJob<'_>,
+    request: &ImportRequest,
+    cancel: &Cancel,
+    on_event: &mut dyn FnMut(ImportEvent),
 ) -> Result<ImportSummary, ImportGamesError> {
-    let request = job.request;
     let mut writer = BatchWriter::new(connection, &request.database)?;
     let mut state = RunState {
         stats: ImportStats::default(),
         bytes_done: 0,
-        cancel: job.cancel,
-        on_event: job.on_event,
+        cancel,
+        on_event,
     };
     for source in &request.sources {
         if state.cancel.is_cancelled() {
@@ -177,7 +182,7 @@ fn finish_writes(
     write_batch::checkpoint(connection, &request.database)
 }
 
-pub(crate) fn map_open_error(path: &Path, error: OpenError) -> ImportGamesError {
+pub(crate) fn map_open_error(path: &Path, error: &OpenError) -> ImportGamesError {
     match error {
         OpenError::NotFound(_) => ImportGamesError::DatabaseNotFound(path.to_path_buf()),
         OpenError::NotAFile(_) | OpenError::NotADatabase(_) => {
@@ -196,14 +201,8 @@ pub(crate) fn map_open_error(path: &Path, error: OpenError) -> ImportGamesError 
     }
 }
 
-pub(crate) fn map_database_error(
-    database: &Path,
-    error: &duckdb::Error,
-) -> ImportGamesError {
-    let mapped = crate::open_database::check_source::map_engine_error(
-        database,
-        &error.to_string(),
-    );
+pub(crate) fn map_database_error(database: &Path, error: &duckdb::Error) -> ImportGamesError {
+    let mapped = crate::open_database::check_source::map_engine_error(database, &error.to_string());
     match mapped {
         OpenError::DiskFull(_) => ImportGamesError::DiskFull(database.to_path_buf()),
         OpenError::Locked(_) => ImportGamesError::Locked(database.to_path_buf()),

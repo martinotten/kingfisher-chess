@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use super::error::ExportGamesError;
 use super::describe_request::ExportSelection;
+use super::error::ExportGamesError;
 use crate::run_jobs::Cancel;
 
 /// Game source values passed to the export port.

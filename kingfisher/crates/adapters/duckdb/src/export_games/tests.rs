@@ -152,7 +152,7 @@ fn cancellation_stops_an_export_and_leaves_the_target_untouched() {
     let port = DuckDbExporter::new();
     let mut writer = port.open_writer(&target).unwrap();
     let query = ExportQuery {
-        database: database.clone(),
+        database,
         selection: ExportSelection::All,
     };
     let cancel = Cancel::new();
@@ -192,7 +192,10 @@ fn a_newer_format_database_can_be_exported_read_only() {
     {
         let connection = Connection::open(&database).unwrap();
         connection
-            .execute("UPDATE db_info SET value = '2' WHERE name = 'format_version';", [])
+            .execute(
+                "UPDATE db_info SET value = '2' WHERE name = 'format_version';",
+                [],
+            )
             .unwrap();
         connection.execute_batch("CHECKPOINT;").unwrap();
     }
@@ -217,7 +220,10 @@ fn an_unknown_stored_result_falls_back_to_unknown() {
     let target = dir.path().join("result.pgn");
     export_to(&database, &target, ExportSelection::All).unwrap();
     let parsed = parse_pgn(&fs::read_to_string(&target).unwrap());
-    assert_eq!(parsed[0].tree.outcome(), kingfisher_domain::game_tree::Outcome::Unknown);
+    assert_eq!(
+        parsed[0].tree.outcome(),
+        kingfisher_domain::game_tree::Outcome::Unknown
+    );
 }
 
 #[test]
@@ -262,12 +268,11 @@ fn database_errors_keep_the_target_old() {
     );
     let locked = dir.path().join("locked.duckdb");
     create_database(&locked);
-    let holder = Connection::open(&locked).unwrap();
+    let _holder = crate::open_database::lock_database::hold_in_child_process(&locked);
     assert_eq!(
         export_to(&locked, &target, ExportSelection::All),
         Err(ExportGamesError::Locked(locked.clone()))
     );
-    drop(holder);
     assert_eq!(fs::read(&target).unwrap(), b"old");
 }
 
@@ -322,10 +327,7 @@ fn a_read_only_target_or_folder_is_refused() {
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
         let result = port.open_writer(&folder.join("out.pgn"));
         fs::set_permissions(&folder, original).unwrap();
-        assert!(matches!(
-            result,
-            Err(ExportGamesError::ReadOnlyFolder(_))
-        ));
+        assert!(matches!(result, Err(ExportGamesError::ReadOnlyFolder(_))));
     }
     assert!(!folder.join("out.pgn").exists());
 }
@@ -404,20 +406,64 @@ fn open_errors_map_to_export_errors() {
     use crate::open_database::OpenError;
     let path = Path::new("/tmp/db.duckdb");
     let cases = [
-        (OpenError::NotFound(path.to_path_buf()), ExportGamesError::DatabaseNotFound(path.to_path_buf())),
-        (OpenError::NotAFile(path.to_path_buf()), ExportGamesError::NotADatabase(path.to_path_buf())),
-        (OpenError::NotADatabase(path.to_path_buf()), ExportGamesError::NotADatabase(path.to_path_buf())),
-        (OpenError::EmptyFile(path.to_path_buf()), ExportGamesError::EmptyDatabaseFile(path.to_path_buf())),
-        (OpenError::OlderFormat(path.to_path_buf()), ExportGamesError::OlderFormat(path.to_path_buf())),
-        (OpenError::InvalidFormat(path.to_path_buf()), ExportGamesError::OlderFormat(path.to_path_buf())),
-        (OpenError::Locked(path.to_path_buf()), ExportGamesError::Locked(path.to_path_buf())),
-        (OpenError::ReadOnlyFolder(path.to_path_buf()), ExportGamesError::ReadOnlyFolder(path.to_path_buf())),
-        (OpenError::ReadOnly(path.to_path_buf()), ExportGamesError::ReadOnlyFolder(path.to_path_buf())),
-        (OpenError::DiskFull(path.to_path_buf()), ExportGamesError::DiskFull(path.to_path_buf())),
-        (OpenError::Failed(path.to_path_buf()), ExportGamesError::Failed),
+        (
+            OpenError::NotFound(path.to_path_buf()),
+            ExportGamesError::DatabaseNotFound(path.to_path_buf()),
+        ),
+        (
+            OpenError::NotAFile(path.to_path_buf()),
+            ExportGamesError::NotADatabase(path.to_path_buf()),
+        ),
+        (
+            OpenError::NotADatabase(path.to_path_buf()),
+            ExportGamesError::NotADatabase(path.to_path_buf()),
+        ),
+        (
+            OpenError::EmptyFile(path.to_path_buf()),
+            ExportGamesError::EmptyDatabaseFile(path.to_path_buf()),
+        ),
+        (
+            OpenError::OlderFormat(path.to_path_buf()),
+            ExportGamesError::OlderFormat(path.to_path_buf()),
+        ),
+        (
+            OpenError::InvalidFormat(path.to_path_buf()),
+            ExportGamesError::OlderFormat(path.to_path_buf()),
+        ),
     ];
     for (open, expected) in cases {
-        assert_eq!(super::run_export::map_open_error(path, open), expected);
+        assert_eq!(super::run_export::map_open_error(path, &open), expected);
+    }
+}
+
+#[test]
+fn more_open_errors_map_to_export_errors() {
+    use crate::open_database::OpenError;
+    let path = Path::new("/tmp/db.duckdb");
+    let cases = [
+        (
+            OpenError::Locked(path.to_path_buf()),
+            ExportGamesError::Locked(path.to_path_buf()),
+        ),
+        (
+            OpenError::ReadOnlyFolder(path.to_path_buf()),
+            ExportGamesError::ReadOnlyFolder(path.to_path_buf()),
+        ),
+        (
+            OpenError::ReadOnly(path.to_path_buf()),
+            ExportGamesError::ReadOnlyFolder(path.to_path_buf()),
+        ),
+        (
+            OpenError::DiskFull(path.to_path_buf()),
+            ExportGamesError::DiskFull(path.to_path_buf()),
+        ),
+        (
+            OpenError::Failed(path.to_path_buf()),
+            ExportGamesError::Failed,
+        ),
+    ];
+    for (open, expected) in cases {
+        assert_eq!(super::run_export::map_open_error(path, &open), expected);
     }
 }
 

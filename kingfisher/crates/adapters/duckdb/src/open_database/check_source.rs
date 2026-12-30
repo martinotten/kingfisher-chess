@@ -24,7 +24,7 @@ pub(crate) struct FileIdentity {
 
 /// Validates `path` and returns its canonical path.
 pub(crate) fn preflight(path: &Path) -> Result<(PathBuf, FileIdentity), OpenError> {
-    let metadata = fs::metadata(path).map_err(|error| map_io(path, error))?;
+    let metadata = fs::metadata(path).map_err(|error| map_io(path, &error))?;
     if !metadata.is_file() {
         return Err(OpenError::NotAFile(path.to_path_buf()));
     }
@@ -32,7 +32,7 @@ pub(crate) fn preflight(path: &Path) -> Result<(PathBuf, FileIdentity), OpenErro
         return Err(OpenError::EmptyFile(path.to_path_buf()));
     }
     check_magic(path)?;
-    let canonical = fs::canonicalize(path).map_err(|error| map_io(path, error))?;
+    let canonical = fs::canonicalize(path).map_err(|error| map_io(path, &error))?;
     Ok((canonical, identity(&metadata)))
 }
 
@@ -60,7 +60,7 @@ fn check_magic(path: &Path) -> Result<(), OpenError> {
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
             return Err(OpenError::NotADatabase(path.to_path_buf()));
         }
-        Err(error) => return Err(map_io(path, error)),
+        Err(error) => return Err(map_io(path, &error)),
     }
     if header.get(MAGIC_OFFSET..PROBE_LEN) == Some(MAGIC) {
         Ok(())
@@ -70,7 +70,7 @@ fn check_magic(path: &Path) -> Result<(), OpenError> {
 }
 
 /// Maps an input/output failure to the user-visible database error.
-pub(crate) fn map_io(path: &Path, error: io::Error) -> OpenError {
+pub(crate) fn map_io(path: &Path, error: &io::Error) -> OpenError {
     let kind = error.kind();
     let raw = error.raw_os_error();
     if kind == io::ErrorKind::NotFound {
@@ -103,7 +103,10 @@ pub(crate) fn map_engine_error(path: &Path, message: &str) -> OpenError {
     if lowered.contains("lock") {
         return OpenError::Locked(path.to_path_buf());
     }
-    if lowered.contains("not a valid duckdb") {
+    if lowered.contains("not a valid duckdb")
+        || lowered.contains("could not read enough bytes")
+        || lowered.contains("corrupt")
+    {
         return OpenError::NotADatabase(path.to_path_buf());
     }
     if lowered.contains("permission") || lowered.contains("read-only") {

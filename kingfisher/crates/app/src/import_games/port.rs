@@ -1,7 +1,7 @@
 //! The import port and its progress events.
 
-use super::error::ImportGamesError;
 use super::describe_request::{Damage, ImportProgress, ImportRequest, ImportSummary};
+use super::error::ImportGamesError;
 use crate::run_jobs::Cancel;
 
 /// One event reported while an import runs.

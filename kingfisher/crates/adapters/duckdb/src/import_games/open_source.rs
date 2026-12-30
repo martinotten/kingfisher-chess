@@ -19,7 +19,7 @@ pub(crate) struct InputStream {
 
 /// Opens a PGN file, decompressing `.zst`, `.gz` and `.bz2`.
 pub(crate) fn open_input(path: &Path) -> Result<InputStream, ImportGamesError> {
-    let file = File::open(path).map_err(|error| open_error(path, error))?;
+    let file = File::open(path).map_err(|error| open_error(path, &error))?;
     let bytes = Arc::new(AtomicU64::new(0));
     let counting = CountingReader {
         inner: file,
@@ -38,10 +38,7 @@ pub(crate) fn open_input(path: &Path) -> Result<InputStream, ImportGamesError> {
             true,
         ),
         Some("gz") => (Box::new(flate2::read::MultiGzDecoder::new(counting)), true),
-        Some("bz2") => (
-            Box::new(bzip2::read::MultiBzDecoder::new(counting)),
-            true,
-        ),
+        Some("bz2") => (Box::new(bzip2::read::MultiBzDecoder::new(counting)), true),
         _ => (Box::new(counting), false),
     };
     Ok(InputStream {
@@ -52,7 +49,7 @@ pub(crate) fn open_input(path: &Path) -> Result<InputStream, ImportGamesError> {
     })
 }
 
-fn open_error(path: &Path, error: io::Error) -> ImportGamesError {
+fn open_error(path: &Path, error: &io::Error) -> ImportGamesError {
     match error.kind() {
         io::ErrorKind::NotFound => ImportGamesError::SourceNotFound(path.to_path_buf()),
         _ => ImportGamesError::SourceUnreadable(path.to_path_buf()),
@@ -84,34 +81,38 @@ impl TextDecoder {
         let mut data = std::mem::take(&mut self.carry);
         data.extend_from_slice(bytes);
         loop {
-            match std::str::from_utf8(&data) {
+            let error = match std::str::from_utf8(&data) {
                 Ok(text) => {
                     out.push_str(text);
                     break;
                 }
-                Err(error) => {
-                    let valid = error.valid_up_to();
-                    push_valid(&data, valid, out);
-                    match error.error_len() {
-                        Some(len) => {
-                            let end = valid.saturating_add(len);
-                            if let Some(invalid) = data.get(valid..end) {
-                                out.push_str(&decode_text(invalid));
-                            }
-                            let rest = data.get(end..).unwrap_or_default().to_vec();
-                            if rest.is_empty() {
-                                break;
-                            }
-                            data = rest;
-                        }
-                        None => {
-                            self.carry = data.get(valid..).unwrap_or_default().to_vec();
-                            break;
-                        }
-                    }
-                }
-            }
+                Err(error) => error,
+            };
+            let Some(next) = self.step_error(&data, &error, out) else {
+                break;
+            };
+            data = next;
         }
+    }
+
+    fn step_error(
+        &mut self,
+        data: &[u8],
+        error: &std::str::Utf8Error,
+        out: &mut String,
+    ) -> Option<Vec<u8>> {
+        let valid = error.valid_up_to();
+        push_valid(data, valid, out);
+        let Some(len) = error.error_len() else {
+            self.carry = data.get(valid..).unwrap_or_default().to_vec();
+            return None;
+        };
+        let end = valid.saturating_add(len);
+        if let Some(invalid) = data.get(valid..end) {
+            out.push_str(&decode_text(invalid));
+        }
+        let rest = data.get(end..).unwrap_or_default().to_vec();
+        if rest.is_empty() { None } else { Some(rest) }
     }
 
     pub(crate) fn finish(&mut self, out: &mut String) {

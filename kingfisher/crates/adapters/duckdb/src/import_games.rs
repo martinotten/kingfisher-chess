@@ -10,10 +10,10 @@
 //! import repeatable; two really identical games inside one source are stored
 //! only once, because they share the same fingerprint.
 
-mod run_import;
-mod parse_batch;
 mod open_source;
+mod parse_batch;
 mod read_games;
+mod run_import;
 mod write_batch;
 
 #[cfg(test)]

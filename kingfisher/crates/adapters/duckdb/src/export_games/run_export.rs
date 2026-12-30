@@ -47,11 +47,11 @@ fn run_export(job: ExportJob<'_>) -> Result<(), ExportGamesError> {
         return Err(ExportGamesError::Cancelled);
     }
     let path = &job.query.database;
-    let outcome = open_database(path).map_err(|error| map_open_error(path, error))?;
+    let outcome = open_database(path).map_err(|error| map_open_error(path, &error))?;
     let database = outcome.into_database();
     let connection = database
         .connection()
-        .map_err(|error| map_open_error(path, error))?;
+        .map_err(|error| map_open_error(path, &error))?;
     let ExportJob {
         query,
         cancel,
@@ -73,14 +73,16 @@ fn export_all(
     write_game: &mut dyn FnMut(&str) -> Result<(), ExportGamesError>,
 ) -> Result<(), ExportGamesError> {
     let sql = format!("SELECT {COLUMNS} FROM games ORDER BY id;");
-    let mut statement = connection.prepare(&sql).map_err(|_| ExportGamesError::Failed)?;
+    let mut statement = connection
+        .prepare(&sql)
+        .map_err(|_| ExportGamesError::Failed)?;
     let mut rows = statement.query([]).map_err(|_| ExportGamesError::Failed)?;
     while let Some(row) = rows.next().map_err(|_| ExportGamesError::Failed)? {
         if cancel.is_cancelled() {
             return Err(ExportGamesError::Cancelled);
         }
         let data = read_row(row).map_err(|_| ExportGamesError::Failed)?;
-        emit_row(data, write_game)?;
+        emit_row(&data, write_game)?;
     }
     Ok(())
 }
@@ -92,7 +94,9 @@ fn export_ids(
     write_game: &mut dyn FnMut(&str) -> Result<(), ExportGamesError>,
 ) -> Result<(), ExportGamesError> {
     let sql = format!("SELECT {COLUMNS} FROM games WHERE id = ?;");
-    let mut statement = connection.prepare(&sql).map_err(|_| ExportGamesError::Failed)?;
+    let mut statement = connection
+        .prepare(&sql)
+        .map_err(|_| ExportGamesError::Failed)?;
     for id in ids {
         if cancel.is_cancelled() {
             return Err(ExportGamesError::Cancelled);
@@ -100,7 +104,7 @@ fn export_ids(
         let number = u32::try_from(id.0).map_err(|_| ExportGamesError::GameNotFound(*id))?;
         let result = statement.query_row(params![number], read_row);
         match result {
-            Ok(data) => emit_row(data, write_game)?,
+            Ok(data) => emit_row(&data, write_game)?,
             Err(duckdb::Error::QueryReturnedNoRows) => {
                 return Err(ExportGamesError::GameNotFound(*id));
             }
@@ -120,7 +124,7 @@ fn read_row(row: &duckdb::Row<'_>) -> duckdb::Result<ExportRow> {
 }
 
 fn emit_row(
-    row: ExportRow,
+    row: &ExportRow,
     write_game: &mut dyn FnMut(&str) -> Result<(), ExportGamesError>,
 ) -> Result<(), ExportGamesError> {
     let outcome = Outcome::from_token(row.result.trim()).unwrap_or(Outcome::Unknown);
@@ -131,7 +135,7 @@ fn emit_row(
     write_game(&pgn)
 }
 
-pub(crate) fn map_open_error(path: &Path, error: OpenError) -> ExportGamesError {
+pub(crate) fn map_open_error(path: &Path, error: &OpenError) -> ExportGamesError {
     match error {
         OpenError::NotFound(_) => ExportGamesError::DatabaseNotFound(path.to_path_buf()),
         OpenError::NotAFile(_) | OpenError::NotADatabase(_) => {

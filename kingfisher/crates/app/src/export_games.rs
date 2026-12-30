@@ -1,8 +1,8 @@
 //! Export selected or all database games as a PGN file.
 
+mod describe_request;
 mod error;
 mod port;
-mod describe_request;
 mod report_update;
 
 use std::path::Path;
@@ -12,11 +12,9 @@ use tokio::runtime::Handle;
 
 use crate::run_jobs::{JobSlot, Updates};
 
+pub use describe_request::{ExportProgress, ExportRequest, ExportSelection, ExportSummary, GameId};
 pub use error::ExportGamesError;
 pub use port::{ExportGamesPort, ExportJob, ExportQuery, PgnWriter};
-pub use describe_request::{
-    ExportProgress, ExportRequest, ExportSelection, ExportSummary, GameId,
-};
 pub use report_update::ExportUpdate;
 
 /// Starts export jobs and owns their state.
@@ -47,7 +45,7 @@ impl ExportGamesFlow {
         validate_request(&request)?;
         let port = Arc::clone(&self.port);
         Ok(self.slot.start_blocking(runtime, move |cancel, reporter| {
-            let result = run_export(port.as_ref(), request, &cancel, &reporter);
+            let result = run_export(port.as_ref(), &request, &cancel, &reporter);
             reporter.report(ExportUpdate::Finished(result));
         }))
     }
@@ -77,7 +75,7 @@ fn valid_file_name(path: &Path) -> bool {
 
 fn run_export(
     port: &dyn ExportGamesPort,
-    request: ExportRequest,
+    request: &ExportRequest,
     cancel: &crate::run_jobs::Cancel,
     reporter: &crate::run_jobs::Reporter<ExportUpdate>,
 ) -> Result<ExportSummary, ExportGamesError> {
@@ -89,15 +87,16 @@ fn run_export(
         database: request.database.clone(),
         selection: request.selection.clone(),
     };
-    let mut sink = ExportSink {
-        writer: writer.as_mut(),
-        progress: ExportProgress::default(),
-        cancel,
-        reporter,
+    let (written, progress) = {
+        let mut sink = ExportSink {
+            writer: writer.as_mut(),
+            progress: ExportProgress::default(),
+            cancel,
+            reporter,
+        };
+        let written = stream_games(port, &query, &mut sink);
+        (written, sink.progress)
     };
-    let written = stream_games(port, &query, &mut sink);
-    let progress = sink.progress;
-    drop(sink);
     let result = written.map(|()| progress);
     match result {
         Ok(_) if cancel.is_cancelled() => {
@@ -130,7 +129,8 @@ impl ExportSink<'_> {
         self.writer.write_all(pgn.as_bytes())?;
         self.progress.games = self.progress.games.saturating_add(1);
         self.progress.bytes = self.progress.bytes.saturating_add(pgn.len() as u64);
-        self.reporter.report_latest(ExportUpdate::Progress(self.progress));
+        self.reporter
+            .report_latest(ExportUpdate::Progress(self.progress));
         Ok(())
     }
 }

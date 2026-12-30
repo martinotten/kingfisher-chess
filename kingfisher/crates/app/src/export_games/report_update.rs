@@ -1,7 +1,7 @@
 //! Updates delivered by an export job.
 
-use super::error::ExportGamesError;
 use super::describe_request::{ExportProgress, ExportSummary};
+use super::error::ExportGamesError;
 
 /// One value delivered by the export job.
 #[derive(Clone, Debug, PartialEq, Eq)]

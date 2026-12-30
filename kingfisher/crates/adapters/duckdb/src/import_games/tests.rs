@@ -106,19 +106,21 @@ fn imports_games_positions_progress_and_sorted_hashes() {
                 [Event \"F\"]\n[White \"C\"]\n[Black \"D\"]\n\n1. d4 {note} *\n";
     let file = source(dir.path(), "games.pgn", text);
     let mut events = Vec::new();
-    let summary = import(&db, &[file.clone()], &Cancel::new(), &mut events).unwrap();
-    assert_eq!(summary.bytes_read, text.len() as u64);
-    assert_eq!(summary.games, 2);
-    assert_eq!(summary.skipped_games, 0);
-    assert_eq!(summary.damaged_games, 0);
-    assert!(events.iter().any(|event| matches!(
-        event,
-        ImportEvent::Progress(progress) if progress.bytes_read == text.len() as u64
-            && progress.games == 2
-    )));
+    let summary = import(
+        &db,
+        std::slice::from_ref(&file),
+        &Cancel::new(),
+        &mut events,
+    )
+    .unwrap();
+    check_first_import(&summary, text.len() as u64);
+    check_progress_event(&events, text.len() as u64);
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM games;"), 2);
     assert_eq!(
-        scalar(&db, "SELECT COALESCE(white_rating, 0) FROM games WHERE white = 'A';"),
+        scalar(
+            &db,
+            "SELECT COALESCE(white_rating, 0) FROM games WHERE white = 'A';"
+        ),
         0
     );
     let games = exported_pgn(&db);
@@ -126,18 +128,33 @@ fn imports_games_positions_progress_and_sorted_hashes() {
     let expected = kingfisher_domain::parse_pgn::parse_pgn(text);
     assert_eq!(parse_game(&games[0]).tree, expected[0].tree);
     assert_eq!(parse_game(&games[1]).tree, expected[1].tree);
-    let hashes: Vec<u32> = {
-        let outcome = open_database(&db).unwrap();
-        let database = outcome.into_database();
-        let connection = database.connection().unwrap();
-        let mut statement = connection.prepare("SELECT hash FROM positions;").unwrap();
-        let rows = statement
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<Result<Vec<u32>, _>>()
-            .unwrap();
-        rows
-    };
+    assert_sorted_hashes(&db);
+}
+
+fn check_first_import(summary: &ImportSummary, bytes: u64) {
+    assert_eq!(summary.bytes_read, bytes);
+    assert_eq!(summary.games, 2);
+    assert_eq!(summary.skipped_games, 0);
+    assert_eq!(summary.damaged_games, 0);
+}
+
+fn check_progress_event(events: &[ImportEvent], bytes: u64) {
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ImportEvent::Progress(progress) if progress.bytes_read == bytes && progress.games == 2
+    )));
+}
+
+fn assert_sorted_hashes(db: &Path) {
+    let outcome = open_database(db).unwrap();
+    let database = outcome.into_database();
+    let connection = database.connection().unwrap();
+    let mut statement = connection.prepare("SELECT hash FROM positions;").unwrap();
+    let hashes = statement
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<Vec<u32>, _>>()
+        .unwrap();
     assert!(!hashes.is_empty());
     assert!(hashes.windows(2).all(|pair| pair[0] <= pair[1]));
 }
@@ -152,7 +169,13 @@ fn repeated_imports_do_not_duplicate_games_and_identical_source_games_count_once
     let text = format!("{game}{game}{other}");
     let file = source(dir.path(), "dedup.pgn", &text);
     let mut events = Vec::new();
-    let first = import(&db, &[file.clone()], &Cancel::new(), &mut events).unwrap();
+    let first = import(
+        &db,
+        std::slice::from_ref(&file),
+        &Cancel::new(),
+        &mut events,
+    )
+    .unwrap();
     assert_eq!(first.games, 2);
     assert_eq!(first.skipped_games, 1);
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM games;"), 2);
@@ -198,16 +221,20 @@ fn damaged_games_are_counted_reported_and_stored() {
     for (_, _, expected) in files {
         assert!(kinds.contains(&expected), "missing {expected:?}");
     }
-    let damages = damage_events(&events);
+    check_damage_events(&events, &paths);
+    let games = exported_pgn(&db);
+    assert_eq!(games.len(), 5);
+    assert!(games.iter().any(|pgn| pgn.contains("Qh8")));
+}
+
+fn check_damage_events(events: &[ImportEvent], paths: &[PathBuf]) {
+    let damages = damage_events(events);
     assert_eq!(damages.len(), 4);
-    for damage in &damages {
+    for damage in damages {
         assert!(paths.contains(&damage.source));
         assert_eq!(damage.game, 1);
         assert_eq!(damage.byte_offset, 0);
     }
-    let games = exported_pgn(&db);
-    assert_eq!(games.len(), 5);
-    assert!(games.iter().any(|pgn| pgn.contains("Qh8")));
 }
 
 #[test]
@@ -244,7 +271,12 @@ fn compressed_sources_import_and_damaged_compressed_sources_fail() {
     let bad = source(dir.path(), "bad.pgn.zst", "not a zstd stream");
     let mut events = Vec::new();
     assert_eq!(
-        import(&bad_db, &[bad.clone()], &Cancel::new(), &mut events),
+        import(
+            &bad_db,
+            std::slice::from_ref(&bad),
+            &Cancel::new(),
+            &mut events
+        ),
         Err(ImportGamesError::DamagedSource(bad))
     );
     assert_eq!(scalar(&bad_db, "SELECT COUNT(*) FROM games;"), 0);
@@ -257,13 +289,18 @@ fn missing_database_and_missing_source_have_distinct_errors() {
     let pgn = source(dir.path(), "a.pgn", "1. e4 *");
     let mut events = Vec::new();
     assert_eq!(
-        import(&db, &[pgn.clone()], &Cancel::new(), &mut events),
+        import(&db, std::slice::from_ref(&pgn), &Cancel::new(), &mut events),
         Err(ImportGamesError::DatabaseNotFound(db.clone()))
     );
     create_database(&db);
     let missing = dir.path().join("missing.pgn");
     assert_eq!(
-        import(&db, &[missing.clone()], &Cancel::new(), &mut events),
+        import(
+            &db,
+            std::slice::from_ref(&missing),
+            &Cancel::new(),
+            &mut events
+        ),
         Err(ImportGamesError::SourceNotFound(missing))
     );
 }
@@ -276,11 +313,21 @@ fn non_database_and_format_errors_are_distinct() {
     let empty = source(dir.path(), "empty.duckdb", "");
     let mut events = Vec::new();
     assert_eq!(
-        import(&text, &[pgn.clone()], &Cancel::new(), &mut events),
+        import(
+            &text,
+            std::slice::from_ref(&pgn),
+            &Cancel::new(),
+            &mut events
+        ),
         Err(ImportGamesError::NotADatabase(text))
     );
     assert_eq!(
-        import(&empty, &[pgn.clone()], &Cancel::new(), &mut events),
+        import(
+            &empty,
+            std::slice::from_ref(&pgn),
+            &Cancel::new(),
+            &mut events
+        ),
         Err(ImportGamesError::EmptyDatabaseFile(empty))
     );
     let older = dir.path().join("older.duckdb");
@@ -307,12 +354,20 @@ fn newer_and_locked_databases_are_refused_for_import() {
     {
         let connection = Connection::open(&newer).unwrap();
         connection
-            .execute("UPDATE db_info SET value = '2' WHERE name = 'format_version';", [])
+            .execute(
+                "UPDATE db_info SET value = '2' WHERE name = 'format_version';",
+                [],
+            )
             .unwrap();
         connection.execute_batch("CHECKPOINT;").unwrap();
     }
     assert_eq!(
-        import(&newer, &[pgn.clone()], &Cancel::new(), &mut events),
+        import(
+            &newer,
+            std::slice::from_ref(&pgn),
+            &Cancel::new(),
+            &mut events
+        ),
         Err(ImportGamesError::NewerFormat { version: 2 })
     );
     let missing = dir.path().join("missing.pgn");
@@ -322,12 +377,11 @@ fn newer_and_locked_databases_are_refused_for_import() {
     );
     let locked = dir.path().join("locked.duckdb");
     create_database(&locked);
-    let holder = Connection::open(&locked).unwrap();
+    let _holder = crate::open_database::lock_database::hold_in_child_process(&locked);
     assert_eq!(
         import(&locked, &[pgn], &Cancel::new(), &mut events),
         Err(ImportGamesError::Locked(locked))
     );
-    drop(holder);
 }
 
 #[cfg(unix)]
@@ -353,7 +407,9 @@ fn cancelling_after_a_committed_batch_keeps_that_batch_whole() {
     create_database(&db);
     let mut text = String::new();
     for index in 0..4200 {
-        text.push_str(&format!("[White \"P{index}\"]\n[Black \"B\"]\n\n1. e4 e5 *\n\n"));
+        text.push_str(&format!(
+            "[White \"P{index}\"]\n[Black \"B\"]\n\n1. e4 e5 *\n\n"
+        ));
     }
     let file = source(dir.path(), "many.pgn", &text);
     let cancel = Cancel::new();
@@ -389,7 +445,9 @@ fn reading_while_an_import_runs_sees_the_finished_batch() {
     create_database(&db);
     let mut text = String::new();
     for index in 0..4200 {
-        text.push_str(&format!("[White \"P{index}\"]\n[Black \"B\"]\n\n1. e4 e5 *\n\n"));
+        text.push_str(&format!(
+            "[White \"P{index}\"]\n[Black \"B\"]\n\n1. e4 e5 *\n\n"
+        ));
     }
     let file = source(dir.path(), "many.pgn", &text);
     let cancel = Cancel::new();
@@ -435,9 +493,7 @@ fn five_thousand_plies_and_long_names_with_emoji_and_nul_round_trip() {
     movetext.push('*');
     let long_name = "a".repeat(100_000);
     let name_with_nul = format!("😀\0{}", "b".repeat(100));
-    let pgn = format!(
-        "[White \"{long_name}\"]\n[Black \"{name_with_nul}\"]\n\n{movetext}\n"
-    );
+    let pgn = format!("[White \"{long_name}\"]\n[Black \"{name_with_nul}\"]\n\n{movetext}\n");
     let file = source(dir.path(), "large.pgn", &pgn);
     let mut events = Vec::new();
     let summary = import(&db, &[file], &Cancel::new(), &mut events).unwrap();
@@ -447,7 +503,10 @@ fn five_thousand_plies_and_long_names_with_emoji_and_nul_round_trip() {
     let original = parse_game(&pgn).tree;
     let reopened = parse_game(&games[0]).tree;
     assert_eq!(reopened, original);
-    assert_eq!(scalar(&db, "SELECT CAST(ply_count AS BIGINT) FROM games;"), 5000);
+    assert_eq!(
+        scalar(&db, "SELECT CAST(ply_count AS BIGINT) FROM games;"),
+        5000
+    );
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM positions;"), 4);
 }
 
@@ -628,19 +687,63 @@ fn open_errors_map_to_import_errors() {
     use crate::open_database::OpenError;
     let path = std::path::Path::new("/tmp/db.duckdb");
     let cases = [
-        (OpenError::NotFound(path.to_path_buf()), ImportGamesError::DatabaseNotFound(path.to_path_buf())),
-        (OpenError::NotAFile(path.to_path_buf()), ImportGamesError::NotADatabase(path.to_path_buf())),
-        (OpenError::NotADatabase(path.to_path_buf()), ImportGamesError::NotADatabase(path.to_path_buf())),
-        (OpenError::EmptyFile(path.to_path_buf()), ImportGamesError::EmptyDatabaseFile(path.to_path_buf())),
-        (OpenError::OlderFormat(path.to_path_buf()), ImportGamesError::OlderFormat(path.to_path_buf())),
-        (OpenError::InvalidFormat(path.to_path_buf()), ImportGamesError::OlderFormat(path.to_path_buf())),
-        (OpenError::Locked(path.to_path_buf()), ImportGamesError::Locked(path.to_path_buf())),
-        (OpenError::ReadOnlyFolder(path.to_path_buf()), ImportGamesError::ReadOnlyFolder(path.to_path_buf())),
-        (OpenError::ReadOnly(path.to_path_buf()), ImportGamesError::ReadOnlyFolder(path.to_path_buf())),
-        (OpenError::DiskFull(path.to_path_buf()), ImportGamesError::DiskFull(path.to_path_buf())),
-        (OpenError::Failed(path.to_path_buf()), ImportGamesError::DatabaseFailed),
+        (
+            OpenError::NotFound(path.to_path_buf()),
+            ImportGamesError::DatabaseNotFound(path.to_path_buf()),
+        ),
+        (
+            OpenError::NotAFile(path.to_path_buf()),
+            ImportGamesError::NotADatabase(path.to_path_buf()),
+        ),
+        (
+            OpenError::NotADatabase(path.to_path_buf()),
+            ImportGamesError::NotADatabase(path.to_path_buf()),
+        ),
+        (
+            OpenError::EmptyFile(path.to_path_buf()),
+            ImportGamesError::EmptyDatabaseFile(path.to_path_buf()),
+        ),
+        (
+            OpenError::OlderFormat(path.to_path_buf()),
+            ImportGamesError::OlderFormat(path.to_path_buf()),
+        ),
+        (
+            OpenError::InvalidFormat(path.to_path_buf()),
+            ImportGamesError::OlderFormat(path.to_path_buf()),
+        ),
     ];
     for (open, expected) in cases {
-        assert_eq!(super::run_import::map_open_error(path, open), expected);
+        assert_eq!(super::run_import::map_open_error(path, &open), expected);
+    }
+}
+
+#[test]
+fn more_open_errors_map_to_import_errors() {
+    use crate::open_database::OpenError;
+    let path = std::path::Path::new("/tmp/db.duckdb");
+    let cases = [
+        (
+            OpenError::Locked(path.to_path_buf()),
+            ImportGamesError::Locked(path.to_path_buf()),
+        ),
+        (
+            OpenError::ReadOnlyFolder(path.to_path_buf()),
+            ImportGamesError::ReadOnlyFolder(path.to_path_buf()),
+        ),
+        (
+            OpenError::ReadOnly(path.to_path_buf()),
+            ImportGamesError::ReadOnlyFolder(path.to_path_buf()),
+        ),
+        (
+            OpenError::DiskFull(path.to_path_buf()),
+            ImportGamesError::DiskFull(path.to_path_buf()),
+        ),
+        (
+            OpenError::Failed(path.to_path_buf()),
+            ImportGamesError::DatabaseFailed,
+        ),
+    ];
+    for (open, expected) in cases {
+        assert_eq!(super::run_import::map_open_error(path, &open), expected);
     }
 }

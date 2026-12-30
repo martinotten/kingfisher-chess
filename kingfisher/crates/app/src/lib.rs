@@ -1,16 +1,16 @@
 //! Use cases, tab and job state, and the ports they need.
 
-pub mod create_database;
-pub mod export_games;
-pub mod import_games;
 pub mod allow_network;
 pub mod analyse_position;
 pub mod arrange_tabs;
 pub mod browse_files;
 pub mod check_update;
 pub mod connect_account;
+pub mod create_database;
 pub mod edit_game;
 pub mod explore_online;
+pub mod export_games;
+pub mod import_games;
 pub mod install_engine;
 pub mod open_game;
 pub mod play_sound;

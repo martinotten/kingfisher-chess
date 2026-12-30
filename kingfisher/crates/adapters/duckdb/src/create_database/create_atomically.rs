@@ -12,8 +12,8 @@ use kingfisher_app::create_database::{
 use kingfisher_app::run_jobs::Cancel;
 
 use crate::open_database::OpenError;
+use crate::open_database::check_source::{map_engine_error, map_io};
 use crate::open_database::store_schema;
-use crate::open_database::check_source::{map_io, map_engine_error};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -55,7 +55,7 @@ fn check_target(target: &Path) -> Result<PathBuf, CreateDatabaseError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Err(CreateDatabaseError::MissingFolder(parent));
         }
-        Err(error) => return Err(map_open(target, map_io(&parent, error))),
+        Err(error) => return Err(map_open(target, &map_io(&parent, &error))),
     };
     if !metadata.is_dir() {
         return Err(CreateDatabaseError::MissingFolder(parent));
@@ -66,7 +66,7 @@ fn check_target(target: &Path) -> Result<PathBuf, CreateDatabaseError> {
     match fs::symlink_metadata(target) {
         Ok(_) => return Err(CreateDatabaseError::AlreadyExists(target.to_path_buf())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(map_open(target, map_io(target, error))),
+        Err(error) => return Err(map_open(target, &map_io(target, &error))),
     }
     Ok(parent)
 }
@@ -80,9 +80,9 @@ fn write_database(path: &Path, title: &str, description: &str) -> duckdb::Result
 }
 
 fn publish(temp: &Path, target: &Path) -> Result<(), CreateDatabaseError> {
-    let file = File::open(temp).map_err(|error| map_open(target, map_io(target, error)))?;
+    let file = File::open(temp).map_err(|error| map_open(target, &map_io(target, &error)))?;
     file.sync_all()
-        .map_err(|error| map_open(target, map_io(target, error)))?;
+        .map_err(|error| map_open(target, &map_io(target, &error)))?;
     drop(file);
     match fs::hard_link(temp, target) {
         Ok(()) => {
@@ -92,15 +92,15 @@ fn publish(temp: &Path, target: &Path) -> Result<(), CreateDatabaseError> {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             Err(CreateDatabaseError::AlreadyExists(target.to_path_buf()))
         }
-        Err(error) => Err(map_open(target, map_io(target, error))),
+        Err(error) => Err(map_open(target, &map_io(target, &error))),
     }
 }
 
 fn map_engine(target: &Path, error: &duckdb::Error) -> CreateDatabaseError {
-    map_open(target, map_engine_error(target, &error.to_string()))
+    map_open(target, &map_engine_error(target, &error.to_string()))
 }
 
-fn map_open(target: &Path, error: OpenError) -> CreateDatabaseError {
+fn map_open(target: &Path, error: &OpenError) -> CreateDatabaseError {
     match error {
         OpenError::DiskFull(_) => CreateDatabaseError::DiskFull(target.to_path_buf()),
         OpenError::ReadOnlyFolder(_) => CreateDatabaseError::ReadOnlyFolder(target.to_path_buf()),
@@ -140,12 +140,11 @@ impl TempFile {
                     return Ok(Self { path, keep: false });
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(map_open(target, map_io(target, error))),
+                Err(error) => return Err(map_open(target, &map_io(target, &error))),
             }
         }
         Err(CreateDatabaseError::Failed)
     }
-
 }
 
 impl Drop for TempFile {
@@ -176,19 +175,19 @@ mod tests {
     fn map_open_distinguishes_disk_full_read_only_and_missing() {
         let target = Path::new("/tmp/x.duckdb");
         assert_eq!(
-            map_open(target, OpenError::DiskFull(target.to_path_buf())),
+            map_open(target, &OpenError::DiskFull(target.to_path_buf())),
             CreateDatabaseError::DiskFull(target.to_path_buf())
         );
         assert_eq!(
-            map_open(target, OpenError::ReadOnlyFolder(target.to_path_buf())),
+            map_open(target, &OpenError::ReadOnlyFolder(target.to_path_buf())),
             CreateDatabaseError::ReadOnlyFolder(target.to_path_buf())
         );
         assert_eq!(
-            map_open(target, OpenError::NotFound(target.to_path_buf())),
+            map_open(target, &OpenError::NotFound(target.to_path_buf())),
             CreateDatabaseError::MissingFolder(target.to_path_buf())
         );
         assert_eq!(
-            map_open(target, OpenError::Failed(target.to_path_buf())),
+            map_open(target, &OpenError::Failed(target.to_path_buf())),
             CreateDatabaseError::Failed
         );
     }

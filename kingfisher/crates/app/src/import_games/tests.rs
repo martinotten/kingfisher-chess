@@ -1,9 +1,15 @@
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "tests drive a Tokio job slot; production runtimes belong to desktop"
+)]
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::{
-    Damage, DamageKind, ImportEvent, ImportGamesError, ImportGamesFlow, ImportGamesPort,
-    ImportJob, ImportProgress, ImportRequest, ImportSummary, ImportUpdate,
+    Damage, DamageKind, ImportEvent, ImportGamesError, ImportGamesFlow, ImportGamesPort, ImportJob,
+    ImportProgress, ImportRequest, ImportSummary, ImportUpdate,
 };
 
 struct FakeImporter {
@@ -19,6 +25,12 @@ impl ImportGamesPort for FakeImporter {
             (job.on_event)(event.clone());
         }
         self.result.clone()
+    }
+}
+
+fn wait_for_cancel(cancel: &crate::run_jobs::Cancel) {
+    while !cancel.is_cancelled() {
+        std::thread::yield_now();
     }
 }
 
@@ -76,7 +88,10 @@ async fn progress_damage_and_summary_arrive_in_order() {
             damaged_games: 1
         }))
     ));
-    assert_eq!(next(&mut updates).await, Some(ImportUpdate::Damaged(damage())));
+    assert_eq!(
+        next(&mut updates).await,
+        Some(ImportUpdate::Damaged(damage()))
+    );
     assert_eq!(
         next(&mut updates).await,
         Some(ImportUpdate::Finished(Ok(summary)))
@@ -139,9 +154,7 @@ async fn cancelling_an_import_job_ends_without_a_finished_update() {
     impl ImportGamesPort for WaitingImporter {
         fn import_games(&self, job: ImportJob<'_>) -> Result<ImportSummary, ImportGamesError> {
             self.entered.send(()).unwrap();
-            while !job.cancel.is_cancelled() {
-                std::thread::yield_now();
-            }
+            wait_for_cancel(job.cancel);
             self.done.send(()).unwrap();
             Err(ImportGamesError::Cancelled)
         }
@@ -163,36 +176,42 @@ async fn cancelling_an_import_job_ends_without_a_finished_update() {
 
 #[test]
 fn error_messages_name_the_failure() {
+    let path = std::path::Path::new("/tmp/d");
     let messages = [
         ImportGamesError::NoSources.to_string(),
         ImportGamesError::InvalidTarget.to_string(),
-        ImportGamesError::SourceNotFound("/tmp/s".into()).to_string(),
-        ImportGamesError::SourceUnreadable("/tmp/s".into()).to_string(),
-        ImportGamesError::DamagedSource("/tmp/s".into()).to_string(),
-        ImportGamesError::DatabaseNotFound("/tmp/d".into()).to_string(),
-        ImportGamesError::NotADatabase("/tmp/d".into()).to_string(),
-        ImportGamesError::EmptyDatabaseFile("/tmp/d".into()).to_string(),
-        ImportGamesError::OlderFormat("/tmp/d".into()).to_string(),
+        ImportGamesError::SourceNotFound(path.into()).to_string(),
+        ImportGamesError::SourceUnreadable(path.into()).to_string(),
+        ImportGamesError::DamagedSource(path.into()).to_string(),
+        ImportGamesError::DatabaseNotFound(path.into()).to_string(),
+        ImportGamesError::NotADatabase(path.into()).to_string(),
+        ImportGamesError::EmptyDatabaseFile(path.into()).to_string(),
+        ImportGamesError::OlderFormat(path.into()).to_string(),
         ImportGamesError::NewerFormat { version: 7 }.to_string(),
-        ImportGamesError::Locked("/tmp/d".into()).to_string(),
-        ImportGamesError::ReadOnlyFolder("/tmp/d".into()).to_string(),
-        ImportGamesError::DiskFull("/tmp/d".into()).to_string(),
+        ImportGamesError::Locked(path.into()).to_string(),
+        ImportGamesError::ReadOnlyFolder(path.into()).to_string(),
+        ImportGamesError::DiskFull(path.into()).to_string(),
         ImportGamesError::Cancelled.to_string(),
         ImportGamesError::DatabaseFailed.to_string(),
     ];
-    assert!(messages[0].contains("No source"));
-    assert!(messages[1].contains("not valid"));
-    assert!(messages[2].contains("/tmp/s"));
-    assert!(messages[3].contains("/tmp/s"));
-    assert!(messages[4].contains("/tmp/s"));
-    assert!(messages[5].contains("/tmp/d"));
-    assert!(messages[6].contains("/tmp/d"));
-    assert!(messages[7].contains("/tmp/d"));
-    assert!(messages[8].contains("/tmp/d"));
-    assert!(messages[9].contains('7'));
-    assert!(messages[10].contains("/tmp/d"));
-    assert!(messages[11].contains("/tmp/d"));
-    assert!(messages[12].contains("/tmp/d"));
-    assert!(messages[13].contains("cancelled"));
-    assert!(messages[14].contains("could not"));
+    let expected = [
+        "no source",
+        "not valid",
+        "/tmp/d",
+        "/tmp/d",
+        "/tmp/d",
+        "/tmp/d",
+        "/tmp/d",
+        "/tmp/d",
+        "/tmp/d",
+        "7",
+        "/tmp/d",
+        "/tmp/d",
+        "/tmp/d",
+        "cancelled",
+        "could not",
+    ];
+    for (message, needle) in messages.iter().zip(expected) {
+        assert!(message.contains(needle), "{message} lacks {needle}");
+    }
 }

@@ -149,8 +149,7 @@ impl GameStream {
             emitted += 1;
         }
         self.consume_ranges(&ranges, emitted);
-        self.ready = self.eof && emitted < ranges.len()
-            || !self.eof && emitted < available;
+        self.ready = self.eof && emitted < ranges.len() || !self.eof && emitted < available;
         if emitted == 0 {
             self.scan_at = self.pending.len().saturating_mul(2).max(SCAN_MIN);
         } else if self.ready {

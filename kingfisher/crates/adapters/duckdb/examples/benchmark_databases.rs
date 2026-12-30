@@ -11,11 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use duckdb::{AccessMode, Config, Connection, params};
-use kingfisher_app::create_database::{
-    CreateDatabaseError, CreateDatabasePort, CreateDatabaseRequest,
-};
+use kingfisher_app::create_database::{CreateDatabasePort, CreateDatabaseRequest};
 use kingfisher_app::import_games::{
-    ImportEvent, ImportGamesError, ImportGamesPort, ImportJob, ImportRequest, ImportSummary,
+    ImportEvent, ImportGamesPort, ImportJob, ImportRequest, ImportSummary,
 };
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_duckdb::create_database::DuckDbCreator;
@@ -89,7 +87,9 @@ fn run(count: usize, dir: &Path, details: bool) -> Result<(), String> {
     }
     let started = Instant::now();
     let lookups = generate_pgn(count, &pgn_path)?;
-    let pgn_bytes = fs::metadata(&pgn_path).map_err(|error| error.to_string())?.len();
+    let pgn_bytes = fs::metadata(&pgn_path)
+        .map_err(|error| error.to_string())?
+        .len();
     println!(
         "generated {count} games in {:.2} s ({pgn_bytes} bytes)",
         started.elapsed().as_secs_f64()
@@ -117,7 +117,7 @@ fn import_benchmark(count: usize, pgn_path: &Path, db_path: &Path) -> Result<(),
     };
     DuckDbCreator::new()
         .create_database(&request, &Cancel::new())
-        .map_err(format_create)?;
+        .map_err(|error| error.to_string())?;
     let import_request = ImportRequest {
         database: db_path.to_path_buf(),
         sources: vec![pgn_path.to_path_buf()],
@@ -138,7 +138,9 @@ fn import_benchmark(count: usize, pgn_path: &Path, db_path: &Path) -> Result<(),
 }
 
 fn report_file_size(db_path: &Path, count: usize) -> Result<(), String> {
-    let file_size = fs::metadata(db_path).map_err(|error| error.to_string())?.len();
+    let file_size = fs::metadata(db_path)
+        .map_err(|error| error.to_string())?
+        .len();
     println!(
         "file size {file_size} bytes ({:.1} bytes/game)",
         file_size as f64 / count.max(1) as f64
@@ -172,15 +174,7 @@ fn import_and_print(request: &ImportRequest) -> Result<ImportSummary, String> {
             cancel: &Cancel::new(),
             on_event: &mut on_event,
         })
-        .map_err(format_import)
-}
-
-fn format_create(error: CreateDatabaseError) -> String {
-    error.to_string()
-}
-
-fn format_import(error: ImportGamesError) -> String {
-    error.to_string()
+        .map_err(|error| error.to_string())
 }
 
 struct Generator {
@@ -254,7 +248,7 @@ impl Generator {
                 break;
             }
             let index = self.rng.pick(legal.len());
-            let Some(mv) = legal.iter().nth(index).copied() else {
+            let Some(mv) = legal.get(index).copied() else {
                 break;
             };
             let san = SanPlus::from_move(position.clone(), mv).to_string();
@@ -267,8 +261,9 @@ impl Generator {
             plies += 1;
             if game == 0
                 && let Some(slot) = LOOKUP_PLIES.iter().position(|wanted| *wanted == plies)
+                && let Some(entry) = self.lookup_hashes.get_mut(slot)
             {
-                self.lookup_hashes[slot] = store_game::position_hash(&position);
+                *entry = store_game::position_hash(&position);
             }
         }
         Ok(())
@@ -322,7 +317,9 @@ fn print_storage_info(connection: &Connection) -> Result<(), String> {
             "SELECT column_name, COUNT(*) AS segments, MIN(compression), MAX(compression)
              FROM pragma_storage_info('{table}') GROUP BY column_name ORDER BY column_id;"
         );
-        let mut statement = connection.prepare(&sql).map_err(|error| error.to_string())?;
+        let mut statement = connection
+            .prepare(&sql)
+            .map_err(|error| error.to_string())?;
         let rows = statement
             .query_map([], |row| {
                 Ok((
@@ -343,7 +340,9 @@ fn print_storage_info(connection: &Connection) -> Result<(), String> {
 
 fn measure_lookups(db_path: &Path, lookups: &Lookups) -> Result<(), String> {
     for (slot, plies) in LOOKUP_PLIES.iter().enumerate() {
-        let hash = lookups.hashes[slot];
+        let Some(&hash) = lookups.hashes.get(slot) else {
+            continue;
+        };
         let connection = Connection::open(db_path).map_err(|error| error.to_string())?;
         let cold_start = Instant::now();
         let count = lookup_count(&connection, hash)?;
@@ -443,9 +442,13 @@ fn measure_column(db_path: &Path, dir: &Path, table: &str, column: &str) -> Resu
          CHECKPOINT; DETACH src;",
         source = sql_path(db_path)
     );
-    connection.execute_batch(&sql).map_err(|error| error.to_string())?;
+    connection
+        .execute_batch(&sql)
+        .map_err(|error| error.to_string())?;
     drop(connection);
-    let size = fs::metadata(&path).map_err(|error| error.to_string())?.len();
+    let size = fs::metadata(&path)
+        .map_err(|error| error.to_string())?
+        .len();
     remove_if_exists(&path)?;
     Ok(size)
 }
@@ -465,9 +468,13 @@ fn measure_table(db_path: &Path, dir: &Path, table: &str, with_index: bool) -> R
          CHECKPOINT; DETACH src;",
         source = sql_path(db_path)
     );
-    connection.execute_batch(&sql).map_err(|error| error.to_string())?;
+    connection
+        .execute_batch(&sql)
+        .map_err(|error| error.to_string())?;
     drop(connection);
-    let size = fs::metadata(&path).map_err(|error| error.to_string())?.len();
+    let size = fs::metadata(&path)
+        .map_err(|error| error.to_string())?
+        .len();
     remove_if_exists(&path)?;
     Ok(size)
 }
@@ -484,9 +491,13 @@ fn build_unsorted(db_path: &Path, dir: &Path) -> Result<u64, String> {
          CHECKPOINT; DETACH src;",
         source = sql_path(db_path)
     );
-    connection.execute_batch(&sql).map_err(|error| error.to_string())?;
+    connection
+        .execute_batch(&sql)
+        .map_err(|error| error.to_string())?;
     drop(connection);
-    let size = fs::metadata(&path).map_err(|error| error.to_string())?.len();
+    let size = fs::metadata(&path)
+        .map_err(|error| error.to_string())?
+        .len();
     remove_if_exists(&path)?;
     Ok(size)
 }
@@ -505,9 +516,13 @@ fn build_forced_compression(db_path: &Path, dir: &Path, kind: &str) -> Result<u6
          CHECKPOINT; DETACH src;",
         source = sql_path(db_path)
     );
-    connection.execute_batch(&sql).map_err(|error| error.to_string())?;
+    connection
+        .execute_batch(&sql)
+        .map_err(|error| error.to_string())?;
     drop(connection);
-    let size = fs::metadata(&path).map_err(|error| error.to_string())?.len();
+    let size = fs::metadata(&path)
+        .map_err(|error| error.to_string())?
+        .len();
     remove_if_exists(&path)?;
     Ok(size)
 }
@@ -524,7 +539,9 @@ fn build_shallow(db_path: &Path, dir: &Path, cutoff: usize) -> Result<u64, Strin
          DETACH src;",
         source = sql_path(db_path)
     );
-    target.execute_batch(&sql).map_err(|error| error.to_string())?;
+    target
+        .execute_batch(&sql)
+        .map_err(|error| error.to_string())?;
     let source = open_read_only(db_path)?;
     fill_shallow(&source, &target, cutoff)?;
     target
@@ -537,7 +554,9 @@ fn build_shallow(db_path: &Path, dir: &Path, cutoff: usize) -> Result<u64, Strin
         .map_err(|error| error.to_string())?;
     drop(target);
     drop(source);
-    let size = fs::metadata(&path).map_err(|error| error.to_string())?.len();
+    let size = fs::metadata(&path)
+        .map_err(|error| error.to_string())?
+        .len();
     remove_if_exists(&path)?;
     Ok(size)
 }
@@ -551,7 +570,9 @@ fn open_read_only(path: &Path) -> Result<Connection, String> {
 
 fn fill_shallow(source: &Connection, target: &Connection, cutoff: usize) -> Result<(), String> {
     {
-        let mut appender = target.appender("positions").map_err(|error| error.to_string())?;
+        let mut appender = target
+            .appender("positions")
+            .map_err(|error| error.to_string())?;
         let mut statement = source
             .prepare("SELECT id, moves FROM games ORDER BY id;")
             .map_err(|error| error.to_string())?;
@@ -585,7 +606,7 @@ fn append_shallow_positions(
         let Some(byte) = moves.get(ply).copied() else {
             break;
         };
-        let Some(mv) = position.legal_moves().iter().nth(usize::from(byte)).copied() else {
+        let Some(mv) = position.legal_moves().get(usize::from(byte)).copied() else {
             break;
         };
         position.play_unchecked(mv);

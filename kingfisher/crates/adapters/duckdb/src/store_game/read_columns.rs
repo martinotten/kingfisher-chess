@@ -60,23 +60,23 @@ fn rating(tags: &[Tag], name: &str) -> Option<i32> {
 /// Turns `YYYY.MM.DD`, `YYYY-MM-DD` and partial dates into a number that
 /// sorts by known year, month and day; unknown parts count as zero.
 fn date_key(date: &str) -> i32 {
-    let parts: Vec<&str> = date
+    let mut parts = date
         .trim()
         .split(['.', '-'])
-        .filter(|part| !part.is_empty())
-        .collect();
-    let mut values = [0_u32; 3];
-    for (slot, part) in values.iter_mut().zip(parts) {
-        *slot = part.parse::<u32>().unwrap_or(0);
-    }
-    let Some(&year) = values.first() else {
+        .filter(|part| !part.is_empty());
+    let Some(year) = parts.next() else {
         return 0;
     };
-    let Some(&month) = values.get(1) else {
-        return i32::try_from(year.saturating_mul(10_000)).unwrap_or(0);
+    let Ok(year) = year.parse::<u32>() else {
+        return 0;
     };
-    let Some(&day) = values.get(2) else {
-        return i32::try_from(year.saturating_mul(10_000) + month.saturating_mul(100)).unwrap_or(0);
-    };
+    let month = parts
+        .next()
+        .and_then(|part| part.parse::<u32>().ok())
+        .unwrap_or(0);
+    let day = parts
+        .next()
+        .and_then(|part| part.parse::<u32>().ok())
+        .unwrap_or(0);
     i32::try_from(year.saturating_mul(10_000) + month.saturating_mul(100) + day).unwrap_or(0)
 }

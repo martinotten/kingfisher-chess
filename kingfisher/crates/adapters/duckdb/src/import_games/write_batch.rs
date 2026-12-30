@@ -7,9 +7,9 @@ use duckdb::{Connection, params};
 use kingfisher_app::import_games::{ImportGamesError, ImportProgress};
 use kingfisher_app::run_jobs::Cancel;
 
-use super::run_import::map_database_error;
 use super::parse_batch::PreparedGame;
 use super::read_games::BatchLimits;
+use super::run_import::map_database_error;
 use crate::open_database::store_schema;
 
 /// Counters of one import run.
@@ -147,11 +147,11 @@ impl<'a> BatchWriter<'a> {
             let mut appender = store_schema::game_appender(self.connection)
                 .map_err(|error| map_database_error(self.database, &error))?;
             for &game in accepted {
-                if cancel.is_cancelled() {
-                    return Err(ImportGamesError::Cancelled);
-                }
+                check_cancel(cancel)?;
                 let id = next_id;
-                next_id = next_id.checked_add(1).ok_or(ImportGamesError::DatabaseFailed)?;
+                next_id = next_id
+                    .checked_add(1)
+                    .ok_or(ImportGamesError::DatabaseFailed)?;
                 append_game(&mut appender, game, id)
                     .map_err(|error| map_database_error(self.database, &error))?;
                 assignments.push((id, game));
@@ -164,9 +164,7 @@ impl<'a> BatchWriter<'a> {
             .map_err(|error| map_database_error(self.database, &error))?;
         for (id, game) in assignments {
             for position in &game.stored.positions {
-                if cancel.is_cancelled() {
-                    return Err(ImportGamesError::Cancelled);
-                }
+                check_cancel(cancel)?;
                 positions
                     .append_row((position.hash, id, position.next_move))
                     .map_err(|error| map_database_error(self.database, &error))?;
@@ -186,6 +184,14 @@ impl<'a> BatchWriter<'a> {
 
     fn rollback(&self) {
         drop(self.connection.execute_batch("ROLLBACK;"));
+    }
+}
+
+fn check_cancel(cancel: &Cancel) -> Result<(), ImportGamesError> {
+    if cancel.is_cancelled() {
+        Err(ImportGamesError::Cancelled)
+    } else {
+        Ok(())
     }
 }
 
@@ -257,10 +263,7 @@ pub(crate) fn sort_positions(
 }
 
 /// Flushes the write-ahead log into the database file.
-pub(crate) fn checkpoint(
-    connection: &Connection,
-    database: &Path,
-) -> Result<(), ImportGamesError> {
+pub(crate) fn checkpoint(connection: &Connection, database: &Path) -> Result<(), ImportGamesError> {
     connection
         .execute_batch("CHECKPOINT;")
         .map_err(|error| map_database_error(database, &error))

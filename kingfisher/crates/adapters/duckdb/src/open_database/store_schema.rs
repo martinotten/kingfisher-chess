@@ -4,8 +4,8 @@ use std::path::Path;
 
 use duckdb::{Appender, Connection, params};
 
-use super::error::OpenError;
 use super::check_source::map_engine_error;
+use super::error::OpenError;
 
 /// Version of the database layout written by this build.
 pub const CURRENT_FORMAT_VERSION: u32 = 1;
@@ -81,7 +81,11 @@ pub(crate) fn create_schema(
     description: &str,
 ) -> duckdb::Result<()> {
     connection.execute_batch(SCHEMA_SQL)?;
-    write_info(connection, FORMAT_VERSION_KEY, &CURRENT_FORMAT_VERSION.to_string())?;
+    write_info(
+        connection,
+        FORMAT_VERSION_KEY,
+        &CURRENT_FORMAT_VERSION.to_string(),
+    )?;
     write_info(connection, "title", title)?;
     write_info(connection, "description", description)
 }
@@ -98,8 +102,7 @@ pub(crate) fn write_info(connection: &Connection, name: &str, value: &str) -> du
 
 /// Reads one metadata value using an existing connection.
 pub(crate) fn read_info(connection: &Connection, name: &str) -> duckdb::Result<Option<String>> {
-    let mut statement =
-        connection.prepare("SELECT value FROM db_info WHERE name = ? LIMIT 1;")?;
+    let mut statement = connection.prepare("SELECT value FROM db_info WHERE name = ? LIMIT 1;")?;
     let mut rows = statement.query(params![name])?;
     match rows.next()? {
         Some(row) => row.get::<_, Option<String>>(0),
@@ -108,11 +111,9 @@ pub(crate) fn read_info(connection: &Connection, name: &str) -> duckdb::Result<O
 }
 
 /// Reads and validates the format version of an opened database.
-pub(crate) fn read_format_version(
-    connection: &Connection,
-    path: &Path,
-) -> Result<u32, OpenError> {
-    let has_info = table_exists(connection, "db_info").map_err(|error| engine_error(path, &error))?;
+pub(crate) fn read_format_version(connection: &Connection, path: &Path) -> Result<u32, OpenError> {
+    let has_info =
+        table_exists(connection, "db_info").map_err(|error| engine_error(path, &error))?;
     if !has_info {
         return Err(OpenError::OlderFormat(path.to_path_buf()));
     }

@@ -8,8 +8,8 @@ use kingfisher_app::run_jobs::Cancel;
 use tempfile::tempdir;
 
 use super::DuckDbCreator;
-use crate::open_database::{OpenOutcome, open_database};
 use crate::open_database::store_schema;
+use crate::open_database::{OpenOutcome, open_database};
 
 fn request(path: &Path) -> CreateDatabaseRequest {
     CreateDatabaseRequest {
@@ -42,18 +42,19 @@ fn creates_a_valid_database_with_title_and_description() {
     let outcome = open_database(&path).unwrap();
     assert!(matches!(outcome, OpenOutcome::Writable(_)));
     let connection = outcome.database().connection().unwrap();
-    assert_eq!(
-        store_schema::read_info(&connection, "title").unwrap().as_deref(),
-        Some("My \"Games\" \\ Title")
-    );
-    assert_eq!(
-        store_schema::read_info(&connection, "description").unwrap().as_deref(),
-        Some("Line one\nLine two")
-    );
-    assert_eq!(
-        store_schema::read_info(&connection, "format_version").unwrap().as_deref(),
-        Some("1")
-    );
+    assert_metadata(&connection);
+}
+
+fn assert_metadata(connection: &duckdb::Connection) {
+    let values = [
+        ("title", Some("My \"Games\" \\ Title")),
+        ("description", Some("Line one\nLine two")),
+        ("format_version", Some("1")),
+    ];
+    for (name, expected) in values {
+        let value = store_schema::read_info(connection, name).unwrap();
+        assert_eq!(value.as_deref(), expected);
+    }
     let count: i64 = connection
         .query_row("SELECT COUNT(*) FROM games;", [], |row| row.get(0))
         .unwrap();
@@ -144,7 +145,9 @@ fn a_read_only_folder_is_reported() {
     fs::set_permissions(dir.path(), original).unwrap();
     assert_eq!(
         result,
-        Err(CreateDatabaseError::ReadOnlyFolder(dir.path().to_path_buf()))
+        Err(CreateDatabaseError::ReadOnlyFolder(
+            dir.path().to_path_buf()
+        ))
     );
     assert!(!path.exists());
 }
@@ -166,5 +169,5 @@ fn creating_twice_in_a_row_keeps_the_first_database() {
         DuckDbCreator::new().create_database(&second, &Cancel::new()),
         Err(CreateDatabaseError::AlreadyExists(path))
     );
-    assert_eq!(fs::read(&dir.path().join("once.duckdb")).unwrap(), before);
+    assert_eq!(fs::read(dir.path().join("once.duckdb")).unwrap(), before);
 }

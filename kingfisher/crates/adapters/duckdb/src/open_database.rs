@@ -7,14 +7,17 @@
 //! hands out cloned connections, so readers and a writer can share one
 //! database instance without opening the file twice.
 
-mod open_connections;
-mod error;
-pub(crate) mod store_schema;
 pub(crate) mod check_source;
+mod error;
+mod open_connections;
+pub(crate) mod store_schema;
+
+#[cfg(test)]
+pub(crate) mod lock_database;
 
 #[cfg(test)]
 mod tests;
 
-pub use open_connections::{Database, NewerFormat, OpenOutcome, open_database};
 pub use error::OpenError;
+pub use open_connections::{Database, NewerFormat, OpenOutcome, open_database};
 pub use store_schema::CURRENT_FORMAT_VERSION;

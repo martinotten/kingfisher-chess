@@ -1,7 +1,7 @@
 //! The database creation port.
 
-use super::error::CreateDatabaseError;
 use super::describe_request::{CreateDatabaseRequest, CreatedDatabase};
+use super::error::CreateDatabaseError;
 use crate::run_jobs::Cancel;
 
 /// Blocking storage that creates one database file without overwriting.

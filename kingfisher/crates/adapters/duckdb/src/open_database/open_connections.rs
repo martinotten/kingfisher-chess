@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use duckdb::{AccessMode, Config, Connection};
 
+use super::check_source::{self, FileIdentity};
 use super::error::OpenError;
 use super::store_schema::{self, CURRENT_FORMAT_VERSION};
-use super::check_source::{self, FileIdentity};
 
 type Registry = Mutex<HashMap<PathBuf, Weak<OpenDb>>>;
 
@@ -229,7 +229,9 @@ fn folder_is_read_only(path: &Path) -> bool {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]

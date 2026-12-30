@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use kingfisher_app::export_games::{ExportGamesError, PgnWriter};
 
-use crate::open_database::check_source::map_io;
 use crate::open_database::OpenError;
+use crate::open_database::check_source::map_io;
 
 const MAX_SYMLINKS: usize = 64;
 const MAX_TEMP_ATTEMPTS: usize = 1024;
@@ -32,7 +32,7 @@ pub(crate) fn open_writer(target: &Path) -> Result<Box<dyn PgnWriter>, ExportGam
     let temp = TempFile::new(temp_path);
     if let Some(permissions) = permissions {
         file.set_permissions(permissions)
-            .map_err(|error| map_io_error(target, error))?;
+            .map_err(|error| map_io_error(target, &error))?;
     }
     let writer = AtomicWriter {
         target: resolved,
@@ -53,7 +53,7 @@ impl PgnWriter for AtomicWriter {
         match self.file.as_mut() {
             Some(file) => file
                 .write_all(bytes)
-                .map_err(|error| map_io_error(&self.target, error)),
+                .map_err(|error| map_io_error(&self.target, &error)),
             None => Err(ExportGamesError::Failed),
         }
     }
@@ -63,23 +63,21 @@ impl PgnWriter for AtomicWriter {
             return Err(ExportGamesError::Failed);
         };
         file.flush()
-            .map_err(|error| map_io_error(&self.target, error))?;
+            .map_err(|error| map_io_error(&self.target, &error))?;
         let inner = file
             .into_inner()
-            .map_err(|error| map_io_error(&self.target, error.into_error()))?;
+            .map_err(|error| map_io_error(&self.target, &error.into_error()))?;
         inner
             .metadata()
-            .map_err(|error| map_io_error(&self.target, error))?;
+            .map_err(|error| map_io_error(&self.target, &error))?;
         inner
             .sync_all()
-            .map_err(|error| map_io_error(&self.target, error))?;
+            .map_err(|error| map_io_error(&self.target, &error))?;
         drop(inner);
         let Some(temp) = self.temp.take() else {
             return Err(ExportGamesError::Failed);
         };
-        fs::rename(&temp.path, &self.target).map_err(|error| {
-            map_io_error(&self.target, error)
-        })?;
+        fs::rename(&temp.path, &self.target).map_err(|error| map_io_error(&self.target, &error))?;
         temp.keep();
         let parent = self
             .target
@@ -112,7 +110,7 @@ fn resolve_target(path: &Path) -> Result<PathBuf, ExportGamesError> {
         if !metadata.file_type().is_symlink() {
             return Ok(current);
         }
-        let link = fs::read_link(&current).map_err(|error| map_io_error(path, error))?;
+        let link = fs::read_link(&current).map_err(|error| map_io_error(path, &error))?;
         current = resolve_link(&current, link);
     }
     Err(ExportGamesError::Failed)
@@ -130,7 +128,7 @@ fn resolve_link(link_path: &Path, target: PathBuf) -> PathBuf {
 }
 
 fn check_parent(parent: &Path, target: &Path) -> Result<(), ExportGamesError> {
-    let metadata = fs::metadata(parent).map_err(|error| map_io_error(target, error))?;
+    let metadata = fs::metadata(parent).map_err(|error| map_io_error(target, &error))?;
     if !metadata.is_dir() {
         return Err(ExportGamesError::Failed);
     }
@@ -144,7 +142,7 @@ fn inspect_target(target: &Path, display: &Path) -> Result<Option<Permissions>, 
     match fs::metadata(target) {
         Ok(metadata) => inspect_existing(&metadata, display),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(map_io_error(display, error)),
+        Err(error) => Err(map_io_error(display, &error)),
     }
 }
 
@@ -177,13 +175,13 @@ fn create_temp(
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(file) => return Ok((path, file)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(map_io_error(display, error)),
+            Err(error) => return Err(map_io_error(display, &error)),
         }
     }
     Err(ExportGamesError::Failed)
 }
 
-fn map_io_error(target: &Path, error: io::Error) -> ExportGamesError {
+fn map_io_error(target: &Path, error: &io::Error) -> ExportGamesError {
     match map_io(target, error) {
         OpenError::DiskFull(_) => ExportGamesError::DiskFull(target.to_path_buf()),
         OpenError::ReadOnlyFolder(_) => ExportGamesError::ReadOnlyFolder(target.to_path_buf()),
@@ -273,15 +271,15 @@ mod tests {
     fn io_errors_map_to_disk_full_read_only_or_failed() {
         let target = Path::new("/tmp/out.pgn");
         assert_eq!(
-            map_io_error(target, io::Error::from_raw_os_error(28)),
+            map_io_error(target, &io::Error::from_raw_os_error(28)),
             ExportGamesError::DiskFull(target.to_path_buf())
         );
         assert_eq!(
-            map_io_error(target, io::Error::from_raw_os_error(13)),
+            map_io_error(target, &io::Error::from_raw_os_error(13)),
             ExportGamesError::ReadOnlyFolder(target.to_path_buf())
         );
         assert_eq!(
-            map_io_error(target, io::Error::other("x")),
+            map_io_error(target, &io::Error::other("x")),
             ExportGamesError::Failed
         );
     }

@@ -15,17 +15,17 @@
 //! replaying the game; a 64-bit hash would add four bytes to every position
 //! row without changing the result.
 
-mod read_columns;
-mod load_game;
-mod save_game;
-mod error;
 mod describe_game;
 mod encode_tags;
+mod error;
+mod load_game;
+mod read_columns;
+mod save_game;
 
 #[cfg(test)]
 mod tests;
 
-pub use load_game::{decode_stored_pgn, decode_tags};
-pub use save_game::{encode_pgn, encode_parsed_tree, encode_tree, position_hash};
-pub use error::StoreError;
 pub use describe_game::{NO_MOVE_BYTE, StoredGame, StoredPosition};
+pub use error::StoreError;
+pub use load_game::{decode_stored_pgn, decode_tags};
+pub use save_game::{encode_parsed_tree, encode_pgn, encode_tree, position_hash};

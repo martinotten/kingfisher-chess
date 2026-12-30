@@ -1,10 +1,16 @@
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "tests drive a Tokio job slot; production runtimes belong to desktop"
+)]
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::{
-    ExportGamesError, ExportGamesFlow, ExportGamesPort, ExportJob, ExportProgress,
-    ExportRequest, ExportSelection, ExportSummary, ExportUpdate, GameId, PgnWriter,
+    ExportGamesError, ExportGamesFlow, ExportGamesPort, ExportJob, ExportProgress, ExportRequest,
+    ExportSelection, ExportSummary, ExportUpdate, GameId, PgnWriter,
 };
 
 struct FakeWriter {
@@ -110,6 +116,12 @@ impl ExportGamesPort for CommitFailingExporter {
     }
 }
 
+fn wait_for_cancel(cancel: &crate::run_jobs::Cancel) {
+    while !cancel.is_cancelled() {
+        std::thread::yield_now();
+    }
+}
+
 fn request() -> ExportRequest {
     ExportRequest {
         database: "/tmp/games.duckdb".into(),
@@ -118,10 +130,7 @@ fn request() -> ExportRequest {
     }
 }
 
-fn exporter(
-    target: &Arc<FakeTarget>,
-    games: Vec<&str>,
-) -> Arc<FakeExporter> {
+fn exporter(target: &Arc<FakeTarget>, games: Vec<&str>) -> Arc<FakeExporter> {
     Arc::new(FakeExporter {
         target: Arc::clone(target),
         games: games.into_iter().map(str::to_owned).collect(),
@@ -156,14 +165,14 @@ async fn games_are_written_committed_and_summarised() {
         finished,
         Some(Ok(ExportSummary {
             games: 2,
-            bytes: 16
+            bytes: 18
         }))
     );
     assert_eq!(
         progress,
         Some(ExportProgress {
             games: 2,
-            bytes: 16
+            bytes: 18
         })
     );
     assert_eq!(&*target.bytes.lock().unwrap(), b"1. e4 *\n\n1. d4 *\n\n");
@@ -325,32 +334,38 @@ async fn a_pre_cancelled_job_returns_cancelled_without_opening_a_writer() {
 
 #[test]
 fn error_messages_name_the_failure() {
+    let path = std::path::Path::new("/tmp/d");
     let messages = [
         ExportGamesError::InvalidTarget.to_string(),
-        ExportGamesError::DatabaseNotFound("/tmp/d".into()).to_string(),
-        ExportGamesError::NotADatabase("/tmp/d".into()).to_string(),
-        ExportGamesError::EmptyDatabaseFile("/tmp/d".into()).to_string(),
-        ExportGamesError::OlderFormat("/tmp/d".into()).to_string(),
-        ExportGamesError::Locked("/tmp/d".into()).to_string(),
-        ExportGamesError::ReadOnlyFolder("/tmp/r".into()).to_string(),
-        ExportGamesError::TargetReadOnly("/tmp/t".into()).to_string(),
-        ExportGamesError::DiskFull("/tmp/f".into()).to_string(),
+        ExportGamesError::DatabaseNotFound(path.into()).to_string(),
+        ExportGamesError::NotADatabase(path.into()).to_string(),
+        ExportGamesError::EmptyDatabaseFile(path.into()).to_string(),
+        ExportGamesError::OlderFormat(path.into()).to_string(),
+        ExportGamesError::Locked(path.into()).to_string(),
+        ExportGamesError::ReadOnlyFolder(path.into()).to_string(),
+        ExportGamesError::TargetReadOnly(path.into()).to_string(),
+        ExportGamesError::DiskFull(path.into()).to_string(),
         ExportGamesError::GameNotFound(GameId(9)).to_string(),
         ExportGamesError::Cancelled.to_string(),
         ExportGamesError::Failed.to_string(),
     ];
-    assert!(messages[0].contains("not valid"));
-    assert!(messages[1].contains("/tmp/d"));
-    assert!(messages[2].contains("/tmp/d"));
-    assert!(messages[3].contains("/tmp/d"));
-    assert!(messages[4].contains("/tmp/d"));
-    assert!(messages[5].contains("/tmp/d"));
-    assert!(messages[6].contains("/tmp/r"));
-    assert!(messages[7].contains("/tmp/t"));
-    assert!(messages[8].contains("/tmp/f"));
-    assert!(messages[9].contains("GameId(9)"));
-    assert!(messages[10].contains("cancelled"));
-    assert!(messages[11].contains("failed"));
+    let expected = [
+        "not valid",
+        "/tmp/d",
+        "/tmp/d",
+        "/tmp/d",
+        "/tmp/d",
+        "/tmp/d",
+        "/tmp/d",
+        "/tmp/d",
+        "/tmp/d",
+        "GameId(9)",
+        "cancelled",
+        "failed",
+    ];
+    for (message, needle) in messages.iter().zip(expected) {
+        assert!(message.contains(needle), "{message} lacks {needle}");
+    }
 }
 
 #[tokio::test]
@@ -368,9 +383,7 @@ async fn cancelling_a_running_export_job_ends_without_a_finished_update() {
         }
         fn export_games(&self, job: ExportJob<'_>) -> Result<(), ExportGamesError> {
             self.entered.send(()).unwrap();
-            while !job.cancel.is_cancelled() {
-                std::thread::yield_now();
-            }
+            wait_for_cancel(job.cancel);
             self.done.send(()).unwrap();
             Err(ExportGamesError::Cancelled)
         }

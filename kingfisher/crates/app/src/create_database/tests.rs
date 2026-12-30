@@ -1,3 +1,9 @@
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "tests drive a Tokio job slot; production runtimes belong to desktop"
+)]
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -18,7 +24,8 @@ impl CreateDatabasePort for FakeCreator {
         request: &CreateDatabaseRequest,
         cancel: &crate::run_jobs::Cancel,
     ) -> Result<CreatedDatabase, CreateDatabaseError> {
-        self.cancelled_seen.store(cancel.is_cancelled(), Ordering::SeqCst);
+        self.cancelled_seen
+            .store(cancel.is_cancelled(), Ordering::SeqCst);
         if cancel.is_cancelled() {
             return Err(CreateDatabaseError::Cancelled);
         }
@@ -28,6 +35,12 @@ impl CreateDatabasePort for FakeCreator {
             created.description = request.description.clone();
             created
         })
+    }
+}
+
+fn wait_for_cancel(cancel: &crate::run_jobs::Cancel) {
+    while !cancel.is_cancelled() {
+        std::thread::yield_now();
     }
 }
 
@@ -73,7 +86,9 @@ async fn a_valid_request_reports_the_created_database() {
 #[tokio::test]
 async fn port_errors_arrive_as_a_result() {
     let mut flow = CreateDatabaseFlow::new(Arc::new(FakeCreator {
-        result: Err(CreateDatabaseError::AlreadyExists("/tmp/games.duckdb".into())),
+        result: Err(CreateDatabaseError::AlreadyExists(
+            "/tmp/games.duckdb".into(),
+        )),
         cancelled_seen: Arc::new(AtomicBool::new(false)),
     }));
     let mut updates = flow
@@ -97,7 +112,8 @@ async fn an_invalid_target_never_starts_a_job() {
     let mut invalid = request();
     invalid.target = std::path::PathBuf::new();
     assert_eq!(
-        flow.start(&tokio::runtime::Handle::current(), invalid).err(),
+        flow.start(&tokio::runtime::Handle::current(), invalid)
+            .err(),
         Some(CreateDatabaseError::InvalidTarget)
     );
     assert!(!flow.is_running());
@@ -118,9 +134,7 @@ async fn cancelling_a_create_job_ends_without_a_result() {
             cancel: &crate::run_jobs::Cancel,
         ) -> Result<CreatedDatabase, CreateDatabaseError> {
             self.entered.send(()).unwrap();
-            while !cancel.is_cancelled() {
-                std::thread::yield_now();
-            }
+            wait_for_cancel(cancel);
             self.done.send(()).unwrap();
             Err(CreateDatabaseError::Cancelled)
         }

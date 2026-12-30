@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use kingfisher_domain::game_tree::{
-    GameTree, Node, NodeId, Outcome, StartPosition, Step, INITIAL_FEN,
+    GameTree, INITIAL_FEN, Node, NodeId, Outcome, StartPosition, Step,
 };
 use kingfisher_domain::parse_pgn::parse_game;
 use kingfisher_domain::write_pgn::{PgnOptions, write_pgn};
@@ -11,9 +11,9 @@ use sha2::{Digest, Sha256};
 use shakmaty::zobrist::Zobrist64;
 use shakmaty::{CastlingMode, Chess, EnPassantMode, Position};
 
-use super::error::StoreError;
 use super::describe_game::{NO_MOVE_BYTE, StoredGame, StoredPosition};
 use super::encode_tags;
+use super::error::StoreError;
 use super::read_columns;
 
 /// Parses one PGN game and encodes it for storage.
@@ -30,11 +30,8 @@ pub fn encode_tree(tree: &GameTree) -> Result<StoredGame, StoreError> {
 
 /// Encodes a tree that already came from [`parse_game`].
 pub fn encode_parsed_tree(tree: &GameTree) -> Result<StoredGame, StoreError> {
-    let columns = read_columns::extract(
-        tree.tags(),
-        tree.start().is_standard(),
-        tree.start().fen(),
-    );
+    let columns =
+        read_columns::extract(tree.tags(), tree.start().is_standard(), tree.start().fen());
     let (moves, positions) = encode_main_line(tree)?;
     let movetext = if is_plain(tree) {
         None
@@ -136,22 +133,14 @@ fn start_is_readable(tree: &GameTree) -> bool {
     let mode = match variant.map(|value| value.trim().to_ascii_lowercase()) {
         None => None,
         Some(name) if is_chess960_name(&name) => Some(CastlingMode::Chess960),
-        Some(name)
-            if matches!(name.as_str(), "" | "standard" | "chess") =>
-        {
-            None
-        }
+        Some(name) if matches!(name.as_str(), "" | "standard" | "chess") => None,
         Some(_) => return false,
     };
     let fen = tag_value(tree.tags(), "FEN");
     match (fen, mode) {
-        (Some(fen), Some(mode)) => {
-            StartPosition::from_fen_with_mode(fen, mode).is_ok()
-        }
+        (Some(fen), Some(mode)) => StartPosition::from_fen_with_mode(fen, mode).is_ok(),
         (Some(fen), None) => StartPosition::from_fen(fen).is_ok(),
-        (None, Some(mode)) => {
-            StartPosition::from_fen_with_mode(INITIAL_FEN, mode).is_ok()
-        }
+        (None, Some(mode)) => StartPosition::from_fen_with_mode(INITIAL_FEN, mode).is_ok(),
         (None, None) => true,
     }
 }
@@ -159,18 +148,11 @@ fn start_is_readable(tree: &GameTree) -> bool {
 fn is_chess960_name(name: &str) -> bool {
     matches!(
         name,
-        "chess960"
-            | "fischerandom"
-            | "fischerrandom"
-            | "fischer random"
-            | "fischer-random"
+        "chess960" | "fischerandom" | "fischerrandom" | "fischer random" | "fischer-random"
     )
 }
 
-fn tag_value<'a>(
-    tags: &'a [kingfisher_domain::game_tree::Tag],
-    name: &str,
-) -> Option<&'a str> {
+fn tag_value<'a>(tags: &'a [kingfisher_domain::game_tree::Tag], name: &str) -> Option<&'a str> {
     tags.iter()
         .find(|tag| tag.name == name)
         .map(|tag| tag.value.as_str())
@@ -192,12 +174,7 @@ fn extract_movetext(tree: &GameTree) -> Result<String, StoreError> {
         .ok_or(StoreError::Damaged)
 }
 
-fn fingerprint(
-    outcome: Outcome,
-    tags_blob: &[u8],
-    moves: &[u8],
-    movetext: Option<&str>,
-) -> u64 {
+fn fingerprint(outcome: Outcome, tags_blob: &[u8], moves: &[u8], movetext: Option<&str>) -> u64 {
     let mut hasher = Sha256::new();
     hash_chunk(&mut hasher, outcome.as_str().as_bytes());
     hash_chunk(&mut hasher, tags_blob);
