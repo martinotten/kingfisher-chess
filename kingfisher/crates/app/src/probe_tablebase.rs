@@ -1,7 +1,7 @@
 //! Endgame tablebase probes for positions with at most seven pieces.
 
 mod error;
-mod parse;
+mod parse_position;
 mod port;
 
 #[cfg(test)]
@@ -14,7 +14,7 @@ use shakmaty::{Chess, EnPassantMode, Position};
 use url::form_urlencoded::Serializer;
 
 pub use error::TablebaseError;
-pub use parse::{TablebaseCategory, TablebaseData, TablebaseMove};
+pub use parse_position::{TablebaseCategory, TablebaseData, TablebaseMove};
 pub use port::{TablebaseHttp, TablebaseRequest};
 
 use crate::allow_network::RequestError;
@@ -68,6 +68,6 @@ impl Tablebase {
             url: tablebase_url(position),
         };
         let body = self.source.fetch(request, cancel.clone()).await?;
-        parse::parse_tablebase(&body, position)
+        parse_position::parse_tablebase(&body, position)
     }
 }

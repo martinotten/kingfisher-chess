@@ -1,6 +1,8 @@
 //! Loopback listener for the OAuth browser callback.
 
+use std::future::Future;
 use std::net::TcpListener as StdListener;
+use std::pin::Pin;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -18,6 +20,7 @@ use kingfisher_app::run_jobs::Cancel;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(50);
 
 /// Binds random loopback ports for OAuth callbacks.
 pub struct LoopbackServer {
@@ -139,14 +142,28 @@ enum CallbackOutcome {
     Denied,
 }
 
-async fn accept_loop(
-    listener: TcpListener,
+trait Acceptor {
+    fn accept(&self) -> Pin<Box<dyn Future<Output = std::io::Result<TcpStream>> + Send + '_>>;
+}
+
+impl Acceptor for TcpListener {
+    fn accept(&self) -> Pin<Box<dyn Future<Output = std::io::Result<TcpStream>> + Send + '_>> {
+        Box::pin(async move { TcpListener::accept(self).await.map(|(socket, _)| socket) })
+    }
+}
+
+async fn accept_loop<A: Acceptor>(
+    listener: A,
     request: CallbackRequest,
     cancel: Cancel,
     connection_timeout: Duration,
 ) -> Result<CallbackParams, AccountError> {
     let mut tasks: JoinSet<Option<CallbackOutcome>> = JoinSet::new();
+    let mut retry_at: Option<tokio::time::Instant> = None;
     loop {
+        let far = tokio::time::Instant::now() + Duration::from_secs(3600);
+        let retry_sleep = tokio::time::sleep_until(retry_at.unwrap_or(far));
+        tokio::pin!(retry_sleep);
         tokio::select! {
             biased;
             _ = cancel.cancelled() => {
@@ -162,14 +179,21 @@ async fn accept_loop(
                     };
                 }
             }
-            accepted = listener.accept() => {
-                let (socket, _) =
-                    accepted.map_err(|_| AccountError::CallbackUnavailable)?;
-                let request = request.clone();
-                let cancel = cancel.clone();
-                tasks.spawn(async move {
-                    handle_connection(socket, request, cancel, connection_timeout).await
-                });
+            () = &mut retry_sleep, if retry_at.is_some() => {
+                retry_at = None;
+            }
+            accepted = listener.accept(), if retry_at.is_none() => {
+                match accepted {
+                    Ok(socket) => {
+                        let request = request.clone();
+                        tasks.spawn(async move {
+                            handle_connection(socket, request, connection_timeout).await
+                        });
+                    }
+                    Err(_) => {
+                        retry_at = Some(tokio::time::Instant::now() + ACCEPT_RETRY_DELAY);
+                    }
+                }
             }
         }
     }
@@ -184,7 +208,6 @@ fn handle_join(
 async fn handle_connection(
     mut socket: TcpStream,
     request: CallbackRequest,
-    _cancel: Cancel,
     timeout: Duration,
 ) -> Option<CallbackOutcome> {
     let read = tokio::time::timeout(timeout, read_callback(&mut socket)).await;
@@ -291,4 +314,75 @@ async fn reply(socket: &mut TcpStream, status: u16, body: &str, timeout: Duratio
         })
         .await,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        clippy::excessive_nesting,
+        reason = "tests use paused Tokio time and assert accept retry behaviour"
+    )]
+
+    use super::*;
+    use kingfisher_app::connect_account::CallbackPage;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct FailingOnce {
+        inner: TcpListener,
+        calls: Arc<AtomicUsize>,
+        fail: AtomicBool,
+    }
+
+    impl Acceptor for FailingOnce {
+        fn accept(&self) -> Pin<Box<dyn Future<Output = std::io::Result<TcpStream>> + Send + '_>> {
+            Box::pin(async move {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                if self.fail.swap(false, Ordering::SeqCst) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::ConnectionAborted,
+                        "browser closed the connection",
+                    ));
+                }
+                self.inner.accept().await.map(|(socket, _)| socket)
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_accept_waits_then_accepts_the_next_connection() {
+        let inner = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = inner.local_addr().unwrap();
+        let mut browser = TcpStream::connect(address).await.unwrap();
+        browser
+            .write_all(b"GET /callback?code=ok&state=expected HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await
+            .unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let acceptor = FailingOnce {
+            inner,
+            calls: Arc::clone(&calls),
+            fail: AtomicBool::new(true),
+        };
+        let request = CallbackRequest {
+            expected_state: "expected".to_owned(),
+            page: CallbackPage::new("ok", "failed"),
+        };
+        let task = tokio::spawn(accept_loop(
+            acceptor,
+            request,
+            Cancel::new(),
+            Duration::from_secs(1),
+        ));
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        tokio::time::advance(ACCEPT_RETRY_DELAY).await;
+        let result = task.await.unwrap().unwrap();
+        assert_eq!(result.code, "ok");
+        assert_eq!(result.state, "expected");
+        assert!(calls.load(Ordering::SeqCst) >= 2);
+    }
 }

@@ -8,7 +8,7 @@ use futures_util::future::BoxFuture;
 use crate::run_jobs::Cancel;
 
 use super::error::AccountError;
-use super::parse::AccountProfile;
+use super::parse_account::AccountProfile;
 
 /// Chess server an account belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -377,7 +377,7 @@ pub trait AccountHttp: Send + Sync {
         &self,
         request: ArchiveRequest,
         cancel: Cancel,
-    ) -> BoxFuture<'static, Result<Vec<super::parse::DownloadedGame>, AccountError>>;
+    ) -> BoxFuture<'static, Result<Vec<super::parse_account::DownloadedGame>, AccountError>>;
 
     /// Streams Lichess PGN into `sink`.
     fn stream_lichess_games(

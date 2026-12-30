@@ -1,10 +1,10 @@
 //! Lichess opening explorer use case with a bounded response cache.
 
+mod build_urls;
 mod error;
-mod parse;
+mod parse_position;
 mod port;
-mod query;
-mod store;
+mod store_cache;
 
 #[cfg(test)]
 mod tests;
@@ -14,11 +14,11 @@ use std::time::Duration;
 
 use shakmaty::Chess;
 
+pub use build_urls::{EXPLORER_BASE_URL, lichess_endpoint, lichess_url, masters_url};
 pub use error::{Endpoint, ExplorerError};
-pub use parse::{ExplorerOpening, Position, PositionGame, PositionMove, PositionPlayer};
+pub use parse_position::{ExplorerOpening, Position, PositionGame, PositionMove, PositionPlayer};
 pub use port::{ExplorerHttp, ExplorerRequest, ExplorerToken};
-pub use query::{EXPLORER_BASE_URL, lichess_endpoint, lichess_url, masters_url};
-pub use store::{DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_TTL, ExplorerCache};
+pub use store_cache::{DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_TTL, ExplorerCache};
 
 use crate::allow_network::RequestError;
 use crate::run_jobs::Cancel;
@@ -330,7 +330,7 @@ impl Explorer {
         cancel: &Cancel,
     ) -> Result<Position, ExplorerError> {
         let call = FetchCall {
-            endpoint: query::lichess_endpoint(options),
+            endpoint: build_urls::lichess_endpoint(options),
             url: lichess_url(context.position, options),
             token: context.token.filter(|token| !token.is_empty()).cloned(),
             now: context.now,
@@ -373,7 +373,7 @@ impl Explorer {
             token: call.token,
         };
         let body = self.source.fetch(request, cancel.clone()).await?;
-        let position = parse::parse_position(call.endpoint, &body, call.position)?;
+        let position = parse_position::parse_position(call.endpoint, &body, call.position)?;
         self.cache.insert(call.url, position.clone(), call.now);
         Ok(position)
     }

@@ -5,9 +5,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 
+use super::build_urls::{authorization_url, validate_username};
 use super::error::AccountError;
 use super::port::{LoopbackListener, OAuthCallback};
-use super::query::{authorization_url, validate_username};
 
 pub(crate) struct OAuthStart {
     pub(crate) state: String,

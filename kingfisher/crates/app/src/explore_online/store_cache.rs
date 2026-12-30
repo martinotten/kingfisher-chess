@@ -3,7 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use super::parse::Position;
+use super::parse_position::Position;
 
 /// Default number of cached explorer responses.
 pub const DEFAULT_CACHE_CAPACITY: usize = 128;

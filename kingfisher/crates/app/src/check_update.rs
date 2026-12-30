@@ -1,7 +1,7 @@
 //! Checks the configured GitHub repository for a newer release.
 
 mod error;
-mod parse;
+mod parse_release;
 mod port;
 
 #[cfg(test)]
@@ -10,7 +10,7 @@ mod tests;
 use std::sync::Arc;
 
 pub use error::UpdateError;
-pub use parse::{Version, compare_versions};
+pub use parse_release::{Version, compare_versions};
 pub use port::{UpdateHttp, UpdateRequest};
 
 use crate::allow_network::RequestError;
@@ -156,8 +156,11 @@ impl UpdateChecker {
             url: self.repository.releases_url(),
         };
         let body = self.source.fetch(request, cancel.clone()).await?;
-        let release =
-            parse::extract_release(&body, channel.tag_prefix(), &self.repository.release_base())?;
+        let release = parse_release::extract_release(
+            &body,
+            channel.tag_prefix(),
+            &self.repository.release_base(),
+        )?;
         Ok(match release {
             None => UpdateOutcome::NoRelease,
             Some(release) if release.parsed > current_version => UpdateOutcome::Available {

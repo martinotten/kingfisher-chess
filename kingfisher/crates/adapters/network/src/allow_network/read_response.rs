@@ -21,7 +21,7 @@ pub(super) async fn send(
     let mut stream = Box::pin(response.bytes_stream());
     let mut body = Vec::new();
     let mut received = 0u64;
-    while let Some(chunk) = next_chunk(client, cancel, request.timeout, &mut stream).await? {
+    while let Some(chunk) = next_chunk(client, cancel, None, &mut stream).await? {
         received = advance(received, chunk.len(), request.max_bytes)?;
         body.extend_from_slice(&chunk);
     }
@@ -43,7 +43,9 @@ pub(super) async fn stream(
     let total = declared_length(response.headers(), request.max_bytes)?;
     let mut stream = Box::pin(response.bytes_stream());
     let mut received = 0u64;
-    while let Some(chunk) = next_chunk(client, cancel, request.idle_timeout, &mut stream).await? {
+    while let Some(chunk) =
+        next_chunk(client, cancel, Some(request.idle_timeout), &mut stream).await?
+    {
         received = advance(received, chunk.len(), request.max_bytes)?;
         on_chunk(DownloadProgress { received, total }, &chunk)?;
     }
@@ -84,7 +86,7 @@ fn advance(received: u64, len: usize, max_bytes: u64) -> Result<u64, RequestErro
 async fn next_chunk<S, B>(
     client: &HttpClient,
     cancel: &Cancel,
-    timeout: std::time::Duration,
+    timeout: Option<std::time::Duration>,
     stream: &mut S,
 ) -> Result<Option<B>, RequestError>
 where
@@ -92,11 +94,17 @@ where
 {
     send_request::ensure_allowed(client)?;
     let watch = client.permission.watch();
+    let idle = async {
+        match timeout {
+            Some(timeout) => tokio::time::sleep(timeout).await,
+            None => std::future::pending::<()>().await,
+        }
+    };
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(RequestError::Cancelled),
         _ = send_request::wait_disabled(watch) => Err(RequestError::NotAllowed),
-        _ = tokio::time::sleep(timeout) => Err(RequestError::TimedOut),
+        _ = idle => Err(RequestError::TimedOut),
         item = stream.next() => match item {
             None => Ok(None),
             Some(Ok(chunk)) => Ok(Some(chunk)),

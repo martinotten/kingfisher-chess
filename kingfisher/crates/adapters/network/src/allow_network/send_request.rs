@@ -9,7 +9,7 @@ use reqwest::StatusCode;
 use reqwest::header::{HeaderName, HeaderValue, LOCATION, RETRY_AFTER};
 use url::Url;
 
-use super::{HttpClient, Method, Request, RequestError, check_url, is_sensitive, parse_retry};
+use super::{HttpClient, Method, Request, RequestError, is_sensitive, parse_retry, verify_url};
 
 const MAX_REDIRECTS: u32 = 10;
 const MAX_ATTEMPTS: u32 = 3;
@@ -17,7 +17,7 @@ const MAX_ATTEMPTS: u32 = 3;
 struct Hop {
     logical: Url,
     url: Url,
-    origin: check_url::Origin,
+    origin: verify_url::Origin,
     method: Method,
     with_body: bool,
     sensitive_headers: bool,
@@ -28,7 +28,7 @@ pub(super) async fn open_response(
     request: &Request,
     cancel: &Cancel,
 ) -> Result<reqwest::Response, RequestError> {
-    let prepared = check_url::prepare_url(&request.url, client.base.as_ref())?;
+    let prepared = verify_url::prepare_url(&request.url, client.base.as_ref())?;
     let mut state = Hop {
         logical: prepared.logical,
         url: prepared.target,
@@ -76,12 +76,12 @@ fn follow_redirect(
         .get(LOCATION)
         .and_then(|value| value.to_str().ok())
         .ok_or(RequestError::Status(status.as_u16()))?;
-    let current = check_url::PreparedUrl {
+    let current = verify_url::PreparedUrl {
         logical: state.logical.clone(),
         target: state.url.clone(),
         origin: state.origin.clone(),
     };
-    let next = check_url::resolve_redirect(&current, location, client.base.as_ref())?;
+    let next = verify_url::resolve_redirect(&current, location, client.base.as_ref())?;
     let same_origin = next.origin == state.origin;
     if !same_origin && state.method != Method::Get {
         return Err(RequestError::Malformed);

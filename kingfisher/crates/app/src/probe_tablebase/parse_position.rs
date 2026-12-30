@@ -53,22 +53,6 @@ impl TablebaseCategory {
             _ => Self::Unknown,
         }
     }
-
-    /// Returns the API spelling of the category.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Win => "win",
-            Self::Unknown => "unknown",
-            Self::SyzygyWin => "syzygy-win",
-            Self::MaybeWin => "maybe-win",
-            Self::CursedWin => "cursed-win",
-            Self::Draw => "draw",
-            Self::BlessedLoss => "blessed-loss",
-            Self::MaybeLoss => "maybe-loss",
-            Self::SyzygyLoss => "syzygy-loss",
-            Self::Loss => "loss",
-        }
-    }
 }
 
 /// One move in a tablebase response.
@@ -80,16 +64,10 @@ pub struct TablebaseMove {
     pub san: String,
     /// Whether the move resets the fifty-move counter.
     pub zeroing: bool,
-    /// Whether the move converts to a simpler ending.
-    pub conversion: bool,
     /// Whether the move checkmates.
     pub checkmate: bool,
     /// Whether the move stalemates.
     pub stalemate: bool,
-    /// Whether the move wins by variant rules.
-    pub variant_win: bool,
-    /// Whether the move loses by variant rules.
-    pub variant_loss: bool,
     /// Whether the move leaves insufficient material.
     pub insufficient_material: bool,
     /// Distance to zeroing move.
@@ -98,10 +76,6 @@ pub struct TablebaseMove {
     pub precise_dtz: Option<i64>,
     /// Distance to mate.
     pub dtm: Option<i64>,
-    /// Distance to conversion.
-    pub dtc: Option<i64>,
-    /// Distance to win.
-    pub dtw: Option<i64>,
     /// Outcome category for the side to move after the move.
     pub category: TablebaseCategory,
 }
@@ -113,10 +87,6 @@ pub struct TablebaseData {
     pub checkmate: bool,
     /// Whether the position is stalemate.
     pub stalemate: bool,
-    /// Whether the side to move wins by variant rules.
-    pub variant_win: bool,
-    /// Whether the side to move loses by variant rules.
-    pub variant_loss: bool,
     /// Whether the position has insufficient material.
     pub insufficient_material: bool,
     /// Distance to zeroing move.
@@ -125,8 +95,6 @@ pub struct TablebaseData {
     pub precise_dtz: Option<i64>,
     /// Distance to mate.
     pub dtm: Option<i64>,
-    /// Distance to conversion.
-    pub dtc: Option<i64>,
     /// Outcome category for the side to move.
     pub category: TablebaseCategory,
     /// Legal moves from the position.
@@ -138,11 +106,13 @@ enum MoveOutcome {
     Win,
     Draw,
     Loss,
+    Unknown,
 }
 
 impl TablebaseData {
     /// Returns winning moves first, shortest distance first; then draws; then
-    /// losing moves, longest distance first. Ties keep the server order.
+    /// losing moves, longest distance first; then unknown outcomes. Ties keep
+    /// the server order.
     pub fn sorted_moves(&self) -> Vec<TablebaseMove> {
         let mut moves = self.moves.clone();
         moves.sort_by(compare_moves);
@@ -160,7 +130,8 @@ fn mover_outcome(category: TablebaseCategory) -> MoveOutcome {
         | TablebaseCategory::CursedWin
         | TablebaseCategory::SyzygyWin
         | TablebaseCategory::MaybeWin => MoveOutcome::Loss,
-        TablebaseCategory::Draw | TablebaseCategory::Unknown => MoveOutcome::Draw,
+        TablebaseCategory::Draw => MoveOutcome::Draw,
+        TablebaseCategory::Unknown => MoveOutcome::Unknown,
     }
 }
 
@@ -198,7 +169,7 @@ fn compare_moves(left: &TablebaseMove, right: &TablebaseMove) -> Ordering {
     match left_outcome {
         MoveOutcome::Win => compare_ascending(move_distance(left), move_distance(right)),
         MoveOutcome::Loss => compare_descending(move_distance(left), move_distance(right)),
-        MoveOutcome::Draw => Ordering::Equal,
+        MoveOutcome::Draw | MoveOutcome::Unknown => Ordering::Equal,
     }
 }
 
@@ -211,15 +182,9 @@ struct MoveWire {
     #[serde(default)]
     zeroing: Option<bool>,
     #[serde(default)]
-    conversion: Option<bool>,
-    #[serde(default)]
     checkmate: Option<bool>,
     #[serde(default)]
     stalemate: Option<bool>,
-    #[serde(default)]
-    variant_win: Option<bool>,
-    #[serde(default)]
-    variant_loss: Option<bool>,
     #[serde(default)]
     insufficient_material: Option<bool>,
     #[serde(default)]
@@ -228,10 +193,6 @@ struct MoveWire {
     precise_dtz: Option<i64>,
     #[serde(default)]
     dtm: Option<i64>,
-    #[serde(default)]
-    dtc: Option<i64>,
-    #[serde(default)]
-    dtw: Option<i64>,
     #[serde(default)]
     category: Option<String>,
 }
@@ -243,10 +204,6 @@ struct DataWire {
     #[serde(default)]
     stalemate: Option<bool>,
     #[serde(default)]
-    variant_win: Option<bool>,
-    #[serde(default)]
-    variant_loss: Option<bool>,
-    #[serde(default)]
     insufficient_material: Option<bool>,
     #[serde(default)]
     dtz: Option<i64>,
@@ -254,8 +211,6 @@ struct DataWire {
     precise_dtz: Option<i64>,
     #[serde(default)]
     dtm: Option<i64>,
-    #[serde(default)]
-    dtc: Option<i64>,
     #[serde(default)]
     category: Option<String>,
     #[serde(default)]
@@ -273,17 +228,12 @@ fn convert_move(wire: MoveWire, position: &Chess) -> Option<TablebaseMove> {
         chess_move,
         san: wire.san.unwrap_or_default(),
         zeroing: wire.zeroing.unwrap_or_default(),
-        conversion: wire.conversion.unwrap_or_default(),
         checkmate: wire.checkmate.unwrap_or_default(),
         stalemate: wire.stalemate.unwrap_or_default(),
-        variant_win: wire.variant_win.unwrap_or_default(),
-        variant_loss: wire.variant_loss.unwrap_or_default(),
         insufficient_material: wire.insufficient_material.unwrap_or_default(),
         dtz: wire.dtz,
         precise_dtz: wire.precise_dtz,
         dtm: wire.dtm,
-        dtc: wire.dtc,
-        dtw: wire.dtw,
         category: category_of(wire.category.as_deref()),
     })
 }
@@ -306,13 +256,10 @@ pub(crate) fn parse_tablebase(
     Ok(TablebaseData {
         checkmate: wire.checkmate.unwrap_or_default(),
         stalemate: wire.stalemate.unwrap_or_default(),
-        variant_win: wire.variant_win.unwrap_or_default(),
-        variant_loss: wire.variant_loss.unwrap_or_default(),
         insufficient_material: wire.insufficient_material.unwrap_or_default(),
         dtz: wire.dtz,
         precise_dtz: wire.precise_dtz,
         dtm: wire.dtm,
-        dtc: wire.dtc,
         category: category_of(wire.category.as_deref()),
         moves,
     })

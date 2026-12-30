@@ -16,6 +16,8 @@ use crate::allow_network::{Request, RequestError};
 
 use super::ConnectAccountClient;
 
+const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+
 impl AccountHttp for ConnectAccountClient {
     fn fetch_profile(
         &self,
@@ -96,7 +98,9 @@ impl AccountHttp for ConnectAccountClient {
     ) -> BoxFuture<'static, Result<Vec<DownloadedGame>, AccountError>> {
         let http = self.http.clone();
         Box::pin(async move {
-            let outgoing = Request::get(request.url).header("Accept", "application/json");
+            let outgoing = Request::get(request.url)
+                .header("Accept", "application/json")
+                .max_bytes(MAX_ARCHIVE_BYTES);
             let response = http.send(outgoing, &cancel).await?;
             parse_chess_com_games(response.body())
         })

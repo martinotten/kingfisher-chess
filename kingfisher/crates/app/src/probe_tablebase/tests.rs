@@ -124,7 +124,6 @@ async fn probe_parses_a_real_answer_with_null_distances_and_move_objects() {
     assert_eq!(data.dtz, Some(1));
     assert_eq!(data.precise_dtz, Some(1));
     assert_eq!(data.dtm, Some(17));
-    assert_eq!(data.dtc, None);
     assert_eq!(data.moves.len(), 4);
     assert_eq!(
         data.moves[0].chess_move,
@@ -132,11 +131,9 @@ async fn probe_parses_a_real_answer_with_null_distances_and_move_objects() {
     );
     assert_eq!(data.moves[0].san, "h8=Q+");
     assert!(data.moves[0].zeroing);
-    assert!(data.moves[0].conversion);
     assert_eq!(data.moves[0].dtz, Some(-2));
     assert_eq!(data.moves[0].dtm, Some(-16));
     assert_eq!(data.moves[0].category, TablebaseCategory::Loss);
-    assert_eq!(data.moves[3].dtc, None);
     assert!(!data.moves[3].checkmate);
     assert_eq!(source.requests().len(), 1);
     assert_eq!(source.requests()[0].url, tablebase_url(&chess));
@@ -166,14 +163,6 @@ fn every_category_spelling_and_unknown_future_values_parse() {
     ];
     for (text, expected) in pairs {
         assert_eq!(TablebaseCategory::from_wire(text), expected);
-        assert_eq!(
-            expected.as_str(),
-            if text.is_empty() || text == "future-value" {
-                "unknown"
-            } else {
-                text
-            }
-        );
     }
 }
 
@@ -182,28 +171,25 @@ fn missing_and_null_fields_never_fail_the_whole_answer() {
     let chess = position(TWO_KINGS);
     let body = br#"{
         "dtz": null, "precise_dtz": null, "dtm": null, "dtc": null, "dtw": null,
-        "checkmate": null, "stalemate": null, "variant_win": null,
-        "variant_loss": null, "insufficient_material": null,
+        "checkmate": null, "stalemate": null, "insufficient_material": null,
         "category": null,
         "moves": [{"uci":"e2f2","san":null,"category":"syzygy-loss",
                    "dtz":null,"dtm":null,"zeroing":null}]
     }"#;
-    let data = parse::parse_tablebase(body, &chess).unwrap();
+    let data = parse_position::parse_tablebase(body, &chess).unwrap();
     assert_eq!(data.category, TablebaseCategory::Unknown);
     assert_eq!(data.dtz, None);
-    assert_eq!(data.dtc, None);
-    assert!(!data.variant_win);
     assert_eq!(data.moves.len(), 1);
     assert_eq!(data.moves[0].category, TablebaseCategory::SyzygyLoss);
     assert_eq!(data.moves[0].san, "");
     assert_eq!(
-        parse::parse_tablebase(br#"{"category":"syzygy-win"}"#, &chess)
+        parse_position::parse_tablebase(br#"{"category":"syzygy-win"}"#, &chess)
             .unwrap()
             .category,
         TablebaseCategory::SyzygyWin
     );
     assert_eq!(
-        parse::parse_tablebase(b"{}", &chess).unwrap(),
+        parse_position::parse_tablebase(b"{}", &chess).unwrap(),
         TablebaseData::default()
     );
 }
@@ -216,17 +202,12 @@ fn sorted_moves_wins_shortest_first_draws_then_losses_longest_first() {
             chess_move: legal_move(&chess, uci),
             san: uci.to_owned(),
             zeroing: false,
-            conversion: false,
             checkmate: false,
             stalemate: false,
-            variant_win: false,
-            variant_loss: false,
             insufficient_material: false,
             dtz,
             precise_dtz: None,
             dtm,
-            dtc: None,
-            dtw: None,
             category,
         }
     };
@@ -253,7 +234,7 @@ fn sorted_moves_wins_shortest_first_draws_then_losses_longest_first() {
     assert_eq!(
         order,
         vec![
-            "b1c3", "g2g3", "d2d4", "b2b3", "c2c3", "g1f3", "a2a4", "a2a3", "e2e4", "h2h3"
+            "b1c3", "g2g3", "d2d4", "b2b3", "c2c3", "g1f3", "a2a3", "e2e4", "h2h3", "a2a4"
         ]
     );
     assert_eq!(data.moves.len(), 10);

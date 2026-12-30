@@ -26,8 +26,8 @@ use kingfisher_app::connect_account::{
 };
 use kingfisher_app::run_jobs::Cancel;
 
-use super::read::{CallbackQuery, parse_callback};
-use super::store::{delete_token, load_token, store_token};
+use super::await_callback::{CallbackQuery, parse_callback};
+use super::keep_token::{delete_token, load_token, store_token};
 use super::{ConnectAccountClient, DEFAULT_SERVICE, KeyringVault, LoopbackServer};
 use crate::allow_network::tests::{Reply, TestServer};
 
@@ -736,28 +736,66 @@ async fn keyring_helpers_and_async_vault_cover_success_and_degradation() {
     keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
     let entry = mock_entry("service", "lichess:alice");
     let token = AccessToken::new("secret-token");
-    assert_eq!(store_token(Some(entry), &token), TokenStorage::Persisted);
-    let loaded = load_token(Some(mock_entry("service", "lichess:alice"))).unwrap();
+    assert_eq!(store_token(Ok(entry), &token), TokenStorage::Persisted);
+    let loaded = load_token(Ok(mock_entry("service", "lichess:alice")))
+        .unwrap()
+        .unwrap();
     assert_eq!(loaded.secret(), "secret-token");
-    delete_token(Some(mock_entry("service", "lichess:alice")));
+    delete_token(Ok(mock_entry("service", "lichess:alice"))).unwrap();
     assert_eq!(
-        load_token(Some(mock_entry("service", "lichess:alice"))),
-        None
+        load_token(Ok(mock_entry("service", "lichess:alice"))),
+        Ok(None)
     );
-    delete_token(None);
-    assert_eq!(store_token(None, &token), TokenStorage::SessionOnly);
-    assert_eq!(load_token(None), None);
+    delete_token(Ok(mock_entry("service", "lichess:alice"))).unwrap();
+    let broken = keyring::Error::Invalid("test".to_owned(), "broken".to_owned());
+    let entry_error = || keyring::Error::Invalid("test".to_owned(), "broken".to_owned());
+    assert_eq!(
+        store_token(Err(entry_error()), &token),
+        TokenStorage::SessionOnly
+    );
+    assert_eq!(load_token(Err(entry_error())), Err(AccountError::KeyStore));
+    assert_eq!(
+        delete_token(Err(entry_error())),
+        Err(AccountError::KeyStore)
+    );
     let failing = mock_entry("service", "failing");
     let credential = failing
         .inner
         .as_any()
         .downcast_ref::<keyring_core::mock::Cred>()
         .unwrap();
-    credential.set_error(keyring_core::Error::NoEntry);
+    credential.set_error(keyring::Error::NoEntry);
+    assert_eq!(store_token(Ok(failing), &token), TokenStorage::SessionOnly);
+    let failing_load = mock_entry("service", "failing-load");
+    let credential = failing_load
+        .inner
+        .as_any()
+        .downcast_ref::<keyring_core::mock::Cred>()
+        .unwrap();
+    credential.set_error(broken);
+    assert_eq!(load_token(Ok(failing_load)), Err(AccountError::KeyStore));
+    let failing_delete = mock_entry("service", "failing-delete");
+    let credential = failing_delete
+        .inner
+        .as_any()
+        .downcast_ref::<keyring_core::mock::Cred>()
+        .unwrap();
+    credential.set_error(keyring::Error::NoEntry);
     assert_eq!(
-        store_token(Some(failing), &token),
+        store_token(Ok(failing_delete), &token),
         TokenStorage::SessionOnly
     );
+    let delete_error = mock_entry("service", "delete-error");
+    let credential = delete_error
+        .inner
+        .as_any()
+        .downcast_ref::<keyring_core::mock::Cred>()
+        .unwrap();
+    credential.set_error(keyring::Error::Invalid(
+        "test".to_owned(),
+        "broken".to_owned(),
+    ));
+    assert_eq!(delete_token(Ok(delete_error)), Err(AccountError::KeyStore));
 
     let vault = KeyringVault::new();
     assert_eq!(vault.service(), DEFAULT_SERVICE);
@@ -766,7 +804,7 @@ async fn keyring_helpers_and_async_vault_cover_success_and_degradation() {
     assert_eq!(custom.service(), "other-service");
     assert!(format!("{custom:?}").contains("other-service"));
     let mock_vault =
-        KeyringVault::with_entry_factory("svc", |key| Some(mock_entry("svc", &key.storage_key())));
+        KeyringVault::with_entry_factory("svc", |key| Ok(mock_entry("svc", &key.storage_key())));
     let key = AccountKey::new(Provider::Lichess, "MockUser");
     assert_eq!(
         mock_vault.save(key.clone(), token.clone()).await,
@@ -782,5 +820,23 @@ async fn keyring_helpers_and_async_vault_cover_success_and_degradation() {
         "secret-token"
     );
     mock_vault.delete(key.clone()).await.unwrap();
-    assert_eq!(mock_vault.load(key).await, Ok(None));
+    assert_eq!(mock_vault.load(key.clone()).await, Ok(None));
+    mock_vault.delete(key).await.unwrap();
+
+    let broken_vault = KeyringVault::with_entry_factory("svc", |_| {
+        Err(keyring::Error::Invalid(
+            "test".to_owned(),
+            "broken".to_owned(),
+        ))
+    });
+    let key = AccountKey::new(Provider::Lichess, "Broken");
+    assert_eq!(
+        broken_vault.save(key.clone(), token).await,
+        Ok(TokenStorage::SessionOnly)
+    );
+    assert_eq!(
+        broken_vault.load(key.clone()).await,
+        Err(AccountError::KeyStore)
+    );
+    assert_eq!(broken_vault.delete(key).await, Err(AccountError::KeyStore));
 }

@@ -32,6 +32,9 @@ pub enum AccountError {
         /// Description of the parse failure.
         message: String,
     },
+    /// The system key store failed to store, load or delete a token.
+    #[error("the system key store failed")]
+    KeyStore,
     /// A game chunk could not be written to the sink.
     #[error("the game file could not be written")]
     Storage,

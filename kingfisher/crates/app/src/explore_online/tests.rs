@@ -436,7 +436,7 @@ fn null_fields_never_fail_the_answer_and_illegal_moves_are_skipped() {
         "recentGames": null
     }"#;
     let position = start();
-    let parsed = parse::parse_position(Endpoint::Player, body, &position).unwrap();
+    let parsed = parse_position::parse_position(Endpoint::Player, body, &position).unwrap();
     assert_eq!(parsed.white, 0);
     assert_eq!(parsed.draws, 0);
     assert_eq!(parsed.moves.len(), 1);

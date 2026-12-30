@@ -2,7 +2,7 @@
 
 use crate::allow_network::RequestError;
 
-use super::verify::Checksum;
+use super::verify_checksum::Checksum;
 
 /// Why an engine catalogue operation failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

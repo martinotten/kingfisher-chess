@@ -14,7 +14,7 @@ use kingfisher_app::connect_account::{
 pub const DEFAULT_SERVICE: &str = "io.github.martinotten.kingfisher-chess.accounts";
 
 #[cfg(test)]
-type EntryFactory = dyn Fn(&AccountKey) -> Option<keyring::Entry> + Send + Sync;
+type EntryFactory = dyn Fn(&AccountKey) -> Result<keyring::Entry, keyring::Error> + Send + Sync;
 
 /// Stores account tokens in the system key store.
 #[derive(Clone)]
@@ -42,7 +42,7 @@ impl KeyringVault {
     #[cfg(test)]
     pub(crate) fn with_entry_factory<F>(service: &str, factory: F) -> Self
     where
-        F: Fn(&AccountKey) -> Option<keyring::Entry> + Send + Sync + 'static,
+        F: Fn(&AccountKey) -> Result<keyring::Entry, keyring::Error> + Send + Sync + 'static,
     {
         Self {
             service: service.to_owned(),
@@ -55,12 +55,12 @@ impl KeyringVault {
         &self.service
     }
 
-    fn entry(&self, key: &AccountKey) -> Option<keyring::Entry> {
+    fn entry(&self, key: &AccountKey) -> Result<keyring::Entry, keyring::Error> {
         #[cfg(test)]
         if let Some(factory) = &self.test_entry {
             return factory(key);
         }
-        keyring::Entry::new(&self.service, &key.storage_key()).ok()
+        keyring::Entry::new(&self.service, &key.storage_key())
     }
 }
 
@@ -89,7 +89,7 @@ impl TokenVault for KeyringVault {
         Box::pin(async move {
             tokio::task::spawn_blocking(move || store_token(vault.entry(&key), &token))
                 .await
-                .map_err(|_| AccountError::Storage)
+                .map_err(|_| AccountError::KeyStore)
         })
     }
 
@@ -101,7 +101,7 @@ impl TokenVault for KeyringVault {
         Box::pin(async move {
             tokio::task::spawn_blocking(move || load_token(vault.entry(&key)))
                 .await
-                .map_err(|_| AccountError::Storage)
+                .map_err(|_| AccountError::KeyStore)?
         })
     }
 
@@ -110,13 +110,18 @@ impl TokenVault for KeyringVault {
         Box::pin(async move {
             tokio::task::spawn_blocking(move || delete_token(vault.entry(&key)))
                 .await
-                .map_err(|_| AccountError::Storage)
+                .map_err(|_| AccountError::KeyStore)?
         })
     }
 }
 
-pub(crate) fn store_token(entry: Option<keyring::Entry>, token: &AccessToken) -> TokenStorage {
-    let stored = entry.is_some_and(|entry| entry.set_password(token.secret()).is_ok());
+pub(crate) fn store_token(
+    entry: Result<keyring::Entry, keyring::Error>,
+    token: &AccessToken,
+) -> TokenStorage {
+    let stored = entry
+        .ok()
+        .is_some_and(|entry| entry.set_password(token.secret()).is_ok());
     if stored {
         TokenStorage::Persisted
     } else {
@@ -124,13 +129,23 @@ pub(crate) fn store_token(entry: Option<keyring::Entry>, token: &AccessToken) ->
     }
 }
 
-pub(crate) fn load_token(entry: Option<keyring::Entry>) -> Option<AccessToken> {
-    let password = entry?.get_password().ok()?;
-    Some(AccessToken::new(password))
+pub(crate) fn load_token(
+    entry: Result<keyring::Entry, keyring::Error>,
+) -> Result<Option<AccessToken>, AccountError> {
+    let entry = entry.map_err(|_| AccountError::KeyStore)?;
+    match entry.get_password() {
+        Ok(password) => Ok(Some(AccessToken::new(password))),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(_) => Err(AccountError::KeyStore),
+    }
 }
 
-pub(crate) fn delete_token(entry: Option<keyring::Entry>) {
-    if let Some(entry) = entry {
-        drop(entry.delete_credential());
+pub(crate) fn delete_token(
+    entry: Result<keyring::Entry, keyring::Error>,
+) -> Result<(), AccountError> {
+    let entry = entry.map_err(|_| AccountError::KeyStore)?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err(AccountError::KeyStore),
     }
 }

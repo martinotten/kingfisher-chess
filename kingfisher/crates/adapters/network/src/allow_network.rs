@@ -7,10 +7,10 @@ use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::run_jobs::Cancel;
 use url::Url;
 
-mod check_url;
 mod parse_retry;
 mod read_response;
 mod send_request;
+mod verify_url;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -257,11 +257,11 @@ impl HttpClient {
         base: &str,
     ) -> Result<Self, RequestError> {
         let base = Url::parse(base).map_err(|_| RequestError::Malformed)?;
-        check_url::check_base(&base)?;
+        verify_url::check_base(&base)?;
         Self::build(permission, Some(base))
     }
 
-    /// Sends a request and returns its bounded body.
+    /// Sends a request and returns its bounded body within the total timeout.
     pub async fn send(&self, request: Request, cancel: &Cancel) -> Result<Response, RequestError> {
         let timeout = request.timeout;
         match tokio::time::timeout(timeout, read_response::send(self, &request, cancel)).await {

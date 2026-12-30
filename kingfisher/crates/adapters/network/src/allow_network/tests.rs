@@ -1019,3 +1019,23 @@ async fn streams_use_an_idle_timeout_instead_of_a_total_timeout() {
         .unwrap_err();
     assert_eq!(error, RequestError::TimedOut);
 }
+
+#[tokio::test(start_paused = true)]
+async fn send_uses_a_total_timeout_across_dripping_chunks() {
+    let server = TestServer::start(|_, _| {
+        Reply::chunks(
+            vec![b"aa".to_vec(), b"bb".to_vec(), b"cc".to_vec()],
+            Duration::from_millis(30),
+        )
+    })
+    .await;
+    let client = server.client(NetworkPermission::default());
+    let error = client
+        .send(
+            Request::get("https://example.test/chunks").timeout(Duration::from_millis(50)),
+            &Cancel::new(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error, RequestError::TimedOut);
+}

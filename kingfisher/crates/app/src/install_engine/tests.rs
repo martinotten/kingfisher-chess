@@ -180,7 +180,7 @@ fn catalogue_parses_real_entries_without_checksums_and_skips_bad_entries() {
         42
     ]"#
     );
-    let parsed = parse::parse_catalog(raw.as_bytes(), "linux", false).unwrap();
+    let parsed = parse_catalog::parse_catalog(raw.as_bytes(), "linux", false).unwrap();
     assert_eq!(parsed.len(), 3);
     assert_eq!(
         parsed[0],
@@ -203,19 +203,22 @@ fn catalogue_parses_real_entries_without_checksums_and_skips_bad_entries() {
     );
     assert_eq!(parsed[1].version, "");
     assert_eq!(parsed[1].image, None);
-    assert_eq!(parse::parse_catalog(b"[]", "linux", false).unwrap(), vec![]);
+    assert_eq!(
+        parse_catalog::parse_catalog(b"[]", "linux", false).unwrap(),
+        vec![]
+    );
 }
 
 #[test]
 fn catalogue_rejects_malformed_documents() {
     for (body, needle) in [(r#"{"name":"x"}"#, "list"), ("not json", "expected")] {
-        let error = parse::parse_catalog(body.as_bytes(), "linux", false).unwrap_err();
+        let error = parse_catalog::parse_catalog(body.as_bytes(), "linux", false).unwrap_err();
         assert!(matches!(error, EngineError::InvalidResponse { .. }));
         assert!(error.to_string().contains(needle), "{error}");
     }
-    assert!(parse::valid_download_url("https://example.test/a"));
-    assert!(!parse::valid_download_url("http://example.test/a"));
-    assert!(!parse::valid_download_url("https://"));
+    assert!(parse_catalog::valid_download_url("https://example.test/a"));
+    assert!(!parse_catalog::valid_download_url("http://example.test/a"));
+    assert!(!parse_catalog::valid_download_url("https://"));
 }
 
 #[tokio::test]
@@ -284,7 +287,6 @@ async fn download_with_checksum_reports_verified_and_streams_hashes() {
         .await
         .unwrap();
     assert_eq!(receipt.bytes, body.len() as u64);
-    assert_eq!(receipt.checksum, expected.unwrap());
     assert_eq!(
         receipt.verification,
         Verification::Verified {
@@ -316,7 +318,6 @@ async fn download_without_checksum_reports_unverified_computed_hash() {
         Checksum::parse("8810ad581e59f2bc3928b261707a71308f7e139eb04820366dc4d5c18d980225")
             .unwrap();
     assert_eq!(receipt.bytes, 5);
-    assert_eq!(receipt.checksum, computed);
     assert_eq!(receipt.verification, Verification::Unverified { computed });
     assert_eq!(sink.writes.lock().unwrap().concat(), b"wrong");
 }

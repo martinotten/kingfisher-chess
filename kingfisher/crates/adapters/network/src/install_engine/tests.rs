@@ -141,9 +141,12 @@ async fn archive_download_streams_to_sink_and_reports_unverified_hash() {
         .await
         .unwrap();
     assert_eq!(receipt.bytes, body.len() as u64);
-    assert!(
-        matches!(receipt.verification, Verification::Unverified { computed } if computed == receipt.checksum)
-    );
+    assert!(matches!(
+        receipt.verification,
+        Verification::Unverified { computed } if computed == Checksum::parse(
+            "be2fcfb0b1df2a41a2532b2bbd7835b267ad3c90b127c33dc41d85395cf6ef9a"
+        ).unwrap()
+    ));
     assert_eq!(sink.writes.lock().unwrap().concat(), body);
     let requests = server.requests();
     assert_eq!(requests.len(), 1);

@@ -239,7 +239,7 @@ pub fn parse_chess_com_games(body: &[u8]) -> Result<Vec<DownloadedGame>, Account
                 game_id: game
                     .url
                     .as_deref()
-                    .and_then(super::calculate::game_id_from_url),
+                    .and_then(super::resume_download::game_id_from_url),
             })
         })
         .collect())

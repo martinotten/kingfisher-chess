@@ -2,19 +2,21 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use jiff::civil::{Date, Time};
+
 use crate::allow_network::RequestError;
 use crate::run_jobs::Cancel;
 
-use super::calculate::{
-    ResumeFilter, filter_archives, game_id_from_url, parse_date, parse_time, tag_value,
-    timestamp_millis,
-};
+use super::build_urls::{chess_com_archives_url, lichess_games_url};
 use super::error::AccountError;
-use super::parse::DownloadedGame;
+use super::parse_account::DownloadedGame;
 use super::port::{
     AccountHttp, ArchiveRequest, ArchivesRequest, DownloadCursor, LichessGamesRequest, PgnSink,
 };
-use super::query::{chess_com_archives_url, lichess_games_url};
+use super::resume_download::{
+    ResumeFilter, filter_archives, game_id_from_url, parse_date, parse_time, tag_value,
+    timestamp_millis,
+};
 use super::{AccountSession, DownloadOptions, DownloadReport, map_signed_out};
 
 /// Maximum bytes buffered for one game before failing.
@@ -31,8 +33,8 @@ struct TrackState {
     line: Vec<u8>,
     buffer: Vec<u8>,
     seen_event: bool,
-    date: Option<(i64, u32, u32)>,
-    time: Option<(u32, u32, u32)>,
+    date: Option<Date>,
+    time: Option<Time>,
     game_id: Option<String>,
     last: Option<DownloadCursor>,
     games: usize,
@@ -343,4 +345,111 @@ fn chess_cursor(game: &DownloadedGame) -> Option<DownloadCursor> {
         cursor = cursor.with_game_id(game_id.clone());
     }
     Some(cursor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connect_account::PgnSink;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[derive(Default)]
+    struct Sink {
+        writes: Mutex<Vec<Vec<u8>>>,
+        checkpoints: Mutex<Vec<DownloadCursor>>,
+    }
+
+    impl PgnSink for Sink {
+        fn write(&self, chunk: &[u8]) -> Result<(), AccountError> {
+            self.writes.lock().unwrap().push(chunk.to_vec());
+            Ok(())
+        }
+
+        fn checkpoint(&self, cursor: DownloadCursor) -> Result<(), AccountError> {
+            self.checkpoints.lock().unwrap().push(cursor);
+            Ok(())
+        }
+    }
+
+    fn game() -> &'static str {
+        "[Event \"A\"]\n[GameId \"one\"]\n[UTCDate \"2024.01.02\"]\n[UTCTime \"03:04:05\"]\n\n1. e4 *\n\n"
+    }
+
+    #[test]
+    fn exact_game_limit_is_allowed_and_extra_byte_is_rejected() {
+        let sink = Arc::new(Sink::default());
+        let tracker = TrackingSink::with_limit(sink.clone(), None, game().len());
+        tracker.write(game().as_bytes()).unwrap();
+        tracker.finish().unwrap();
+        assert_eq!(tracker.games(), 1);
+        assert_eq!(sink.writes.lock().unwrap().concat(), game().as_bytes());
+        let too_small = TrackingSink::with_limit(sink, None, game().len() - 1);
+        assert_eq!(
+            too_small.write(game().as_bytes()),
+            Err(AccountError::GameTooLarge)
+        );
+    }
+
+    #[test]
+    fn a_last_game_without_a_final_newline_is_flushed_and_checkpoints_forward() {
+        let sink = Arc::new(Sink::default());
+        let tracker = TrackingSink::new(sink.clone(), None);
+        let trimmed = game().trim_end_matches('\n');
+        tracker.write(trimmed.as_bytes()).unwrap();
+        assert!(sink.writes.lock().unwrap().is_empty());
+        tracker.finish().unwrap();
+        assert_eq!(tracker.games(), 1);
+        assert_eq!(sink.writes.lock().unwrap().concat(), trimmed.as_bytes());
+        assert_eq!(
+            tracker.last_cursor(),
+            Some(DownloadCursor::new(1_704_164_645_000).with_game_id("one"))
+        );
+        PgnSink::checkpoint(&tracker, DownloadCursor::new(5).with_game_id("x")).unwrap();
+        assert_eq!(
+            sink.checkpoints.lock().unwrap().last().cloned(),
+            Some(DownloadCursor::new(5).with_game_id("x"))
+        );
+    }
+
+    #[test]
+    fn cursor_without_game_id_compares_times_and_skips_equal_older_games() {
+        let since = DownloadCursor::new(1000);
+        let mut filter = ResumeFilter::new(Some(since));
+        assert!(!filter.should_write(&DownloadCursor::new(1000)));
+        assert!(!filter.should_write(&DownloadCursor::new(999)));
+        assert!(filter.should_write(&DownloadCursor::new(1001)));
+        assert!(filter.should_write(&DownloadCursor::new(1)));
+        let mut empty = ResumeFilter::new(None);
+        assert!(empty.should_write(&DownloadCursor::new(0)));
+    }
+
+    #[test]
+    fn poisoned_tracker_lock_recovers() {
+        let tracker = Arc::new(TrackingSink::new(Arc::new(Sink::default()), None));
+        let flag = Arc::new(AtomicBool::new(false));
+        let inner = Arc::clone(&tracker);
+        assert!(
+            std::thread::spawn(move || {
+                let _guard = inner.state.lock().unwrap();
+                panic!("poison state");
+            })
+            .join()
+            .is_err()
+        );
+        flag.store(true, Ordering::SeqCst);
+        assert!(flag.load(Ordering::SeqCst));
+        tracker.write(game().as_bytes()).unwrap();
+        assert_eq!(tracker.games(), 0);
+        let inner_resume = Arc::clone(&tracker);
+        assert!(
+            std::thread::spawn(move || {
+                let _guard = inner_resume.resume.lock().unwrap();
+                panic!("poison resume");
+            })
+            .join()
+            .is_err()
+        );
+        tracker.finish().unwrap();
+        assert_eq!(tracker.games(), 1);
+    }
 }

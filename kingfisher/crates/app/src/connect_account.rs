@@ -1,12 +1,12 @@
 //! Lichess and Chess.com accounts, sign-in and incremental game downloads.
 
-mod calculate;
+mod begin_sign_in;
+mod build_urls;
+mod download_games;
 mod error;
-mod fetch;
-mod parse;
+mod parse_account;
 mod port;
-mod query;
-mod start;
+mod resume_download;
 
 #[cfg(test)]
 mod tests;
@@ -14,8 +14,14 @@ mod tests;
 use std::fmt;
 use std::sync::Arc;
 
+pub use build_urls::{
+    CHESS_COM_STATS_BASE_URL, LICHESS_ACCOUNT_URL, LICHESS_AUTH_URL, LICHESS_CLIENT_ID,
+    LICHESS_GAMES_BASE_URL, LICHESS_SCOPE, LICHESS_TOKEN_URL, LICHESS_USER_BASE_URL,
+    MIN_LICHESS_SINCE_MS, archive_month, authorization_url, chess_com_archives_url,
+    chess_com_stats_url, lichess_games_url, lichess_user_url, validate_username,
+};
 pub use error::AccountError;
-pub use parse::{
+pub use parse_account::{
     AccountProfile, DownloadedGame, Ratings, parse_access_token, parse_archives,
     parse_chess_com_games, parse_profile,
 };
@@ -24,12 +30,6 @@ pub use port::{
     CallbackParams, CallbackRequest, DownloadCursor, GameFilter, LichessGamesRequest,
     LoopbackListener, OAuthCallback, PerfType, PgnSink, ProfileRequest, Provider, RevokeRequest,
     TokenExchangeRequest, TokenStorage, TokenVault,
-};
-pub use query::{
-    CHESS_COM_STATS_BASE_URL, LICHESS_ACCOUNT_URL, LICHESS_AUTH_URL, LICHESS_CLIENT_ID,
-    LICHESS_GAMES_BASE_URL, LICHESS_SCOPE, LICHESS_TOKEN_URL, LICHESS_USER_BASE_URL,
-    MIN_LICHESS_SINCE_MS, archive_month, authorization_url, chess_com_archives_url,
-    chess_com_stats_url, lichess_games_url, lichess_user_url, validate_username,
 };
 
 use crate::allow_network::RequestError;
@@ -110,7 +110,7 @@ pub struct DownloadReport {
 
 /// A sign-in waiting for the browser callback.
 pub struct PendingSignIn {
-    start: start::OAuthStart,
+    start: begin_sign_in::OAuthStart,
     page: CallbackPage,
     callback: Box<dyn OAuthCallback>,
     http: Arc<dyn AccountHttp>,
@@ -145,7 +145,7 @@ impl PendingSignIn {
             page,
         };
         let params = callback.wait(request, cancel.clone()).await?;
-        if !start::state_matches(&params.state, &start.state) {
+        if !begin_sign_in::state_matches(&params.state, &start.state) {
             return Err(AccountError::OAuthStateMismatch);
         }
         if cancel.is_cancelled() {
@@ -238,7 +238,7 @@ impl AccountFlow {
         username: Option<&str>,
         page: CallbackPage,
     ) -> Result<PendingSignIn, AccountError> {
-        let (start, callback) = start::begin(self.loopback.as_ref(), username)?;
+        let (start, callback) = begin_sign_in::begin(self.loopback.as_ref(), username)?;
         Ok(PendingSignIn {
             start,
             page,
@@ -370,7 +370,8 @@ impl AccountFlow {
             None => Ok(()),
         };
         let deleted = self.vault.delete(key).await;
-        result.and(deleted)
+        deleted?;
+        result
     }
 
     /// Downloads games newer than `options.since` into `options.sink`.
@@ -385,10 +386,10 @@ impl AccountFlow {
         validate_username(&session.profile.username)?;
         match session.provider {
             Provider::Lichess => {
-                fetch::download_lichess(self.http.as_ref(), session, options).await
+                download_games::download_lichess(self.http.as_ref(), session, options).await
             }
             Provider::ChessCom => {
-                fetch::download_chess_com(self.http.as_ref(), session, options).await
+                download_games::download_chess_com(self.http.as_ref(), session, options).await
             }
         }
     }

@@ -1,25 +1,25 @@
 //! Engine catalogue listing and checksum-verified archive downloads.
 
+mod build_urls;
 mod error;
-mod parse;
+mod parse_catalog;
 mod port;
-mod query;
-mod verify;
+mod verify_checksum;
 
 #[cfg(test)]
 mod tests;
 
 use std::sync::Arc;
 
+pub use build_urls::{ENGINE_CATALOG_BASE_URL, EngineTarget};
 pub use error::EngineError;
-pub use parse::EngineEntry;
+pub use parse_catalog::EngineEntry;
 pub use port::{ArchiveRequest, ArchiveSink, CatalogueRequest, EngineHttp};
-pub use query::{ENGINE_CATALOG_BASE_URL, EngineTarget};
-pub use verify::Checksum;
+pub use verify_checksum::Checksum;
 
 use crate::allow_network::RequestError;
 use crate::run_jobs::Cancel;
-use verify::HashingSink;
+use verify_checksum::HashingSink;
 
 /// Whether an archive checksum was verified against the catalogue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,8 +41,6 @@ pub enum Verification {
 pub struct DownloadReceipt {
     /// Number of bytes received.
     pub bytes: u64,
-    /// Hash computed from the downloaded bytes.
-    pub checksum: Checksum,
     /// Whether the computed hash was verified against the catalogue.
     pub verification: Verification,
 }
@@ -71,7 +69,7 @@ impl EngineCatalogue {
             url: target.catalog_url(),
         };
         let body = self.source.fetch_catalogue(request, cancel.clone()).await?;
-        parse::parse_catalog(&body, target.os(), target.bmi2())
+        parse_catalog::parse_catalog(&body, target.os(), target.bmi2())
     }
 
     /// Downloads `entry` into `sink`; verifies the checksum when one is listed.
@@ -84,7 +82,7 @@ impl EngineCatalogue {
         if cancel.is_cancelled() {
             return Err(RequestError::Cancelled.into());
         }
-        if !parse::valid_download_url(&entry.download_url) {
+        if !parse_catalog::valid_download_url(&entry.download_url) {
             return Err(EngineError::InvalidDownloadUrl);
         }
         let hashing = Arc::new(HashingSink::new(sink));
@@ -111,7 +109,6 @@ impl EngineCatalogue {
         };
         Ok(DownloadReceipt {
             bytes,
-            checksum: computed,
             verification,
         })
     }

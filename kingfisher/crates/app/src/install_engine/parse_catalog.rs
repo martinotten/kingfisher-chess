@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::error::EngineError;
-use super::verify::Checksum;
+use super::verify_checksum::Checksum;
 
 /// One downloadable engine in the catalogue.
 #[derive(Clone, Debug, PartialEq, Eq)]
