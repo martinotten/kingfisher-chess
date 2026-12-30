@@ -508,6 +508,38 @@ mod tests {
     }
 
     #[test]
+    fn a_stats_failure_rolls_back_the_open_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, connection) = setup(&dir);
+        let mut writer = BatchWriter::new(&connection, &db).unwrap();
+        connection.execute_batch("DROP TABLE db_info;").unwrap();
+        let cancel = Cancel::new();
+        let mut stats = ImportStats::default();
+        assert!(
+            writer
+                .write_batch(&[prepared("1. e4 *")], &cancel, &mut stats)
+                .is_err()
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT COUNT(*) FROM games;", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT COUNT(*) FROM positions;", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        connection
+            .execute_batch("BEGIN TRANSACTION; ROLLBACK;")
+            .unwrap();
+    }
+
+    #[test]
     fn a_failed_rollback_abandons_the_writer_before_any_more_use() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("rollback.duckdb");
