@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::remember_choice::{Choice, ChoiceStore, StoreError};
 
+use super::SolvePuzzles;
 use super::describe_filter::{PuzzleFilter, RatingRange};
 
 /// Key under which the puzzle settings are stored.
@@ -65,4 +66,25 @@ pub struct SettingsLoad {
 
 fn settings_choice() -> Choice<PuzzleSettings> {
     Choice::new(SETTINGS_KEY, PuzzleSettings::is_valid)
+}
+
+impl SolvePuzzles {
+    /// Reads remembered settings into the flow without touching the session.
+    pub fn load_settings(&mut self, store: &dyn ChoiceStore) -> SettingsLoad {
+        let loaded = PuzzleSettings::load(store);
+        if loaded.settings.filter() != self.settings.filter() {
+            self.filter_epoch = self.filter_epoch.wrapping_add(1);
+        }
+        self.settings = loaded.settings.clone();
+        loaded
+    }
+
+    /// Stores the current settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store error when the choice cannot be written.
+    pub fn save_settings(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        self.settings.save(store)
+    }
 }

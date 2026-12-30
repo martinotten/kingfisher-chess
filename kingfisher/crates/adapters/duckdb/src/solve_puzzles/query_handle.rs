@@ -427,6 +427,7 @@ mod tests {
             )
             .unwrap_err();
             assert!(matches!(error, SolvePuzzlesError::DatabaseFailed(_)));
+            assert!(sync_excluded(&mut inner, &BTreeSet::new()).is_ok());
         }
     }
 
@@ -446,6 +447,18 @@ mod tests {
             )
             .unwrap();
         assert_eq!(answer, NextPuzzleAnswer::Exhausted { match_count: 1 });
+        let reopened = handle
+            .next_puzzle(
+                NextPuzzleQuery {
+                    filter: &filter,
+                    seed: 1,
+                    cursor: 0,
+                    exclude: &BTreeSet::new(),
+                },
+                &Cancel::new(),
+            )
+            .unwrap();
+        assert!(matches!(reopened, NextPuzzleAnswer::Puzzle(_)));
 
         let (_dir, handle, filter) = modern_handle();
         let excluded = BTreeSet::from([PuzzleId::new("key-a")]);

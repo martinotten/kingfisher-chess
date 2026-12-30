@@ -1861,6 +1861,7 @@ fn failed_closed_write_keeps_bytes_pending_and_retries_until_success() {
     *sessions.fail_write.lock().unwrap() = true;
     let request = flow.take_flush_request().unwrap().expect("first write");
     assert!(flow.is_session_pending());
+    assert!(flow.take_flush_request().unwrap().is_none());
     let result = request.run();
     assert!(flow.take_session_write_result(result).is_err());
     assert!(flow.is_session_pending());
@@ -1955,4 +1956,33 @@ fn deleting_the_old_database_does_not_stale_an_in_flight_open() {
     flow.apply_open_result(open_request.run(&Cancel::new()))
         .unwrap();
     assert_eq!(flow.database(), Some(Path::new("/tmp/new-open.duckdb")));
+}
+
+#[test]
+fn disk_newer_format_without_pending_state_is_reported() {
+    let (mut flow, _db, sessions) = setup(progress_items());
+    let path = "/tmp/newer-disk-only.duckdb";
+    sessions.put(Path::new(path), br#"{"version": 12, "future": true}"#);
+    open_flow(&mut flow, path, 4).unwrap();
+    assert_eq!(
+        flow.notice(),
+        Some(&SessionNotice::NewerFormat { version: 12 })
+    );
+    assert!(flow.take_flush_request().unwrap().is_none());
+}
+
+#[test]
+fn opening_another_database_keeps_other_closed_writes_and_delete_keeps_them() {
+    let (mut flow, _db, _sessions) = setup(progress_items());
+    open_flow(&mut flow, "/tmp/closed-a.duckdb", 1).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    flow.close_database();
+    assert_eq!(flow.closed_sessions.len(), 1);
+    open_flow(&mut flow, "/tmp/open-b.duckdb", 2).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    open_flow(&mut flow, "/tmp/open-c.duckdb", 3).unwrap();
+    assert_eq!(flow.closed_sessions.len(), 2);
+    let delete = flow.request_delete().unwrap();
+    delete.run(&Cancel::new());
+    assert_eq!(flow.closed_sessions.len(), 2);
 }

@@ -10,7 +10,7 @@ use super::describe_session::{PuzzleOutcome, PuzzleState};
 use super::error::SolvePuzzlesError;
 use super::request_delete::{DeletePuzzleRequest, DeletePuzzleResult};
 use super::store_session::encode_session;
-use super::store_settings::{PuzzleSettings, SettingsLoad};
+use super::store_settings::PuzzleSettings;
 use super::write_session::{
     SESSION_DEBOUNCE_MS, SessionSnapshot, SessionWriteRequest, SessionWriteResult, SessionWriter,
     WriteGate,
@@ -18,7 +18,6 @@ use super::write_session::{
 use super::{
     ClosedSession, OpenPuzzleRequest, OpenPuzzleResult, OpenSession, SessionNotice, SolvePuzzles,
 };
-use crate::remember_choice::{ChoiceStore, StoreError};
 
 const MAX_CLOSED_RETRY: Duration = Duration::from_secs(60);
 
@@ -392,24 +391,5 @@ impl SolvePuzzles {
     /// Time of the next debounced session save, when one is scheduled.
     pub const fn session_save_deadline(&self) -> Option<Duration> {
         self.writer.deadline()
-    }
-
-    /// Reads remembered settings into the flow without touching the session.
-    pub fn load_settings(&mut self, store: &dyn ChoiceStore) -> SettingsLoad {
-        let loaded = PuzzleSettings::load(store);
-        if loaded.settings.filter() != self.settings.filter() {
-            self.filter_epoch = self.filter_epoch.wrapping_add(1);
-        }
-        self.settings = loaded.settings.clone();
-        loaded
-    }
-
-    /// Stores the current settings.
-    ///
-    /// # Errors
-    ///
-    /// Returns the store error when the choice cannot be written.
-    pub fn save_settings(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        self.settings.save(store)
     }
 }
