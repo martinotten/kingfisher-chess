@@ -4,7 +4,7 @@
     reason = "workspace routes exercise several focus contexts in one window"
 )]
 
-mod keep_open_question;
+mod arrange_questions;
 
 use kingfisher_app::run_engine::EngineId;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
