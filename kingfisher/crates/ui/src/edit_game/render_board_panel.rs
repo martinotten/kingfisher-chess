@@ -123,6 +123,7 @@ impl EditGameView {
             .flex_none()
             .w_full()
             .gap(px(theme.spacing.lg))
+            .child(self.render_panel_tabs(cx))
             .child(div().h(px(320.0)).flex().flex_none().child(parts.notation))
             .children(analysis);
         div()
@@ -149,6 +150,7 @@ impl EditGameView {
             .min_h_0()
             .h_full()
             .gap(px(theme.spacing.lg))
+            .child(self.render_panel_tabs(cx))
             .child(
                 div()
                     .flex()

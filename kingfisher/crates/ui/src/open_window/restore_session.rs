@@ -31,9 +31,9 @@ struct InitData {
 
 impl Workspace {
     pub(super) fn start_restore(&mut self, cx: &mut Context<Self>) {
-        let reader = Arc::clone(&self.services.reader);
-        let session_port = Arc::clone(&self.services.session_port);
-        let choices = Arc::clone(&self.services.choices);
+        let reader = Arc::clone(&self.services.game.reader);
+        let session_port = Arc::clone(&self.services.game.session_port);
+        let choices = Arc::clone(&self.services.workspace.choices);
         self.spawn_job(
             cx,
             move || {
@@ -74,7 +74,7 @@ impl Workspace {
         self.recent.restore(data.recent, data.entries);
         self.engines = data.engines;
         let missing: Vec<EngineError> = {
-            let reader = self.services.reader.as_ref();
+            let reader = self.services.game.reader.as_ref();
             let is_file = |path: &std::path::Path| reader.is_file(path);
             self.engines
                 .missing(&is_file)
@@ -98,6 +98,7 @@ impl Workspace {
             self.emit_problem(store_reset_problem(language, name), cx);
         }
         self.sync_start_page(cx);
+        self.sync_install_engine(cx);
         match data.restore {
             Ok(restored) => {
                 let notice = restored.notice().cloned();
@@ -152,7 +153,7 @@ impl Workspace {
                 return;
             }
         };
-        let port = Arc::clone(&self.services.session_port);
+        let port = Arc::clone(&self.services.game.session_port);
         self.spawn_job(
             cx,
             move || request.run(port.as_ref()),

@@ -4,12 +4,33 @@ use std::sync::Arc;
 
 use gpui::Context;
 use kingfisher_app::analyse_position::{EngineConfig, SearchSettings};
-use kingfisher_app::run_engine::{EngineBinary, EngineError};
+use kingfisher_app::run_engine::{
+    EngineBinary, EngineDescription, EngineError, MultiPv, OptionValue,
+};
 use kingfisher_app::run_jobs::Cancel;
 
 use super::report_problems::{job_failure_problem, prompt_problem, store_write_problem};
 use super::{JobFailure, Workspace};
 use crate::translate_text::{Language, tr};
+
+pub(super) fn settings_of(values: &[OptionValue]) -> SearchSettings {
+    let mut settings = SearchSettings::default();
+    let mut options = Vec::new();
+    for value in values {
+        if value.name().eq_ignore_ascii_case("MultiPV") {
+            if let OptionValue::Spin { value, .. } = value
+                && let Ok(lines) = u16::try_from((*value).max(1))
+                && let Some(lines) = MultiPv::new(lines)
+            {
+                settings.lines = lines;
+            }
+            continue;
+        }
+        options.push(value.clone());
+    }
+    settings.options = options;
+    settings
+}
 
 impl Workspace {
     pub(super) fn engine_configs(&self) -> Vec<EngineConfig> {
@@ -21,7 +42,7 @@ impl Workspace {
                     installed.id().clone(),
                     installed.name(),
                     installed.binary().clone(),
-                    SearchSettings::default(),
+                    settings_of(installed.values()),
                 )
             })
             .collect()
@@ -50,15 +71,15 @@ impl Workspace {
         if candidates.is_empty() {
             return;
         }
-        let probe = Arc::clone(&self.services.engine_probe);
+        let probe = Arc::clone(&self.services.engines.probe);
         self.spawn_job(
             cx,
             move || {
                 let mut accepted = Vec::new();
                 let mut errors = Vec::new();
                 for binary in candidates {
-                    match probe.probe(&binary, Cancel::new()) {
-                        Ok(name) => accepted.push((binary, name)),
+                    match probe.describe(&binary, Cancel::new()) {
+                        Ok(description) => accepted.push((binary, description)),
                         Err(error) => errors.push((binary, error)),
                     }
                 }
@@ -78,20 +99,20 @@ impl Workspace {
             let problem = crate::analyse_position::engine_error_problem(language, error);
             self.emit_problem(problem, cx);
         }
-        for (binary, name) in batch.accepted {
-            if self.engines.add(binary, &name).is_ok() {
+        for (binary, description) in batch.accepted {
+            if self.engines.add_described(binary, &description).is_ok() {
                 added = true;
             }
         }
-        if !added {
-            return;
+        if added {
+            self.persist_engines(cx);
+            self.restart_analysis_with_engines(cx);
         }
-        self.persist_engines(cx);
-        self.restart_analysis_with_engines(cx);
+        self.sync_install_engine(cx);
         cx.notify();
     }
 
-    fn restart_analysis_with_engines(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn restart_analysis_with_engines(&mut self, cx: &mut Context<Self>) {
         self.active.analysis = None;
         if let Some(tab_id) = self.active.view_id() {
             self.start_active_analysis(tab_id, cx);
@@ -105,7 +126,7 @@ impl Workspace {
 
     pub(super) fn persist_engines(&mut self, cx: &mut Context<Self>) {
         let engines = self.engines.clone();
-        let choices = Arc::clone(&self.services.choices);
+        let choices = Arc::clone(&self.services.workspace.choices);
         self.spawn_job(
             cx,
             move || engines.save(choices.as_ref()),
@@ -122,6 +143,6 @@ impl Workspace {
 }
 
 struct ProbeBatch {
-    accepted: Vec<(EngineBinary, String)>,
+    accepted: Vec<(EngineBinary, EngineDescription)>,
     errors: Vec<(EngineBinary, EngineError)>,
 }

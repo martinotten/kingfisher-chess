@@ -48,8 +48,8 @@ impl Workspace {
     pub(super) fn prompt_open_files(&mut self, cx: &mut Context<Self>) {
         let language = Language::current(cx);
         let title = tr!(language, "open.dialog.title");
-        let prompts = Arc::clone(&self.services.prompts);
-        let data_dir = self.services.data_dir.clone();
+        let prompts = Arc::clone(&self.services.game.prompts);
+        let data_dir = self.services.game.data_dir.clone();
         let future = prompts.prompt_for_paths(&*cx, title, &data_dir);
         cx.spawn(async move |weak, cx| {
             let result = future.await;
@@ -79,8 +79,8 @@ impl Workspace {
     ) {
         let language = Language::current(cx);
         let title = tr!(language, "save.dialog.title");
-        let prompts = Arc::clone(&self.services.prompts);
-        let data_dir = self.services.data_dir.clone();
+        let prompts = Arc::clone(&self.services.game.prompts);
+        let data_dir = self.services.game.data_dir.clone();
         let prompt = super::start_environment::NewPathPrompt {
             title,
             directory: &data_dir,
@@ -103,8 +103,8 @@ impl Workspace {
         title: &'static str,
         completion: impl FnOnce(&mut Self, PathResult, &mut Context<Self>) + 'static,
     ) {
-        let prompts = Arc::clone(&self.services.prompts);
-        let data_dir = self.services.data_dir.clone();
+        let prompts = Arc::clone(&self.services.game.prompts);
+        let data_dir = self.services.game.data_dir.clone();
         let future = prompts.prompt_for_paths(&*cx, title, &data_dir);
         cx.spawn(async move |weak, cx| {
             let result = future.await;
@@ -128,7 +128,7 @@ impl Workspace {
             return;
         }
         self.run_route(cx, |ws, cx| {
-            let reader = Arc::clone(&ws.services.reader);
+            let reader = Arc::clone(&ws.services.game.reader);
             ws.spawn_job(
                 cx,
                 move || open_batch(reader.as_ref(), paths),
@@ -272,7 +272,7 @@ impl Workspace {
         let Some((mut recent, path)) = self.recent.start_next_write() else {
             return;
         };
-        let choices = Arc::clone(&self.services.choices);
+        let choices = Arc::clone(&self.services.workspace.choices);
         self.spawn_job(
             cx,
             move || recent.record(path, choices.as_ref()),

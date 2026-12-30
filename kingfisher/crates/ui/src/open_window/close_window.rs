@@ -1,7 +1,7 @@
 //! Closing tabs, quitting, session flush and close decision routing.
 
 use gpui::{Context, Focusable, Window};
-use kingfisher_app::arrange_tabs::{CloseOutcome, PendingGame, TabContent, TabId};
+use kingfisher_app::arrange_tabs::{CloseOutcome, TabId};
 use kingfisher_app::locate_game::TabIssue;
 
 use super::navigate_window::tab_display_name;
@@ -67,12 +67,7 @@ impl Workspace {
     }
 
     pub(super) fn tab_issue(&self, tab_id: TabId) -> Option<TabIssue> {
-        let tab = self.tabs.tab(tab_id)?;
-        match tab.content() {
-            TabContent::Game(game) => game.file_issue().cloned(),
-            TabContent::Pending(PendingGame { issue, .. }) => issue.clone(),
-            TabContent::Start => None,
-        }
+        super::describe_tab::tab_issue(self.tabs.tab(tab_id)?)
     }
 
     fn handle_close_choice(&mut self, tab_id: TabId, choice: &str, cx: &mut Context<Self>) {
@@ -235,7 +230,7 @@ impl Workspace {
             }
         };
         self.dialogs.flush_after_quit = true;
-        let port = std::sync::Arc::clone(&self.services.session_port);
+        let port = std::sync::Arc::clone(&self.services.game.session_port);
         self.spawn_job(
             cx,
             move || request.run(port.as_ref()),

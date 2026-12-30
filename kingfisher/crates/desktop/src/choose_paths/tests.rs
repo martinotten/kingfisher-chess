@@ -1,3 +1,9 @@
+#![allow(
+    clippy::cognitive_complexity,
+    clippy::too_many_lines,
+    reason = "one test drives every file, save and folder dialog answer"
+)]
+
 use std::path::{Path, PathBuf};
 
 use gpui::TestAppContext;
@@ -64,4 +70,13 @@ async fn file_and_save_dialogs_forward_selection_cancel_and_errors(cx: &mut Test
     cx.simulate_new_path_selection(|_| None);
     let result = cx.foreground_executor().spawn(future).await;
     assert_eq!(result.expect("cancel new path"), None);
+    let folder = PathBuf::from("/tmp/games");
+    let future = cx.read(|app| prompts.prompt_for_folder(app, "Choose folder", Path::new("/tmp")));
+    cx.simulate_path_prompt_response(|_| Some(vec![folder.clone()]));
+    let result = cx.foreground_executor().spawn(future).await;
+    assert_eq!(result.expect("folder"), Some(folder));
+    let future = cx.read(|app| prompts.prompt_for_folder(app, "Choose folder", Path::new("/tmp")));
+    cx.simulate_path_prompt_response(|_| Some(Vec::new()));
+    let result = cx.foreground_executor().spawn(future).await;
+    assert_eq!(result.expect("empty"), None);
 }

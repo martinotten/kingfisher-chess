@@ -50,6 +50,8 @@ fn letter_command(key: &str, shift: bool) -> Option<CommandId> {
         Some(CommandId::PreviousVariation)
     } else if key.eq_ignore_ascii_case("d") {
         Some(CommandId::Comment)
+    } else if key.eq_ignore_ascii_case("a") {
+        Some(CommandId::ShowMoves)
     } else {
         None
     }
@@ -181,6 +183,7 @@ impl EditGameView {
         let selected = self.snapshot.as_ref().map(|item| item.selected);
         match id {
             CommandId::Comment => self.start_comment(window, cx),
+            CommandId::ShowMoves => self.show_panel(super::GamePanel::Moves, cx),
             CommandId::OpenMenu => {
                 if let Some(request) = self.selected_row_menu_request() {
                     self.open_context_menu(request, window, cx);

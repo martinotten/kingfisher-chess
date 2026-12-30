@@ -1,23 +1,36 @@
 //! Builds the adapters and services passed to the workspace.
 
+mod build_fallbacks;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use kingfisher_app::allow_network::NetworkPermission;
+use kingfisher_app::browse_files::FileShelf;
+use kingfisher_app::install_engine::{EngineCatalogue, EngineTarget};
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore};
+use kingfisher_app::run_engine::EngineLauncher;
 use kingfisher_app::save_game::SaveService;
 use kingfisher_engine::run_engine::UciEngineLauncher;
+use kingfisher_files::browse_files::DiskShelf;
 use kingfisher_files::create_profile_dir::create_profile_dir;
 use kingfisher_files::open_game::FileGameReader;
 use kingfisher_files::remember_choice::{self, StoreNotice};
 use kingfisher_files::restore_session::FileSessionPort;
 use kingfisher_files::save_game::FileSavePort;
-use kingfisher_ui::open_window::{Launch, Services, StartupProblem};
+use kingfisher_network::allow_network::HttpClient;
+use kingfisher_network::install_engine::EngineClient;
+use kingfisher_ui::open_window::{
+    AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, Services,
+    StartupProblem, WorkspacePorts,
+};
 use tokio::runtime::Handle;
 
+use self::build_fallbacks::{DiskShelves, UnavailableDownloads, UnavailableShelf};
 use crate::choose_paths::GpuiPrompts;
 use crate::spawn_jobs::BlockingJobs;
-use crate::start_analysis::{LocalAnalysis, LocalEngineProbe};
+use crate::start_analysis::{LocalAnalysis, LocalDownloads, LocalEngineProbe};
 
 /// Creates services with the real adapters for `data_dir`.
 pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Services {
@@ -26,27 +39,68 @@ pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Ser
         problems.push(StartupProblem::DataFolderUnavailable(data_dir.clone()));
     }
     let choices = open_choices(&data_dir, &mut problems);
+    let (permission, _) = NetworkPermission::load(choices.as_ref());
+    let permission = Arc::new(permission);
+    let launcher: Arc<dyn EngineLauncher> = Arc::new(UciEngineLauncher::new());
     let start = Instant::now();
+    let file_root = data_dir.join("games");
+    let shelf: Arc<dyn FileShelf> = match DiskShelf::new(&file_root) {
+        Ok(shelf) => Arc::new(shelf),
+        Err(_) => Arc::new(UnavailableShelf),
+    };
+    let downloads = downloads_port(&data_dir, &runtime, &permission);
+    let target = EngineTarget::current();
     Services {
-        reader: Arc::new(FileGameReader),
-        save_port: Arc::new(FileSavePort),
-        session_port: Arc::new(FileSessionPort::new(&data_dir)),
-        choices,
-        jobs: Arc::new(BlockingJobs::new(runtime.clone())),
-        prompts: Arc::new(GpuiPrompts),
-        analysis: Arc::new(LocalAnalysis::new(
-            runtime.clone(),
-            Arc::new(UciEngineLauncher::new()),
-        )),
-        engine_probe: Arc::new(LocalEngineProbe::new(
-            runtime,
-            Arc::new(UciEngineLauncher::new()),
-        )),
-        clock: Arc::new(move || start.elapsed()),
-        save_service: Arc::new(SaveService::new()),
-        data_dir,
-        launch,
-        startup_problems: problems,
+        game: GamePorts {
+            reader: Arc::new(FileGameReader),
+            save_port: Arc::new(FileSavePort),
+            session_port: Arc::new(FileSessionPort::new(&data_dir)),
+            save_service: Arc::new(SaveService::new()),
+            prompts: Arc::new(GpuiPrompts),
+            data_dir,
+        },
+        analysis: AnalysisPorts {
+            start: Arc::new(LocalAnalysis::new(runtime.clone(), Arc::clone(&launcher))),
+        },
+        engines: EnginePorts {
+            probe: Arc::new(LocalEngineProbe::new(
+                runtime.clone(),
+                Arc::clone(&launcher),
+            )),
+            downloads,
+            permission,
+            target,
+        },
+        files: FilePorts {
+            shelf,
+            opener: Arc::new(DiskShelves),
+            root: file_root,
+        },
+        workspace: WorkspacePorts {
+            choices,
+            jobs: Arc::new(BlockingJobs::new(runtime)),
+            clock: Arc::new(move || start.elapsed()),
+            launch,
+            startup_problems: problems,
+        },
+    }
+}
+
+fn downloads_port(
+    data_dir: &Path,
+    runtime: &Handle,
+    permission: &NetworkPermission,
+) -> Arc<dyn DownloadEngines> {
+    match HttpClient::new(permission.clone()) {
+        Ok(http) => {
+            let catalogue = EngineCatalogue::new(Arc::new(EngineClient::new(http)));
+            Arc::new(LocalDownloads::new(
+                runtime.clone(),
+                catalogue,
+                data_dir.join("engines").join("downloads"),
+            ))
+        }
+        Err(_) => Arc::new(UnavailableDownloads),
     }
 }
 
@@ -92,18 +146,20 @@ mod tests {
         let services = build_services(profile, Launch::default(), runtime.handle().clone());
         assert!(
             services
+                .workspace
                 .startup_problems
                 .iter()
                 .any(|item| matches!(item, StartupProblem::DataFolderUnavailable(_)))
         );
         assert!(
             services
+                .workspace
                 .startup_problems
                 .iter()
                 .any(|item| matches!(item, StartupProblem::ChoiceStoreUnavailable))
         );
-        assert!(services.choices.read("any.key").is_none());
-        assert!((services.clock)().as_secs() < 60);
+        assert!(services.workspace.choices.read("any.key").is_none());
+        assert!((services.workspace.clock)().as_secs() < 60);
         stop_runtime(runtime);
     }
 
@@ -119,6 +175,7 @@ mod tests {
         );
         assert!(
             services
+                .workspace
                 .startup_problems
                 .iter()
                 .any(|item| matches!(item, StartupProblem::ChoiceFileMoved(_)))
@@ -140,6 +197,7 @@ mod tests {
         );
         assert!(
             services
+                .workspace
                 .startup_problems
                 .iter()
                 .any(|item| matches!(item, StartupProblem::ChoiceNewerFormat(9)))

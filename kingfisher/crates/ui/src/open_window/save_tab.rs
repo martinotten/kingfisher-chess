@@ -84,8 +84,8 @@ impl Workspace {
             continuation,
         } = task;
         self.saving.begin_saving(tab_id);
-        let service = Arc::clone(&self.services.save_service);
-        let port = Arc::clone(&self.services.save_port);
+        let service = Arc::clone(&self.services.game.save_service);
+        let port = Arc::clone(&self.services.game.save_port);
         let returned = request.clone();
         self.spawn_job(
             cx,
@@ -247,7 +247,7 @@ impl Workspace {
             return;
         };
         let place = place.clone();
-        let port = Arc::clone(&self.services.save_port);
+        let port = Arc::clone(&self.services.game.save_port);
         self.spawn_job(
             cx,
             move || {

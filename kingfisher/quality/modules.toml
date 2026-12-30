@@ -237,6 +237,7 @@ users = [
     "network::install_engine",
     "network::probe_tablebase",
     "ui::open_window",
+    "desktop::build_window",
 ]
 
 [[shared]]
@@ -253,6 +254,8 @@ users = [
     "ui::open_window",
     "ui::report_problem",
     "ui::save_game",
+    "ui::browse_files",
+    "ui::install_engine",
 ]
 
 [[shared]]
@@ -269,6 +272,8 @@ users = [
     "ui::open_window",
     "ui::report_problem",
     "ui::save_game",
+    "ui::browse_files",
+    "ui::install_engine",
 ]
 
 [[shared]]
@@ -328,6 +333,8 @@ users = [
     "network::allow_network",
     "network::connect_account",
     "network::install_engine",
+    "desktop::build_window",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -338,10 +345,12 @@ users = [
     "app::install_engine",
     "app::play_engine",
     "app::review_game",
+    "desktop::build_window",
     "desktop::start_analysis",
     "engine::run_engine",
     "ui::analyse_position",
     "ui::open_window",
+    "ui::install_engine",
 ]
 
 [[shared]]
@@ -389,6 +398,7 @@ users = [
     "network::explore_online",
     "network::install_engine",
     "network::probe_tablebase",
+    "desktop::build_window",
 ]
 
 [[shared]]
@@ -411,6 +421,8 @@ users = [
     "ui::analyse_position",
     "ui::edit_game",
     "ui::open_window",
+    "ui::browse_files",
+    "ui::install_engine",
 ]
 
 [[shared]]
@@ -516,6 +528,8 @@ rule = "Text entry keeps editing input, selection and requests in one place."
 users = [
     "ui::edit_game",
     "ui::open_game",
+    "ui::browse_files",
+    "ui::install_engine",
 ]
 
 [[composer]]

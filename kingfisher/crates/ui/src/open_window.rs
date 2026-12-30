@@ -4,8 +4,11 @@ mod analyse_engines;
 mod analyse_tab;
 mod arrange_window;
 mod arrange_workspace;
+mod browse_files;
 mod choose_save;
 mod close_window;
+mod describe_tab;
+mod install_engine;
 mod navigate_tabs;
 mod navigate_window;
 mod open_files;
@@ -16,6 +19,7 @@ mod resolve_window;
 mod restore_session;
 mod save_auto;
 mod save_tab;
+mod show_page;
 mod start_environment;
 mod start_workspace;
 #[cfg(test)]
@@ -23,7 +27,13 @@ mod tests;
 
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
+use crate::browse_files::BrowseFilesView;
+use crate::install_engine::{
+    CatalogueView, DownloadView, InstallEngineEvent, InstallEngineState, InstallEngineView,
+};
 use crate::report_problem::Problem;
 use crate::save_game::DecisionDialogView;
 use gpui::{
@@ -32,16 +42,20 @@ use gpui::{
     prelude::*, px, size,
 };
 use kingfisher_app::arrange_tabs::{TabId, Tabs};
+use kingfisher_app::browse_files::FileShelf;
 use kingfisher_app::install_engine::InstalledEngines;
 use kingfisher_app::locate_game::OpenedFile;
 use kingfisher_app::remember_window::WindowPlacement;
 use kingfisher_app::restore_session::WriteSession;
+use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::SaveRequest;
 
 use self::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
+pub use self::show_page::Page;
 pub use self::start_environment::{
-    AnalysisControl, Launch, NewPathPrompt, ProbeEngine, PromptError, PromptPaths, Services,
-    SpawnJobs, StartAnalysis, StartupProblem,
+    AnalysisControl, AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
+    NewPathPrompt, OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs,
+    StartAnalysis, StartupProblem, WorkspacePorts,
 };
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::arrange_tabs::TabBarView;
@@ -117,6 +131,18 @@ pub struct Workspace {
     start_page: Entity<StartPageView>,
     tab_bar: Entity<TabBarView>,
     decision_dialog: Entity<DecisionDialogView>,
+    browse_view: Entity<BrowseFilesView>,
+    install_view: Entity<InstallEngineView>,
+    page: Page,
+    sidebar_visible: bool,
+    file_shelf: Arc<dyn FileShelf>,
+    file_root: PathBuf,
+    catalogue: CatalogueView,
+    download: Option<DownloadView>,
+    catalogue_cancel: Option<Cancel>,
+    download_cancel: Option<Cancel>,
+    download_received: Arc<AtomicU64>,
+    download_poll: Option<Task<()>>,
     chooser: Option<ChooserState>,
     dialogs: Dialogs,
     active: ActivePanel,
@@ -130,6 +156,7 @@ pub struct Workspace {
     window_handle: Option<AnyWindowHandle>,
     window_placement: Option<WindowPlacement>,
     _window_bounds_subscription: Option<Subscription>,
+    _window_activation_subscription: Option<Subscription>,
     problems: VecDeque<Problem>,
     timer_task: Task<()>,
 }
@@ -208,7 +235,7 @@ pub async fn open_window(
     cx: &gpui::AsyncApp,
     services: Services,
 ) -> Result<WindowHandle<Workspace>, OpenWindowError> {
-    let remembered = kingfisher_app::remember_window::load(services.choices.as_ref()).0;
+    let remembered = kingfisher_app::remember_window::load(services.workspace.choices.as_ref()).0;
     let (bounds, maximized) = cx.update(|cx| {
         apply_theme(cx, ThemeSettings::default(), false);
         let fallback = Bounds::centered(None, size(px(DEFAULT_WIDTH), px(DEFAULT_HEIGHT)), cx);

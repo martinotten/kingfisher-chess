@@ -15,7 +15,7 @@ impl Workspace {
         let setting = AutoSaveSetting { enabled };
         self.saving.set_auto_enabled(enabled);
         self.sync_start_page(cx);
-        let choices = Arc::clone(&self.services.choices);
+        let choices = Arc::clone(&self.services.workspace.choices);
         self.spawn_job(
             cx,
             move || setting.save(choices.as_ref()),
@@ -92,8 +92,8 @@ impl Workspace {
         let snapshot = request.request().clone();
         self.saving.auto_inflight.insert(tab_id, snapshot);
         self.saving.begin_saving(tab_id);
-        let service = Arc::clone(&self.services.save_service);
-        let port = Arc::clone(&self.services.save_port);
+        let service = Arc::clone(&self.services.game.save_service);
+        let port = Arc::clone(&self.services.game.save_port);
         self.spawn_job(
             cx,
             move || request.run(service.as_ref(), port.as_ref()),
