@@ -227,8 +227,7 @@ struct LineSearch {
     previous: HashMap<PositionKey, (PositionKey, String)>,
     seen: HashSet<PositionKey>,
     queue: VecDeque<PositionKey>,
-    targets: BTreeSet<PositionKey>,
-    found: usize,
+    remaining: BTreeSet<PositionKey>,
 }
 
 impl LineSearch {
@@ -243,8 +242,7 @@ impl LineSearch {
             previous: HashMap::new(),
             seen,
             queue,
-            targets: targets.clone(),
-            found: 0,
+            remaining: targets.clone(),
         }
     }
 
@@ -265,10 +263,8 @@ impl LineSearch {
     }
 
     fn visit(&mut self, repertoire: &Repertoire, key: &PositionKey) -> bool {
-        if self.targets.contains(key) {
-            self.found += 1;
-        }
-        if self.found == self.targets.len() {
+        self.remaining.remove(key);
+        if self.remaining.is_empty() {
             return true;
         }
         for edge in repertoire.edges_at(key) {

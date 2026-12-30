@@ -212,10 +212,10 @@ impl PracticeSession {
     }
 
     pub(super) fn correct_grade(&self) -> ReviewGrade {
-        match self.hint {
-            0 => ReviewGrade::Good,
-            1 | 2 => ReviewGrade::Hard,
-            _ => ReviewGrade::Again,
+        if self.hint == 0 {
+            ReviewGrade::Good
+        } else {
+            ReviewGrade::Hard
         }
     }
 

@@ -443,19 +443,22 @@ async fn search_delivers_typed_white_perspective_lines_and_result() {
 }
 
 #[tokio::test]
-async fn search_sends_searchmoves_restriction() {
-    let script = "uci=>send:uciok\nisready=>send:readyok\ngo searchmoves e2e4 movetime 10=>send:info depth 1 score cp 5 pv e2e4|send:bestmove e2e4\nquit=>exit:0";
+async fn search_sends_limit_before_searchmoves_restriction() {
+    let script = "uci=>send:uciok\nisready=>send:readyok\ngo=>send:info depth 1 score cp 5 pv e2e4|send:bestmove e2e4\nquit=>exit:0";
     let mut session = open(script).await;
     let e4 = move_on(&Chess::default(), "e2e4");
-    let mut req = request(SearchLimit::MoveTime(Duration::from_millis(10)));
+    let mut req = request(SearchLimit::Depth(12));
     req.searchmoves = vec![e4];
-    let (result, lines) = search_collect(&mut session, req).await;
+    let (result, lines) =
+        tokio::time::timeout(Duration::from_secs(1), search_collect(&mut session, req))
+            .await
+            .expect("search with a limited searchmoves request must finish");
     assert_eq!(result.expect("search").best_move, BestMove::Move(e4));
     assert_eq!(lines.len(), 1);
     let sent = sent_lines(&session.log());
     assert!(
         sent.iter()
-            .any(|line| line == "go searchmoves e2e4 movetime 10")
+            .any(|line| line == "go depth 12 searchmoves e2e4")
     );
     session.close().await;
 }

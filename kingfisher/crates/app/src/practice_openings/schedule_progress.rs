@@ -255,7 +255,9 @@ impl RepertoireProgress {
             }
             if review.due <= time.now {
                 due_today += 1;
-            } else if next_due.is_none_or(|earliest| review.due < earliest) {
+            } else if let Some(earliest) = next_due {
+                next_due = Some(earliest.min(review.due));
+            } else {
                 next_due = Some(review.due);
             }
         }

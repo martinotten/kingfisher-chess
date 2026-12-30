@@ -29,8 +29,6 @@ pub(super) fn build_edits(input: &EditInput<'_>) -> Vec<Edit> {
     let mut builder = EditBuilder {
         options: input.request.options,
         input,
-        glyphs: BTreeMap::new(),
-        slots: BTreeMap::new(),
         scratch: input.request.tree.clone(),
         edits: Vec::new(),
     };
@@ -41,8 +39,6 @@ pub(super) fn build_edits(input: &EditInput<'_>) -> Vec<Edit> {
 struct EditBuilder<'a, 'b> {
     options: ReviewOptions,
     input: &'a EditInput<'b>,
-    glyphs: BTreeMap<NodeId, Vec<Glyph>>,
-    slots: BTreeMap<NodeId, usize>,
     scratch: GameTree,
     edits: Vec<Edit>,
 }
@@ -67,46 +63,34 @@ impl EditBuilder<'_, '_> {
         }
         let node = report.node;
         let desired = report.quality.map(MoveQuality::glyph);
-        let mut current = self.glyphs.get(&node).cloned().unwrap_or_else(|| {
-            self.input
-                .request
-                .tree
-                .node(node)
-                .map(|item| item.glyphs().to_vec())
-                .unwrap_or_default()
-        });
+        let current = self
+            .input
+            .request
+            .tree
+            .node(node)
+            .map(|item| item.glyphs().to_vec())
+            .unwrap_or_default();
         let has_quality = current.iter().any(|glyph| is_quality_glyph(*glyph));
         if !self.options.overwrite_earlier_marks && has_quality {
             return;
         }
-        self.remove_stale_quality(node, &mut current, desired);
+        if self.options.overwrite_earlier_marks {
+            self.remove_stale_quality(node, &current, desired);
+        }
         if let Some(glyph) = desired
             && !current.contains(&glyph)
         {
-            current.retain(|item| !is_quality_glyph(*item));
-            current.push(glyph);
-            current.sort_unstable();
             self.edits.push(Edit::ToggleGlyph { node, glyph });
         }
-        self.glyphs.insert(node, current);
     }
 
-    fn remove_stale_quality(
-        &mut self,
-        node: NodeId,
-        current: &mut Vec<Glyph>,
-        desired: Option<Glyph>,
-    ) {
-        if !self.options.overwrite_earlier_marks {
-            return;
-        }
+    fn remove_stale_quality(&mut self, node: NodeId, current: &[Glyph], desired: Option<Glyph>) {
         let stale: Vec<Glyph> = current
             .iter()
             .copied()
             .filter(|glyph| is_quality_glyph(*glyph) && Some(*glyph) != desired)
             .collect();
         for glyph in stale {
-            current.retain(|item| *item != glyph);
             self.edits.push(Edit::ToggleGlyph { node, glyph });
         }
     }
@@ -172,18 +156,15 @@ impl EditBuilder<'_, '_> {
         let Some(branch) = build_branch(&mut self.scratch, parent, moves) else {
             return;
         };
-        let slot = self.slots.entry(parent).or_insert_with(|| {
-            self.input
-                .request
-                .tree
-                .children(parent)
-                .map_or(0, <[NodeId]>::len)
-        });
-        let attach_slot = *slot;
-        *slot += 1;
+        let slot = self
+            .input
+            .request
+            .tree
+            .children(parent)
+            .map_or(0, <[NodeId]>::len);
         self.edits.push(Edit::Attach {
             parent,
-            slot: attach_slot,
+            slot,
             branch,
         });
     }

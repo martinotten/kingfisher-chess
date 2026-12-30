@@ -1767,3 +1767,67 @@ async fn cancel_during_second_search_resumes_and_verifies_the_move() {
     assert_eq!(requests.len(), 5);
     assert_eq!(requests[4].searchmoves, vec![e4_move()]);
 }
+#[tokio::test]
+async fn dubious_quality_is_marked_and_skips_variation_when_only_mistakes() {
+    let tree = parsed_tree("1. e4 e5 *");
+    let run = |only_mistakes: bool| {
+        let engine = FakeEngine::new();
+        engine.push(Behavior::Reply(vec![line(-80, &["g1f3"])]));
+        engine.push(Behavior::Reply(vec![line(-80, &["g8f6"])]));
+        engine.push(Behavior::Reply(vec![
+            line(0, &["d2d4", "d7d5"]),
+            line(-80, &["c2c4", "e7e5"]),
+        ]));
+        (engine, only_mistakes)
+    };
+    for (engine, only_mistakes) in [run(false), run(true)] {
+        let mut review = GameReview::new(engine.launcher(), &Handle::current());
+        let mut request = review_request(&tree);
+        request.options.compare_with_book = false;
+        request.options.only_mark_mistakes = only_mistakes;
+        review.start(request).unwrap();
+        wait_finished(&review).await;
+        let report = review.snapshot().report.unwrap();
+        assert_eq!(report.moves[0].quality, Some(MoveQuality::Dubious));
+        let mut editor = Editor::new(tree.clone());
+        report.apply(&mut editor).unwrap();
+        let root = editor.tree().root();
+        let e4 = editor.tree().children(root).unwrap()[0];
+        let node = editor.tree().node(e4).unwrap();
+        assert_eq!(node.glyphs().contains(&Glyph(6)), !only_mistakes);
+        assert_eq!(
+            report
+                .edits()
+                .iter()
+                .any(|edit| matches!(edit, Edit::Attach { .. })),
+            !only_mistakes
+        );
+    }
+}
+
+#[tokio::test]
+async fn overwriting_preserves_non_quality_glyphs_and_removes_stale_marks() {
+    let tree = parsed_tree("1. e4! $146 *");
+    let node_id = tree.main_line().nth(1).unwrap();
+    assert!(tree.node(node_id).unwrap().glyphs().contains(&Glyph(146)));
+    let engine = FakeEngine::new();
+    engine.push(Behavior::Reply(vec![line(0, &["g8f6"])]));
+    engine.push(Behavior::Reply(vec![
+        line(0, &["e2e4"]),
+        line(0, &["d2d4"]),
+    ]));
+    let mut review = GameReview::new(engine.launcher(), &Handle::current());
+    let mut request = review_request(&tree);
+    request.options.compare_with_book = false;
+    request.options.add_better_variation = false;
+    request.options.overwrite_earlier_marks = true;
+    review.start(request).unwrap();
+    wait_finished(&review).await;
+    let report = review.snapshot().report.unwrap();
+    assert_eq!(report.moves[0].quality, None);
+    let mut editor = Editor::new(tree);
+    report.apply(&mut editor).unwrap();
+    let glyphs = editor.tree().node(node_id).unwrap().glyphs();
+    assert!(glyphs.contains(&Glyph(146)));
+    assert!(!glyphs.contains(&Glyph(1)));
+}

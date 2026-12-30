@@ -102,10 +102,11 @@ fn position_command(request: &SearchRequest) -> String {
 }
 
 fn go_command(request: &SearchRequest) -> String {
-    let mut command = String::from("go");
-    append_searchmoves(&mut command, request);
-    command.push(' ');
+    // Stockfish treats every token after `searchmoves` as another move, so
+    // the limit must come before the move restriction.
+    let mut command = String::from("go ");
     command.push_str(&limit_command(request.limit));
+    append_searchmoves(&mut command, request);
     command
 }
 

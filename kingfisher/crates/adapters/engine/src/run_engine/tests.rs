@@ -459,7 +459,7 @@ fn plan_search_formats_searchmoves_and_rejects_illegal_ones() {
         },
     )
     .unwrap();
-    assert_eq!(plan.go, "go searchmoves e2e4 depth 12");
+    assert_eq!(plan.go, "go depth 12 searchmoves e2e4");
     let illegal = Move::Normal {
         role: shakmaty::Role::Pawn,
         from: shakmaty::Square::D2,

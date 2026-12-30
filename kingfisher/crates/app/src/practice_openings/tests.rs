@@ -752,9 +752,15 @@ fn stats_choose_the_earliest_future_due_time() {
             PracticeTime::utc(Timestamp(1000)),
         )
         .unwrap();
+    let earliest = progress
+        .card(&first)
+        .unwrap()
+        .review
+        .due
+        .min(progress.card(&second).unwrap().review.due);
     let stats = progress.stats(&rep, PracticeTime::utc(Timestamp(11)), DailyLimit(20));
     assert_eq!(stats.learned, 2);
-    assert!(stats.next_due.is_some());
+    assert_eq!(stats.next_due, Some(earliest));
     assert_eq!(stats.due_today, 0);
 }
 
@@ -1104,4 +1110,76 @@ fn shown_solution_is_repeated_and_not_counted_as_correct() {
     let stored = session.progress().card(&card.key).unwrap();
     assert_eq!(stored.mistakes, 1);
     assert_eq!(stored.reviews, 1);
+}
+#[test]
+fn newer_progress_notice_prevents_saving_and_writability_is_reported() {
+    let pgn = "1. e4 *".to_owned();
+    let rep = repertoire(&pgn, Color::White);
+    let store = MemoryPracticeStore {
+        pgn,
+        progress: RepertoireProgress::default(),
+        notice: Some(PracticeNotice::NewerVersion {
+            path: PathBuf::from("newer"),
+            version: 99,
+        }),
+        saved: Mutex::new(None),
+    };
+    let opened = OpenedRepertoire::open(
+        Path::new("/games/rep.pgn"),
+        Color::White,
+        &store,
+        PracticeTime::utc(Timestamp(0)),
+    )
+    .unwrap();
+    assert!(
+        !ProgressLoad {
+            progress: RepertoireProgress::default(),
+            notice: store.notice.clone(),
+        }
+        .is_writable()
+    );
+    assert!(
+        ProgressLoad {
+            progress: RepertoireProgress::default(),
+            notice: None,
+        }
+        .is_writable()
+    );
+    opened.save_progress(&store, &opened.progress).unwrap();
+    assert!(store.saved.lock().unwrap().is_none());
+    assert_eq!(opened.repertoire.cards().len(), rep.cards().len());
+}
+
+#[test]
+fn stats_count_missing_progress_cards_as_new_available() {
+    let rep = repertoire("1. e4 e5 2. Nf3", Color::White);
+    let progress = RepertoireProgress::new();
+    let stats = progress.stats(&rep, PracticeTime::utc(Timestamp(0)), DailyLimit(2));
+    assert_eq!(stats.total, 2);
+    assert_eq!(stats.new_available, 2);
+}
+
+#[test]
+fn stats_count_cards_with_lapses_but_no_mistakes_as_difficult() {
+    let rep = repertoire("1. e4 *", Color::White);
+    let key = rep.cards()[0].key.clone();
+    let mut progress = synced_progress(&rep, Timestamp(0));
+    let entry = progress.cards.get_mut(&key).unwrap();
+    entry.mistakes = 0;
+    entry.review.lapses = 1;
+    let stats = progress.stats(&rep, PracticeTime::utc(Timestamp(1)), DailyLimit(20));
+    assert_eq!(stats.difficult_lines.len(), 1);
+    assert_eq!(stats.difficult_lines[0].card, key);
+    assert_eq!(stats.difficult_lines[0].lapses, 1);
+}
+
+#[test]
+fn is_new_requires_new_state_and_zero_repetitions() {
+    let mut card = new_card(Timestamp(0));
+    assert!(is_new(&card));
+    card.reps = 1;
+    assert!(!is_new(&card));
+    let mut card = new_card(Timestamp(0));
+    card.state = CardState::Review;
+    assert!(!is_new(&card));
 }
