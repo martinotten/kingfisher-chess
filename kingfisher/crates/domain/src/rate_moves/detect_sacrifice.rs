@@ -60,14 +60,18 @@ fn worst_after_captures(position: &Chess, mover: Color) -> i32 {
     worst
 }
 
+/// Points for `mover` when both sides capture on `square` as long as it pays:
+/// nobody has to continue an exchange that loses material.
 fn exchange_on_square(position: &Chess, mover: Color, square: Square) -> i32 {
-    let Some(capture) = cheapest_capture(position, square) else {
-        return material_points(position, mover);
-    };
-    let Ok(next) = position.clone().play(capture) else {
-        return material_points(position, mover);
-    };
-    exchange_on_square(&next, mover, square)
+    let stop = material_points(position, mover);
+    let continued = cheapest_capture(position, square)
+        .and_then(|capture| position.clone().play(capture).ok())
+        .map(|next| exchange_on_square(&next, mover, square));
+    match continued {
+        Some(value) if position.turn() == mover => stop.max(value),
+        Some(value) => stop.min(value),
+        None => stop,
+    }
 }
 
 fn cheapest_capture(position: &Chess, square: Square) -> Option<Move> {
@@ -110,6 +114,20 @@ mod tests {
                 "4k3/8/3q4/8/4K3/8/8/8 b - - 0 1",
                 "4k3/8/8/3q4/4K3/8/8/8 w - - 0 1",
                 Color::Black,
+                true,
+            ),
+            (
+                "trade where the queen could recapture on a defended square",
+                "4k3/8/4pn2/3n4/8/2N5/8/3QK3 w - - 0 1",
+                "4k3/8/4pn2/3N4/8/8/8/3QK3 b - - 0 1",
+                Color::White,
+                false,
+            ),
+            (
+                "opponent stops before losing the queen",
+                "3qk3/8/4p3/8/4P3/2N5/8/3R2K1 w - - 0 1",
+                "3qk3/8/4p3/3N4/4P3/8/8/3R2K1 b - - 0 1",
+                Color::White,
                 true,
             ),
             (
