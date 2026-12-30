@@ -13,6 +13,13 @@ fn truth(value: bool) {
     assert!(value);
 }
 
+fn san_to_move(pos: &Chess, candidate: &str) -> Option<shakmaty::Move> {
+    match try_san(pos, candidate) {
+        SanAttempt::Move(mv) => Some(mv),
+        SanAttempt::Illegal | SanAttempt::NotSan => None,
+    }
+}
+
 fn start() -> Chess {
     Chess::new()
 }

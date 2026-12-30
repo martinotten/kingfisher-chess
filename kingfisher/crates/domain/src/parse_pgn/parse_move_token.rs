@@ -1,10 +1,13 @@
 use std::str::FromStr;
 
 use shakmaty::san::{San, SanPlus};
-use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Move, MoveList, Role};
 
 use crate::game_tree::{Glyph, Step};
+
+mod parse_lan;
+
+use parse_lan::lan_to_move;
 
 /// Removes a leading move number such as `12.` or `3...`; returns the rest.
 pub(super) fn strip_move_number(word: &str) -> &str {
@@ -349,89 +352,6 @@ fn try_san(pos: &Chess, candidate: &str) -> SanAttempt {
     match san.san.to_move(pos) {
         Ok(mv) => SanAttempt::Move(mv),
         Err(_) => SanAttempt::Illegal,
-    }
-}
-
-#[cfg(test)]
-fn san_to_move(pos: &Chess, candidate: &str) -> Option<Move> {
-    match try_san(pos, candidate) {
-        SanAttempt::Move(mv) => Some(mv),
-        SanAttempt::Illegal | SanAttempt::NotSan => None,
-    }
-}
-
-fn lan_to_move(pos: &Chess, word: &str) -> Option<Move> {
-    let trimmed = word.trim_end_matches(['+', '#']);
-    let (role, rest) = split_piece_prefix(trimmed);
-    let compact = compact_lan(rest)?;
-    let uci_text = normalize_promotion_case(&compact)?;
-    let uci: UciMove = uci_text.parse().ok()?;
-    let mv = uci.to_move(pos).ok()?;
-    verify_role(role, mv).then_some(mv)
-}
-
-fn compact_lan(rest: &str) -> Option<String> {
-    let bytes = rest.as_bytes();
-    if (bytes.len() == 5 || bytes.len() == 6) && matches!(bytes.get(2), Some(b'-' | b'x')) {
-        let from = rest.get(..2)?;
-        let to = rest.get(3..)?;
-        return Some(format!("{from}{to}"));
-    }
-    if (4..=6).contains(&bytes.len()) {
-        return Some(rest.to_string());
-    }
-    None
-}
-
-fn split_piece_prefix(word: &str) -> (Option<Role>, &str) {
-    let mut chars = word.chars();
-    let Some(first) = chars.next() else {
-        return (None, word);
-    };
-    if matches!(first, 'K' | 'Q' | 'R' | 'B' | 'N') {
-        let rest = word.get(first.len_utf8()..).unwrap_or("");
-        if looks_like_square(rest) {
-            return (
-                Some(match first {
-                    'K' => Role::King,
-                    'Q' => Role::Queen,
-                    'R' => Role::Rook,
-                    'B' => Role::Bishop,
-                    _ => Role::Knight,
-                }),
-                rest,
-            );
-        }
-    }
-    (None, word)
-}
-
-fn looks_like_square(text: &str) -> bool {
-    let mut chars = text.chars();
-    matches!(
-        (chars.next(), chars.next()),
-        (Some('a'..='h'), Some('1'..='8'))
-    )
-}
-
-fn normalize_promotion_case(compact: &str) -> Option<String> {
-    let mut chars: Vec<char> = compact.chars().collect();
-    if let Some(last) = chars.get_mut(4) {
-        if !matches!(*last, 'q' | 'r' | 'b' | 'n' | 'Q' | 'R' | 'B' | 'N') {
-            return None;
-        }
-        *last = last.to_ascii_lowercase();
-    }
-    if chars.len() != 4 && chars.len() != 5 {
-        return None;
-    }
-    Some(chars.into_iter().collect())
-}
-
-fn verify_role(role: Option<Role>, mv: Move) -> bool {
-    match role {
-        Some(expected) => mv.role() == expected,
-        None => true,
     }
 }
 
