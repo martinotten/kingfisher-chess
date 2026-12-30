@@ -11,7 +11,7 @@ use super::{AnalysisEvent, AnalysisView};
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr, tr_args};
 
-const LINE_HEIGHT: f32 = 40.0;
+const LINE_HEIGHT: f32 = 46.0;
 const LINE_GAP: f32 = 4.0;
 
 #[derive(Clone, Copy)]

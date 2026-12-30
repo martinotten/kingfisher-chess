@@ -169,10 +169,11 @@ impl<'a> RowBuilder<'a> {
 
     fn push_comment(&mut self, node: NodeId, depth: usize, text: &str) {
         let readable = comment_text(text);
-        if readable.is_empty() {
+        let normalized = readable.split_whitespace().collect::<Vec<_>>().join(" ");
+        if normalized.is_empty() {
             return;
         }
-        for line in wrap_text(&readable, LINE_CHARS) {
+        for line in wrap_text(&normalized, LINE_CHARS) {
             self.rows.push(NotationRow {
                 kind: RowKind::Comment(line),
                 depth,

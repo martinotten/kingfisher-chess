@@ -75,6 +75,7 @@ fn captured_div(balance: &MaterialBalance, player: Color, style: &PlayerStyle) -
         .flex()
         .items_center()
         .gap(px(1.0))
+        .h(px(18.0))
         .px(px(2.0))
         .rounded(px(theme.radius.xs))
         .bg(theme.palette.board_light);
