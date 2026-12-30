@@ -24,3 +24,10 @@ kingfisher-network.workspace = true
 kingfisher-sound.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+shakmaty.workspace = true

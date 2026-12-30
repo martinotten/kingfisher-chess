@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 serde.workspace = true
+futures-util.workspace = true
+futures-channel = "0.3"
 serde_json.workspace = true
 shakmaty.workspace = true
 kingfisher-app.workspace = true

@@ -133,10 +133,14 @@ macro_rules! tr {
 /// Translates a key with placeholder pairs, for example `"square" => square`.
 macro_rules! tr_args {
     ($language:expr, $key:literal $(, $name:literal => $value:expr)* $(,)?) => {{
-        let pairs: &[(&str, &str)] = &[$(
-            ($name, ::std::convert::AsRef::<str>::as_ref(&$value))
+        let owned: ::std::vec::Vec<(&str, ::std::string::String)> = ::std::vec![$(
+            ($name, ::std::convert::AsRef::<str>::as_ref(&$value).to_owned())
         ),*];
-        $crate::translate_text::translate_with($language, $key, pairs)
+        let pairs: ::std::vec::Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        $crate::translate_text::translate_with($language, $key, &pairs)
     }};
 }
 

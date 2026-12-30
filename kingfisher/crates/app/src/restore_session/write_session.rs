@@ -243,3 +243,10 @@ pub struct SessionWriteResult {
     gate: Arc<Mutex<Option<u64>>>,
     outcome: Result<(), RestoreSessionError>,
 }
+
+impl SessionWriteResult {
+    /// The failure of this write, if it failed.
+    pub fn error(&self) -> Option<&RestoreSessionError> {
+        self.outcome.as_ref().err()
+    }
+}

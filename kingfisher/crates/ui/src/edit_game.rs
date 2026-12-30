@@ -107,6 +107,7 @@ pub struct EditGameView {
     scroll_fix: Rc<Cell<PendingScroll>>,
     analysis_panel: Option<AnyView>,
     eval_bar: Option<AnyView>,
+    analysis_arrows: Vec<crate::draw_board::Arrow>,
 }
 
 impl EditGameView {
@@ -145,6 +146,7 @@ impl EditGameView {
             scroll_fix: Rc::new(Cell::new(PendingScroll::None)),
             analysis_panel: None,
             eval_bar: None,
+            analysis_arrows: Vec::new(),
         };
         view.rebuild_rows(None);
         view.scroll_selected_to_top();
@@ -182,6 +184,16 @@ impl EditGameView {
     pub fn set_eval_bar(&mut self, view: AnyView, cx: &mut Context<Self>) {
         self.eval_bar = Some(view);
         cx.notify();
+    }
+
+    /// Replaces the arrows drawn from the live analysis onto the board.
+    pub fn set_analysis_arrows(
+        &mut self,
+        arrows: Vec<crate::draw_board::Arrow>,
+        cx: &mut Context<Self>,
+    ) {
+        self.analysis_arrows = arrows;
+        self.sync_board(cx);
     }
 
     /// The command table with names, keys and enabled states.
@@ -324,10 +336,11 @@ impl EditGameView {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
-        let (circles, arrows) = snapshot
+        let (circles, mut arrows) = snapshot
             .selected_node()
             .map(board_shapes)
             .unwrap_or_default();
+        arrows.extend(self.analysis_arrows.iter().cloned());
         let state = BoardState {
             position: snapshot.position().clone(),
             last_move: snapshot.last_move(),

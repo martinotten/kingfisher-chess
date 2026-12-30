@@ -1,36 +1,162 @@
-//! Opens the empty Kingfisher window and provides its root view.
+//! The Kingfisher window, its tabs, file routes and dialogs.
 
+mod analyse_tab;
+mod arrange_window;
+mod close_window;
+mod open_files;
+mod press_shortcuts;
+mod render_workspace;
+mod report_problems;
+mod restore_session;
+mod save_tab;
+mod start_services;
+mod start_workspace;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+
+use crate::report_problem::Problem;
+use crate::save_game::DecisionDialogView;
 use gpui::{
-    AppContext as _, AsyncApp, Bounds, Context, Render, Role, SharedString, TitlebarOptions,
-    Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, rgb, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Render,
+    SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
+    prelude::*, px, size,
 };
+use kingfisher_app::arrange_tabs::{TabId, Tabs};
+use kingfisher_app::locate_game::OpenedFile;
+use kingfisher_app::open_game::{RecentEntry, RecentFiles};
+use kingfisher_app::restore_session::WriteSession;
+use kingfisher_app::run_engine::EngineBinary;
+use kingfisher_app::save_game::{AutoSave, AutoSaveSetting, SaveRequest};
+
+use self::analyse_tab::ActiveAnalysis;
+pub use self::start_services::{
+    AnalysisControl, Launch, NewPathPrompt, PromptError, PromptPaths, Services, SpawnJobs,
+    StartAnalysis, StartupProblem,
+};
+use crate::apply_theme::{ThemeSettings, apply_theme};
+use crate::arrange_tabs::TabBarView;
+use crate::edit_game::EditGameView;
+use crate::open_game::{GameChooserView, StartPageView};
 
 const WINDOW_TITLE: &str = "Kingfisher";
 const DEFAULT_WIDTH: f32 = 960.0;
 const DEFAULT_HEIGHT: f32 = 640.0;
 const MIN_WIDTH: f32 = 640.0;
 const MIN_HEIGHT: f32 = 480.0;
+const TICK_MS: u64 = 50;
+
+/// One row of the game chooser with where it lives in its opened file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ChooserTarget {
+    pub(super) file: usize,
+    pub(super) game: usize,
+}
+
+pub(super) struct ChooserState {
+    pub(super) files: Vec<OpenedFile>,
+    pub(super) targets: Vec<ChooserTarget>,
+    pub(super) view: Entity<GameChooserView>,
+}
+
+pub(super) struct SaveQuestion {
+    pub(super) tab_id: TabId,
+    pub(super) request: SaveRequest,
+    pub(super) continuation: SaveContinuation,
+    pub(super) error: kingfisher_app::save_game::SaveGameError,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SaveContinuation {
+    Manual,
+    Auto,
+    CloseTab,
+    QuitSave,
+}
+
+pub(super) struct SaveTask {
+    pub(super) tab_id: TabId,
+    pub(super) request: SaveRequest,
+    pub(super) continuation: SaveContinuation,
+}
+
+pub(super) enum DialogState {
+    Save(SaveQuestion),
+    CloseTab(TabId),
+    Quit { changed: Vec<TabId> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PendingClose {
+    Tab(TabId),
+    Quit,
+}
 
 /// The root view of the Kingfisher window.
-pub struct KingfisherView;
+pub struct Workspace {
+    services: Services,
+    tabs: Tabs,
+    focus_handle: FocusHandle,
+    start_page: Entity<StartPageView>,
+    tab_bar: Entity<TabBarView>,
+    decision_dialog: Entity<DecisionDialogView>,
+    chooser: Option<ChooserState>,
+    dialog: Option<DialogState>,
+    active_view: Option<(TabId, Entity<EditGameView>)>,
+    active_slot: Option<std::rc::Rc<std::cell::RefCell<Option<crate::edit_game::GameSnapshot>>>>,
+    active_analysis: Option<ActiveAnalysis>,
+    activating: HashSet<TabId>,
+    saving: HashMap<TabId, usize>,
+    pending_closes: VecDeque<PendingClose>,
+    quit_queue: VecDeque<TabId>,
+    quit_running: bool,
+    auto_savers: HashMap<TabId, AutoSave>,
+    auto_save_setting: AutoSaveSetting,
+    auto_inflight: HashMap<TabId, SaveRequest>,
+    recent: RecentFiles,
+    recent_entries: Vec<RecentEntry>,
+    engines: Vec<EngineBinary>,
+    init_done: bool,
+    launch_paths: Vec<PathBuf>,
+    session: WriteSession,
+    flush_after_quit: bool,
+    window_handle: Option<AnyWindowHandle>,
+    problems: VecDeque<Problem>,
+    next_job: u64,
+    timer_task: Task<()>,
+}
 
-impl Render for KingfisherView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("kingfisher")
-            .role(Role::Application)
-            .aria_label(WINDOW_TITLE)
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgb(0xffffff))
-            .child(
-                div()
-                    .text_xl()
-                    .text_color(rgb(0x111111))
-                    .child(WINDOW_TITLE),
-            )
+impl Workspace {
+    fn emit_problem(&mut self, problem: Problem, cx: &mut Context<Self>) {
+        self.problems.push_back(problem);
+        cx.notify();
+    }
+
+    fn dismiss_problem(&mut self, cx: &mut Context<Self>) {
+        self.problems.pop_front();
+        cx.notify();
+    }
+
+    fn push_pending_close(&mut self, pending: PendingClose) {
+        let duplicate = self.pending_closes.contains(&pending)
+            || (pending == PendingClose::Quit && self.pending_closes.contains(&PendingClose::Quit));
+        if !duplicate {
+            self.pending_closes.push_back(pending);
+        }
+    }
+}
+
+impl Focusable for Workspace {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_workspace(window, cx)
     }
 }
 
@@ -46,7 +172,13 @@ pub struct OpenWindowError {
 /// # Errors
 ///
 /// Returns [`OpenWindowError`] when GPUI cannot create the window.
-pub async fn open_window(cx: &AsyncApp) -> Result<WindowHandle<KingfisherView>, OpenWindowError> {
+pub async fn open_window(
+    cx: &gpui::AsyncApp,
+    services: Services,
+) -> Result<WindowHandle<Workspace>, OpenWindowError> {
+    cx.update(|cx| {
+        apply_theme(cx, ThemeSettings::default(), false);
+    });
     let bounds =
         cx.update(|cx| Bounds::centered(None, size(px(DEFAULT_WIDTH), px(DEFAULT_HEIGHT)), cx));
     let mut options = WindowOptions {
@@ -58,81 +190,22 @@ pub async fn open_window(cx: &AsyncApp) -> Result<WindowHandle<KingfisherView>, 
         title: Some(SharedString::from(WINDOW_TITLE)),
         ..Default::default()
     });
-    let opening = cx.open_window(options, |_, cx| cx.new(|_| KingfisherView));
+    let opening = cx.open_window(options, |window, cx| {
+        let workspace = cx.new(|cx| Workspace::new(cx, services));
+        let window_handle = window.window_handle();
+        workspace.update(cx, |workspace, _| {
+            workspace.window_handle = Some(window_handle);
+        });
+        let focus = workspace.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        let weak = workspace.downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            weak.update(cx, |workspace, cx| workspace.request_quit(window, cx))
+                .unwrap_or(true)
+        });
+        workspace
+    });
     opening.await.map_err(|error| OpenWindowError {
         source: error.into(),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-    use std::sync::Arc;
-
-    use gpui::{
-        Bounds, HeadlessAppContext, NoopTextSystem, TestAppContext, VisualTestContext, point, px,
-        size,
-    };
-
-    use super::*;
-
-    #[gpui::test]
-    async fn opens_a_centred_window_with_the_kingfisher_root_view(cx: &mut TestAppContext) {
-        let async_app = cx.to_async();
-        let handle = open_window(&async_app).await.expect("the window opens");
-        assert_eq!(cx.windows().len(), 1);
-        assert!(handle.root(cx).is_ok(), "the root view is KingfisherView");
-
-        let mut visual = VisualTestContext::from_window(handle.into(), cx);
-        let expected = Bounds::new(point(px(480.0), px(220.0)), size(px(960.0), px(640.0)));
-        let actual = visual.update(|window, _| window.bounds());
-        assert_eq!(actual, expected);
-    }
-
-    #[gpui::test]
-    async fn renders_the_accessible_kingfisher_name_on_a_plain_background(cx: &mut TestAppContext) {
-        let async_app = cx.to_async();
-        let handle = open_window(&async_app).await.expect("the window opens");
-        let mut visual = VisualTestContext::from_window(handle.into(), cx);
-        visual.simulate_accessibility_activation();
-        visual.update(|window, _| window.refresh());
-
-        let tree = visual
-            .update(|window, _| window.debug_a11y_tree_json())
-            .expect("the rendered frame exposes an accessibility tree");
-        assert!(tree.contains("\"window_title\": \"Kingfisher\""), "{tree}");
-        assert!(tree.contains("\"role\": \"Application\""), "{tree}");
-        assert!(tree.contains("\"label\": \"Kingfisher\""), "{tree}");
-    }
-
-    #[gpui::test]
-    fn reports_gpui_errors_when_the_window_cannot_open() {
-        let mut app = HeadlessAppContext::with_platform(
-            Arc::new(NoopTextSystem::new()),
-            Arc::new(()),
-            || Err(std::io::Error::other("renderer unavailable").into()),
-        );
-        let async_app = app.update(|cx| cx.to_async());
-        let result = Rc::new(RefCell::new(None));
-        let slot = Rc::clone(&result);
-        app.foreground_executor()
-            .spawn(async move {
-                *slot.borrow_mut() = Some(open_window(&async_app).await);
-            })
-            .detach();
-        app.run_until_parked();
-
-        let error = result
-            .borrow_mut()
-            .take()
-            .expect("open_window completed")
-            .expect_err("the window fails to open");
-        assert_eq!(
-            error.to_string(),
-            "could not open the Kingfisher window: renderer unavailable"
-        );
-        let source = std::error::Error::source(&error).expect("the GPUI error is kept as source");
-        assert_eq!(source.to_string(), "renderer unavailable");
-    }
 }
