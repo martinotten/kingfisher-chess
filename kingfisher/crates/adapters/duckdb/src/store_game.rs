@@ -21,6 +21,7 @@ mod error;
 mod load_game;
 mod read_columns;
 mod save_game;
+mod sort_moves;
 
 #[cfg(test)]
 mod tests;

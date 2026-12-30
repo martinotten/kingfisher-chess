@@ -40,6 +40,45 @@ fn check_pgn_round_trip(pgn: &str) {
 }
 
 #[test]
+fn move_bytes_follow_the_defined_order_and_decode_back() {
+    let cases: [(&str, &[u8]); 7] = [
+        ("1. e4 *", &[13]),
+        ("1. d4 *", &[11]),
+        (
+            "[SetUp \"1\"]\n[FEN \"r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1\"]\n\n1. O-O-O *",
+            &[10],
+        ),
+        (
+            "[SetUp \"1\"]\n[FEN \"r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1\"]\n\n1. O-O *",
+            &[13],
+        ),
+        (
+            "[SetUp \"1\"]\n[FEN \"rnbqkbnr/ppp1pppp/8/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 3\"]\n\n3. exd6 *",
+            &[29],
+        ),
+        (
+            "[SetUp \"1\"]\n[FEN \"8/P7/8/8/8/8/7k/4K3 w - - 0 1\"]\n\n1. a8=Q *",
+            &[8],
+        ),
+        (
+            "[SetUp \"1\"]\n[FEN \"8/P7/8/8/8/8/7k/4K3 w - - 0 1\"]\n\n1. a8=N *",
+            &[5],
+        ),
+    ];
+    for (pgn, expected) in cases {
+        let parsed = parse_game(pgn);
+        let stored = encode_parsed_tree(&parsed.tree).unwrap();
+        assert_eq!(stored.moves, expected, "{pgn}");
+        assert_eq!(stored.to_tree().unwrap(), parsed.tree, "{pgn}");
+    }
+    let chess960 = "[Variant \"Chess960\"]\n[SetUp \"1\"]\n[FEN \"bqnbrkrn/pppppppp/8/8/8/8/PPPPPPPP/BQNBRKRN w KQkq - 0 1\"]\n\n1. O-O *";
+    let parsed = parse_game(chess960);
+    let stored = encode_parsed_tree(&parsed.tree).unwrap();
+    assert_eq!(stored.moves, &[2]);
+    assert_eq!(stored.to_tree().unwrap(), parsed.tree);
+}
+
+#[test]
 fn a_plain_game_uses_one_move_byte_and_no_movetext() {
     let pgn = "[Event \"E\"]\n[White \"A\"]\n[Black \"B\"]\n[WhiteElo \" 2100 \"]\n[BlackElo \"?\"]\n[Date \"2024.??.??\"]\n[TimeControl \"300+3\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Nf3 Nc6 1-0";
     let parsed = parse_game(pgn);

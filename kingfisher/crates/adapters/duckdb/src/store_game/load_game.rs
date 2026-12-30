@@ -10,6 +10,7 @@ use shakmaty::{Chess, Color, Position};
 use super::describe_game::{NO_MOVE_BYTE, StoredGame};
 use super::encode_tags;
 use super::error::StoreError;
+use super::sort_moves;
 
 /// Decodes a tag blob written by the store.
 pub fn decode_tags(bytes: &[u8]) -> Result<Vec<Tag>, StoreError> {
@@ -95,11 +96,7 @@ fn apply_byte(position: Chess, byte: u8) -> Result<(String, Chess), StoreError> 
         let next = position.swap_turn().map_err(|_| StoreError::InvalidMove)?;
         return Ok(("--".to_owned(), next));
     }
-    let legal = position.legal_moves();
-    let chess_move = legal
-        .get(usize::from(byte))
-        .copied()
-        .ok_or(StoreError::InvalidMove)?;
+    let chess_move = sort_moves::decode_move(&position, byte)?;
     let san = SanPlus::from_move(position.clone(), chess_move).to_string();
     let next = position
         .play(chess_move)

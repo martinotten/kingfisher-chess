@@ -15,6 +15,7 @@ use super::describe_game::{NO_MOVE_BYTE, StoredGame, StoredPosition};
 use super::encode_tags;
 use super::error::StoreError;
 use super::read_columns;
+use super::sort_moves;
 
 /// Parses one PGN game and encodes it for storage.
 pub fn encode_pgn(pgn: &str) -> Result<StoredGame, StoreError> {
@@ -107,17 +108,7 @@ fn encode_main_line(tree: &GameTree) -> Result<(Vec<u8>, Vec<StoredPosition>), S
 fn encode_step(position: &Chess, step: Step) -> Result<u8, StoreError> {
     match step {
         Step::Null => Ok(NO_MOVE_BYTE),
-        Step::Move(chess_move) => {
-            let index = position
-                .legal_moves()
-                .iter()
-                .position(|candidate| *candidate == chess_move)
-                .ok_or(StoreError::InvalidMove)?;
-            if index >= usize::from(NO_MOVE_BYTE) {
-                return Err(StoreError::InvalidMove);
-            }
-            Ok(index as u8)
-        }
+        Step::Move(chess_move) => sort_moves::encode_move(position, chess_move),
     }
 }
 
