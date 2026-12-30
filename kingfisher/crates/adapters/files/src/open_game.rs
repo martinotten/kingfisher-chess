@@ -26,12 +26,7 @@ impl GameFileReader for FileGameReader {
             return Err(OpenGameError::NotAFile(path.to_path_buf()));
         }
         let size = metadata.as_ref().map_or(0, |meta| meta.len());
-        if size > MAX_FILE_BYTES {
-            return Err(OpenGameError::TooLarge {
-                path: path.to_path_buf(),
-                size,
-            });
-        }
+        check_size(path, size)?;
         let (bytes, stamp) = read_with_stamp(&canonical).map_err(|error| map_error(path, error))?;
         Ok(FileBytes {
             path: clean_canonical_path(&canonical, cfg!(windows)),
@@ -58,3 +53,13 @@ fn map_error(path: &Path, error: io::Error) -> OpenGameError {
 
 #[cfg(test)]
 mod tests;
+
+fn check_size(path: &Path, size: u64) -> Result<(), OpenGameError> {
+    if size > MAX_FILE_BYTES {
+        return Err(OpenGameError::TooLarge {
+            path: path.to_path_buf(),
+            size,
+        });
+    }
+    Ok(())
+}

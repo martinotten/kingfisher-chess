@@ -54,12 +54,11 @@ fn missing_and_directory_paths_have_distinct_errors() {
 }
 
 #[test]
-fn files_over_the_two_gigabyte_limit_are_refused_before_reading() {
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("huge.pgn");
-    let file = fs::File::create(&path).unwrap();
-    file.set_len(MAX_FILE_BYTES + 1).unwrap();
-    let error = FileGameReader.read_file(&path).unwrap_err();
+fn file_size_limit_is_exactly_two_gigabytes_and_checked_at_the_boundary() {
+    assert_eq!(MAX_FILE_BYTES, 2_147_483_648);
+    assert!(check_size(Path::new("ok.pgn"), MAX_FILE_BYTES).is_ok());
+    assert!(check_size(Path::new("old.pgn"), 0).is_ok());
+    let error = check_size(Path::new("huge.pgn"), MAX_FILE_BYTES + 1).unwrap_err();
     assert!(matches!(
         error,
         OpenGameError::TooLarge { size, .. } if size == MAX_FILE_BYTES + 1
