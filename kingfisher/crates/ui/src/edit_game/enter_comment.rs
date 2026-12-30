@@ -37,6 +37,7 @@ impl EditGameView {
         self.comment = Some(CommentEdit {
             node,
             input: input.clone(),
+            initial: existing,
         });
         input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
@@ -75,6 +76,13 @@ impl EditGameView {
             return;
         };
         let text = edit.input.read(cx).text();
+        if text == edit.initial {
+            if focused {
+                window.focus(&self.list_focus, cx);
+            }
+            cx.notify();
+            return;
+        }
         let node = edit.node;
         self.update_game(cx, |game| {
             drop(game.apply(Edit::SetComment {

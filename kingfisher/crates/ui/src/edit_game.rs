@@ -67,6 +67,7 @@ pub(crate) struct ContextMenuRequest {
 struct CommentEdit {
     node: NodeId,
     input: Entity<crate::enter_text::TextInputView>,
+    initial: String,
 }
 
 type EditEventHandler = Rc<dyn Fn(EditGameEvent, &mut App)>;

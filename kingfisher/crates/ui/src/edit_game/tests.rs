@@ -541,6 +541,31 @@ async fn comment_blur_applies_and_keys_do_not_change_selection_inside_field(
     );
 }
 
+#[gpui::test]
+async fn unchanged_comment_does_not_edit_the_game(cx: &mut TestAppContext) {
+    let pgn = "1. e4 {first comment} {second comment} e5 {text before [%clk 0:01:00]} *";
+    let (fixture, visual) = open(cx, pgn);
+    let e4 = node_named(&fixture.game.borrow(), "e4");
+    let e5 = node_named(&fixture.game.borrow(), "e5");
+    let before = fixture.game.borrow().revision();
+    select_via_reload(&fixture, visual, e4);
+    let e4_row = row_of_node(&fixture, visual, e4);
+    click_row(visual, e4_row);
+    let original = comments_of(&fixture, e4);
+    open_comment_with_text(visual, "");
+    visual.simulate_keystrokes("ctrl-enter");
+    assert_eq!(fixture.game.borrow().revision(), before);
+    assert!(!fixture.game.borrow().is_unsaved());
+    assert_eq!(comments_of(&fixture, e4), original);
+    let e5_row = row_of_node(&fixture, visual, e5);
+    click_row(visual, e5_row);
+    let original_e5 = comments_of(&fixture, e5);
+    open_comment_with_text(visual, "");
+    visual.simulate_keystrokes("ctrl-enter");
+    assert_eq!(fixture.game.borrow().revision(), before);
+    assert_eq!(comments_of(&fixture, e5), original_e5);
+}
+
 fn variation_toggle_point(
     visual: &mut VisualTestContext,
     fixture: &Fixture,
