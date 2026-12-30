@@ -1,9 +1,10 @@
-//! Where a game lives and which of its revisions the file holds.
+//! Origin, save point and file issue of an edited game.
 
 use kingfisher_domain::edit_tree::Revision;
 
-use super::{EditedGame, GameOrigin};
 use crate::locate_game::{FilePlace, TabIssue, WriteOrder};
+
+use super::{EditedGame, GameOrigin};
 
 impl EditedGame {
     /// Where the game came from.
@@ -29,6 +30,11 @@ impl EditedGame {
     /// Replaces the origin after save-as or another flow re-associates it.
     pub fn set_origin(&mut self, origin: GameOrigin) {
         self.origin = origin;
+    }
+
+    /// The current content revision.
+    pub const fn revision(&self) -> Revision {
+        self.editor.revision()
     }
 
     /// The content revision that was last saved, if it was ever saved.

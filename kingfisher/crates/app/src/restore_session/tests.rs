@@ -1301,3 +1301,65 @@ fn an_older_request_result_does_not_clear_a_newer_request_in_flight() {
     );
     assert!(!writer.is_pending());
 }
+
+#[test]
+fn a_fresh_writer_has_no_due_request() {
+    let port = FakePort::default();
+    let tabs = Tabs::new();
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    assert!(
+        writer
+            .take_write_request(&tabs, Duration::ZERO)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(port.write_count(), 0);
+}
+
+#[test]
+fn a_request_number_is_written_at_most_once() {
+    let port = FakePort::default();
+    let tabs = Tabs::new();
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    writer.schedule_save(Duration::from_millis(0));
+    let request = writer
+        .take_write_request(&tabs, Duration::from_millis(10))
+        .unwrap()
+        .unwrap();
+    request.write_ordered(&port).unwrap();
+    request.write_ordered(&port).unwrap();
+    assert_eq!(port.write_count(), 1);
+}
+
+#[test]
+fn an_older_request_run_after_a_newer_one_is_skipped() {
+    let port = FakePort::default();
+    let mut tabs = Tabs::new();
+    tabs.clear();
+    let game = EditedGame::from_tree(parse_game("1. e4 *").tree);
+    let id = tabs.open(TabContent::game(game));
+    let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
+    writer.schedule_save(Duration::from_millis(0));
+    let slow = writer
+        .take_write_request(&tabs, Duration::from_millis(10))
+        .unwrap()
+        .unwrap();
+    {
+        let game = tabs
+            .tab_mut(id)
+            .unwrap()
+            .content_mut()
+            .as_game_mut()
+            .unwrap();
+        game.set_comment(game.selected(), "newest").unwrap();
+    }
+    let flush = writer.take_flush_request(&tabs).unwrap();
+    flush.run(&port);
+    slow.run(&port);
+    assert_eq!(port.write_count(), 1);
+    assert!(
+        String::from_utf8(port.session_bytes().unwrap())
+            .unwrap()
+            .contains("newest")
+    );
+}

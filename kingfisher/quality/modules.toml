@@ -116,7 +116,6 @@ verbs = [
     "submit",
     "sync",
     "toggle",
-    "track",
     "translate",
     "undo",
     "update",

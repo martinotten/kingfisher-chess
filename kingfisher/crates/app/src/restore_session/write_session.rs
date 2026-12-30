@@ -219,12 +219,15 @@ impl SessionWriteRequest {
         }
     }
 
-    fn write_ordered(&self, port: &dyn SessionFilePort) -> Result<(), RestoreSessionError> {
+    pub(super) fn write_ordered(
+        &self,
+        port: &dyn SessionFilePort,
+    ) -> Result<(), RestoreSessionError> {
         let mut gate = match self.gate.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if gate.is_some_and(|written| self.number < written) {
+        if gate.is_some_and(|written| self.number <= written) {
             return Ok(());
         }
         port.write_session(&self.bytes)?;

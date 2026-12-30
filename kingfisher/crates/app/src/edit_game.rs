@@ -17,9 +17,9 @@ mod error;
 mod navigate_node;
 mod play_step;
 mod read_notation;
+mod store_place;
 #[cfg(test)]
 mod tests;
-mod track_file;
 
 pub use edit_start::BoardSetup;
 pub use error::{EditGameError, FenProblem, PositionProblem};
@@ -156,11 +156,6 @@ impl EditedGame {
     /// The current tree.
     pub const fn tree(&self) -> &GameTree {
         self.editor.tree()
-    }
-
-    /// The current content revision.
-    pub const fn revision(&self) -> Revision {
-        self.editor.revision()
     }
 
     /// Board orientation.
