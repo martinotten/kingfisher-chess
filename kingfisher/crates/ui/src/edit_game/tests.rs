@@ -2342,3 +2342,79 @@ async fn new_child_move_reveals_the_next_row_instead_of_keeping_the_old_offset(
         "new row {new_bounds:?} should stay below old row {old_bounds:?}"
     );
 }
+
+#[gpui::test]
+async fn opening_appears_at_the_head_of_the_move_list_and_follows_the_selection(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, visual) = open(cx, "1. e4 e5 2. Nf3 Nc6 3. Bc4 *");
+    reload_path(&fixture, visual, &[0, 0, 0, 0, 0]);
+    draw(visual);
+    let tree = serde_json::to_string(&a11y_tree(visual)).unwrap_or_default();
+    assert!(tree.contains("C50 Italian Game"), "{tree}");
+    let opening = visual
+        .debug_bounds("edit-opening-text")
+        .expect("opening text");
+    let list = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("move list");
+    assert!(opening.origin.y < list.origin.y);
+    reload_path(&fixture, visual, &[0]);
+    draw(visual);
+    let tree = serde_json::to_string(&a11y_tree(visual)).unwrap_or_default();
+    assert!(tree.contains("B00 King's Pawn Game"), "{tree}");
+    assert!(!tree.contains("Italian Game"), "{tree}");
+}
+
+#[gpui::test]
+async fn opening_truncates_in_a_narrow_panel_with_a_tooltip(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. b4 Nf6 2. Bb2 g6 3. e4 *");
+    reload_path(&fixture, visual, &[0; 6]);
+    visual.simulate_resize(size(px(340.0), px(700.0)));
+    visual.run_until_parked();
+    draw(visual);
+    let slot = visual
+        .debug_bounds("edit-notation-opening")
+        .expect("opening slot");
+    let text = visual
+        .debug_bounds("edit-opening-text")
+        .expect("opening text");
+    assert!(text.size.width <= slot.size.width);
+    let expected = "A00 Polish Opening: King's Indian Variation, Schiffler Attack";
+    let tree = serde_json::to_string(&a11y_tree(visual)).unwrap_or_default();
+    assert!(tree.contains(expected), "{tree}");
+    visual.simulate_mouse_move(text.center(), None, Modifiers::none());
+    draw(visual);
+    assert!(visual.debug_bounds("edit-opening-tooltip").is_some());
+    let hovered = serde_json::to_string(&a11y_tree(visual)).unwrap_or_default();
+    assert!(hovered.contains(expected), "{hovered}");
+}
+
+#[gpui::test]
+async fn missing_opening_keeps_the_move_list_in_the_same_place(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. e4 e5 2. Nf3 Nc6 3. Bc4 *");
+    reload_path(&fixture, visual, &[0, 0, 0, 0, 0]);
+    draw(visual);
+    let list_with_opening = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("list with opening");
+    let slot_with_opening = visual
+        .debug_bounds("edit-notation-opening")
+        .expect("opening slot");
+    fixture.view.update(visual, |view, cx| {
+        view.update_game(cx, |game| {
+            game.replace_start_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
+                .expect("custom start");
+        });
+    });
+    draw(visual);
+    assert!(visual.debug_bounds("edit-opening-text").is_none());
+    let list_without_opening = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("list without opening");
+    let slot_without_opening = visual
+        .debug_bounds("edit-notation-opening")
+        .expect("empty opening slot");
+    assert_eq!(list_with_opening, list_without_opening);
+    assert_eq!(slot_with_opening, slot_without_opening);
+}

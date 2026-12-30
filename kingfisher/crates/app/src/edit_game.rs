@@ -17,6 +17,7 @@ mod error;
 mod navigate_node;
 mod play_step;
 mod read_notation;
+mod read_opening;
 mod store_place;
 #[cfg(test)]
 mod tests;
@@ -83,6 +84,7 @@ pub struct EditedGame {
     orientation: Orientation,
     notation: Mutex<Option<CachedNotation>>,
     pgn_cache: Mutex<Option<CachedPgn>>,
+    opening: Mutex<Option<read_opening::CachedOpening>>,
 }
 
 impl Default for EditedGame {
@@ -136,6 +138,7 @@ impl EditedGame {
             orientation: Orientation::White,
             notation: Mutex::new(None),
             pgn_cache: Mutex::new(None),
+            opening: Mutex::new(None),
         }
     }
 

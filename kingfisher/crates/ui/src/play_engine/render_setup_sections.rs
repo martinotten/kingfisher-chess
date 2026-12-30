@@ -33,6 +33,7 @@ impl PlayEngineView {
             tr!(language, "play.setup.start"),
         );
         section = section.child(start_kind_buttons(kind, cx));
+        section = section.child(self.render_opening_search(theme, language, cx));
         if matches!(state.form.start, StartForm::Fen(_)) {
             section = section.child(input_wrap(
                 theme,

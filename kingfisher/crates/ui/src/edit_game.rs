@@ -11,6 +11,7 @@ mod render_board_panel;
 mod render_context_menu;
 mod render_notation;
 mod render_notation_row;
+mod render_opening;
 mod render_players;
 mod sync_scroll;
 mod translate_errors;
@@ -102,6 +103,7 @@ pub struct EditGameView {
     context_menu: Option<ContextMenu>,
     comment: Option<CommentEdit>,
     edit_error: Option<EditGameError>,
+    opening_hovered: bool,
     event_handler: Option<EditEventHandler>,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     scroll_fix: Rc<Cell<PendingScroll>>,
@@ -141,6 +143,7 @@ impl EditGameView {
             context_menu: None,
             comment: None,
             edit_error: None,
+            opening_hovered: false,
             event_handler: None,
             bounds: Rc::new(RefCell::new(None)),
             scroll_fix: Rc::new(Cell::new(PendingScroll::None)),
@@ -228,6 +231,7 @@ impl EditGameView {
         self.comment = None;
         self.context_menu = None;
         self.edit_error = None;
+        self.opening_hovered = false;
         cx.notify();
     }
 

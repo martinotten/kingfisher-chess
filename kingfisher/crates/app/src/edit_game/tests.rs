@@ -1047,3 +1047,69 @@ fn applying_a_newer_saved_place_records_order_revision_and_clears_issue() {
         order
     ));
 }
+
+#[test]
+fn opening_follows_the_selected_line_transpositions_and_custom_starts() {
+    let mut game = game_of("1. e4 e5 2. Nf3 Nc6 3. Bc4 *");
+    assert_eq!(
+        game.opening().map(|opening| (opening.eco, opening.name)),
+        Some(("Extra", "Starting Position"))
+    );
+    game.go_to_path(&[0]);
+    assert_eq!(
+        game.opening().map(|opening| (opening.eco, opening.name)),
+        Some(("B00", "King's Pawn Game"))
+    );
+    game.go_to_path(&[0, 0]);
+    assert_eq!(
+        game.opening().map(|opening| (opening.eco, opening.name)),
+        Some(("C20", "King's Pawn Game"))
+    );
+    game.go_to_path(&[0, 0, 0, 0, 0]);
+    assert_eq!(
+        game.opening().map(|opening| (opening.eco, opening.name)),
+        Some(("C50", "Italian Game"))
+    );
+    let mut transposed = game_of("1. Nf3 Nf6 2. Ng1 Ng8 3. e4 e5 4. Nf3 Nc6 5. Bc4 *");
+    transposed.go_to_path(&[0; 9]);
+    assert_eq!(
+        transposed
+            .opening()
+            .map(|opening| (opening.eco, opening.name)),
+        Some(("C50", "Italian Game"))
+    );
+    let mut custom = EditedGame::new();
+    custom
+        .replace_start_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
+        .unwrap();
+    assert_eq!(custom.opening(), None);
+}
+
+#[test]
+fn opening_is_cached_by_selection_and_revision_and_survives_a_poisoned_lock() {
+    let mut game = game_of("1. e4 *");
+    assert_eq!(
+        game.opening().map(|opening| opening.name),
+        Some("Starting Position")
+    );
+    game.go_to_path(&[0]);
+    assert_eq!(
+        game.opening().map(|opening| opening.name),
+        Some("King's Pawn Game")
+    );
+    game.replace_start_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
+        .unwrap();
+    assert_eq!(game.opening(), None);
+    game.replace_start_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+        .unwrap();
+    assert_eq!(
+        game.opening().map(|opening| opening.name),
+        Some("Starting Position")
+    );
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = game.opening.lock().unwrap();
+        panic!("poison");
+    }));
+    assert!(poisoned.is_err());
+    assert!(game.opening().is_some());
+}

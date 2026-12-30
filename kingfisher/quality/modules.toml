@@ -497,7 +497,11 @@ users = [
 module = "domain::name_opening"
 rule = "An opening position has one ECO code and name."
 users = [
+    "app::edit_game",
+    "app::play_engine",
     "app::review_game",
+    "ui::edit_game",
+    "ui::play_engine",
 ]
 
 [[shared]]

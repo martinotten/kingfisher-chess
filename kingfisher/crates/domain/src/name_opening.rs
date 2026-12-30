@@ -7,8 +7,7 @@ use std::sync::OnceLock;
 use shakmaty::fen::Fen;
 use shakmaty::san::San;
 use shakmaty::{
-    Bitboard, Board, CastlingMode, Chess, Color, EnPassantMode, FromSetup, Move, Position, Setup,
-    Square,
+    Bitboard, Board, CastlingMode, Chess, Color, EnPassantMode, FromSetup, Position, Setup, Square,
 };
 
 const ECO_DATA: [&str; 5] = [
@@ -42,6 +41,19 @@ pub struct OpeningSuggestion {
     pub name: &'static str,
     /// Opening position to show when chosen.
     pub position: Setup,
+}
+
+impl OpeningSuggestion {
+    /// The ECO code and name of this suggested opening.
+    pub fn opening_name(&self) -> Option<OpeningName> {
+        let table = table();
+        let index = *table.by_name.get(self.name)?;
+        let record = table.records.get(index)?;
+        Some(OpeningName {
+            eco: record.eco,
+            name: record.name,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -83,7 +95,6 @@ struct Record {
     eco: &'static str,
     name: &'static str,
     setup: Setup,
-    moves: Vec<Move>,
 }
 
 #[derive(Default)]
@@ -104,11 +115,6 @@ pub fn find_opening(position: &Chess) -> Option<OpeningName> {
     find_by_key(&PositionKey::from_position(position))
 }
 
-/// Finds the opening for a raw setup, including synthetic positions.
-pub fn find_opening_for_setup(setup: &Setup) -> Option<OpeningName> {
-    find_by_key(&PositionKey::from_setup(setup))
-}
-
 fn find_by_key(key: &PositionKey) -> Option<OpeningName> {
     let index = *table().by_position.get(key)?;
     let record = table().records.get(index)?;
@@ -121,14 +127,6 @@ fn find_by_key(key: &PositionKey) -> Option<OpeningName> {
 /// Returns the opening of the last position along a game that is known.
 pub fn last_named(positions: &[Chess]) -> Option<OpeningName> {
     positions.iter().rev().find_map(find_opening)
-}
-
-/// Returns the opening line for an exact opening name.
-pub fn opening_line(name: &str) -> Option<Vec<Move>> {
-    let table = table();
-    let index = *table.by_name.get(name)?;
-    let record = table.records.get(index)?;
-    (!record.moves.is_empty()).then(|| record.moves.clone())
 }
 
 /// Finds opening names similar to `query`, best match first.
@@ -189,7 +187,6 @@ fn build_table() -> Table {
             eco: EXTRA_ECO,
             name: "Starting Position",
             setup: Setup::default(),
-            moves: Vec::new(),
         },
     );
     push_record(
@@ -198,7 +195,6 @@ fn build_table() -> Table {
             eco: EXTRA_ECO,
             name: "Empty Board",
             setup: Setup::empty(),
-            moves: Vec::new(),
         },
     );
     for data in ECO_DATA {
@@ -229,14 +225,9 @@ fn parse_eco_row(line: &'static str) -> Option<Record> {
     let eco = parts.next()?;
     let name = parts.next()?;
     let pgn = parts.next()?;
-    let (position, moves) = replay_pgn(pgn)?;
+    let position = replay_pgn(pgn)?;
     let setup = position.to_setup(EnPassantMode::Legal);
-    Some(Record {
-        eco,
-        name,
-        setup,
-        moves,
-    })
+    Some(Record { eco, name, setup })
 }
 
 fn parse_frc_row(line: &'static str) -> Option<Record> {
@@ -250,13 +241,11 @@ fn parse_frc_row(line: &'static str) -> Option<Record> {
         eco: FRC_ECO,
         name,
         setup: position.to_setup(EnPassantMode::Legal),
-        moves: Vec::new(),
     })
 }
 
-fn replay_pgn(pgn: &str) -> Option<(Chess, Vec<Move>)> {
+fn replay_pgn(pgn: &str) -> Option<Chess> {
     let mut position = Chess::default();
-    let mut moves = Vec::new();
     for token in pgn.split_whitespace() {
         if is_move_number(token) {
             continue;
@@ -264,9 +253,8 @@ fn replay_pgn(pgn: &str) -> Option<(Chess, Vec<Move>)> {
         let san: San = token.parse().ok()?;
         let chosen = san.to_move(&position).ok()?;
         position.play_unchecked(chosen);
-        moves.push(chosen);
     }
-    Some((position, moves))
+    Some(position)
 }
 
 fn is_move_number(token: &str) -> bool {
@@ -382,8 +370,7 @@ mod tests {
         for data in ECO_DATA {
             assert!(data.starts_with("eco\tname\tpgn\n"));
             for line in data.lines().skip(1) {
-                let record = parse_eco_row(line).unwrap_or_else(|| panic!("{line}"));
-                assert!(!record.moves.is_empty());
+                parse_eco_row(line).unwrap_or_else(|| panic!("{line}"));
                 rows += 1;
             }
         }
@@ -456,17 +443,18 @@ mod tests {
         let mut changed = base.clone();
         changed.halfmoves = 99;
         changed.fullmoves = std::num::NonZeroU32::new(42).unwrap();
+        let base_key = PositionKey::from_setup(&base);
         assert_eq!(
-            find_opening_for_setup(&base),
-            find_opening_for_setup(&changed)
+            find_by_key(&base_key),
+            find_by_key(&PositionKey::from_setup(&changed))
         );
         let setup_with_ep = Setup {
             ep_square: Some(Square::E3),
             ..Setup::default()
         };
         assert_eq!(
-            find_opening_for_setup(&setup_with_ep),
-            find_opening_for_setup(&Setup::default())
+            find_by_key(&PositionKey::from_setup(&setup_with_ep)),
+            find_by_key(&PositionKey::from_setup(&Setup::default()))
         );
     }
 
@@ -477,7 +465,7 @@ mod tests {
             ..Setup::empty()
         };
         assert_eq!(
-            find_opening_for_setup(&setup).map(|opening| opening.name),
+            find_by_key(&PositionKey::from_setup(&setup)).map(|opening| opening.name),
             Some("Empty Board")
         );
     }
@@ -500,7 +488,7 @@ mod tests {
             last_named(&path[..2]).map(|opening| opening.name),
             Some("King's Pawn Game")
         );
-        let empty = find_opening_for_setup(&Setup::empty()).unwrap();
+        let empty = find_by_key(&PositionKey::from_setup(&Setup::empty())).unwrap();
         assert_eq!(
             empty,
             OpeningName {
@@ -509,25 +497,9 @@ mod tests {
             }
         );
         assert_eq!(
-            find_opening_for_setup(&Setup::default()).map(|opening| opening.name),
+            find_by_key(&PositionKey::from_setup(&Setup::default())).map(|opening| opening.name),
             Some("Starting Position")
         );
-    }
-
-    #[test]
-    fn opening_line_returns_legal_moves_for_insert_and_none_otherwise() {
-        let line = opening_line("Bongcloud Attack").unwrap();
-        assert_eq!(line.len(), 3);
-        let mut replay = Chess::default();
-        for chosen in &line {
-            replay.play_unchecked(*chosen);
-        }
-        assert_eq!(find_opening(&replay).unwrap().name, "Bongcloud Attack");
-        assert_eq!(opening_line("Starting Position"), None);
-        assert_eq!(opening_line("Empty Board"), None);
-        assert_eq!(opening_line("Fischer Random 0"), None);
-        assert_eq!(opening_line("not an opening"), None);
-        assert_eq!(opening_line("Amar Opening").unwrap().len(), 1);
     }
 
     #[test]
@@ -551,7 +523,6 @@ mod tests {
             eco: "A00",
             name: "aababb",
             setup: Setup::default(),
-            moves: Vec::new(),
         };
         assert_eq!(jaro_winkler("aaaa", "aababb"), SEARCH_THRESHOLD);
         assert_eq!(rank_record(&record, "aaaa"), None);
@@ -561,6 +532,13 @@ mod tests {
     fn search_finds_best_matches_sorted_and_limited() {
         let results = search_by_name("bongcloud");
         assert_eq!(results[0].name, "Bongcloud Attack");
+        assert_eq!(
+            results[0].opening_name(),
+            Some(OpeningName {
+                eco: "C20",
+                name: "Bongcloud Attack",
+            })
+        );
         assert!(results[0].position.board.piece_at(Square::E4).is_some());
         assert_eq!(search_by_name("BONgCloud attack").len(), 1);
         let sicilian = search_by_name("sicilian defense");
@@ -676,8 +654,9 @@ mod tests {
         assert!(is_move_number("12..."));
         assert!(is_move_number("1"));
         assert!(!is_move_number("e4"));
-        assert_eq!(replay_pgn("1. e4 e5").unwrap().1.len(), 2);
-        let missing = parse_eco_row("A00\tname\t1.").unwrap();
-        assert!(missing.moves.is_empty());
+        let after = replay_pgn("1. e4 e5").unwrap();
+        assert!(after.board().piece_at(Square::E4).is_some());
+        let partial = parse_eco_row("A00\tname\t1.").unwrap();
+        assert_eq!(partial.name, "name");
     }
 }

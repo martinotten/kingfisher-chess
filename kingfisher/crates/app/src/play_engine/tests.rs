@@ -6466,3 +6466,36 @@ async fn play_tab_applies_game_actions_background_events_and_errors() {
     assert_eq!(game.state, GameState::Over(GameResult::Aborted));
     tab.close().await;
 }
+
+#[test]
+fn opening_edit_sets_fen_start_and_handles_lossy_setup() {
+    let suggestion = kingfisher_domain::name_opening::search_by_name("bongcloud")
+        .into_iter()
+        .next()
+        .expect("opening suggestion");
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::UseOpening(suggestion));
+    let StartForm::Fen(fen) = &form.start else {
+        panic!("opening must set a FEN start");
+    };
+    let parsed: shakmaty::fen::Fen = fen.parse().expect("valid FEN");
+    let position = parsed
+        .into_position::<Chess>(shakmaty::CastlingMode::Standard)
+        .expect("legal position");
+    assert_eq!(
+        kingfisher_domain::name_opening::find_opening(&position).map(|opening| opening.name),
+        Some("Bongcloud Attack")
+    );
+    assert!(form.problems().is_empty());
+
+    let mut setup = shakmaty::Setup::default();
+    setup.castling_rights.add(shakmaty::Square::B1);
+    setup.castling_rights.add(shakmaty::Square::C1);
+    setup.castling_rights.add(shakmaty::Square::D1);
+    let lossy = kingfisher_domain::name_opening::OpeningSuggestion {
+        name: "Lossy",
+        position: setup,
+    };
+    form.apply(SetupEdit::UseOpening(lossy));
+    assert!(matches!(form.start, StartForm::Fen(_)));
+}

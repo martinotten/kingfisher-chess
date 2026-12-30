@@ -12,6 +12,7 @@ mod render_clock_view;
 mod render_field_feedback;
 mod render_game;
 mod render_moves;
+mod render_opening;
 mod render_panel;
 mod render_resign;
 mod render_setup;
@@ -22,6 +23,7 @@ mod render_side_labels;
 mod render_starting;
 mod resolve_actions;
 mod schedule_clock;
+mod search_opening;
 mod sync_board;
 mod translate_errors;
 mod translate_results;
@@ -70,6 +72,7 @@ pub struct PlayEngineView {
     board_side: f32,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     inputs: SetupInputs,
+    opening: search_opening::OpeningSearch,
     show_start_summary: bool,
     dialog: Option<ConfirmDialog>,
     confirm_cancel_focus: FocusHandle,
@@ -123,6 +126,7 @@ impl PlayEngineView {
         let white_clock = cx.new(|cx| PlayClockView::new(Color::White, initial_white, cx));
         let black_clock = cx.new(|cx| PlayClockView::new(Color::Black, initial_black, cx));
         let inputs = build_inputs(cx, &weak);
+        let opening = search_opening::OpeningSearch::new(cx, &weak);
         let mut view = Self {
             access,
             snapshot: None,
@@ -133,6 +137,7 @@ impl PlayEngineView {
             board_side: 480.0,
             bounds: Rc::new(RefCell::new(None)),
             inputs,
+            opening,
             show_start_summary: false,
             dialog: None,
             confirm_cancel_focus: cx.focus_handle().tab_stop(true).tab_index(0),

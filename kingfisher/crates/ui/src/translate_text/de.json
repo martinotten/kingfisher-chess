@@ -495,6 +495,8 @@
   "play.setup.start.book": "Aus Eröffnungsbuch",
   "play.setup.start.fen_label": "FEN",
   "play.setup.start.fen_placeholder": "Stellung als FEN",
+  "play.setup.start.opening_label": "Eröffnung",
+  "play.setup.start.opening_placeholder": "Eröffnungen suchen",
   "play.setup.start.book_hint": "Das Buch liefert die Startvariante.",
   "play.setup.book": "Eröffnungsbuch",
   "play.setup.book.enable": "Eröffnungsbuch verwenden",

@@ -2715,3 +2715,111 @@ fn ply_moves(count: usize) -> Vec<MoveSnapshot> {
         })
         .collect()
 }
+
+#[gpui::test]
+async fn opening_search_suggests_caps_results_and_sets_fen_start_proposal(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Opening", "Starting position"]);
+    type_into(visual, "play-opening-wrap", "sicilian");
+    let count = fixture
+        .view
+        .read_with(visual, |view, _| view.opening.results.len());
+    assert_eq!(count, 8);
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Sicilian Defense"]);
+    type_into(visual, "play-opening-wrap", "bongcloud");
+    fixture.view.read_with(visual, |view, cx| {
+        assert_eq!(view.opening.input.read(cx).text(), "bongcloud");
+    });
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Bongcloud Attack"]);
+    visual.simulate_keystrokes("down");
+    draw(visual);
+    assert_eq!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.opening.selected),
+        Some(0)
+    );
+    visual.simulate_keystrokes("up");
+    draw(visual);
+    let last = fixture
+        .view
+        .read_with(visual, |view, _| view.opening.results.len() - 1);
+    assert_eq!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.opening.selected),
+        Some(last)
+    );
+    visual.simulate_keystrokes("down");
+    draw(visual);
+    visual.simulate_keystrokes("enter");
+    draw(visual);
+    assert!(visual.debug_bounds("play-opening-options").is_none());
+    let form = setup_form(&fixture);
+    let StartForm::Fen(fen) = &form.start else {
+        panic!("opening must set a FEN start");
+    };
+    assert!(form.problems().is_empty());
+    let parsed: shakmaty::fen::Fen = fen.parse().expect("valid FEN");
+    let position = parsed
+        .into_position::<Chess>(shakmaty::CastlingMode::Standard)
+        .expect("legal position");
+    assert_eq!(
+        kingfisher_domain::name_opening::find_opening(&position).map(|opening| opening.name),
+        Some("Bongcloud Attack")
+    );
+    fixture.view.read_with(visual, |view, cx| {
+        assert_eq!(view.opening.input.read(cx).text(), "Bongcloud Attack");
+        assert_eq!(view.inputs.text(FieldInput::Fen, cx), *fen);
+    });
+    assert_eq!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .filter(|action| matches!(action, PlayAction::EditSetup(SetupEdit::UseOpening(_))))
+            .count(),
+        1
+    );
+    assert!(setup_view(&fixture).problems.is_empty());
+}
+
+#[gpui::test]
+async fn opening_search_escape_closes_and_click_sets_position(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    type_into(visual, "play-opening-wrap", "bongcloud");
+    visual.simulate_keystrokes("down");
+    draw(visual);
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    assert!(visual.debug_bounds("play-opening-options").is_none());
+    assert_eq!(setup_form(&fixture).start, StartForm::Standard);
+    fixture.view.read_with(visual, |view, cx| {
+        assert_eq!(view.opening.input.read(cx).text(), "bongcloud");
+    });
+    type_into(visual, "play-opening-wrap", "bongcloud");
+    let option = bounds(visual, "play-opening-option-0");
+    click_point(visual, option.center());
+    assert!(visual.debug_bounds("play-opening-options").is_none());
+    assert!(matches!(setup_form(&fixture).start, StartForm::Fen(_)));
+    assert_eq!(
+        fixture
+            .view
+            .read_with(visual, |view, cx| view.opening.input.read(cx).text()),
+        "Bongcloud Attack"
+    );
+}
+
+#[gpui::test]
+async fn opening_search_labels_are_translated(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    visual.update(|_, cx| Language::German.apply(cx));
+    fixture.view.update(visual, |_, cx| cx.notify());
+    draw(visual);
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Eröffnung"]);
+}
