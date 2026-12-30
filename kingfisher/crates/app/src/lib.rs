@@ -2,5 +2,6 @@
 
 pub mod allow_network;
 pub mod explore_online;
+pub mod probe_tablebase;
 pub mod remember_choice;
 pub mod run_jobs;
