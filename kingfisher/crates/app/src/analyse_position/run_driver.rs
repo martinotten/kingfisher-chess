@@ -1,0 +1,375 @@
+//! Asynchronous driver: applies events, schedules timers and runs actor work.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use tokio::runtime::Handle;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::time::Instant;
+
+use crate::run_engine::{EngineError, EngineLauncher};
+use crate::run_jobs::{JobEnd, JobSlot, Updates};
+
+use super::analyse_control::{
+    ActorCommand, ActorControl, ActorEvent, Command, Effect, EngineSearch, Event, LineReport,
+    Notifier, StartSearchEffect,
+};
+use super::describe_analysis::{EngineId, EngineProgram};
+use super::judge_analysis::Decision;
+use super::run_engine_job::{EngineJob, run_engine_job};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ActorId(pub(super) u64);
+
+pub(super) enum DriverCommand {
+    Command(Command),
+    Actor {
+        engine: EngineId,
+        actor_id: ActorId,
+        event: ActorEvent,
+    },
+    Shutdown,
+}
+
+struct ActorHandle {
+    id: ActorId,
+    slot: JobSlot<ActorEvent>,
+    commands: UnboundedSender<ActorCommand>,
+    control: Arc<ActorControl>,
+}
+
+struct ActorRegistry {
+    closed: bool,
+    next_actor: u64,
+    actors: BTreeMap<EngineId, ActorHandle>,
+}
+
+pub(super) struct Shared {
+    decision: Mutex<Decision>,
+    pub(super) changes: Notifier,
+    actors: Mutex<ActorRegistry>,
+}
+
+impl Shared {
+    pub(super) fn new(decision: Decision) -> Self {
+        Self {
+            decision: Mutex::new(decision),
+            changes: Notifier::new(),
+            actors: Mutex::new(ActorRegistry {
+                closed: false,
+                next_actor: 0,
+                actors: BTreeMap::new(),
+            }),
+        }
+    }
+
+    pub(super) fn lock_decision(&self) -> MutexGuard<'_, Decision> {
+        self.decision
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn lock_actors(&self) -> MutexGuard<'_, ActorRegistry> {
+        self.actors
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn is_closed(&self) -> bool {
+        self.lock_actors().closed
+    }
+
+    pub(super) fn mark_closed(&self) {
+        let handles = {
+            let mut registry = self.lock_actors();
+            if registry.closed {
+                return;
+            }
+            registry.closed = true;
+            let actors = std::mem::take(&mut registry.actors);
+            actors.into_values().collect::<Vec<_>>()
+        };
+        cancel_handles(handles);
+    }
+
+    fn remove_actor(&self, id: &EngineId) {
+        let removed = self.lock_actors().actors.remove(id);
+        if let Some(handle) = removed {
+            cancel_handle(handle);
+        }
+    }
+
+    fn remove_actor_if(&self, id: &EngineId, actor: ActorId) {
+        let removed = {
+            let mut registry = self.lock_actors();
+            let matches = registry
+                .actors
+                .get(id)
+                .is_some_and(|handle| handle.id == actor);
+            if matches {
+                registry.actors.remove(id)
+            } else {
+                None
+            }
+        };
+        if let Some(handle) = removed {
+            cancel_handle(handle);
+        }
+    }
+
+    fn is_current_actor(&self, id: &EngineId, actor: ActorId) -> bool {
+        let registry = self.lock_actors();
+        registry
+            .actors
+            .get(id)
+            .is_some_and(|handle| handle.id == actor)
+    }
+
+    fn actor_sender(
+        &self,
+        id: &EngineId,
+        token: super::analyse_control::SearchToken,
+    ) -> Option<(ActorId, UnboundedSender<ActorCommand>)> {
+        let registry = self.lock_actors();
+        if registry.closed {
+            return None;
+        }
+        let handle = registry.actors.get(id)?;
+        handle.control.set_desired(token);
+        Some((handle.id, handle.commands.clone()))
+    }
+
+    fn cancel_search(&self, id: &EngineId, token: super::analyse_control::SearchToken) {
+        let registry = self.lock_actors();
+        if let Some(handle) = registry.actors.get(id) {
+            handle.control.cancel(token);
+        }
+    }
+}
+
+fn cancel_handles(handles: Vec<ActorHandle>) {
+    for handle in handles {
+        cancel_handle(handle);
+    }
+}
+
+fn cancel_handle(mut handle: ActorHandle) {
+    handle.slot.cancel();
+}
+
+pub(super) struct DriverContext {
+    shared: Arc<Shared>,
+    launcher: Arc<dyn EngineLauncher>,
+    runtime: Handle,
+    events: UnboundedSender<DriverCommand>,
+    start: Instant,
+}
+
+impl DriverContext {
+    fn apply_event(&self, at: Duration, event: Event) -> Vec<Effect> {
+        let outcome = self.shared.lock_decision().apply(at, event);
+        if outcome.changed {
+            self.shared.changes.notify();
+        }
+        outcome.effects
+    }
+}
+
+pub(super) fn spawn_driver(
+    shared: Arc<Shared>,
+    launcher: Arc<dyn EngineLauncher>,
+    runtime: &Handle,
+    start: Instant,
+) -> UnboundedSender<DriverCommand> {
+    let (events, receiver) = unbounded_channel();
+    let context = DriverContext {
+        shared,
+        launcher,
+        runtime: runtime.clone(),
+        events: events.clone(),
+        start,
+    };
+    drop(runtime.spawn(run_driver(context, receiver)));
+    events
+}
+
+async fn run_driver(context: DriverContext, mut commands: UnboundedReceiver<DriverCommand>) {
+    loop {
+        let deadline = context.shared.lock_decision().next_deadline();
+        let timer = wait_until(context.start, deadline);
+        tokio::pin!(timer);
+        tokio::select! {
+            biased;
+            command = commands.recv() => {
+                let Some(command) = command else { break; };
+                if !handle_command(&context, command) {
+                    break;
+                }
+            }
+            _ = &mut timer => {
+                let effects = context.apply_event(context.start.elapsed(), Event::Tick);
+                execute_effects(&context, effects);
+            }
+        }
+    }
+    context.shared.mark_closed();
+}
+
+async fn wait_until(start: Instant, deadline: Option<Duration>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(start + at).await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
+fn handle_command(context: &DriverContext, command: DriverCommand) -> bool {
+    match command {
+        DriverCommand::Shutdown => return false,
+        DriverCommand::Command(command) => {
+            let at = context.start.elapsed();
+            let effects = context.apply_event(at, Event::Command(command));
+            execute_effects(context, effects);
+        }
+        DriverCommand::Actor {
+            engine,
+            actor_id,
+            event,
+        } => {
+            if !context.shared.is_current_actor(&engine, actor_id) {
+                return true;
+            }
+            let failed = matches!(event, ActorEvent::Failed(_));
+            let at = context.start.elapsed();
+            let effects = context.apply_event(at, map_actor_event(engine.clone(), event));
+            execute_effects(context, effects);
+            if failed {
+                context.shared.remove_actor_if(&engine, actor_id);
+            }
+        }
+    }
+    true
+}
+
+fn map_actor_event(engine: EngineId, event: ActorEvent) -> Event {
+    match event {
+        ActorEvent::Started(token) => Event::SearchStarted(EngineSearch { engine, token }),
+        ActorEvent::Lines { token, lines } => Event::Lines(LineReport {
+            engine,
+            token,
+            lines,
+        }),
+        ActorEvent::Ended { token } => Event::SearchEnded(EngineSearch { engine, token }),
+        ActorEvent::Failed(error) => Event::SearchFailed { engine, error },
+    }
+}
+
+fn execute_effects(context: &DriverContext, effects: Vec<Effect>) {
+    for effect in effects {
+        match effect {
+            Effect::StartSearch(effect) => start_search(context, *effect),
+            Effect::CancelSearch { engine, token } => context.shared.cancel_search(&engine, token),
+            Effect::CloseActor { engine } => context.shared.remove_actor(&engine),
+        }
+    }
+}
+
+fn start_search(context: &DriverContext, effect: StartSearchEffect) {
+    if context.shared.is_closed() {
+        return;
+    }
+    let command = ActorCommand {
+        token: effect.token,
+        request: effect.request,
+        options: effect.options,
+    };
+    if let Some((actor_id, sender)) = context.shared.actor_sender(&effect.engine, effect.token) {
+        if sender.send(command.clone()).is_ok() {
+            return;
+        }
+        context.shared.remove_actor_if(&effect.engine, actor_id);
+    }
+    create_actor(context, &effect.engine, effect.program, command);
+}
+
+fn create_actor(
+    context: &DriverContext,
+    engine: &EngineId,
+    program: EngineProgram,
+    command: ActorCommand,
+) {
+    let mut registry = context.shared.lock_actors();
+    if registry.closed {
+        return;
+    }
+    registry.next_actor = registry.next_actor.wrapping_add(1);
+    let actor_id = ActorId(registry.next_actor);
+    let control = Arc::new(ActorControl::new());
+    control.set_desired(command.token);
+    let (commands, receiver) = unbounded_channel();
+    let mut slot = JobSlot::new();
+    let launcher = Arc::clone(&context.launcher);
+    let actor_control = Arc::clone(&control);
+    let updates = slot.start(&context.runtime, move |cancel, reporter| {
+        let job = EngineJob {
+            program,
+            launcher,
+            cancel,
+            reporter: Arc::new(reporter),
+            commands: receiver,
+            control: actor_control,
+        };
+        run_engine_job(job)
+    });
+    registry.actors.insert(
+        engine.clone(),
+        ActorHandle {
+            id: actor_id,
+            slot,
+            commands: commands.clone(),
+            control,
+        },
+    );
+    drop(registry);
+    drop(commands.send(command));
+    let events = context.events.clone();
+    let forwarder = forward_events(events, engine.clone(), actor_id, updates);
+    drop(context.runtime.spawn(forwarder));
+}
+
+async fn forward_events(
+    events: UnboundedSender<DriverCommand>,
+    engine: EngineId,
+    actor_id: ActorId,
+    mut updates: Updates<ActorEvent>,
+) {
+    while let Some(event) = updates.next().await {
+        let command = DriverCommand::Actor {
+            engine: engine.clone(),
+            actor_id,
+            event,
+        };
+        if events.send(command).is_err() {
+            return;
+        }
+    }
+    if matches!(updates.end(), Some(JobEnd::Failed)) {
+        let event = ActorEvent::Failed(EngineError::Crashed {
+            stderr: Vec::new(),
+            stdout: Vec::new(),
+        });
+        let command = DriverCommand::Actor {
+            engine,
+            actor_id,
+            event,
+        };
+        drop(events.send(command));
+    }
+}
+
+pub(super) fn send_command(events: &UnboundedSender<DriverCommand>, command: Command) {
+    drop(events.send(DriverCommand::Command(command)));
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,191 @@
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "tests create Tokio runtimes to drive jobs; production runtimes belong to desktop"
+)]
+
+use futures_util::future::BoxFuture;
+use tokio::runtime::Handle;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+use super::*;
+use crate::run_engine::{
+    EngineBinary, EngineDescription, EngineLog, MultiPv, SearchEnd, SearchLimit,
+};
+use crate::run_jobs::{JobSlot, Reporter};
+
+struct StubLauncher;
+
+struct StubSession {
+    description: EngineDescription,
+    cancel_search: bool,
+}
+
+impl EngineSession for StubSession {
+    fn description(&self) -> &EngineDescription {
+        &self.description
+    }
+
+    fn configure<'a>(
+        &'a mut self,
+        _options: &'a [OptionValue],
+    ) -> BoxFuture<'a, Result<(), EngineError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn search<'a>(
+        &'a mut self,
+        _request: SearchRequest,
+        _cancel: Cancel,
+        _on_line: LineSink,
+    ) -> BoxFuture<'a, Result<SearchEnd, EngineError>> {
+        let result = if self.cancel_search {
+            Err(EngineError::Cancelled)
+        } else {
+            Ok(SearchEnd {
+                best_move: None,
+                ponder: None,
+            })
+        };
+        Box::pin(async move { result })
+    }
+
+    fn log(&self) -> EngineLog {
+        EngineLog::new(1)
+    }
+
+    fn close(self: Box<Self>) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+}
+
+impl EngineLauncher for StubLauncher {
+    fn launch(
+        &self,
+        _engine: EngineBinary,
+        _cancel: Cancel,
+    ) -> BoxFuture<'static, Result<Box<dyn EngineSession>, EngineError>> {
+        Box::pin(async {
+            Ok(Box::new(StubSession {
+                description: EngineDescription::default(),
+                cancel_search: false,
+            }) as Box<dyn EngineSession>)
+        })
+    }
+}
+
+fn request() -> SearchRequest {
+    SearchRequest {
+        position: shakmaty::Chess::default(),
+        moves: Vec::new(),
+        multipv: MultiPv::default(),
+        limit: SearchLimit::Infinite,
+    }
+}
+
+async fn test_job(
+    desired: Option<SearchToken>,
+) -> (
+    EngineJob,
+    UnboundedSender<ActorCommand>,
+    JobSlot<ActorEvent>,
+) {
+    let (reporter_tx, mut reporter_rx) = unbounded_channel();
+    let mut slot = JobSlot::<ActorEvent>::new();
+    let updates = slot.start(&Handle::current(), move |_, reporter| async move {
+        drop(reporter_tx.send(reporter));
+    });
+    tokio::task::yield_now().await;
+    let reporter: Reporter<ActorEvent> = reporter_rx.recv().await.unwrap();
+    drop(updates);
+    let control = Arc::new(ActorControl::new());
+    if let Some(token) = desired {
+        control.set_desired(token);
+    }
+    let (commands, receiver) = unbounded_channel();
+    let job = EngineJob {
+        program: EngineProgram::new("/stub"),
+        launcher: Arc::new(StubLauncher),
+        cancel: Cancel::new(),
+        reporter: Arc::new(reporter),
+        commands: receiver,
+        control,
+    };
+    (job, commands, slot)
+}
+
+#[tokio::test]
+async fn closed_commands_and_stale_commands_are_ignored() {
+    let (job, commands, _slot) = test_job(None).await;
+    let step = handle_command(
+        &job,
+        &mut None,
+        ActorCommand {
+            token: SearchToken(1),
+            request: request(),
+            options: Vec::new(),
+        },
+    )
+    .await;
+    assert!(matches!(step, JobStep::Continue));
+    drop(commands);
+    run_engine_job(job).await;
+}
+
+#[tokio::test]
+async fn missing_session_and_unwanted_work_abort_cleanly() {
+    let (job, _commands, _slot) = test_job(Some(SearchToken(1))).await;
+    let mut session = None;
+    let mut attempt = SearchAttempt {
+        job: &job,
+        session: &mut session,
+        token: SearchToken(1),
+        cancel: Cancel::new(),
+    };
+    assert!(matches!(attempt.configure(&[]).await, Phase::Aborted));
+    assert!(matches!(attempt.search(request()).await, JobStep::Continue));
+    let (unwanted, _commands2, _slot2) = test_job(None).await;
+    let mut session2 = None;
+    let mut attempt2 = SearchAttempt {
+        job: &unwanted,
+        session: &mut session2,
+        token: SearchToken(2),
+        cancel: Cancel::new(),
+    };
+    assert!(matches!(
+        attempt2.search(request()).await,
+        JobStep::Continue
+    ));
+    assert!(matches!(attempt2.launch().await, Phase::Aborted));
+}
+
+#[tokio::test]
+async fn cancelling_outer_work_after_launch_closes_the_new_session() {
+    let (job, _commands, _slot) = test_job(Some(SearchToken(1))).await;
+    job.cancel.cancel();
+    let mut session = None;
+    let mut attempt = SearchAttempt {
+        job: &job,
+        session: &mut session,
+        token: SearchToken(1),
+        cancel: Cancel::new(),
+    };
+    assert!(matches!(attempt.launch().await, Phase::Aborted));
+    assert!(session.is_none());
+}
+
+#[tokio::test]
+async fn cancelled_search_result_is_ignored() {
+    let (job, _commands, _slot) = test_job(Some(SearchToken(1))).await;
+    let mut session = Some(Box::new(StubSession {
+        description: EngineDescription::default(),
+        cancel_search: true,
+    }) as Box<dyn EngineSession>);
+    let mut attempt = SearchAttempt {
+        job: &job,
+        session: &mut session,
+        token: SearchToken(1),
+        cancel: Cancel::new(),
+    };
+    assert!(matches!(attempt.search(request()).await, JobStep::Continue));
+}
