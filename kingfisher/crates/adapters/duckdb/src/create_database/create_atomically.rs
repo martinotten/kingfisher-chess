@@ -89,8 +89,30 @@ fn publish(temp: &Path, target: &Path) -> Result<(), CreateDatabaseError> {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             Err(CreateDatabaseError::AlreadyExists(target.to_path_buf()))
         }
-        Err(error) => Err(map_open(target, &map_io(target, &error))),
+        Err(_) => {
+            copy_without_replacing(temp, target)?;
+            let _synced = sync_directory(target);
+            Ok(())
+        }
     }
+}
+
+fn copy_without_replacing(temp: &Path, target: &Path) -> Result<(), CreateDatabaseError> {
+    let mut source = File::open(temp).map_err(|error| map_open(target, &map_io(target, &error)))?;
+    let mut destination = match OpenOptions::new().write(true).create_new(true).open(target) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            return Err(CreateDatabaseError::AlreadyExists(target.to_path_buf()));
+        }
+        Err(error) => return Err(map_open(target, &map_io(target, &error))),
+    };
+    let copied = io::copy(&mut source, &mut destination).and_then(|_| destination.sync_all());
+    if let Err(error) = copied {
+        drop(destination);
+        let _removed = fs::remove_file(target);
+        return Err(map_open(target, &map_io(target, &error)));
+    }
+    Ok(())
 }
 
 fn map_engine(target: &Path, error: &duckdb::Error) -> CreateDatabaseError {
@@ -257,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn cross_device_publish_reports_a_failed_link() {
+    fn publishing_without_hard_links_copies_and_never_replaces() {
         let Ok(shm) = tempfile::tempdir_in("/dev/shm") else {
             return;
         };
@@ -265,8 +287,17 @@ mod tests {
         fs::write(&temp, b"new").unwrap();
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("target.duckdb");
-        assert_eq!(publish(&temp, &target), Err(CreateDatabaseError::Failed));
-        assert!(!target.exists());
+        assert_eq!(publish(&temp, &target), Ok(()));
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        fs::write(&target, b"old").unwrap();
+        assert_eq!(
+            copy_without_replacing(&temp, &target),
+            Err(CreateDatabaseError::AlreadyExists(target.clone()))
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        let fresh = dir.path().join("fresh.duckdb");
+        assert_eq!(copy_without_replacing(&temp, &fresh), Ok(()));
+        assert_eq!(fs::read(&fresh).unwrap(), b"new");
     }
 
     #[test]
