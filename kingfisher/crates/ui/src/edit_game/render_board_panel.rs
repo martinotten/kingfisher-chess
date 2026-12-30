@@ -53,6 +53,10 @@ impl EditGameView {
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the first frame has no bounds of its own yet"
+        )]
         let viewport = window.viewport_size();
         let own = *self.bounds.borrow();
         let width = own.map_or(f32::from(viewport.width), |bounds| {

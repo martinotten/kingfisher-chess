@@ -6,7 +6,7 @@ mod select_cards;
 
 use std::collections::{BTreeSet, VecDeque};
 
-use kingfisher_domain::schedule_review::ReviewGrade;
+use kingfisher_domain::practice_openings::schedule_review::ReviewGrade;
 use shakmaty::{Chess, Move};
 
 use self::describe_hint::build_hint;
@@ -56,6 +56,10 @@ pub struct CardView {
     pub key: PositionKey,
     /// Board before the answer.
     pub position: Chess,
+    /// SAN moves from the repertoire root to this card.
+    pub line: Vec<String>,
+    /// Squares of the move that reached this position.
+    pub last_move: Option<(shakmaty::Square, shakmaty::Square)>,
 }
 
 /// What happened when the current card was answered.
@@ -186,13 +190,6 @@ impl PracticeSession {
         }
     }
 
-    /// Skips the current card without changing its progress.
-    pub fn skip(&mut self) -> Option<CardView> {
-        self.current = None;
-        self.advance_from_queue();
-        self.current()
-    }
-
     /// Session counters and the current hint level.
     pub fn totals(&self) -> SessionTotals {
         SessionTotals {
@@ -303,6 +300,7 @@ impl PracticeSession {
     }
 
     fn view(&self, key: &PositionKey) -> CardView {
+        let (line, last_move) = self.repertoire.line_to(key);
         CardView {
             key: key.clone(),
             position: self
@@ -310,6 +308,8 @@ impl PracticeSession {
                 .position(key)
                 .cloned()
                 .unwrap_or_else(Chess::default),
+            line,
+            last_move,
         }
     }
 }

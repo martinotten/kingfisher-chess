@@ -76,12 +76,15 @@ composer.
 
 - No `unwrap`, `expect`, `panic!`, `todo!`, `dbg!` or unchecked indexing outside tests. **[check]**
 - At most 50 lines and 4 arguments per function, cognitive complexity 10, nesting 4. The UI has no
-  exception. **[check]**
+  exception, and only tests may switch a limit off. **[check]**
 - At most 400 lines per file, not counting `#[cfg(test)]` modules. **[check]**
 - Public functions return typed errors, never `Result<_, String>`. **[check]**
 - `#[allow]` and `#[expect]` need a `reason`. **[check]**
 - Processes start only in `engine`, runtimes only in `desktop`, files are written only in `files`,
   `duckdb` and `network`. **[check]**
+- No global state: no `static` with a lock, no `thread_local!`. No `#[doc(hidden)]` and no re-export
+  of foreign crates: what a module offers is documented and its own. **[check]**
+- A view lays itself out by its own size, not by the size of the window. **[check]**
 - States are enums, not combinations of `bool` and `Option`. IDs and units are their own types.
 - An operation checks everything first and then changes state in one step.
 - No trait without an I/O boundary or a second implementation.

@@ -74,7 +74,10 @@ pub(super) fn run_start_standard(
     let workers = std::thread::available_parallelism().map_or(1, |value| value.get().min(8));
     if search.indexed_through() == cutoff {
         scan_start_indexed(search, request, cancel, accumulator)?;
-    } else if workers <= 1 || cutoff < 256 {
+    } else if use_parallel_start(workers, cutoff) {
+        let merged = scan_start_parallel(search, request, cancel, workers)?;
+        accumulator.merge(merged);
+    } else {
         StartScan {
             request,
             cancel,
@@ -88,11 +91,13 @@ pub(super) fn run_start_standard(
             },
             accumulator,
         )?;
-    } else {
-        let merged = scan_start_parallel(search, request, cancel, workers)?;
-        accumulator.merge(merged);
     }
     Ok(())
+}
+
+/// Whether an unindexed start-position scan should split across worker connections.
+pub(super) fn use_parallel_start(workers: usize, cutoff: u32) -> bool {
+    workers > 1 && cutoff >= 256
 }
 
 fn scan_start_indexed(

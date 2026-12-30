@@ -1716,8 +1716,9 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
 name = "duckdb"
-version = "1.20000.0"
-source = "git+https://github.com/duckdb/duckdb-rs?rev=4acbea84794582c4cd962ee971a3d7a5dcb72e39#4acbea84794582c4cd962ee971a3d7a5dcb72e39"
+version = "1.20001.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb19e64a2117302336d7e1cc85156b04e7cc2e6fbd974df918cf3b90d35e9f05"
 dependencies = [
  "arrow",
  "cast",
@@ -3699,6 +3700,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "shakmaty",
  "tar",
  "tempfile",
  "thiserror 2.0.27",
@@ -3837,13 +3839,15 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libduckdb-sys"
-version = "1.20000.0"
-source = "git+https://github.com/duckdb/duckdb-rs?rev=4acbea84794582c4cd962ee971a3d7a5dcb72e39#4acbea84794582c4cd962ee971a3d7a5dcb72e39"
+version = "1.20001.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1c27e11ec482b43f1e55c782835ec441b3f188a065bfa0d8962b1ba678711ed"
 dependencies = [
  "cc",
  "flate2",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tar",
 ]
 

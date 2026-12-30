@@ -36,7 +36,7 @@ flate2 = "1.2"
 zstd = "0.14"
 zip = { version = "=9.5.0", default-features = false, features = ["deflate"] }
 tar = "=0.4.46"
-duckdb = { git = "https://github.com/duckdb/duckdb-rs", rev = "4acbea84794582c4cd962ee971a3d7a5dcb72e39", default-features = false, features = ["bundled"] }
+duckdb = { version = "1.20001.0", default-features = false, features = ["bundled"] }
 base64 = "0.22"
 cargo_metadata = "0.19"
 keyring = { version = "4.2", default-features = false, features = ["v1"] }

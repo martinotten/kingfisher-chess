@@ -5,9 +5,18 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, JoinHandle, Thread};
+use std::time::Duration;
 
 use duckdb::Connection;
 use kingfisher_app::run_jobs::Cancel;
+
+/// Pause between two interrupts of the same cancelled job.
+const INTERRUPT_AGAIN: Duration = Duration::from_millis(5);
+
+/// Only a live interrupt guard whose own cancel token fired may interrupt SQL.
+pub(super) fn should_interrupt(stopped: bool, cancelled: bool) -> bool {
+    !stopped && cancelled
+}
 
 /// Keeps interrupting one connection's running SQL while `cancel` is set.
 pub(crate) struct QueryInterrupt {
@@ -35,8 +44,10 @@ impl QueryInterrupt {
                 left: Box::pin(cancel_future),
                 right: Box::pin(stop_future),
             });
-            if !worker_stop.is_stopped() && worker_cancel.is_cancelled() {
+            // DuckDB forgets an interrupt that arrives between two statements, so one is not enough.
+            while should_interrupt(worker_stop.is_stopped(), worker_cancel.is_cancelled()) {
                 interrupt.interrupt();
+                thread::park_timeout(INTERRUPT_AGAIN);
             }
         });
         Self {

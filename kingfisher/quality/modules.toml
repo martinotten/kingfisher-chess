@@ -179,6 +179,7 @@ users = [
     "duckdb::store_game",
     "ui::edit_game",
     "ui::open_window",
+    "ui::review_game",
 ]
 
 [[shared]]
@@ -192,6 +193,7 @@ users = [
     "domain::read_comment",
     "engine::run_engine",
     "ui::analyse_position",
+    "ui::review_game",
 ]
 
 [[shared]]
@@ -218,11 +220,13 @@ users = [
     "app::export_games",
     "app::find_games",
     "app::import_games",
+    "app::import_puzzles",
     "app::install_engine",
     "app::play_engine",
     "app::probe_tablebase",
     "app::review_game",
     "app::run_engine",
+    "app::solve_puzzles",
     "desktop::start_analysis",
     "duckdb::create_database",
     "duckdb::explore_position",
@@ -230,7 +234,10 @@ users = [
     "duckdb::filter_games",
     "duckdb::find_games",
     "duckdb::import_games",
+    "duckdb::import_puzzles",
+    "duckdb::solve_puzzles",
     "engine::run_engine",
+    "files::install_engine",
     "network::allow_network",
     "network::check_update",
     "network::connect_account",
@@ -238,7 +245,6 @@ users = [
     "network::install_engine",
     "network::probe_tablebase",
     "ui::open_window",
-    "desktop::build_window",
 ]
 
 [[shared]]
@@ -247,16 +253,19 @@ rule = "The same meaning looks the same everywhere and stays readable in every t
 users = [
     "ui::analyse_position",
     "ui::arrange_tabs",
+    "ui::browse_files",
     "ui::draw_board",
     "ui::edit_game",
     "ui::enter_move",
     "ui::enter_text",
+    "ui::install_engine",
     "ui::open_game",
     "ui::open_window",
+    "ui::play_engine",
+    "ui::practice_openings",
     "ui::report_problem",
+    "ui::review_game",
     "ui::save_game",
-    "ui::browse_files",
-    "ui::install_engine",
 ]
 
 [[shared]]
@@ -266,15 +275,18 @@ users = [
     "ui::analyse_position",
     "ui::apply_theme",
     "ui::arrange_tabs",
+    "ui::browse_files",
     "ui::draw_board",
     "ui::edit_game",
     "ui::enter_move",
+    "ui::install_engine",
     "ui::open_game",
     "ui::open_window",
+    "ui::play_engine",
+    "ui::practice_openings",
     "ui::report_problem",
+    "ui::review_game",
     "ui::save_game",
-    "ui::browse_files",
-    "ui::install_engine",
 ]
 
 [[shared]]
@@ -310,6 +322,7 @@ module = "app::remember_choice"
 rule = "A stored choice is validated when read and falls back to its default."
 users = [
     "app::allow_network",
+    "app::browse_files",
     "app::install_engine",
     "app::open_game",
     "app::play_engine",
@@ -317,6 +330,7 @@ users = [
     "app::remember_window",
     "app::review_game",
     "app::save_game",
+    "app::solve_puzzles",
     "desktop::build_window",
     "files::remember_choice",
     "ui::open_window",
@@ -331,11 +345,10 @@ users = [
     "app::explore_online",
     "app::install_engine",
     "app::probe_tablebase",
+    "files::install_engine",
     "network::allow_network",
     "network::connect_account",
     "network::install_engine",
-    "desktop::build_window",
-    "ui::open_window",
 ]
 
 [[shared]]
@@ -346,12 +359,13 @@ users = [
     "app::install_engine",
     "app::play_engine",
     "app::review_game",
-    "desktop::build_window",
     "desktop::start_analysis",
     "engine::run_engine",
     "ui::analyse_position",
-    "ui::open_window",
     "ui::install_engine",
+    "ui::open_window",
+    "ui::play_engine",
+    "ui::review_game",
 ]
 
 [[shared]]
@@ -399,7 +413,6 @@ users = [
     "network::explore_online",
     "network::install_engine",
     "network::probe_tablebase",
-    "desktop::build_window",
 ]
 
 [[shared]]
@@ -413,6 +426,7 @@ users = [
     "files::remember_choice",
     "files::restore_session",
     "files::save_game",
+    "files::solve_puzzles",
 ]
 
 [[shared]]
@@ -420,10 +434,13 @@ module = "ui::report_problem"
 rule = "Every failure says what happened and what to do next."
 users = [
     "ui::analyse_position",
-    "ui::edit_game",
-    "ui::open_window",
     "ui::browse_files",
+    "ui::edit_game",
     "ui::install_engine",
+    "ui::open_window",
+    "ui::play_engine",
+    "ui::practice_openings",
+    "ui::review_game",
 ]
 
 [[shared]]
@@ -434,6 +451,8 @@ users = [
     "ui::edit_game",
     "ui::enter_move",
     "ui::open_window",
+    "ui::play_engine",
+    "ui::practice_openings",
 ]
 
 [[shared]]
@@ -445,6 +464,8 @@ users = [
     "duckdb::export_games",
     "duckdb::find_games",
     "duckdb::import_games",
+    "duckdb::import_puzzles",
+    "duckdb::solve_puzzles",
 ]
 
 [[shared]]
@@ -470,12 +491,14 @@ module = "domain::rate_moves"
 rule = "Win chance, accuracy, move quality, phases and charts have one formula."
 users = [
     "app::review_game",
+    "ui::review_game",
 ]
 
 [[shared]]
 module = "domain::count_material"
 rule = "Material difference and captured pieces are counted in one way."
 users = [
+    "app::play_engine",
     "domain::rate_moves",
     "ui::edit_game",
 ]
@@ -485,13 +508,6 @@ module = "domain::name_opening"
 rule = "An opening position has one ECO code and name."
 users = [
     "app::review_game",
-]
-
-[[shared]]
-module = "domain::schedule_review"
-rule = "Review dates come from one FSRS scheduler."
-users = [
-    "app::practice_openings",
 ]
 
 [[shared]]
@@ -527,10 +543,21 @@ users = [
 module = "ui::enter_text"
 rule = "Text entry keeps editing input, selection and requests in one place."
 users = [
-    "ui::edit_game",
-    "ui::open_game",
     "ui::browse_files",
+    "ui::edit_game",
     "ui::install_engine",
+    "ui::open_game",
+    "ui::play_engine",
+    "ui::review_game",
+]
+
+[[shared]]
+module = "ui::enter_move"
+rule = "A move is entered the same way on every board: click, drag, keyboard, promotion."
+users = [
+    "ui::edit_game",
+    "ui::play_engine",
+    "ui::practice_openings",
 ]
 
 [[composer]]

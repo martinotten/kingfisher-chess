@@ -61,18 +61,18 @@ fn measure_common(db: &Path) -> Result<(), String> {
             let second = run_page(&request)?;
             let second_ms = page_ms(&second, label)?;
             println!(
-                "exact {label} {sort:?}: page1 {first_ms:.1} ms, page2 {second_ms:.1} ms, page1 elapsed {:.1} ms, total {:?}, rows {}",
+                "exact {label} {sort:?}: page1 full {first_ms:.1} ms, page2 full {second_ms:.1} ms, page1 elapsed {:.1} ms, total {:?}, rows {}",
                 first.elapsed.as_secs_f64() * 1000.0,
                 first.total,
                 first.rows
             );
             report_target(
-                &format!("exact {label} {sort:?} page1 < 100 ms"),
+                &format!("exact {label} {sort:?} page1 full < 100 ms"),
                 first_ms < EXACT_TEN_MS,
                 &format!("{first_ms:.1} ms"),
             );
             report_target(
-                &format!("exact {label} {sort:?} page2 < 100 ms"),
+                &format!("exact {label} {sort:?} page2 full < 100 ms"),
                 second_ms < EXACT_TEN_MS,
                 &format!("{second_ms:.1} ms"),
             );

@@ -1,5 +1,7 @@
 //! Rules a single source file can break on its own.
 
+mod check_hidden_state;
+mod check_limits;
 mod check_returns;
 mod check_suppressions;
 mod count_lines;
@@ -13,7 +15,7 @@ use std::path::Path;
 
 use crate::report_finding::{CheckError, Finding};
 
-/// Checks file length, error types and suppressions.
+/// Checks file length, error types, suppressions and hidden state.
 ///
 /// # Errors
 ///
@@ -29,6 +31,10 @@ pub fn check_sources(root: &Path) -> Result<Vec<Finding>, CheckError> {
         {
             findings.push(finding);
         }
+        if !test_only.contains(&file.path) {
+            findings.extend(check_hidden_state::check_hidden_state(file));
+            findings.extend(check_limits::check_limits(file));
+        }
         findings.extend(check_returns::check_returns(file));
         findings.extend(check_suppressions::check_suppressions(file));
         findings.extend(read_comments::check_old_app(file));
@@ -36,5 +42,7 @@ pub fn check_sources(root: &Path) -> Result<Vec<Finding>, CheckError> {
     Ok(findings)
 }
 
+#[cfg(test)]
+mod check_hidden_tests;
 #[cfg(test)]
 mod tests;

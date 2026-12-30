@@ -123,7 +123,7 @@ pub struct SideSettings {
 impl Default for SideSettings {
     fn default() -> Self {
         Self {
-            name: "Player".into(),
+            name: String::new(),
             player: PlayerSetting::Human,
             clock: ClockSetting::default(),
         }
@@ -195,11 +195,22 @@ pub struct SettingsLoad {
     pub settings: PlaySettings,
     /// The settings that were replaced, each reported once.
     pub replaced: Vec<SettingName>,
+    /// Whether any play setting was stored before.
+    pub stored: bool,
 }
 
 impl PlaySettings {
     /// Reads each setting from its own key in `store`.
     pub fn load(store: &dyn ChoiceStore) -> SettingsLoad {
+        let stored = [
+            COLOURS_KEY,
+            FIRST_PLAYER_KEY,
+            SECOND_PLAYER_KEY,
+            START_KEY,
+            BOOK_KEY,
+        ]
+        .iter()
+        .any(|key| store.read(key).is_some());
         let mut replaced = Vec::new();
         let (colours, colour_replaced) = colour_choice().read(store);
         record(&mut replaced, SettingName::Colours, colour_replaced);
@@ -220,6 +231,7 @@ impl PlaySettings {
                 book,
             },
             replaced,
+            stored,
         }
     }
 
@@ -314,7 +326,7 @@ fn side_settings_valid(settings: &SideSettings) -> bool {
 }
 
 fn name_valid(name: &str) -> bool {
-    !name.trim().is_empty() && name.chars().count() <= 256 && !name.chars().any(char::is_control)
+    name.chars().count() <= 256 && !name.chars().any(char::is_control)
 }
 
 fn player_setting_valid(player: &PlayerSetting) -> bool {
