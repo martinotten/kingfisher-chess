@@ -26,12 +26,9 @@ pub enum PlayPlace {
 /// One command changing a tree.
 #[derive(Clone, Debug)]
 pub enum Edit {
-    /// Plays a step at the selected node as a variation or selecting the
-    /// existing child.
-    Play(Step),
     /// Plays a step at the selected node with an explicit placement, as one
     /// undo step.
-    PlayPlaced {
+    Play {
         /// The step to play.
         step: Step,
         /// How the step joins the children of the selected node.
