@@ -107,15 +107,8 @@ mod tests {
     }
 
     #[test]
-    fn sacrifice_table_matches_material_before_and_best_exchange() {
+    fn nobody_has_to_continue_a_losing_exchange() {
         let cases = [
-            (
-                "real sacrifice",
-                "4k3/8/3q4/8/4K3/8/8/8 b - - 0 1",
-                "4k3/8/8/3q4/4K3/8/8/8 w - - 0 1",
-                Color::Black,
-                true,
-            ),
             (
                 "trade where the queen could recapture on a defended square",
                 "4k3/8/4pn2/3n4/8/2N5/8/3QK3 w - - 0 1",
@@ -128,6 +121,23 @@ mod tests {
                 "3qk3/8/4p3/8/4P3/2N5/8/3R2K1 w - - 0 1",
                 "3qk3/8/4p3/3N4/4P3/8/8/3R2K1 b - - 0 1",
                 Color::White,
+                true,
+            ),
+        ];
+        for (name, before, after, mover, expected) in cases {
+            let sacrificed = is_sacrifice(&position(before), &position(after), mover);
+            assert_eq!(sacrificed, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn sacrifice_table_matches_material_before_and_best_exchange() {
+        let cases = [
+            (
+                "real sacrifice",
+                "4k3/8/3q4/8/4K3/8/8/8 b - - 0 1",
+                "4k3/8/8/3q4/4K3/8/8/8 w - - 0 1",
+                Color::Black,
                 true,
             ),
             (
