@@ -448,4 +448,24 @@ mod tests {
             .unwrap();
         assert!(!result);
     }
+
+    #[test]
+    fn writer_rejects_a_result_from_another_gate() {
+        let mut writer = SessionWriter::new();
+        writer.changed(Some(Duration::ZERO));
+        let session = PuzzleSession::new(super::super::describe_filter::PuzzleFilter::default(), 1);
+        let port: Arc<dyn PuzzleSessionPort> = Arc::new(Port::default());
+        let request = writer
+            .take_flush_request(SessionSnapshot {
+                session: &session,
+                database: Path::new("db.duckdb"),
+                sessions: port,
+                memory_only: false,
+            })
+            .unwrap()
+            .expect("flush request");
+        let mut result = request.run();
+        result.gate = WriteGate::new();
+        assert!(!writer.take_result(result).unwrap());
+    }
 }

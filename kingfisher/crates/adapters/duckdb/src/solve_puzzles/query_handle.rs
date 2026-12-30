@@ -178,7 +178,7 @@ fn sync_excluded(inner: &mut Inner, exclude: &BTreeSet<PuzzleId>) -> Result<(), 
     else {
         return Ok(());
     };
-    let subset = list.known_exclude.len() <= exclude.len() && list.known_exclude.is_subset(exclude);
+    let subset = list.known_exclude.is_subset(exclude);
     let new_keys: Vec<&PuzzleId> = if subset {
         exclude
             .iter()
@@ -515,6 +515,38 @@ mod tests {
             )
             .unwrap();
         assert!(matches!(answer, NextPuzzleAnswer::Puzzle(_)));
+        // Replacing the excluded set with a different key of the same size resets it.
+        let only_a = BTreeSet::from([PuzzleId::new("key-a")]);
+        let _ = handle
+            .next_puzzle(
+                NextPuzzleQuery {
+                    filter: &filter,
+                    seed: 9,
+                    cursor: 0,
+                    exclude: &only_a,
+                },
+                &Cancel::new(),
+            )
+            .unwrap();
+        let only_b = BTreeSet::from([PuzzleId::new("key-b")]);
+        let answer = handle
+            .next_puzzle(
+                NextPuzzleQuery {
+                    filter: &filter,
+                    seed: 9,
+                    cursor: 0,
+                    exclude: &only_b,
+                },
+                &Cancel::new(),
+            )
+            .unwrap();
+        assert_eq!(
+            match answer {
+                NextPuzzleAnswer::Puzzle(next) => next.puzzle.id,
+                NextPuzzleAnswer::Exhausted { .. } => PuzzleId::new("exhausted"),
+            },
+            PuzzleId::new("key-a")
+        );
     }
 
     #[test]

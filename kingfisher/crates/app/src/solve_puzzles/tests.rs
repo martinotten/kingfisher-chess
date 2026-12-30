@@ -1222,6 +1222,9 @@ fn next_requests_do_no_io_until_run_and_stale_results_are_dropped() {
     let applied = flow.apply_next_result(old_result, Duration::ZERO).unwrap();
     assert_eq!(applied, NextPuzzleApplication::StaleFilterChanged);
     assert!(applied.needs_new_request());
+    assert!(!NextPuzzleApplication::Started.needs_new_request());
+    assert!(!NextPuzzleApplication::Ended.needs_new_request());
+    assert!(!NextPuzzleApplication::Stale.needs_new_request());
 }
 
 #[test]
@@ -1866,17 +1869,18 @@ fn failed_closed_write_keeps_bytes_pending_and_retries_until_success() {
     assert!(flow.take_session_write_result(result).is_err());
     assert!(flow.is_session_pending());
     assert_eq!(flow.closed_sessions.len(), 1);
-    // The next debounced chance before the retry delay does not spin.
+    // The next debounced chance before the retry delay does not spin;
+    // exactly at the 300 ms deadline it retries.
     assert!(
-        flow.take_session_write_request(Duration::ZERO)
+        flow.take_session_write_request(Duration::from_millis(299))
             .unwrap()
             .is_none()
     );
     *sessions.fail_write.lock().unwrap() = false;
     let retry = flow
-        .take_session_write_request(Duration::from_secs(1))
+        .take_session_write_request(Duration::from_millis(300))
         .unwrap()
-        .expect("retry after backoff");
+        .expect("retry at backoff deadline");
     let result = retry.run();
     assert!(flow.take_session_write_result(result).unwrap());
     assert!(!flow.is_session_pending());
@@ -1985,4 +1989,79 @@ fn opening_another_database_keeps_other_closed_writes_and_delete_keeps_them() {
     let delete = flow.request_delete().unwrap();
     delete.run(&Cancel::new());
     assert_eq!(flow.closed_sessions.len(), 2);
+}
+
+#[test]
+fn hint_steps_schedule_saving_only_for_the_solution() {
+    let items = vec![(standard("p1", "e2e4 e7e5", 1200), vec![])];
+    let (mut flow, _db, sessions) = setup(items);
+    open_flow(&mut flow, "/tmp/hint-save.duckdb", 1).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    save_now(&mut flow, &sessions, Duration::from_millis(400));
+    assert_eq!(flow.session_save_deadline(), None);
+    assert_eq!(flow.hint(Duration::from_millis(500)), Ok(HintStep::Piece));
+    assert_eq!(flow.session_save_deadline(), None);
+    assert_eq!(flow.hint(Duration::from_millis(600)), Ok(HintStep::Target));
+    assert_eq!(flow.session_save_deadline(), None);
+    assert_eq!(
+        flow.hint(Duration::from_millis(700)),
+        Ok(HintStep::Solution)
+    );
+    assert_eq!(
+        flow.session_save_deadline(),
+        Some(Duration::from_millis(1000))
+    );
+}
+
+#[test]
+fn a_clean_next_result_does_not_report_damaged_puzzles() {
+    let items = vec![(standard("p1", "e2e4 e7e5", 1200), vec![])];
+    let (mut flow, _db, _sessions) = setup(items);
+    open_flow(&mut flow, "/tmp/clean-next.duckdb", 1).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    assert!(flow.notice().is_none());
+}
+
+#[test]
+fn save_settings_round_trips_through_the_store() {
+    let mut flow = SolvePuzzles::new(
+        FakeDatabase::new(Vec::new()),
+        Arc::new(FakeSessions::default()),
+    );
+    let mut settings = PuzzleSettings::default();
+    settings.progressive = true;
+    settings.themes = vec!["mate".into()];
+    flow.set_settings(settings.clone(), Duration::ZERO).unwrap();
+    let store = MemoryStore::default();
+    flow.save_settings(&store).unwrap();
+    assert_eq!(PuzzleSettings::load(&store).settings, settings);
+}
+
+#[test]
+fn reopening_with_an_in_flight_write_keeps_gate_order() {
+    let items = vec![(standard("p1", "e2e4 e7e5", 1200), vec![])];
+    let (mut flow, _db, sessions) = setup(items);
+    let path = "/tmp/reopen-gate.duckdb";
+    open_flow(&mut flow, path, 1).unwrap();
+    let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
+    flow.close_database();
+    let old_request = flow.take_flush_request().unwrap().expect("old write");
+    let open = flow.request_open(Path::new(path), 2);
+    flow.apply_open_result(open.run(&Cancel::new())).unwrap();
+    assert_eq!(
+        flow.submit_move("e7e6", Duration::from_millis(100)),
+        Ok(MoveResult::Wrong)
+    );
+    let new_request = flow.take_flush_request().unwrap().expect("new write");
+    let new_result = new_request.run();
+    assert!(flow.take_session_write_result(new_result).unwrap());
+    let old_result = old_request.run();
+    assert!(flow.take_session_write_result(old_result).unwrap());
+    let bytes = sessions.get(Path::new(path)).expect("written session");
+    match super::store_session::parse_session(&bytes) {
+        super::store_session::ParsedSession::Valid(session) => {
+            assert!(matches!(session.state(), PuzzleState::Failed(_)));
+        }
+        _ => panic!("session must be readable"),
+    }
 }
