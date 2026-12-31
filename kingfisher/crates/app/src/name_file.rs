@@ -1,7 +1,8 @@
 //! File and folder name rules that hold on every supported platform.
 
-/// Longest file name in bytes accepted on common filesystems.
-pub const MAX_NAME_BYTES: usize = 248;
+/// Longest name in bytes. Common filesystems allow 255, and the longest thing
+/// added to a name is ".duckdb.wal".
+pub const MAX_NAME_BYTES: usize = 240;
 
 const RESERVED: [&str; 22] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",

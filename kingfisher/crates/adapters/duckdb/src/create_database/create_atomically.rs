@@ -158,7 +158,7 @@ impl TempFile {
     ) -> Result<Self, CreateDatabaseError> {
         for _ in 0..attempts {
             let count = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-            let name = temp_name(target, count);
+            let name = temp_name(count);
             let path = parent.join(name);
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(file) => {
@@ -185,12 +185,9 @@ impl Drop for TempFile {
     }
 }
 
-fn temp_name(target: &Path, count: u64) -> String {
-    let base = target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("database");
-    format!(".{base}.{}.{count}.tmp", std::process::id())
+/// The name does not repeat the target's, which may already be as long as allowed.
+fn temp_name(count: u64) -> String {
+    format!(".creating.{}.{count}.tmp", std::process::id())
 }
 
 #[cfg(test)]
@@ -260,12 +257,6 @@ mod tests {
         drop(temp);
         assert!(path.exists());
         fs::remove_file(&path).unwrap();
-    }
-
-    #[test]
-    fn temporary_names_fall_back_for_a_target_without_a_file_name() {
-        assert!(temp_name(Path::new("/"), 7).contains("database"));
-        assert!(temp_name(Path::new("/tmp/out.duckdb"), 7).contains("out.duckdb"));
     }
 
     #[test]

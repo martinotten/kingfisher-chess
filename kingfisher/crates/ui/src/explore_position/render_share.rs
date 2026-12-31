@@ -33,6 +33,11 @@ impl Shares {
         )
     }
 
+    /// Whether no counted game has a result to show.
+    pub(super) fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+
     fn share(&self, count: u64) -> f32 {
         count as f32 / self.total.max(1) as f32
     }
@@ -57,11 +62,10 @@ struct SegmentSpec {
 }
 
 fn segment(spec: SegmentSpec, theme: Theme) -> Div {
-    let min_width = if spec.share > 0.0 { 22.0 } else { 0.0 };
     div()
         .h_full()
         .w(relative(spec.share.clamp(0.0, 1.0)))
-        .min_w(px(min_width))
+        .min_w(px(22.0))
         .flex()
         .items_center()
         .justify_center()
@@ -131,7 +135,11 @@ pub(super) fn share_bar(language: Language, shares: &Shares, look: BarLook) -> S
         .overflow_hidden()
         .bg(theme.palette.panel_hover)
         .opacity(if look.dimmed { 0.5 } else { 1.0 })
-        .children(bars.into_iter().map(|spec| segment(spec, theme)))
+        .children(
+            bars.into_iter()
+                .filter(|spec| spec.share > 0.0)
+                .map(|spec| segment(spec, theme)),
+        )
 }
 
 #[cfg(test)]

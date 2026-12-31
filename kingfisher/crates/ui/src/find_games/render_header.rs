@@ -88,7 +88,13 @@ fn progress_line(theme: Theme) -> Stateful<gpui::Div> {
         .bg(theme.palette.accent)
 }
 
-fn title_with_back(language: Language, theme: Theme, cx: &mut Context<FindGamesView>) -> gpui::Div {
+fn title_with_back(
+    language: Language,
+    state: &FindGamesState,
+    theme: Theme,
+    cx: &mut Context<FindGamesView>,
+) -> gpui::Div {
+    let name = state.database().file_stem().unwrap_or_default();
     div()
         .flex()
         .flex_row()
@@ -114,6 +120,15 @@ fn title_with_back(language: Language, theme: Theme, cx: &mut Context<FindGamesV
                 .text_size(px(theme.text.lg))
                 .text_color(theme.palette.text)
                 .child(tr!(language, "find.title")),
+        )
+        .child(
+            div()
+                .id("find-database")
+                .debug_selector(|| "find-database".to_owned())
+                .truncate()
+                .text_size(px(theme.text.md))
+                .text_color(theme.palette.muted_text)
+                .child(name.to_string_lossy().into_owned()),
         )
 }
 
@@ -149,7 +164,7 @@ fn header_line(
         .h(px(32.0))
         .w_full()
         .min_w_0()
-        .child(title_with_back(language, theme, cx))
+        .child(title_with_back(language, state, theme, cx))
         .child(right)
 }
 

@@ -1,10 +1,11 @@
-use gpui::{App, Context, Entity, ListOffset, Window, px};
+use gpui::{App, Context, Entity, Window};
 use kingfisher_app::find_games::FindGamesState;
 
 use super::create_view::build_result_select;
 use super::parse_filters::format_date;
 use super::{FilterKey, FindGamesEvent, FindGamesView};
 use crate::enter_text::TextInputView;
+use crate::navigate_rows::{ShownRows, show_rows};
 use crate::translate_text::Language;
 
 impl FindGamesView {
@@ -143,29 +144,25 @@ impl FindGamesView {
     }
 
     fn sync_lists(&mut self, state: &FindGamesState) {
-        let rows = state.rows().len();
-        if rows != self.rows_len {
-            self.list_state.splice(0..self.rows_len, rows);
-            self.rows_len = rows;
-        }
-        if state.generation() != self.last_generation {
-            self.last_generation = state.generation();
-            self.list_state.scroll_to(ListOffset {
-                item_ix: 0,
-                offset_in_item: px(0.0),
-            });
-        }
-        let players = state.players().len();
-        if players != self.players_len {
-            self.players_list.splice(0..self.players_len, players);
-            self.players_len = players;
-        }
-        let tournaments = state.tournaments().len();
-        if tournaments != self.tournaments_len {
-            self.tournaments_list
-                .splice(0..self.tournaments_len, tournaments);
-            self.tournaments_len = tournaments;
-        }
+        let games = ShownRows {
+            search: state.generation(),
+            count: state.rows().len(),
+        };
+        let players = ShownRows {
+            search: state.players_generation(),
+            count: state.players().len(),
+        };
+        let tournaments = ShownRows {
+            search: state.tournaments_generation(),
+            count: state.tournaments().len(),
+        };
+        show_rows(&self.list_state, &mut self.shown_games, games);
+        show_rows(&self.players_list, &mut self.shown_players, players);
+        show_rows(
+            &self.tournaments_list,
+            &mut self.shown_tournaments,
+            tournaments,
+        );
     }
 
     fn sync_selection(&mut self, state: &FindGamesState) {

@@ -178,7 +178,6 @@
   "tabs.loading_hint": "The restored game is being prepared.",
   "tabs.empty": "No tab open",
   "tabs.empty_hint": "Open a file or start a new game.",
-  "tabs.game_word": "game",
   "start.title": "Kingfisher",
   "start.description": "Open a PGN file or start a new game.",
   "start.new_game": "New game",
@@ -291,8 +290,8 @@
   "tabs.mark.unsaved.tooltip": "This tab has unsaved changes.",
   "tabs.mark.file_issue.tooltip": "This tab's file is missing, changed or unreadable.",
   "explore.cancel": "Cancel",
-  "explore.empty.description": "Make a move on the board to see what was played next.",
-  "explore.empty.title": "No position selected",
+  "explore.empty.description": "Open a database under Databases to see what was played in a position.",
+  "explore.empty.title": "No database chosen",
   "explore.move.aria": "{move}, {games}",
   "explore.move.games": "{count}",
   "explore.moves.empty": "No games reached this position.",
@@ -1297,5 +1296,6 @@
   "toolbar.play_from_here": "Play from here",
   "page.play": "Play",
   "manage.import.running": "An import is already running.",
-  "manage.import.wait": "Wait until it is finished, or cancel it."
+  "manage.import.wait": "Wait until it is finished, or cancel it.",
+  "explore.moves.over": "The games end here."
 }

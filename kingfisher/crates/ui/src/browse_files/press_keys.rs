@@ -92,7 +92,7 @@ impl BrowseFilesView {
             return;
         };
         let path = row.path.clone();
-        self.list_state.scroll_to_reveal_item(position);
+        crate::navigate_rows::reveal_row(&self.list_state, position, gpui::px(super::ROW_HEIGHT));
         self.browser.select(&path);
         self.rebuild_visible(cx);
     }

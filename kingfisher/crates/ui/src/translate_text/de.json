@@ -178,7 +178,6 @@
   "tabs.loading_hint": "Die wiederhergestellte Partie wird vorbereitet.",
   "tabs.empty": "Kein Tab geöffnet",
   "tabs.empty_hint": "Öffne eine Datei oder starte ein neues Spiel.",
-  "tabs.game_word": "Partie",
   "start.title": "Kingfisher",
   "start.description": "Öffne eine PGN-Datei oder starte ein neues Spiel.",
   "start.new_game": "Neues Spiel",
@@ -291,8 +290,8 @@
   "tabs.mark.unsaved.tooltip": "Dieser Tab hat ungespeicherte Änderungen.",
   "tabs.mark.file_issue.tooltip": "Die Datei dieses Tabs fehlt, wurde geändert oder ist nicht lesbar.",
   "explore.cancel": "Abbrechen",
-  "explore.empty.description": "Mache einen Zug auf dem Brett, um zu sehen, was danach gespielt wurde.",
-  "explore.empty.title": "Keine Stellung ausgewählt",
+  "explore.empty.description": "Öffne unter Datenbanken eine Datenbank, um zu sehen, was in einer Stellung gespielt wurde.",
+  "explore.empty.title": "Keine Datenbank gewählt",
   "explore.move.aria": "{move}, {games}",
   "explore.move.games": "{count}",
   "explore.moves.empty": "Keine Partie erreichte diese Stellung.",
@@ -1297,5 +1296,6 @@
   "toolbar.play_from_here": "Ab hier spielen",
   "page.play": "Spielen",
   "manage.import.running": "Es läuft bereits ein Import.",
-  "manage.import.wait": "Warte, bis er fertig ist, oder brich ihn ab."
+  "manage.import.wait": "Warte, bis er fertig ist, oder brich ihn ab.",
+  "explore.moves.over": "Die Partien enden hier."
 }

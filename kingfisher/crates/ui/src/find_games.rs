@@ -31,6 +31,7 @@ use kingfisher_domain::game_tree::Outcome;
 
 use crate::apply_theme::Select;
 use crate::enter_text::TextInputView;
+use crate::navigate_rows::ShownRows;
 use crate::translate_text::Language;
 
 /// Closure that reads the search state from its owner.
@@ -118,7 +119,6 @@ pub(crate) fn error_problem(
 pub(super) type EventHandler = Rc<dyn Fn(FindGamesEvent, &mut App)>;
 
 const ROW_HEIGHT: f32 = 34.0;
-const LIST_PAGE_STEP: usize = 10;
 
 /// Filter field edited by a text input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,10 +179,9 @@ pub struct FindGamesView {
     list_state: ListState,
     players_list: ListState,
     tournaments_list: ListState,
-    rows_len: usize,
-    players_len: usize,
-    tournaments_len: usize,
-    last_generation: u64,
+    shown_games: ShownRows,
+    shown_players: ShownRows,
+    shown_tournaments: ShownRows,
     list_focus: FocusHandle,
     players_focus: FocusHandle,
     tournaments_focus: FocusHandle,

@@ -7,6 +7,7 @@ use kingfisher_domain::game_tree::Outcome;
 use super::{FilterField, FindGamesAccess, FindGamesEvent, FindGamesView, ROW_HEIGHT};
 use crate::apply_theme::{Select, SelectOption};
 use crate::enter_text::TextInputView;
+use crate::navigate_rows::ShownRows;
 use crate::translate_text::{Language, tr};
 
 fn field_labels(language: Language, field: FilterField) -> (String, String) {
@@ -217,10 +218,9 @@ impl FindGamesView {
             list_state: ListState::new(0, ListAlignment::Top, px(ROW_HEIGHT)),
             players_list: ListState::new(0, ListAlignment::Top, px(ROW_HEIGHT)),
             tournaments_list: ListState::new(0, ListAlignment::Top, px(ROW_HEIGHT)),
-            rows_len: 0,
-            players_len: 0,
-            tournaments_len: 0,
-            last_generation: 0,
+            shown_games: ShownRows::default(),
+            shown_players: ShownRows::default(),
+            shown_tournaments: ShownRows::default(),
             list_focus: cx.focus_handle().tab_stop(true),
             players_focus: cx.focus_handle().tab_stop(true),
             tournaments_focus: cx.focus_handle().tab_stop(true),

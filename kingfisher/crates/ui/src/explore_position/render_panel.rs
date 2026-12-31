@@ -41,6 +41,12 @@ impl ExplorePositionView {
     ) -> Stateful<gpui::Div> {
         let language = Language::current(cx);
         let theme = Theme::current(cx);
+        if let Some(name) = state
+            .request()
+            .and_then(|request| request.database.file_stem())
+        {
+            panel = panel.child(database_name(&name.to_string_lossy(), theme));
+        }
         if let Some(problem) = Self::error_problem(language, state) {
             panel = panel.child(error_notice(&problem, cx));
         }
@@ -52,6 +58,19 @@ impl ExplorePositionView {
         }
         panel.child(self.render_moves(language, theme, cx))
     }
+}
+
+/// Names the searched database below the title.
+fn database_name(name: &str, theme: Theme) -> Stateful<gpui::Div> {
+    div()
+        .id("explore-database")
+        .debug_selector(|| "explore-database".to_owned())
+        .w_full()
+        .flex_none()
+        .truncate()
+        .text_size(px(theme.text.sm))
+        .text_color(theme.palette.muted_text)
+        .child(name.to_owned())
 }
 
 fn base_panel(language: Language, theme: Theme) -> Stateful<gpui::Div> {

@@ -251,6 +251,8 @@ impl EditGameView {
             // Rebuilding rows already schedules reveal or keeps the old offset.
         } else if selected_changed {
             self.scroll_selected_if_needed();
+            // Rows with comments are taller than expected; look again once drawn.
+            self.scroll_fix.set(PendingScroll::Reveal);
         }
         self.sync_board(cx);
         cx.notify();

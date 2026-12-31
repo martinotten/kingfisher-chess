@@ -16,6 +16,7 @@ pub mod find_games;
 pub mod import_games;
 pub mod import_puzzles;
 pub mod install_engine;
+mod navigate_rows;
 pub mod open_game;
 pub mod open_window;
 pub mod play_engine;

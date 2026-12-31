@@ -65,7 +65,11 @@ impl ExplorePositionView {
                     .id("explore-moves-empty")
                     .text_size(px(theme.text.sm))
                     .text_color(theme.palette.muted_text)
-                    .child(tr!(language, "explore.moves.empty")),
+                    .child(if stats.total == 0 {
+                        tr!(language, "explore.moves.empty")
+                    } else {
+                        tr!(language, "explore.moves.over")
+                    }),
             );
         } else {
             panel = panel.child(move_table_header(language, theme));
@@ -249,15 +253,17 @@ fn render_summary(
         .min_w_0()
         .opacity(if stale { 0.55 } else { 1.0 })
         .child(top)
-        .child(share_bar(
-            language,
-            &shares,
-            BarLook {
-                theme,
-                dimmed: stale,
-                slot: 0,
-            },
-        ))
+        .when(!shares.is_empty(), |summary| {
+            summary.child(share_bar(
+                language,
+                &shares,
+                BarLook {
+                    theme,
+                    dimmed: stale,
+                    slot: 0,
+                },
+            ))
+        })
 }
 
 fn summary_meta(stats: &PositionStats, language: Language) -> Option<String> {

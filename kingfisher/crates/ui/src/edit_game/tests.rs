@@ -720,6 +720,24 @@ async fn initially_selected_move_is_fully_visible(cx: &mut TestAppContext) {
     assert_row_inside_list(visual, row_id, "initial selected row");
 }
 
+#[gpui::test]
+async fn jumping_to_either_end_shows_the_selected_move(cx: &mut TestAppContext) {
+    let (fixture, visual) = open_edited(cx, long_null_game(300));
+    for key in ["end", "home", "right", "end"] {
+        visual.simulate_keystrokes(key);
+        for _ in 0..3 {
+            visual.run_until_parked();
+            draw(visual);
+        }
+        let selected = fixture.game.borrow().selected();
+        if key != "home" {
+            let row = row_of_node(&fixture, visual, selected);
+            let row_id = leak_id(format!("edit-notation-row-{row}"));
+            assert_row_inside_list(visual, row_id, key);
+        }
+    }
+}
+
 fn cyclic_game(fullmoves: usize) -> String {
     let mut pgn = String::from("[Result \"*\"]\n\n");
     for number in 1..=fullmoves {

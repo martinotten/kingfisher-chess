@@ -272,7 +272,7 @@ impl PlayEngineView {
         }
         self.list_len = row_count;
         if let Some(last) = row_count.checked_sub(1) {
-            self.list_state.scroll_to_reveal_item(last);
+            crate::navigate_rows::reveal_row(&self.list_state, last, px(28.0));
         }
     }
 

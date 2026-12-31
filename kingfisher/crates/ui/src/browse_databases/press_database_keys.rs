@@ -1,6 +1,7 @@
-use gpui::{Context, KeyDownEvent, Window};
+use gpui::{Context, KeyDownEvent, Window, px};
 
-use super::{ManageDatabasesEvent, ManageDatabasesView};
+use super::{ManageDatabasesEvent, ManageDatabasesView, ROW_HEIGHT};
+use crate::navigate_rows::{reveal_row, target_row};
 
 impl ManageDatabasesView {
     pub(super) fn on_game_key(
@@ -13,47 +14,28 @@ impl ManageDatabasesView {
             return;
         };
         let state = &snapshot.catalog;
-        let len = state.entries().len();
-        if len == 0 {
-            return;
-        }
-        let current = self
-            .selected_index
-            .or_else(|| {
-                state.selected().and_then(|selected| {
-                    state
-                        .entries()
-                        .iter()
-                        .position(|entry| entry.path == selected)
-                })
-            })
-            .unwrap_or(0) as isize;
-        if event.keystroke.key.as_str() == "enter" {
-            if let Some(entry) = state.entries().get(current as usize)
-                && entry.is_usable()
-            {
+        let key = event.keystroke.key.as_str();
+        let current = self.selected_index.or_else(|| {
+            let selected = state.selected()?;
+            let mut entries = state.entries().iter();
+            entries.position(|entry| entry.path == selected)
+        });
+        if key == "enter" {
+            let chosen = current.and_then(|index| state.entries().get(index));
+            if let Some(entry) = chosen.filter(|entry| entry.is_usable()) {
                 let path = entry.path.clone();
                 self.emit(ManageDatabasesEvent::OpenDatabase(path), cx);
             }
             return;
         }
-        let next = next_index(event.keystroke.key.as_str(), current, len);
+        let Some(next) = target_row(key, current, state.entries().len()) else {
+            return;
+        };
         if let Some(entry) = state.entries().get(next) {
             let path = entry.path.clone();
             self.selected_index = Some(next);
-            self.list_state.scroll_to_reveal_item(next);
+            reveal_row(&self.list_state, next, px(ROW_HEIGHT));
             self.emit(ManageDatabasesEvent::Select(path), cx);
         }
     }
-}
-
-fn next_index(key: &str, current: isize, len: usize) -> usize {
-    let next = match key {
-        "down" => (current + 1).min(len as isize - 1),
-        "up" => (current - 1).max(0),
-        "home" => 0,
-        "end" => len as isize - 1,
-        _ => current,
-    };
-    next.clamp(0, len as isize - 1) as usize
 }

@@ -179,10 +179,17 @@ async fn keyboard_mouse_selection_and_open_work_on_games(cx: &mut TestAppContext
             window.focus(&view.list_focus, cx);
         });
     });
+    visual.simulate_keystrokes("enter");
+    let events = fixture.events.borrow().clone();
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, FindGamesEvent::OpenGame(_)))
+    );
     visual.simulate_keystrokes("down");
     assert_eq!(
         fixture.events.borrow().last(),
-        Some(&FindGamesEvent::Select(GameId(2)))
+        Some(&FindGamesEvent::Select(GameId(1)))
     );
     let last = 2;
     assert!(fixture.state.borrow_mut().select(1).is_some());
@@ -871,8 +878,6 @@ async fn find_games_progress_error_and_missing_state_render(cx: &mut TestAppCont
             view.choose_result(1, cx);
             view.clear_all(cx);
             view.clear_chip(super::describe_chips::ChipAction::Player(0), cx);
-            view.move_game_selection(1, cx);
-            view.set_game_selection(0, cx);
             view.select_game(0, cx);
             view.emit(FindGamesEvent::Cancel, cx);
         });

@@ -159,6 +159,7 @@ roles = ["port", "error", "tests"]
 module = "domain::game_tree"
 rule = "Every node is reachable from its parent and holds the position after its move."
 users = [
+    "app::arrange_tabs",
     "app::edit_game",
     "app::filter_games",
     "app::find_games",
@@ -326,6 +327,7 @@ users = [
 module = "domain::parse_pgn"
 rule = "Reading never drops text: what is not understood is kept and reported."
 users = [
+    "app::arrange_tabs",
     "app::locate_game",
     "app::open_game",
     "app::play_engine",
@@ -622,4 +624,16 @@ users = [
     "app::browse_files",
     "app::create_database",
     "ui::create_database",
+]
+
+[[shared]]
+module = "ui::navigate_rows"
+rule = "Arrow, page, Home and End keys step through every long list alike and bring the chosen row into view."
+users = [
+    "ui::browse_databases",
+    "ui::browse_files",
+    "ui::edit_game",
+    "ui::find_games",
+    "ui::open_game",
+    "ui::play_engine",
 ]

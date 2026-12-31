@@ -88,6 +88,11 @@ impl FindGamesState {
         self.players.begin(request, &self.database)
     }
 
+    /// Counts the player searches, so rows of another search can be told apart.
+    pub fn players_generation(&self) -> u64 {
+        self.players.generation()
+    }
+
     /// Starts the next player page.
     pub fn begin_next_players_page(&mut self) -> Option<(u64, ListPlayersRequest)> {
         self.players.begin_next()
@@ -189,6 +194,11 @@ impl FindGamesState {
         request: ListTournamentsRequest,
     ) -> (u64, ListTournamentsRequest) {
         self.tournaments.begin(request, &self.database)
+    }
+
+    /// Counts the tournament searches, so rows of another search can be told apart.
+    pub fn tournaments_generation(&self) -> u64 {
+        self.tournaments.generation()
     }
 
     /// Starts the next tournament page.
