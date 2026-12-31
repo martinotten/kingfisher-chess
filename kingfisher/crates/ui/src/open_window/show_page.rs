@@ -26,6 +26,9 @@ struct SidebarEntry {
     title: fn(Language) -> &'static str,
 }
 
+/// The width of the bar on the left in multiples of its text size.
+const SIDEBAR_WIDTH: f32 = 104.0 / 12.0;
+
 /// All entries from top to bottom. The keys are dispatched from here too.
 const SIDEBAR: [SidebarEntry; 8] = [
     SidebarEntry {
@@ -352,7 +355,8 @@ impl Workspace {
             .flex_col()
             .items_center()
             .gap(px(theme.spacing.xs))
-            .w(px(104.0))
+            // Wide enough for the longest page name at every text size.
+            .w(px(theme.text.xs * SIDEBAR_WIDTH))
             .flex_none()
             .h_full()
             .p(px(theme.spacing.xs))

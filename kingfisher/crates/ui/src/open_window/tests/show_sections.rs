@@ -162,3 +162,25 @@ async fn tab_shortcuts_bring_the_tabs_back_from_every_page(cx: &mut TestAppConte
         assert!(!workspace_click(&handle, &mut visual, |ws, _| ws.tabs_shown()));
     }
 }
+
+#[gpui::test]
+async fn the_bar_grows_with_the_text(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (_handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    let mut width = |base_font_size: f32| {
+        visual.update(|window, cx| {
+            let settings = crate::apply_theme::ThemeSettings {
+                base_font_size,
+                ..Default::default()
+            };
+            crate::apply_theme::apply_theme(cx, settings, false);
+            window.refresh();
+        });
+        draw(&mut visual);
+        f32::from(visual.debug_bounds("sidebar").expect("bar").size.width)
+    };
+    let normal = width(14.0);
+    assert!((100.0..110.0).contains(&normal), "{normal}");
+    assert!(width(20.0) > normal * 1.4);
+}
