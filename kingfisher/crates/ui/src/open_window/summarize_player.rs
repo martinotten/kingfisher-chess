@@ -43,9 +43,11 @@ impl PlayerProfile {
         self.state.is_some()
     }
 
-    fn is_of(&self, database: &Path, name: &str) -> bool {
+    /// The player shown from `database`.
+    pub(super) fn name_in(&self, database: &Path) -> Option<&str> {
         let state = self.state.as_ref();
-        state.is_some_and(|state| state.database() == database && state.name() == name)
+        let state = state.filter(|state| state.database() == database);
+        state.map(PlayerState::name)
     }
 }
 
@@ -72,7 +74,7 @@ impl Workspace {
 
     /// Shows the profile of `name`, unless it is already there.
     pub(super) fn show_player(&mut self, database: &Path, name: &str, cx: &mut Context<Self>) {
-        if !self.databases.player.is_of(database, name) {
+        if self.databases.player.name_in(database) != Some(name) {
             self.read_player(
                 PlayerState::new(database.to_path_buf(), name.to_owned()),
                 cx,

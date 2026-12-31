@@ -47,6 +47,26 @@ async fn the_chosen_player_is_described_and_their_games_listed(cx: &mut TestAppC
 }
 
 #[gpui::test]
+async fn a_profile_that_was_there_first_marks_its_row(cx: &mut TestAppContext) {
+    let (harness, _database) = show_databases::seeded_harness();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    for id in ["sidebar-databases", "manage-row-0", "manage-open"] {
+        click(&harness, &mut visual, id);
+    }
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.describe_find_player("Ding", cx);
+        assert!(ws.find_state().expect("a search").players().is_empty());
+    });
+    settle(&mut visual, &harness);
+    let chosen = workspace_click(&handle, &mut visual, |ws, _| {
+        let state = ws.find_state().expect("a search");
+        state.selected_player().map(|row| row.name.clone())
+    });
+    assert_eq!(chosen.as_deref(), Some("Ding"));
+}
+
+#[gpui::test]
 async fn the_arrow_keys_go_through_the_profiles(cx: &mut TestAppContext) {
     let (harness, mut visual) = open_players(cx).await;
     click(&harness, &mut visual, "find-player-row-0");

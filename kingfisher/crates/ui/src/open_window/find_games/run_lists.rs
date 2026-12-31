@@ -60,6 +60,10 @@ impl Workspace {
             return;
         };
         if state.apply_players_page(generation, result) {
+            // The profile may be there before the list of its player.
+            if let Some(name) = self.databases.player.name_in(state.database()) {
+                state.select_player(name);
+            }
             self.replace_find_state(state, cx);
         }
     }
