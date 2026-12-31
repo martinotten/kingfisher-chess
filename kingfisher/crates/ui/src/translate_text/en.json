@@ -1548,6 +1548,7 @@
   "accounts.remove.hint": "Loaded games stay in their database.",
   "accounts.load_games": "Load new games",
   "accounts.show_games": "Show games",
+  "accounts.show_profile": "Ratings and openings",
   "accounts.stop": "Stop",
   "accounts.games.one": "{count} game",
   "accounts.games.other": "{count} games",

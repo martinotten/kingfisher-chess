@@ -259,6 +259,9 @@ fn a_download_tells_how_it_ended(cx: &mut TestAppContext) {
     page.click("account-show-0");
     let show = ConnectAccountEvent::ShowGames(alice.clone());
     assert_eq!(page.take_events(), [show]);
+    page.click("account-profile-0");
+    let profile = ConnectAccountEvent::ShowProfile(alice.clone());
+    assert_eq!(page.take_events(), [profile]);
 
     state.begin_download(&alice);
     state.finish_download(0, None, None);

@@ -5,7 +5,7 @@ journey or a window test uses the feature.
 
 ## Occasional use
 - Snap drawn arrows to possible moves; clear drawings with a click; preview of an engine line on hover.
-- FIDE profile of a player; rating history of accounts.
+- FIDE profile of a player.
 - French and Spanish, once the texts no longer change.
 
 ## Decided against

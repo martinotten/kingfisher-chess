@@ -211,6 +211,16 @@ impl Workspace {
         self.show_player(&database, name, cx);
     }
 
+    /// Shows the profile of `name` next to the players of the open database.
+    pub(in crate::open_window) fn describe_find_player(
+        &mut self,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_find_tab(FindGamesTab::Players, cx);
+        self.select_find_player(name, cx);
+    }
+
     pub(super) fn select_find_tournament(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(mut state) = self.find_state() else {
             return;

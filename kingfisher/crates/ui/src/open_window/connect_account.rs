@@ -57,6 +57,7 @@ impl Workspace {
             ConnectAccountEvent::LoadGames(account) => self.load_account_games(&account, cx),
             ConnectAccountEvent::StopLoading => self.stop_receiving(),
             ConnectAccountEvent::ShowGames(account) => self.show_account_games(&account, cx),
+            ConnectAccountEvent::ShowProfile(account) => self.show_account_profile(&account, cx),
             ConnectAccountEvent::SignOut(account) => self.sign_out(&account, cx),
             ConnectAccountEvent::Remove(account) => self.remove_account(&account, cx),
         }

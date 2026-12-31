@@ -34,6 +34,8 @@ pub enum ConnectAccountEvent {
     StopLoading,
     /// Show the games that were loaded.
     ShowGames(AccountKey),
+    /// Show ratings over time, results and openings of the loaded games.
+    ShowProfile(AccountKey),
     /// End the sign-in but keep the account on the list.
     SignOut(AccountKey),
     /// Take the account off the list.

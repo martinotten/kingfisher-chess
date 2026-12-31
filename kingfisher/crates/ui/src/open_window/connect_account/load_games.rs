@@ -268,4 +268,10 @@ impl Workspace {
         self.show_page(Page::Databases, cx);
         self.open_catalogue_database(database, cx);
     }
+
+    /// The games name the player as the server does.
+    pub(super) fn show_account_profile(&mut self, account: &AccountKey, cx: &mut Context<Self>) {
+        self.show_account_games(account, cx);
+        self.describe_find_player(&account.username, cx);
+    }
 }

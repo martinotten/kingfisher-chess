@@ -1548,6 +1548,7 @@
   "accounts.remove.hint": "Geladene Partien bleiben in ihrer Datenbank.",
   "accounts.load_games": "Neue Partien laden",
   "accounts.show_games": "Partien zeigen",
+  "accounts.show_profile": "Rating und Eröffnungen",
   "accounts.stop": "Anhalten",
   "accounts.games.one": "{count} Partie",
   "accounts.games.other": "{count} Partien",

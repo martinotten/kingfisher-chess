@@ -296,6 +296,10 @@ async fn new_games_are_added_to_the_database_of_the_account(cx: &mut TestAppCont
 
     accounts.click("account-show-0");
     assert!(accounts.shows("find-games-view"));
+    accounts.click("sidebar-accounts");
+    accounts.click("account-profile-0");
+    assert!(accounts.shows("player-view"));
+    assert_eq!(accounts.harness.databases.read_players(), ["Alice"]);
 }
 
 #[gpui::test]

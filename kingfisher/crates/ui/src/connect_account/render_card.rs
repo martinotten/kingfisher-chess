@@ -189,6 +189,7 @@ impl ConnectAccountView {
         let actions = [
             Some(self.load_action(card)),
             card.show_action(),
+            card.profile_action(),
             self.sign_action(card),
             Some(card.remove_action()),
         ];
@@ -260,6 +261,15 @@ impl Card<'_> {
         Some(Action {
             button: self.button("show", text, ButtonKind::Secondary),
             event: ConnectAccountEvent::ShowGames(self.known.key()),
+        })
+    }
+
+    fn profile_action(self) -> Option<Action> {
+        self.known.games()?;
+        let text = tr!(self.language, "accounts.show_profile");
+        Some(Action {
+            button: self.button("profile", text, ButtonKind::Secondary),
+            event: ConnectAccountEvent::ShowProfile(self.known.key()),
         })
     }
 
