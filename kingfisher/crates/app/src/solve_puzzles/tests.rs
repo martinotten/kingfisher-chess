@@ -2080,11 +2080,11 @@ fn drive_effects(
         match effect {
             PuzzleEffect::Open(request) => {
                 let result = request.run(&Cancel::new());
-                queue.extend(flow.apply(PuzzleAction::OpenResult(result), now));
+                queue.extend(flow.apply(PuzzleAction::OpenResult(Box::new(result)), now));
             }
             PuzzleEffect::Next(request) => {
                 let result = request.run(&Cancel::new());
-                queue.extend(flow.apply(PuzzleAction::NextResult(result), now));
+                queue.extend(flow.apply(PuzzleAction::NextResult(Box::new(result)), now));
             }
             PuzzleEffect::Delete(request) => {
                 let result = request.run(&Cancel::new());
@@ -2565,7 +2565,7 @@ fn acceptance_restart_preserves_puzzle_filter_numbers_and_failed_save_recovers()
             .any(|effect| matches!(effect, PuzzleEffect::Write(_)))
     );
     drive_effects(&mut close_flow, effects, Duration::from_millis(2100));
-    let mut third = SolvePuzzles::new(db2(items_for_close()), sessions.clone());
+    let mut third = SolvePuzzles::new(db2(items_for_close()), sessions);
     start_tab(
         &mut third,
         "/tmp/accept-close.duckdb",

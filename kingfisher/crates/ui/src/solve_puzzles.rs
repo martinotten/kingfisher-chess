@@ -2,13 +2,17 @@
 
 mod build_commands;
 mod connect_puzzles;
+mod describe_board_state;
 mod press_puzzles;
 mod render_actions;
 mod render_board_area;
+mod render_exhausted;
 mod render_filter;
+mod render_notices;
 mod render_puzzles;
 mod render_side_panel;
 mod render_stats;
+mod schedule_timers;
 mod translate_problems;
 
 #[cfg(test)]
@@ -21,33 +25,22 @@ use std::time::Duration;
 
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels, Render, Task,
-    Window, div, prelude::*,
+    WeakEntity, Window, div, prelude::*,
 };
-use kingfisher_app::solve_puzzles::{
-    HintStep, PuzzleAction, PuzzleBoardSnapshot, PuzzleFilter, PuzzleSnapshot,
-};
+use kingfisher_app::solve_puzzles::{PuzzleAction, PuzzleFilter, PuzzleSnapshot};
 use shakmaty::uci::UciMove;
-use shakmaty::{CastlingMode, Chess, Color};
+use shakmaty::{CastlingMode, Chess, Move};
 
 use crate::apply_theme::Theme;
-use crate::draw_board::{Arrow, Circle, ShapeColor};
-use crate::enter_move::{BoardState, EnterMoveView, Intent};
+use crate::enter_move::{EnterMoveView, Intent};
 use crate::enter_text::TextInputView;
 use crate::translate_text::{Language, tr};
 
 pub use self::build_commands::{Command, CommandId, command_key, command_name};
 pub use self::connect_puzzles::{PuzzleAccess, SolvePuzzlesEvent};
-
-/// Time the opponent's first move stays visibly animated in the view.
-pub const OPPONENT_ANIMATION_MS: u64 = 220;
+pub use self::schedule_timers::OPPONENT_ANIMATION_MS;
 
 type EventHandler = Rc<dyn Fn(SolvePuzzlesEvent, &mut App)>;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ScheduledKind {
-    FinishOpponent,
-    Timer,
-}
 
 /// The puzzle solving view rendered inside one puzzle tab.
 pub struct SolvePuzzlesView {
@@ -81,70 +74,18 @@ impl SolvePuzzlesView {
             .map(|snapshot| snapshot.filter.clone())
             .unwrap_or_default();
         let range = (filter.range.min.value(), filter.range.max.value());
-        let themes = filter.themes.clone();
+        let themes = filter.themes;
         let initial_position = initial
             .as_ref()
             .and_then(|snapshot| snapshot.board.as_ref())
             .map(|board| board.position.clone())
-            .unwrap_or_else(Chess::new);
+            .unwrap_or_default();
         let weak = cx.weak_entity();
-        let min_weak = weak.clone();
-        let max_weak = weak.clone();
-        let search_weak = weak.clone();
-        let min_language = Language::current(cx);
-        let max_language = min_language;
-        let search_language = min_language;
-        let min_input = cx.new(move |cx| {
-            let mut input = TextInputView::new(
-                cx,
-                tr!(min_language, "solve.filter.min.placeholder"),
-                tr!(min_language, "solve.filter.min.label"),
-                false,
-            );
-            input.set_text(&range.0.to_string(), cx);
-            input.on_submit(move |_, _, app| {
-                drop(min_weak.update(app, |view, cx| view.apply_filter_from_fields(cx)));
-            })
-        });
-        let max_input = cx.new(move |cx| {
-            let mut input = TextInputView::new(
-                cx,
-                tr!(max_language, "solve.filter.max.placeholder"),
-                tr!(max_language, "solve.filter.max.label"),
-                false,
-            );
-            input.set_text(&range.1.to_string(), cx);
-            input.on_submit(move |_, _, app| {
-                drop(max_weak.update(app, |view, cx| view.apply_filter_from_fields(cx)));
-            })
-        });
-        let theme_search = cx.new(move |cx| {
-            let input = TextInputView::new(
-                cx,
-                tr!(search_language, "solve.filter.theme_search.placeholder"),
-                tr!(search_language, "solve.filter.theme_search.label"),
-                false,
-            );
-            input.on_change(move |text, app| {
-                drop(search_weak.update(app, |view, cx| {
-                    view.theme_query = text;
-                    cx.notify();
-                }));
-            })
-        });
-        let board_weak = weak.clone();
-        let board = cx.new(|cx| {
-            let view = EnterMoveView::new(cx, &initial_position);
-            view.on_intent(move |intent, _window, app| {
-                if let Intent::Move(mv) = intent {
-                    let uci = UciMove::from_move(*mv, CastlingMode::Standard).to_string();
-                    let weak = board_weak.clone();
-                    app.defer(move |cx| {
-                        drop(weak.update(cx, |view, cx| view.submit_uci(uci, cx)));
-                    });
-                }
-            })
-        });
+        let language = Language::current(cx);
+        let min_input = create_min_input(cx, weak.clone(), range, language);
+        let max_input = create_max_input(cx, weak.clone(), range, language);
+        let theme_search = create_theme_search(cx, weak.clone(), language);
+        let board = create_board(cx, weak, &initial_position);
         let mut view = Self {
             access,
             snapshot: None,
@@ -265,11 +206,16 @@ impl SolvePuzzlesView {
         }
     }
 
+    pub(super) fn refresh_after_bounds(&mut self, cx: &mut Context<Self>) {
+        self.sync_board(cx);
+        cx.notify();
+    }
+
     pub(super) fn sync_board(&mut self, cx: &mut Context<Self>) {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
-        let state = board_state(snapshot, self.board_side);
+        let state = describe_board_state::board_state(snapshot, self.board_side);
         self.board
             .update(cx, |board, cx| board.set_state(state, cx));
     }
@@ -303,38 +249,6 @@ impl SolvePuzzlesView {
         self.dispatch(PuzzleAction::SetFilter(filter), cx);
     }
 
-    pub(super) fn schedule_next_timer(&mut self, cx: &mut Context<Self>) {
-        self.timer_generation = self.timer_generation.wrapping_add(1);
-        let generation = self.timer_generation;
-        self._timer = None;
-        let Some(snapshot) = self.snapshot.clone() else {
-            return;
-        };
-        let now = self.clock_ms;
-        let Some((due, kind)) = next_due(&snapshot, now) else {
-            return;
-        };
-        let delay = Duration::from_millis(due.saturating_sub(now).max(1));
-        let task = cx.spawn(async move |weak, cx| {
-            cx.background_executor().timer(delay).await;
-            drop(weak.update(cx, |view, cx| {
-                if view.timer_generation == generation {
-                    view.fire_scheduled(due, kind, cx);
-                }
-            }));
-        });
-        self._timer = Some(task);
-    }
-
-    fn fire_scheduled(&mut self, due_ms: u64, kind: ScheduledKind, cx: &mut Context<Self>) {
-        self.clock_ms = self.clock_ms.max(due_ms);
-        let action = match kind {
-            ScheduledKind::FinishOpponent => PuzzleAction::FinishOpponentMove,
-            ScheduledKind::Timer => PuzzleAction::Timer,
-        };
-        self.dispatch(action, cx);
-    }
-
     pub(super) fn sync_board_side(&mut self, side: f32, cx: &mut Context<Self>) {
         if (self.board_side - side).abs() > 0.5 {
             self.board_side = side;
@@ -343,94 +257,97 @@ impl SolvePuzzlesView {
     }
 }
 
+fn create_min_input(
+    cx: &mut Context<SolvePuzzlesView>,
+    weak: WeakEntity<SolvePuzzlesView>,
+    range: (u16, u16),
+    language: Language,
+) -> Entity<TextInputView> {
+    cx.new(move |cx| {
+        let mut input = TextInputView::new(
+            cx,
+            tr!(language, "solve.filter.min.placeholder"),
+            tr!(language, "solve.filter.min.label"),
+            false,
+        );
+        input.set_text(&range.0.to_string(), cx);
+        input.on_submit(move |_, _, app| {
+            drop(weak.update(app, |view, cx| view.apply_filter_from_fields(cx)));
+        })
+    })
+}
+
+fn create_max_input(
+    cx: &mut Context<SolvePuzzlesView>,
+    weak: WeakEntity<SolvePuzzlesView>,
+    range: (u16, u16),
+    language: Language,
+) -> Entity<TextInputView> {
+    cx.new(move |cx| {
+        let mut input = TextInputView::new(
+            cx,
+            tr!(language, "solve.filter.max.placeholder"),
+            tr!(language, "solve.filter.max.label"),
+            false,
+        );
+        input.set_text(&range.1.to_string(), cx);
+        input.on_submit(move |_, _, app| {
+            drop(weak.update(app, |view, cx| view.apply_filter_from_fields(cx)));
+        })
+    })
+}
+
+fn create_theme_search(
+    cx: &mut Context<SolvePuzzlesView>,
+    weak: WeakEntity<SolvePuzzlesView>,
+    language: Language,
+) -> Entity<TextInputView> {
+    cx.new(move |cx| {
+        TextInputView::new(
+            cx,
+            tr!(language, "solve.filter.theme_search.placeholder"),
+            tr!(language, "solve.filter.theme_search.label"),
+            false,
+        )
+        .on_change(move |text, app| update_theme_query(&weak, text, app))
+    })
+}
+
+fn update_theme_query(weak: &WeakEntity<SolvePuzzlesView>, text: String, app: &mut App) {
+    drop(weak.update(app, |view, cx| {
+        view.theme_query = text;
+        cx.notify();
+    }));
+}
+
+fn create_board(
+    cx: &mut Context<SolvePuzzlesView>,
+    weak: WeakEntity<SolvePuzzlesView>,
+    position: &Chess,
+) -> Entity<EnterMoveView> {
+    cx.new(|cx| {
+        let view = EnterMoveView::new(cx, position);
+        view.on_intent(move |intent, _window, app| {
+            if let Intent::Move(mv) = intent {
+                defer_board_move(weak.clone(), *mv, app);
+            }
+        })
+    })
+}
+
+fn defer_board_move(weak: WeakEntity<SolvePuzzlesView>, mv: Move, app: &mut App) {
+    let uci = UciMove::from_move(mv, CastlingMode::Standard).to_string();
+    app.defer(move |cx| {
+        drop(weak.update(cx, |view, cx| view.submit_uci(uci, cx)));
+    });
+}
+
 fn parse_rating(text: &str) -> Option<u16> {
     let trimmed = text.trim();
     if trimmed.is_empty() || trimmed.len() > 5 {
         return None;
     }
     trimmed.parse::<u16>().ok().filter(|value| *value <= 4000)
-}
-
-fn next_due(snapshot: &PuzzleSnapshot, now: u64) -> Option<(u64, ScheduledKind)> {
-    let mut due: Option<(u64, ScheduledKind)> = None;
-    let mut consider = |at: u64, kind: ScheduledKind| {
-        if due.is_none_or(|(current, _)| at < current) {
-            due = Some((at, kind));
-        }
-    };
-    if snapshot.opponent_moving {
-        consider(now + OPPONENT_ANIMATION_MS, ScheduledKind::FinishOpponent);
-    }
-    if snapshot.wrong_move_pending
-        && let Some(at) = snapshot.takeback_at_ms
-    {
-        consider(at, ScheduledKind::Timer);
-    }
-    if let Some(at) = snapshot.save_deadline_ms {
-        consider(at, ScheduledKind::Timer);
-    }
-    if let Some(at) = snapshot.save_retry_at_ms {
-        consider(at, ScheduledKind::Timer);
-    }
-    due
-}
-
-fn board_state(snapshot: &PuzzleSnapshot, side: f32) -> BoardState {
-    let Some(board) = snapshot.board.as_ref() else {
-        let mut state = BoardState::new(&Chess::new());
-        state.side = side;
-        state.read_only = true;
-        return state;
-    };
-    build_board_state(snapshot, board, side)
-}
-
-fn build_board_state(
-    snapshot: &PuzzleSnapshot,
-    board: &PuzzleBoardSnapshot,
-    side: f32,
-) -> BoardState {
-    let orientation = if board.solver == Color::White {
-        crate::draw_board::Orientation::WhiteBottom
-    } else {
-        crate::draw_board::Orientation::BlackBottom
-    };
-    let mut circles = Vec::new();
-    let mut arrows = Vec::new();
-    apply_hint_shapes(board, &mut circles, &mut arrows);
-    BoardState {
-        position: board.position.clone(),
-        last_move: board.last_move,
-        orientation,
-        side,
-        coordinates: crate::draw_board::Coordinates::Inside,
-        premove_allowed: false,
-        circles,
-        arrows,
-        read_only: board.outcome.is_some()
-            || !matches!(
-                snapshot.phase,
-                kingfisher_app::solve_puzzles::PuzzleTabPhase::Solving
-            ),
-    }
-}
-
-fn apply_hint_shapes(
-    board: &PuzzleBoardSnapshot,
-    circles: &mut Vec<Circle>,
-    arrows: &mut Vec<Arrow>,
-) {
-    if board.hint == HintStep::Piece
-        && let Some(square) = board.hint_piece
-    {
-        circles.push(Circle::new(square, ShapeColor::Green));
-    }
-    if board.hint == HintStep::Target
-        && let (Some(from), Some(to)) = (board.hint_piece, board.hint_target)
-    {
-        circles.push(Circle::new(from, ShapeColor::Green));
-        arrows.push(Arrow::new(from, to, ShapeColor::Green));
-    }
 }
 
 impl Focusable for SolvePuzzlesView {

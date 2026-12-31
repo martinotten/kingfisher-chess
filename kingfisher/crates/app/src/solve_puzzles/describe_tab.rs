@@ -23,13 +23,13 @@ pub enum PuzzleAction {
     /// Start opening a database from this path.
     OpenDatabase(PathBuf),
     /// Feed back a finished open job.
-    OpenResult(OpenPuzzleResult),
+    OpenResult(Box<OpenPuzzleResult>),
     /// Finish the opponent's first-move animation.
     FinishOpponentMove,
     /// Ask for the next puzzle.
     Next,
     /// Feed back a finished next-puzzle job.
-    NextResult(NextPuzzleResult),
+    NextResult(Box<NextPuzzleResult>),
     /// Submit a move in UCI or SAN notation.
     SubmitMove(String),
     /// Advance the hint one step.

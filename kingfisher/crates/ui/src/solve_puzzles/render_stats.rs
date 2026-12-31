@@ -16,34 +16,6 @@ impl SolvePuzzlesView {
     ) -> gpui::Div {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let progress = snapshot.progress;
-        let cells = [
-            (
-                tr!(language, "solve.stats.solved"),
-                progress.solved.to_string(),
-                "solve-stat-solved",
-            ),
-            (
-                tr!(language, "solve.stats.wrong"),
-                progress.wrong.to_string(),
-                "solve-stat-wrong",
-            ),
-            (
-                tr!(language, "solve.stats.streak"),
-                progress.streak.to_string(),
-                "solve-stat-streak",
-            ),
-            (
-                tr!(language, "solve.stats.time"),
-                format_elapsed(progress.total_time_ms),
-                "solve-stat-time",
-            ),
-            (
-                tr!(language, "solve.stats.current"),
-                format_elapsed(snapshot.elapsed_ms),
-                "solve-stat-current",
-            ),
-        ];
         let mut grid = div()
             .id("solve-stats")
             .role(Role::Group)
@@ -53,31 +25,8 @@ impl SolvePuzzlesView {
             .gap(px(theme.spacing.xs))
             .w_full()
             .min_w_0();
-        for (label, value, id) in cells {
-            grid = grid.child(
-                div()
-                    .id(id)
-                    .debug_selector(move || id.to_owned())
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .p(px(theme.spacing.xs))
-                    .rounded(px(theme.radius.xs))
-                    .bg(theme.palette.background)
-                    .min_w(px(74.0))
-                    .child(
-                        div()
-                            .text_size(px(theme.text.xs))
-                            .text_color(theme.palette.muted_text)
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(theme.text.md))
-                            .text_color(theme.palette.text)
-                            .child(value),
-                    ),
-            );
+        for cell in stat_cells(language, snapshot) {
+            grid = grid.child(stat_cell(cell, theme));
         }
         let meta = self.render_metadata(snapshot, language, theme);
         div()
@@ -195,6 +144,68 @@ impl SolvePuzzlesView {
         }
         list
     }
+}
+
+struct StatCell {
+    label: String,
+    value: String,
+    id: &'static str,
+}
+
+fn stat_cells(language: Language, snapshot: &PuzzleSnapshot) -> Vec<StatCell> {
+    let progress = snapshot.progress;
+    vec![
+        StatCell {
+            label: tr!(language, "solve.stats.solved").to_owned(),
+            value: progress.solved.to_string(),
+            id: "solve-stat-solved",
+        },
+        StatCell {
+            label: tr!(language, "solve.stats.wrong").to_owned(),
+            value: progress.wrong.to_string(),
+            id: "solve-stat-wrong",
+        },
+        StatCell {
+            label: tr!(language, "solve.stats.streak").to_owned(),
+            value: progress.streak.to_string(),
+            id: "solve-stat-streak",
+        },
+        StatCell {
+            label: tr!(language, "solve.stats.time").to_owned(),
+            value: format_elapsed(progress.total_time_ms),
+            id: "solve-stat-time",
+        },
+        StatCell {
+            label: tr!(language, "solve.stats.current").to_owned(),
+            value: format_elapsed(snapshot.elapsed_ms),
+            id: "solve-stat-current",
+        },
+    ]
+}
+
+fn stat_cell(cell: StatCell, theme: Theme) -> Stateful<gpui::Div> {
+    div()
+        .id(cell.id)
+        .debug_selector(move || cell.id.to_owned())
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .p(px(theme.spacing.xs))
+        .rounded(px(theme.radius.xs))
+        .bg(theme.palette.background)
+        .min_w(px(74.0))
+        .child(
+            div()
+                .text_size(px(theme.text.xs))
+                .text_color(theme.palette.muted_text)
+                .child(cell.label),
+        )
+        .child(
+            div()
+                .text_size(px(theme.text.md))
+                .text_color(theme.palette.text)
+                .child(cell.value),
+        )
 }
 
 pub(super) fn format_elapsed(ms: u64) -> String {

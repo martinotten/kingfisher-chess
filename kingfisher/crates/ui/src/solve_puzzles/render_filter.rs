@@ -4,7 +4,7 @@ use gpui::{Context, Role, Stateful, div, prelude::*, px};
 use kingfisher_app::solve_puzzles::PuzzleSnapshot;
 
 use super::SolvePuzzlesView;
-use super::render_puzzles::describe_filter;
+use super::render_exhausted::describe_filter;
 use crate::apply_theme::{Button, ButtonKind, Checkbox, Theme};
 use crate::translate_text::{Language, tr, tr_args};
 
@@ -111,17 +111,7 @@ impl SolvePuzzlesView {
             .as_ref()
             .map(|info| info.themes.as_slice())
             .unwrap_or(&[]);
-        let mut list = div()
-            .id("solve-theme-list")
-            .debug_selector(|| "solve-theme-list".to_owned())
-            .role(Role::Group)
-            .aria_label(tr!(language, "solve.filter.themes.label"))
-            .flex()
-            .flex_col()
-            .gap(px(theme.spacing.xs))
-            .w_full()
-            .max_h(px(190.0))
-            .overflow_y_scroll();
+        let mut list = theme_list_shell(language, cx);
         let mut shown = 0_usize;
         for (index, theme_count) in themes.iter().enumerate() {
             let label = theme_label(language, &theme_count.name);
@@ -132,20 +122,21 @@ impl SolvePuzzlesView {
             shown += 1;
             let name = theme_count.name.clone();
             let checked = self.selected_themes.iter().any(|item| item == &name);
-            let option_label = tr_args!(
+            let label = tr_args!(
                 language,
                 "solve.filter.theme_option",
                 "name" => label,
                 "count" => theme_count.count.to_string()
             );
-            let weak = cx.weak_entity();
-            let checkbox = Checkbox::new(format!("solve-theme-{index}"), option_label, checked)
-                .on_toggle(move |next, _, app| {
-                    let name = name.clone();
-                    drop(weak.update(app, |view, cx| view.set_theme(&name, next, cx)));
-                })
-                .render(cx);
-            list = list.child(checkbox);
+            list = list.child(theme_checkbox(
+                ThemeCheckbox {
+                    index,
+                    name,
+                    label,
+                    checked,
+                },
+                cx,
+            ));
         }
         if shown == 0 {
             list = list.child(
@@ -219,6 +210,38 @@ impl SolvePuzzlesView {
         }
         footer
     }
+}
+
+struct ThemeCheckbox {
+    index: usize,
+    name: String,
+    label: String,
+    checked: bool,
+}
+
+fn theme_list_shell(language: Language, cx: &mut Context<SolvePuzzlesView>) -> Stateful<gpui::Div> {
+    let theme = Theme::current(cx);
+    div()
+        .id("solve-theme-list")
+        .debug_selector(|| "solve-theme-list".to_owned())
+        .role(Role::Group)
+        .aria_label(tr!(language, "solve.filter.themes.label"))
+        .flex()
+        .flex_col()
+        .gap(px(theme.spacing.xs))
+        .w_full()
+        .max_h(px(190.0))
+        .overflow_y_scroll()
+}
+
+fn theme_checkbox(row: ThemeCheckbox, cx: &mut Context<SolvePuzzlesView>) -> Stateful<gpui::Div> {
+    let weak = cx.weak_entity();
+    Checkbox::new(format!("solve-theme-{}", row.index), row.label, row.checked)
+        .on_toggle(move |next, _, app| {
+            let name = row.name.clone();
+            drop(weak.update(app, |view, cx| view.set_theme(&name, next, cx)));
+        })
+        .render(cx)
 }
 
 pub(super) fn theme_label(language: Language, theme: &str) -> String {

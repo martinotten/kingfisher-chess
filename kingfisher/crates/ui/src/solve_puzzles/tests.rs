@@ -6,6 +6,7 @@
     clippy::disallowed_types,
     clippy::excessive_nesting,
     clippy::field_reassign_with_default,
+    clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "view tests drive complete solving journeys through real key and click events"
 )]
@@ -22,8 +23,8 @@ use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::solve_puzzles::{
     NextPuzzle, NextPuzzleAnswer, NextPuzzleQuery, OpenedPuzzleDatabase, Puzzle, PuzzleAction,
     PuzzleDatabaseHandle, PuzzleDatabaseInfo, PuzzleDatabasePort, PuzzleEffect, PuzzleId,
-    PuzzleSessionPort, PuzzleSnapshot, PuzzleTabPhase, Rating, RatingRange, SolvePuzzles,
-    SolvePuzzlesError, ThemeCount,
+    PuzzleSessionPort, PuzzleTabPhase, Rating, RatingRange, SolvePuzzles, SolvePuzzlesError,
+    ThemeCount,
 };
 use shakmaty::Square;
 
@@ -211,11 +212,11 @@ fn pump_effects(flow: &mut SolvePuzzles, effects: Vec<PuzzleEffect>, now: Durati
         match effect {
             PuzzleEffect::Open(request) => {
                 let result = request.run(&Cancel::new());
-                queue.extend(flow.apply(PuzzleAction::OpenResult(result), now));
+                queue.extend(flow.apply(PuzzleAction::OpenResult(Box::new(result)), now));
             }
             PuzzleEffect::Next(request) => {
                 let result = request.run(&Cancel::new());
-                queue.extend(flow.apply(PuzzleAction::NextResult(result), now));
+                queue.extend(flow.apply(PuzzleAction::NextResult(Box::new(result)), now));
             }
             PuzzleEffect::Delete(request) => {
                 let result = request.run(&Cancel::new());
@@ -275,22 +276,12 @@ impl Harness {
             },
         )
     }
-
-    fn open_now(&self, now: Duration) {
-        let mut guard = self.flow.borrow_mut();
-        let effects = guard.apply(PuzzleAction::OpenDatabase(self.open_path.clone()), now);
-        let _ = pump_effects(&mut guard, effects, now);
-    }
-
-    fn snapshot(&self) -> Arc<PuzzleSnapshot> {
-        self.flow.borrow().snapshot()
-    }
 }
 
-fn open_view(
-    cx: &mut TestAppContext,
-    harness: Harness,
-) -> (Entity<SolvePuzzlesView>, &mut VisualTestContext) {
+fn open_view<'a>(
+    cx: &'a mut TestAppContext,
+    harness: &Harness,
+) -> (Entity<SolvePuzzlesView>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         apply_theme(cx, ThemeSettings::default(), false);
         Language::English.apply(cx);
@@ -383,7 +374,7 @@ fn focus_handle(
 fn no_database_page_offers_import_and_open_and_reports_both_events(cx: &mut TestAppContext) {
     let harness = Harness::new(cx, vec![standard("p1", "e2e4 e7e5")], false);
     let events = Rc::clone(&harness.events);
-    let (view, visual) = open_view(cx, harness);
+    let (view, visual) = open_view(cx, &harness);
     assert!(visual.debug_bounds("solve-no-database").is_some());
     let tree = a11y(visual);
     assert!(tree.contains("Puzzles"));
@@ -417,7 +408,7 @@ fn keyboard_only_journey_opens_solves_hints_replays_analyses_and_continues(
     let events = Rc::clone(&harness.events);
     let pgns = Rc::clone(&harness.pgns);
     let flow = Rc::clone(&harness.flow);
-    let (view, visual) = open_view(cx, harness);
+    let (view, visual) = open_view(cx, &harness);
     let handle = focus_handle(&view, visual);
     visual.update(|window, cx| window.focus(&handle, cx));
     visual.update(|window, cx| window.focus_next(cx));
@@ -580,7 +571,7 @@ fn theme_input(view: &SolvePuzzlesView) -> Entity<crate::enter_text::TextInputVi
 fn clicking_moves_queues_during_animation_and_takes_back_wrong_once(cx: &mut TestAppContext) {
     let harness = Harness::new(cx, vec![standard("p1", "e2e4 e7e5")], true);
     let flow = Rc::clone(&harness.flow);
-    let (view, visual) = open_view(cx, harness);
+    let (view, visual) = open_view(cx, &harness);
     assert!(flow.borrow().snapshot().opponent_moving);
     click_square(visual, Orientation::BlackBottom, "e7");
     click_square(visual, Orientation::BlackBottom, "e5");
@@ -596,7 +587,7 @@ fn clicking_moves_queues_during_animation_and_takes_back_wrong_once(cx: &mut Tes
 
     let wrong_harness = Harness::new(cx, vec![standard("w1", "e2e4 e7e5")], true);
     let wrong_flow = Rc::clone(&wrong_harness.flow);
-    let (wrong_view, visual) = open_view(cx, wrong_harness);
+    let (wrong_view, visual) = open_view(cx, &wrong_harness);
     advance(&wrong_view, visual, OPPONENT_ANIMATION_MS);
     settle(&wrong_view, visual);
     click_square(visual, Orientation::BlackBottom, "e7");
@@ -635,7 +626,7 @@ fn underpromotion_picker_moves_with_the_chosen_piece(cx: &mut TestAppContext) {
         true,
     );
     let flow = Rc::clone(&harness.flow);
-    let (view, visual) = open_view(cx, harness);
+    let (view, visual) = open_view(cx, &harness);
     advance(&view, visual, OPPONENT_ANIMATION_MS);
     settle(&view, visual);
     click_square(visual, Orientation::BlackBottom, "a2");
@@ -667,7 +658,7 @@ fn filter_fields_own_their_draft_and_themes_search_and_apply_together(cx: &mut T
         true,
     );
     let flow = Rc::clone(&harness.flow);
-    let (view, visual) = open_view(cx, harness);
+    let (view, visual) = open_view(cx, &harness);
     resize(&view, visual, 1100.0, 1400.0);
     let before = flow
         .borrow()
@@ -749,8 +740,7 @@ fn filter_fields_own_their_draft_and_themes_search_and_apply_together(cx: &mut T
 fn hidden_metadata_toggle_history_click_and_save_retry_are_visible(cx: &mut TestAppContext) {
     let harness = Harness::new(cx, vec![standard("p1", "e2e4 e7e5")], true);
     let flow = Rc::clone(&harness.flow);
-    let sessions = Arc::clone(&harness.sessions);
-    let (view, visual) = open_view(cx, harness);
+    let (view, visual) = open_view(cx, &harness);
     resize(&view, visual, 1100.0, 1400.0);
     click(visual, "solve-setting-hide");
     settle(&view, visual);
@@ -798,7 +788,7 @@ fn hidden_metadata_toggle_history_click_and_save_retry_are_visible(cx: &mut Test
     let retry_harness = Harness::new(cx, vec![standard("s1", "e2e4 e7e5")], true);
     let retry_flow = Rc::clone(&retry_harness.flow);
     let retry_sessions = Arc::clone(&retry_harness.sessions);
-    let (retry_view, visual) = open_view(cx, retry_harness);
+    let (retry_view, visual) = open_view(cx, &retry_harness);
     advance(&retry_view, visual, OPPONENT_ANIMATION_MS);
     retry_sessions.fail_write.store(true, Ordering::SeqCst);
     advance(&retry_view, visual, 300);
@@ -812,14 +802,13 @@ fn hidden_metadata_toggle_history_click_and_save_retry_are_visible(cx: &mut Test
     click(visual, "solve-save-retry");
     settle(&retry_view, visual);
     assert!(retry_flow.borrow().snapshot().save_error.is_none());
-    let _ = sessions;
 }
 
 #[gpui::test]
 fn exhausted_start_over_and_german_dark_light_narrow_layouts_render(cx: &mut TestAppContext) {
     let harness = Harness::new(cx, vec![standard("p1", "e2e4 e7e5")], true);
     let flow = Rc::clone(&harness.flow);
-    let (view, visual) = open_view(cx, harness);
+    let (view, visual) = open_view(cx, &harness);
     advance(&view, visual, OPPONENT_ANIMATION_MS);
     settle(&view, visual);
     let board_handle = view.read_with(visual, |view, cx| view.board.read(cx).focus_handle(cx));

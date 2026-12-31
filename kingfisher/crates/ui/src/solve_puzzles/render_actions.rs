@@ -14,6 +14,14 @@ enum SettingsToggle {
     AutoNext,
 }
 
+#[derive(Clone, Copy)]
+struct ToggleSpec {
+    id: &'static str,
+    label: &'static str,
+    checked: bool,
+    toggle: SettingsToggle,
+}
+
 impl SolvePuzzlesView {
     pub(super) fn render_actions(
         &self,
@@ -22,70 +30,8 @@ impl SolvePuzzlesView {
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let toggles = div()
-            .id("solve-settings")
-            .flex()
-            .flex_col()
-            .gap(px(theme.spacing.xs))
-            .w_full()
-            .child(self.setting_toggle(
-                language,
-                "solve-setting-hide",
-                tr!(language, "solve.setting.hide_rating"),
-                snapshot.settings.hide_rating,
-                SettingsToggle::HideRating,
-                cx,
-            ))
-            .child(self.setting_toggle(
-                language,
-                "solve-setting-progressive",
-                tr!(language, "solve.setting.progressive"),
-                snapshot.settings.progressive,
-                SettingsToggle::Progressive,
-                cx,
-            ))
-            .child(self.setting_toggle(
-                language,
-                "solve-setting-auto-next",
-                tr!(language, "solve.setting.auto_next"),
-                snapshot.settings.auto_next,
-                SettingsToggle::AutoNext,
-                cx,
-            ));
-        let primary = div()
-            .id("solve-actions-primary")
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap(px(theme.spacing.xs))
-            .w_full()
-            .child(self.command_button(CommandId::Next, ButtonKind::Primary, language, cx))
-            .child(self.command_button(CommandId::Hint, ButtonKind::Secondary, language, cx))
-            .child(self.command_button(
-                CommandId::ShowSolution,
-                ButtonKind::Secondary,
-                language,
-                cx,
-            ));
-        let secondary = div()
-            .id("solve-actions-secondary")
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap(px(theme.spacing.xs))
-            .w_full()
-            .child(self.command_button(CommandId::Replay, ButtonKind::Secondary, language, cx))
-            .child(self.command_button(CommandId::Analyse, ButtonKind::Secondary, language, cx))
-            .child(self.command_button(CommandId::ToggleFilter, ButtonKind::Quiet, language, cx));
-        let session = div()
-            .id("solve-actions-session")
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap(px(theme.spacing.xs))
-            .w_full()
-            .child(self.command_button(CommandId::StartOver, ButtonKind::Secondary, language, cx))
-            .child(self.command_button(CommandId::ChangeFilter, ButtonKind::Quiet, language, cx));
+        let toggles = self.render_toggles(language, snapshot, cx);
+        let buttons = self.render_button_rows(cx);
         div()
             .id("solve-actions")
             .flex()
@@ -94,35 +40,113 @@ impl SolvePuzzlesView {
             .w_full()
             .min_w_0()
             .child(toggles)
-            .child(primary)
-            .child(secondary)
-            .child(session)
+            .child(buttons)
     }
 
-    fn setting_toggle(
+    fn render_toggles(
         &self,
-        _language: Language,
-        id: &'static str,
-        label: &'static str,
-        checked: bool,
-        toggle: SettingsToggle,
+        language: Language,
+        snapshot: &PuzzleSnapshot,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
+        let theme = Theme::current(cx);
+        let specs = [
+            ToggleSpec {
+                id: "solve-setting-hide",
+                label: tr!(language, "solve.setting.hide_rating"),
+                checked: snapshot.settings.hide_rating,
+                toggle: SettingsToggle::HideRating,
+            },
+            ToggleSpec {
+                id: "solve-setting-progressive",
+                label: tr!(language, "solve.setting.progressive"),
+                checked: snapshot.settings.progressive,
+                toggle: SettingsToggle::Progressive,
+            },
+            ToggleSpec {
+                id: "solve-setting-auto-next",
+                label: tr!(language, "solve.setting.auto_next"),
+                checked: snapshot.settings.auto_next,
+                toggle: SettingsToggle::AutoNext,
+            },
+        ];
+        let mut group = div()
+            .id("solve-settings")
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing.xs))
+            .w_full();
+        for spec in specs {
+            group = group.child(self.setting_toggle(spec, cx));
+        }
+        group
+    }
+
+    fn setting_toggle(&self, spec: ToggleSpec, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
         let weak = cx.weak_entity();
-        Checkbox::new(id, label, checked)
+        let toggle = spec.toggle;
+        Checkbox::new(spec.id, spec.label, spec.checked)
             .on_toggle(move |next, _, app| {
                 drop(weak.update(app, |view, cx| view.switch_setting(toggle, next, cx)));
             })
             .render(cx)
     }
 
+    fn render_button_rows(&self, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        let theme = Theme::current(cx);
+        let primary = [
+            (CommandId::Next, ButtonKind::Primary),
+            (CommandId::Hint, ButtonKind::Secondary),
+            (CommandId::ShowSolution, ButtonKind::Secondary),
+        ];
+        let secondary = [
+            (CommandId::Replay, ButtonKind::Secondary),
+            (CommandId::Analyse, ButtonKind::Secondary),
+            (CommandId::ToggleFilter, ButtonKind::Quiet),
+        ];
+        let session = [
+            (CommandId::StartOver, ButtonKind::Secondary),
+            (CommandId::ChangeFilter, ButtonKind::Quiet),
+        ];
+        div()
+            .id("solve-action-rows")
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing.xs))
+            .w_full()
+            .min_w_0()
+            .child(self.button_row("solve-actions-primary", &primary, cx))
+            .child(self.button_row("solve-actions-secondary", &secondary, cx))
+            .child(self.button_row("solve-actions-session", &session, cx))
+    }
+
+    fn button_row(
+        &self,
+        id: &'static str,
+        commands: &[(CommandId, ButtonKind)],
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let theme = Theme::current(cx);
+        let mut row = div()
+            .id(id)
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(theme.spacing.xs))
+            .w_full();
+        for &(command, kind) in commands {
+            row = row.child(self.command_button(command, kind, cx));
+        }
+        row
+    }
+
     fn command_button(
         &self,
         id: CommandId,
         kind: ButtonKind,
-        language: Language,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
+        let language = Language::current(cx);
         let name = command_name(id, language);
         let key = command_key(id);
         let label = if key.is_empty() {

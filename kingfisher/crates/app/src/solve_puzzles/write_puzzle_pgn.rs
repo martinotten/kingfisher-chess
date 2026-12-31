@@ -37,10 +37,14 @@ fn headers(fen: &str) -> String {
 fn append_move(text: &mut String, before: &shakmaty::Chess, san: &str, first: &mut bool) {
     if before.turn() == Color::White {
         let number = before.fullmoves().get();
-        let _ = std::fmt::Write::write_fmt(text, format_args!("{number}. {san} "));
+        if std::fmt::Write::write_fmt(text, format_args!("{number}. {san} ")).is_err() {
+            return;
+        }
     } else if *first {
         let number = before.fullmoves().get();
-        let _ = std::fmt::Write::write_fmt(text, format_args!("{number}... {san} "));
+        if std::fmt::Write::write_fmt(text, format_args!("{number}... {san} ")).is_err() {
+            return;
+        }
     } else {
         text.push_str(san);
         text.push(' ');

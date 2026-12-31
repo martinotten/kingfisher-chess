@@ -1,6 +1,6 @@
 //! Board column: interactive board, side to move, result, hints and solution.
 
-use gpui::{Context, Div, Role, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Role, Stateful, div, prelude::*, px};
 use kingfisher_app::solve_puzzles::{HintStep, PuzzleBoardSnapshot, PuzzleOutcome, PuzzleSnapshot};
 use shakmaty::Color;
 
@@ -32,7 +32,7 @@ impl SolvePuzzlesView {
             .min_w_0()
             .flex_1()
             .child(self.board.clone());
-        let status = self.render_board_status(snapshot, board, language, cx);
+        let status = self.render_board_status(snapshot, board, cx);
         div()
             .id("puzzle-board-panel")
             .debug_selector(|| "puzzle-board-panel".to_owned())
@@ -83,88 +83,36 @@ impl SolvePuzzlesView {
         &self,
         snapshot: &PuzzleSnapshot,
         board: &PuzzleBoardSnapshot,
-        language: Language,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
-        let mut column = div()
+        let language = Language::current(cx);
+        let style = StatusStyle { language, theme };
+        let mut children = status_lines(snapshot, board, style);
+        if snapshot.loading_next {
+            children.push(
+                div()
+                    .id("solve-loading-next")
+                    .text_size(px(theme.text.sm))
+                    .text_color(theme.palette.muted_text)
+                    .child(tr!(language, "solve.loading.next"))
+                    .into_any_element(),
+            );
+        }
+        if board.outcome.is_some() {
+            children.push(
+                self.render_solution_controls(language, cx)
+                    .into_any_element(),
+            );
+        }
+        div()
             .id("solve-status")
             .flex()
             .flex_col()
             .gap(px(theme.spacing.xs))
             .w_full()
             .min_w_0()
-            .child(
-                div()
-                    .id("solve-side-to-move")
-                    .text_size(px(theme.text.md))
-                    .text_color(theme.palette.text)
-                    .child(side_text(language, board.turn)),
-            );
-        if snapshot.opponent_moving {
-            column = column.child(
-                div()
-                    .id("solve-opponent-moving")
-                    .debug_selector(|| "solve-opponent-moving".to_owned())
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.accent)
-                    .child(tr!(language, "solve.opponent_moving")),
-            );
-        }
-        if let Some(queued) = &snapshot.queued_move {
-            column = column.child(
-                div()
-                    .id("solve-move-queued")
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.muted_text)
-                    .child(tr_args!(language, "solve.move_queued", "move" => queued.clone())),
-            );
-        }
-        if let Some(result) = result_text(language, board) {
-            column = column.child(
-                div()
-                    .id("solve-result")
-                    .debug_selector(|| "solve-result".to_owned())
-                    .text_size(px(theme.text.md))
-                    .text_color(result_colour(board, theme))
-                    .child(result),
-            );
-        }
-        if let Some(hint) = hint_text(language, board) {
-            column = column.child(
-                div()
-                    .id("solve-hint")
-                    .debug_selector(|| "solve-hint".to_owned())
-                    .role(Role::Group)
-                    .aria_label(hint.clone())
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.text)
-                    .child(hint),
-            );
-        }
-        if let Some(solution) = solution_text(language, board) {
-            column = column.child(
-                div()
-                    .id("solve-solution-line")
-                    .debug_selector(|| "solve-solution-line".to_owned())
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.muted_text)
-                    .child(solution),
-            );
-        }
-        if snapshot.loading_next {
-            column = column.child(
-                div()
-                    .id("solve-loading-next")
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.muted_text)
-                    .child(tr!(language, "solve.loading.next")),
-            );
-        }
-        if board.outcome.is_some() {
-            column = column.child(self.render_solution_controls(language, cx));
-        }
-        column
+            .children(children)
     }
 
     fn render_solution_controls(
@@ -209,6 +157,96 @@ impl SolvePuzzlesView {
             .gap(px(theme.spacing.xs))
             .child(back)
             .child(forward)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct StatusStyle {
+    language: Language,
+    theme: Theme,
+}
+
+fn status_lines(
+    snapshot: &PuzzleSnapshot,
+    board: &PuzzleBoardSnapshot,
+    style: StatusStyle,
+) -> Vec<AnyElement> {
+    let language = style.language;
+    let theme = style.theme;
+    let mut lines = vec![
+        div()
+            .id("solve-side-to-move")
+            .text_size(px(theme.text.md))
+            .text_color(theme.palette.text)
+            .child(side_text(language, board.turn))
+            .into_any_element(),
+    ];
+    if snapshot.opponent_moving {
+        lines.push(
+            div()
+                .id("solve-opponent-moving")
+                .debug_selector(|| "solve-opponent-moving".to_owned())
+                .text_size(px(theme.text.sm))
+                .text_color(theme.palette.accent)
+                .child(tr!(language, "solve.opponent_moving"))
+                .into_any_element(),
+        );
+    }
+    if let Some(queued) = &snapshot.queued_move {
+        lines.push(
+            div()
+                .id("solve-move-queued")
+                .text_size(px(theme.text.sm))
+                .text_color(theme.palette.muted_text)
+                .child(tr_args!(language, "solve.move_queued", "move" => queued.clone()))
+                .into_any_element(),
+        );
+    }
+    append_outcome_lines(board, style, &mut lines);
+    lines
+}
+
+fn append_outcome_lines(
+    board: &PuzzleBoardSnapshot,
+    style: StatusStyle,
+    lines: &mut Vec<AnyElement>,
+) {
+    let language = style.language;
+    let theme = style.theme;
+    if let Some(result) = result_text(language, board) {
+        lines.push(
+            div()
+                .id("solve-result")
+                .debug_selector(|| "solve-result".to_owned())
+                .text_size(px(theme.text.md))
+                .text_color(result_colour(board, theme))
+                .child(result)
+                .into_any_element(),
+        );
+    }
+    if let Some(hint) = hint_text(language, board) {
+        lines.push(
+            div()
+                .id("solve-hint")
+                .debug_selector(|| "solve-hint".to_owned())
+                .role(Role::Group)
+                .aria_label(hint.clone())
+                .text_size(px(theme.text.sm))
+                .text_color(theme.palette.text)
+                .child(hint)
+                .into_any_element(),
+        );
+    }
+    if let Some(solution) = solution_text(language, board) {
+        lines.push(
+            div()
+                .id("solve-solution-line")
+                .debug_selector(|| "solve-solution-line".to_owned())
+                .text_size(px(theme.text.sm))
+                .text_color(theme.palette.muted_text)
+                .child(solution)
+                .into_any_element(),
+        );
     }
 }
 

@@ -118,34 +118,6 @@ impl ImportPuzzlesView {
 
     fn render_form(&self, language: Language, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
-        let source_text = self
-            .source
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| tr!(language, "import.choose_source").to_owned());
-        let target_text = self
-            .target
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| tr!(language, "import.choose_target").to_owned());
-        let choose_source = Button::new(
-            "import-choose-source",
-            tr!(language, "import.choose_source"),
-            ButtonKind::Secondary,
-        )
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.emit(ImportPuzzlesEvent::ChooseSource, cx);
-        }))
-        .render(cx);
-        let choose_target = Button::new(
-            "import-choose-target",
-            tr!(language, "import.choose_target"),
-            ButtonKind::Secondary,
-        )
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.emit(ImportPuzzlesEvent::ChooseTarget, cx);
-        }))
-        .render(cx);
         let importing = matches!(self.phase(), ImportTabPhase::Importing);
         let can_start = self.source.is_some() && self.target.is_some() && !importing;
         let start = Button::new(
@@ -163,21 +135,55 @@ impl ImportPuzzlesView {
             .gap(px(theme.spacing.xs))
             .w_full()
             .min_w_0()
-            .child(
-                div()
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.muted_text)
-                    .child(tr_args!(language, "import.source_label", "path" => source_text)),
-            )
-            .child(choose_source)
-            .child(
-                div()
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.muted_text)
-                    .child(tr_args!(language, "import.target_label", "path" => target_text)),
-            )
-            .child(choose_target)
+            .child(self.picker_row(language, true, cx))
+            .child(self.picker_row(language, false, cx))
             .child(start)
+    }
+
+    fn picker_row(&self, language: Language, source: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = Theme::current(cx);
+        let path = if source { &self.source } else { &self.target };
+        let fallback = if source {
+            tr!(language, "import.choose_source")
+        } else {
+            tr!(language, "import.choose_target")
+        };
+        let text = path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| fallback.to_owned());
+        let label = if source {
+            tr_args!(language, "import.source_label", "path" => text)
+        } else {
+            tr_args!(language, "import.target_label", "path" => text)
+        };
+        let id = if source {
+            "import-choose-source"
+        } else {
+            "import-choose-target"
+        };
+        let button = Button::new(id, fallback, ButtonKind::Secondary)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                let event = if source {
+                    ImportPuzzlesEvent::ChooseSource
+                } else {
+                    ImportPuzzlesEvent::ChooseTarget
+                };
+                view.emit(event, cx);
+            }))
+            .render(cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing.xs))
+            .w_full()
+            .child(
+                div()
+                    .text_size(px(theme.text.xs))
+                    .text_color(theme.palette.muted_text)
+                    .child(label),
+            )
+            .child(button)
     }
 
     fn render_progress(
@@ -213,7 +219,7 @@ impl ImportPuzzlesView {
             .flex_col()
             .gap(px(theme.spacing.xs))
             .w_full()
-            .child(progress_bar(cx, "import-progress", label.clone(), 0.0))
+            .child(progress_bar(cx, "import-progress", label, 0.0))
             .child(
                 div()
                     .id("import-progress-text")
@@ -233,20 +239,7 @@ impl ImportPuzzlesView {
     fn render_result(&self, language: Language, cx: &mut Context<Self>) -> impl IntoElement {
         let phase = self.phase();
         let theme = Theme::current(cx);
-        let message = match &phase {
-            ImportTabPhase::Cancelled => tr!(language, "import.cancelled").to_owned(),
-            ImportTabPhase::Succeeded(summary) => tr_args!(
-                language,
-                "import.finished",
-                "puzzles" => summary.puzzles.to_string(),
-                "invalid" => summary.invalid_lines.to_string()
-            ),
-            ImportTabPhase::Failed(error) => {
-                let problem = translate_errors::import_problem(language, error);
-                format!("{} {}", problem.message, problem.action)
-            }
-            _ => String::new(),
-        };
+        let message = result_message(language, &phase);
         let mut column = div()
             .id("import-result")
             .role(Role::Group)
@@ -265,13 +258,75 @@ impl ImportPuzzlesView {
                     })
                     .child(message),
             );
-        if let ImportTabPhase::Succeeded(summary) = &phase {
+        if let Some(detail) = result_detail(language, &phase, theme) {
+            column = column.child(detail);
+        }
+        column
+    }
+
+    fn render_phase_body(
+        &mut self,
+        language: Language,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let phase = self.phase();
+        match phase {
+            ImportTabPhase::Importing => {
+                if let Some(snapshot) = &self.snapshot {
+                    self.render_progress(snapshot, language, cx)
+                        .into_any_element()
+                } else {
+                    div().into_any_element()
+                }
+            }
+            ImportTabPhase::Idle => self.render_form(language, cx).into_any_element(),
+            ImportTabPhase::Cancelled
+            | ImportTabPhase::Succeeded(_)
+            | ImportTabPhase::Failed(_) => {
+                let theme = Theme::current(cx);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme.spacing.sm))
+                    .w_full()
+                    .child(self.render_result(language, cx))
+                    .child(self.render_form(language, cx))
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+fn result_message(language: Language, phase: &ImportTabPhase) -> String {
+    match phase {
+        ImportTabPhase::Cancelled => tr!(language, "import.cancelled").to_owned(),
+        ImportTabPhase::Succeeded(summary) => tr_args!(
+            language,
+            "import.finished",
+            "puzzles" => summary.puzzles.to_string(),
+            "invalid" => summary.invalid_lines.to_string()
+        ),
+        ImportTabPhase::Failed(error) => {
+            let problem = translate_errors::import_problem(language, error);
+            format!("{} {}", problem.message, problem.action)
+        }
+        _ => String::new(),
+    }
+}
+
+fn result_detail(
+    language: Language,
+    phase: &ImportTabPhase,
+    theme: Theme,
+) -> Option<gpui::Stateful<gpui::Div>> {
+    match phase {
+        ImportTabPhase::Succeeded(summary) => {
             let opening = tr_args!(
                 language,
                 "import.opening",
                 "puzzles" => summary.puzzles.to_string()
             );
-            column = column.child(
+            Some(
                 div()
                     .id("import-finished")
                     .role(Role::Group)
@@ -279,11 +334,11 @@ impl ImportPuzzlesView {
                     .text_size(px(theme.text.sm))
                     .text_color(theme.palette.muted_text)
                     .child(opening),
-            );
+            )
         }
-        if let ImportTabPhase::Failed(error) = &phase {
+        ImportTabPhase::Failed(error) => {
             let problem = translate_errors::import_problem(language, error);
-            column = column.child(
+            Some(
                 div()
                     .id("import-error-action")
                     .role(Role::Group)
@@ -291,9 +346,9 @@ impl ImportPuzzlesView {
                     .text_size(px(theme.text.xs))
                     .text_color(theme.palette.text)
                     .child(problem.action),
-            );
+            )
         }
-        column
+        _ => None,
     }
 }
 
@@ -307,29 +362,8 @@ impl Render for ImportPuzzlesView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let phase = self.phase();
         let heading = tr!(language, "import.title").to_owned();
-        let body = match phase {
-            ImportTabPhase::Importing => {
-                if let Some(snapshot) = &self.snapshot {
-                    self.render_progress(snapshot, language, cx)
-                        .into_any_element()
-                } else {
-                    div().into_any_element()
-                }
-            }
-            ImportTabPhase::Idle => self.render_form(language, cx).into_any_element(),
-            ImportTabPhase::Cancelled
-            | ImportTabPhase::Succeeded(_)
-            | ImportTabPhase::Failed(_) => div()
-                .flex()
-                .flex_col()
-                .gap(px(theme.spacing.sm))
-                .w_full()
-                .child(self.render_result(language, cx))
-                .child(self.render_form(language, cx))
-                .into_any_element(),
-        };
+        let body = self.render_phase_body(language, cx);
         div()
             .id("import-puzzles-view")
             .debug_selector(|| "import-puzzles-view".to_owned())

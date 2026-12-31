@@ -7,6 +7,13 @@ use shakmaty::{Color, Move, Position, Square};
 use super::SolvePuzzles;
 use super::apply_action::WRONG_MOVE_MS;
 use super::describe_session::{Attempt, EndReason, HintStep, PlayedMove, PuzzleState};
+
+struct ShownPosition {
+    position: shakmaty::Chess,
+    played: Vec<PlayedMove>,
+    last_move: Option<(Square, Square)>,
+    replaying: Option<usize>,
+}
 use super::describe_tab::{PuzzleBoardSnapshot, PuzzleSnapshot, PuzzleTabPhase, duration_ms};
 
 impl SolvePuzzles {
@@ -108,18 +115,18 @@ impl SolvePuzzles {
 
     fn describe_attempt(&self, attempt: &Attempt) -> PuzzleBoardSnapshot {
         let outcome = self.attempt_outcome(attempt);
-        let (position, played, last_move, replaying) = self.display_position(attempt);
+        let shown = self.display_position(attempt);
         let (hint_piece, hint_target) = self.hint_squares(attempt);
         let hidden = self.settings.hide_rating && outcome.is_none();
         let solver = self.solver_side(attempt);
-        let turn = position.turn();
+        let turn = shown.position.turn();
         PuzzleBoardSnapshot {
             id: attempt.puzzle().id.clone(),
-            position,
-            last_move,
+            position: shown.position,
+            last_move: shown.last_move,
             turn,
             solver,
-            played,
+            played: shown.played,
             hint: attempt.hint(),
             hint_piece,
             hint_target,
@@ -131,7 +138,7 @@ impl SolvePuzzles {
                 attempt.puzzle().themes.clone()
             },
             solution: Arc::new(attempt.line().ucis().to_vec()),
-            replaying,
+            replaying: shown.replaying,
         }
     }
 
@@ -152,15 +159,7 @@ impl SolvePuzzles {
             .unwrap_or(Color::White)
     }
 
-    fn display_position(
-        &self,
-        attempt: &Attempt,
-    ) -> (
-        shakmaty::Chess,
-        Vec<PlayedMove>,
-        Option<(Square, Square)>,
-        Option<usize>,
-    ) {
+    fn display_position(&self, attempt: &Attempt) -> ShownPosition {
         if let Some(cursor) = self.solution_cursor
             && let Some(position) = attempt.line().position_after(cursor)
         {
@@ -175,18 +174,23 @@ impl SolvePuzzles {
                 .checked_sub(1)
                 .and_then(|index| attempt.line().move_at(index))
                 .and_then(move_squares);
-            return (position.clone(), played, last_move, Some(cursor));
+            return ShownPosition {
+                position: position.clone(),
+                played,
+                last_move,
+                replaying: Some(cursor),
+            };
         }
         let last_move = attempt
             .played()
             .last()
             .and_then(|played| uci_squares(&played.uci));
-        (
-            attempt.position().clone(),
-            attempt.played().to_vec(),
+        ShownPosition {
+            position: attempt.position().clone(),
+            played: attempt.played().to_vec(),
             last_move,
-            None,
-        )
+            replaying: None,
+        }
     }
 
     fn hint_squares(&self, attempt: &Attempt) -> (Option<Square>, Option<Square>) {
@@ -212,7 +216,7 @@ pub(super) fn uci_squares(uci: &str) -> Option<(Square, Square)> {
     if bytes.len() < 4 {
         return None;
     }
-    let from = Square::from_ascii(&bytes[0..2]).ok()?;
-    let to = Square::from_ascii(&bytes[2..4]).ok()?;
+    let from = Square::from_ascii(bytes.get(0..2)?).ok()?;
+    let to = Square::from_ascii(bytes.get(2..4)?).ok()?;
     Some((from, to))
 }

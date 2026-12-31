@@ -1,6 +1,7 @@
 //! Puzzle databases and solving sessions.
 
 mod apply_action;
+mod apply_session;
 mod calculate_range;
 mod describe_filter;
 mod describe_progress;
