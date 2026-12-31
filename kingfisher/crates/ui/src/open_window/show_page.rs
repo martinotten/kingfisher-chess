@@ -11,6 +11,7 @@ fn page_title(page: Page, language: Language) -> &'static str {
     match page {
         Page::Board => tr!(language, "page.board"),
         Page::Files => tr!(language, "page.files"),
+        Page::Databases => tr!(language, "page.databases"),
         Page::Engines => tr!(language, "page.engines"),
     }
 }
@@ -19,6 +20,7 @@ fn page_icon(page: Page) -> &'static str {
     match page {
         Page::Board => "♜",
         Page::Files => "▤",
+        Page::Databases => "▦",
         Page::Engines => "⚙",
     }
 }
@@ -27,6 +29,7 @@ fn page_key(page: Page) -> &'static str {
     match page {
         Page::Board => "Shift+B",
         Page::Files => "Shift+F",
+        Page::Databases => "Shift+D",
         Page::Engines => "Shift+E",
     }
 }
@@ -51,6 +54,7 @@ fn page_debug_id(page: Page) -> &'static str {
     match page {
         Page::Board => "sidebar-board",
         Page::Files => "sidebar-files",
+        Page::Databases => "sidebar-databases",
         Page::Engines => "sidebar-engines",
     }
 }
@@ -59,6 +63,7 @@ fn sidebar_slug(page: Page) -> &'static str {
     match page {
         Page::Board => "board",
         Page::Files => "files",
+        Page::Databases => "databases",
         Page::Engines => "engines",
     }
 }
@@ -101,6 +106,7 @@ impl Workspace {
         if self.pages.page() == Page::Board {
             self.finish_active_comment(cx);
             self.stop_current_analysis();
+            self.hide_explorer(cx);
             if let Some((_, view)) = self.active.view.clone() {
                 view.update(cx, |view, cx| view.clear_analysis(cx));
             }
@@ -112,6 +118,9 @@ impl Workspace {
             }
             Page::Files => {
                 self.refresh_files(cx);
+            }
+            Page::Databases => {
+                self.show_databases_page(cx);
             }
             Page::Engines => {
                 self.sync_install_engine(cx);

@@ -1280,5 +1280,13 @@
   "explore.column.move": "Move",
   "explore.move.rating": "Ø {rating}",
   "manage.import.error.invalid_target": "The database path is not valid.",
-  "manage.import.error.source_unreadable": "A source file could not be read."
+  "manage.import.error.source_unreadable": "A source file could not be read.",
+  "edit.panel.explorer": "Explorer",
+  "edit.command.show_explorer": "Show explorer panel",
+  "page.databases": "Databases",
+  "find.back": "Back",
+  "close.database.title": "Quit while a database task runs?",
+  "close.database.message": "An import, export or database creation is still running.",
+  "close.database.stop": "Stop and quit",
+  "manage.import.no_database": "Select a database before importing."
 }

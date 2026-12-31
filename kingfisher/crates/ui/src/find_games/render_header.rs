@@ -122,12 +122,31 @@ fn header_line(
         .min_w_0()
         .child(
             div()
-                .id("find-title")
-                .role(Role::Heading)
-                .aria_level(2)
-                .text_size(px(theme.text.lg))
-                .text_color(theme.palette.text)
-                .child(tr!(language, "find.title")),
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(theme.spacing.sm))
+                .min_w_0()
+                .child(
+                    Button::new(
+                        "find-back",
+                        tr!(language, "find.back"),
+                        ButtonKind::Secondary,
+                    )
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.emit(FindGamesEvent::Back, cx);
+                    }))
+                    .render(cx),
+                )
+                .child(
+                    div()
+                        .id("find-title")
+                        .role(Role::Heading)
+                        .aria_level(2)
+                        .text_size(px(theme.text.lg))
+                        .text_color(theme.palette.text)
+                        .child(tr!(language, "find.title")),
+                ),
         )
         .child(right)
 }

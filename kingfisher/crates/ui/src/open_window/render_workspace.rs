@@ -179,6 +179,12 @@ impl Workspace {
                     .child(self.browse_view.clone())
                     .into_any_element();
             }
+            super::Page::Databases => {
+                return div()
+                    .size_full()
+                    .child(self.databases.render(cx))
+                    .into_any_element();
+            }
             super::Page::Engines => {
                 return div()
                     .size_full()

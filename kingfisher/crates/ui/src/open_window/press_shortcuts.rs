@@ -102,6 +102,7 @@ impl Workspace {
             "t" => self.reopen_closed_tab(cx),
             "b" => self.toggle_sidebar(cx),
             "f" => self.show_page(super::Page::Files, cx),
+            "d" => self.show_page(super::Page::Databases, cx),
             "e" => self.show_page(super::Page::Engines, cx),
             "left" => self.nudge_active_tab(-1, cx),
             "right" => self.nudge_active_tab(1, cx),

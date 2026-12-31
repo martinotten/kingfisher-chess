@@ -31,6 +31,7 @@ use kingfisher_domain::game_tree::Outcome;
 
 use crate::apply_theme::Select;
 use crate::enter_text::TextInputView;
+use crate::translate_text::Language;
 
 /// Closure that reads the search state from its owner.
 pub(crate) type FindGamesReader = Rc<dyn Fn(&App) -> Option<Arc<FindGamesState>>>;
@@ -56,6 +57,8 @@ impl FindGamesAccess {
 /// Events the search view reports to its owner.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FindGamesEvent {
+    /// Return to the database catalogue.
+    Back,
     /// Switch between Games, Players and Tournaments.
     Tab(FindGamesTab),
     /// A typed filter draft changed and waits for the flow's debounce.
@@ -102,6 +105,14 @@ pub enum FindGamesEvent {
     Cancel,
     /// Dismiss the current error notice.
     DismissError,
+}
+
+/// Translates a find-games failure for workspace notices.
+pub(crate) fn error_problem(
+    language: Language,
+    error: &kingfisher_app::find_games::FindGamesError,
+) -> crate::report_problem::Problem {
+    translate_errors::error_problem(language, error)
 }
 
 pub(super) type EventHandler = Rc<dyn Fn(FindGamesEvent, &mut App)>;

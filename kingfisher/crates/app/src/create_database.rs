@@ -10,7 +10,7 @@ use std::sync::Arc;
 use tokio::runtime::Handle;
 
 use crate::name_file;
-use crate::run_jobs::{JobSlot, Updates};
+use crate::run_jobs::{Cancel, JobSlot, Updates};
 
 pub use create_state::CreateDatabaseState;
 pub use describe_request::{CreateDatabaseRequest, CreatedDatabase};
@@ -48,6 +48,20 @@ impl CreateDatabaseFlow {
             let result = port.create_database(&request, &cancel);
             reporter.report(result);
         }))
+    }
+
+    /// Validates and creates the database synchronously for a caller that owns its job runner.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the request is invalid or the port refuses the creation.
+    pub fn run(
+        &self,
+        request: &CreateDatabaseRequest,
+        cancel: &Cancel,
+    ) -> Result<CreatedDatabase, CreateDatabaseError> {
+        validate_request(request)?;
+        self.port.create_database(request, cancel)
     }
 
     /// Cancels the running job, if any.

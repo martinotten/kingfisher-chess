@@ -75,6 +75,25 @@ impl FindGamesFlow {
         }))
     }
 
+    /// Validates and runs one game page search synchronously, reporting page events.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation or database error.
+    pub fn search(
+        &self,
+        request: &FindGamesRequest,
+        cancel: &crate::run_jobs::Cancel,
+        on_event: &mut dyn FnMut(FindGamesEvent),
+    ) -> Result<FindGamesResult, FindGamesError> {
+        validate_request::validate_find(request)?;
+        self.port.find_games(FindGamesJob {
+            request,
+            cancel,
+            on_event,
+        })
+    }
+
     /// Cancels the running job, if any.
     pub fn cancel(&mut self) {
         self.slot.cancel();

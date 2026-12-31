@@ -4,6 +4,7 @@ mod analyse_engines;
 mod analyse_tab;
 mod arrange_window;
 mod arrange_workspace;
+mod browse_databases;
 mod browse_files;
 mod choose_save;
 mod close_window;
@@ -20,6 +21,12 @@ mod restore_session;
 mod save_auto;
 mod save_ordered;
 mod save_tab;
+mod create_database;
+mod explore_position;
+mod export_games;
+mod find_games;
+mod import_games;
+mod show_databases;
 mod show_page;
 mod start_environment;
 mod start_workspace;
@@ -101,6 +108,7 @@ pub(super) enum DialogState {
     Save(SaveQuestion),
     CloseTab(TabId),
     Quit { changed: Vec<TabId> },
+    DatabaseRunning,
     SessionWriteFailed,
 }
 
@@ -128,6 +136,7 @@ pub struct Workspace {
     tab_bar: Entity<TabBarView>,
     decision_dialog: Entity<DecisionDialogView>,
     browse_view: Entity<BrowseFilesView>,
+    databases: show_databases::DatabasePage,
     install_view: Entity<InstallEngineView>,
     pages: Pages,
     files: FilesSession,

@@ -46,6 +46,7 @@ impl Workspace {
     fn after_tab_closed(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
         self.saving.clear_tab(tab_id);
         self.activating.remove(&tab_id);
+        self.forget_explorer_tab(tab_id, cx);
         self.clear_panel_for(tab_id);
         self.sync_tabs(cx);
         self.schedule_session(cx);
@@ -96,6 +97,9 @@ impl Workspace {
             Some(DialogState::Save(question)) => self.handle_save_choice(question, choice, cx),
             Some(DialogState::CloseTab(tab_id)) => self.handle_close_choice(tab_id, choice, cx),
             Some(DialogState::Quit { changed }) => self.handle_quit_choice(changed, choice, cx),
+            Some(DialogState::DatabaseRunning) => {
+                self.handle_database_quit_choice(choice, cx);
+            }
             Some(DialogState::SessionWriteFailed) => self.handle_session_failed_choice(choice, cx),
             None => {}
         }
@@ -173,6 +177,10 @@ impl Workspace {
                 cx.notify();
                 return false;
             }
+            if ws.databases.busy() {
+                ws.show_database_quit_dialog(cx);
+                return false;
+            }
             if ws.tabs.needs_decision() {
                 ws.show_quit_dialog(cx);
                 return false;
@@ -230,7 +238,7 @@ impl Workspace {
         }
     }
 
-    fn begin_quit_flush(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn begin_quit_flush(&mut self, cx: &mut Context<Self>) {
         let request = match self.session.take_flush_request(&self.tabs) {
             Ok(request) => request,
             Err(error) => {

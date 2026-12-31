@@ -29,6 +29,7 @@ impl Render for ManageDatabasesView {
             .child(drop_hint(language, theme));
         let page = self.render_sections(page, state, cx);
         page.on_drop::<ExternalPaths>(cx.listener(|view, paths: &ExternalPaths, _, cx| {
+            cx.stop_propagation();
             view.emit(ManageDatabasesEvent::DropImport(paths.paths().to_vec()), cx);
         }))
     }

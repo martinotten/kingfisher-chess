@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use gpui::Context;
 use kingfisher_app::allow_network::save_enabled;
+use kingfisher_app::explore_position::save_database as save_explorer_database;
 use kingfisher_app::install_engine::InstalledEngines;
 use kingfisher_app::open_game::RecentFiles;
 use kingfisher_app::remember_choice::{ChoiceStore, Next, SaveInOrder, StoreError, Write};
@@ -62,6 +63,15 @@ impl StoredChoice for RecentFiles {
     }
 }
 
+#[derive(Clone)]
+struct ExplorerDatabase(std::path::PathBuf);
+
+impl StoredChoice for ExplorerDatabase {
+    fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        save_explorer_database(store, &self.0)
+    }
+}
+
 /// One ordered writer per stored value owned by the window shell.
 pub(super) struct OrderedSaves {
     permission: SaveInOrder<NetworkAllowed>,
@@ -69,6 +79,7 @@ pub(super) struct OrderedSaves {
     placement: SaveInOrder<SavedPlacement>,
     sidebar: SaveInOrder<SidebarShown>,
     recent: SaveInOrder<RecentFiles>,
+    explorer_database: SaveInOrder<ExplorerDatabase>,
 }
 
 impl OrderedSaves {
@@ -79,6 +90,7 @@ impl OrderedSaves {
             placement: SaveInOrder::new(),
             sidebar: SaveInOrder::new(),
             recent: SaveInOrder::new(),
+            explorer_database: SaveInOrder::new(),
         }
     }
 
@@ -88,6 +100,7 @@ impl OrderedSaves {
             && self.placement.is_settled()
             && self.sidebar.is_settled()
             && self.recent.is_settled()
+            && self.explorer_database.is_settled()
     }
 }
 
@@ -130,6 +143,16 @@ impl Workspace {
         }
     }
 
+    pub(super) fn save_explorer_database_in_order(
+        &mut self,
+        path: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(write) = self.saves.explorer_database.save(ExplorerDatabase(path)) {
+            self.start_setting_write(|saves| &mut saves.explorer_database, write, cx);
+        }
+    }
+
     fn start_setting_write<T: StoredChoice>(
         &mut self,
         slot: fn(&mut OrderedSaves) -> &mut SaveInOrder<T>,
@@ -167,6 +190,9 @@ impl Workspace {
         }
         if let Some(write) = self.saves.recent.retry_for_close() {
             self.start_setting_write(|saves| &mut saves.recent, write, cx);
+        }
+        if let Some(write) = self.saves.explorer_database.retry_for_close() {
+            self.start_setting_write(|saves| &mut saves.explorer_database, write, cx);
         }
         if let Some(write) = self.install_flow.retry_save_for_close() {
             self.start_engine_write(write, cx);

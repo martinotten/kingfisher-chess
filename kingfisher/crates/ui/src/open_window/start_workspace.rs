@@ -66,6 +66,12 @@ impl Workspace {
         let decision_dialog = cx.new(DecisionDialogView::new);
         let browse_view = cx.new(crate::browse_files::BrowseFilesView::new);
         let install_view = cx.new(crate::install_engine::InstallEngineView::new);
+        let databases = super::show_databases::DatabasePage::new(
+            &services.databases,
+            services.workspace.choices.as_ref(),
+            cx.weak_entity(),
+            cx,
+        );
         let launch_paths = services.workspace.launch.paths.clone();
         let launch_errors = launch_error_texts(&services);
         let startup_problems = services.workspace.startup_problems.clone();
@@ -82,6 +88,7 @@ impl Workspace {
             tab_bar,
             decision_dialog,
             browse_view,
+            databases,
             install_view,
             pages: kingfisher_app::arrange_tabs::Pages::new(),
             files,

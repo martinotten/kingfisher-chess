@@ -58,6 +58,8 @@ pub enum CommandId {
     OpenMenu,
     /// Show the Moves side panel.
     ShowMoves,
+    /// Show the Explorer side panel.
+    ShowExplorer,
 }
 
 /// One command with its translated name, default key and enabled state.
@@ -82,7 +84,7 @@ struct CommandSpec {
 }
 
 /// The one table of editor commands: name, default key, slug and glyph.
-const COMMAND_TABLE: [CommandSpec; 25] = [
+const COMMAND_TABLE: [CommandSpec; 26] = [
     CommandSpec {
         id: CommandId::Previous,
         slug: "previous",
@@ -258,6 +260,13 @@ const COMMAND_TABLE: [CommandSpec; 25] = [
         glyph: None,
         name: |language| tr!(language, "edit.command.show_moves"),
     },
+    CommandSpec {
+        id: CommandId::ShowExplorer,
+        slug: "show-explorer",
+        key: "b",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.show_explorer"),
+    },
 ];
 
 /// The six glyph commands in key order.
@@ -376,7 +385,7 @@ pub(crate) fn command_enabled(id: CommandId, snapshot: Option<&GameSnapshot>) ->
         | CommandId::Glyph6 => selected_node(tree, snapshot).is_some(),
         CommandId::Promote => can_promote(tree, snapshot),
         CommandId::MakeMain => can_make_main(tree, snapshot),
-        CommandId::OpenMenu | CommandId::ShowMoves => true,
+        CommandId::OpenMenu | CommandId::ShowMoves | CommandId::ShowExplorer => true,
     }
 }
 

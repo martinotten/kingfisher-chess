@@ -50,6 +50,8 @@ pub enum EditGameEvent {
     PositionChanged,
     /// The game content changed.
     ContentChanged,
+    /// The visible side panel changed.
+    PanelChanged(GamePanel),
 }
 
 #[derive(Clone, Copy)]
@@ -110,6 +112,7 @@ pub struct EditGameView {
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     scroll_fix: Rc<Cell<PendingScroll>>,
     analysis_panel: Option<AnyView>,
+    explorer_panel: Option<AnyView>,
     eval_bar: Option<AnyView>,
     analysis_arrows: Vec<crate::draw_board::Arrow>,
     panel: GamePanel,
@@ -151,6 +154,7 @@ impl EditGameView {
             bounds: Rc::new(RefCell::new(None)),
             scroll_fix: Rc::new(Cell::new(PendingScroll::None)),
             analysis_panel: None,
+            explorer_panel: None,
             eval_bar: None,
             analysis_arrows: Vec::new(),
             panel: GamePanel::Moves,

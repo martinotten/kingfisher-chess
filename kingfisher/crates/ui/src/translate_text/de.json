@@ -1280,5 +1280,13 @@
   "explore.column.move": "Zug",
   "explore.move.rating": "Ø {rating}",
   "manage.import.error.invalid_target": "Der Datenbankpfad ist ungültig.",
-  "manage.import.error.source_unreadable": "Eine Quelldatei konnte nicht gelesen werden."
+  "manage.import.error.source_unreadable": "Eine Quelldatei konnte nicht gelesen werden.",
+  "edit.panel.explorer": "Explorer",
+  "edit.command.show_explorer": "Explorer anzeigen",
+  "page.databases": "Datenbanken",
+  "find.back": "Zurück",
+  "close.database.title": "Beenden, während eine Datenbank-Aufgabe läuft?",
+  "close.database.message": "Ein Import, Export oder die Erstellung einer Datenbank läuft noch.",
+  "close.database.stop": "Abbrechen und beenden",
+  "manage.import.no_database": "Wähle vor dem Import eine Datenbank aus."
 }

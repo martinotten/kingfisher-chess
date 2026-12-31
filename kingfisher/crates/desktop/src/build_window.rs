@@ -7,14 +7,27 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use kingfisher_app::allow_network::NetworkPermission;
+use kingfisher_app::browse_databases::DatabaseCatalogPort;
 use kingfisher_app::browse_files::{self, FileShelf};
+use kingfisher_app::create_database::CreateDatabasePort;
+use kingfisher_app::explore_position::ExplorePositionPort;
+use kingfisher_app::export_games::{ExportGamesPort, ExportTargetPort};
+use kingfisher_app::find_games::FindGamesPort;
+use kingfisher_app::import_games::ImportGamesPort;
 use kingfisher_app::install_engine::{EngineCatalogue, EngineHttp, EngineTarget};
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore};
 use kingfisher_app::run_engine::EngineLauncher;
 use kingfisher_app::save_game::SaveService;
+use kingfisher_duckdb::browse_databases::DuckDbCatalog;
+use kingfisher_duckdb::create_database::DuckDbCreator;
+use kingfisher_duckdb::explore_position::DuckDbExplorer;
+use kingfisher_duckdb::export_games::DuckDbExporter;
+use kingfisher_duckdb::find_games::DuckDbFinder;
+use kingfisher_duckdb::import_games::DuckDbImporter;
 use kingfisher_engine::run_engine::UciEngineLauncher;
 use kingfisher_files::browse_files::DiskShelf;
 use kingfisher_files::create_profile_dir::create_profile_dir;
+use kingfisher_files::export_games::FileExportTarget;
 use kingfisher_files::open_game::FileGameReader;
 use kingfisher_files::remember_choice::{self, StoreNotice};
 use kingfisher_files::restore_session::FileSessionPort;
@@ -22,8 +35,8 @@ use kingfisher_files::save_game::FileSavePort;
 use kingfisher_network::allow_network::HttpClient;
 use kingfisher_network::install_engine::EngineClient;
 use kingfisher_ui::open_window::{
-    AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, Services,
-    StartupProblem, WorkspacePorts,
+    AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
+    Services, StartupProblem, WorkspacePorts,
 };
 use tokio::runtime::Handle;
 
@@ -56,6 +69,12 @@ fn build_services_with_downloads(
     let mut problems = Vec::new();
     if create_profile_dir(&data_dir).is_err() {
         problems.push(StartupProblem::DataFolderUnavailable(data_dir.clone()));
+    }
+    let database_folder = data_dir.join("databases");
+    if create_profile_dir(&database_folder).is_err() {
+        problems.push(StartupProblem::DataFolderUnavailable(
+            database_folder.clone(),
+        ));
     }
     let choices = open_choices(&data_dir, &mut problems);
     let (permission, _) = NetworkPermission::load(choices.as_ref());
@@ -91,6 +110,16 @@ fn build_services_with_downloads(
             shelf,
             opener: Arc::new(DiskShelves),
             root: file_root,
+        },
+        databases: DatabasePorts {
+            catalog: Arc::new(DuckDbCatalog::new()),
+            create: Arc::new(DuckDbCreator::new()),
+            import: Arc::new(DuckDbImporter::new()),
+            export: Arc::new(DuckDbExporter::new()),
+            export_target: Arc::new(FileExportTarget::new()),
+            find: Arc::new(DuckDbFinder::new()),
+            explore: Arc::new(DuckDbExplorer::new()),
+            folder: database_folder,
         },
         workspace: WorkspacePorts {
             choices,
