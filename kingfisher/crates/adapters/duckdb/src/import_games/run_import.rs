@@ -1,6 +1,6 @@
 //! The DuckDB implementation of the import games port.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use duckdb::Connection;
 use kingfisher_app::import_games::{
@@ -69,7 +69,10 @@ fn run_sources(
 ) -> Result<ImportSummary, ImportGamesError> {
     let mut writer = BatchWriter::new(connection, &request.database)?;
     let mut state = RunState {
-        stats: ImportStats::default(),
+        stats: ImportStats {
+            bytes_total: total_bytes(&request.sources),
+            ..ImportStats::default()
+        },
         bytes_done: 0,
         cancel,
         on_event,
@@ -100,6 +103,14 @@ fn run_sources(
         skipped_games: state.stats.skipped_games,
         damaged_games: state.stats.damaged_games,
     })
+}
+
+fn total_bytes(sources: &[PathBuf]) -> u64 {
+    sources
+        .iter()
+        .filter_map(|source| std::fs::metadata(source).ok())
+        .map(|metadata| metadata.len())
+        .sum()
 }
 
 struct RunState<'a> {

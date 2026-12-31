@@ -223,6 +223,7 @@ impl ImportGamesPort for FakeDatabases {
         let total: u64 = job.request.sources.len() as u64 + 1;
         (job.on_event)(ImportEvent::Progress(ImportProgress {
             bytes_read: total,
+            bytes_total: total,
             games: total,
             damaged_games: 0,
             phase: ImportPhase::Reading,

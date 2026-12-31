@@ -26,6 +26,8 @@ pub enum ImportPhase {
 pub struct ImportProgress {
     /// Source bytes read so far.
     pub bytes_read: u64,
+    /// Bytes of all sources together.
+    pub bytes_total: u64,
     /// Games stored so far.
     pub games: u64,
     /// Damaged games seen so far.

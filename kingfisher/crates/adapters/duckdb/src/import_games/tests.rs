@@ -488,6 +488,33 @@ fn the_schema_has_no_primary_key_and_no_art_index() {
 }
 
 #[test]
+fn progress_counts_the_bytes_of_all_sources_from_the_first_report() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("games.duckdb");
+    create_database(&db);
+    let texts = [
+        "[White \"A\"]\n\n1. e4 *\n",
+        "[White \"Long\"]\n\n1. d4 *\n",
+    ];
+    let sources = [
+        source(dir.path(), "a.pgn", texts[0]),
+        source(dir.path(), "b.pgn", texts[1]),
+    ];
+    let mut events = Vec::new();
+    import(&db, &sources, &Cancel::new(), &mut events).unwrap();
+    let total = (texts[0].len() + texts[1].len()) as u64;
+    let seen: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ImportEvent::Progress(progress) => Some((progress.bytes_read, progress.bytes_total)),
+            ImportEvent::Damaged(_) => None,
+        })
+        .collect();
+    assert_eq!(seen.first(), Some(&(texts[0].len() as u64, total)));
+    assert_eq!(seen.last(), Some(&(total, total)));
+}
+
+#[test]
 fn repeated_imports_do_not_duplicate_games_and_identical_source_games_count_once() {
     let dir = tempdir().unwrap();
     let db = dir.path().join("dedup.duckdb");

@@ -152,8 +152,7 @@ impl ImportGamesView {
         } else {
             0.0
         };
-        let total_bytes = self.state.total_bytes();
-        let remaining = remaining_time(total_bytes, progress, elapsed, rate);
+        let remaining = remaining_time(progress, elapsed);
         let mut details = progress_text(language, progress, rate);
         if let Some(remaining) = remaining {
             details = format!(
@@ -165,13 +164,11 @@ impl ImportGamesView {
                 )
             );
         }
-        let fraction = total_bytes.map_or(0.0, |total| {
-            if total > 0 {
-                progress.bytes_read as f32 / total as f32
-            } else {
-                0.0
-            }
-        });
+        let fraction = if progress.bytes_total > 0 {
+            progress.bytes_read as f32 / progress.bytes_total as f32
+        } else {
+            0.0
+        };
         (details, fraction)
     }
 }
@@ -194,19 +191,13 @@ impl Render for ImportGamesView {
     }
 }
 
-fn remaining_time(
-    total: Option<u64>,
-    progress: ImportProgress,
-    elapsed: f64,
-    rate: f64,
-) -> Option<Duration> {
-    let total = total?;
-    if progress.bytes_read >= total || rate <= 0.0 {
+fn remaining_time(progress: ImportProgress, elapsed: f64) -> Option<Duration> {
+    let unread = progress.bytes_total.saturating_sub(progress.bytes_read);
+    if unread == 0 || progress.bytes_read == 0 || elapsed <= 0.0 {
         return None;
     }
-    let bytes_per_sec = progress.bytes_read as f64 / elapsed;
-    (bytes_per_sec > 0.0)
-        .then(|| Duration::from_secs_f64((total - progress.bytes_read) as f64 / bytes_per_sec))
+    let seconds = unread as f64 * elapsed / progress.bytes_read as f64;
+    Some(Duration::from_secs_f64(seconds))
 }
 
 fn progress_text(language: Language, progress: ImportProgress, rate: f64) -> String {

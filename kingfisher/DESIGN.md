@@ -106,7 +106,7 @@ impl Editor {
 | `analyse_position` | flow | Live analysis per tab, several engines and lines. |
 | `review_game` | flow | Whole-game report. |
 | `install_engine` | flow | Engine list, detection of options, catalogue download. |
-| `create_database`, `import_games`, `import_old_database`, `find_games`, `explore_position`, `compare_players`, `export_games`, `clean_database` | flows | Game databases. |
+| `create_database`, `import_games`, `find_games`, `explore_position`, `compare_players`, `export_games`, `clean_database` | flows | Game databases. |
 | `practice_openings` | flow | Repertoire training. |
 | `import_puzzles` | flow | A puzzle list becomes a puzzle database. |
 | `solve_puzzles` | flow | Puzzle databases and sessions. |
@@ -280,8 +280,8 @@ one opens read-only with a message, it is never rewritten.
 - Targets for 5 million puzzles: next puzzle < 50 ms, filter change < 200 ms, import < 90 s on five
   cores, memory < 500 MB. Puzzle databases of the old app are opened read-only without conversion.
 
-Old databases (SQLite and DuckDB with AIX encoded moves) are read by `import_old_database` only. It
-opens them read-only and writes a new file.
+Games enter a database only as PGN. Databases of En Croissant and of unreleased Kingfisher builds are
+not read; such a file is refused unchanged, and the message names the way over PGN.
 
 `write_atomically`: a file is completely old or completely new. Writes to a temporary file in the same
 folder, syncs, keeps the permissions, follows symbolic links, renames. A `FileStamp` (size, time,

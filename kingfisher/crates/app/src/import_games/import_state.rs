@@ -17,7 +17,6 @@ pub struct ImportGamesState {
     running: bool,
     generation: u64,
     started: Option<Instant>,
-    total_bytes: Option<u64>,
 }
 
 impl ImportGamesState {
@@ -66,11 +65,6 @@ impl ImportGamesState {
         self.started
     }
 
-    /// Total size in bytes of all readable sources, once an import began.
-    pub fn total_bytes(&self) -> Option<u64> {
-        self.total_bytes
-    }
-
     /// Time elapsed since the current import started.
     pub fn elapsed(&self, now: Instant) -> Duration {
         self.started.map_or(Duration::ZERO, |started| {
@@ -78,16 +72,10 @@ impl ImportGamesState {
         })
     }
 
-    /// Starts a fresh import state at the caller's time `now` with total source bytes.
-    pub fn begin(
-        &mut self,
-        request: ImportRequest,
-        now: Instant,
-        total_bytes: Option<u64>,
-    ) -> (u64, ImportRequest) {
+    /// Starts a fresh import state at the caller's time `now`.
+    pub fn begin(&mut self, request: ImportRequest, now: Instant) -> (u64, ImportRequest) {
         self.generation = self.generation.wrapping_add(1);
         self.started = Some(now);
-        self.total_bytes = total_bytes;
         self.request = Some(request.clone());
         self.progress = ImportProgress::default();
         self.damaged.clear();
@@ -157,13 +145,14 @@ mod tests {
     fn progress_damage_summary_and_stale_updates_are_handled() {
         let mut state = ImportGamesState::new();
         let started = Instant::now();
-        let (old, first) = state.begin(request(), started, None);
+        let (old, first) = state.begin(request(), started);
         assert_eq!(first, request());
-        let (new, _) = state.begin(request(), started, None);
+        let (new, _) = state.begin(request(), started);
         assert_ne!(old, new);
         assert!(!state.apply_update(old, ImportUpdate::Progress(ImportProgress::default())));
         let progress = ImportProgress {
             bytes_read: 12,
+            bytes_total: 24,
             games: 3,
             damaged_games: 1,
             phase: ImportPhase::Reading,
@@ -194,10 +183,10 @@ mod tests {
     #[test]
     fn cancel_and_failure_end_running_state() {
         let mut state = ImportGamesState::new();
-        let (generation, _) = state.begin(request(), Instant::now(), None);
+        let (generation, _) = state.begin(request(), Instant::now());
         assert!(state.cancelled(generation));
         assert!(!state.is_running());
-        let (generation, _) = state.begin(request(), Instant::now(), None);
+        let (generation, _) = state.begin(request(), Instant::now());
         assert!(state.apply_update(
             generation,
             ImportUpdate::Finished(Err(ImportGamesError::Cancelled))
@@ -213,7 +202,7 @@ mod tests {
         assert_eq!(state.progress(), ImportProgress::default());
         assert_eq!(state.generation(), 0);
         assert!(!state.cancelled(9));
-        let (generation, _) = state.begin(request(), Instant::now(), None);
+        let (generation, _) = state.begin(request(), Instant::now());
         assert_eq!(state.request(), Some(&request()));
         assert_eq!(state.generation(), generation);
         for game in 0..1_001_u64 {
@@ -231,22 +220,18 @@ mod tests {
     }
 
     #[test]
-    fn start_time_and_source_bytes_are_stored_in_the_state() {
+    fn elapsed_time_counts_from_the_start_of_the_import() {
         let mut state = ImportGamesState::new();
         let started = Instant::now();
-        let (generation, _) = state.begin(request(), started, Some(8));
+        let (generation, _) = state.begin(request(), started);
         assert_eq!(state.generation(), generation);
         assert_eq!(state.started(), Some(started));
-        assert_eq!(state.total_bytes(), Some(8));
         assert_eq!(
             state.elapsed(started + Duration::from_secs(2)),
             Duration::from_secs(2)
         );
-        let (_, _) = state.begin(request(), started, None);
-        assert_eq!(state.total_bytes(), None);
         let idle = ImportGamesState::new();
         assert_eq!(idle.started(), None);
-        assert_eq!(idle.total_bytes(), None);
         assert_eq!(idle.elapsed(started), Duration::ZERO);
     }
 }

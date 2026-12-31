@@ -70,6 +70,7 @@ async fn progress_damage_and_summary_arrive_in_order() {
         events: vec![
             ImportEvent::Progress(ImportProgress {
                 bytes_read: 10,
+                bytes_total: 20,
                 games: 2,
                 damaged_games: 1,
                 phase: ImportPhase::Reading,
@@ -85,6 +86,7 @@ async fn progress_damage_and_summary_arrive_in_order() {
         next(&mut updates).await,
         Some(ImportUpdate::Progress(ImportProgress {
             bytes_read: 10,
+            bytes_total: 20,
             games: 2,
             damaged_games: 1,
             phase: ImportPhase::Reading,

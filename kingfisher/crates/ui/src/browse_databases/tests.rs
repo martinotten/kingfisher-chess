@@ -488,16 +488,16 @@ async fn import_progress_cancel_damage_summary_and_error_render(cx: &mut TestApp
         database: PathBuf::from("/tmp/db/a.duckdb"),
         sources: Vec::new(),
     };
-    let (generation, _) =
-        fixture
-            .state
-            .borrow_mut()
-            .import
-            .begin(request, std::time::Instant::now(), None);
+    let (generation, _) = fixture
+        .state
+        .borrow_mut()
+        .import
+        .begin(request, std::time::Instant::now());
     fixture.state.borrow_mut().import.apply_update(
         generation,
         kingfisher_app::import_games::ImportUpdate::Progress(ImportProgress {
             bytes_read: 100,
+            bytes_total: 100,
             games: 10,
             damaged_games: 1,
             phase: ImportPhase::Reading,
@@ -550,7 +550,6 @@ async fn import_progress_cancel_damage_summary_and_error_render(cx: &mut TestApp
             sources: Vec::new(),
         },
         std::time::Instant::now(),
-        None,
     );
     failed.apply_update(
         generation,
@@ -825,7 +824,6 @@ async fn cancel_events_without_handler_are_ignored(cx: &mut TestAppContext) {
             sources: Vec::new(),
         },
         std::time::Instant::now(),
-        None,
     );
     *fixture.state.borrow_mut() = state;
     refresh(&fixture, visual);

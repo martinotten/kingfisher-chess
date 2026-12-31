@@ -72,6 +72,7 @@ async fn import_view_renders_running_summary_damage_cancel_and_error(cx: &mut Te
             Language::English,
             ImportProgress {
                 bytes_read: 1,
+                bytes_total: 2,
                 games: 2,
                 damaged_games: 0,
                 phase: ImportPhase::Sorting,
@@ -81,11 +82,12 @@ async fn import_view_renders_running_summary_damage_cancel_and_error(cx: &mut Te
         .contains("index")
     );
     let mut state = ImportGamesState::default();
-    let (generation, _) = state.begin(request(), Instant::now(), None);
+    let (generation, _) = state.begin(request(), Instant::now());
     state.apply_update(
         generation,
         ImportUpdate::Progress(ImportProgress {
             bytes_read: 100,
+            bytes_total: 10_000,
             games: 10,
             damaged_games: 1,
             phase: ImportPhase::Reading,
@@ -102,12 +104,12 @@ async fn import_view_renders_running_summary_damage_cancel_and_error(cx: &mut Te
             sources: vec![PathBuf::from("/tmp/a.pgn")],
         },
         started,
-        Some(10_000),
     );
     timed.apply_update(
         timed_generation,
         ImportUpdate::Progress(ImportProgress {
             bytes_read: 100,
+            bytes_total: 10_000,
             games: 10,
             damaged_games: 1,
             phase: ImportPhase::Reading,
@@ -153,7 +155,7 @@ async fn import_view_renders_running_summary_damage_cancel_and_error(cx: &mut Te
     draw(visual);
     assert!(visual.debug_bounds("manage-import-summary").is_some());
     let mut failed = ImportGamesState::default();
-    let (generation, _) = failed.begin(request(), Instant::now(), None);
+    let (generation, _) = failed.begin(request(), Instant::now());
     failed.apply_update(
         generation,
         ImportUpdate::Finished(Err(ImportGamesError::Cancelled)),
@@ -164,56 +166,50 @@ async fn import_view_renders_running_summary_damage_cancel_and_error(cx: &mut Te
     assert!(!view.read_with(visual, |view, _| view.state().is_running()));
 }
 
-#[test]
-fn import_remaining_time_and_duration_cover_branches() {
-    let progress = ImportProgress {
-        bytes_read: 100,
-        games: 2,
-        damaged_games: 0,
-        phase: ImportPhase::Sorting,
-    };
-    assert!(remaining_time(None, progress, 1.0, 2.0).is_none());
-    assert!(remaining_time(Some(100), progress, 1.0, 2.0).is_none());
-    assert!(remaining_time(Some(200), progress, 1.0, 0.0).is_none());
-    assert!(remaining_time(Some(200), progress, 1.0, 2.0).is_some());
-    assert!(format_duration(Language::English, Duration::from_secs(45)).contains("45"));
-    assert!(format_duration(Language::English, Duration::from_secs(125)).contains("2"));
-}
-
-#[test]
-fn rebuilt_import_view_reads_elapsed_and_total_bytes_from_state() {
-    let started = Instant::now() - Duration::from_secs(5);
-    let now = started + Duration::from_secs(5);
-    let mut state = ImportGamesState::default();
-    let request = ImportRequest {
-        database: PathBuf::from("/tmp/db/a.duckdb"),
-        sources: vec![PathBuf::from("/tmp/a.pgn")],
-    };
-    let (generation, _) = state.begin(request.clone(), started, Some(10_000));
-    let progress = ImportProgress {
-        bytes_read: 100,
+fn progress(bytes_read: u64, bytes_total: u64) -> ImportProgress {
+    ImportProgress {
+        bytes_read,
+        bytes_total,
         games: 50,
         damaged_games: 0,
         phase: ImportPhase::Reading,
+    }
+}
+
+#[test]
+fn the_remaining_time_follows_the_bytes_still_unread() {
+    let seconds = |read, total, elapsed| {
+        remaining_time(progress(read, total), elapsed).map(|time| time.as_secs())
     };
-    state.apply_update(generation, ImportUpdate::Progress(progress));
-    let mut first = ImportGamesView::new();
-    let mut rebuilt = ImportGamesView::new();
-    first.state = state.clone();
-    rebuilt.state = state;
-    let (first_details, first_fraction) = first.progress_details(Language::English, progress, now);
-    let (rebuilt_details, rebuilt_fraction) =
-        rebuilt.progress_details(Language::English, progress, now);
-    assert_eq!(first_details, rebuilt_details);
-    assert_eq!(first_fraction, rebuilt_fraction);
-    assert!(rebuilt_details.contains("10"), "{rebuilt_details}");
-    assert!(rebuilt_details.contains(" · "), "{rebuilt_details}");
-    assert!((rebuilt_fraction - 0.01).abs() < f32::EPSILON * 100.0);
-    let mut zero = ImportGamesState::default();
-    let (zero_generation, _) = zero.begin(request, started, Some(0));
-    zero.apply_update(zero_generation, ImportUpdate::Progress(progress));
-    let mut zero_view = ImportGamesView::new();
-    zero_view.state = zero;
-    let (_, zero_fraction) = zero_view.progress_details(Language::English, progress, now);
-    assert_eq!(zero_fraction, 0.0);
+    assert_eq!(seconds(100, 400, 5.0), Some(15));
+    assert_eq!(seconds(400, 400, 5.0), None, "everything is read");
+    assert_eq!(seconds(0, 400, 5.0), None, "nothing to measure yet");
+    assert_eq!(seconds(100, 400, 0.0), None, "no time has passed");
+    assert_eq!(seconds(100, 0, 5.0), None, "the size is unknown");
+}
+
+#[test]
+fn durations_are_shown_in_seconds_and_minutes() {
+    let shown = |seconds| format_duration(Language::English, Duration::from_secs(seconds));
+    assert_eq!(shown(45), "45 s");
+    assert_eq!(shown(125), "2 min 5 s");
+}
+
+#[test]
+fn the_progress_bar_shows_the_share_of_the_bytes_read() {
+    let started = Instant::now();
+    let mut view = ImportGamesView::new();
+    view.state.begin(request(), started);
+    let after = |read, total| {
+        view.progress_details(
+            Language::English,
+            progress(read, total),
+            started + Duration::from_secs(5),
+        )
+    };
+    let (details, fraction) = after(100, 400);
+    assert_eq!(fraction, 0.25);
+    assert!(details.contains("10 games/s"), "{details}");
+    assert!(details.ends_with("about 15 s left"), "{details}");
+    assert_eq!(after(100, 0).1, 0.0);
 }

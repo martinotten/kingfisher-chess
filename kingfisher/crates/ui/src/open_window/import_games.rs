@@ -63,7 +63,7 @@ impl Workspace {
         }
         let now = cx.background_executor().now();
         let request = ImportRequest { database, sources };
-        let (generation, request) = self.databases.browse.state.import.begin(request, now, None);
+        let (generation, request) = self.databases.browse.state.import.begin(request, now);
         let cancel = Cancel::new();
         self.databases.import.cancel = Some(cancel.clone());
         self.publish_databases(cx);

@@ -20,6 +20,7 @@ use crate::store_game::StoredGame;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ImportStats {
     pub(crate) bytes_read: u64,
+    pub(crate) bytes_total: u64,
     pub(crate) games: u64,
     pub(crate) skipped_games: u64,
     pub(crate) damaged_games: u64,
@@ -29,6 +30,7 @@ impl ImportStats {
     pub(crate) fn progress(self) -> ImportProgress {
         ImportProgress {
             bytes_read: self.bytes_read,
+            bytes_total: self.bytes_total,
             games: self.games,
             damaged_games: self.damaged_games,
             phase: kingfisher_app::import_games::ImportPhase::Reading,
