@@ -47,6 +47,15 @@ async fn a_person_keeps_a_game_from_a_link(cx: &mut TestAppContext) {
         let shown = program.accessibility();
         shown.contains("Anna – Ben") && shown.contains("Nf3")
     });
+    // The copied game can be pasted again as it was.
+    program.press("ctrl-k");
+    program.press("ctrl-shift-v");
+    program.wait_for("paste-game-text");
+    program.press("ctrl-v");
+    program.wait_until("the copied game", |program| {
+        program.accessibility().contains("1. e4 c5 2. Nf3 1-0")
+    });
+    program.press("escape");
     let file = folder.path().join("kept.pgn");
     program.press_save();
     program.choose_new_file(file.clone());

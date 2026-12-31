@@ -55,6 +55,12 @@ pub enum CommandId {
     Promote,
     /// Make the path to the selected move the main line.
     MakeMain,
+    /// Remove all arrows and marked squares of the selected position.
+    ClearShapes,
+    /// Copy the whole game as PGN.
+    CopyPgn,
+    /// Copy the shown position as FEN.
+    CopyFen,
     /// Open the move context menu.
     OpenMenu,
     /// Show the Moves side panel.
@@ -89,7 +95,7 @@ struct CommandSpec {
 }
 
 /// The one table of editor commands: name, default key, slug and glyph.
-const COMMAND_TABLE: [CommandSpec; 28] = [
+const COMMAND_TABLE: [CommandSpec; 31] = [
     CommandSpec {
         id: CommandId::Previous,
         slug: "previous",
@@ -252,6 +258,27 @@ const COMMAND_TABLE: [CommandSpec; 28] = [
         name: |language| tr!(language, "edit.command.make_main"),
     },
     CommandSpec {
+        id: CommandId::ClearShapes,
+        slug: "clear-shapes",
+        key: "L",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.clear_shapes"),
+    },
+    CommandSpec {
+        id: CommandId::CopyPgn,
+        slug: "copy-pgn",
+        key: "K",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.copy_pgn"),
+    },
+    CommandSpec {
+        id: CommandId::CopyFen,
+        slug: "copy-fen",
+        key: "Shift+K",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.copy_fen"),
+    },
+    CommandSpec {
         id: CommandId::OpenMenu,
         slug: "open-menu",
         key: "Shift+F10",
@@ -315,11 +342,23 @@ pub fn command_name(id: CommandId, language: Language) -> &'static str {
 /// The default key label of a command for the platform and language.
 pub fn command_key(id: CommandId, language: Language, is_mac: bool) -> String {
     let key = command_spec(id).map_or("", |spec| spec.key);
-    if matches!(id, CommandId::Undo | CommandId::Redo) {
+    if held_with_secondary(id) {
         shortcut_text(language, is_mac, key)
     } else {
         key.to_owned()
     }
+}
+
+/// Whether the key of a command is pressed together with Ctrl or Cmd.
+fn held_with_secondary(id: CommandId) -> bool {
+    matches!(
+        id,
+        CommandId::Undo
+            | CommandId::Redo
+            | CommandId::ClearShapes
+            | CommandId::CopyPgn
+            | CommandId::CopyFen
+    )
 }
 
 /// The stable slug used in element ids.

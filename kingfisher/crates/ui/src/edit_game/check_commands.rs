@@ -3,6 +3,7 @@
 use kingfisher_domain::game_tree::{GameTree, NodeId};
 
 use super::CommandId;
+use super::apply_shapes::node_shape_list;
 use super::capture_game::GameSnapshot;
 
 fn selected_node(tree: &GameTree, snapshot: &GameSnapshot) -> Option<NodeId> {
@@ -82,7 +83,12 @@ pub(super) fn command_enabled(id: CommandId, snapshot: Option<&GameSnapshot>) ->
         | CommandId::Glyph6 => selected_node(tree, snapshot).is_some(),
         CommandId::Promote => can_promote(tree, snapshot),
         CommandId::MakeMain => can_make_main(tree, snapshot),
-        CommandId::OpenMenu
+        CommandId::ClearShapes => tree
+            .node(selected)
+            .is_some_and(|node| !node_shape_list(node).is_empty()),
+        CommandId::CopyPgn
+        | CommandId::CopyFen
+        | CommandId::OpenMenu
         | CommandId::ShowMoves
         | CommandId::ShowExplorer
         | CommandId::ShowReport

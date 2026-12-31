@@ -572,6 +572,7 @@ rule = "One tree has exactly one PGN text."
 users = [
     "app::edit_game",
     "duckdb::store_game",
+    "ui::edit_game",
 ]
 
 [[shared]]

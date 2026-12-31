@@ -6,6 +6,7 @@ mod build_commands;
 mod build_notation_rows;
 mod capture_game;
 mod check_commands;
+mod copy_game;
 mod enter_comment;
 
 mod press_keys;

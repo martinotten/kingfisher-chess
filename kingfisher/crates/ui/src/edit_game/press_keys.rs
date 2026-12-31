@@ -7,14 +7,14 @@ use super::{CommandId, EditGameView};
 use crate::translate_text::Language;
 
 fn secondary_command(key: &str, shift: bool) -> Option<CommandId> {
-    if !key.eq_ignore_ascii_case("z") {
-        return None;
+    match (key.to_ascii_lowercase().as_str(), shift) {
+        ("z", false) => Some(CommandId::Undo),
+        ("z", true) => Some(CommandId::Redo),
+        ("l", false) => Some(CommandId::ClearShapes),
+        ("k", false) => Some(CommandId::CopyPgn),
+        ("k", true) => Some(CommandId::CopyFen),
+        _ => None,
     }
-    Some(if shift {
-        CommandId::Redo
-    } else {
-        CommandId::Undo
-    })
 }
 
 fn plain_command(key: &str, shift: bool) -> Option<CommandId> {
@@ -217,6 +217,9 @@ impl EditGameView {
             | CommandId::Glyph4
             | CommandId::Glyph5
             | CommandId::Glyph6 => self.execute_glyph(id, selected, cx),
+            CommandId::ClearShapes => self.clear_shapes(cx),
+            CommandId::CopyPgn => self.copy_pgn(cx),
+            CommandId::CopyFen => self.copy_fen(cx),
             CommandId::Flip => self.update_game(cx, |game| game.flip()),
             CommandId::Undo => self.execute_undo(false, cx),
             CommandId::Redo => self.execute_undo(true, cx),

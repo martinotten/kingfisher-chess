@@ -15,13 +15,15 @@ use shakmaty::san::SanPlus;
 
 use super::build_notation_rows::RowKind;
 use super::{
-    Command, CommandId, EditGameEvent, EditGameView, GameAccess, GameSnapshot, PendingScroll,
-    board_orientation,
+    Command, CommandId, ContextMenuRequest, EditGameEvent, EditGameView, GameAccess, GameSnapshot,
+    PendingScroll, board_orientation,
 };
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::draw_board::{BoardGeometry, Orientation as BoardOrientation, ShapeColor};
 use crate::enter_move::{Intent, Premove};
 use crate::translate_text::Language;
+
+mod copy_game;
 
 const GAME: &str = r#"[Event "Test"]
 [White "Garry Kasparov"]
@@ -1106,10 +1108,35 @@ async fn context_menu_keyboard_wraps_activates_and_ignores_unknown_keys(cx: &mut
     visual.simulate_keystrokes("shift-f10");
     visual.simulate_keystrokes("a");
     assert!(visual.debug_bounds("edit-context-menu").is_some());
-    visual.simulate_keystrokes("up");
+    // Going up from the first entry wraps to the last ones.
+    visual.simulate_keystrokes("up up up up");
     visual.simulate_keystrokes("space");
     assert!(visual.debug_bounds("edit-context-menu").is_none());
     assert!(glyph_present(&fixture, e4, 4));
+}
+
+#[gpui::test]
+async fn the_move_menu_stays_inside_the_window_wherever_it_opens(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let window = visual.update(|window, _| window.bounds().size);
+    for corner in [
+        point(px(10.0), px(10.0)),
+        point(window.width - px(4.0), window.height - px(4.0)),
+    ] {
+        fixture.view.update_in(visual, |view, window, cx| {
+            let request = ContextMenuRequest {
+                node: view.snapshot.as_ref().expect("game").selected,
+                x: f32::from(corner.x),
+                y: f32::from(corner.y),
+            };
+            view.open_context_menu(request, window, cx);
+        });
+        draw(visual);
+        let menu = visual.debug_bounds("edit-context-menu").expect("menu");
+        assert!(menu.top() >= px(0.0) && menu.left() >= px(0.0), "{menu:?}");
+        assert!(menu.bottom() <= window.height, "{menu:?} in {window:?}");
+        assert!(menu.right() <= window.width, "{menu:?} in {window:?}");
+    }
 }
 
 #[gpui::test]

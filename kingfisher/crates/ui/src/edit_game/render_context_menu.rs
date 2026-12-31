@@ -1,15 +1,15 @@
 //! The move context menu with mouse and keyboard activation.
 
 use gpui::{
-    Context, Div, KeyDownEvent, MouseButton, Role, SharedString, Stateful, Window, div, prelude::*,
-    px,
+    AnchoredPositionMode, Context, Div, KeyDownEvent, MouseButton, Role, SharedString, Stateful,
+    Window, anchored, div, point, prelude::*, px,
 };
 
 use super::{CommandId, ContextMenu, ContextMenuRequest, EditGameView};
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr};
 
-const MENU_ITEMS: [CommandId; 10] = [
+const MENU_ITEMS: [CommandId; 13] = [
     CommandId::Promote,
     CommandId::MakeMain,
     CommandId::Delete,
@@ -20,6 +20,9 @@ const MENU_ITEMS: [CommandId; 10] = [
     CommandId::Glyph4,
     CommandId::Glyph5,
     CommandId::Glyph6,
+    CommandId::ClearShapes,
+    CommandId::CopyPgn,
+    CommandId::CopyFen,
 ];
 
 #[derive(Clone, Copy)]
@@ -198,7 +201,7 @@ impl EditGameView {
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.activate_menu_item(index, window, cx);
             }))
-            .child(div().min_w_0().truncate().child(label))
+            .child(div().whitespace_nowrap().child(label))
             .when(!key.is_empty(), |item| {
                 let key_id = format!("edit-menu-key-{slug}");
                 item.child(
@@ -228,7 +231,8 @@ impl EditGameView {
                 self.render_menu_item(shape, cx)
             })
             .collect();
-        let menu_box = self.menu_box(menu, items, cx);
+        let theme = Theme::current(cx);
+        let menu_box = self.menu_box(items, cx);
         Some(
             div()
                 .id("edit-menu-layer")
@@ -251,26 +255,24 @@ impl EditGameView {
                         view.close_context_menu(window, cx);
                     }),
                 )
-                .child(menu_box),
+                .child(
+                    anchored()
+                        .position_mode(AnchoredPositionMode::Local)
+                        .position(point(px(menu.x), px(menu.y)))
+                        .snap_to_window_with_margin(px(theme.spacing.sm))
+                        .child(menu_box),
+                ),
         )
     }
 
-    fn menu_box(
-        &self,
-        menu: ContextMenu,
-        items: Vec<Stateful<Div>>,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn menu_box(&self, items: Vec<Stateful<Div>>, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
         div()
             .id("edit-context-menu")
             .debug_selector(|| "edit-context-menu".to_owned())
             .role(Role::Menu)
             .track_focus(&self.menu_focus)
-            .absolute()
-            .left(px(menu.x))
-            .top(px(menu.y))
-            .w(px(220.0))
+            .min_w(px(220.0))
             .flex()
             .flex_col()
             .gap(px(2.0))

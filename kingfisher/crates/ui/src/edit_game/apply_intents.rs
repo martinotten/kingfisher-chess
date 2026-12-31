@@ -2,8 +2,8 @@
 
 use gpui::{App, Context, WeakEntity, Window};
 use kingfisher_app::edit_game::PlayChoice;
-use kingfisher_domain::edit_tree::Edit;
-use kingfisher_domain::game_tree::Step;
+use kingfisher_domain::edit_tree::{Edit, Shape};
+use kingfisher_domain::game_tree::{NodeId, Step};
 use shakmaty::Move;
 
 use super::EditGameView;
@@ -101,10 +101,21 @@ impl EditGameView {
         };
         let mut shapes = node_shape_list(node);
         toggle_shape(&mut shapes, shape);
+        self.set_shapes(node_id, &shapes, cx);
+    }
+
+    /// Removes every arrow and marked square of the selected position.
+    pub(super) fn clear_shapes(&mut self, cx: &mut Context<Self>) {
+        if let Some(node) = self.snapshot.as_ref().map(|snapshot| snapshot.selected) {
+            self.set_shapes(node, &[], cx);
+        }
+    }
+
+    fn set_shapes(&mut self, node: NodeId, shapes: &[Shape], cx: &mut Context<Self>) {
         self.update_result(cx, |game| {
             game.apply(Edit::SetShapes {
-                node: node_id,
-                shapes: shapes.clone(),
+                node,
+                shapes: shapes.to_vec(),
             })
             .map(|_| ())
         });
