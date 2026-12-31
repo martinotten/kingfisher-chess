@@ -78,6 +78,8 @@ pub struct ReviewGameView {
     chart_focus: FocusHandle,
     chart_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     chart_hover: Option<usize>,
+    /// Whether the chart shows how likely each result is.
+    show_chances: bool,
     chart_dragging: bool,
     chart_drag_index: Option<usize>,
     /// Whether the start form covers an earlier report.
@@ -122,6 +124,7 @@ impl ReviewGameView {
             chart_focus: cx.focus_handle().tab_stop(true).tab_index(0),
             chart_bounds: Rc::new(RefCell::new(None)),
             chart_hover: None,
+            show_chances: false,
             chart_dragging: false,
             chart_drag_index: None,
             form_open: false,

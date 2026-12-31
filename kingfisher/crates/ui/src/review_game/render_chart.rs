@@ -10,10 +10,10 @@ use kingfisher_app::review_game::{GameReport, MoveReport};
 use kingfisher_domain::game_tree::NodeId;
 
 use super::ReviewGameView;
-use super::draw_chart::{CHART_HEIGHT, ChartGeometry, ChartScene, paint_chart};
+use super::draw_chart::{CHART_HEIGHT, Chances, ChartGeometry, ChartScene, paint_chart};
 use super::format_score::format_score;
 use super::read_state::ReviewGameState;
-use crate::apply_theme::Theme;
+use crate::apply_theme::{Checkbox, Theme};
 use crate::translate_text::{Language, tr, tr_args};
 
 fn move_label(index: usize, san: &str, side: shakmaty::Color) -> String {
@@ -24,9 +24,18 @@ fn move_label(index: usize, san: &str, side: shakmaty::Color) -> String {
     }
 }
 
-fn point_text(language: Language, report: &GameReport, index: usize) -> Option<String> {
+fn point_text(
+    language: Language,
+    report: &GameReport,
+    scene: &ChartScene,
+    index: usize,
+) -> Option<String> {
     let report_move: &MoveReport = report.moves.get(index)?;
     let label = move_label(index, &report_move.san, report_move.side);
+    let chances = scene.chances.as_ref().and_then(|all| *all.get(index)?);
+    if let Some(chances) = chances {
+        return Some(chances_text(language, &label, chances));
+    }
     let score = report.chart.points.get(index).and_then(|point| point.score);
     let score_text = format_score(language, score);
     Some(tr_args!(
@@ -35,6 +44,20 @@ fn point_text(language: Language, report: &GameReport, index: usize) -> Option<S
         "move" => label,
         "score" => score_text
     ))
+}
+
+/// The three shares in whole percent, which together make 100.
+fn chances_text(language: Language, label: &str, chances: Chances) -> String {
+    let white = (chances.white * 100.0).round();
+    let draw = ((chances.white + chances.draw) * 100.0).round() - white;
+    tr_args!(
+        language,
+        "review.chart.point_chances",
+        "move" => label,
+        "white" => format!("{white:.0}"),
+        "draw" => format!("{draw:.0}"),
+        "black" => format!("{:.0}", 100.0 - white - draw)
+    )
 }
 
 impl ReviewGameView {
@@ -57,7 +80,10 @@ impl ReviewGameView {
                 cx,
                 "review-chart-heading",
                 tr!(language, "review.chart.title"),
-            ));
+            ))
+            .when(report.chart.is_wdl_available(), |root| {
+                root.child(self.render_chances_choice(language, cx))
+            });
         if report.moves.is_empty() {
             return root.child(
                 div()
@@ -69,7 +95,10 @@ impl ReviewGameView {
                     .child(tr!(language, "review.chart.empty")),
             );
         }
-        let scene = ChartScene::from_report(report, state.selected_node, self.chart_hover);
+        let mut scene = ChartScene::from_report(report, state.selected_node, self.chart_hover);
+        if self.show_chances && report.chart.is_wdl_available() {
+            scene = scene.with_chances(report);
+        }
         let (aria, readout) = chart_text(language, report, &scene);
         root.child(chart_area(self, &scene, aria, cx)).child(
             div()
@@ -81,6 +110,20 @@ impl ReviewGameView {
                 .text_color(theme.palette.muted_text)
                 .child(readout),
         )
+    }
+
+    fn render_chances_choice(&self, language: Language, cx: &mut Context<Self>) -> Stateful<Div> {
+        let toggle = cx.listener(|view, shown: &bool, _, cx| {
+            view.show_chances = *shown;
+            cx.notify();
+        });
+        Checkbox::new(
+            "review-chart-chances",
+            tr!(language, "review.chart.chances"),
+            self.show_chances,
+        )
+        .on_toggle(move |shown, window, cx| toggle(&shown, window, cx))
+        .render(cx)
     }
 
     pub(super) fn on_chart_mouse_down(
@@ -218,12 +261,12 @@ pub(super) fn next_chart_index(key: &str, current: usize, count: usize) -> Optio
 fn chart_text(language: Language, report: &GameReport, scene: &ChartScene) -> (String, String) {
     let selected = scene.selected;
     let aria = selected
-        .and_then(|index| point_text(language, report, index))
+        .and_then(|index| point_text(language, report, scene, index))
         .unwrap_or_else(|| tr!(language, "review.chart.none").to_owned());
     let hover = scene.hover;
     let readout = hover
-        .and_then(|index| point_text(language, report, index))
-        .or_else(|| selected.and_then(|index| point_text(language, report, index)))
+        .and_then(|index| point_text(language, report, scene, index))
+        .or_else(|| selected.and_then(|index| point_text(language, report, scene, index)))
         .unwrap_or_else(|| tr!(language, "review.chart.hint").to_owned());
     (aria, readout)
 }

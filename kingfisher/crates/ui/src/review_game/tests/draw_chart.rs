@@ -1,3 +1,5 @@
+use kingfisher_domain::position_score::Wdl;
+
 use super::*;
 
 #[gpui::test]
@@ -232,6 +234,7 @@ fn chart_shapes_cover_runs_gaps_marks_phases_and_lines() {
         phases: vec![3],
         selected: Some(2),
         hover: Some(4),
+        chances: None,
     };
     let shapes = chart_shapes(&scene, ChartGeometry::new(112.0), origin);
     assert_eq!(
@@ -310,6 +313,7 @@ fn chart_shapes_handle_single_points_phase_spacing_and_narrow_widths() {
         phases: Vec::new(),
         selected: None,
         hover: None,
+        chances: None,
     };
     let shapes = chart_shapes(&single, ChartGeometry::new(112.0), origin);
     assert_eq!(
@@ -361,6 +365,7 @@ fn chart_shapes_handle_single_points_phase_spacing_and_narrow_widths() {
         phases: vec![0],
         selected: None,
         hover: None,
+        chances: None,
     };
     let narrow_shapes = chart_shapes(&narrow, ChartGeometry::new(60.0), origin);
     assert!(
@@ -383,6 +388,7 @@ fn phase_markers_use_exact_width_and_gap_boundaries() {
         phases: vec![0, 1],
         selected: None,
         hover: None,
+        chances: None,
     };
     // Geometry width 72 gives plot_w == PHASE_MIN_WIDTH (60).
     let at_min_width = ChartGeometry::new(72.0);
@@ -469,4 +475,122 @@ fn chart_scene_filters_phases_hover_and_finds_the_selected_move() {
     assert_eq!(empty_scene.len(), 0);
     assert_eq!(empty_scene.selected, None);
     assert_eq!(empty_scene.hover, None);
+}
+
+#[test]
+fn chances_are_stacked_areas_with_gaps_and_a_column_for_a_single_move() {
+    let origin = point(px(10.0), px(20.0));
+    let p = |x: f32, y: f32| point(px(10.0 + x), px(20.0 + y));
+    let chances = |white, draw| Some(Chances { white, draw });
+    let scene = ChartScene {
+        samples: vec![
+            ChartSample {
+                y: Some(0.5),
+                quality: Some(MoveQuality::Blunder),
+            };
+            6
+        ],
+        phases: vec![2],
+        selected: None,
+        hover: None,
+        chances: Some(vec![
+            chances(0.5, 0.25),
+            chances(0.0, 0.5),
+            None,
+            None,
+            chances(1.0, 0.0),
+            None,
+        ]),
+    };
+    let shapes = chart_shapes(&scene, ChartGeometry::new(112.0), origin);
+    let fill = |points: Vec<Point<Pixels>>, ink| ChartShape::Fill { points, ink };
+    assert_eq!(
+        shapes,
+        vec![
+            fill(
+                vec![p(6.0, 56.0), p(26.0, 102.0), p(26.0, 102.0), p(6.0, 102.0)],
+                ChartInk::White
+            ),
+            fill(
+                vec![p(6.0, 33.0), p(26.0, 56.0), p(26.0, 102.0), p(6.0, 56.0)],
+                ChartInk::Draw
+            ),
+            fill(
+                vec![p(6.0, 10.0), p(26.0, 10.0), p(26.0, 56.0), p(6.0, 33.0)],
+                ChartInk::Black
+            ),
+            fill(
+                vec![p(84.0, 10.0), p(88.0, 10.0), p(88.0, 102.0), p(84.0, 102.0)],
+                ChartInk::White
+            ),
+            fill(
+                vec![p(84.0, 10.0), p(88.0, 10.0), p(88.0, 10.0), p(84.0, 10.0)],
+                ChartInk::Draw
+            ),
+            fill(
+                vec![p(84.0, 10.0), p(88.0, 10.0), p(88.0, 10.0), p(84.0, 10.0)],
+                ChartInk::Black
+            ),
+            ChartShape::Dashed {
+                points: vec![p(46.0, 10.0), p(46.0, 102.0)],
+                ink: ChartInk::Border,
+            },
+            ChartShape::Stroke {
+                points: vec![p(6.0, 56.0), p(106.0, 56.0)],
+                width: 1.0,
+                ink: ChartInk::Border,
+            },
+        ]
+    );
+}
+
+fn reviewed(snapshot: ReviewSnapshot) -> ReviewGameState {
+    let first = snapshot.report.as_ref().expect("report").moves[0].node;
+    ReviewGameState {
+        snapshot,
+        settings: ReviewSettings {
+            engine: Some(EngineId::new("sf")),
+            limit: ReviewLimit::default(),
+            options: ReviewOptions::default(),
+        },
+        engines: vec![ReviewEngineChoice::new(EngineId::new("sf"), "Stockfish 17")],
+        selected_node: first,
+        game_revision: Revision::from(0),
+        has_moves: true,
+    }
+}
+
+#[gpui::test]
+async fn the_chart_can_show_how_likely_each_result_is(cx: &mut TestAppContext) {
+    let mut snapshot = small_report();
+    let report = snapshot.report.as_mut().expect("report");
+    report.chart.points[0].wdl = Some(Wdl {
+        win: 335,
+        draw: 335,
+        loss: 330,
+    });
+    let (_fixture, visual) = open(cx, Some(reviewed(snapshot)));
+    let tree = a11y(visual);
+    assert!(tree.contains("Move 1. e4, evaluation"), "{tree}");
+    let toggle = visual
+        .debug_bounds("review-chart-chances")
+        .expect("choice of the chart");
+    visual.simulate_click(toggle.center(), Modifiers::none());
+    visual.run_until_parked();
+    let tree = a11y(visual);
+    let shown = "Move 1. e4: White 34 %, draw 33 %, Black 33 %";
+    assert!(tree.contains(shown), "{tree}");
+    // A move without chances still tells its evaluation.
+    let second = chart_point(visual, 1, 4);
+    visual.simulate_mouse_move(second, None, Modifiers::none());
+    visual.run_until_parked();
+    assert!(a11y(visual).contains("Move 1... e5, evaluation"));
+}
+
+#[gpui::test]
+async fn an_engine_without_chances_offers_no_choice(cx: &mut TestAppContext) {
+    let (_fixture, visual) = open(cx, Some(reviewed(small_report())));
+    draw(visual);
+    assert!(visual.debug_bounds("review-chart").is_some());
+    assert!(visual.debug_bounds("review-chart-chances").is_none());
 }

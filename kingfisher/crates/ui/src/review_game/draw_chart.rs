@@ -7,8 +7,10 @@ use kingfisher_domain::rate_moves::MoveQuality;
 
 use crate::apply_theme::Theme;
 
+mod build_chances;
 mod build_shapes;
 
+pub(super) use self::build_chances::Chances;
 pub(super) use self::build_shapes::{ChartInk, ChartShape, chart_shapes};
 
 pub(super) const CHART_HEIGHT: f32 = 112.0;
@@ -27,6 +29,8 @@ pub(super) struct ChartScene {
     pub(super) phases: Vec<usize>,
     pub(super) selected: Option<usize>,
     pub(super) hover: Option<usize>,
+    /// How likely each result is after each move, shown instead of the evaluation.
+    pub(super) chances: Option<Vec<Option<Chances>>>,
 }
 
 impl ChartScene {
@@ -72,7 +76,15 @@ impl ChartScene {
             phases,
             selected,
             hover,
+            chances: None,
         }
+    }
+
+    /// Shows how likely each result is instead of the evaluation.
+    pub(super) fn with_chances(mut self, report: &GameReport) -> Self {
+        let points = report.chart.points.iter();
+        self.chances = Some(points.map(|point| Chances::of(point.wdl?)).collect());
+        self
     }
 
     pub(super) fn len(&self) -> usize {
@@ -147,6 +159,9 @@ fn ink_color(theme: Theme, ink: ChartInk) -> gpui::Rgba {
         ChartInk::Hover => theme.palette.muted_text.opacity(0.65),
         ChartInk::Danger => theme.palette.danger,
         ChartInk::Yellow => theme.palette.shape_yellow,
+        ChartInk::White => theme.palette.result_white,
+        ChartInk::Draw => theme.palette.result_draw,
+        ChartInk::Black => theme.palette.result_black,
     }
 }
 

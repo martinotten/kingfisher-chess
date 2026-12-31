@@ -31,7 +31,7 @@ use shakmaty::{Chess, Color, Position};
 
 use super::build_commands::{CommandId, build_commands};
 use super::draw_chart::{
-    ChartGeometry, ChartInk, ChartSample, ChartScene, ChartShape, chart_shapes,
+    Chances, ChartGeometry, ChartInk, ChartSample, ChartScene, ChartShape, chart_shapes,
 };
 use super::format_score::{format_accuracy, format_loss, format_score, phase_name};
 use super::read_limit::parse_limit;

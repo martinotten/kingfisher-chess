@@ -3,15 +3,16 @@
 use gpui::{Pixels, Point, point, px};
 use kingfisher_domain::rate_moves::MoveQuality;
 
+use super::build_chances::push_chances;
 use super::{ChartGeometry, ChartScene};
 
 const PHASE_MIN_WIDTH: f32 = 60.0;
 const PHASE_GAP: f32 = 8.0;
 
 #[derive(Clone, Copy)]
-struct ChartFrame {
-    geometry: ChartGeometry,
-    origin: Point<Pixels>,
+pub(super) struct ChartFrame {
+    pub(super) geometry: ChartGeometry,
+    pub(super) origin: Point<Pixels>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +23,9 @@ pub(crate) enum ChartInk {
     Hover,
     Danger,
     Yellow,
+    White,
+    Draw,
+    Black,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,7 +50,7 @@ pub(crate) enum ChartShape {
     },
 }
 
-fn absolute(origin: Point<Pixels>, x: f32, y: f32) -> Point<Pixels> {
+pub(super) fn absolute(origin: Point<Pixels>, x: f32, y: f32) -> Point<Pixels> {
     point(origin.x + px(x), origin.y + px(y))
 }
 
@@ -57,9 +61,14 @@ pub(crate) fn chart_shapes(
 ) -> Vec<ChartShape> {
     let frame = ChartFrame { geometry, origin };
     let mut shapes = Vec::new();
-    push_phases(&mut shapes, scene, frame);
-    push_runs(&mut shapes, scene, frame);
-    push_marks(&mut shapes, scene, frame);
+    if let Some(chances) = &scene.chances {
+        push_chances(&mut shapes, chances, frame);
+        push_phases(&mut shapes, scene, frame);
+    } else {
+        push_phases(&mut shapes, scene, frame);
+        push_runs(&mut shapes, scene, frame);
+        push_marks(&mut shapes, scene, frame);
+    }
     push_lines(&mut shapes, scene, frame);
     shapes
 }
