@@ -47,10 +47,10 @@ fn wait_for_engine_reply(program: &mut Program<'_>) {
     });
 }
 
-fn wait_for_session_pgn(program: &mut Program<'_>, profile: &Path) {
-    program.wait_until("the played move in the session", |_| {
+fn wait_for_both_moves_in_the_session(program: &mut Program<'_>, profile: &Path) {
+    program.wait_until("both moves in the session", |_| {
         std::fs::read_to_string(profile.join("tabs.json"))
-            .map(|text| text.contains("play_engine") && text.contains("e4"))
+            .map(|text| text.contains("1. e4 {[%clk") && text.contains("]} a6 {[%clk"))
             .unwrap_or(false)
     });
 }
@@ -152,17 +152,14 @@ async fn a_crash_restores_played_moves_as_an_ordinary_unsaved_game_tab(cx: &mut 
     program.click_board_square("e4");
     program.wait_for("play-move-0");
     wait_for_engine_reply(&mut program);
-    wait_for_session_pgn(&mut program, profile.path());
+    wait_for_both_moves_in_the_session(&mut program, profile.path());
     program.crash();
 
     let mut program = Program::start(cx, profile.path(), &[]).await;
     program.wait_for("edit-game-view");
     let tree = program.accessibility();
     assert!(tree.contains("e4"), "{tree}");
-    assert!(
-        tree.contains("e5") || tree.contains("a6") || tree.contains("a5"),
-        "{tree}"
-    );
+    assert!(tree.contains("a6"), "{tree}");
     program.press("ctrl-w");
     program.wait_for("dialog-choice-discard");
     program.click("dialog-choice-discard");

@@ -12,6 +12,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.init_done {
+            return;
+        }
         let key = event.keystroke.key.as_str();
         if self.dialogs.dialog.is_some() {
             if key == "escape" {

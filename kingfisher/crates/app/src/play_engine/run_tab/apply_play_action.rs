@@ -149,49 +149,30 @@ impl PlayTab {
         else {
             return Ok(());
         };
-        match action {
-            PlayAction::PlayMove(mv) => {
-                game.make_move(*mv, now)?;
+        let _ = match action {
+            PlayAction::PlayMove(mv) => game.make_move(*mv, now)?,
+            PlayAction::QueuePremove(uci) => game.set_premove(*uci)?,
+            PlayAction::CancelPremove => game.cancel_premove()?,
+            PlayAction::TakeBack => game.take_back(Takeback::Last, now)?,
+            PlayAction::Resign => game.resign_now(now)?,
+            PlayAction::Abort => game.abort(now)?,
+            PlayAction::OfferDraw => game.offer_draw_now(now)?,
+            PlayAction::AcceptDraw => game.accept_draw_now(now)?,
+            PlayAction::ClaimDraw => game.claim_draw_now(now)?,
+            PlayAction::ResolveFailure(choice) => game.resolve_engine_failure(*choice, now)?,
+            PlayAction::Tick
+                if !matches!(game.state(), GameState::SettingUp | GameState::Over(_)) =>
+            {
+                game.tick(now)?
             }
-            PlayAction::QueuePremove(uci) => {
-                game.set_premove(*uci)?;
-            }
-            PlayAction::CancelPremove => {
-                game.cancel_premove()?;
-            }
-            PlayAction::TakeBack => {
-                game.take_back(Takeback::Last, now)?;
-            }
-            PlayAction::Resign => {
-                game.resign_now(now)?;
-            }
-            PlayAction::Abort => {
-                game.abort(now)?;
-            }
-            PlayAction::OfferDraw => {
-                game.offer_draw_now(now)?;
-            }
-            PlayAction::AcceptDraw => {
-                game.accept_draw_now(now)?;
-            }
-            PlayAction::ClaimDraw => {
-                game.claim_draw_now(now)?;
-            }
-            PlayAction::ResolveFailure(choice) => {
-                game.resolve_engine_failure(*choice, now)?;
-            }
-            PlayAction::Tick => {
-                if !matches!(game.state(), GameState::SettingUp | GameState::Over(_)) {
-                    game.tick(now)?;
-                }
-            }
-            PlayAction::EditSetup(_)
+            PlayAction::Tick
+            | PlayAction::EditSetup(_)
             | PlayAction::StartGame
             | PlayAction::CancelStart
             | PlayAction::Flip
             | PlayAction::Analyse
-            | PlayAction::PlayAgain => {}
-        }
+            | PlayAction::PlayAgain => Default::default(),
+        };
         refresh_content(game.as_ref(), content, revision);
         Ok(())
     }

@@ -1,6 +1,7 @@
 //! Play activity wiring through the real window, workspace and PlayGame.
 
 #![allow(
+    clippy::cognitive_complexity,
     clippy::expect_used,
     clippy::too_many_lines,
     reason = "desktop window tests script an engine and exercise complete play journeys"
@@ -116,7 +117,7 @@ impl EngineLauncher for ScriptedLauncher {
         let closed = Arc::clone(&self.closed);
         Box::pin(async move {
             if let Some(gate) = gate {
-                let _ = gate.await;
+                gate.await.unwrap_or(());
             }
             Ok(Box::new(ScriptedSession {
                 description: EngineDescription {
@@ -182,7 +183,7 @@ impl PlayRuntime for TestPlay {
                 && result.is_ok()
             {
                 hold.ready.store(true, Ordering::SeqCst);
-                let _ = hold.release.await;
+                hold.release.await.unwrap_or(());
             }
             result
         })

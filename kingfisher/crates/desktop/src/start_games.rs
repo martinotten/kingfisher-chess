@@ -256,8 +256,13 @@ mod tests {
             &kingfisher_app::play_engine::GameState::SettingUp
         );
         assert_eq!(
-            started.game.snapshot(Timestamp(2_000), false).white_clock,
-            None
+            started
+                .game
+                .snapshot(Timestamp(5_000), false)
+                .white_clock
+                .as_ref()
+                .map(|clock| clock.remaining),
+            Some(kingfisher_app::play_engine::Millis(60_000))
         );
         started.game.begin(Timestamp(2_000)).expect("clock begins");
         let shown = started.game.snapshot(Timestamp(2_000), false);

@@ -39,8 +39,8 @@ use crate::report_problem::Problem;
 use crate::save_game::DecisionDialogView;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Render,
-    SharedString, Subscription, Task, TitlebarOptions, Window, WindowHandle, WindowOptions,
-    prelude::*, px, size,
+    SharedString, Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowHandle,
+    WindowOptions, prelude::*, px, size,
 };
 use kingfisher_app::arrange_tabs::{Page, Pages, TabId, Tabs};
 use kingfisher_app::browse_files::FilesSession;
@@ -239,7 +239,6 @@ pub async fn open_window(
 ) -> Result<WindowHandle<Workspace>, OpenWindowError> {
     let remembered = kingfisher_app::remember_window::load(services.workspace.choices.as_ref()).0;
     let (bounds, maximized) = cx.update(|cx| {
-        apply_theme(cx, ThemeSettings::default(), false);
         let fallback = Bounds::centered(None, size(px(DEFAULT_WIDTH), px(DEFAULT_HEIGHT)), cx);
         let screens = resolve_window::screens(cx);
         resolve_window::resolve(remembered, &screens, fallback)
@@ -254,6 +253,11 @@ pub async fn open_window(
         ..Default::default()
     });
     let opening = cx.open_window(options, |window, cx| {
+        apply_theme(
+            cx,
+            ThemeSettings::default(),
+            window.appearance() == WindowAppearance::Dark,
+        );
         let workspace = cx.new(|cx| Workspace::new(cx, services));
         let window_handle = window.window_handle();
         workspace.update(cx, |workspace, cx| {

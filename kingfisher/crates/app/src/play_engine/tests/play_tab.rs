@@ -1,8 +1,6 @@
 //! Tests for play tab.
 
 use super::*;
-use crate::edit_game::Orientation;
-use crate::restore_session::ActivityGame;
 
 #[test]
 fn play_tab_defaults_to_first_engine_or_two_people_without_engines() {
@@ -702,19 +700,8 @@ async fn finished_game_is_handed_over_before_rematch_and_running_close_asks() {
     )
     .unwrap();
     let running = tab.unfinished_game().expect("running game has moves");
-    assert_eq!(running.orientation, Orientation::White);
-    assert!(running.pgn.contains("e4"), "{}", running.pgn);
     assert_eq!(tab.closing(), PlayClosing::AskRunning);
-    let ended = match tab.end() {
-        PlayClosing::HandOver(tree) => *tree,
-        other => panic!("expected handover, got {other:?}"),
-    };
-    let tags = ended.tags();
-    let white = tags
-        .iter()
-        .find(|tag| tag.name == "White")
-        .map(|tag| tag.value.as_str());
-    assert_eq!(white, Some("Alice"));
+    assert_eq!(tab.end(), PlayClosing::HandOver(Box::new(running.clone())));
     tab.apply(
         &PlayAction::PlayMove(move_at(
             "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
@@ -726,15 +713,15 @@ async fn finished_game_is_handed_over_before_rematch_and_running_close_asks() {
     .unwrap();
     tab.apply(&PlayAction::Resign, Timestamp(3_000), "2026.12.30")
         .unwrap();
+    assert_eq!(
+        tab.closing(),
+        PlayClosing::HandOver(Box::new(tab.unfinished_game().unwrap()))
+    );
+    assert_eq!(tab.end(), tab.closing());
     let tree = match tab.closing() {
         PlayClosing::HandOver(tree) => *tree,
         other => panic!("expected handover, got {other:?}"),
     };
-    assert_eq!(
-        tab.unfinished_game(),
-        Some(ActivityGame::from_tree(tree.clone(), Orientation::White))
-    );
-    assert_eq!(tab.end(), tab.closing());
     let tags = tree.tags();
     let tag = |name: &str| {
         tags.iter()
@@ -959,17 +946,17 @@ async fn finishing_a_prepared_start_begins_the_clock_when_the_game_is_shown() {
         later.white_clock.as_ref().map(|clock| clock.remaining),
         Some(Millis(59_000))
     );
-    assert_eq!(tab.orientation(), Orientation::White);
+    assert_eq!(tab.bottom_color(), Color::White);
     tab.apply(&PlayAction::Flip, Timestamp(3_500), "2026.12.30")
         .unwrap();
-    assert_eq!(tab.orientation(), Orientation::Black);
+    assert_eq!(tab.bottom_color(), Color::Black);
     tab.close().await;
 }
 
 #[tokio::test]
 async fn play_tab_analyse_hands_over_finished_game_and_returns_to_setup() {
     let mut tab = PlayTab::new(PlaySettings::default(), Vec::new());
-    assert_eq!(tab.orientation(), Orientation::White);
+    assert_eq!(tab.bottom_color(), Color::White);
     let expect = tab
         .apply(&PlayAction::Analyse, Timestamp(0), "2026.12.30")
         .unwrap();
@@ -1006,10 +993,7 @@ async fn play_tab_analyse_hands_over_finished_game_and_returns_to_setup() {
     assert!(running.hand_over.is_none());
     tab.apply(&PlayAction::Resign, Timestamp(300), "2026.12.30")
         .unwrap();
-    let tree = match tab.closing() {
-        PlayClosing::HandOver(tree) => *tree,
-        other => panic!("expected handover, got {other:?}"),
-    };
+    let tree = tab.unfinished_game().expect("finished game has moves");
     let effects = tab
         .apply(&PlayAction::Analyse, Timestamp(400), "2026.12.30")
         .unwrap();

@@ -6,6 +6,11 @@ use kingfisher_app::arrange_tabs::{ActivityKind, TabContent, TabId};
 use super::Workspace;
 use super::play_games::PlayActivity;
 
+struct NewActivity {
+    kind: ActivityKind,
+    initial: Option<String>,
+}
+
 impl Workspace {
     fn active_start_tab(&self) -> Option<TabId> {
         self.tabs.active().filter(|id| {
@@ -15,20 +20,14 @@ impl Workspace {
         })
     }
 
-    fn create_activity(
-        &mut self,
-        tab_id: TabId,
-        kind: ActivityKind,
-        initial: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
+    fn create_activity(&mut self, tab_id: TabId, activity: NewActivity, cx: &mut Context<Self>) {
         if self.activities.contains_key(&tab_id) {
             return;
         }
-        match kind {
+        match activity.kind {
             ActivityKind::PlayEngine => {
-                let activity = PlayActivity::open(tab_id, self, initial, cx);
-                self.activities.insert(tab_id, Box::new(activity));
+                let play = PlayActivity::open(tab_id, self, activity.initial, cx);
+                self.activities.insert(tab_id, Box::new(play));
             }
         }
     }
@@ -46,7 +45,14 @@ impl Workspace {
             _ => None,
         });
         if let Some(kind) = kind {
-            self.create_activity(tab_id, kind, None, cx);
+            self.create_activity(
+                tab_id,
+                NewActivity {
+                    kind,
+                    initial: None,
+                },
+                cx,
+            );
         }
     }
 
@@ -79,7 +85,7 @@ impl Workspace {
             }
             None => self.tabs.open_new(TabContent::Activity(kind)),
         };
-        self.create_activity(tab_id, kind, initial, cx);
+        self.create_activity(tab_id, NewActivity { kind, initial }, cx);
         self.reveal_activity(tab_id, cx);
     }
 

@@ -164,15 +164,21 @@ impl Workspace {
         let _ = self.try_quit(cx);
     }
 
+    /// Closing waits for running writes, and for the last session: quitting
+    /// before it is read would overwrite it with an empty one.
+    fn must_wait_to_close(&self) -> bool {
+        !self.init_done
+            || self.saving.any_saving()
+            || !self.saves.is_settled()
+            || !self.install_flow.save_settled()
+            || !self.files.save_settled()
+            || !self.files.changes_settled()
+    }
+
     pub(super) fn try_quit(&mut self, cx: &mut Context<Self>) -> bool {
         self.run_route(cx, |ws, cx| {
             ws.retry_failed_saves(cx);
-            if ws.saving.any_saving()
-                || !ws.saves.is_settled()
-                || !ws.install_flow.save_settled()
-                || !ws.files.save_settled()
-                || !ws.files.changes_settled()
-            {
+            if ws.must_wait_to_close() {
                 ws.dialogs.push_pending_close(PendingClose::Quit);
                 cx.notify();
                 return false;
@@ -303,14 +309,10 @@ impl Workspace {
 
     pub(super) fn drain_pending_closes(&mut self, cx: &mut Context<Self>) {
         self.continue_file_changes(cx);
-        if !self.dialogs.can_drain(
-            self.saving.any_saving()
-                || !self.saves.is_settled()
-                || !self.install_flow.save_settled()
-                || !self.files.save_settled()
-                || !self.files.changes_settled(),
-            self.chooser.is_some(),
-        ) {
+        if !self
+            .dialogs
+            .can_drain(self.must_wait_to_close(), self.chooser.is_some())
+        {
             return;
         }
         self.ask_waiting_question(cx);
@@ -325,13 +327,10 @@ impl Workspace {
                     return;
                 }
             }
-            if !self.dialogs.can_drain(
-                self.saving.any_saving()
-                    || !self.saves.is_settled()
-                    || !self.install_flow.save_settled()
-                    || !self.files.save_settled(),
-                self.chooser.is_some(),
-            ) {
+            if !self
+                .dialogs
+                .can_drain(self.must_wait_to_close(), self.chooser.is_some())
+            {
                 return;
             }
         }

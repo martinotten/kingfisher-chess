@@ -187,6 +187,7 @@ impl Workspace {
         if !paths.is_empty() {
             self.open_paths(paths, cx);
         }
+        self.drain_pending_closes(cx);
         cx.notify();
     }
 

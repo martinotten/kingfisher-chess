@@ -9,6 +9,7 @@ use kingfisher_app::play_engine::{
 use super::super::PlayRequest;
 use super::PlayLink;
 use super::arrange_play_tab::{PlayCompletion, PlayHandOver};
+use super::orientation_of;
 
 pub(super) fn apply(
     link: &PlayLink,
@@ -26,7 +27,7 @@ pub(super) fn apply(
             link.store_snapshot(None);
             return Ok(None);
         };
-        let orientation = tab.orientation();
+        let orientation = orientation_of(tab);
         let effects = tab.apply(action, now, &date)?;
         (effects, tab.snapshot(now), orientation)
     };

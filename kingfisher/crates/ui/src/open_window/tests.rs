@@ -8,6 +8,7 @@
 mod arrange_questions;
 mod close_activities;
 mod play_games;
+mod start_restoring;
 
 use play_games::FakePlay;
 

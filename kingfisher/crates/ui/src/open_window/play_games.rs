@@ -15,6 +15,7 @@ use kingfisher_app::edit_game::{EditedGame, GameOrigin, Orientation};
 use kingfisher_app::play_engine::{PlayClosing, PlaySettings, PlayTab, Timestamp};
 use kingfisher_app::remember_choice::{ChoiceStore, StoreError};
 use kingfisher_app::restore_session::ActivityGame;
+use shakmaty::Color;
 
 use super::describe_activity::{Closing, ClosingQuestion, EngineListing, TabActivity};
 use super::save_ordered::StoredChoice;
@@ -137,7 +138,7 @@ impl TabActivity for PlayActivity {
             PlayClosing::Ready => Closing::Ready,
             PlayClosing::AskRunning => Closing::Ask(ClosingQuestion::RunningGame),
             PlayClosing::HandOver(tree) => {
-                Closing::HandOver(Box::new(edited_from_tree(*tree, tab.orientation())))
+                Closing::HandOver(Box::new(edited_from_tree(*tree, orientation_of(tab))))
             }
         }
     }
@@ -151,14 +152,16 @@ impl TabActivity for PlayActivity {
             PlayClosing::Ready => Closing::Ready,
             PlayClosing::AskRunning => Closing::Ask(ClosingQuestion::RunningGame),
             PlayClosing::HandOver(tree) => {
-                Closing::HandOver(Box::new(edited_from_tree(*tree, tab.orientation())))
+                Closing::HandOver(Box::new(edited_from_tree(*tree, orientation_of(tab))))
             }
         }
     }
 
     fn unfinished_game(&self, _cx: &App) -> Option<ActivityGame> {
         let state = self.link.state.borrow();
-        state.tab.as_ref().and_then(PlayTab::unfinished_game)
+        let tab = state.tab.as_ref()?;
+        tab.unfinished_game()
+            .map(|tree| ActivityGame::from_tree(tree, orientation_of(tab)))
     }
 
     fn is_idle(&self, _cx: &App) -> bool {
@@ -207,6 +210,14 @@ fn on_play_event(weak: &WeakEntity<Workspace>, event: PlayEvent, cx: &mut App) {
         PlayEvent::InstallEngine => drop(weak.update(cx, |workspace, cx| {
             workspace.show_page(super::Page::Engines, cx);
         })),
+    }
+}
+
+pub(super) fn orientation_of(tab: &PlayTab) -> Orientation {
+    if tab.bottom_color() == Color::Black {
+        Orientation::Black
+    } else {
+        Orientation::White
     }
 }
 
