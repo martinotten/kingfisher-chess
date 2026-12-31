@@ -1,9 +1,9 @@
 //! Node edits: promote, make main, delete, comments, glyphs, shapes and tags.
 
-use kingfisher_domain::edit_tree::{Applied, Edit, Shape};
+use kingfisher_domain::edit_tree::{Applied, Edit, EditError, Shape};
 use kingfisher_domain::game_tree::{Glyph, NodeId, Outcome};
 
-use super::{EditGameError, EditedGame};
+use super::EditedGame;
 
 impl EditedGame {
     /// Promotes `node` to be the main line among its siblings.
@@ -11,7 +11,7 @@ impl EditedGame {
     /// # Errors
     ///
     /// Returns an error for unknown nodes or the root.
-    pub fn promote(&mut self, node: NodeId) -> Result<Applied, EditGameError> {
+    pub fn promote(&mut self, node: NodeId) -> Result<Applied, EditError> {
         self.apply(Edit::Promote(node))
     }
 
@@ -20,7 +20,7 @@ impl EditedGame {
     /// # Errors
     ///
     /// Returns an error for unknown nodes.
-    pub fn make_main(&mut self, node: NodeId) -> Result<Applied, EditGameError> {
+    pub fn make_main(&mut self, node: NodeId) -> Result<Applied, EditError> {
         self.apply(Edit::MakeMain(node))
     }
 
@@ -29,7 +29,7 @@ impl EditedGame {
     /// # Errors
     ///
     /// Returns an error for unknown nodes or the root.
-    pub fn delete(&mut self, node: NodeId) -> Result<Applied, EditGameError> {
+    pub fn delete(&mut self, node: NodeId) -> Result<Applied, EditError> {
         self.apply(Edit::Delete(node))
     }
 
@@ -38,7 +38,7 @@ impl EditedGame {
     /// # Errors
     ///
     /// Returns an error for an unknown node.
-    pub fn set_comment(&mut self, node: NodeId, text: &str) -> Result<Applied, EditGameError> {
+    pub fn set_comment(&mut self, node: NodeId, text: &str) -> Result<Applied, EditError> {
         self.apply(Edit::SetComment {
             node,
             text: text.to_owned(),
@@ -50,7 +50,7 @@ impl EditedGame {
     /// # Errors
     ///
     /// Returns an error for an unknown node.
-    pub fn toggle_glyph(&mut self, node: NodeId, glyph: Glyph) -> Result<Applied, EditGameError> {
+    pub fn toggle_glyph(&mut self, node: NodeId, glyph: Glyph) -> Result<Applied, EditError> {
         self.apply(Edit::ToggleGlyph { node, glyph })
     }
 
@@ -59,11 +59,7 @@ impl EditedGame {
     /// # Errors
     ///
     /// Returns an error for an unknown node.
-    pub fn set_shapes(
-        &mut self,
-        node: NodeId,
-        shapes: Vec<Shape>,
-    ) -> Result<Applied, EditGameError> {
+    pub fn set_shapes(&mut self, node: NodeId, shapes: Vec<Shape>) -> Result<Applied, EditError> {
         self.apply(Edit::SetShapes { node, shapes })
     }
 
@@ -72,7 +68,7 @@ impl EditedGame {
     /// # Errors
     ///
     /// Returns an error for invalid tag names or values.
-    pub fn set_tag(&mut self, name: &str, value: &str) -> Result<Applied, EditGameError> {
+    pub fn set_tag(&mut self, name: &str, value: &str) -> Result<Applied, EditError> {
         self.apply(Edit::SetTag {
             name: name.to_owned(),
             value: value.to_owned(),
@@ -84,7 +80,7 @@ impl EditedGame {
     /// # Errors
     ///
     /// Returns an error for a start tag name.
-    pub fn remove_tag(&mut self, name: &str) -> Result<Applied, EditGameError> {
+    pub fn remove_tag(&mut self, name: &str) -> Result<Applied, EditError> {
         self.apply(Edit::RemoveTag {
             name: name.to_owned(),
         })
@@ -95,7 +91,7 @@ impl EditedGame {
     /// # Errors
     ///
     /// Returns an error when the edit cannot be applied.
-    pub fn set_outcome(&mut self, outcome: Outcome) -> Result<Applied, EditGameError> {
+    pub fn set_outcome(&mut self, outcome: Outcome) -> Result<Applied, EditError> {
         self.apply(Edit::SetOutcome(outcome))
     }
 }

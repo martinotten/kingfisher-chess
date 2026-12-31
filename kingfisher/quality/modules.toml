@@ -104,6 +104,7 @@ verbs = [
     "search",
     "select",
     "send",
+    "set",
     "show",
     "shuffle",
     "solve",
@@ -159,6 +160,7 @@ roles = ["port", "error", "tests"]
 module = "domain::game_tree"
 rule = "Every node is reachable from its parent and holds the position after its move."
 users = [
+    "app::arrange_tabs",
     "app::edit_game",
     "app::filter_games",
     "app::find_games",
@@ -169,15 +171,18 @@ users = [
     "app::restore_session",
     "app::review_game",
     "app::save_game",
+    "app::set_up_position",
     "domain::edit_tree",
     "domain::parse_pgn",
     "domain::rate_moves",
+    "domain::set_up_position",
     "domain::write_pgn",
     "duckdb::explore_position",
     "duckdb::export_games",
     "duckdb::find_games",
     "duckdb::store_game",
     "ui::edit_game",
+    "ui::find_games",
     "ui::open_window",
     "ui::review_game",
 ]
@@ -212,6 +217,7 @@ module = "app::run_jobs"
 rule = "A result counts only for the run that asked for it."
 users = [
     "app::analyse_position",
+    "app::browse_databases",
     "app::check_update",
     "app::connect_account",
     "app::create_database",
@@ -229,6 +235,8 @@ users = [
     "app::solve_puzzles",
     "desktop::build_window",
     "desktop::start_analysis",
+    "desktop::start_puzzles",
+    "duckdb::browse_databases",
     "duckdb::create_database",
     "duckdb::explore_position",
     "duckdb::export_games",
@@ -254,11 +262,17 @@ rule = "The same meaning looks the same everywhere and stays readable in every t
 users = [
     "ui::analyse_position",
     "ui::arrange_tabs",
+    "ui::browse_databases",
     "ui::browse_files",
+    "ui::create_database",
     "ui::draw_board",
     "ui::edit_game",
     "ui::enter_move",
     "ui::enter_text",
+    "ui::explore_position",
+    "ui::export_games",
+    "ui::find_games",
+    "ui::import_games",
     "ui::import_puzzles",
     "ui::install_engine",
     "ui::open_game",
@@ -268,6 +282,8 @@ users = [
     "ui::report_problem",
     "ui::review_game",
     "ui::save_game",
+    "ui::search_opening",
+    "ui::set_up_position",
     "ui::solve_puzzles",
 ]
 
@@ -278,10 +294,16 @@ users = [
     "ui::analyse_position",
     "ui::apply_theme",
     "ui::arrange_tabs",
+    "ui::browse_databases",
     "ui::browse_files",
+    "ui::create_database",
     "ui::draw_board",
     "ui::edit_game",
     "ui::enter_move",
+    "ui::explore_position",
+    "ui::export_games",
+    "ui::find_games",
+    "ui::import_games",
     "ui::import_puzzles",
     "ui::install_engine",
     "ui::open_game",
@@ -291,6 +313,7 @@ users = [
     "ui::report_problem",
     "ui::review_game",
     "ui::save_game",
+    "ui::set_up_position",
     "ui::solve_puzzles",
 ]
 
@@ -311,6 +334,7 @@ users = [
 module = "domain::parse_pgn"
 rule = "Reading never drops text: what is not understood is kept and reported."
 users = [
+    "app::arrange_tabs",
     "app::locate_game",
     "app::open_game",
     "app::play_engine",
@@ -320,6 +344,7 @@ users = [
     "duckdb::import_games",
     "duckdb::store_game",
     "files::practice_openings",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -328,6 +353,7 @@ rule = "A stored choice is validated when read and falls back to its default."
 users = [
     "app::allow_network",
     "app::browse_files",
+    "app::explore_position",
     "app::install_engine",
     "app::open_game",
     "app::play_engine",
@@ -368,6 +394,7 @@ users = [
     "app::review_game",
     "desktop::build_window",
     "desktop::start_analysis",
+    "desktop::start_games",
     "engine::run_engine",
     "ui::analyse_position",
     "ui::install_engine",
@@ -443,13 +470,20 @@ module = "ui::report_problem"
 rule = "Every failure says what happened and what to do next."
 users = [
     "ui::analyse_position",
+    "ui::browse_databases",
     "ui::browse_files",
+    "ui::create_database",
     "ui::edit_game",
+    "ui::explore_position",
+    "ui::export_games",
+    "ui::find_games",
+    "ui::import_games",
     "ui::install_engine",
     "ui::open_window",
     "ui::play_engine",
     "ui::practice_openings",
     "ui::review_game",
+    "ui::solve_puzzles",
 ]
 
 [[shared]]
@@ -462,6 +496,7 @@ users = [
     "ui::open_window",
     "ui::play_engine",
     "ui::practice_openings",
+    "ui::set_up_position",
     "ui::solve_puzzles",
 ]
 
@@ -469,6 +504,7 @@ users = [
 module = "duckdb::open_database"
 rule = "A database is opened, locked and version-checked in one way."
 users = [
+    "duckdb::browse_databases",
     "duckdb::create_database",
     "duckdb::explore_position",
     "duckdb::export_games",
@@ -520,8 +556,17 @@ users = [
     "app::edit_game",
     "app::play_engine",
     "app::review_game",
+    "app::set_up_position",
     "ui::edit_game",
+    "ui::search_opening",
+]
+
+[[shared]]
+module = "ui::search_opening"
+rule = "Typing part of an opening name offers the matching positions."
+users = [
     "ui::play_engine",
+    "ui::set_up_position",
 ]
 
 [[shared]]
@@ -542,12 +587,15 @@ users = [
     "duckdb::filter_games",
     "duckdb::find_games",
     "duckdb::import_games",
+    "ui::find_games",
+    "ui::open_window",
 ]
 
 [[shared]]
 module = "duckdb::filter_games"
 rule = "Every database search binds game filters into one SQL predicate."
 users = [
+    "duckdb::browse_databases",
     "duckdb::explore_position",
     "duckdb::find_games",
     "duckdb::import_games",
@@ -557,12 +605,17 @@ users = [
 module = "ui::enter_text"
 rule = "Text entry keeps editing input, selection and requests in one place."
 users = [
+    "ui::browse_databases",
     "ui::browse_files",
+    "ui::create_database",
     "ui::edit_game",
+    "ui::find_games",
     "ui::install_engine",
     "ui::open_game",
     "ui::play_engine",
     "ui::review_game",
+    "ui::search_opening",
+    "ui::set_up_position",
     "ui::solve_puzzles",
 ]
 
@@ -573,9 +626,36 @@ users = [
     "ui::edit_game",
     "ui::play_engine",
     "ui::practice_openings",
+    "ui::set_up_position",
     "ui::solve_puzzles",
 ]
 
 [[composer]]
+module = "ui::browse_databases"
+reason = "The databases page brings the list of databases, creating, importing and exporting together."
+
+[[composer]]
 module = "ui::open_window"
 reason = "The workspace window brings the start page, tabs, editor, analysis, save dialogs and session flows together."
+
+[[shared]]
+module = "app::name_file"
+rule = "A file name is accepted only when it is safe on every supported platform."
+users = [
+    "app::browse_databases",
+    "app::browse_files",
+    "app::create_database",
+    "ui::create_database",
+]
+
+[[shared]]
+module = "ui::navigate_rows"
+rule = "Arrow, page, Home and End keys step through every long list alike and bring the chosen row into view."
+users = [
+    "ui::browse_databases",
+    "ui::browse_files",
+    "ui::edit_game",
+    "ui::find_games",
+    "ui::open_game",
+    "ui::play_engine",
+]

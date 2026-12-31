@@ -55,6 +55,35 @@ struct EntryWire {
     checksum: Option<String>,
 }
 
+impl EngineEntry {
+    /// Folder name the installer chooses for this entry, before any collision suffix.
+    pub fn install_folder_name(&self) -> String {
+        let name: String = self
+            .name
+            .chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let version: String = self
+            .version
+            .chars()
+            .filter(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
+            })
+            .collect();
+        if version.is_empty() {
+            name
+        } else {
+            format!("{name}-{version}")
+        }
+    }
+}
+
 pub(crate) fn parse_catalog(
     body: &[u8],
     os: &str,

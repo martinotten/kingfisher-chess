@@ -4,14 +4,24 @@ mod analyse_engines;
 mod analyse_tab;
 mod arrange_window;
 mod arrange_workspace;
+mod browse_databases;
 mod browse_files;
 mod choose_save;
+mod close_activity;
 mod close_window;
+mod create_database;
+mod describe_activity;
 mod describe_tab;
+mod explore_position;
+mod export_games;
+mod find_games;
+mod import_games;
 mod install_engine;
 mod navigate_tabs;
 mod navigate_window;
+mod open_activity;
 mod open_files;
+mod play_games;
 mod press_shortcuts;
 mod render_workspace;
 mod report_problems;
@@ -20,13 +30,16 @@ mod restore_session;
 mod save_auto;
 mod save_ordered;
 mod save_tab;
+mod set_up_position;
+mod show_databases;
 mod show_page;
+mod solve_puzzles;
 mod start_environment;
 mod start_workspace;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use crate::browse_files::BrowseFilesView;
@@ -35,8 +48,8 @@ use crate::report_problem::Problem;
 use crate::save_game::DecisionDialogView;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Render,
-    SharedString, Subscription, Task, TitlebarOptions, Window, WindowHandle, WindowOptions,
-    prelude::*, px, size,
+    SharedString, Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowHandle,
+    WindowOptions, prelude::*, px, size,
 };
 use kingfisher_app::arrange_tabs::{Page, Pages, TabId, Tabs};
 use kingfisher_app::browse_files::FilesSession;
@@ -47,15 +60,20 @@ use kingfisher_app::restore_session::WriteSession;
 use kingfisher_app::save_game::SaveRequest;
 
 use self::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
+pub use self::describe_activity::{
+    ActivityFlushError, Closing, ClosingQuestion, EngineListing, TabActivity,
+};
 use self::save_ordered::OrderedSaves;
 pub use self::start_environment::{
-    AnalysisControl, AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
-    NewPathPrompt, OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs,
-    StartAnalysis, StartupProblem, WorkspacePorts,
+    AnalysisControl, AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts,
+    GamePorts, ImportUpdates, Launch, NewPathPrompt, OpenFileShelf, PlayPorts, PlayRequest,
+    PlayRuntime, ProbeEngine, PromptError, PromptPaths, PuzzlePorts, PuzzleRuntime, Services,
+    SpawnJobs, StartAnalysis, StartupProblem, WorkspacePorts,
 };
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::arrange_tabs::TabBarView;
 use crate::open_game::{GameChooserView, StartPageView};
+use crate::set_up_position::SetupPositionView;
 
 const WINDOW_TITLE: &str = "Kingfisher";
 const DEFAULT_WIDTH: f32 = 1280.0;
@@ -97,10 +115,18 @@ pub(super) struct SaveTask {
     pub(super) continuation: SaveContinuation,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ActivityClose {
+    pub(super) tab_id: TabId,
+    pub(super) quit: bool,
+}
+
 pub(super) enum DialogState {
     Save(SaveQuestion),
+    Activity(ActivityClose),
     CloseTab(TabId),
     Quit { changed: Vec<TabId> },
+    DatabaseRunning,
     SessionWriteFailed,
 }
 
@@ -128,6 +154,7 @@ pub struct Workspace {
     tab_bar: Entity<TabBarView>,
     decision_dialog: Entity<DecisionDialogView>,
     browse_view: Entity<BrowseFilesView>,
+    databases: show_databases::DatabasePage,
     install_view: Entity<InstallEngineView>,
     pages: Pages,
     files: FilesSession,
@@ -135,9 +162,12 @@ pub struct Workspace {
     chooser: Option<ChooserState>,
     dialogs: Dialogs,
     active: ActivePanel,
+    activities: HashMap<TabId, Box<dyn TabActivity>>,
+    setups: HashMap<TabId, Entity<SetupPositionView>>,
     activating: HashSet<TabId>,
     saving: SaveState,
     saves: OrderedSaves,
+    activity_flushing: bool,
     recent: RecentState,
     init_done: bool,
     launch_paths: Vec<PathBuf>,
@@ -146,6 +176,7 @@ pub struct Workspace {
     window_placement: Option<WindowPlacement>,
     _window_bounds_subscription: Option<Subscription>,
     _window_activation_subscription: Option<Subscription>,
+    _focus_lost_subscription: Option<Subscription>,
     problems: VecDeque<Problem>,
     timer_task: Task<()>,
 }
@@ -226,7 +257,6 @@ pub async fn open_window(
 ) -> Result<WindowHandle<Workspace>, OpenWindowError> {
     let remembered = kingfisher_app::remember_window::load(services.workspace.choices.as_ref()).0;
     let (bounds, maximized) = cx.update(|cx| {
-        apply_theme(cx, ThemeSettings::default(), false);
         let fallback = Bounds::centered(None, size(px(DEFAULT_WIDTH), px(DEFAULT_HEIGHT)), cx);
         let screens = resolve_window::screens(cx);
         resolve_window::resolve(remembered, &screens, fallback)
@@ -241,6 +271,11 @@ pub async fn open_window(
         ..Default::default()
     });
     let opening = cx.open_window(options, |window, cx| {
+        apply_theme(
+            cx,
+            ThemeSettings::default(),
+            window.appearance() == WindowAppearance::Dark,
+        );
         let workspace = cx.new(|cx| Workspace::new(cx, services));
         let window_handle = window.window_handle();
         workspace.update(cx, |workspace, cx| {

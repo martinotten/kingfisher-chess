@@ -5,6 +5,7 @@
 
 mod build_palette;
 mod compute_contrast;
+mod move_focus;
 mod render_button;
 mod render_control;
 mod render_dialog;
@@ -20,6 +21,7 @@ mod render_tooltip;
 
 pub use build_palette::{Palette, palette_for};
 pub use compute_contrast::{contrast_ratio, relative_luminance};
+pub use move_focus::{move_focus, move_focus_inside};
 pub use render_button::{Button, ButtonKind, button, icon_button};
 pub use render_control::MIN_HIT_SIZE;
 pub use render_dialog::Dialog;
@@ -31,9 +33,9 @@ pub use render_progress_bar::progress_bar;
 pub use render_select::{Select, SelectOption};
 pub use render_tab_strip_item::{TabStripItem, tab_strip_item};
 pub use render_toggle::{Checkbox, checkbox};
-pub use render_tooltip::Tooltip;
+pub(crate) use render_tooltip::TextTooltip;
 
-use gpui::{App, Global, StyleRefinement, Styled};
+use gpui::{App, BoxShadow, Global, StyleRefinement, Styled, px};
 use serde::{Deserialize, Serialize};
 
 /// The appearance mode chosen by the user.
@@ -262,11 +264,19 @@ pub fn apply_theme(cx: &mut App, settings: ThemeSettings, system_dark: bool) {
     cx.set_global(Theme::from_settings(settings, system_dark));
 }
 
-/// Applies the shared focus ring to a style as a border that never fills.
+/// Width of the focus ring in pixels.
+const FOCUS_RING_WIDTH: f32 = 2.0;
+
+/// Draws the shared focus ring inside the element.
+///
+/// The ring takes no room. A wider border would move the neighbours while the
+/// mouse button is down, and the click would then miss its target.
 pub(crate) fn apply_focus(style: StyleRefinement, theme: &Theme) -> StyleRefinement {
-    let mut styled = style.border_2();
-    styled.border_color = Some(theme.palette.focus_ring.into());
-    styled
+    let ring = theme.palette.focus_ring;
+    let shadow = BoxShadow::new(px(0.0), px(0.0), ring.into())
+        .spread_radius(px(FOCUS_RING_WIDTH))
+        .inset();
+    style.border_color(ring).shadow(vec![shadow])
 }
 
 #[cfg(test)]

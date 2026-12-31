@@ -1,5 +1,6 @@
 //! Create an empty game database.
 
+mod create_state;
 mod describe_request;
 mod error;
 mod port;
@@ -8,8 +9,10 @@ use std::sync::Arc;
 
 use tokio::runtime::Handle;
 
-use crate::run_jobs::{JobSlot, Updates};
+use crate::name_file;
+use crate::run_jobs::{Cancel, JobSlot, Updates};
 
+pub use create_state::CreateDatabaseState;
 pub use describe_request::{CreateDatabaseRequest, CreatedDatabase};
 pub use error::CreateDatabaseError;
 pub use port::CreateDatabasePort;
@@ -47,6 +50,20 @@ impl CreateDatabaseFlow {
         }))
     }
 
+    /// Validates and creates the database synchronously for a caller that owns its job runner.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the request is invalid or the port refuses the creation.
+    pub fn run(
+        &self,
+        request: &CreateDatabaseRequest,
+        cancel: &Cancel,
+    ) -> Result<CreatedDatabase, CreateDatabaseError> {
+        validate_request(request)?;
+        self.port.create_database(request, cancel)
+    }
+
     /// Cancels the running job, if any.
     pub fn cancel(&mut self) {
         self.slot.cancel();
@@ -59,15 +76,13 @@ impl CreateDatabaseFlow {
 }
 
 fn validate_request(request: &CreateDatabaseRequest) -> Result<(), CreateDatabaseError> {
-    if request
+    request
         .target
         .file_name()
-        .is_some_and(|name| !name.is_empty())
-    {
-        Ok(())
-    } else {
-        Err(CreateDatabaseError::InvalidTarget)
-    }
+        .and_then(|name| name.to_str())
+        .and_then(|name| name_file::validate_stem(name, ".duckdb").ok())
+        .map(|_| ())
+        .ok_or(CreateDatabaseError::InvalidTarget)
 }
 
 #[cfg(test)]

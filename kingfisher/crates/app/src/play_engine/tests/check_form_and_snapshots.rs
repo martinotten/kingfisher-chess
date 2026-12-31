@@ -1073,7 +1073,7 @@ fn opening_edit_sets_fen_start_and_handles_lossy_setup() {
     setup.castling_rights.add(shakmaty::Square::C1);
     setup.castling_rights.add(shakmaty::Square::D1);
     let lossy = kingfisher_domain::name_opening::OpeningSuggestion {
-        eco: "A00",
+        eco: Some("A00"),
         name: "Lossy",
         position: setup,
     };

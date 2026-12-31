@@ -257,3 +257,69 @@ async fn overview_layouts_follow_exact_width_and_show_selected_controls(cx: &mut
         .expect("gap list box");
     assert!((f32::from(gap_box.size.height) - 3.0 * 48.0).abs() < 0.1);
 }
+
+#[gpui::test]
+async fn sync_lists_resets_only_for_count_changes_and_keeps_scroll_otherwise(
+    cx: &mut TestAppContext,
+) {
+    let mut state = overview_with_lists();
+    let stats = Arc::make_mut(&mut state.stats);
+    stats.total = 100;
+    stats.difficult_lines = (0..100)
+        .map(|index| DifficultLine {
+            card: key(),
+            line: vec![format!("line-{index}")],
+            mistakes: 2,
+            lapses: 1,
+            difficulty: 5.0,
+        })
+        .collect();
+    Arc::make_mut(&mut state.gaps).gaps = (0..100)
+        .map(|index| CoverageGap {
+            line: vec![format!("gap-{index}")],
+            opponent_move: "e5".to_owned(),
+            position: key(),
+            games: None,
+        })
+        .collect();
+    let (fixture, visual) = open(cx, state.clone());
+    draw(visual);
+    fixture.view.update(visual, |view, _| {
+        view.difficult_list.scroll_to(gpui::ListOffset {
+            item_ix: 10,
+            offset_in_item: px(4.0),
+        });
+        view.gap_list.scroll_to(gpui::ListOffset {
+            item_ix: 12,
+            offset_in_item: px(2.0),
+        });
+    });
+    let mut same_count = state.clone();
+    Arc::make_mut(&mut same_count.stats).difficult_lines[0].mistakes = 9;
+    Arc::make_mut(&mut same_count.gaps).gaps[0].games = Some(5);
+    set_state(&fixture, visual, Some(same_count));
+    fixture.view.read_with(visual, |view, _| {
+        assert_eq!(view.difficult_list.item_count(), 100);
+        assert_eq!(view.difficult_list.logical_scroll_top().item_ix, 10);
+        assert_eq!(
+            view.difficult_list.logical_scroll_top().offset_in_item,
+            px(4.0)
+        );
+        assert_eq!(view.gap_list.item_count(), 100);
+        assert_eq!(view.gap_list.logical_scroll_top().item_ix, 12);
+        assert_eq!(view.gap_list.logical_scroll_top().offset_in_item, px(2.0));
+    });
+
+    let mut changed_count = state;
+    Arc::make_mut(&mut changed_count.stats)
+        .difficult_lines
+        .truncate(50);
+    Arc::make_mut(&mut changed_count.gaps).gaps.truncate(40);
+    set_state(&fixture, visual, Some(changed_count));
+    fixture.view.read_with(visual, |view, _| {
+        assert_eq!(view.difficult_list.item_count(), 50);
+        assert_eq!(view.difficult_list.logical_scroll_top().item_ix, 0);
+        assert_eq!(view.gap_list.item_count(), 40);
+        assert_eq!(view.gap_list.logical_scroll_top().item_ix, 0);
+    });
+}

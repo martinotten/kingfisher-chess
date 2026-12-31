@@ -1,4 +1,4 @@
-//! Buttons in the four visual kinds plus an icon-only button with a label.
+//! Buttons in the five visual kinds plus an icon-only button with a label.
 
 use std::rc::Rc;
 
@@ -21,8 +21,10 @@ pub enum ButtonKind {
     Secondary,
     /// A low-emphasis action without a border.
     Quiet,
-    /// A destructive action.
+    /// A filled destructive confirmation action.
     Danger,
+    /// A destructive action outside a confirmation, shown as danger text only.
+    DangerQuiet,
 }
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -82,6 +84,12 @@ fn colours(theme: &Theme, kind: ButtonKind) -> ButtonColors {
             hover: palette.danger_hover,
             text: palette.danger_text,
             border: palette.danger,
+        },
+        ButtonKind::DangerQuiet => ButtonColors {
+            background: palette.panel,
+            hover: palette.danger_surface,
+            text: palette.danger,
+            border: palette.panel,
         },
     }
 }
@@ -147,6 +155,7 @@ fn attach_handler(element: Stateful<Div>, handler: Option<ClickHandler>) -> Stat
                 return;
             }
             window.prevent_default();
+            cx.stop_propagation();
             if let Some(handler) = &key_handler {
                 handler(&ClickEvent::default(), window, cx);
             }
@@ -252,7 +261,7 @@ impl Button {
     }
 }
 
-/// Creates a button in one of the four visual kinds.
+/// Creates a button in one of the visual kinds.
 pub fn button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -270,4 +279,22 @@ pub fn icon_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
     Button::icon(id, symbol, label).on_click(on_click)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quiet_danger_uses_danger_text_without_a_filled_background() {
+        let theme = Theme::default();
+        let quiet = colours(&theme, ButtonKind::DangerQuiet);
+        let danger = colours(&theme, ButtonKind::Danger);
+        assert_eq!(quiet.text, theme.palette.danger);
+        assert_eq!(quiet.background, theme.palette.panel);
+        assert_eq!(quiet.border, theme.palette.panel);
+        assert_eq!(quiet.hover, theme.palette.danger_surface);
+        assert_ne!(quiet.background, danger.background);
+        assert_eq!(danger.background, theme.palette.danger);
+    }
 }

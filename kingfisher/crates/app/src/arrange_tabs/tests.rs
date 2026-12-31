@@ -1,4 +1,5 @@
 #![allow(
+    clippy::cognitive_complexity,
     clippy::too_many_lines,
     reason = "tests assert all open, pending and closed tab details in one scenario"
 )]
@@ -39,6 +40,7 @@ fn pending(path: &str, index: usize, unsaved: bool) -> TabContent {
         orientation: Orientation::Black,
         selected: vec![0],
         unsaved,
+        select_end: false,
         issue: None,
     })
 }
@@ -401,17 +403,7 @@ fn default_tabs_and_missing_active_accessors_are_safe() {
     let mut empty = Tabs::new();
     empty.clear();
     assert!(empty.active_tab().is_none());
-    assert_eq!(TabTitle::for_origin(&GameOrigin::New), TabTitle::NewGame);
-    assert_eq!(
-        TabTitle::for_origin(&GameOrigin::Database(DatabasePlace {
-            path: PathBuf::from("db.duckdb"),
-            game_id: 7,
-        })),
-        TabTitle::Database {
-            path: PathBuf::from("db.duckdb"),
-            game_id: 7
-        }
-    );
+    assert_eq!(TabTitle::for_game(&GameOrigin::New, &[]), TabTitle::NewGame);
     let mut reopened = Tabs::new();
     let new_id = reopened.open_new(TabContent::Start);
     assert!(new_id.get() > 1);
@@ -642,6 +634,7 @@ fn game_file_stamp(tabs: &Tabs, id: TabId) -> crate::locate_game::FileStamp {
         TabContent::Game(game) => game.origin(),
         TabContent::Pending(pending) => &pending.origin,
         TabContent::Start => panic!("start tab"),
+        TabContent::Activity(_) => panic!("activity tab"),
     };
     let GameOrigin::File(place) = origin else {
         panic!("expected file origin");
@@ -933,4 +926,104 @@ fn renamed_orders_keep_the_newest_write_order_when_paths_collide() {
             .get(std::path::Path::new("library/a.pgn")),
         Some(&WriteOrder::new(5))
     );
+}
+
+#[test]
+fn open_beside_places_a_tab_right_after_its_anchor_with_optional_activation() {
+    let mut fixture = fixture();
+    let second = fixture.tabs.open_new(TabContent::Start);
+    let background = fixture
+        .tabs
+        .open_beside(fixture.first, TabContent::Start, false)
+        .unwrap();
+    assert_eq!(fixture.tabs.active(), Some(second));
+    let order: Vec<TabId> = fixture.tabs.tabs().iter().map(|tab| tab.id()).collect();
+    assert_eq!(order, vec![fixture.first, background, second]);
+    let selected = fixture
+        .tabs
+        .open_beside(second, TabContent::Start, true)
+        .unwrap();
+    assert_eq!(fixture.tabs.active(), Some(selected));
+    let order: Vec<TabId> = fixture.tabs.tabs().iter().map(|tab| tab.id()).collect();
+    assert_eq!(order, vec![fixture.first, background, second, selected]);
+    assert!(
+        fixture
+            .tabs
+            .open_beside(second, TabContent::Start, false)
+            .is_ok()
+    );
+    let closed = fixture.tabs.close(second).unwrap();
+    assert_eq!(closed, CloseOutcome::Closed(vec![second]));
+    let ghost = ghost_id();
+    assert!(matches!(
+        fixture.tabs.open_beside(ghost, TabContent::Start, false),
+        Err(ArrangeTabsError::UnknownTab(id)) if id == ghost
+    ));
+}
+
+#[test]
+fn activity_kinds_have_stable_keys_and_language_free_titles() {
+    let mut fixture = fixture();
+    let id = fixture
+        .tabs
+        .open_new(TabContent::Activity(ActivityKind::PlayEngine));
+    let tab = fixture.tabs.tab(id).unwrap();
+    assert_eq!(tab.title(), TabTitle::Activity(ActivityKind::PlayEngine));
+    assert!(!tab.content().is_unsaved());
+    assert!(!tab.content().has_file_issue());
+    assert!(!tab.needs_decision());
+    assert_eq!(ActivityKind::PlayEngine.key(), "play_engine");
+    assert_eq!(
+        ActivityKind::from_key("play_engine"),
+        Some(ActivityKind::PlayEngine)
+    );
+    assert_eq!(
+        ActivityKind::from_key("solve_puzzles"),
+        Some(ActivityKind::SolvePuzzles)
+    );
+    assert_eq!(ActivityKind::SolvePuzzles.key(), "solve_puzzles");
+    assert_eq!(ActivityKind::from_key("future_kind"), None);
+    assert!(tab.content().as_game().is_none());
+    assert!(tab.content().as_pending().is_none());
+    assert!(tab.content().origin().is_none());
+    assert!(tab.content().pending_pgn().is_none());
+}
+
+#[test]
+fn a_database_tab_is_named_after_its_players_before_and_after_parsing() {
+    let origin = GameOrigin::Database(DatabasePlace {
+        path: PathBuf::from("db.duckdb"),
+        game_id: 7,
+    });
+    let title = |pgn: &str| {
+        let pending = PendingGame {
+            pgn: pgn.to_owned(),
+            origin: origin.clone(),
+            orientation: Orientation::White,
+            selected: Vec::new(),
+            unsaved: false,
+            select_end: false,
+            issue: None,
+        };
+        let parsed = kingfisher_domain::parse_pgn::parse_game(pgn).tree;
+        let game = EditedGame::from_restored(parsed, origin.clone(), false);
+        let title = TabContent::pending(pending).title();
+        assert_eq!(TabContent::game(game).title(), title);
+        let TabTitle::Database {
+            path,
+            game_id,
+            players,
+        } = title
+        else {
+            panic!("a database title");
+        };
+        assert_eq!((path, game_id), (PathBuf::from("db.duckdb"), 7));
+        players
+    };
+    assert_eq!(
+        title("[White \"Judit\"]\n[Black \"Garry\"]\n\n1. e4 *"),
+        Some(["Judit".to_owned(), "Garry".to_owned()])
+    );
+    assert_eq!(title("[White \"Judit\"]\n[Black \"?\"]\n\n1. e4 *"), None);
+    assert_eq!(title("[White \"Judit\"]\n\n1. e4 *"), None);
 }

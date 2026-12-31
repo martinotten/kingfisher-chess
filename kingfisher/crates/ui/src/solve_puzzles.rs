@@ -41,6 +41,7 @@ use crate::translate_text::{Language, tr};
 pub use self::build_commands::{Command, CommandId, command_key, command_name};
 pub use self::connect_puzzles::{PuzzleAccess, PuzzleUpdate, SolvePuzzlesEvent};
 pub use self::schedule_timers::OPPONENT_ANIMATION_MS;
+pub(crate) use self::translate_problems::solve_problem;
 
 type EventHandler = Rc<dyn Fn(SolvePuzzlesEvent, &mut App)>;
 
@@ -199,8 +200,8 @@ impl SolvePuzzlesView {
 
     #[cfg(test)]
     pub(super) fn clock_text(&self, cx: &App) -> String {
-        let _ = cx;
-        self.clock.read(cx).text()
+        let language = Language::current(cx);
+        self.clock.read(cx).text(language)
     }
 
     fn sync_filter_fields(&mut self, cx: &mut Context<Self>) {

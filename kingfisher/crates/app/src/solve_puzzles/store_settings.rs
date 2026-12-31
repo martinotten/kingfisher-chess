@@ -1,5 +1,7 @@
 //! Remembered settings of the puzzle flow.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use crate::remember_choice::{Choice, ChoiceStore, StoreError};
@@ -25,6 +27,9 @@ pub struct PuzzleSettings {
     /// Jump to the next puzzle as soon as one is solved.
     #[serde(default, skip_serializing_if = "is_false")]
     pub auto_next: bool,
+    /// Database opened last, reopened after a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_database: Option<PathBuf>,
 }
 
 fn is_false(value: &bool) -> bool {

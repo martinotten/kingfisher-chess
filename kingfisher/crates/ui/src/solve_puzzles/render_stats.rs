@@ -6,7 +6,7 @@ use kingfisher_app::solve_puzzles::{PuzzleOutcome, PuzzleResultRecord, PuzzleSna
 use super::SolvePuzzlesView;
 use super::render_filter::theme_label;
 use crate::apply_theme::{ListRow, Theme};
-use crate::translate_text::{Language, tr, tr_args};
+use crate::translate_text::{Language, format_number, tr, tr_args};
 
 impl SolvePuzzlesView {
     pub(super) fn render_stats(
@@ -173,7 +173,7 @@ fn stat_cells(language: Language, snapshot: &PuzzleSnapshot) -> Vec<StatCell> {
         },
         StatCell {
             label: tr!(language, "solve.stats.time").to_owned(),
-            value: format_elapsed(progress.total_time_ms),
+            value: format_elapsed(language, progress.total_time_ms),
             id: "solve-stat-time",
         },
     ]
@@ -220,15 +220,15 @@ fn stat_cell(cell: StatCell, theme: Theme) -> Stateful<gpui::Div> {
         )
 }
 
-pub(super) fn format_elapsed(ms: u64) -> String {
+pub(super) fn format_elapsed(language: Language, ms: u64) -> String {
     let total_seconds = ms / 1000;
-    let minutes = total_seconds / 60;
-    let seconds = total_seconds % 60;
-    let tenths = (ms % 1000) / 100;
-    if minutes > 0 {
-        format!("{minutes}:{seconds:02}.{tenths}")
+    if total_seconds >= 60 {
+        let minutes = total_seconds / 60;
+        let seconds = total_seconds % 60;
+        format!("{minutes}:{seconds:02}")
     } else {
-        format!("{seconds}.{tenths}s")
+        let tenths = ms / 100;
+        format!("{} s", format_number(language, tenths as f64 / 10.0, 1))
     }
 }
 
@@ -243,7 +243,7 @@ pub(super) fn outcome_label(language: Language, outcome: PuzzleOutcome) -> Strin
 fn history_label(language: Language, record: &PuzzleResultRecord) -> String {
     let rating = record.puzzle.rating.value().to_string();
     let outcome = outcome_label(language, record.outcome);
-    let time = format_elapsed(record.elapsed_ms);
+    let time = format_elapsed(language, record.elapsed_ms);
     tr_args!(
         language,
         "solve.history.row",
@@ -262,6 +262,6 @@ fn stats_aria(language: Language, snapshot: &PuzzleSnapshot) -> String {
         "solved" => progress.solved.to_string(),
         "wrong" => progress.wrong.to_string(),
         "streak" => progress.streak.to_string(),
-        "time" => format_elapsed(progress.total_time_ms)
+        "time" => format_elapsed(language, progress.total_time_ms)
     )
 }

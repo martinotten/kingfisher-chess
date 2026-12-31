@@ -19,7 +19,6 @@ const ECO_DATA: [&str; 5] = [
 ];
 const FRC_DATA: &str = include_str!("name_opening/data/frc.tsv");
 
-const EXTRA_ECO: &str = "Extra";
 const FRC_ECO: &str = "FRC";
 const SEARCH_THRESHOLD: f64 = 0.8;
 const FUZZY_RANK: u8 = 3;
@@ -28,8 +27,8 @@ const SEARCH_LIMIT: usize = 15;
 /// The ECO code and name matching a known opening position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OpeningName {
-    /// ECO classification code, or an extra marker for synthetic positions.
-    pub eco: &'static str,
+    /// ECO classification code, absent for synthetic positions without one.
+    pub eco: Option<&'static str>,
     /// Opening name.
     pub name: &'static str,
 }
@@ -37,8 +36,8 @@ pub struct OpeningName {
 /// A name-search result with the position to load when chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpeningSuggestion {
-    /// ECO classification code.
-    pub eco: &'static str,
+    /// ECO classification code, absent for synthetic positions without one.
+    pub eco: Option<&'static str>,
     /// Opening name.
     pub name: &'static str,
     /// Opening position to show when chosen.
@@ -168,7 +167,7 @@ fn build_table() -> Table {
         &mut table,
         Record {
             opening: OpeningName {
-                eco: EXTRA_ECO,
+                eco: None,
                 name: "Starting Position",
             },
             setup: Setup::default(),
@@ -178,7 +177,7 @@ fn build_table() -> Table {
         &mut table,
         Record {
             opening: OpeningName {
-                eco: EXTRA_ECO,
+                eco: None,
                 name: "Empty Board",
             },
             setup: Setup::empty(),
@@ -196,13 +195,23 @@ fn build_table() -> Table {
             push_record(&mut table, record);
         }
     }
+    // The plain starting position is in the search data as Fischer Random 518,
+    // but it is not a named opening to show for a game before its first move.
+    table
+        .by_position
+        .remove(&PositionKey::from_setup(&Setup::default()));
+    table
+        .by_position
+        .remove(&PositionKey::from_setup(&Setup::empty()));
     table
 }
 
 fn push_record(table: &mut Table, record: Record) {
     let index = table.records.len();
-    let key = PositionKey::from_setup(&record.setup);
-    table.by_position.entry(key).or_insert(index);
+    if record.opening.eco.is_some() {
+        let key = PositionKey::from_setup(&record.setup);
+        table.by_position.entry(key).or_insert(index);
+    }
     table.records.push(record);
 }
 
@@ -214,7 +223,10 @@ fn parse_eco_row(line: &'static str) -> Option<Record> {
     let position = replay_pgn(pgn)?;
     let setup = position.to_setup(EnPassantMode::Legal);
     Some(Record {
-        opening: OpeningName { eco, name },
+        opening: OpeningName {
+            eco: Some(eco),
+            name,
+        },
         setup,
     })
 }
@@ -227,7 +239,10 @@ fn parse_frc_row(line: &'static str) -> Option<Record> {
         .into_position::<Chess>(shakmaty::CastlingMode::Chess960)
         .ok()?;
     Some(Record {
-        opening: OpeningName { eco: FRC_ECO, name },
+        opening: OpeningName {
+            eco: Some(FRC_ECO),
+            name,
+        },
         setup: position.to_setup(EnPassantMode::Legal),
     })
 }
@@ -369,7 +384,7 @@ mod tests {
         let mut rows = 0;
         for line in FRC_DATA.lines().skip(1) {
             let record = parse_frc_row(line).unwrap_or_else(|| panic!("{line}"));
-            assert_eq!(record.opening.eco, FRC_ECO);
+            assert_eq!(record.opening.eco, Some(FRC_ECO));
             let fen = Fen::try_from_setup(record.setup).unwrap();
             assert!(fen.into_position::<Chess>(CastlingMode::Chess960).is_ok());
             rows += 1;
@@ -393,21 +408,15 @@ mod tests {
         assert_eq!(
             find_opening(&bongcloud),
             Some(OpeningName {
-                eco: "C20",
+                eco: Some("C20"),
                 name: "Bongcloud Attack",
             })
         );
-        assert_eq!(
-            find_opening(&Chess::default()),
-            Some(OpeningName {
-                eco: EXTRA_ECO,
-                name: "Starting Position",
-            })
-        );
+        assert_eq!(find_opening(&Chess::default()), None);
         assert_eq!(
             find_opening(&position(&["e4"])),
             Some(OpeningName {
-                eco: "B00",
+                eco: Some("B00"),
                 name: "King's Pawn Game",
             })
         );
@@ -452,10 +461,7 @@ mod tests {
             ep_square: Some(Square::E3),
             ..Setup::empty()
         };
-        assert_eq!(
-            find_by_key(&PositionKey::from_setup(&setup)).map(|opening| opening.name),
-            Some("Empty Board")
-        );
+        assert_eq!(find_by_key(&PositionKey::from_setup(&setup)), None);
     }
 
     #[test]
@@ -477,7 +483,7 @@ mod tests {
     fn similarity_threshold_is_strict() {
         let record = Record {
             opening: OpeningName {
-                eco: "A00",
+                eco: Some("A00"),
                 name: "aababb",
             },
             setup: Setup::default(),
@@ -504,7 +510,7 @@ mod tests {
     #[test]
     fn suggestions_carry_their_eco_code() {
         let results = search_by_name("bongcloud");
-        assert_eq!(results[0].eco, "C20");
+        assert_eq!(results[0].eco, Some("C20"));
         assert_eq!(results[0].name, "Bongcloud Attack");
     }
 
@@ -519,6 +525,7 @@ mod tests {
         assert!(results.len() > 1);
         let exact = search_by_name("starting position");
         assert_eq!(exact[0].name, "Starting Position");
+        assert_eq!(exact[0].eco, None);
         assert!(exact[0].position.board.piece_at(Square::E1).is_some());
     }
 

@@ -3,6 +3,9 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use kingfisher_domain::game_tree::Tag;
+use kingfisher_domain::parse_pgn::read_tags;
+
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
 use crate::locate_game::{FilePlace, SavedUpdate, TabIssue};
 
@@ -27,6 +30,34 @@ impl fmt::Display for TabId {
     }
 }
 
+/// The kind of long-running activity shown by an activity tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ActivityKind {
+    /// Playing a game against an engine or on one board.
+    PlayEngine,
+    /// Solving puzzles from a puzzle database.
+    SolvePuzzles,
+}
+
+impl ActivityKind {
+    /// Stable key stored in the session file.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::PlayEngine => "play_engine",
+            Self::SolvePuzzles => "solve_puzzles",
+        }
+    }
+
+    /// Reads a stored key; unknown keys from a newer version yield `None`.
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "play_engine" => Some(Self::PlayEngine),
+            "solve_puzzles" => Some(Self::SolvePuzzles),
+            _ => None,
+        }
+    }
+}
+
 /// Language-free tab title. The UI turns these values into text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TabTitle {
@@ -34,6 +65,8 @@ pub enum TabTitle {
     Start,
     /// A new game without a file.
     NewGame,
+    /// An activity tab of one kind.
+    Activity(ActivityKind),
     /// A game at an index in a file.
     File {
         /// Path of the file.
@@ -47,12 +80,14 @@ pub enum TabTitle {
         path: PathBuf,
         /// Identifier of the game in the database.
         game_id: u64,
+        /// White and Black, when the game names both.
+        players: Option<[String; 2]>,
     },
 }
 
 impl TabTitle {
-    /// Derives a language-free title from a game origin.
-    pub fn for_origin(origin: &GameOrigin) -> Self {
+    /// Derives a language-free title from a game's origin and tags.
+    pub(super) fn for_game(origin: &GameOrigin, tags: &[Tag]) -> Self {
         match origin {
             GameOrigin::New => Self::NewGame,
             GameOrigin::File(place) => Self::File {
@@ -62,9 +97,19 @@ impl TabTitle {
             GameOrigin::Database(place) => Self::Database {
                 path: place.path.clone(),
                 game_id: place.game_id,
+                players: players(tags),
             },
         }
     }
+}
+
+fn players(tags: &[Tag]) -> Option<[String; 2]> {
+    let name = |side: &str| {
+        let tag = tags.iter().find(|tag| tag.name == side)?;
+        let name = tag.value.trim();
+        (!name.is_empty() && name != "?").then(|| name.to_owned())
+    };
+    Some([name("White")?, name("Black")?])
 }
 
 /// A restored game that is parsed only when its tab is activated.
@@ -80,8 +125,17 @@ pub struct PendingGame {
     pub selected: Vec<usize>,
     /// Whether the stored PGN had unsaved changes.
     pub unsaved: bool,
+    /// Whether the restored game should be selected at its last move.
+    pub select_end: bool,
     /// File problem found during restore or a file check, if any.
     pub issue: Option<TabIssue>,
+}
+
+impl PendingGame {
+    /// The title this game keeps once it is parsed.
+    pub(crate) fn title(&self) -> TabTitle {
+        TabTitle::for_game(&self.origin, &read_tags(&self.pgn))
+    }
 }
 
 /// What a tab shows. Other flows add their own variants over time.
@@ -92,6 +146,8 @@ pub enum TabContent {
     Game(Box<EditedGame>),
     /// A restored game waiting to be parsed on activation.
     Pending(PendingGame),
+    /// One long-running activity owned by the window.
+    Activity(ActivityKind),
 }
 
 impl TabContent {
@@ -109,7 +165,7 @@ impl TabContent {
     pub fn as_game(&self) -> Option<&EditedGame> {
         match self {
             Self::Game(game) => Some(game),
-            Self::Start | Self::Pending(_) => None,
+            Self::Start | Self::Pending(_) | Self::Activity(_) => None,
         }
     }
 
@@ -117,7 +173,7 @@ impl TabContent {
     pub fn as_game_mut(&mut self) -> Option<&mut EditedGame> {
         match self {
             Self::Game(game) => Some(game),
-            Self::Start | Self::Pending(_) => None,
+            Self::Start | Self::Pending(_) | Self::Activity(_) => None,
         }
     }
 
@@ -125,7 +181,7 @@ impl TabContent {
     pub fn as_pending(&self) -> Option<&PendingGame> {
         match self {
             Self::Pending(pending) => Some(pending),
-            Self::Start | Self::Game(_) => None,
+            Self::Start | Self::Game(_) | Self::Activity(_) => None,
         }
     }
 
@@ -133,14 +189,14 @@ impl TabContent {
     pub fn as_pending_mut(&mut self) -> Option<&mut PendingGame> {
         match self {
             Self::Pending(pending) => Some(pending),
-            Self::Start | Self::Game(_) => None,
+            Self::Start | Self::Game(_) | Self::Activity(_) => None,
         }
     }
 
     /// The game origin of an editable or pending game, if this is a game tab.
     pub fn origin(&self) -> Option<&GameOrigin> {
         match self {
-            Self::Start => None,
+            Self::Start | Self::Activity(_) => None,
             Self::Game(game) => Some(game.origin()),
             Self::Pending(pending) => Some(&pending.origin),
         }
@@ -150,7 +206,7 @@ impl TabContent {
     pub fn pending_pgn(&self) -> Option<&str> {
         match self {
             Self::Pending(pending) => Some(&pending.pgn),
-            Self::Start | Self::Game(_) => None,
+            Self::Start | Self::Game(_) | Self::Activity(_) => None,
         }
     }
 
@@ -165,14 +221,14 @@ impl TabContent {
                 pending.issue = value;
                 true
             }
-            Self::Start => false,
+            Self::Start | Self::Activity(_) => false,
         }
     }
 
     /// Whether this tab has unsaved edits that need a decision before closing.
     pub fn is_unsaved(&self) -> bool {
         match self {
-            Self::Start => false,
+            Self::Start | Self::Activity(_) => false,
             Self::Game(game) => game.is_unsaved(),
             Self::Pending(pending) => pending.unsaved,
         }
@@ -181,7 +237,7 @@ impl TabContent {
     /// Whether the tab's file is missing, changed or unreadable.
     pub fn has_file_issue(&self) -> bool {
         match self {
-            Self::Start => false,
+            Self::Start | Self::Activity(_) => false,
             Self::Game(game) => game.file_issue().is_some(),
             Self::Pending(pending) => pending.issue.is_some(),
         }
@@ -191,7 +247,7 @@ impl TabContent {
     /// has unsaved edits or its file is missing, changed or unreadable.
     pub fn needs_decision(&self) -> bool {
         match self {
-            Self::Start => false,
+            Self::Start | Self::Activity(_) => false,
             Self::Game(game) => game.is_unsaved() || game.file_issue().is_some(),
             Self::Pending(pending) => pending.unsaved || pending.issue.is_some(),
         }
@@ -216,7 +272,7 @@ impl TabContent {
                     .is_some_and(|issue| rename_issue_path(issue, from, to));
                 changed || issue_changed
             }
-            Self::Start => false,
+            Self::Start | Self::Activity(_) => false,
         }
     }
 
@@ -241,14 +297,15 @@ impl TabContent {
     pub fn title(&self) -> TabTitle {
         match self {
             Self::Start => TabTitle::Start,
-            Self::Game(game) => TabTitle::for_origin(game.origin()),
-            Self::Pending(pending) => TabTitle::for_origin(&pending.origin),
+            Self::Game(game) => TabTitle::for_game(game.origin(), game.tree().tags()),
+            Self::Pending(pending) => TabTitle::for_game(&pending.origin, &read_tags(&pending.pgn)),
+            Self::Activity(kind) => TabTitle::Activity(*kind),
         }
     }
 
     pub(super) fn apply_saved(&mut self, saved: &SavedUpdate, initiating: bool) {
         match self {
-            Self::Start => {}
+            Self::Start | Self::Activity(_) => {}
             Self::Game(game) if initiating => {
                 let _ = game.apply_saved_place(saved.revision, saved.place.clone(), saved.order);
             }

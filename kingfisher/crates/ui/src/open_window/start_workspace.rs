@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Task, WeakEntity};
 use kingfisher_app::browse_files::FilesSession;
+use kingfisher_app::install_engine::{InstallEngineFlow, InstalledEngines};
 use kingfisher_app::remember_window::WindowPlacement;
 use kingfisher_app::restore_session::WriteSession;
 
@@ -66,14 +67,14 @@ impl Workspace {
         let decision_dialog = cx.new(DecisionDialogView::new);
         let browse_view = cx.new(crate::browse_files::BrowseFilesView::new);
         let install_view = cx.new(crate::install_engine::InstallEngineView::new);
-        let launch_paths = services.workspace.launch.paths.clone();
-        let launch_errors = launch_error_texts(&services);
-        let startup_problems = services.workspace.startup_problems.clone();
-        let files = FilesSession::new(
-            Arc::clone(&services.files.shelf),
-            services.files.root.clone(),
-            services.files.root.clone(),
+        let databases = super::show_databases::DatabasePage::new(
+            &services.databases,
+            services.workspace.choices.as_ref(),
+            &cx.weak_entity(),
+            cx,
         );
+        let launch_paths = services.workspace.launch.paths.clone();
+        let files = files_session(&services);
         let mut workspace = Self {
             services,
             tabs: kingfisher_app::arrange_tabs::Tabs::new(),
@@ -82,18 +83,20 @@ impl Workspace {
             tab_bar,
             decision_dialog,
             browse_view,
+            databases,
             install_view,
             pages: kingfisher_app::arrange_tabs::Pages::new(),
             files,
-            install_flow: kingfisher_app::install_engine::InstallEngineFlow::new(
-                kingfisher_app::install_engine::InstalledEngines::default(),
-            ),
+            install_flow: InstallEngineFlow::new(InstalledEngines::default()),
             chooser: None,
             dialogs: Dialogs::new(),
             active: ActivePanel::new(),
+            activities: std::collections::HashMap::new(),
+            setups: std::collections::HashMap::new(),
             activating: HashSet::new(),
             saving: SaveState::new(),
             saves: super::save_ordered::OrderedSaves::new(),
+            activity_flushing: false,
             recent: RecentState::new(),
             init_done: false,
             launch_paths,
@@ -102,21 +105,19 @@ impl Workspace {
             window_placement: None,
             _window_bounds_subscription: None,
             _window_activation_subscription: None,
+            _focus_lost_subscription: None,
             problems: std::collections::VecDeque::new(),
             timer_task: Task::ready(()),
         };
-        workspace.finish_new(cx, &launch_errors, &startup_problems);
+        workspace.finish_new(cx);
         workspace
     }
 
-    fn finish_new(
-        &mut self,
-        cx: &mut Context<Self>,
-        launch_errors: &[String],
-        startup_problems: &[super::StartupProblem],
-    ) {
+    fn finish_new(&mut self, cx: &mut Context<Self>) {
+        let launch_errors = launch_error_texts(&self.services);
+        let startup_problems = self.services.workspace.startup_problems.clone();
         self.wire_views(cx);
-        self.report_launch_messages(launch_errors, startup_problems, cx);
+        self.report_launch_messages(&launch_errors, &startup_problems, cx);
         self.sync_tabs(cx);
         self.sync_start_page(cx);
         self.start_restore(cx);
@@ -188,6 +189,9 @@ impl Workspace {
                 workspace.window_activation_changed(window, cx)
             }),
         );
+        // A closed dialog takes the focused control with it.
+        self._focus_lost_subscription =
+            Some(cx.on_focus_lost(window, |workspace, _, cx| workspace.focus_active(cx)));
         let root = self.files.root().to_path_buf();
         self.browse_view
             .update(cx, |view, cx| view.set_root(root, cx));
@@ -216,21 +220,25 @@ impl Workspace {
         self.save_placement_in_order(placement, cx);
     }
 
-    fn next_deadline(&self) -> Option<Duration> {
+    fn next_deadline(&self, cx: &App) -> Option<Duration> {
         // An open question holds back auto-save, so its deadline must not wake the window.
         let asking = self.dialogs.dialog.is_some();
-        self.saving
+        let auto = self
+            .saving
             .auto_savers
             .values()
             .filter(|_| !asking)
-            .filter_map(kingfisher_app::save_game::AutoSave::deadline)
-            .chain(self.session.deadline())
-            .min()
+            .filter_map(kingfisher_app::save_game::AutoSave::deadline);
+        let activities = self
+            .activities
+            .values()
+            .filter_map(|activity| activity.next_deadline(cx));
+        auto.chain(self.session.deadline()).chain(activities).min()
     }
 
     pub(super) fn arm_timer(&mut self, cx: &mut Context<Self>) {
         self.timer_task = Task::ready(());
-        let Some(deadline) = self.next_deadline() else {
+        let Some(deadline) = self.next_deadline(cx) else {
             return;
         };
         let now = self.services.now();
@@ -244,7 +252,18 @@ impl Workspace {
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
         self.tick_auto_save(cx);
         self.tick_session(cx);
+        self.tick_activities(cx);
         self.arm_timer(cx);
+    }
+
+    fn tick_activities(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<kingfisher_app::arrange_tabs::TabId> =
+            self.activities.keys().copied().collect();
+        for id in ids {
+            if let Some(activity) = self.activities.get_mut(&id) {
+                activity.tick(cx);
+            }
+        }
     }
 
     pub(super) fn spawn_job<T, F, G>(&mut self, cx: &mut Context<Self>, work: F, done: G)
@@ -268,6 +287,7 @@ impl Workspace {
     }
 
     pub(super) fn sync_tabs(&mut self, cx: &mut Context<Self>) {
+        self.drop_orphaned_setups();
         let items = self
             .tabs
             .tabs()
@@ -306,7 +326,10 @@ impl Workspace {
 
     fn on_start_event(&mut self, event: StartEvent, cx: &mut Context<Self>) {
         match event {
+            StartEvent::PlayEngine => self.open_play_engine(cx),
+            StartEvent::SolvePuzzles => self.open_solve_puzzles(cx),
             StartEvent::NewGame => self.new_game(cx),
+            StartEvent::SetUpPosition => self.set_up_new_game(cx),
             StartEvent::OpenFile => self.prompt_open_files(cx),
             StartEvent::OpenRecent(path) => self.open_paths(vec![path], cx),
             StartEvent::ToggleAutoSave(enabled) => self.set_auto_save(enabled, cx),
@@ -322,6 +345,15 @@ impl Workspace {
             TabEvent::ReopenClosed => self.reopen_closed_tab(cx),
         }
     }
+}
+
+fn files_session(services: &Services) -> FilesSession {
+    let ports = &services.files;
+    FilesSession::new(
+        Arc::clone(&ports.shelf),
+        ports.root.clone(),
+        ports.root.clone(),
+    )
 }
 
 fn launch_error_texts(services: &Services) -> Vec<String> {

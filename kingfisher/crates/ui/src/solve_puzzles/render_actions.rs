@@ -1,36 +1,11 @@
 //! Action buttons, setting switches and keyboard-shared labels.
 
-use gpui::{
-    AnyElement, Context, IntoElement, Render, Role, SharedString, Stateful, div, prelude::*, px,
-};
+use gpui::{AnyElement, Context, IntoElement, SharedString, Stateful, div, prelude::*, px};
 use kingfisher_app::solve_puzzles::{PuzzleAction, PuzzleSettings, PuzzleSnapshot};
 
 use super::{CommandId, SolvePuzzlesView, command_key, command_name};
-use crate::apply_theme::{Button, ButtonKind, Checkbox, Theme};
+use crate::apply_theme::{Button, ButtonKind, Checkbox, TextTooltip, Theme};
 use crate::translate_text::{Language, tr};
-
-struct CommandTip {
-    text: SharedString,
-}
-
-impl Render for CommandTip {
-    fn render(&mut self, _window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::current(cx);
-        div()
-            .id("solve-command-tooltip")
-            .role(Role::Tooltip)
-            .aria_label(self.text.clone())
-            .px(px(theme.spacing.sm))
-            .py(px(theme.spacing.xs))
-            .rounded(px(theme.radius.sm))
-            .border_1()
-            .border_color(theme.palette.border)
-            .bg(theme.palette.panel)
-            .text_size(px(theme.text.xs))
-            .text_color(theme.palette.text)
-            .child(self.text.clone())
-    }
-}
 
 #[derive(Clone, Copy)]
 enum SettingsToggle {
@@ -122,6 +97,10 @@ impl SolvePuzzlesView {
             (CommandId::StartOver, ButtonKind::Quiet),
             (CommandId::ToggleFilter, ButtonKind::Quiet),
         ];
+        let database = [
+            (CommandId::OpenDatabase, ButtonKind::Quiet),
+            (CommandId::ImportList, ButtonKind::Quiet),
+        ];
         div()
             .id("solve-action-rows")
             .flex()
@@ -132,6 +111,7 @@ impl SolvePuzzlesView {
             .child(self.button_row("solve-actions-primary", &primary, cx))
             .child(self.button_row("solve-actions-help", &help, cx))
             .child(self.button_row("solve-actions-quiet", &quiet, cx))
+            .child(self.button_row("solve-actions-database", &database, cx))
     }
 
     fn button_row(
@@ -184,12 +164,7 @@ impl SolvePuzzlesView {
             }))
             .render(cx)
             .aria_description(tip)
-            .tooltip(move |_window, cx| {
-                cx.new(|_| CommandTip {
-                    text: tooltip_label.clone(),
-                })
-                .into()
-            })
+            .tooltip(move |_window, cx| cx.new(|_| TextTooltip::new(tooltip_label.clone())).into())
             .into_any_element()
     }
 

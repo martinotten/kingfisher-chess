@@ -14,7 +14,7 @@ use kingfisher_app::arrange_tabs::{TabId, TabTitle};
 mod name_tabs;
 mod render_tab_mark;
 
-use self::name_tabs::title_label;
+pub(crate) use self::name_tabs::title_label;
 use self::render_tab_mark::tab_mark;
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::translate_text::{Language, tr};
@@ -178,7 +178,7 @@ impl TabBarView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(title_label(language, item)),
+                    .child(title_label(language, &item.title)),
             )
             .children(tab_mark(item, language, theme))
             .child(self.tab_close(id, cx))
@@ -211,7 +211,7 @@ impl TabBarView {
             .cursor_pointer()
             .hover(|style| style.bg(theme.palette.panel_hover))
             .role(Role::Tab)
-            .aria_label(title_label(Language::current(cx), item))
+            .aria_label(title_label(Language::current(cx), &item.title))
             .aria_selected(selected)
             .on_click(cx.listener(move |view, _, _, cx| view.emit(TabEvent::Activate(id), cx)))
             .on_mouse_down(

@@ -1,4 +1,4 @@
-//! Board column: interactive board, side to move, result, hints and solution.
+//! The interactive board and the words that belong to it.
 
 use gpui::{AnyElement, Context, Div, Role, Stateful, div, prelude::*, px};
 use kingfisher_app::solve_puzzles::{HintStep, PuzzleBoardSnapshot, PuzzleOutcome, PuzzleSnapshot};
@@ -8,6 +8,9 @@ use super::SolvePuzzlesView;
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::enter_move::square_name;
 use crate::translate_text::{Language, tr, tr_args};
+
+/// Room for the result, one line of solution and its buttons.
+const STATUS_HEIGHT: f32 = 92.0;
 
 impl SolvePuzzlesView {
     pub(super) fn render_board_area(
@@ -32,7 +35,6 @@ impl SolvePuzzlesView {
             .min_w_0()
             .flex_1()
             .child(self.board.clone());
-        let status = self.render_board_status(snapshot, board, cx);
         div()
             .id("puzzle-board-panel")
             .debug_selector(|| "puzzle-board-panel".to_owned())
@@ -48,7 +50,6 @@ impl SolvePuzzlesView {
             .bg(theme.palette.panel)
             .p(px(theme.spacing.sm))
             .child(board_box)
-            .child(status)
     }
 
     fn render_no_board(
@@ -79,16 +80,22 @@ impl SolvePuzzlesView {
             .child(text)
     }
 
-    fn render_board_status(
+    /// Whose turn it is, then the hint, result and solution of the puzzle.
+    ///
+    /// The block keeps its height, so that the buttons below stay in place.
+    pub(super) fn render_status(
         &self,
         snapshot: &PuzzleSnapshot,
-        board: &PuzzleBoardSnapshot,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let style = StatusStyle { language, theme };
-        let mut children = status_lines(snapshot, board, style);
+        let mut children = snapshot
+            .board
+            .as_ref()
+            .map(|board| status_lines(snapshot, board, style))
+            .unwrap_or_default();
         if snapshot.loading_next {
             children.push(
                 div()
@@ -107,11 +114,13 @@ impl SolvePuzzlesView {
         }
         div()
             .id("solve-status")
+            .debug_selector(|| "solve-status".to_owned())
             .flex()
             .flex_col()
             .gap(px(theme.spacing.xs))
             .w_full()
             .min_w_0()
+            .min_h(px(STATUS_HEIGHT))
             .children(children)
     }
 
@@ -169,15 +178,18 @@ fn status_lines(
 ) -> Vec<AnyElement> {
     let language = style.language;
     let theme = style.theme;
-    let mut lines = vec![
-        div()
-            .id("solve-side-to-move")
-            .debug_selector(|| "solve-side-to-move".to_owned())
-            .text_size(px(theme.text.md))
-            .text_color(theme.palette.text)
-            .child(side_text(language, board.turn))
-            .into_any_element(),
-    ];
+    let mut lines = Vec::new();
+    if board.outcome.is_none() {
+        lines.push(
+            div()
+                .id("solve-side-to-move")
+                .debug_selector(|| "solve-side-to-move".to_owned())
+                .text_size(px(theme.text.md))
+                .text_color(theme.palette.text)
+                .child(side_text(language, board.turn))
+                .into_any_element(),
+        );
+    }
     if snapshot.opponent_moving {
         lines.push(
             div()
@@ -283,8 +295,7 @@ fn hint_text(language: Language, board: &PuzzleBoardSnapshot) -> Option<String> 
                 "to" => square_name(to)
             )
         }),
-        HintStep::Solution => Some(tr!(language, "solve.hint.solution").to_owned()),
-        HintStep::None => None,
+        HintStep::Solution | HintStep::None => None,
     }
 }
 

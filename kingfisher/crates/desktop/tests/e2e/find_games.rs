@@ -1,0 +1,113 @@
+//! Building a database from a file, searching it and studying its games.
+
+use std::path::Path;
+
+use gpui::TestAppContext;
+use tempfile::tempdir;
+
+use crate::drive_program::Program;
+
+const GAMES: &str = r#"[Event "Club"]
+[White "Judit"]
+[Black "Garry"]
+[Date "2024.01.02"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 1-0
+
+[Event "Club"]
+[White "Vera"]
+[Black "Judit"]
+[Date "2024.02.03"]
+[Result "0-1"]
+
+1. d4 d5 0-1
+
+[Event "Open"]
+[White "Vera"]
+[Black "Garry"]
+[Date "2024.03.04"]
+[Result "1/2-1/2"]
+
+1. e4 c5 1/2-1/2
+"#;
+
+fn wait_for_text(program: &mut Program<'_>, text: &str) {
+    program.wait_until(text, |program| program.accessibility().contains(text));
+}
+
+/// Creates a database on the databases page and fills it from a file.
+fn build_club_database(program: &mut Program<'_>, folder: &Path) {
+    let source = folder.join("club.pgn");
+    std::fs::write(&source, GAMES).expect("source");
+    program.press("ctrl-shift-d");
+    program.click("manage-new-database");
+    program.click("manage-create-title-field");
+    program.type_text("Club games");
+    program.press("enter");
+    program.click("manage-row-0");
+    program.click("manage-import");
+    program.choose_files(vec![source]);
+    program.wait_for("manage-import-summary");
+}
+
+#[gpui::test]
+async fn a_person_imports_searches_studies_and_exports_games(cx: &mut TestAppContext) {
+    let profile = tempdir().expect("profile");
+    let files = tempdir().expect("files");
+    let mut program = Program::start(cx, profile.path(), &[]).await;
+    program.wait_for("start-page");
+
+    build_club_database(&mut program, files.path());
+
+    program.click("manage-open");
+    program.wait_for("find-game-row-2");
+    program.click("find-field-player");
+    program.type_text("Judit");
+    program.wait_until("only the games of one player", |program| {
+        program.shows("find-game-row-1") && !program.shows("find-game-row-2")
+    });
+    program.double_click("find-game-row-0");
+    program.wait_for("edit-game-view");
+    program.press("home b");
+    program.wait_for("explore-move-1");
+    let tree = program.accessibility();
+    assert!(tree.contains("e4") && tree.contains("d4"), "{tree}");
+
+    program.press("ctrl-shift-d");
+    program.click("find-back");
+    program.click("manage-export");
+    let target = files.path().join("export.pgn");
+    program.choose_new_file(target.clone());
+    program.wait_for("manage-export-done");
+    let exported = std::fs::read_to_string(&target).expect("export");
+    assert_eq!(exported.matches("[Event ").count(), 3, "{exported}");
+    assert!(exported.contains("1. e4 c5"), "{exported}");
+    program.ask_to_quit();
+    program.wait_for_end();
+}
+
+#[gpui::test]
+async fn databases_and_the_explorer_are_there_after_a_restart(cx: &mut TestAppContext) {
+    let profile = tempdir().expect("profile");
+    let files = tempdir().expect("files");
+    let mut program = Program::start(cx, profile.path(), &[]).await;
+    program.wait_for("start-page");
+    build_club_database(&mut program, files.path());
+    program.click("manage-open");
+    program.wait_for("find-game-row-2");
+    program.ask_to_quit();
+    program.wait_for_end();
+
+    let mut program = Program::start(cx, profile.path(), &[]).await;
+    program.wait_for("start-page");
+    program.press("ctrl-shift-d");
+    program.wait_for("manage-row-0");
+    wait_for_text(&mut program, "Club games");
+    program.press("ctrl-n");
+    program.wait_for("edit-game-view");
+    program.press("b");
+    program.wait_for("explore-move-1");
+    program.ask_to_quit();
+    program.wait_for_end();
+}

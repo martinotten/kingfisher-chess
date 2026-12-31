@@ -391,3 +391,12 @@ fn language_global_defaults_to_english_and_can_be_replaced(cx: &mut TestAppConte
         assert_eq!(Language::current(cx), Language::German);
     });
 }
+
+#[test]
+fn plain_numbers_keep_ids_years_and_ratings_unseparated() {
+    assert_eq!(format_plain_integer(697_529), "697529");
+    assert_eq!(format_plain_integer(2024), "2024");
+    assert_eq!(format_plain_rating(1613.4), "1613");
+    assert_eq!(format_plain_rating(10_500.0), "10500");
+    assert_eq!(format_plain_rating(f64::INFINITY), "inf");
+}

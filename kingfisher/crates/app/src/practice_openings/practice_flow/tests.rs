@@ -452,6 +452,7 @@ fn save_requests_rise_in_order_and_stale_results_are_ignored() {
     ));
     let expected = second.progress().clone();
     let second_result = second.run(&store);
+    assert_eq!(second_result.order(), 2);
     flow.take_save_result(second_result);
     assert!(matches!(snapshot(&mut flow).save, PracticeSaveState::Saved));
     assert!(!flow.has_unsaved());
@@ -474,6 +475,35 @@ fn save_requests_rise_in_order_and_stale_results_are_ignored() {
         snapshot(&mut extra).save,
         PracticeSaveState::Saved
     ));
+}
+
+#[test]
+fn save_result_requires_matching_order_and_version_individually() {
+    let store = TestStore::new(PGN);
+    let mut flow = open_flow(&store, Color::White);
+    flow.apply(PracticeAction::StartSession, at(0)).unwrap();
+    answer(&mut flow, "e4");
+    let request = flow.take_save_request().expect("save request");
+    let result = request.run(&store);
+    let mut wrong_order = result.clone();
+    wrong_order.order += 1;
+    flow.take_save_result(wrong_order);
+    assert!(matches!(
+        snapshot(&mut flow).save,
+        PracticeSaveState::Saving
+    ));
+    assert!(flow.has_unsaved());
+    let mut wrong_version = result.clone();
+    wrong_version.version += 1;
+    flow.take_save_result(wrong_version);
+    assert!(matches!(
+        snapshot(&mut flow).save,
+        PracticeSaveState::Saving
+    ));
+    assert!(flow.has_unsaved());
+    flow.take_save_result(result);
+    assert!(matches!(snapshot(&mut flow).save, PracticeSaveState::Saved));
+    assert!(!flow.has_unsaved());
 }
 
 #[test]

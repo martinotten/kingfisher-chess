@@ -209,8 +209,7 @@ impl Workspace {
         if let Some(probe_result) = outcome {
             match probe_result.result {
                 Ok(_) => {
-                    self.persist_engines(cx);
-                    self.restart_analysis_with_engines(cx);
+                    self.engines_changed(cx);
                 }
                 Err(failure) => {
                     let language = Language::current(cx);

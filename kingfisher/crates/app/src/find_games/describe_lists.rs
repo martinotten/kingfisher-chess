@@ -69,6 +69,12 @@ impl ListPlayersRequest {
     }
 }
 
+impl Default for ListPlayersRequest {
+    fn default() -> Self {
+        Self::new(PathBuf::new())
+    }
+}
+
 /// Cursor after the last player of the previous page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayerCursor {
@@ -128,6 +134,12 @@ impl ListTournamentsRequest {
             after: None,
             limit: default_limit(),
         }
+    }
+}
+
+impl Default for ListTournamentsRequest {
+    fn default() -> Self {
+        Self::new(PathBuf::new())
     }
 }
 

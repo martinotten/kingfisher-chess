@@ -242,7 +242,7 @@ impl OpeningSearchView {
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let selected = self.selected == Some(index);
-        let name = SharedString::from(format!("{} {}", suggestion.eco, suggestion.name));
+        let name = SharedString::from(option_label(suggestion));
         let debug_id = format!("{}-opening-option-{index}", self.prefix);
         div()
             .id(SharedString::from(debug_id.clone()))
@@ -270,6 +270,13 @@ impl OpeningSearchView {
     }
 }
 
+fn option_label(suggestion: &OpeningSuggestion) -> String {
+    match suggestion.eco {
+        Some(eco) => format!("{eco} {}", suggestion.name),
+        None => suggestion.name.to_owned(),
+    }
+}
+
 impl Render for OpeningSearchView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
@@ -286,5 +293,22 @@ impl Render for OpeningSearchView {
             .min_w(px(0.0))
             .child(field)
             .children(options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_opening_without_eco_code_shows_only_its_name() {
+        let mut suggestion = OpeningSuggestion {
+            eco: None,
+            name: "Starting Position",
+            position: shakmaty::Setup::default(),
+        };
+        assert_eq!(option_label(&suggestion), "Starting Position");
+        suggestion.eco = Some("X00");
+        assert_eq!(option_label(&suggestion), "X00 Starting Position");
     }
 }

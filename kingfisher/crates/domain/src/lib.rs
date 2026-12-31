@@ -10,6 +10,6 @@ pub mod position_score;
 pub mod practice_openings;
 pub mod rate_moves;
 pub mod read_comment;
-pub mod setup_position;
+pub mod set_up_position;
 pub mod solve_puzzles;
 pub mod write_pgn;

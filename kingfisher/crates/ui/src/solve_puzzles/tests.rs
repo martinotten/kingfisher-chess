@@ -1083,6 +1083,94 @@ fn owner_clock_keeps_elapsed_time_across_rebuild_and_pause_resume(cx: &mut TestA
 }
 
 #[test]
+fn elapsed_time_uses_localized_decimals_and_minutes_from_one_minute() {
+    assert_eq!(
+        super::render_stats::format_elapsed(Language::English, 6_000),
+        "6.0 s"
+    );
+    assert_eq!(
+        super::render_stats::format_elapsed(Language::German, 6_000),
+        "6,0 s"
+    );
+    assert_eq!(
+        super::render_stats::format_elapsed(Language::German, 65_000),
+        "1:05"
+    );
+    assert_eq!(
+        super::render_stats::format_elapsed(Language::English, 65_999),
+        "1:05"
+    );
+}
+
+#[gpui::test]
+async fn solved_current_time_shows_the_needed_time_localized(cx: &mut TestAppContext) {
+    let harness = Harness::new(cx, vec![standard("time", "e2e4 e7e5")], true);
+    let clock = Rc::clone(&harness.clock);
+    let (view, visual) = open_view(cx, &harness);
+    advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
+    settle(&view, visual);
+    clock.set(Duration::from_secs(5));
+    view.update(visual, |view, cx| {
+        view.dispatch(PuzzleAction::SubmitMove("e7e5".into()), cx);
+    });
+    settle(&view, visual);
+    assert_eq!(
+        view.read_with(visual, |view, cx| view.clock_text(cx)),
+        "5.0 s"
+    );
+    visual.update(|_, cx| Language::German.apply(cx));
+    view.update(visual, |view, cx| view.reload(cx));
+    settle(&view, visual);
+    assert_eq!(
+        view.read_with(visual, |view, cx| view.clock_text(cx)),
+        "5,0 s"
+    );
+}
+
+#[gpui::test]
+fn german_solution_controls_stay_inside_the_side_panel(cx: &mut TestAppContext) {
+    let moves = "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7 f1e1 b7b5 a4b3 d7d6 c2c3 e8g8 h2h3 h7h6 d2d4 f8e8";
+    let harness = Harness::new(cx, vec![standard("longest", moves)], true);
+    let clock = Rc::clone(&harness.clock);
+    let (view, visual) = open_view(cx, &harness);
+    advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
+    settle(&view, visual);
+    for solver_move in [
+        "e7e5", "b8c6", "a7a6", "g8f6", "f8e7", "b7b5", "d7d6", "e8g8", "h7h6", "f8e8",
+    ] {
+        view.update(visual, |view, cx| {
+            view.dispatch(PuzzleAction::SubmitMove(solver_move.into()), cx);
+        });
+    }
+    settle(&view, visual);
+    visual.update(|_, cx| Language::German.apply(cx));
+    resize(&view, visual, 1280.0, 800.0);
+    let card = visual.debug_bounds("solve-side-panel").expect("side panel");
+    let theme = crate::apply_theme::Theme::default();
+    let padding = theme.spacing.sm;
+    let status = visual.debug_bounds("solve-status").expect("status block");
+    assert!(
+        f32::from(status.size.height) > theme.text.sm * 2.0,
+        "status should show result and solution on two lines: {:?}",
+        status.size.height
+    );
+    let limit = f32::from(card.origin.y + card.size.height) - padding;
+    for id in ["solve-replay-back", "solve-replay-forward"] {
+        let button = visual.debug_bounds(id).expect("replay button");
+        let bottom = f32::from(button.origin.y + button.size.height);
+        assert!(
+            bottom <= limit,
+            "{id} bottom {bottom} below card padding {limit} (card bottom {})",
+            f32::from(card.origin.y + card.size.height)
+        );
+    }
+    let tree = a11y(visual);
+    assert!(!tree.contains("Schwarz am Zug"), "{tree}");
+    assert!(tree.contains("Gelöst!"), "{tree}");
+    assert!(tree.contains("Lösung: 1. e4 e5"), "{tree}");
+}
+
+#[test]
 fn puzzle_problem_messages_cover_every_error_variant_in_both_languages() {
     let path = PathBuf::from("/tmp/puzzles.duckdb");
     let errors = [
@@ -1135,32 +1223,32 @@ async fn current_time_cell_ticks_once_per_second_and_stops_when_paused(cx: &mut 
     assert_eq!(flow.borrow().next_deadline(), None);
     assert_eq!(
         view.read_with(visual, |view, cx| view.clock_text(cx)),
-        "0.3s"
+        "0.3 s"
     );
     advance(&view, visual, &clock, 699);
     settle(&view, visual);
     assert_eq!(
         view.read_with(visual, |view, cx| view.clock_text(cx)),
-        "0.3s"
+        "0.3 s"
     );
     advance(&view, visual, &clock, 1);
     settle(&view, visual);
     assert_eq!(
         view.read_with(visual, |view, cx| view.clock_text(cx)),
-        "1.0s"
+        "1.0 s"
     );
     advance(&view, visual, &clock, 1000);
     settle(&view, visual);
     assert_eq!(
         view.read_with(visual, |view, cx| view.clock_text(cx)),
-        "2.0s"
+        "2.0 s"
     );
     view.update(visual, |view, cx| {
         view.dispatch(PuzzleAction::Pause, cx);
     });
     settle(&view, visual);
     let paused = view.read_with(visual, |view, cx| view.clock_text(cx));
-    assert_eq!(paused, "2.0s");
+    assert_eq!(paused, "2.0 s");
     advance(&view, visual, &clock, 2000);
     settle(&view, visual);
     assert_eq!(
@@ -1230,6 +1318,7 @@ fn solution_status_and_controls_stay_inside_every_window_size(cx: &mut TestAppCo
     });
     settle(&view, visual);
     assert_eq!(flow.borrow().snapshot().progress.solved, 1);
+    assert!(visual.debug_bounds("solve-side-to-move").is_none());
     for (width, height) in [
         (1280.0, 800.0),
         (1000.0, 650.0),
@@ -1241,7 +1330,6 @@ fn solution_status_and_controls_stay_inside_every_window_size(cx: &mut TestAppCo
             .debug_bounds("solve-puzzles-view")
             .unwrap_or_else(|| panic!("view bounds at {width}x{height}"));
         for id in [
-            "solve-side-to-move",
             "solve-result",
             "solve-solution-line",
             "solve-solution-controls",
@@ -1468,4 +1556,25 @@ fn every_current_lichess_theme_name_has_english_and_german_translations() {
         super::render_filter::theme_label(Language::English, "custom_theme"),
         "Custom Theme"
     );
+}
+
+#[gpui::test]
+fn hints_and_solution_leave_board_and_buttons_in_place(cx: &mut TestAppContext) {
+    let harness = Harness::new(cx, vec![standard("p1", "e2e4 e7e5 g1f3 b8c6")], true);
+    let clock = Rc::clone(&harness.clock);
+    let (view, visual) = open_view(cx, &harness);
+    advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
+    settle(&view, visual);
+    resize(&view, visual, 1280.0, 800.0);
+    let places = |visual: &mut VisualTestContext| {
+        ["puzzle-board", "enter-move-hit", "solve-next"]
+            .map(|id| visual.debug_bounds(id).expect(id))
+    };
+    let before = places(visual);
+    for command in ["solve-hint", "solve-hint", "solve-solution"] {
+        click(visual, command);
+        settle(&view, visual);
+        assert_eq!(places(visual), before, "after {command}");
+    }
+    assert!(visual.debug_bounds("solve-solution-controls").is_some());
 }

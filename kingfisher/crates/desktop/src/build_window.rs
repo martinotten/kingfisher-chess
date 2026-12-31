@@ -9,21 +9,33 @@ use std::time::Instant;
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_files::{self, FileShelf};
 use kingfisher_app::install_engine::{EngineCatalogue, EngineHttp, EngineTarget};
+use kingfisher_app::play_engine::format_date;
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore};
 use kingfisher_app::run_engine::EngineLauncher;
 use kingfisher_app::save_game::SaveService;
+use kingfisher_duckdb::browse_databases::DuckDbCatalog;
+use kingfisher_duckdb::create_database::DuckDbCreator;
+use kingfisher_duckdb::explore_position::DuckDbExplorer;
+use kingfisher_duckdb::export_games::DuckDbExporter;
+use kingfisher_duckdb::find_games::DuckDbFinder;
+use kingfisher_duckdb::import_games::DuckDbImporter;
+use kingfisher_duckdb::import_puzzles::DuckDbPuzzleImporter;
+use kingfisher_duckdb::solve_puzzles::DuckDbPuzzleDatabase;
 use kingfisher_engine::run_engine::UciEngineLauncher;
 use kingfisher_files::browse_files::DiskShelf;
 use kingfisher_files::create_profile_dir::create_profile_dir;
+use kingfisher_files::export_games::FileExportTarget;
 use kingfisher_files::open_game::FileGameReader;
+use kingfisher_files::play_engine::FileOpeningBook;
 use kingfisher_files::remember_choice::{self, StoreNotice};
 use kingfisher_files::restore_session::FileSessionPort;
 use kingfisher_files::save_game::FileSavePort;
+use kingfisher_files::solve_puzzles::PuzzleSessionFiles;
 use kingfisher_network::allow_network::HttpClient;
 use kingfisher_network::install_engine::EngineClient;
 use kingfisher_ui::open_window::{
-    AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, Services,
-    StartupProblem, WorkspacePorts,
+    AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
+    PlayPorts, PuzzlePorts, Services, StartupProblem, WorkspacePorts,
 };
 use tokio::runtime::Handle;
 
@@ -31,6 +43,8 @@ use self::build_fallbacks::{DiskShelves, UnavailableDownloads, UnavailableShelf}
 use crate::choose_paths::GpuiPrompts;
 use crate::spawn_jobs::BlockingJobs;
 use crate::start_analysis::{LocalAnalysis, LocalDownloads, LocalEngineProbe};
+use crate::start_games::LocalPlay;
+use crate::start_puzzles::LocalPuzzleRuntime;
 
 /// Creates services with the real adapters for `data_dir`.
 pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Services {
@@ -57,6 +71,7 @@ fn build_services_with_downloads(
     if create_profile_dir(&data_dir).is_err() {
         problems.push(StartupProblem::DataFolderUnavailable(data_dir.clone()));
     }
+    let databases = database_ports(data_dir.join("databases"), &mut problems);
     let choices = open_choices(&data_dir, &mut problems);
     let (permission, _) = NetworkPermission::load(choices.as_ref());
     let permission = Arc::new(permission);
@@ -65,8 +80,8 @@ fn build_services_with_downloads(
     let default_root = data_dir.join("games");
     let (file_root, shelf) = open_files_root(&default_root, choices.as_ref(), &mut problems);
     let downloads = downloads_port(&data_dir, &runtime, &permission, engine_http);
-    let target = EngineTarget::current();
     Services {
+        puzzles: puzzle_ports(&runtime, &data_dir),
         game: GamePorts {
             reader: Arc::new(FileGameReader),
             save_port: Arc::new(FileSavePort),
@@ -85,13 +100,15 @@ fn build_services_with_downloads(
             )),
             downloads,
             permission,
-            target,
+            target: EngineTarget::current(),
         },
+        play: play_ports(&runtime, launcher),
         files: FilePorts {
             shelf,
             opener: Arc::new(DiskShelves),
             root: file_root,
         },
+        databases,
         workspace: WorkspacePorts {
             choices,
             jobs: Arc::new(BlockingJobs::new(runtime)),
@@ -99,6 +116,46 @@ fn build_services_with_downloads(
             launch,
             startup_problems: problems,
         },
+    }
+}
+
+fn puzzle_ports(runtime: &Handle, data_dir: &Path) -> PuzzlePorts {
+    PuzzlePorts {
+        databases: Arc::new(DuckDbPuzzleDatabase::new()),
+        sessions: Arc::new(PuzzleSessionFiles::new(data_dir)),
+        importer: Arc::new(DuckDbPuzzleImporter::new()),
+        runtime: Arc::new(LocalPuzzleRuntime::new(runtime.clone())),
+    }
+}
+
+fn local_today() -> String {
+    format_date(jiff::Zoned::now().date())
+}
+
+fn play_ports(runtime: &Handle, launcher: Arc<dyn EngineLauncher>) -> PlayPorts {
+    PlayPorts {
+        runtime: Arc::new(LocalPlay::new(
+            runtime.clone(),
+            launcher,
+            Arc::new(FileOpeningBook),
+        )),
+        today: Arc::new(local_today),
+    }
+}
+
+fn database_ports(folder: PathBuf, problems: &mut Vec<StartupProblem>) -> DatabasePorts {
+    if create_profile_dir(&folder).is_err() {
+        problems.push(StartupProblem::DataFolderUnavailable(folder.clone()));
+    }
+    DatabasePorts {
+        catalog: Arc::new(DuckDbCatalog::new()),
+        create: Arc::new(DuckDbCreator::new()),
+        import: Arc::new(DuckDbImporter::new()),
+        export: Arc::new(DuckDbExporter::new()),
+        export_target: Arc::new(FileExportTarget::new()),
+        find: Arc::new(DuckDbFinder::new()),
+        explore: Arc::new(DuckDbExplorer::new()),
+        folder,
     }
 }
 

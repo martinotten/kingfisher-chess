@@ -16,8 +16,17 @@ use super::report_problems::{job_failure_problem, store_write_problem};
 use super::{JobFailure, Workspace};
 use crate::translate_text::Language;
 
-trait StoredChoice: Clone + Send + 'static {
+/// A remembered value written off the UI thread in order.
+pub(super) trait StoredChoice: Send + 'static {
+    /// Writes this value to the choice store.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store error reported by the target flow.
     fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError>;
+
+    /// Copies the value for retrying and newer writes.
+    fn clone_stored(&self) -> Box<dyn StoredChoice>;
 }
 
 #[derive(Clone)]
@@ -26,6 +35,10 @@ struct NetworkAllowed(bool);
 impl StoredChoice for NetworkAllowed {
     fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
         save_enabled(store, self.0)
+    }
+
+    fn clone_stored(&self) -> Box<dyn StoredChoice> {
+        Box::new(self.clone())
     }
 }
 
@@ -36,6 +49,10 @@ impl StoredChoice for SavedAutoSave {
     fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
         self.0.save(store)
     }
+
+    fn clone_stored(&self) -> Box<dyn StoredChoice> {
+        Box::new(self.clone())
+    }
 }
 
 #[derive(Clone)]
@@ -44,6 +61,10 @@ struct SavedPlacement(WindowPlacement);
 impl StoredChoice for SavedPlacement {
     fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
         save_window_placement(store, self.0)
+    }
+
+    fn clone_stored(&self) -> Box<dyn StoredChoice> {
+        Box::new(self.clone())
     }
 }
 
@@ -54,48 +75,73 @@ impl StoredChoice for SidebarShown {
     fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
         save_sidebar_visible(store, self.0)
     }
+
+    fn clone_stored(&self) -> Box<dyn StoredChoice> {
+        Box::new(self.clone())
+    }
 }
 
 impl StoredChoice for RecentFiles {
     fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
         self.save(store)
     }
+
+    fn clone_stored(&self) -> Box<dyn StoredChoice> {
+        Box::new(self.clone())
+    }
 }
+
+impl Clone for Box<dyn StoredChoice> {
+    fn clone(&self) -> Self {
+        self.clone_stored()
+    }
+}
+
+const PERMISSION_KEY: &str = "allow_network.enabled";
+const AUTO_SAVE_KEY: &str = "save_game.auto_save";
+const PLACEMENT_KEY: &str = "remember_window.placement";
+const SIDEBAR_KEY: &str = "remember_window.sidebar";
+const RECENT_KEY: &str = "open_game.recent";
 
 /// One ordered writer per stored value owned by the window shell.
 pub(super) struct OrderedSaves {
-    permission: SaveInOrder<NetworkAllowed>,
-    auto_save: SaveInOrder<SavedAutoSave>,
-    placement: SaveInOrder<SavedPlacement>,
-    sidebar: SaveInOrder<SidebarShown>,
-    recent: SaveInOrder<RecentFiles>,
+    slots: std::collections::BTreeMap<&'static str, SaveInOrder<Box<dyn StoredChoice>>>,
 }
 
 impl OrderedSaves {
     pub(super) fn new() -> Self {
         Self {
-            permission: SaveInOrder::new(),
-            auto_save: SaveInOrder::new(),
-            placement: SaveInOrder::new(),
-            sidebar: SaveInOrder::new(),
-            recent: SaveInOrder::new(),
+            slots: std::collections::BTreeMap::new(),
         }
     }
 
     pub(super) fn is_settled(&self) -> bool {
-        self.permission.is_settled()
-            && self.auto_save.is_settled()
-            && self.placement.is_settled()
-            && self.sidebar.is_settled()
-            && self.recent.is_settled()
+        self.slots.values().all(SaveInOrder::is_settled)
+    }
+
+    fn save(
+        &mut self,
+        key: &'static str,
+        value: Box<dyn StoredChoice>,
+    ) -> Option<Write<Box<dyn StoredChoice>>> {
+        self.slots.entry(key).or_default().save(value)
     }
 }
 
 impl Workspace {
-    pub(super) fn save_permission_in_order(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if let Some(write) = self.saves.permission.save(NetworkAllowed(enabled)) {
-            self.start_setting_write(|saves| &mut saves.permission, write, cx);
+    pub(super) fn save_setting_in_order(
+        &mut self,
+        key: &'static str,
+        value: Box<dyn StoredChoice>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(write) = self.saves.save(key, value) {
+            self.start_setting_write(key, write, cx);
         }
+    }
+
+    pub(super) fn save_permission_in_order(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.save_setting_in_order(PERMISSION_KEY, Box::new(NetworkAllowed(enabled)), cx);
     }
 
     pub(super) fn save_auto_save_in_order(
@@ -103,9 +149,7 @@ impl Workspace {
         setting: AutoSaveSetting,
         cx: &mut Context<Self>,
     ) {
-        if let Some(write) = self.saves.auto_save.save(SavedAutoSave(setting)) {
-            self.start_setting_write(|saves| &mut saves.auto_save, write, cx);
-        }
+        self.save_setting_in_order(AUTO_SAVE_KEY, Box::new(SavedAutoSave(setting)), cx);
     }
 
     pub(super) fn save_placement_in_order(
@@ -113,27 +157,21 @@ impl Workspace {
         placement: WindowPlacement,
         cx: &mut Context<Self>,
     ) {
-        if let Some(write) = self.saves.placement.save(SavedPlacement(placement)) {
-            self.start_setting_write(|saves| &mut saves.placement, write, cx);
-        }
+        self.save_setting_in_order(PLACEMENT_KEY, Box::new(SavedPlacement(placement)), cx);
     }
 
     pub(super) fn save_sidebar_in_order(&mut self, visible: bool, cx: &mut Context<Self>) {
-        if let Some(write) = self.saves.sidebar.save(SidebarShown(visible)) {
-            self.start_setting_write(|saves| &mut saves.sidebar, write, cx);
-        }
+        self.save_setting_in_order(SIDEBAR_KEY, Box::new(SidebarShown(visible)), cx);
     }
 
     pub(super) fn save_recent_in_order(&mut self, recent: RecentFiles, cx: &mut Context<Self>) {
-        if let Some(write) = self.saves.recent.save(recent) {
-            self.start_setting_write(|saves| &mut saves.recent, write, cx);
-        }
+        self.save_setting_in_order(RECENT_KEY, Box::new(recent), cx);
     }
 
-    fn start_setting_write<T: StoredChoice>(
+    fn start_setting_write(
         &mut self,
-        slot: fn(&mut OrderedSaves) -> &mut SaveInOrder<T>,
-        write: Write<T>,
+        key: &'static str,
+        write: Write<Box<dyn StoredChoice>>,
         cx: &mut Context<Self>,
     ) {
         let value = write.into_value();
@@ -143,8 +181,14 @@ impl Workspace {
             move || value.persist(choices.as_ref()),
             move |workspace, result, cx| {
                 let succeeded = workspace.report_save_result(result, cx);
-                if let Next::Write(write) = slot(&mut workspace.saves).finished(succeeded) {
-                    workspace.start_setting_write(slot, write, cx);
+                let next = workspace.saves.slots.get_mut(key).and_then(|slot| {
+                    match slot.finished(succeeded) {
+                        Next::Write(write) => Some(write),
+                        Next::Failed(_) | Next::Done => None,
+                    }
+                });
+                if let Some(write) = next {
+                    workspace.start_setting_write(key, write, cx);
                 }
                 workspace.drain_pending_closes(cx);
             },
@@ -153,20 +197,16 @@ impl Workspace {
 
     /// Retries failed stored values once when the window is closing.
     pub(super) fn retry_failed_saves(&mut self, cx: &mut Context<Self>) {
-        if let Some(write) = self.saves.permission.retry_for_close() {
-            self.start_setting_write(|saves| &mut saves.permission, write, cx);
-        }
-        if let Some(write) = self.saves.auto_save.retry_for_close() {
-            self.start_setting_write(|saves| &mut saves.auto_save, write, cx);
-        }
-        if let Some(write) = self.saves.placement.retry_for_close() {
-            self.start_setting_write(|saves| &mut saves.placement, write, cx);
-        }
-        if let Some(write) = self.saves.sidebar.retry_for_close() {
-            self.start_setting_write(|saves| &mut saves.sidebar, write, cx);
-        }
-        if let Some(write) = self.saves.recent.retry_for_close() {
-            self.start_setting_write(|saves| &mut saves.recent, write, cx);
+        let keys: Vec<&'static str> = self.saves.slots.keys().copied().collect();
+        for key in keys {
+            let write = self
+                .saves
+                .slots
+                .get_mut(key)
+                .and_then(SaveInOrder::retry_for_close);
+            if let Some(write) = write {
+                self.start_setting_write(key, write, cx);
+            }
         }
         if let Some(write) = self.install_flow.retry_save_for_close() {
             self.start_engine_write(write, cx);

@@ -73,6 +73,18 @@ pub struct Palette {
     pub shape_blue: Rgba,
     /// Engine arrow colour.
     pub shape_engine: Rgba,
+    /// White-win segment fill in result share bars.
+    pub result_white: Rgba,
+    /// Drawn-game segment fill in result share bars.
+    pub result_draw: Rgba,
+    /// Black-win segment fill in result share bars.
+    pub result_black: Rgba,
+    /// Text drawn on light result segments.
+    pub result_light_text: Rgba,
+    /// Text drawn on dark result segments.
+    pub result_dark_text: Rgba,
+    /// Border around result share bars.
+    pub result_border: Rgba,
 }
 
 fn accent_colours(resolved: ResolvedTheme, accent: Accent) -> (u32, u32, Rgba) {
@@ -123,6 +135,12 @@ fn dark_palette(accent: Accent) -> Palette {
         shape_yellow: rgb(0xF5C62A),
         shape_blue: rgb(0x4DABF7),
         shape_engine: rgb(0x22B8CF),
+        result_white: rgb(0xF1F3F5),
+        result_draw: rgb(0xADB5BD),
+        result_black: rgb(0x343A40),
+        result_light_text: rgb(0x141517),
+        result_dark_text: rgb(0xF1F3F5),
+        result_border: rgb(0x868E96),
     }
 }
 
@@ -162,6 +180,12 @@ fn light_palette(accent: Accent) -> Palette {
         shape_yellow: rgb(0xF5C62A),
         shape_blue: rgb(0x4DABF7),
         shape_engine: rgb(0x22B8CF),
+        result_white: rgb(0xF8F9FA),
+        result_draw: rgb(0xADB5BD),
+        result_black: rgb(0x212529),
+        result_light_text: rgb(0x1A1D21),
+        result_dark_text: rgb(0xF8F9FA),
+        result_border: rgb(0x495057),
     }
 }
 
