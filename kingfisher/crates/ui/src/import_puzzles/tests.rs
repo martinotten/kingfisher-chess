@@ -196,6 +196,20 @@ fn import_view_reports_choices_progress_mb_cancel_finish_and_errors(cx: &mut Tes
         puzzles: 20,
         invalid_lines: 2,
     };
+    harness.feed(
+        2,
+        ImportUpdate::InvalidLine(InvalidLine {
+            line: 7,
+            reason: InvalidLineReason::IllegalMove,
+        }),
+    );
+    harness.feed(
+        2,
+        ImportUpdate::InvalidLine(InvalidLine {
+            line: 8,
+            reason: InvalidLineReason::BrokenFen,
+        }),
+    );
     harness.feed(2, ImportUpdate::Finished(Ok(summary)));
     view.update(visual, |view, cx| view.reload(cx));
     settle(&view, visual);
@@ -212,7 +226,29 @@ fn import_view_reports_choices_progress_mb_cancel_finish_and_errors(cx: &mut Tes
     let done = a11y(visual);
     assert!(done.contains("Imported 20 puzzles"));
     assert!(done.contains("Opening the new database with 20 puzzles"));
+    assert!(done.contains("Line 7: A move is not legal."), "{done}");
+    assert!(
+        done.contains("Line 8: The board position is invalid."),
+        "{done}"
+    );
+    assert!(done.contains("Solve puzzles"), "{done}");
+    assert!(done.contains("Import another list"), "{done}");
+    assert!(visual.debug_bounds("import-start").is_none());
+    click(visual, "import-solve");
+    settle(&view, visual);
+    assert_eq!(
+        harness.events.borrow().last(),
+        Some(&ImportPuzzlesEvent::SolvePuzzles)
+    );
 
+    click(visual, "import-another");
+    settle(&view, visual);
+    assert_eq!(harness.flow.borrow().snapshot().phase, ImportTabPhase::Idle);
+    assert!(visual.debug_bounds("import-start").is_some());
+    view.update(visual, |view, cx| {
+        view.set_paths(request().source, request().target, cx);
+    });
+    settle(&view, visual);
     click(visual, "import-start");
     settle(&view, visual);
     harness.feed(

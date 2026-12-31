@@ -107,6 +107,7 @@ impl SolvePuzzlesView {
         }
         div()
             .id("solve-status")
+            .debug_selector(|| "solve-status".to_owned())
             .flex()
             .flex_col()
             .gap(px(theme.spacing.xs))
@@ -169,15 +170,18 @@ fn status_lines(
 ) -> Vec<AnyElement> {
     let language = style.language;
     let theme = style.theme;
-    let mut lines = vec![
-        div()
-            .id("solve-side-to-move")
-            .debug_selector(|| "solve-side-to-move".to_owned())
-            .text_size(px(theme.text.md))
-            .text_color(theme.palette.text)
-            .child(side_text(language, board.turn))
-            .into_any_element(),
-    ];
+    let mut lines = Vec::new();
+    if board.outcome.is_none() {
+        lines.push(
+            div()
+                .id("solve-side-to-move")
+                .debug_selector(|| "solve-side-to-move".to_owned())
+                .text_size(px(theme.text.md))
+                .text_color(theme.palette.text)
+                .child(side_text(language, board.turn))
+                .into_any_element(),
+        );
+    }
     if snapshot.opponent_moving {
         lines.push(
             div()

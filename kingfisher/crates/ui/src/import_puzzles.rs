@@ -70,6 +70,11 @@ impl ImportPuzzlesView {
         cx.notify();
     }
 
+    pub(super) fn clear_paths(&mut self) {
+        self.source = None;
+        self.target = None;
+    }
+
     /// Reads the access again and redraws when the owner changed the flow.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.snapshot = self.access.read(cx);
@@ -296,9 +301,26 @@ impl ImportPuzzlesView {
                 }
             }
             ImportTabPhase::Idle => self.render_form(language, cx).into_any_element(),
-            ImportTabPhase::Cancelled
-            | ImportTabPhase::Succeeded(_)
-            | ImportTabPhase::Failed(_) => {
+            ImportTabPhase::Succeeded(_) => {
+                let theme = Theme::current(cx);
+                let mut column = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme.spacing.sm))
+                    .w_full()
+                    .min_w_0()
+                    .child(self.render_result(language, cx));
+                if let Some(snapshot) = &self.snapshot
+                    && let Some(invalid) =
+                        render_result::render_invalid_lines(language, snapshot, theme)
+                {
+                    column = column.child(invalid);
+                }
+                column
+                    .child(render_result::render_finished_actions(language, cx))
+                    .into_any_element()
+            }
+            ImportTabPhase::Cancelled | ImportTabPhase::Failed(_) => {
                 let theme = Theme::current(cx);
                 div()
                     .flex()

@@ -199,8 +199,8 @@ impl SolvePuzzlesView {
 
     #[cfg(test)]
     pub(super) fn clock_text(&self, cx: &App) -> String {
-        let _ = cx;
-        self.clock.read(cx).text()
+        let language = Language::current(cx);
+        self.clock.read(cx).text(language)
     }
 
     fn sync_filter_fields(&mut self, cx: &mut Context<Self>) {
