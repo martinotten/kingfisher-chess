@@ -5,7 +5,7 @@ use kingfisher_app::review_game::ReviewStatus;
 
 use super::translate_errors::error_problem;
 use super::{CommandId, ReviewGameView};
-use crate::apply_theme::{Button, ButtonKind, Theme, panel_header};
+use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::report_problem::{Notice, render_notice};
 use crate::translate_text::{Language, tr};
 
@@ -56,6 +56,7 @@ impl ReviewGameView {
                 .into_any_element();
         };
         let body = match state.snapshot.status {
+            _ if self.form_open => self.render_start(&state, window, cx).into_any_element(),
             ReviewStatus::Idle => self.render_start(&state, window, cx).into_any_element(),
             ReviewStatus::Running => self.render_running(&state, cx).into_any_element(),
             ReviewStatus::Finished => self.render_result(&state, cx).into_any_element(),
@@ -75,14 +76,6 @@ impl ReviewGameView {
             .p(px(theme.spacing.lg))
             .child(body)
             .into_any_element()
-    }
-
-    pub(super) fn render_panel_header(
-        &self,
-        language: Language,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        panel_header(cx, "review-game-title", tr!(language, "review.panel.title"))
     }
 
     pub(super) fn render_action_button(

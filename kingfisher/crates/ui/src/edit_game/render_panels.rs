@@ -13,17 +13,20 @@ pub enum GamePanel {
     Moves,
     /// Position explorer from a database.
     Explorer,
+    /// Engine review of the whole game.
+    Report,
 }
 
 impl GamePanel {
     /// All panel tabs in display order.
-    pub const ALL: [Self; 2] = [Self::Moves, Self::Explorer];
+    pub const ALL: [Self; 3] = [Self::Moves, Self::Explorer, Self::Report];
 
     /// Translated panel tab name.
     pub fn title(self, language: Language) -> &'static str {
         match self {
             Self::Moves => tr!(language, "edit.panel.moves"),
             Self::Explorer => tr!(language, "edit.panel.explorer"),
+            Self::Report => tr!(language, "edit.panel.report"),
         }
     }
 
@@ -32,6 +35,7 @@ impl GamePanel {
         match self {
             Self::Moves => "a",
             Self::Explorer => "b",
+            Self::Report => "r",
         }
     }
 
@@ -40,6 +44,7 @@ impl GamePanel {
         match self {
             Self::Moves => "moves",
             Self::Explorer => "explorer",
+            Self::Report => "report",
         }
     }
 
@@ -156,6 +161,12 @@ impl EditGameView {
     /// Places the database explorer view in the Explorer panel.
     pub fn set_explorer_panel(&mut self, view: AnyView, cx: &mut Context<Self>) {
         self.explorer_panel = Some(view);
+        cx.notify();
+    }
+
+    /// Places the game review in the Report panel.
+    pub fn set_report_panel(&mut self, view: AnyView, cx: &mut Context<Self>) {
+        self.report_panel = Some(view);
         cx.notify();
     }
 

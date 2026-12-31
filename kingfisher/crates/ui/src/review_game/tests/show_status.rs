@@ -15,13 +15,12 @@ async fn running_progress_partial_cancel_and_resume_use_keys_and_clicks(cx: &mut
     let tree = a11y(visual);
     assert!(tree.contains("1 of 3 positions analysed"), "{tree}");
     assert!(tree.contains("Partial results"), "{tree}");
-    assert!(tree.contains("1 moves analysed so far"), "{tree}");
+    assert!(tree.contains("1 move analysed so far"), "{tree}");
     assert!(tree.contains("91.5%"), "{tree}");
 
     focus_view(&fixture, visual);
     fixture.actions.borrow_mut().clear();
-    visual.simulate_keystrokes("f12");
-    visual.run_until_parked();
+    fixture.view.update(visual, |view, cx| view.start(cx));
     assert!(fixture.actions.borrow().is_empty());
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
@@ -57,9 +56,7 @@ async fn running_progress_partial_cancel_and_resume_use_keys_and_clicks(cx: &mut
 }
 
 #[gpui::test]
-async fn cancelled_without_partial_results_shows_waiting_and_restart_works(
-    cx: &mut TestAppContext,
-) {
+async fn cancelled_without_partial_results_shows_none_and_can_start_again(cx: &mut TestAppContext) {
     let mut initial = state(true);
     initial.snapshot.status = ReviewStatus::Cancelled;
     initial.snapshot.progress = ReviewProgress {
@@ -70,8 +67,9 @@ async fn cancelled_without_partial_results_shows_waiting_and_restart_works(
     let (fixture, visual) = open(cx, Some(initial));
     draw(visual);
     let tree = a11y(visual);
-    assert!(tree.contains("Waiting for the first evaluation"), "{tree}");
+    assert!(!tree.contains("Partial results"), "{tree}");
     fixture.actions.borrow_mut().clear();
+    click_debug(visual, "review-button-NewReport");
     click_debug(visual, "review-button-Start");
     assert_eq!(fixture.actions.borrow().as_slice(), &[ReviewAction::Start]);
     draw(visual);

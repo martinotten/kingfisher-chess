@@ -35,7 +35,7 @@ fn engine_script(directory: &Path) -> (PathBuf, PathBuf) {
     (script, pid_file)
 }
 
-fn installed_journey_engine(profile: &Path, directory: &Path) -> (String, PathBuf) {
+pub(crate) fn installed_journey_engine(profile: &Path, directory: &Path) -> (String, PathBuf) {
     let (script, pid_file) = engine_script(directory);
     let id = install_engine_at(profile, script, ENGINE_NAME);
     (id, pid_file)
@@ -167,7 +167,7 @@ async fn a_crash_restores_played_moves_as_an_ordinary_unsaved_game_tab(cx: &mut 
     program.wait_for_end();
 }
 
-fn process_alive(pid_file: &Path) -> bool {
+pub(crate) fn process_alive(pid_file: &Path) -> bool {
     let pid = std::fs::read_to_string(pid_file)
         .ok()
         .and_then(|text| text.trim().parse::<u32>().ok());

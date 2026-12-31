@@ -1,9 +1,9 @@
 //! The move list panel with toolbar, virtualised rows and comment editor.
 
-use gpui::{App, Context, Div, Stateful, div, list, prelude::*, px};
+use gpui::{AnyView, App, Context, Div, Stateful, div, list, prelude::*, px};
 
 use super::render_opening::render_opening;
-use super::{CommandId, EditGameView};
+use super::{CommandId, EditGameView, GamePanel};
 use crate::apply_theme::{Button, ButtonKind, Theme, panel_header};
 use crate::edit_game::EditGameEvent;
 use crate::report_problem::{Notice, render_notice};
@@ -19,8 +19,10 @@ const TOOLBAR: [CommandId; 5] = [
 
 impl EditGameView {
     pub(crate) fn render_notation_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        if self.panel == super::GamePanel::Explorer {
-            return self.render_explorer_panel(cx);
+        match self.panel {
+            GamePanel::Moves => {}
+            GamePanel::Explorer => return self.render_side_view(&self.explorer_panel, cx),
+            GamePanel::Report => return self.render_side_view(&self.report_panel, cx),
         }
         let language = Language::current(cx);
         let theme = Theme::current(cx);
@@ -61,12 +63,14 @@ impl EditGameView {
         panel
     }
 
-    fn render_explorer_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// A panel filled by a view of another flow.
+    fn render_side_view(&self, view: &Option<AnyView>, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
+        let id = format!("edit-{}-panel", self.panel.slug());
         let mut panel = div()
-            .id("edit-explorer-panel")
-            .debug_selector(|| "edit-explorer-panel".to_owned())
-            // The keys of the game keep working beside the explorer.
+            .id(id.clone())
+            .debug_selector(move || id)
+            // The keys of the game keep working beside the view.
             .track_focus(&self.list_focus)
             .tab_index(0)
             .flex()
@@ -81,7 +85,7 @@ impl EditGameView {
             .bg(theme.palette.panel)
             .overflow_hidden()
             .children(self.render_edit_error(cx));
-        if let Some(view) = &self.explorer_panel {
+        if let Some(view) = view {
             panel = panel.child(view.clone());
         }
         panel

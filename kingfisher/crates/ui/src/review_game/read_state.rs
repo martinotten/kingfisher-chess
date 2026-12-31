@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui::App;
 use kingfisher_app::review_game::{ReviewError, ReviewSettings, ReviewSnapshot};
 use kingfisher_app::run_engine::EngineId;
+use kingfisher_domain::edit_tree::Revision;
 use kingfisher_domain::game_tree::NodeId;
 
 /// One installed engine choice shown in the review start form.
@@ -14,17 +15,14 @@ pub struct ReviewEngineChoice {
     pub id: EngineId,
     /// Display name reported by the engine.
     pub name: String,
-    /// Whether the engine binary is currently available.
-    pub available: bool,
 }
 
 impl ReviewEngineChoice {
     /// Creates an engine choice.
-    pub fn new(id: impl Into<String>, name: impl Into<String>, available: bool) -> Self {
+    pub fn new(id: EngineId, name: impl Into<String>) -> Self {
         Self {
-            id: EngineId::new(id),
+            id,
             name: name.into(),
-            available,
         }
     }
 }
@@ -40,8 +38,10 @@ pub struct ReviewGameState {
     pub engines: Vec<ReviewEngineChoice>,
     /// Selected node in the game tree, used to mark the current move.
     pub selected_node: NodeId,
-    /// Game snapshot the review request will use. `None` hides the start action.
-    pub can_start: bool,
+    /// Revision of the game now, compared with the reviewed one.
+    pub game_revision: Revision,
+    /// Whether the game has moves to review.
+    pub has_moves: bool,
 }
 
 /// What the review view asks its owner to change.
@@ -55,6 +55,8 @@ pub enum ReviewAction {
     Cancel,
     /// Continue a failed or cancelled review.
     Resume,
+    /// Write the finished report into the game.
+    ApplyReport,
 }
 
 type ReviewReader = Rc<dyn Fn(&App) -> Option<ReviewGameState>>;
@@ -95,13 +97,15 @@ impl ReviewAccess {
     }
 }
 
-/// Whether the start form has an available selected engine and a game snapshot.
+/// Whether the game has moves and the chosen engine is installed.
 pub(super) fn start_ready(state: &ReviewGameState) -> bool {
-    state.can_start
-        && state.settings.engine.as_ref().is_some_and(|engine| {
-            state
-                .engines
-                .iter()
-                .any(|choice| &choice.id == engine && choice.available)
-        })
+    state.has_moves && !needs_engine(state)
+}
+
+/// Whether the user still has to choose one of the installed engines.
+pub(super) fn needs_engine(state: &ReviewGameState) -> bool {
+    !state
+        .engines
+        .iter()
+        .any(|choice| Some(&choice.id) == state.settings.engine.as_ref())
 }

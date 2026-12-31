@@ -19,9 +19,10 @@ async fn chart_handles_missing_points_and_no_better_move(cx: &mut TestAppContext
             limit: ReviewLimit::default(),
             options: ReviewOptions::default(),
         },
-        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        engines: vec![ReviewEngineChoice::new(EngineId::new("sf"), "Stockfish 17")],
         selected_node: first_move,
-        can_start: true,
+        game_revision: Revision::from(0),
+        has_moves: true,
     };
     let (fixture, visual) = open(cx, Some(initial));
     draw(visual);
@@ -55,9 +56,10 @@ async fn chart_paints_single_point_and_phase_markers_without_panicking(cx: &mut 
             limit: ReviewLimit::default(),
             options: ReviewOptions::default(),
         },
-        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        engines: vec![ReviewEngineChoice::new(EngineId::new("sf"), "Stockfish 17")],
         selected_node: node,
-        can_start: true,
+        game_revision: Revision::from(0),
+        has_moves: true,
     };
     let (fixture, visual) = open(cx, Some(initial));
     draw(visual);
@@ -96,9 +98,10 @@ async fn chart_paints_single_point_and_phase_markers_without_panicking(cx: &mut 
             limit: ReviewLimit::default(),
             options: ReviewOptions::default(),
         },
-        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        engines: vec![ReviewEngineChoice::new(EngineId::new("sf"), "Stockfish 17")],
         selected_node: first,
-        can_start: true,
+        game_revision: Revision::from(0),
+        has_moves: true,
     };
     let (fixture, visual) = open(cx, Some(initial));
     draw(visual);
@@ -131,9 +134,10 @@ async fn chart_paints_mistake_marker_for_mistake_quality(cx: &mut TestAppContext
             limit: ReviewLimit::default(),
             options: ReviewOptions::default(),
         },
-        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        engines: vec![ReviewEngineChoice::new(EngineId::new("sf"), "Stockfish 17")],
         selected_node: node,
-        can_start: true,
+        game_revision: Revision::from(0),
+        has_moves: true,
     };
     let (fixture, visual) = open(cx, Some(initial));
     draw(visual);

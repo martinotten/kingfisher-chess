@@ -82,6 +82,10 @@ pub(super) fn command_enabled(id: CommandId, snapshot: Option<&GameSnapshot>) ->
         | CommandId::Glyph6 => selected_node(tree, snapshot).is_some(),
         CommandId::Promote => can_promote(tree, snapshot),
         CommandId::MakeMain => can_make_main(tree, snapshot),
-        CommandId::OpenMenu | CommandId::ShowMoves | CommandId::ShowExplorer => true,
+        CommandId::OpenMenu
+        | CommandId::ShowMoves
+        | CommandId::ShowExplorer
+        | CommandId::ShowReport
+        | CommandId::ReviewGame => true,
     }
 }

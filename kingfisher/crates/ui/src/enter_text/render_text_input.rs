@@ -373,6 +373,7 @@ impl Render for TextInputView {
             .id(format!("{}-root", self.prefix))
             .debug_selector(|| "text-input-root".to_owned())
             .role(role)
+            .key_context("text_input")
             .aria_label(self.aria_label.clone())
             .aria_placeholder(self.placeholder.clone())
             .aria_value(self.editor.text().to_owned())

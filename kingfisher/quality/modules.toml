@@ -333,6 +333,7 @@ users = [
     "app::save_game",
     "ui::edit_game",
     "ui::open_window",
+    "ui::review_game",
 ]
 
 [[shared]]
@@ -417,6 +418,7 @@ rule = "A game knows its origin and whether it holds unsaved work."
 users = [
     "app::arrange_tabs",
     "app::restore_session",
+    "app::review_game",
     "ui::edit_game",
     "ui::open_window",
 ]
@@ -668,6 +670,7 @@ users = [
     "ui::find_games",
     "ui::open_game",
     "ui::play_engine",
+    "ui::review_game",
 ]
 
 [[shared]]

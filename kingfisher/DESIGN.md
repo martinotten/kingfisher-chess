@@ -124,6 +124,14 @@ ordered writer, one key per value; there is no central settings struct. Resettin
 default of every owner in it. Search covers everything visible in a row. The key list reads the command
 tables of the views; editing keys is a later package.
 
+### `review_game` in the window
+
+Each game tab owns one review; it is created with the first start, goes on while another tab is
+shown and ends with its tab. The Report panel (`R`) shows it, `F12` starts it with the remembered
+settings. `ReviewSnapshot::report_fit` decides whether a report can be applied: only to the
+revision that was reviewed. Applying is one undo step, and undoing it makes the report fit again.
+Quitting waits until the engine processes of all reviews have ended (`GameReview::shutdown`).
+
 ### `run_jobs`
 
 ```rust
@@ -371,7 +379,7 @@ The window has three places for a flow, and each flow has exactly one of them:
 | --- | --- | --- |
 | `play_engine` | setup form; board, clocks, moves, takeback, resign, draw reason, engine failure choice | open the finished game for analysis |
 | `set_up_position` | position editor: drawing board, palette, side, castling, en passant, clocks, FEN and opening search, validation and loss question | apply the position; cancel |
-| `review_game` | start form; progress; accuracy, average loss, phases, chart, list of mistakes, opening exit | show a node; apply the edits to the game |
+| `review_game` | start form; progress; accuracy, average loss, phases, chart, list of mistakes, opening exit | show a node; open the Engines page |
 | `practice_openings` | repertoire overview with due cards, gaps and difficult lines; training board with hints | open a line as a game |
 | `find_games` | game, player and tournament lists with filters, sorting and endless scrolling | open a game |
 | `explore_position` | moves played in the shown position with counts and results; games below | play a move; open a game |

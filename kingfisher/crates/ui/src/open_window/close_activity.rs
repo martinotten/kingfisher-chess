@@ -220,6 +220,7 @@ impl Workspace {
 impl Workspace {
     pub(super) fn finish_window_close(&mut self, cx: &mut Context<Self>) {
         self.stop_current_analysis();
+        self.end_reviews();
         let ids: Vec<TabId> = self.activities.keys().copied().collect();
         for tab_id in ids {
             self.take_activity(tab_id, cx);

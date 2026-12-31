@@ -12,6 +12,7 @@ use kingfisher_app::restore_session::WriteSession;
 
 use super::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
 use super::change_settings::SettingsState;
+use super::review_game::Reviews;
 use super::{JobFailure, Services, Workspace};
 use crate::arrange_tabs::{TabBarItem, TabBarState, TabBarView, TabEvent};
 use crate::browse_files::BrowseFilesEvent;
@@ -75,9 +76,10 @@ impl Workspace {
             &cx.weak_entity(),
             cx,
         );
-        let launch_paths = services.workspace.launch.paths.clone();
-        let files = files_session(&services);
         let mut workspace = Self {
+            reviews: Reviews::load(services.workspace.choices.as_ref()),
+            files: files_session(&services),
+            launch_paths: services.workspace.launch.paths.clone(),
             services,
             tabs: kingfisher_app::arrange_tabs::Tabs::new(),
             focus_handle,
@@ -89,20 +91,19 @@ impl Workspace {
             install_view,
             settings,
             pages: kingfisher_app::arrange_tabs::Pages::new(),
-            files,
             install_flow: InstallEngineFlow::new(InstalledEngines::default()),
             chooser: None,
             dialogs: Dialogs::new(),
             active: ActivePanel::new(),
             activities: std::collections::HashMap::new(),
             setups: std::collections::HashMap::new(),
+            panels: std::collections::HashMap::new(),
             activating: HashSet::new(),
             saving: SaveState::new(),
             saves: super::save_ordered::OrderedSaves::new(),
             activity_flushing: false,
             recent: RecentState::new(),
             init_done: false,
-            launch_paths,
             session: WriteSession::new(),
             window_handle: None,
             window_placement: None,

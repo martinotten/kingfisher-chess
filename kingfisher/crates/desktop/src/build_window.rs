@@ -11,6 +11,7 @@ use kingfisher_app::browse_files::{self, FileShelf};
 use kingfisher_app::install_engine::{EngineCatalogue, EngineHttp, EngineTarget};
 use kingfisher_app::play_engine::format_date;
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore};
+use kingfisher_app::review_game::GameReview;
 use kingfisher_app::run_engine::EngineLauncher;
 use kingfisher_app::save_game::SaveService;
 use kingfisher_duckdb::browse_databases::DuckDbCatalog;
@@ -36,7 +37,7 @@ use kingfisher_network::install_engine::EngineClient;
 use kingfisher_sound::play_sound::SoundOutput;
 use kingfisher_ui::open_window::{
     AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
-    PlayPorts, PuzzlePorts, Services, StartupProblem, WorkspacePorts,
+    PlayPorts, PuzzlePorts, ReviewPorts, Services, StartupProblem, WorkspacePorts,
 };
 use tokio::runtime::Handle;
 
@@ -100,6 +101,7 @@ fn build_services_with_downloads(
             permission,
             target: EngineTarget::current(),
         },
+        reviews: review_ports(&runtime, &launcher),
         play: play_ports(&runtime, launcher),
         files: FilePorts {
             shelf,
@@ -115,6 +117,13 @@ fn build_services_with_downloads(
             startup_problems: problems,
         },
         sound: Arc::new(SoundOutput::new()),
+    }
+}
+
+fn review_ports(runtime: &Handle, launcher: &Arc<dyn EngineLauncher>) -> ReviewPorts {
+    let (runtime, launcher) = (runtime.clone(), Arc::clone(launcher));
+    ReviewPorts {
+        create: Arc::new(move || GameReview::new(Arc::clone(&launcher), &runtime)),
     }
 }
 

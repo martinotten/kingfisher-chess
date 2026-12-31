@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use kingfisher_domain::edit_tree::{Applied, Edit, Editor, Revision};
+use kingfisher_domain::edit_tree::{Applied, Edit, Revision};
 use kingfisher_domain::game_tree::{Glyph, NodeId};
 use kingfisher_domain::position_score::Score;
 use kingfisher_domain::rate_moves::{
@@ -10,6 +10,8 @@ use kingfisher_domain::rate_moves::{
     build_chart_series,
 };
 use shakmaty::Color;
+
+use crate::edit_game::EditedGame;
 
 use super::describe_review::ReviewRequest;
 use super::error::ReviewError;
@@ -101,18 +103,18 @@ pub struct GameReport {
 }
 
 impl GameReport {
-    /// Applies all edits as one undo step when the editor still has the
+    /// Applies all edits as one undo step when the game still has the
     /// revision this report was made for.
     ///
     /// # Errors
     ///
     /// Returns [`ReviewError::GameChanged`] when the revision differs, and
     /// [`ReviewError::Edit`] when the domain refuses an edit.
-    pub fn apply(&self, editor: &mut Editor) -> Result<Applied, ReviewError> {
-        if editor.revision() != self.revision {
+    pub fn apply(&self, game: &mut EditedGame) -> Result<Applied, ReviewError> {
+        if game.revision() != self.revision {
             return Err(ReviewError::GameChanged);
         }
-        Ok(editor.apply_all(self.edits.clone())?)
+        Ok(game.apply_all(self.edits.clone())?)
     }
 }
 

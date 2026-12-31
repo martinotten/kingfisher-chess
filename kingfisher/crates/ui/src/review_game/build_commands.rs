@@ -1,6 +1,6 @@
 //! The command table of the review view and its enabled states.
 
-use kingfisher_app::review_game::ReviewStatus;
+use kingfisher_app::review_game::{ReportFit, ReviewStatus};
 
 use super::read_state::{ReviewGameState, start_ready};
 use crate::translate_text::{Language, tr};
@@ -14,6 +14,10 @@ pub enum CommandId {
     Cancel,
     /// Continue a stopped review.
     Resume,
+    /// Choose engine and options for another review.
+    NewReport,
+    /// Leave the start form and show the report again.
+    BackToReport,
     /// Apply the report edits to the game.
     ApplyEdits,
     /// Open the engine installation flow.
@@ -38,52 +42,43 @@ pub struct Command {
 /// Builds the command list for the current view state.
 pub(super) fn build_commands(
     state: Option<&ReviewGameState>,
-    applied: bool,
+    form_open: bool,
     has_error: bool,
     language: Language,
 ) -> Vec<Command> {
+    let ended = state.is_some_and(|state| {
+        !matches!(
+            state.snapshot.status,
+            ReviewStatus::Idle | ReviewStatus::Running
+        )
+    });
     vec![
-        command(CommandId::Start, language, state, start_enabled(state)),
-        command(CommandId::Cancel, language, state, running(state)),
-        command(CommandId::Resume, language, state, can_resume(state)),
-        command(
-            CommandId::ApplyEdits,
-            language,
-            state,
-            can_apply(state) && !applied,
-        ),
-        command(CommandId::InstallEngine, language, state, no_engines(state)),
-        command(CommandId::DismissError, language, state, has_error),
+        command(CommandId::Start, language, start_enabled(state)),
+        command(CommandId::Cancel, language, running(state)),
+        command(CommandId::Resume, language, can_resume(state)),
+        command(CommandId::ApplyEdits, language, can_apply(state)),
+        command(CommandId::NewReport, language, ended && !form_open),
+        command(CommandId::BackToReport, language, ended && form_open),
+        command(CommandId::InstallEngine, language, no_engines(state)),
+        command(CommandId::DismissError, language, has_error),
     ]
 }
 
-fn command(
-    id: CommandId,
-    language: Language,
-    state: Option<&ReviewGameState>,
-    enabled: bool,
-) -> Command {
+fn command(id: CommandId, language: Language, enabled: bool) -> Command {
     Command {
         id,
-        name: command_name(id, language, state),
+        name: command_name(id, language),
         key: command_key(id),
         enabled,
     }
 }
 
-fn command_name(
-    id: CommandId,
-    language: Language,
-    state: Option<&ReviewGameState>,
-) -> &'static str {
+fn command_name(id: CommandId, language: Language) -> &'static str {
     match id {
-        CommandId::Start
-            if state.is_some_and(|state| state.snapshot.status == ReviewStatus::Finished) =>
-        {
-            tr!(language, "review.command.new_report")
-        }
         CommandId::Start => tr!(language, "review.command.start"),
         CommandId::Cancel => tr!(language, "review.command.cancel"),
+        CommandId::NewReport => tr!(language, "review.command.new_report"),
+        CommandId::BackToReport => tr!(language, "review.command.back"),
         CommandId::Resume => tr!(language, "review.command.resume"),
         CommandId::ApplyEdits => tr!(language, "review.command.apply"),
         CommandId::InstallEngine => tr!(language, "analysis.empty.install"),
@@ -91,12 +86,14 @@ fn command_name(
     }
 }
 
-/// The default key of a command in the old app.
+/// The default key of a command.
 pub(super) fn command_key(id: CommandId) -> &'static str {
     match id {
         CommandId::Start => "F12",
         CommandId::Cancel => "Escape",
         CommandId::Resume
+        | CommandId::NewReport
+        | CommandId::BackToReport
         | CommandId::ApplyEdits
         | CommandId::InstallEngine
         | CommandId::DismissError => "",
@@ -118,7 +115,13 @@ fn can_apply(state: Option<&ReviewGameState>) -> bool {
             .report
             .as_ref()
             .is_some_and(|report| !report.edits.is_empty())
+            && report_fit(state) == Some(ReportFit::Current)
     })
+}
+
+/// How the report relates to the game as it is now.
+pub(super) fn report_fit(state: &ReviewGameState) -> Option<ReportFit> {
+    state.snapshot.report_fit(state.game_revision)
 }
 
 fn no_engines(state: Option<&ReviewGameState>) -> bool {

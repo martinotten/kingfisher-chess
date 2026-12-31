@@ -17,6 +17,8 @@ pub enum EditGameEvent {
     PanelChanged(GamePanel),
     /// The user wants to play from the selected position.
     PlayFromHere,
+    /// The user wants an engine review of the whole game.
+    ReviewGame,
     /// The user wants to edit the shown position.
     SetUpPosition,
     /// A move was reached by playing or moving forward.

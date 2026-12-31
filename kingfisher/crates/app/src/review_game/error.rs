@@ -36,6 +36,9 @@ pub enum ReviewError {
     /// The snapshot's main line is not a consistent sequence of moves.
     #[error("the game tree main line is inconsistent")]
     InvalidTree,
+    /// There is no finished report to apply.
+    #[error("there is no finished report")]
+    NoReport,
     /// The game changed after the snapshot the report belongs to.
     #[error("the game has changed since the report was started")]
     GameChanged,

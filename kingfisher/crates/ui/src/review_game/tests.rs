@@ -15,7 +15,7 @@ use kingfisher_app::review_game::{
     GameReport, MoveReport, OpeningExit, PartialReview, PhaseReport, ReviewError, ReviewFailure,
     ReviewLimit, ReviewOptions, ReviewProgress, ReviewSettings, ReviewSnapshot, ReviewStatus,
 };
-use kingfisher_app::run_engine::{EngineError, OptionRejection};
+use kingfisher_app::run_engine::{EngineError, EngineId, OptionRejection};
 use kingfisher_domain::edit_tree::{Edit, EditError, Revision};
 use kingfisher_domain::game_tree::{Glyph, NodeId, Step};
 use kingfisher_domain::name_opening::find_opening;
@@ -35,11 +35,11 @@ use super::draw_chart::{
 };
 use super::format_score::{format_accuracy, format_loss, format_score, phase_name};
 use super::read_limit::parse_limit;
-use super::read_state::{ReviewEngineChoice, ReviewGameState, start_ready};
+use super::read_state::{ReviewEngineChoice, ReviewGameState, needs_engine, start_ready};
 use super::render_chart::next_chart_index;
 use super::render_mistakes::move_text;
 use super::render_rating::{accuracy_text, loss_text};
-use super::render_start::{needs_engine, option_label, option_value};
+use super::render_start::{option_label, option_value};
 use super::render_status::progress_fraction;
 use super::translate_errors::{error_problem, failure_problem};
 use super::{Command, ReviewAccess, ReviewAction, ReviewGameEvent, ReviewGameView};
@@ -195,6 +195,7 @@ fn review_snapshot(pgn: &str, scores: impl Fn(usize) -> i32) -> ReviewSnapshot {
         },
         partial: PartialReview::default(),
         report: Some(report),
+        applied: None,
     }
 }
 
@@ -377,6 +378,10 @@ fn build_access(
                 ReviewAction::Resume => {
                     current.snapshot.status = ReviewStatus::Running;
                 }
+                ReviewAction::ApplyReport => {
+                    current.game_revision = Revision::from(1);
+                    current.snapshot.applied = Some(current.game_revision);
+                }
             }
             Ok(guard.clone())
         },
@@ -427,6 +432,7 @@ fn state(idle: bool) -> ReviewGameState {
             progress: ReviewProgress::default(),
             partial: PartialReview::default(),
             report: None,
+            applied: None,
         }
     } else {
         small_report()
@@ -439,11 +445,12 @@ fn state(idle: bool) -> ReviewGameState {
             options: ReviewOptions::default(),
         },
         engines: vec![
-            ReviewEngineChoice::new("sf", "Stockfish 17", true),
-            ReviewEngineChoice::new("missing", "Missing Engine", false),
+            ReviewEngineChoice::new(EngineId::new("sf"), "Stockfish 17"),
+            ReviewEngineChoice::new(EngineId::new("other"), "Other Engine"),
         ],
         selected_node: NodeId::root(),
-        can_start: true,
+        game_revision: Revision::from(0),
+        has_moves: true,
     }
 }
 

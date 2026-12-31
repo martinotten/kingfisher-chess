@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use kingfisher_domain::edit_tree::{Edit, Editor, Revision};
+use kingfisher_domain::edit_tree::{Edit, Revision};
 use kingfisher_domain::game_tree::{GameTree, Glyph, StartPosition, Step};
 use kingfisher_domain::name_opening::find_opening;
 use kingfisher_domain::parse_pgn::parse_game;
@@ -21,9 +21,10 @@ use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Move, Position};
 use tokio::runtime::Handle;
 
+use crate::edit_game::EditedGame;
 use crate::remember_choice::{ChoiceStore, MemoryStore};
 use crate::review_game::{
-    GameReview, ReviewEngine, ReviewError, ReviewFailure, ReviewLimit, ReviewOptions,
+    GameReview, ReportFit, ReviewEngine, ReviewError, ReviewFailure, ReviewLimit, ReviewOptions,
     ReviewProgress, ReviewRequest, ReviewSettingName, ReviewSettings, ReviewStatus,
 };
 use crate::run_engine::{
@@ -562,7 +563,7 @@ async fn report_rates_a_blunder_and_applies_edits_as_one_undo_step() {
         })
     });
     assert!(has_multipv);
-    let mut editor = Editor::new(tree.clone());
+    let mut editor = EditedGame::from_tree(tree.clone());
     let applied = report.apply(&mut editor).unwrap();
     assert!(applied.changed);
     assert!(editor.revision() != Revision::from(0));
@@ -588,6 +589,58 @@ async fn report_rates_a_blunder_and_applies_edits_as_one_undo_step() {
             .iter()
             .any(|comment| comment.contains("[%eval"))
     );
+}
+
+#[tokio::test]
+async fn a_report_fits_only_the_reviewed_game_and_names_its_own_changes() {
+    let mut game = EditedGame::from_tree(parsed_tree("1. e4 e5 *"));
+    let engine = blunder_engine();
+    let mut review = GameReview::new(engine.launcher(), &Handle::current());
+    assert_eq!(review.apply_report(&mut game), Err(ReviewError::NoReport));
+    review.start(review_request(game.tree())).unwrap();
+    assert_eq!(review.snapshot().report_fit(game.revision()), None);
+    wait_finished(&review).await;
+    let fit = |review: &GameReview, game: &EditedGame| {
+        review.snapshot().report_fit(game.revision()).unwrap()
+    };
+    assert_eq!(fit(&review, &game), ReportFit::Current);
+    let changed = review.changed();
+    assert!(review.apply_report(&mut game).unwrap().changed);
+    changed.await;
+    assert_eq!(fit(&review, &game), ReportFit::Applied);
+    assert_eq!(
+        review.apply_report(&mut game),
+        Err(ReviewError::GameChanged)
+    );
+    assert_eq!(fit(&review, &game), ReportFit::Applied);
+    game.set_tag("Event", "Changed").unwrap();
+    assert_eq!(fit(&review, &game), ReportFit::Outdated);
+    assert!(game.undo());
+    assert_eq!(fit(&review, &game), ReportFit::Applied);
+    assert!(game.undo());
+    assert_eq!(fit(&review, &game), ReportFit::Current);
+    // A new run forgets what became of the old report.
+    review.apply_report(&mut game).unwrap();
+    let mut again = review_request(game.tree());
+    again.revision = game.revision();
+    review.start(again).unwrap();
+    assert_eq!(review.snapshot().applied, None);
+}
+
+#[tokio::test]
+async fn a_shutdown_ends_only_after_the_engine_closed() {
+    let engine = FakeEngine::new();
+    engine.push(Behavior::Hang);
+    let mut review = GameReview::new(engine.launcher(), &Handle::current());
+    review
+        .start(review_request(&parsed_tree("1. e4 *")))
+        .unwrap();
+    while engine.requests().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(engine.live(), 1);
+    review.shutdown().await;
+    assert_eq!(engine.live(), 0);
 }
 
 #[tokio::test]
@@ -937,7 +990,7 @@ async fn null_moves_are_reported_without_breaking_the_search_path() {
 async fn variations_deeper_than_the_main_line_are_preserved() {
     let tree = parsed_tree("1. e4 e5 (1... c5 2. Nf3 d6) 2. Nf3 *");
     let before = tree.descendants(tree.root()).unwrap().count();
-    let mut editor = Editor::new(tree);
+    let mut editor = EditedGame::from_tree(tree);
     let engine = FakeEngine::new();
     let mut review = GameReview::new(engine.launcher(), &Handle::current());
     review.start(review_request(editor.tree())).unwrap();
@@ -1088,7 +1141,7 @@ async fn overwriting_marks_replaces_old_glyphs_and_keeps_comment_text() {
     request.options.add_better_variation = false;
     review.start(request).unwrap();
     wait_finished(&review).await;
-    let mut editor = Editor::new(tree);
+    let mut editor = EditedGame::from_tree(tree);
     review
         .snapshot()
         .report
@@ -1115,7 +1168,7 @@ async fn earlier_marks_stay_without_overwrite() {
     request.options.add_better_variation = false;
     review.start(request).unwrap();
     wait_finished(&review).await;
-    let mut editor = Editor::new(tree);
+    let mut editor = EditedGame::from_tree(tree);
     review
         .snapshot()
         .report
@@ -1153,7 +1206,7 @@ async fn comparing_with_the_book_marks_the_exit_move() {
         exit.move_number,
         u32::try_from(expected_ply / 2 + 1).unwrap()
     );
-    let mut editor = Editor::new(tree);
+    let mut editor = EditedGame::from_tree(tree);
     report.apply(&mut editor).unwrap();
     let has_novelty = editor
         .tree()
@@ -1181,7 +1234,7 @@ async fn not_comparing_with_the_book_reports_no_opening_exit() {
     wait_finished(&review).await;
     let report = review.snapshot().report.unwrap();
     assert!(report.opening_left.is_none());
-    let mut editor = Editor::new(tree);
+    let mut editor = EditedGame::from_tree(tree);
     report.apply(&mut editor).unwrap();
     let has_novelty = editor
         .tree()
@@ -1259,7 +1312,7 @@ async fn dubious_move_gets_a_better_variation() {
     wait_finished(&review).await;
     let report = review.snapshot().report.unwrap();
     assert_eq!(report.moves[0].quality, Some(MoveQuality::Dubious));
-    let mut editor = Editor::new(tree);
+    let mut editor = EditedGame::from_tree(tree);
     report.apply(&mut editor).unwrap();
     let children = editor.tree().children(editor.tree().root()).unwrap();
     assert_eq!(children.len(), 2);
@@ -1289,7 +1342,7 @@ async fn existing_best_variation_is_not_added_twice() {
     wait_finished(&review).await;
     let report = review.snapshot().report.unwrap();
     assert_eq!(report.moves[0].quality, Some(MoveQuality::Blunder));
-    let mut editor = Editor::new(tree);
+    let mut editor = EditedGame::from_tree(tree);
     report.apply(&mut editor).unwrap();
     assert_eq!(
         editor.tree().children(editor.tree().root()).unwrap().len(),
@@ -1308,7 +1361,7 @@ async fn an_existing_novelty_glyph_is_not_added_again() {
     wait_finished(&review).await;
     let report = review.snapshot().report.unwrap();
     assert!(report.opening_left.is_some());
-    let mut editor = Editor::new(tree);
+    let mut editor = EditedGame::from_tree(tree);
     report.apply(&mut editor).unwrap();
     let glyphs = editor.tree().node(exit_node).unwrap().glyphs();
     assert_eq!(
@@ -1328,7 +1381,7 @@ async fn comment_without_eval_gets_the_eval_prepended() {
     review.start(request).unwrap();
     wait_finished(&review).await;
     let node_before = tree.main_line().nth(1).unwrap();
-    let mut editor = Editor::new(tree);
+    let mut editor = EditedGame::from_tree(tree);
     review
         .snapshot()
         .report
@@ -1613,7 +1666,7 @@ async fn comments_stay_separate_when_an_evaluation_is_added() {
     request.options.add_better_variation = false;
     review.start(request).unwrap();
     wait_finished(&review).await;
-    let mut editor = Editor::new(tree);
+    let mut editor = EditedGame::from_tree(tree);
     review
         .snapshot()
         .report
@@ -1657,7 +1710,7 @@ async fn opening_exit_is_reported_after_the_last_named_position() {
         move_number: u32::try_from(last_named / 2 + 1).unwrap(),
     });
     assert_eq!(report.opening_left, expected);
-    let mut editor = Editor::new(tree);
+    let mut editor = EditedGame::from_tree(tree);
     report.apply(&mut editor).unwrap();
     let has_novelty = editor
         .tree()
@@ -1790,7 +1843,7 @@ async fn dubious_quality_is_marked_and_skips_variation_when_only_mistakes() {
         wait_finished(&review).await;
         let report = review.snapshot().report.unwrap();
         assert_eq!(report.moves[0].quality, Some(MoveQuality::Dubious));
-        let mut editor = Editor::new(tree.clone());
+        let mut editor = EditedGame::from_tree(tree.clone());
         report.apply(&mut editor).unwrap();
         let root = editor.tree().root();
         let e4 = editor.tree().children(root).unwrap()[0];
@@ -1826,7 +1879,7 @@ async fn overwriting_preserves_non_quality_glyphs_and_removes_stale_marks() {
     wait_finished(&review).await;
     let report = review.snapshot().report.unwrap();
     assert_eq!(report.moves[0].quality, None);
-    let mut editor = Editor::new(tree);
+    let mut editor = EditedGame::from_tree(tree);
     report.apply(&mut editor).unwrap();
     let glyphs = editor.tree().node(node_id).unwrap().glyphs();
     assert!(glyphs.contains(&Glyph(146)));
