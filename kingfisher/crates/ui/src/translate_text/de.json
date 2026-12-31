@@ -295,12 +295,8 @@
   "explore.empty.title": "Keine Stellung ausgewählt",
   "explore.move.aria": "{move}, {games}",
   "explore.move.games": "{count}",
-  "explore.move.meta": "Ø {rating} · {year}",
   "explore.moves.empty": "Keine Partie erreichte diese Stellung.",
   "explore.moves.label": "Züge aus dieser Stellung",
-  "explore.result.black": "Schwarz {count}",
-  "explore.result.draw": "Remis {count}",
-  "explore.result.white": "Weiß {count}",
   "explore.share.aria": "{total} Partien: Weiß {white}, Remis {draws}, Schwarz {black}",
   "explore.title": "Was wurde hier gespielt",
   "explore.total.one": "{count} Partie",
@@ -1043,5 +1039,12 @@
   "create.error.invalid_target": "Der Datenbankpfad ist ungültig.",
   "create.action.check_target": "Wähle einen Ordner und einen gültigen Dateinamen und versuche es erneut.",
   "create.error.failed": "Die Datenbank konnte nicht erstellt werden.",
-  "create.action.check_folder": "Prüfe Ordnerberechtigungen, schaffe Speicherplatz frei und versuche es erneut."
+  "create.action.check_folder": "Prüfe Ordnerberechtigungen, schaffe Speicherplatz frei und versuche es erneut.",
+  "manage.create.open": "Neue Datenbank...",
+  "find.filter.more": "Weitere Filter",
+  "find.filter.more_count": "Weitere Filter ({count})",
+  "find.sort.ascending": "aufsteigend sortiert",
+  "find.sort.descending": "absteigend sortiert",
+  "explore.column.move": "Zug",
+  "explore.move.rating": "Ø {rating}"
 }

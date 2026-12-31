@@ -4,6 +4,7 @@ use gpui::{
 use kingfisher_app::find_games::FindGamesTab;
 
 use super::FindGamesView;
+use super::render_progress::{game_error_spec, render_error_row};
 use crate::apply_theme::Theme;
 use crate::translate_text::Language;
 
@@ -33,21 +34,9 @@ impl Render for FindGamesView {
             .bg(theme.palette.background)
             .child(self.render_header(language, &state, cx))
             .child(self.render_tabs(language, &state, cx));
-        let status = self
-            .render_progress(language, &state, cx)
-            .map(IntoElement::into_any_element)
-            .unwrap_or_else(|| div().id("find-progress-empty").into_any_element());
-        panel = panel.child(
-            div()
-                .id("find-status-slot")
-                .debug_selector(|| "find-status-slot".to_owned())
-                .flex()
-                .items_center()
-                .w_full()
-                .min_w_0()
-                .h(px(56.0))
-                .child(status),
-        );
+        if let Some(error) = state.error() {
+            panel = panel.child(render_error_row(error, game_error_spec(), language, cx));
+        }
         let tab = state.tab();
         if tab == FindGamesTab::Games {
             panel = panel.child(self.render_filter_bar(language, &state, cx));

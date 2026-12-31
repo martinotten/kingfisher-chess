@@ -17,7 +17,9 @@ use kingfisher_app::import_games::{
 };
 
 use crate::apply_theme::{Button, ButtonKind, Theme, progress_bar};
-use crate::translate_text::{Language, format_integer, format_number, tr, tr_args, tr_plural};
+use crate::translate_text::{
+    Language, format_integer, format_number, format_plain_integer, tr, tr_args, tr_plural,
+};
 
 /// Events reported by the import progress view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,12 +124,20 @@ impl ImportGamesView {
             .role(Role::Status)
             .aria_label(details.clone())
             .flex()
-            .flex_col()
-            .gap(px(theme.spacing.xs))
+            .flex_row()
+            .items_center()
+            .gap(px(theme.spacing.sm))
             .w_full()
             .min_w_0()
-            .child(progress_bar(cx, "manage-import-bar", details, fraction))
-            .child(cancel)
+            .child(
+                div()
+                    .id("manage-import-progress-body")
+                    .debug_selector(|| "manage-import-progress-body".to_owned())
+                    .flex_1()
+                    .min_w_0()
+                    .child(progress_bar(cx, "manage-import-bar", details, fraction)),
+            )
+            .child(div().flex_none().child(cancel))
     }
 
     fn progress_details(
@@ -147,7 +157,7 @@ impl ImportGamesView {
         let mut details = progress_text(language, progress, rate);
         if let Some(remaining) = remaining {
             details = format!(
-                "{details} {}",
+                "{details} · {}",
                 tr_args!(
                     language,
                     "manage.import.remaining",
@@ -282,7 +292,7 @@ fn damage_line(language: Language, theme: Theme, damage: &Damage) -> gpui::Div {
         .child(tr_args!(
             language,
             "manage.damage.line",
-            "game" => format_integer(language, damage.game.min(i64::MAX as u64) as i64),
+            "game" => format_plain_integer(damage.game.min(i64::MAX as u64) as i64),
             "kind" => kind,
             "source" => damage.source.to_string_lossy().to_string()
         ))

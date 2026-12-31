@@ -238,6 +238,46 @@ async fn list_keys_mouse_select_open_and_toolbar_actions_work(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+async fn table_headers_align_with_cells_and_years_have_no_separators(cx: &mut TestAppContext) {
+    let (_fixture, visual) = open(cx, ready_state());
+    for (head, cell) in [
+        ("manage-head-database", "manage-cell-0-0"),
+        ("manage-head-size", "manage-cell-0-1"),
+        ("manage-head-games", "manage-cell-0-2"),
+        ("manage-head-players", "manage-cell-0-3"),
+        ("manage-head-dates", "manage-cell-0-4"),
+    ] {
+        let head = visual.debug_bounds(head).expect("database head");
+        let cell = visual.debug_bounds(cell).expect("database cell");
+        assert_eq!(head.origin.x, cell.origin.x, "{head:?} vs {cell:?}");
+        assert_eq!(head.size.width, cell.size.width, "{head:?} vs {cell:?}");
+    }
+    assert_eq!(
+        super::render_database_entries::date_text(Language::English, Some(2023), Some(2024)),
+        "2023–2024"
+    );
+}
+
+#[gpui::test]
+async fn new_database_dialog_opens_and_closes_with_escape(cx: &mut TestAppContext) {
+    let (_fixture, visual) = open(cx, ready_state());
+    assert!(visual.debug_bounds("manage-create-form").is_none());
+    let open = visual
+        .debug_bounds("manage-new-database")
+        .expect("new database button");
+    visual.simulate_click(open.center(), Modifiers::none());
+    draw(visual);
+    assert!(visual.debug_bounds("manage-create-form").is_some());
+    let title = visual
+        .debug_bounds("manage-create-title-field")
+        .expect("title field");
+    visual.simulate_click(title.center(), Modifiers::none());
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    assert!(visual.debug_bounds("manage-create-form").is_none());
+}
+
+#[gpui::test]
 async fn remove_question_and_rename_form_require_confirmation(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, ready_state());
     fixture
@@ -349,6 +389,13 @@ async fn remove_question_and_rename_form_require_confirmation(cx: &mut TestAppCo
 #[gpui::test]
 async fn create_form_edit_submit_progress_result_and_error_render(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, ready_state());
+    assert!(visual.debug_bounds("manage-create-form").is_none());
+    let open = visual
+        .debug_bounds("manage-new-database")
+        .expect("new database button");
+    visual.simulate_click(open.center(), Modifiers::none());
+    draw(visual);
+    assert!(visual.debug_bounds("manage-create-form").is_some());
     let title = visual
         .debug_bounds("manage-create-title-field")
         .expect("title field");
@@ -357,8 +404,32 @@ async fn create_form_edit_submit_progress_result_and_error_render(cx: &mut TestA
     visual.run_until_parked();
     assert!(matches!(
         fixture.events.borrow().last(),
-        Some(ManageDatabasesEvent::EditCreate(CreateDatabaseRequest { title, .. }))
-            if title == "My games"
+        Some(ManageDatabasesEvent::EditCreate(CreateDatabaseRequest { title, target, .. }))
+            if title == "My games" && target == std::path::Path::new("/tmp/db/my-games.duckdb")
+    ));
+    let path_field = visual
+        .debug_bounds("manage-create-path-field")
+        .expect("path field");
+    visual.simulate_click(path_field.center(), Modifiers::none());
+    visual.simulate_keystrokes("ctrl-a");
+    visual.simulate_input("custom");
+    visual.run_until_parked();
+    assert!(matches!(
+        fixture.events.borrow().last(),
+        Some(ManageDatabasesEvent::EditCreate(CreateDatabaseRequest { target, .. }))
+            if target == std::path::Path::new("/tmp/db/custom.duckdb")
+    ));
+    let title = visual
+        .debug_bounds("manage-create-title-field")
+        .expect("title field");
+    visual.simulate_click(title.center(), Modifiers::none());
+    visual.simulate_keystrokes("ctrl-a");
+    visual.simulate_input("Changed");
+    visual.run_until_parked();
+    assert!(matches!(
+        fixture.events.borrow().last(),
+        Some(ManageDatabasesEvent::EditCreate(CreateDatabaseRequest { title, target, .. }))
+            if title == "Changed" && target == std::path::Path::new("/tmp/db/custom.duckdb")
     ));
     let create = visual
         .debug_bounds("manage-create-submit")
@@ -368,7 +439,7 @@ async fn create_form_edit_submit_progress_result_and_error_render(cx: &mut TestA
     assert!(matches!(
         fixture.events.borrow().last(),
         Some(ManageDatabasesEvent::Create(CreateDatabaseRequest { title, .. }))
-            if title == "My games"
+            if title == "Changed"
     ));
 
     let mut create_state = fixture.state.borrow().create.clone();

@@ -85,10 +85,21 @@ impl ManageDatabasesView {
         if let Some(form) = self.render_rename_form(language, state, cx) {
             page = page.child(form);
         }
-        page.child(self.create.clone())
+        page = page
             .child(self.import.clone())
             .child(self.export.clone())
-            .child(self.render_entries(language, state, cx))
+            .child(self.render_entries(language, state, cx));
+        if self.create_open {
+            page = page.child(
+                div()
+                    .id("manage-create-layer")
+                    .debug_selector(|| "manage-create-layer".to_owned())
+                    .absolute()
+                    .inset_0()
+                    .child(self.create_dialog.clone()),
+            );
+        }
+        page
     }
 
     fn render_title(

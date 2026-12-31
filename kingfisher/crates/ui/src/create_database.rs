@@ -3,21 +3,24 @@
 #[cfg(test)]
 mod tests;
 
+mod render_parts;
 mod translate_errors;
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, IntoElement, Render, Role, Stateful,
     WeakEntity, Window, div, prelude::*, px,
 };
-use kingfisher_app::create_database::{
-    CreateDatabaseError, CreateDatabaseRequest, CreateDatabaseState, CreatedDatabase,
-};
+use kingfisher_app::create_database::{CreateDatabaseRequest, CreateDatabaseState};
+use kingfisher_app::name_file;
+
+use self::render_parts::{create_error, created_result, field_box, file_field};
 
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr, tr_args};
+use crate::translate_text::{Language, tr};
 
 /// Events the create-database form reports to its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,7 +35,7 @@ pub enum CreateDatabaseEvent {
 
 type Handler = Rc<dyn Fn(CreateDatabaseEvent, &mut App)>;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
     Path,
     Title,
@@ -50,6 +53,8 @@ pub struct CreateDatabaseView {
     path: Entity<TextInputView>,
     title: Entity<TextInputView>,
     description: Entity<TextInputView>,
+    folder: PathBuf,
+    file_edited: bool,
     state: CreateDatabaseState,
     last_request: CreateDatabaseRequest,
     handler: Option<Handler>,
@@ -65,6 +70,8 @@ impl CreateDatabaseView {
             path: make_input(cx, weak.clone(), Field::Path, language),
             title: make_input(cx, weak.clone(), Field::Title, language),
             description: make_input(cx, weak, Field::Description, language),
+            folder: PathBuf::new(),
+            file_edited: false,
             last_request: state.request().clone(),
             state,
             handler: None,
@@ -74,6 +81,14 @@ impl CreateDatabaseView {
     /// Sets the callback receiving form events.
     pub fn set_event_handler(&mut self, handler: impl Fn(CreateDatabaseEvent, &mut App) + 'static) {
         self.handler = Some(Rc::new(handler));
+    }
+
+    /// Sets the folder where the new database file is created.
+    pub fn set_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        if self.folder != folder {
+            self.folder = folder;
+            cx.notify();
+        }
     }
 
     /// Applies the state of its flow without overwriting an active draft.
@@ -88,8 +103,20 @@ impl CreateDatabaseView {
 
     /// The current form values.
     pub fn request(&self, cx: &App) -> CreateDatabaseRequest {
+        let stem = self.path.read(cx).text();
+        let trimmed = stem.trim();
+        let file_name = if trimmed.to_ascii_lowercase().ends_with(".duckdb") {
+            trimmed.to_owned()
+        } else {
+            format!("{trimmed}.duckdb")
+        };
+        let target = if self.folder.as_os_str().is_empty() {
+            PathBuf::from(file_name)
+        } else {
+            self.folder.join(file_name)
+        };
         CreateDatabaseRequest {
-            target: self.path.read(cx).text().into(),
+            target,
             title: self.title.read(cx).text(),
             description: self.description.read(cx).text(),
         }
@@ -102,10 +129,34 @@ impl CreateDatabaseView {
 
     fn write_request(&mut self, cx: &mut Context<Self>) {
         let request = self.state.request().clone();
-        set_text(&self.path, &request.target.to_string_lossy(), cx);
+        if self.folder.as_os_str().is_empty()
+            && let Some(parent) = request
+                .target
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            self.folder = parent.to_path_buf();
+        }
+        let stem = request
+            .target
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default();
+        set_text(&self.path, stem, cx);
         set_text(&self.title, &request.title, cx);
         set_text(&self.description, &request.description, cx);
+        self.file_edited = false;
         self.last_request = request;
+    }
+
+    fn on_field_changed(&mut self, field: Field, text: &str, cx: &mut Context<Self>) {
+        if field == Field::Title && !self.file_edited {
+            let stem = name_file::suggest_stem(text);
+            set_text(&self.path, &stem, cx);
+        } else if field == Field::Path {
+            self.file_edited = true;
+        }
+        self.emit_edited(cx);
     }
 
     fn emit(&self, event: CreateDatabaseEvent, cx: &mut App) {
@@ -140,31 +191,24 @@ impl CreateDatabaseView {
         .render(cx);
         div()
             .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_end()
+            .flex_col()
             .gap(px(theme.spacing.sm))
             .w_full()
             .min_w_0()
-            .child(field_box(
-                theme,
-                tr!(language, "manage.create.path").to_owned(),
-                self.path.clone(),
-                "manage-create-path-field",
-            ))
             .child(field_box(
                 theme,
                 tr!(language, "manage.create.title").to_owned(),
                 self.title.clone(),
                 "manage-create-title-field",
             ))
+            .child(file_field(language, theme, self.path.clone()))
             .child(field_box(
                 theme,
                 tr!(language, "manage.create.description").to_owned(),
                 self.description.clone(),
                 "manage-create-description-field",
             ))
-            .child(submit)
+            .child(div().flex().flex_row().justify_end().w_full().child(submit))
     }
 
     fn render_body(
@@ -175,25 +219,12 @@ impl CreateDatabaseView {
     ) -> Stateful<gpui::Div> {
         let form = div()
             .id("manage-create-form")
+            .debug_selector(|| "manage-create-form".to_owned())
             .flex()
             .flex_col()
-            .gap(px(theme.spacing.xs))
+            .gap(px(theme.spacing.sm))
             .w_full()
             .min_w_0()
-            .rounded(px(theme.radius.sm))
-            .border_1()
-            .border_color(theme.palette.border)
-            .bg(theme.palette.panel)
-            .p(px(theme.spacing.sm))
-            .child(
-                div()
-                    .id("manage-create-heading")
-                    .role(Role::Heading)
-                    .aria_level(3)
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.text)
-                    .child(tr!(language, "manage.create.heading")),
-            )
             .child(self.render_fields(language, theme, cx));
         self.render_status(StatusLook { language, theme }, form, cx)
     }
@@ -247,40 +278,6 @@ impl Render for CreateDatabaseView {
     }
 }
 
-fn set_text(entity: &Entity<TextInputView>, text: &str, cx: &mut Context<CreateDatabaseView>) {
-    entity.update(cx, |input, cx| {
-        if input.text() != text {
-            input.set_text(text, cx);
-        }
-    });
-}
-
-fn field_box(
-    theme: Theme,
-    label: String,
-    input: Entity<TextInputView>,
-    id: &'static str,
-) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(theme.spacing.xs))
-        .min_w(px(140.0))
-        .flex_1()
-        .child(
-            div()
-                .text_size(px(theme.text.xs))
-                .text_color(theme.palette.muted_text)
-                .child(label),
-        )
-        .child(
-            div()
-                .id(id)
-                .debug_selector(move || id.to_owned())
-                .child(input),
-        )
-}
-
 fn make_input(
     cx: &mut Context<CreateDatabaseView>,
     weak: WeakEntity<CreateDatabaseView>,
@@ -304,10 +301,10 @@ fn make_input(
     cx.new(move |cx| {
         let change_weak = weak.clone();
         TextInputView::new(cx, placeholder, label, false)
-            .on_change(move |_, cx| {
+            .on_change(move |text, cx| {
                 let weak = change_weak.clone();
                 cx.defer(move |cx| {
-                    drop(weak.update(cx, |view, cx| view.emit_edited(cx)));
+                    drop(weak.update(cx, |view, cx| view.on_field_changed(field, &text, cx)));
                 });
             })
             .on_submit(move |_, _, cx| {
@@ -319,39 +316,10 @@ fn make_input(
     })
 }
 
-fn created_result(
-    language: Language,
-    created: &CreatedDatabase,
-    theme: Theme,
-) -> Stateful<gpui::Div> {
-    div()
-        .id("manage-create-result")
-        .debug_selector(|| "manage-create-result".to_owned())
-        .role(Role::Status)
-        .text_size(px(theme.text.xs))
-        .text_color(theme.palette.success)
-        .child(tr_args!(
-            language,
-            "manage.create.done",
-            "path" => created.path.to_string_lossy().to_string()
-        ))
-}
-
-fn create_error(
-    language: Language,
-    error: &CreateDatabaseError,
-    theme: Theme,
-) -> Stateful<gpui::Div> {
-    let problem = translate_errors::error_problem(language, error);
-    div()
-        .id("manage-create-error")
-        .debug_selector(|| "manage-create-error".to_owned())
-        .role(Role::Alert)
-        .flex()
-        .flex_col()
-        .gap(px(theme.spacing.xs))
-        .text_size(px(theme.text.xs))
-        .text_color(theme.palette.danger)
-        .child(problem.message)
-        .child(problem.action)
+fn set_text(entity: &Entity<TextInputView>, text: &str, cx: &mut Context<CreateDatabaseView>) {
+    entity.update(cx, |input, cx| {
+        if input.text() != text {
+            input.set_text(text, cx);
+        }
+    });
 }

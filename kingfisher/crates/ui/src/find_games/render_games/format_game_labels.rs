@@ -1,5 +1,5 @@
 use gpui::{Role, Stateful, div, prelude::*, px};
-use kingfisher_app::find_games::{FindGamesState, GameSort, SortDirection};
+use kingfisher_app::find_games::{FindGamesState, GameSort};
 
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, format_integer, tr, tr_args};
@@ -69,15 +69,24 @@ pub(super) fn column_label(language: Language, column: &'static str) -> &'static
     }
 }
 
-pub(super) fn sort_direction(
-    active: bool,
-    direction: SortDirection,
-) -> (&'static str, SortDirection) {
-    if !active {
-        return ("", SortDirection::Descending);
-    }
-    match direction {
-        SortDirection::Ascending => ("↑", SortDirection::Descending),
-        SortDirection::Descending => ("↓", SortDirection::Ascending),
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_game_sort_and_column_has_a_label() {
+        assert_eq!(sort_column(GameSort::Id), "id");
+        assert_eq!(sort_column(GameSort::WhiteElo), "white");
+        assert_eq!(sort_column(GameSort::BlackElo), "black");
+        assert_eq!(sort_column(GameSort::Date), "date");
+        assert_eq!(sort_column(GameSort::PlyCount), "plies");
+        assert_eq!(sort_column(GameSort::AverageElo), "average");
+        let labels = [
+            "id", "white", "black", "event", "result", "date", "average", "plies",
+        ];
+        for column in labels {
+            assert!(!column_label(Language::English, column).is_empty());
+            assert!(!column_label(Language::German, column).is_empty());
+        }
     }
 }

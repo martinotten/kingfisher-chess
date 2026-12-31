@@ -15,25 +15,7 @@ pub(super) struct ErrorRowSpec {
     pub(super) retry: FindGamesEvent,
 }
 
-impl FindGamesView {
-    pub(super) fn render_progress(
-        &self,
-        language: Language,
-        state: &FindGamesState,
-        cx: &mut Context<Self>,
-    ) -> Option<Stateful<gpui::Div>> {
-        if !state.loading() && state.error().is_none() && state.progress().is_none() {
-            return None;
-        }
-        let theme = Theme::current(cx);
-        if let Some(error) = state.error() {
-            return Some(render_error_row(error, game_error_spec(), language, cx));
-        }
-        Some(render_loading(language, state, theme, cx))
-    }
-}
-
-fn game_error_spec() -> ErrorRowSpec {
+pub(super) fn game_error_spec() -> ErrorRowSpec {
     ErrorRowSpec {
         row_id: "find-error-row",
         notice_id: "find-error",
@@ -84,21 +66,12 @@ pub(super) fn render_error_row(
         .child(retry)
 }
 
-fn render_loading(
+pub(super) fn render_header_progress(
     language: Language,
     state: &FindGamesState,
-    theme: Theme,
     cx: &mut Context<FindGamesView>,
 ) -> Stateful<gpui::Div> {
-    let mut label = tr!(language, "find.loading").to_owned();
-    if let Some(progress) = state.progress() {
-        label = tr_args!(
-            language,
-            "find.condition.progress",
-            "scanned" => format_integer(language, progress.scanned.min(i64::MAX as u64) as i64),
-            "matched" => format_integer(language, progress.matched.min(i64::MAX as u64) as i64)
-        );
-    }
+    let label = progress_label(language, state);
     let cancel = Button::new(
         "find-cancel",
         tr!(language, "find.cancel"),
@@ -114,17 +87,28 @@ fn render_loading(
         .flex()
         .flex_row()
         .items_center()
-        .justify_between()
-        .gap(px(theme.spacing.sm))
-        .w_full()
+        .justify_end()
+        .gap(px(Theme::current(cx).spacing.sm))
         .min_w_0()
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(theme.text.sm))
-                .text_color(theme.palette.muted_text)
+                .text_size(px(Theme::current(cx).text.sm))
+                .text_color(Theme::current(cx).palette.muted_text)
                 .child(label),
         )
-        .child(cancel)
+        .child(div().flex_none().child(cancel))
+}
+
+fn progress_label(language: Language, state: &FindGamesState) -> String {
+    if let Some(progress) = state.progress() {
+        return tr_args!(
+            language,
+            "find.condition.progress",
+            "scanned" => format_integer(language, progress.scanned.min(i64::MAX as u64) as i64),
+            "matched" => format_integer(language, progress.matched.min(i64::MAX as u64) as i64)
+        );
+    }
+    tr!(language, "find.loading").to_owned()
 }

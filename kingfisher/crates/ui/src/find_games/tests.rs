@@ -161,6 +161,13 @@ fn refresh(fixture: &Fixture, visual: &mut VisualTestContext) {
     draw(visual);
 }
 
+fn a11y_tree(visual: &mut VisualTestContext) -> String {
+    visual.update(|window, _| window.refresh());
+    visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("a11y tree")
+}
+
 #[gpui::test]
 async fn keyboard_mouse_selection_and_open_work_on_games(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, ready_state());
@@ -1406,6 +1413,13 @@ async fn find_games_result_and_position_choices_and_board_event(cx: &mut TestApp
         FindGamesEvent::Query(request) if request.filter.result == Some(Outcome::WhiteWins)
     )));
 
+    let more = visual
+        .debug_bounds("find-more-filters")
+        .expect("more filters button");
+    visual.simulate_click(more.center(), Modifiers::none());
+    draw(visual);
+    assert!(visual.debug_bounds("find-field-event").is_some());
+    assert!(visual.debug_bounds("find-field-condition").is_some());
     write_filter(
         &fixture,
         visual,
@@ -1632,8 +1646,9 @@ async fn filter_bar_is_only_shown_on_the_games_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn progress_slot_keeps_the_table_in_place_while_loading_and_failing(cx: &mut TestAppContext) {
+async fn progress_lives_in_the_header_and_errors_push_the_table(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, ready_state());
+    assert!(visual.debug_bounds("find-status-slot").is_none());
     let idle_y = visual
         .debug_bounds("find-game-row-0")
         .expect("row")
@@ -1642,12 +1657,17 @@ async fn progress_slot_keeps_the_table_in_place_while_loading_and_failing(cx: &m
     let (generation, _) = fixture.state.borrow_mut().begin_games(request());
     refresh(&fixture, visual);
     assert!(visual.debug_bounds("find-progress").is_some());
+    assert!(visual.debug_bounds("find-progress-bar").is_some());
+    assert!(visual.debug_bounds("find-count").is_none());
+    let header = visual.debug_bounds("find-header").expect("header");
+    let progress = visual.debug_bounds("find-progress").expect("progress");
+    assert!(progress.center().y < header.bottom());
     let loading_y = visual
         .debug_bounds("find-game-row-0")
         .expect("stale row")
         .origin
         .y;
-    assert_eq!(idle_y, loading_y);
+    assert!(loading_y >= idle_y);
     fixture.state.borrow_mut().apply_games_update(
         generation,
         FindGamesUpdate::Finished(Err(kingfisher_app::find_games::FindGamesError::Cancelled)),
@@ -1659,7 +1679,131 @@ async fn progress_slot_keeps_the_table_in_place_while_loading_and_failing(cx: &m
         .expect("row after failure")
         .origin
         .y;
-    assert_eq!(idle_y, error_y);
+    assert!(error_y > idle_y, "an error notice pushes content down");
+}
+
+#[gpui::test]
+async fn tables_align_their_headers_with_cells_in_text_and_numeric_columns(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, visual) = open(cx, ready_state());
+    for (head, cell) in [
+        ("find-head-id", "find-cell-1-id"),
+        ("find-head-white", "find-cell-1-white"),
+        ("find-head-black", "find-cell-1-black"),
+        ("find-head-event", "find-cell-1-event"),
+        ("find-head-result", "find-cell-1-result"),
+        ("find-head-date", "find-cell-1-date"),
+        ("find-head-plies", "find-cell-1-plies"),
+    ] {
+        let head = visual.debug_bounds(head).expect("header cell");
+        let cell = visual.debug_bounds(cell).expect("body cell");
+        assert_eq!(head.origin.x, cell.origin.x, "{head:?} vs {cell:?}");
+        assert_eq!(head.size.width, cell.size.width, "{head:?} vs {cell:?}");
+    }
+    fixture.state.borrow_mut().set_tab(FindGamesTab::Players);
+    refresh(&fixture, visual);
+    for (head, cell) in [
+        ("find-sort-player-Name", "find-player-cell-0-name"),
+        ("find-sort-player-Rating", "find-player-cell-0-rating"),
+        ("find-sort-player-Games", "find-player-cell-0-games"),
+    ] {
+        let head = visual.debug_bounds(head).expect("player head");
+        let cell = visual.debug_bounds(cell).expect("player cell");
+        assert_eq!(head.origin.x, cell.origin.x, "{head:?} vs {cell:?}");
+        assert_eq!(head.size.width, cell.size.width, "{head:?} vs {cell:?}");
+    }
+    fixture
+        .state
+        .borrow_mut()
+        .set_tab(FindGamesTab::Tournaments);
+    refresh(&fixture, visual);
+    for (head, cell) in [
+        ("find-sort-tournament-Name", "find-tournament-cell-0-name"),
+        ("find-sort-tournament-Games", "find-tournament-cell-0-games"),
+    ] {
+        let head = visual.debug_bounds(head).expect("tournament head");
+        let cell = visual.debug_bounds(cell).expect("tournament cell");
+        assert_eq!(head.origin.x, cell.origin.x, "{head:?} vs {cell:?}");
+        assert_eq!(head.size.width, cell.size.width, "{head:?} vs {cell:?}");
+    }
+}
+
+#[gpui::test]
+async fn common_filters_are_visible_and_the_rest_live_behind_an_active_count(
+    cx: &mut TestAppContext,
+) {
+    let mut state = ready_state();
+    state.begin_games(FindGamesRequest {
+        filter: GameFilter {
+            event: Some("Tata Steel".into()),
+            text: Some("e4".into()),
+            ..GameFilter::default()
+        },
+        ..request()
+    });
+    let (_fixture, visual) = open(cx, state);
+    for id in [
+        "find-field-player",
+        "find-field-min-elo",
+        "find-field-max-elo",
+        "find-field-date-from",
+        "find-field-date-to",
+        "find-result-select",
+        "find-more-filters",
+    ] {
+        assert!(visual.debug_bounds(id).is_some(), "{id} is visible");
+    }
+    for id in [
+        "find-field-event",
+        "find-field-text",
+        "find-field-condition",
+        "find-filter-colour",
+        "find-position-select",
+        "find-use-board-position",
+    ] {
+        assert!(visual.debug_bounds(id).is_none(), "{id} is hidden");
+    }
+    let tree = a11y_tree(visual);
+    assert!(tree.contains("More filters (2)"), "{tree}");
+    assert!(tree.contains('×'), "every chip shows a clear mark: {tree}");
+    let more = visual.debug_bounds("find-more-filters").expect("more");
+    visual.simulate_click(more.center(), Modifiers::none());
+    draw(visual);
+    for id in [
+        "find-field-event",
+        "find-field-text",
+        "find-field-condition",
+        "find-filter-colour",
+        "find-position-select",
+        "find-use-board-position",
+    ] {
+        assert!(visual.debug_bounds(id).is_some(), "{id} is revealed");
+    }
+}
+
+#[gpui::test]
+async fn ids_and_elo_render_without_thousands_separators(cx: &mut TestAppContext) {
+    let mut state = FindGamesState::new(PathBuf::from("/tmp/games.duckdb"));
+    let (generation, _) = state.begin_games(request());
+    let mut big = row(697_529);
+    big.white_rating = Some(1853);
+    state.apply_games_update(generation, FindGamesUpdate::Hits(vec![big]));
+    state.apply_games_update(
+        generation,
+        FindGamesUpdate::Finished(Ok(FindGamesResult {
+            total: Some(1),
+            returned: 1,
+            next: None,
+        })),
+    );
+    let (fixture, visual) = open(cx, state);
+    let tree = a11y_tree(visual);
+    assert!(tree.contains("White 697529 (1853)"), "{tree}");
+    assert!(!tree.contains("697,529"), "{tree}");
+    assert!(!tree.contains("1,853"), "{tree}");
+    assert!(visual.debug_bounds("find-count").is_some());
+    let _ = fixture;
 }
 
 fn player_list_with_failed_second_page() -> FindGamesState {

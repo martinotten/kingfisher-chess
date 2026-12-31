@@ -75,6 +75,13 @@ fn ready_state() -> ExplorePositionState {
     state
 }
 
+fn ready_state_with(stats: PositionStats) -> ExplorePositionState {
+    let mut state = ExplorePositionState::new();
+    let (generation, _) = state.begin(request());
+    assert!(state.finish(generation, Ok(stats)));
+    state
+}
+
 fn open(
     cx: &mut TestAppContext,
     initial: ExplorePositionState,
@@ -152,6 +159,8 @@ async fn moves_click_and_keyboard_work_in_a_narrow_panel(cx: &mut TestAppContext
         .expect("panel");
     assert!(panel.size.width <= px(420.0));
     let first = visual.debug_bounds("explore-move-0").expect("first move");
+    assert_eq!(first.size.height, px(32.0));
+    assert_eq!(first.size.width, panel.size.width);
     visual.simulate_click(first.center(), Modifiers::none());
     let e4 = move_from_uci(&Chess::new(), "e2e4");
     assert_eq!(
@@ -354,6 +363,22 @@ async fn explore_position_refresh_none_finishes_empty_cooldown_and_clears(cx: &m
             );
         });
     });
+}
+
+#[gpui::test]
+async fn compact_rows_render_missing_rating_and_year_without_placeholder_text(
+    cx: &mut TestAppContext,
+) {
+    let mut missing = stats();
+    missing.moves[0].average_rating = None;
+    missing.moves[0].last_year = None;
+    let (_fixture, visual) = open(cx, ready_state_with(missing));
+    let row = visual.debug_bounds("explore-move-0").expect("move row");
+    assert_eq!(row.size.height, px(32.0));
+    let panel = visual
+        .debug_bounds("explore-position-panel")
+        .expect("panel");
+    assert_eq!(row.size.width, panel.size.width);
 }
 
 #[gpui::test]

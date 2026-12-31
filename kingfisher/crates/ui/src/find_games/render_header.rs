@@ -1,6 +1,7 @@
 use gpui::{ClickEvent, Context, Role, Stateful, div, prelude::*, px};
 use kingfisher_app::find_games::{FindGamesState, FindGamesTab};
 
+use super::render_progress::render_header_progress;
 use super::{FindGamesEvent, FindGamesView};
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::translate_text::{Language, tr, tr_plural};
@@ -60,39 +61,75 @@ impl FindGamesView {
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
-        let count = tab_count(language, state);
+        let loading = state.loading() || state.progress().is_some();
         let mut head = div()
             .id("find-header")
+            .debug_selector(|| "find-header".to_owned())
             .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(px(theme.spacing.md))
+            .flex_col()
+            .gap(px(theme.spacing.xs))
             .w_full()
             .min_w_0()
-            .child(
-                div()
-                    .id("find-title")
-                    .role(Role::Heading)
-                    .aria_level(2)
-                    .text_size(px(theme.text.lg))
-                    .text_color(theme.palette.text)
-                    .child(tr!(language, "find.title")),
-            );
-        if let Some(count) = count {
-            head = head.child(
-                div()
-                    .id("find-count")
-                    .debug_selector(|| "find-count".to_owned())
-                    .role(Role::Status)
-                    .aria_label(count.clone())
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.muted_text)
-                    .child(count),
-            );
+            .child(header_line(language, state, theme, cx));
+        if loading {
+            head = head.child(progress_line(theme));
         }
         head
     }
+}
+
+fn progress_line(theme: Theme) -> Stateful<gpui::Div> {
+    div()
+        .id("find-progress-bar")
+        .debug_selector(|| "find-progress-bar".to_owned())
+        .h(px(2.0))
+        .w_full()
+        .rounded(px(theme.radius.full))
+        .bg(theme.palette.accent)
+}
+
+fn header_line(
+    language: Language,
+    state: &FindGamesState,
+    theme: Theme,
+    cx: &mut Context<FindGamesView>,
+) -> Stateful<gpui::Div> {
+    let loading = state.loading() || state.progress().is_some();
+    let right = if loading {
+        render_header_progress(language, state, cx).into_any_element()
+    } else if let Some(count) = tab_count(language, state) {
+        div()
+            .id("find-count")
+            .debug_selector(|| "find-count".to_owned())
+            .role(Role::Status)
+            .aria_label(count.clone())
+            .text_size(px(theme.text.sm))
+            .text_color(theme.palette.muted_text)
+            .child(count)
+            .into_any_element()
+    } else {
+        div().into_any_element()
+    };
+    div()
+        .id("find-header-line")
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(theme.spacing.md))
+        .h(px(32.0))
+        .w_full()
+        .min_w_0()
+        .child(
+            div()
+                .id("find-title")
+                .role(Role::Heading)
+                .aria_level(2)
+                .text_size(px(theme.text.lg))
+                .text_color(theme.palette.text)
+                .child(tr!(language, "find.title")),
+        )
+        .child(right)
 }
 
 fn tab_count(language: Language, state: &FindGamesState) -> Option<String> {

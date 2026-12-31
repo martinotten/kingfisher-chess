@@ -3,10 +3,10 @@ use kingfisher_app::filter_games::PlayerColour;
 use kingfisher_app::find_games::FindGamesState;
 
 use super::describe_chips::chips;
-use super::{FindGamesEvent, FindGamesView};
+use super::{FilterField, FindGamesEvent, FindGamesView};
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, format_integer, tr, tr_args};
 
 struct FieldSpec<'a> {
     id: &'static str,
@@ -14,10 +14,11 @@ struct FieldSpec<'a> {
     input: &'a Entity<TextInputView>,
 }
 
-fn render_field(language: Language, theme: Theme, spec: FieldSpec<'_>) -> Stateful<gpui::Div> {
-    let _ = language;
+fn render_field(theme: Theme, spec: FieldSpec<'_>) -> Stateful<gpui::Div> {
+    let debug_id = spec.id;
     div()
         .id(spec.id)
+        .debug_selector(move || debug_id.to_owned())
         .flex()
         .flex_col()
         .gap(px(theme.spacing.xs))
@@ -36,6 +37,15 @@ fn filter_bar_box(theme: Theme) -> Stateful<gpui::Div> {
     div()
         .id("find-filter-bar")
         .debug_selector(|| "find-filter-bar".to_owned())
+        .flex()
+        .flex_col()
+        .gap(px(theme.spacing.sm))
+        .w_full()
+        .min_w_0()
+}
+
+fn controls_row(theme: Theme) -> gpui::Div {
+    div()
         .flex()
         .flex_row()
         .flex_wrap()
@@ -61,49 +71,96 @@ fn group_label(text: String, theme: Theme) -> gpui::Div {
         .child(text)
 }
 
-fn field_specs<'a>(view: &'a FindGamesView, language: Language) -> [FieldSpec<'a>; 8] {
-    [
-        FieldSpec {
-            id: "find-field-player",
-            label: tr!(language, "find.filter.player").to_owned(),
-            input: &view.player_input,
-        },
-        FieldSpec {
-            id: "find-field-min-elo",
-            label: tr!(language, "find.filter.min_elo").to_owned(),
-            input: &view.min_elo_input,
-        },
-        FieldSpec {
-            id: "find-field-max-elo",
-            label: tr!(language, "find.filter.max_elo").to_owned(),
-            input: &view.max_elo_input,
-        },
-        FieldSpec {
-            id: "find-field-date-from",
-            label: tr!(language, "find.filter.date_from").to_owned(),
-            input: &view.date_from_input,
-        },
-        FieldSpec {
-            id: "find-field-date-to",
-            label: tr!(language, "find.filter.date_to").to_owned(),
-            input: &view.date_to_input,
-        },
-        FieldSpec {
-            id: "find-field-event",
-            label: tr!(language, "find.filter.event").to_owned(),
-            input: &view.event_input,
-        },
-        FieldSpec {
-            id: "find-field-text",
-            label: tr!(language, "find.filter.text").to_owned(),
-            input: &view.text_input,
-        },
-        FieldSpec {
-            id: "find-field-condition",
-            label: tr!(language, "find.filter.condition").to_owned(),
-            input: &view.condition_input,
-        },
-    ]
+fn field_spec<'a>(
+    view: &'a FindGamesView,
+    language: Language,
+    field: FilterField,
+) -> FieldSpec<'a> {
+    let (id, label, input) = match field {
+        FilterField::Player => (
+            "find-field-player",
+            tr!(language, "find.filter.player"),
+            &view.player_input,
+        ),
+        FilterField::MinElo => (
+            "find-field-min-elo",
+            tr!(language, "find.filter.min_elo"),
+            &view.min_elo_input,
+        ),
+        FilterField::MaxElo => (
+            "find-field-max-elo",
+            tr!(language, "find.filter.max_elo"),
+            &view.max_elo_input,
+        ),
+        FilterField::DateFrom => (
+            "find-field-date-from",
+            tr!(language, "find.filter.date_from"),
+            &view.date_from_input,
+        ),
+        FilterField::DateTo => (
+            "find-field-date-to",
+            tr!(language, "find.filter.date_to"),
+            &view.date_to_input,
+        ),
+        FilterField::Event => (
+            "find-field-event",
+            tr!(language, "find.filter.event"),
+            &view.event_input,
+        ),
+        FilterField::Text => (
+            "find-field-text",
+            tr!(language, "find.filter.text"),
+            &view.text_input,
+        ),
+        FilterField::Condition => (
+            "find-field-condition",
+            tr!(language, "find.filter.condition"),
+            &view.condition_input,
+        ),
+    };
+    FieldSpec {
+        id,
+        label: label.to_owned(),
+        input,
+    }
+}
+
+pub(super) fn hidden_filter_count(state: &FindGamesState) -> usize {
+    let filter = state.filter();
+    let mut count = 0;
+    if filter
+        .players
+        .iter()
+        .any(|player| player.colour != PlayerColour::Either)
+    {
+        count += 1;
+    }
+    if filter.event.is_some() {
+        count += 1;
+    }
+    if filter.text.is_some() {
+        count += 1;
+    }
+    if state.request().condition.is_some() {
+        count += 1;
+    }
+    count
+}
+
+pub(super) fn more_filters_label(language: Language, count: usize) -> String {
+    if count == 0 {
+        tr!(language, "find.filter.more").to_owned()
+    } else {
+        tr_args!(
+            language,
+            "find.filter.more_count",
+            "count" => format_integer(language, count.min(i64::MAX as usize) as i64)
+        )
+    }
+}
+
+pub(super) fn chip_button_label(label: &str) -> String {
+    format!("{label} ×")
 }
 
 impl FindGamesView {
@@ -114,28 +171,76 @@ impl FindGamesView {
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
-        let mut bar = filter_bar_box(theme)
-            .child(self.render_fields(language, theme))
-            .child(self.render_colour_control(theme, state, cx))
+        let controls = controls_row(theme)
+            .child(render_field(
+                theme,
+                field_spec(self, language, FilterField::Player),
+            ))
+            .child(render_field(
+                theme,
+                field_spec(self, language, FilterField::MinElo),
+            ))
+            .child(render_field(
+                theme,
+                field_spec(self, language, FilterField::MaxElo),
+            ))
+            .child(render_field(
+                theme,
+                field_spec(self, language, FilterField::DateFrom),
+            ))
+            .child(render_field(
+                theme,
+                field_spec(self, language, FilterField::DateTo),
+            ))
             .child(self.render_result_control(language, theme))
-            .child(self.render_position_controls(theme, language, cx));
+            .child(self.render_more_button(language, state, cx));
+        let mut bar = filter_bar_box(theme).child(controls);
+        if self.filters_expanded {
+            bar = bar.child(self.render_more_controls(state, cx));
+        }
         if let Some(chips) = self.render_chips(state, cx) {
             bar = bar.child(chips);
         }
         bar
     }
 
-    fn render_fields(&self, language: Language, theme: Theme) -> gpui::Div {
-        let fields = field_specs(self, language);
-        let mut row = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(theme.spacing.sm));
-        for spec in fields {
-            row = row.child(render_field(language, theme, spec));
-        }
-        row
+    fn render_more_button(
+        &self,
+        language: Language,
+        state: &FindGamesState,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let count = hidden_filter_count(state);
+        Button::new(
+            "find-more-filters",
+            more_filters_label(language, count),
+            ButtonKind::Secondary,
+        )
+        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+            view.filters_expanded = !view.filters_expanded;
+            cx.notify();
+        }))
+        .render(cx)
+    }
+
+    fn render_more_controls(&self, state: &FindGamesState, cx: &mut Context<Self>) -> gpui::Div {
+        let language = Language::current(cx);
+        let theme = Theme::current(cx);
+        controls_row(theme)
+            .child(self.render_colour_control(theme, state, cx))
+            .child(render_field(
+                theme,
+                field_spec(self, language, FilterField::Event),
+            ))
+            .child(render_field(
+                theme,
+                field_spec(self, language, FilterField::Text),
+            ))
+            .child(render_field(
+                theme,
+                field_spec(self, language, FilterField::Condition),
+            ))
+            .child(self.render_position_controls(theme, language, cx))
     }
 
     fn render_colour_control(
@@ -227,7 +332,7 @@ impl FindGamesView {
             .min_w_0();
         for chip in active {
             let action = chip.action;
-            let button = Button::new(chip.id, chip.label, ButtonKind::Quiet)
+            let button = Button::new(chip.id, chip_button_label(&chip.label), ButtonKind::Quiet)
                 .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                     view.clear_chip(action, cx);
                 }))

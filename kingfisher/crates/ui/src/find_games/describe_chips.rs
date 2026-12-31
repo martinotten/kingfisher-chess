@@ -3,7 +3,7 @@ use kingfisher_app::find_games::FindGamesState;
 use kingfisher_domain::game_tree::Outcome;
 
 use super::parse_filters::format_date;
-use crate::translate_text::{Language, format_integer, tr, tr_args};
+use crate::translate_text::{Language, format_plain_integer, tr, tr_args};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ChipAction {
@@ -70,8 +70,8 @@ fn push_player_chips(player: &PlayerFilter, index: usize, language: Language, ou
 }
 
 fn rating_label(language: Language, min: u16, max: u16) -> String {
-    let min = format_integer(language, i64::from(min));
-    let max = format_integer(language, i64::from(max));
+    let min = format_plain_integer(i64::from(min));
+    let max = format_plain_integer(i64::from(max));
     tr_args!(language, "find.chip.rating", "min" => min, "max" => max)
 }
 

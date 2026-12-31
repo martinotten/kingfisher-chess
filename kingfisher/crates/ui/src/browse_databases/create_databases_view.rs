@@ -1,13 +1,17 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, AppContext as _, Context, Entity, ListAlignment, ListState, Window, px};
+use gpui::{
+    App, AppContext as _, Context, Entity, IntoElement, ListAlignment, ListState, WeakEntity,
+    Window, px,
+};
 use kingfisher_app::browse_databases::ManageDatabasesState;
 
 use super::{
     BrowseDatabasesState, ManageDatabasesAccess, ManageDatabasesEvent, ManageDatabasesView,
     ROW_HEIGHT,
 };
+use crate::apply_theme::Dialog;
 use crate::create_database::{CreateDatabaseEvent, CreateDatabaseView};
 use crate::enter_text::TextInputView;
 use crate::export_games::{ExportGamesEvent, ExportGamesView};
@@ -20,6 +24,7 @@ impl ManageDatabasesView {
         let weak = cx.weak_entity();
         let language = Language::current(cx);
         let create = make_create(cx, weak.clone());
+        let create_dialog = make_create_dialog(cx, weak.clone(), create.clone(), language);
         let import = make_import(cx, weak.clone());
         let export = make_export(cx, weak.clone());
         let rename_input = make_rename_input(cx, weak, language);
@@ -29,6 +34,8 @@ impl ManageDatabasesView {
             state: None,
             handler: None,
             create,
+            create_dialog,
+            create_open: false,
             import,
             export,
             rename_input,
@@ -82,6 +89,18 @@ impl ManageDatabasesView {
         }
     }
 
+    pub(super) fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.create_open = true;
+        self.create_dialog
+            .update(cx, |dialog, cx| dialog.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn close_create(&mut self, cx: &mut Context<Self>) {
+        self.create_open = false;
+        cx.notify();
+    }
+
     pub(super) fn install_snapshot(
         &mut self,
         snapshot: Arc<BrowseDatabasesState>,
@@ -90,8 +109,11 @@ impl ManageDatabasesView {
         let create = snapshot.create.clone();
         let import = snapshot.import.clone();
         let export = snapshot.export.clone();
-        self.create
-            .update(cx, |view, cx| view.set_state(create, cx));
+        let folder = snapshot.catalog.folder().to_path_buf();
+        self.create.update(cx, |view, cx| {
+            view.set_folder(folder, cx);
+            view.set_state(create, cx);
+        });
         self.import
             .update(cx, |view, cx| view.set_state(import, cx));
         self.export
@@ -154,6 +176,26 @@ fn make_create(
             drop(handler_weak.update(cx, |parent, cx| parent.on_create_event(event, cx)));
         });
         view
+    })
+}
+
+fn make_create_dialog(
+    cx: &mut Context<ManageDatabasesView>,
+    weak: WeakEntity<ManageDatabasesView>,
+    create: Entity<CreateDatabaseView>,
+    language: Language,
+) -> Entity<Dialog> {
+    cx.new(move |cx| {
+        let close_weak = weak;
+        Dialog::new(
+            cx,
+            "manage-create-dialog",
+            tr!(language, "manage.create.heading"),
+        )
+        .content(move |_, _| create.clone().into_any_element())
+        .on_close(move |_, cx| {
+            drop(close_weak.update(cx, |view, cx| view.close_create(cx)));
+        })
     })
 }
 

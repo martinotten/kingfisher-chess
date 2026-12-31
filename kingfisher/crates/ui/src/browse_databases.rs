@@ -22,6 +22,7 @@ use kingfisher_app::create_database::{CreateDatabaseRequest, CreateDatabaseState
 use kingfisher_app::export_games::ExportGamesState;
 use kingfisher_app::import_games::ImportGamesState;
 
+use crate::apply_theme::Dialog;
 use crate::create_database::CreateDatabaseView;
 use crate::enter_text::TextInputView;
 use crate::export_games::ExportGamesView;
@@ -121,6 +122,8 @@ pub struct ManageDatabasesView {
     state: Option<Arc<BrowseDatabasesState>>,
     handler: Option<EventHandler>,
     create: Entity<CreateDatabaseView>,
+    create_dialog: Entity<Dialog>,
+    create_open: bool,
     import: Entity<ImportGamesView>,
     export: Entity<ExportGamesView>,
     rename_input: Entity<TextInputView>,

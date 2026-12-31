@@ -1,8 +1,10 @@
-use gpui::{AnyElement, ClickEvent, Context, Role, div, list, prelude::*, px};
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, Role, div, list, prelude::*, px, transparent_black,
+};
 use kingfisher_app::browse_databases::{DatabaseEntry, ManageDatabasesState};
 
 use crate::apply_theme::{EmptyState, Theme};
-use crate::translate_text::{Language, format_integer, tr, tr_args};
+use crate::translate_text::{Language, format_integer, format_plain_integer, tr, tr_args};
 
 use super::format_database_labels::format_bytes;
 use super::{ManageDatabasesEvent, ManageDatabasesView, ROW_HEIGHT};
@@ -111,37 +113,93 @@ impl ManageDatabasesView {
                 );
             }
         }))
-        .children(row_cells(language, theme, &entry, cells))
+        .children(
+            row_cells(language, theme, &entry, cells)
+                .into_iter()
+                .enumerate()
+                .map(|(cell_index, cell)| {
+                    let debug_id = format!("manage-cell-{index}-{cell_index}");
+                    cell.debug_selector(move || debug_id)
+                }),
+        )
         .into_any_element()
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Align {
+    Text,
+    Numeric,
+}
+
+fn cell_box(width: f32, align: Align) -> Div {
+    let cell = if width > 0.0 {
+        div().w(px(width)).flex_none()
+    } else {
+        div().flex_1().min_w_0()
+    };
+    match align {
+        Align::Text => cell.truncate(),
+        Align::Numeric => cell.flex().justify_end(),
+    }
+}
+
+fn header_columns(language: Language) -> [(&'static str, String, f32, Align); 5] {
+    [
+        (
+            "database",
+            tr!(language, "manage.column.database").to_owned(),
+            0.0,
+            Align::Text,
+        ),
+        (
+            "size",
+            tr!(language, "manage.column.size").to_owned(),
+            88.0,
+            Align::Numeric,
+        ),
+        (
+            "games",
+            tr!(language, "manage.column.games").to_owned(),
+            88.0,
+            Align::Numeric,
+        ),
+        (
+            "players",
+            tr!(language, "manage.column.players").to_owned(),
+            88.0,
+            Align::Numeric,
+        ),
+        (
+            "dates",
+            tr!(language, "manage.column.dates").to_owned(),
+            96.0,
+            Align::Numeric,
+        ),
+    ]
+}
+
 fn header_row(language: Language, theme: Theme) -> gpui::Stateful<gpui::Div> {
-    let headers = [
-        (tr!(language, "manage.column.database"), px(0.0)),
-        (tr!(language, "manage.column.size"), px(88.0)),
-        (tr!(language, "manage.column.games"), px(88.0)),
-        (tr!(language, "manage.column.players"), px(88.0)),
-        (tr!(language, "manage.column.dates"), px(96.0)),
-    ];
     let mut row = div()
         .id("manage-list-header")
         .flex()
         .flex_row()
+        .items_center()
         .gap(px(theme.spacing.sm))
         .w_full()
         .min_w_0()
         .px(px(theme.spacing.sm))
+        .border_1()
+        .border_color(transparent_black())
         .text_size(px(theme.text.xs))
         .text_color(theme.palette.muted_text);
-    for (label, width) in headers {
-        let mut cell = div();
-        cell = if width > px(0.0) {
-            cell.w(width).flex_none()
-        } else {
-            cell.flex_1().min_w_0()
-        };
-        row = row.child(cell.child(label));
+    for (column, label, width, align) in header_columns(language) {
+        let debug_id = format!("manage-head-{column}");
+        row = row.child(
+            cell_box(width, align)
+                .debug_selector(move || debug_id)
+                .child(label),
+        );
     }
     row
 }
@@ -185,15 +243,15 @@ fn entry_cells(language: Language, entry: &DatabaseEntry) -> EntryCells {
     }
 }
 
-fn date_text(language: Language, first: Option<u16>, last: Option<u16>) -> String {
+pub(super) fn date_text(language: Language, first: Option<u16>, last: Option<u16>) -> String {
     match (first, last) {
-        (Some(first), Some(last)) if first == last => format_integer(language, i64::from(first)),
+        (Some(first), Some(last)) if first == last => format_plain_integer(i64::from(first)),
         (Some(first), Some(last)) => format!(
             "{}–{}",
-            format_integer(language, i64::from(first)),
-            format_integer(language, i64::from(last))
+            format_plain_integer(i64::from(first)),
+            format_plain_integer(i64::from(last))
         ),
-        (Some(year), None) | (None, Some(year)) => format_integer(language, i64::from(year)),
+        (Some(year), None) | (None, Some(year)) => format_plain_integer(i64::from(year)),
         (None, None) => tr!(language, "explore.unknown").to_owned(),
     }
 }
@@ -248,7 +306,7 @@ fn row_cells(
     theme: Theme,
     entry: &DatabaseEntry,
     cells: EntryCells,
-) -> Vec<gpui::Div> {
+) -> Vec<Div> {
     let detail = if let Some(error) = &entry.problem {
         let problem = super::translate_errors::error_problem(language, error);
         format!("{} {}", problem.message, problem.action)
@@ -275,9 +333,9 @@ fn row_cells(
                     .text_color(detail_color)
                     .child(detail),
             ),
-        div().w(px(88.0)).flex_none().child(cells.size),
-        div().w(px(88.0)).flex_none().child(cells.games),
-        div().w(px(88.0)).flex_none().child(cells.players),
-        div().w(px(96.0)).flex_none().child(cells.dates),
+        cell_box(88.0, Align::Numeric).child(cells.size),
+        cell_box(88.0, Align::Numeric).child(cells.games),
+        cell_box(88.0, Align::Numeric).child(cells.players),
+        cell_box(96.0, Align::Numeric).child(cells.dates),
     ]
 }

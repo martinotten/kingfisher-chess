@@ -1,10 +1,13 @@
-use gpui::{AnyElement, ClickEvent, Context, Role, Stateful, div, list, prelude::*, px};
-use kingfisher_app::find_games::{FindGamesState, PlayerSort, SortDirection, TournamentSort};
+use gpui::{
+    AnyElement, ClickEvent, Context, Role, Stateful, div, list, prelude::*, px, transparent_black,
+};
+use kingfisher_app::find_games::{FindGamesState, PlayerSort, TournamentSort};
 
 use super::render_progress::{ErrorRowSpec, render_error_row};
+use super::render_table::{Align, SortHeadSpec, cell_box, header_cell_box, sort_direction};
 use super::{FindGamesEvent, FindGamesView, ROW_HEIGHT};
-use crate::apply_theme::{Button, ButtonKind, Theme};
-use crate::translate_text::{Language, format_integer, tr};
+use crate::apply_theme::Theme;
+use crate::translate_text::{Language, format_integer, format_plain_integer, tr};
 
 impl FindGamesView {
     pub(super) fn render_players_table(
@@ -52,51 +55,48 @@ impl FindGamesView {
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
-        let mut row = div()
-            .id("find-players-header")
-            .flex()
-            .flex_row()
-            .gap(px(theme.spacing.xs))
-            .w_full()
-            .min_w_0()
-            .px(px(theme.spacing.xs));
+        let mut row = header_row("find-players-header", theme);
         for field in [PlayerSort::Name, PlayerSort::Rating, PlayerSort::Games] {
-            row = row.child(self.player_sort_button(field, state, cx));
+            row = row.child(self.player_sort_cell(field, state, cx));
         }
         row
     }
 
-    fn player_sort_button(
+    fn player_sort_cell(
         &self,
         field: PlayerSort,
         state: &FindGamesState,
         cx: &mut Context<Self>,
-    ) -> Stateful<gpui::Div> {
-        let theme = Theme::current(cx);
+    ) -> gpui::Div {
         let language = Language::current(cx);
         let sort = state
             .player_request()
             .map_or(PlayerSort::Rating, |request| request.sort);
-        let direction = state
-            .player_request()
-            .map_or(SortDirection::Descending, |request| request.direction);
-        let (marker, next) = sort_header_parts(sort == field, direction);
+        let direction = state.player_request().map_or(
+            kingfisher_app::find_games::SortDirection::Descending,
+            |request| request.direction,
+        );
+        let (_, next) = sort_direction(sort == field, direction);
         let label = match field {
             PlayerSort::Name => tr!(language, "find.column.player"),
             PlayerSort::Rating => tr!(language, "find.column.rating"),
             PlayerSort::Games => tr!(language, "find.column.games"),
         };
-        let id = format!("find-sort-player-{field:?}");
-        Button::new(
-            id,
-            format!("{label} {marker}").trim().to_owned(),
-            ButtonKind::Quiet,
-        )
-        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-            view.emit(FindGamesEvent::SortPlayers(field, next), cx);
-        }))
-        .render(cx)
-        .text_size(px(theme.text.xs))
+        let (width, align) = match field {
+            PlayerSort::Name => (0.0, Align::Text),
+            _ => (80.0, Align::Numeric),
+        };
+        header_cell_box(width, align).child(self.sort_head(
+            SortHeadSpec {
+                id: format!("find-sort-player-{field:?}"),
+                label: label.to_owned(),
+                active: sort == field,
+                direction,
+                align,
+                event: FindGamesEvent::SortPlayers(field, next),
+            },
+            cx,
+        ))
     }
 
     fn render_player_item(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -116,7 +116,7 @@ impl FindGamesView {
             .is_some_and(|selected| selected.name == row.name);
         let rating = row
             .highest_rating
-            .map(|value| format_integer(language, i64::from(value)))
+            .map(|value| format_plain_integer(i64::from(value)))
             .unwrap_or_else(|| tr!(language, "explore.unknown").to_owned());
         let games = format_integer(language, row.games.min(i64::MAX as u64) as i64);
         let debug_id = format!("find-player-row-{index}");
@@ -127,9 +127,21 @@ impl FindGamesView {
                 view.emit(FindGamesEvent::SelectPlayer(name.clone()), cx);
                 view.emit(FindGamesEvent::FilterByPlayer(name.clone()), cx);
             }))
-            .child(div().flex_1().min_w_0().truncate().child(row.name))
-            .child(div().w(px(80.0)).flex_none().child(rating))
-            .child(div().w(px(80.0)).flex_none().child(games))
+            .child(
+                cell_box(0.0, Align::Text)
+                    .debug_selector(move || format!("find-player-cell-{index}-name"))
+                    .child(row.name),
+            )
+            .child(
+                cell_box(80.0, Align::Numeric)
+                    .debug_selector(move || format!("find-player-cell-{index}-rating"))
+                    .child(rating),
+            )
+            .child(
+                cell_box(80.0, Align::Numeric)
+                    .debug_selector(move || format!("find-player-cell-{index}-games"))
+                    .child(games),
+            )
             .into_any_element()
     }
 
@@ -183,50 +195,48 @@ impl FindGamesView {
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
-        let mut row = div()
-            .id("find-tournaments-header")
-            .flex()
-            .flex_row()
-            .gap(px(theme.spacing.xs))
-            .w_full()
-            .min_w_0()
-            .px(px(theme.spacing.xs));
+        let mut row = header_row("find-tournaments-header", theme);
         for field in [TournamentSort::Name, TournamentSort::Games] {
-            row = row.child(self.tournament_sort_button(field, state, cx));
+            row = row.child(self.tournament_sort_cell(field, state, cx));
         }
         row
     }
 
-    fn tournament_sort_button(
+    fn tournament_sort_cell(
         &self,
         field: TournamentSort,
         state: &FindGamesState,
         cx: &mut Context<Self>,
-    ) -> Stateful<gpui::Div> {
-        let theme = Theme::current(cx);
+    ) -> gpui::Div {
         let language = Language::current(cx);
         let sort = state
             .tournament_request()
             .map_or(TournamentSort::Games, |request| request.sort);
-        let direction = state
-            .tournament_request()
-            .map_or(SortDirection::Descending, |request| request.direction);
-        let (marker, next) = sort_header_parts(sort == field, direction);
+        let direction = state.tournament_request().map_or(
+            kingfisher_app::find_games::SortDirection::Descending,
+            |request| request.direction,
+        );
+        let (_, next) = sort_direction(sort == field, direction);
         let label = match field {
             TournamentSort::Name => tr!(language, "find.column.event"),
             TournamentSort::Games => tr!(language, "find.column.games"),
         };
-        let id = format!("find-sort-tournament-{field:?}");
-        Button::new(
-            id,
-            format!("{label} {marker}").trim().to_owned(),
-            ButtonKind::Quiet,
-        )
-        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-            view.emit(FindGamesEvent::SortTournaments(field, next), cx);
-        }))
-        .render(cx)
-        .text_size(px(theme.text.xs))
+        let align = match field {
+            TournamentSort::Name => Align::Text,
+            TournamentSort::Games => Align::Numeric,
+        };
+        let width = if align == Align::Text { 0.0 } else { 80.0 };
+        header_cell_box(width, align).child(self.sort_head(
+            SortHeadSpec {
+                id: format!("find-sort-tournament-{field:?}"),
+                label: label.to_owned(),
+                active: sort == field,
+                direction,
+                align,
+                event: FindGamesEvent::SortTournaments(field, next),
+            },
+            cx,
+        ))
     }
 
     fn render_tournament_item(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -253,8 +263,16 @@ impl FindGamesView {
                 view.emit(FindGamesEvent::SelectTournament(name.clone()), cx);
                 view.emit(FindGamesEvent::FilterByTournament(name.clone()), cx);
             }))
-            .child(div().flex_1().min_w_0().truncate().child(row.name))
-            .child(div().w(px(80.0)).flex_none().child(games))
+            .child(
+                cell_box(0.0, Align::Text)
+                    .debug_selector(move || format!("find-tournament-cell-{index}-name"))
+                    .child(row.name),
+            )
+            .child(
+                cell_box(80.0, Align::Numeric)
+                    .debug_selector(move || format!("find-tournament-cell-{index}-games"))
+                    .child(games),
+            )
             .into_any_element()
     }
 }
@@ -279,14 +297,18 @@ fn tournament_error_spec() -> ErrorRowSpec {
     }
 }
 
-fn sort_header_parts(active: bool, direction: SortDirection) -> (&'static str, SortDirection) {
-    if !active {
-        return ("", SortDirection::Descending);
-    }
-    match direction {
-        SortDirection::Ascending => ("↑", SortDirection::Descending),
-        SortDirection::Descending => ("↓", SortDirection::Ascending),
-    }
+fn header_row(id: &'static str, theme: Theme) -> Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(theme.spacing.xs))
+        .w_full()
+        .min_w_0()
+        .px(px(theme.spacing.xs))
+        .border_1()
+        .border_color(transparent_black())
 }
 
 fn list_row_box(

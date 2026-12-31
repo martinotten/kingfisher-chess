@@ -115,7 +115,12 @@ async fn import_view_renders_running_summary_damage_cancel_and_error(cx: &mut Te
     );
     view.update(visual, |view, cx| view.set_state(timed.clone(), cx));
     draw(visual);
+    let progress = visual
+        .debug_bounds("manage-import-progress")
+        .expect("progress row");
     let cancel = visual.debug_bounds("manage-cancel-import").expect("cancel");
+    assert!(cancel.size.width < progress.size.width / 2.0);
+    assert!(cancel.origin.x > progress.origin.x);
     visual.simulate_click(cancel.center(), Modifiers::none());
     assert_eq!(events.borrow().last(), Some(&ImportGamesEvent::Cancel));
     for (game, kind) in [
@@ -202,6 +207,7 @@ fn rebuilt_import_view_reads_elapsed_and_total_bytes_from_state() {
     assert_eq!(first_details, rebuilt_details);
     assert_eq!(first_fraction, rebuilt_fraction);
     assert!(rebuilt_details.contains("10"), "{rebuilt_details}");
+    assert!(rebuilt_details.contains(" · "), "{rebuilt_details}");
     assert!((rebuilt_fraction - 0.01).abs() < f32::EPSILON * 100.0);
     let mut zero = ImportGamesState::default();
     let (zero_generation, _) = zero.begin(request, started, Some(0));

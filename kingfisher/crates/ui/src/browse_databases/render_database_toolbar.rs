@@ -41,11 +41,29 @@ impl ManageDatabasesView {
             .gap(px(spec.theme.spacing.xs))
             .w_full()
             .min_w_0();
-        bar = bar.child(self.refresh_button(&spec, cx));
+        bar = bar
+            .child(self.new_database_button(language, cx))
+            .child(self.refresh_button(&spec, cx));
         for action in action_specs(language, !usable, busy) {
             bar = bar.child(self.action_button(&spec, action, cx));
         }
         bar
+    }
+
+    fn new_database_button(
+        &self,
+        language: Language,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        Button::new(
+            "manage-new-database",
+            tr!(language, "manage.create.open"),
+            ButtonKind::Primary,
+        )
+        .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+            view.open_create(window, cx);
+        }))
+        .render(cx)
     }
 
     fn refresh_button(
@@ -130,7 +148,7 @@ fn action_specs(language: Language, unavailable: bool, busy: bool) -> [ActionSpe
         ActionSpec {
             id: "remove",
             label: tr!(language, "manage.remove").to_owned(),
-            kind: ButtonKind::Danger,
+            kind: ButtonKind::DangerQuiet,
             disabled: unavailable || busy,
             event: ManageDatabasesEvent::AskRemove,
         },

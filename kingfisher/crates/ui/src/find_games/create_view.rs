@@ -189,8 +189,7 @@ impl FindGamesView {
         let players_search = make_search_input(cx, weak.clone(), language, SearchKind::Players);
         let tournaments_search =
             make_search_input(cx, weak.clone(), language, SearchKind::Tournaments);
-        let result_select = build_result_select(cx, weak.clone(), language, None);
-        let position_select = build_position_select(cx, weak, language, PositionMatch::default());
+        let (result_select, position_select) = make_selects(cx, weak, language);
         let mut view = Self {
             access,
             state: None,
@@ -227,6 +226,7 @@ impl FindGamesView {
             tournaments_focus: cx.focus_handle().tab_stop(true),
             selected_player: None,
             selected_tournament: None,
+            filters_expanded: false,
         };
         if let Some(state) = state {
             view.install_state(state, cx);
@@ -244,6 +244,16 @@ impl FindGamesView {
 enum SearchKind {
     Players,
     Tournaments,
+}
+
+fn make_selects(
+    cx: &mut Context<FindGamesView>,
+    weak: WeakEntity<FindGamesView>,
+    language: Language,
+) -> (Entity<Select>, Entity<Select>) {
+    let result = build_result_select(cx, weak.clone(), language, None);
+    let position = build_position_select(cx, weak, language, PositionMatch::default());
+    (result, position)
 }
 
 fn make_search_input(

@@ -11,6 +11,7 @@ mod render_header;
 mod render_lists;
 mod render_page;
 mod render_progress;
+mod render_table;
 mod translate_errors;
 
 #[cfg(test)]
@@ -176,4 +177,5 @@ pub struct FindGamesView {
     tournaments_focus: FocusHandle,
     selected_player: Option<String>,
     selected_tournament: Option<String>,
+    filters_expanded: bool,
 }

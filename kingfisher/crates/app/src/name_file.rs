@@ -62,6 +62,54 @@ fn strip_suffix_ignoring_ascii_case<'a>(text: &'a str, suffix: &str) -> Option<&
         .flatten()
 }
 
+/// Suggests a valid file stem from a database title.
+///
+/// Runs of punctuation or spaces become one hyphen; the result is lowercase,
+/// bounded to [`MAX_NAME_BYTES`] and never a reserved device name.
+pub fn suggest_stem(title: &str) -> String {
+    let mut stem = String::new();
+    for character in title.trim().chars() {
+        if character.is_alphanumeric() {
+            for lower in character.to_lowercase() {
+                stem.push(lower);
+            }
+        } else if !stem.is_empty() && !stem.ends_with('-') {
+            stem.push('-');
+        }
+    }
+    trim_hyphens(&mut stem);
+    let stem = truncate_stem(&stem, MAX_NAME_BYTES);
+    if stem.is_empty() {
+        return "database".to_owned();
+    }
+    if validate(&stem).is_ok() {
+        return stem;
+    }
+    let suffix = "-database";
+    let base = truncate_stem(&stem, MAX_NAME_BYTES.saturating_sub(suffix.len()));
+    if base.is_empty() {
+        "database".to_owned()
+    } else {
+        format!("{base}{suffix}")
+    }
+}
+
+fn trim_hyphens(value: &mut String) {
+    while value.ends_with('-') {
+        value.pop();
+    }
+}
+
+fn truncate_stem(value: &str, limit: usize) -> String {
+    let mut end = value.len().min(limit);
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut truncated = value.get(..end).unwrap_or_default().to_owned();
+    trim_hyphens(&mut truncated);
+    truncated
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,5 +148,18 @@ mod tests {
             validate_stem("openings.DUCKDB", ".duckdb"),
             Ok("openings".into())
         );
+    }
+
+    #[test]
+    fn suggestions_are_safe_lowercase_stems() {
+        assert_eq!(suggest_stem("Meine Partien"), "meine-partien");
+        assert_eq!(suggest_stem("  Réti -- Opening!! "), "réti-opening");
+        assert_eq!(suggest_stem(""), "database");
+        assert_eq!(suggest_stem("!!!"), "database");
+        assert_eq!(suggest_stem("CON"), "con-database");
+        let long = suggest_stem(&"Titel ".repeat(80));
+        assert!(long.len() <= MAX_NAME_BYTES);
+        assert!(validate(&long).is_ok());
+        assert!(suggest_stem("CON").ends_with("-database"));
     }
 }

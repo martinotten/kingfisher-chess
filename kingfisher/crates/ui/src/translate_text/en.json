@@ -295,12 +295,8 @@
   "explore.empty.title": "No position selected",
   "explore.move.aria": "{move}, {games}",
   "explore.move.games": "{count}",
-  "explore.move.meta": "Ø {rating} · {year}",
   "explore.moves.empty": "No games reached this position.",
   "explore.moves.label": "Moves played from this position",
-  "explore.result.black": "Black {count}",
-  "explore.result.draw": "Draws {count}",
-  "explore.result.white": "White {count}",
   "explore.share.aria": "{total} games: White {white}, draws {draws}, Black {black}",
   "explore.title": "What was played here",
   "explore.total.one": "{count} game",
@@ -1043,5 +1039,12 @@
   "create.error.invalid_target": "The database path is not valid.",
   "create.action.check_target": "Choose a folder and a valid file name, then try again.",
   "create.error.failed": "The database could not be created.",
-  "create.action.check_folder": "Check the folder permissions and free disk space, then try again."
+  "create.action.check_folder": "Check the folder permissions and free disk space, then try again.",
+  "manage.create.open": "New database...",
+  "find.filter.more": "More filters",
+  "find.filter.more_count": "More filters ({count})",
+  "find.sort.ascending": "sorted ascending",
+  "find.sort.descending": "sorted descending",
+  "explore.column.move": "Move",
+  "explore.move.rating": "Ø {rating}"
 }

@@ -126,7 +126,7 @@ impl ExportGamesView {
             .text_size(px(theme.text.sm))
             .text_color(theme.palette.muted_text)
             .child(text)
-            .child(cancel)
+            .child(div().flex_none().child(cancel))
     }
 }
 

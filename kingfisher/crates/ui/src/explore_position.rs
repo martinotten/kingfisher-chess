@@ -4,6 +4,7 @@ mod press_keys;
 mod refresh_view;
 mod render_moves;
 mod render_panel;
+mod render_share;
 mod translate_errors;
 
 #[cfg(test)]
