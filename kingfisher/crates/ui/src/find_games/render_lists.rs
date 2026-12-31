@@ -121,10 +121,12 @@ impl FindGamesView {
         let debug_id = format!("find-player-row-{index}");
         let name = row.name.clone();
         list_row_box(debug_id, name.clone(), selected, theme)
-            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
                 view.selected_player = Some(name.clone());
                 view.emit(FindGamesEvent::SelectPlayer(name.clone()), cx);
-                view.emit(FindGamesEvent::FilterByPlayer(name.clone()), cx);
+                if event.click_count() >= 2 {
+                    view.emit(FindGamesEvent::FilterByPlayer(name.clone()), cx);
+                }
             }))
             .child(
                 cell_box(0.0, Align::Text)

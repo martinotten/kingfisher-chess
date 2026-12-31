@@ -20,6 +20,7 @@ use kingfisher_app::install_engine::{
     DownloadedEngine, EngineEntry, EngineError as CatalogueError, EngineTarget,
 };
 use kingfisher_app::solve_puzzles::{PuzzleDatabasePort, PuzzleSessionPort};
+use kingfisher_app::summarize_player::SummarizePlayerPort;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -321,6 +322,8 @@ pub struct DatabasePorts {
     pub clean: Arc<dyn CleanDatabasePort>,
     /// Searches, lists and loads games from databases.
     pub find: Arc<dyn FindGamesPort>,
+    /// Reads the games of one player.
+    pub players: Arc<dyn SummarizePlayerPort>,
     /// Explores moves after a position in a database.
     pub explore: Arc<dyn ExplorePositionPort>,
     /// Folder that contains the managed database files.

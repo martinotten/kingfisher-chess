@@ -40,5 +40,6 @@ pub mod search_opening;
 pub mod set_up_position;
 pub mod show_settings;
 pub mod solve_puzzles;
+pub mod summarize_player;
 pub mod translate_text;
 pub mod write_moves;

@@ -97,6 +97,7 @@ impl Workspace {
         self.cancel_find_jobs();
         self.databases.find.visit = self.databases.find.visit.wrapping_add(1);
         self.databases.find.timer = None;
+        self.hide_player(cx);
         let state = FindGamesState::new(database);
         let request = state.request().clone();
         self.databases.find.state = Some(Arc::new(state));
@@ -110,6 +111,7 @@ impl Workspace {
             && let Some(state) = self.find_state()
         {
             self.start_find_search(state.request().clone(), cx);
+            self.renew_player(database, cx);
             if let Some(request) = self.player_request() {
                 self.start_find_players(request, cx);
             }

@@ -56,6 +56,7 @@ mod show_page;
 mod solve_puzzles;
 mod start_environment;
 mod start_workspace;
+mod summarize_player;
 #[cfg(test)]
 mod tests;
 

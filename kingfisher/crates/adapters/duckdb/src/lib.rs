@@ -13,3 +13,4 @@ pub mod insert_game;
 pub mod open_database;
 pub mod solve_puzzles;
 pub mod store_game;
+pub mod summarize_player;

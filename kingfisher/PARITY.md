@@ -4,7 +4,6 @@ Compared with `docs/gpui/parity-checklist.md`, in the order of use. A line leave
 journey or a window test uses the feature.
 
 ## Databases and training
-- Player profile: results, ratings over time, openings.
 - Download puzzle databases from a catalogue.
 
 ## Occasional use

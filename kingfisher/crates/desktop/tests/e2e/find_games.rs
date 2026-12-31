@@ -67,6 +67,12 @@ async fn a_person_imports_searches_studies_and_exports_games(cx: &mut TestAppCon
     program.wait_until("only the games of one player", |program| {
         program.shows("find-game-row-1") && !program.shows("find-game-row-2")
     });
+    program.click("find-tab-players");
+    program.click("find-player-row-0");
+    program.wait_for("player-results");
+    let tree = program.accessibility();
+    assert!(tree.contains("Sicilian Defense: 1, 50%"), "{tree}");
+    program.click("find-tab-games");
     program.double_click("find-game-row-0");
     program.wait_for("edit-game-view");
     program.press("home b");

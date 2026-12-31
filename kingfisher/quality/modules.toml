@@ -119,6 +119,7 @@ verbs = [
     "stop",
     "store",
     "submit",
+    "summarize",
     "sync",
     "toggle",
     "translate",
@@ -178,6 +179,7 @@ users = [
     "app::review_game",
     "app::save_game",
     "app::set_up_position",
+    "app::summarize_player",
     "domain::edit_tree",
     "domain::parse_pgn",
     "domain::rate_moves",
@@ -187,6 +189,7 @@ users = [
     "duckdb::export_games",
     "duckdb::find_games",
     "duckdb::store_game",
+    "duckdb::summarize_player",
     "ui::edit_game",
     "ui::find_games",
     "ui::open_window",
@@ -241,6 +244,7 @@ users = [
     "app::review_game",
     "app::run_engine",
     "app::solve_puzzles",
+    "app::summarize_player",
     "desktop::connect_servers",
     "desktop::start_analysis",
     "desktop::start_puzzles",
@@ -253,6 +257,7 @@ users = [
     "duckdb::import_games",
     "duckdb::import_puzzles",
     "duckdb::solve_puzzles",
+    "duckdb::summarize_player",
     "engine::run_engine",
     "files::install_engine",
     "network::allow_network",
@@ -302,6 +307,7 @@ users = [
     "ui::set_up_position",
     "ui::show_settings",
     "ui::solve_puzzles",
+    "ui::summarize_player",
 ]
 
 [[shared]]
@@ -344,6 +350,7 @@ users = [
     "ui::set_up_position",
     "ui::show_settings",
     "ui::solve_puzzles",
+    "ui::summarize_player",
     "ui::write_moves",
 ]
 
@@ -542,6 +549,7 @@ users = [
     "ui::probe_tablebase",
     "ui::review_game",
     "ui::solve_puzzles",
+    "ui::summarize_player",
 ]
 
 [[shared]]
@@ -573,6 +581,7 @@ users = [
     "duckdb::import_puzzles",
     "duckdb::insert_game",
     "duckdb::solve_puzzles",
+    "duckdb::summarize_player",
 ]
 
 [[shared]]
@@ -584,6 +593,7 @@ users = [
     "duckdb::find_games",
     "duckdb::import_games",
     "duckdb::insert_game",
+    "duckdb::summarize_player",
 ]
 
 [[shared]]
@@ -620,6 +630,7 @@ users = [
     "app::play_engine",
     "app::review_game",
     "app::set_up_position",
+    "duckdb::summarize_player",
     "ui::edit_game",
     "ui::search_opening",
 ]
@@ -664,6 +675,7 @@ users = [
     "duckdb::find_games",
     "duckdb::import_games",
     "duckdb::insert_game",
+    "duckdb::summarize_player",
 ]
 
 [[shared]]

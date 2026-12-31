@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Entity, Focusable, InputEvent, Modifiers, TestAppContext, VisualTestContext, px};
+use gpui::{Entity, Focusable, Modifiers, TestAppContext, VisualTestContext, px};
 use kingfisher_app::filter_games::{
     BoardCondition, GameFilter, PartialDate, PlayerColour, PlayerFilter, RatingRange,
 };
@@ -168,6 +168,22 @@ fn a11y_tree(visual: &mut VisualTestContext) -> String {
         .expect("a11y tree")
 }
 
+fn double_click(visual: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>) {
+    visual.simulate_event(gpui::MouseDownEvent {
+        position,
+        modifiers: Modifiers::none(),
+        button: gpui::MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_event(gpui::MouseUpEvent {
+        position,
+        modifiers: Modifiers::none(),
+        button: gpui::MouseButton::Left,
+        click_count: 2,
+    });
+}
+
 #[gpui::test]
 async fn keyboard_mouse_selection_and_open_work_on_games(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, ready_state());
@@ -272,11 +288,14 @@ async fn pagination_tabs_filters_chips_and_sorting_emit_queries(cx: &mut TestApp
         .debug_bounds("find-player-row-0")
         .expect("player row");
     visual.simulate_click(player_row.center(), Modifiers::none());
-    assert!(
-        fixture
-            .events
-            .borrow()
-            .contains(&FindGamesEvent::FilterByPlayer("Carlsen, Magnus".into()))
+    assert_eq!(
+        fixture.events.borrow().last(),
+        Some(&FindGamesEvent::SelectPlayer("Carlsen, Magnus".into()))
+    );
+    double_click(visual, player_row.center());
+    assert_eq!(
+        fixture.events.borrow().last(),
+        Some(&FindGamesEvent::FilterByPlayer("Carlsen, Magnus".into()))
     );
 
     fixture
@@ -1070,29 +1089,7 @@ async fn find_games_sorting_empty_state_and_double_click_open(cx: &mut TestAppCo
         ))
     );
     let row = visual.debug_bounds("find-game-row-0").expect("row");
-    visual.update(|window, cx| {
-        window.dispatch_event(
-            gpui::MouseDownEvent {
-                position: row.center(),
-                modifiers: Modifiers::none(),
-                button: gpui::MouseButton::Left,
-                click_count: 2,
-                first_mouse: false,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        window.dispatch_event(
-            gpui::MouseUpEvent {
-                position: row.center(),
-                modifiers: Modifiers::none(),
-                button: gpui::MouseButton::Left,
-                click_count: 2,
-            }
-            .to_platform_input(),
-            cx,
-        );
-    });
+    double_click(visual, row.center());
     visual.run_until_parked();
     assert!(
         fixture

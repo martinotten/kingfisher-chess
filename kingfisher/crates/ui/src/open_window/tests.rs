@@ -27,6 +27,7 @@ mod start_restoring;
 mod store_accounts;
 mod store_databases;
 mod store_online;
+mod summarize_player;
 
 use play_games::FakePlay;
 use practice_openings::FakePractice;
@@ -1239,6 +1240,8 @@ impl Harness {
                     as Arc<dyn kingfisher_app::export_games::ExportTargetPort>,
                 find: Arc::clone(&self.databases)
                     as Arc<dyn kingfisher_app::find_games::FindGamesPort>,
+                players: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::summarize_player::SummarizePlayerPort>,
                 explore: Arc::clone(&self.databases)
                     as Arc<dyn kingfisher_app::explore_position::ExplorePositionPort>,
                 folder: self.dir.join("databases"),

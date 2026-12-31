@@ -30,6 +30,7 @@ use kingfisher_duckdb::import_games::DuckDbImporter;
 use kingfisher_duckdb::import_puzzles::DuckDbPuzzleImporter;
 use kingfisher_duckdb::insert_game::DuckDbInserter;
 use kingfisher_duckdb::solve_puzzles::DuckDbPuzzleDatabase;
+use kingfisher_duckdb::summarize_player::DuckDbPlayers;
 use kingfisher_engine::run_engine::UciEngineLauncher;
 use kingfisher_files::browse_files::DiskShelf;
 use kingfisher_files::connect_account::InboxFolder;
@@ -218,6 +219,7 @@ fn database_ports(folder: PathBuf, problems: &mut Vec<StartupProblem>) -> Databa
         insert: Arc::new(DuckDbInserter),
         clean: Arc::new(DuckDbCleaner),
         find: Arc::new(DuckDbFinder::new()),
+        players: Arc::new(DuckDbPlayers),
         explore: Arc::new(DuckDbExplorer::new()),
         folder,
     }

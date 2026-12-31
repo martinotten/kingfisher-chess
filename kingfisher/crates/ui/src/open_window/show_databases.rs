@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use futures_util::StreamExt;
 use gpui::{
-    AnyElement, AnyView, App, Context, FocusHandle, Focusable, IntoElement, WeakEntity, div,
+    AnyElement, AnyView, App, Context, Div, FocusHandle, Focusable, IntoElement, WeakEntity, div,
     prelude::*, px,
 };
 
@@ -13,6 +13,7 @@ use kingfisher_app::browse_databases::ManageDatabasesState;
 use kingfisher_app::clean_database::{CleanDatabasePort, CleanDatabaseState};
 use kingfisher_app::create_database::CreateDatabaseState;
 use kingfisher_app::export_games::ExportGamesState;
+use kingfisher_app::find_games::FindGamesTab;
 use kingfisher_app::import_games::ImportGamesState;
 use kingfisher_app::insert_game::InsertGamePort;
 use kingfisher_app::remember_choice::ChoiceStore;
@@ -25,11 +26,15 @@ use super::find_games::{FindGamesPage, FoundJob};
 use super::import_games::ImportGamesPage;
 use super::report_problems::job_failure_problem;
 use super::start_environment::DatabasePorts;
+use super::summarize_player::PlayerProfile;
 use super::{DialogState, JobFailure, Workspace};
 use crate::apply_theme::Theme;
 use crate::browse_databases::BrowseDatabasesState;
 use crate::save_game::database_running_spec;
 use crate::translate_text::Language;
+
+/// Room for the profile of a player.
+const PLAYER_WIDTH: f32 = 400.0;
 
 /// Which databases screen is shown inside the Databases page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +56,7 @@ pub(super) struct DatabasePage {
     pub(super) insert: Arc<dyn InsertGamePort>,
     /// The database that took the last single game.
     pub(super) last_filled: Option<PathBuf>,
+    pub(super) player: PlayerProfile,
     pub(super) clean: Arc<dyn CleanDatabasePort>,
     pub(super) route: DatabaseRoute,
     pub(super) started: bool,
@@ -89,6 +95,7 @@ impl DatabasePage {
             export,
             insert: Arc::clone(&ports.insert),
             last_filled: None,
+            player: PlayerProfile::new(Arc::clone(&ports.players), weak.clone(), cx),
             clean: Arc::clone(&ports.clean),
             route: DatabaseRoute::Catalogue,
             started: false,
@@ -131,9 +138,29 @@ impl DatabasePage {
             .flex()
             .flex_col()
             .size_full()
-            .child(div().flex_1().min_h_0().child(self.find.view.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(div().flex_1().min_w_0().child(self.find.view.clone()))
+                    .children(self.render_player(theme)),
+            )
             .children(job)
             .into_any_element()
+    }
+
+    /// The chosen player next to the list of players.
+    fn render_player(&self, theme: Theme) -> Option<Div> {
+        let tab = self.find.state.as_ref()?.tab();
+        (tab == FindGamesTab::Players && self.player.is_shown()).then(|| {
+            div()
+                .w(px(PLAYER_WIDTH))
+                .flex_none()
+                .border_l_1()
+                .border_color(theme.palette.border)
+                .child(self.player.view.clone())
+        })
     }
 }
 

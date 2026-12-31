@@ -206,7 +206,9 @@ impl Workspace {
             return;
         };
         state.select_player(name);
+        let database = state.database().to_path_buf();
         self.replace_find_state(state, cx);
+        self.show_player(&database, name, cx);
     }
 
     pub(super) fn select_find_tournament(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -217,7 +219,11 @@ impl Workspace {
         self.replace_find_state(state, cx);
     }
 
-    pub(super) fn filter_find_by_player(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(in crate::open_window) fn filter_find_by_player(
+        &mut self,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
         let Some(mut state) = self.find_state() else {
             return;
         };

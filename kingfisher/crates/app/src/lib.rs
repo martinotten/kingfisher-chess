@@ -37,3 +37,4 @@ pub mod run_jobs;
 pub mod save_game;
 pub mod set_up_position;
 pub mod solve_puzzles;
+pub mod summarize_player;

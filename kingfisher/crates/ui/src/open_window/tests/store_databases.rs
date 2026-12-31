@@ -26,6 +26,9 @@ use kingfisher_app::import_games::{
 };
 use kingfisher_app::insert_game::{InsertGameError, InsertGamePort, InsertGameRequest};
 use kingfisher_app::run_jobs::Cancel;
+use kingfisher_app::summarize_player::{
+    PlayerGame, Speed, SummarizePlayerError, SummarizePlayerPort,
+};
 use kingfisher_domain::game_tree::GameTree;
 
 use super::lock;
@@ -52,6 +55,9 @@ struct DatabaseState {
     clean_error: Option<CleanDatabaseError>,
     inserted: Vec<InsertGameRequest>,
     insert_error: Option<InsertGameError>,
+    /// Every player whose games were read.
+    read_players: Vec<String>,
+    player_error: Option<SummarizePlayerError>,
 }
 
 pub(super) fn default_info(title: &str, games: u64) -> DatabaseInfo {
@@ -85,6 +91,8 @@ impl Default for FakeDatabases {
                 clean_error: None,
                 inserted: Vec::new(),
                 insert_error: None,
+                read_players: Vec::new(),
+                player_error: None,
             })),
         }
     }
@@ -130,6 +138,14 @@ impl FakeDatabases {
     /// The next change of a database fails.
     pub(super) fn fail_change(&self, error: CleanDatabaseError) {
         lock(&self.state).clean_error = Some(error);
+    }
+
+    pub(super) fn read_players(&self) -> Vec<String> {
+        lock(&self.state).read_players.clone()
+    }
+
+    pub(super) fn fail_next_player(&self, error: SummarizePlayerError) {
+        lock(&self.state).player_error = Some(error);
     }
 
     pub(super) fn exported(&self) -> Vec<Option<Vec<kingfisher_app::export_games::GameId>>> {
@@ -372,6 +388,35 @@ impl PgnWriter for FakeWriter {
     }
 
     fn abort(self: Box<Self>) {}
+}
+
+impl SummarizePlayerPort for FakeDatabases {
+    fn list_games(
+        &self,
+        database: &Path,
+        player: &str,
+        _cancel: &Cancel,
+    ) -> Result<Vec<PlayerGame>, SummarizePlayerError> {
+        let mut state = lock(&self.state);
+        state.read_players.push(player.to_owned());
+        if let Some(error) = state.player_error.take() {
+            return Err(error);
+        }
+        let rows = state.rows.get(database).into_iter().flatten();
+        let game = |row: &GameRow| {
+            let white = row.white.as_deref() == Some(player);
+            let speeds = [Speed::Blitz, Speed::Bullet];
+            (white || row.black.as_deref() == Some(player)).then(|| PlayerGame {
+                white,
+                outcome: row.result,
+                rating: Some(2800),
+                date: 20_240_102,
+                speed: speeds.get(usize::from(white)).copied(),
+                opening: Some("Sicilian Defense"),
+            })
+        };
+        Ok(rows.filter_map(game).collect())
+    }
 }
 
 impl FindGamesPort for FakeDatabases {

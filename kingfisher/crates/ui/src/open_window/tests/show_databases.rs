@@ -35,7 +35,7 @@ fn game_row(id: u64, white: &str, black: &str) -> GameRow {
     }
 }
 
-fn seeded_harness() -> (Harness, PathBuf) {
+pub(super) fn seeded_harness() -> (Harness, PathBuf) {
     let harness = Harness::new();
     let path = harness.dir.join("databases").join("games.duckdb");
     harness.databases.add_database(
