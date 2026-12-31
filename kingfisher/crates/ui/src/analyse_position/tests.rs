@@ -634,6 +634,7 @@ async fn empty_pv_line_ignores_unhandled_and_modified_keys(cx: &mut TestAppConte
     let (fixture, visual) = open(cx, snapshot);
     visual.update(|window, cx| window.focus_next(cx));
     visual.update(|window, cx| window.focus_next(cx));
+    visual.update(|window, cx| window.focus_next(cx));
     assert_eq!(
         focused_line(&fixture, visual),
         Some(("Empty Line".to_owned(), 0))

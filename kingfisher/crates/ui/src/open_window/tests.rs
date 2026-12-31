@@ -70,8 +70,8 @@ use kingfisher_app::restore_session::{
     FileMeta, QuarantineReason, RestoreSessionError, SessionFilePort,
 };
 use kingfisher_app::run_engine::{
-    EngineBinary, EngineDescription, EngineError, EngineOption, MultiPv, OptionValue, ScoreBound,
-    SearchLine,
+    EngineBinary, EngineDescription, EngineError, EngineLogDirection, EngineLogEntry, EngineOption,
+    MultiPv, OptionValue, ScoreBound, SearchLine,
 };
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::{
@@ -935,6 +935,16 @@ impl AnalysisControl for FakeControl {
             return Ok(());
         }
         Err(AnalyseError::UnknownEngine(engine.clone()))
+    }
+
+    fn engine_log(&self, engine: &EngineId) -> Vec<EngineLogEntry> {
+        let snapshot = self.snapshot();
+        if !snapshot.engine(engine).is_some_and(|state| state.enabled) {
+            return Vec::new();
+        }
+        let text = format!("info string {}", engine.as_str());
+        let direction = EngineLogDirection::Received;
+        vec![EngineLogEntry { direction, text }]
     }
 
     fn changed(&self) -> BoxFuture<'_, ()> {
@@ -2759,9 +2769,24 @@ async fn installing_an_engine_adds_it_to_the_stored_list_and_restarts_analysis(
     let snap = harness.analysis.last_snapshot().expect("snapshot");
     assert!(lock(&snap).engines[0].enabled);
     draw(&mut visual);
+    let copied = |visual: &mut VisualTestContext| {
+        settle(visual, &harness);
+        visual.read_from_clipboard().and_then(|item| item.text())
+    };
+    let copy: &'static str = Box::leak(format!("analysis-copy-log-{engine_id}").into_boxed_str());
+    click_debug(&mut visual, copy);
+    let log = Some(format!("< info string {engine_id}\n"));
+    assert_eq!(copied(&mut visual), log);
     click_debug(&mut visual, switch_id);
     settle(&mut visual, &harness);
     assert!(!lock(&snap).engines[0].enabled);
+    draw(&mut visual);
+    click_debug(&mut visual, copy);
+    assert_eq!(
+        copied(&mut visual),
+        log,
+        "nothing to copy keeps the clipboard"
+    );
 }
 
 #[gpui::test]

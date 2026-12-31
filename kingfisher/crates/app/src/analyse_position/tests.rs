@@ -24,8 +24,8 @@ use kingfisher_domain::position_score::{Score, Wdl};
 
 use crate::run_engine::{
     BestMove, EngineBinary, EngineDescription, EngineError, EngineLauncher, EngineLog,
-    EngineOption, EngineSession, LineSink, MultiPv, OptionRejection, OptionValue, ScoreBound,
-    SearchEnd, SearchLimit, SearchLine, SearchRequest,
+    EngineLogDirection, EngineOption, EngineSession, LineSink, MultiPv, OptionRejection,
+    OptionValue, ScoreBound, SearchEnd, SearchLimit, SearchLine, SearchRequest, write_engine_log,
 };
 use crate::run_jobs::Cancel;
 
@@ -112,7 +112,7 @@ fn assert_no_live(state: &FakeState) {
     assert!(inner.active.is_empty());
 }
 
-async fn wait_no_actors(shared: &Arc<super::run_driver::Shared>) {
+async fn wait_no_actors(shared: &Arc<super::store_actors::Shared>) {
     for _ in 0..1000 {
         if shared.actor_count() == 0 {
             return;
@@ -2071,6 +2071,8 @@ impl FakeSession {
             inner.live += 1;
         }
         let name = path.to_string_lossy().into_owned();
+        let log = EngineLog::new(4);
+        log.record(EngineLogDirection::Received, format!("id name {name}"));
         Self {
             path,
             state,
@@ -2079,7 +2081,7 @@ impl FakeSession {
                 author: "test".into(),
                 options,
             },
-            log: EngineLog::new(4),
+            log,
         }
     }
 }
@@ -3784,6 +3786,9 @@ async fn engine_removed_from_disk_keeps_running_until_a_retry_fails() {
     state.fail("a", EngineError::Silent);
     wait_engine_status(&analysis, "a", EngineStatus::Failed(EngineError::Silent)).await;
     wait_dropped(&state, "a").await;
+    let log = write_engine_log(&analysis.engine_log(&id("a")));
+    assert_eq!(log, format!("< id name {}\n", engine_path("a")));
+    assert_eq!(analysis.engine_log(&id("b")), []);
     analysis.set_engine_enabled(&id("a"), true).unwrap();
     wait_engine_status(&analysis, "a", EngineStatus::Starting).await;
     advance(100).await;

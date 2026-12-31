@@ -38,7 +38,9 @@ use kingfisher_app::practice_openings::{PracticeStore, PracticeTime};
 use kingfisher_app::remember_choice::ChoiceStore;
 use kingfisher_app::restore_session::SessionFilePort;
 use kingfisher_app::review_game::GameReview;
-use kingfisher_app::run_engine::{EngineBinary, EngineDescription, EngineError, EngineId};
+use kingfisher_app::run_engine::{
+    EngineBinary, EngineDescription, EngineError, EngineId, EngineLogEntry,
+};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::{SaveFilePort, SaveService};
 use kingfisher_app::save_image::SaveImagePort;
@@ -62,6 +64,8 @@ pub trait AnalysisControl {
     fn navigate(&self, position: PositionPath);
     /// Turns one engine on or off.
     fn set_engine_enabled(&self, engine: &EngineId, enabled: bool) -> Result<(), AnalyseError>;
+    /// The last lines exchanged with an engine.
+    fn engine_log(&self, engine: &EngineId) -> Vec<EngineLogEntry>;
     /// Resolves when the visible state changes.
     fn changed(&self) -> BoxFuture<'_, ()>;
     /// Stops every engine process and resolves when all have exited.
@@ -83,6 +87,10 @@ impl AnalysisControl for Analysis {
 
     fn set_engine_enabled(&self, engine: &EngineId, enabled: bool) -> Result<(), AnalyseError> {
         Analysis::set_engine_enabled(self, engine, enabled)
+    }
+
+    fn engine_log(&self, engine: &EngineId) -> Vec<EngineLogEntry> {
+        Analysis::engine_log(self, engine)
     }
 
     fn changed(&self) -> BoxFuture<'_, ()> {

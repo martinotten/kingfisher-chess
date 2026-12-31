@@ -6,14 +6,16 @@ mod error;
 mod evaluate_bar;
 mod judge_searches;
 mod publish_analysis;
+mod record_logs;
 mod run_driver;
 mod run_engine_job;
 mod send_commands;
+mod store_actors;
 mod store_results;
 #[cfg(test)]
 mod tests;
 
-use crate::run_engine::EngineId;
+use crate::run_engine::{EngineId, EngineLogEntry};
 use futures_util::future::BoxFuture;
 use std::sync::Arc;
 
@@ -23,8 +25,9 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::run_engine::EngineLauncher;
 
 use self::judge_searches::Decision;
-use self::run_driver::{DriverCommand, Shared, send_command, spawn_driver};
+use self::run_driver::{DriverCommand, send_command, spawn_driver};
 use self::send_commands::Command;
+use self::store_actors::Shared;
 
 pub use self::build_arrows::{EvalArrow, EvalLine, arrows_for_lines, build_eval_arrows};
 pub use self::error::AnalyseError;
@@ -121,6 +124,11 @@ impl Analysis {
         self.send(Command::SetPermission(allowed));
     }
 
+    /// The last lines exchanged with an engine, also when it failed since.
+    pub fn engine_log(&self, id: &EngineId) -> Vec<EngineLogEntry> {
+        self.shared.logs.entries(id)
+    }
+
     /// Stops every engine process and resolves when all have exited.
     pub fn shutdown(&self) -> BoxFuture<'static, ()> {
         self.shared.mark_closed();
@@ -149,7 +157,7 @@ impl Drop for Analysis {
     }
 }
 
-async fn wait_for_actors(shared: Arc<run_driver::Shared>) {
+async fn wait_for_actors(shared: Arc<Shared>) {
     let mut finished = shared.subscribe_actors();
     while *finished.borrow_and_update() != 0 {
         if finished.changed().await.is_err() {

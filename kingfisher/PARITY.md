@@ -6,7 +6,6 @@ journey or a window test uses the feature.
 ## Occasional use
 - Snap drawn arrows to possible moves; clear drawings with a click; preview of an engine line on hover.
 - FIDE profile of a player; rating history of accounts.
-- The transcript between the program and an engine: it is recorded, but nothing shows it.
 - French and Spanish, once the texts no longer change.
 
 ## Decided against

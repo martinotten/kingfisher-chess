@@ -8,8 +8,8 @@ use kingfisher_app::analyse_position::{EngineAnalysis, EngineStatus, ShownLines}
 
 use super::format_score::{format_score, format_speed, score_for_position};
 
-use super::AnalysisView;
-use crate::apply_theme::Theme;
+use super::{AnalysisEvent, AnalysisView};
+use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::translate_text::{Language, tr, tr_args};
 
 const STATE_WIDTH: f32 = 88.0;
@@ -301,6 +301,23 @@ impl AnalysisView {
                 make_stat(language, speed_caption, speed, SPEED_WIDTH),
                 theme,
             ))
+            .child(div().flex_1())
+            .child(self.render_copy_log(engine, cx))
+    }
+}
+
+impl AnalysisView {
+    fn render_copy_log(&self, engine: &EngineAnalysis, cx: &Context<Self>) -> Stateful<Div> {
+        let language = Language::current(cx);
+        let id = format!("analysis-copy-log-{}", engine.id.as_str());
+        let label = tr!(language, "analysis.log.copy");
+        let engine = engine.id.clone();
+        Button::new(id, label, ButtonKind::Quiet)
+            .hint(tr!(language, "analysis.log.hint"))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.emit_event(AnalysisEvent::CopyLog(engine.clone()), cx);
+            }))
+            .render(cx)
     }
 }
 

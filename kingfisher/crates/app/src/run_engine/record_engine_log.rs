@@ -74,9 +74,34 @@ impl EngineLog {
     }
 }
 
+/// Writes entries as text: `>` marks what was sent, `<` what the engine
+/// answered and `!` what it wrote to its error output.
+pub fn write_engine_log(entries: &[EngineLogEntry]) -> String {
+    let mark = |entry: &EngineLogEntry| match entry.direction {
+        EngineLogDirection::Sent => '>',
+        EngineLogDirection::Received => '<',
+        EngineLogDirection::Stderr => '!',
+    };
+    let lines = entries
+        .iter()
+        .map(|entry| format!("{} {}\n", mark(entry), entry.text));
+    lines.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_text_shows_who_wrote_each_line() {
+        let log = EngineLog::new(4);
+        log.record(EngineLogDirection::Sent, "uci");
+        log.record(EngineLogDirection::Received, "uciok");
+        log.record(EngineLogDirection::Stderr, "no network file");
+        let text = write_engine_log(&log.entries());
+        assert_eq!(text, "> uci\n< uciok\n! no network file\n");
+        assert_eq!(write_engine_log(&[]), "");
+    }
 
     #[test]
     fn a_poisoned_log_lock_still_records_and_reads() {

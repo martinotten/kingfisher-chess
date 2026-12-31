@@ -93,6 +93,8 @@
   "analysis.action.restart_engine": "Schalte die Engine aus und wieder ein.",
   "analysis.action.return_legal": "Kehre zu einer gültigen Stellung zurück und schalte die Engine wieder ein.",
   "analysis.empty.description": "Installiere eine Engine, um diese Stellung zu analysieren.",
+  "analysis.log.copy": "Protokoll",
+  "analysis.log.hint": "Kopiert die letzten Zeilen zwischen Kingfisher und der Engine",
   "analysis.empty.install": "Engine installieren",
   "analysis.empty.title": "Keine Engine installiert",
   "analysis.engine.label": "Engine {engine}",

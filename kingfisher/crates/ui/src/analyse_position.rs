@@ -43,6 +43,8 @@ pub enum AnalysisEvent {
     },
     /// The user asked to install an engine.
     InstallEngine,
+    /// The user wants the lines exchanged with this engine in the clipboard.
+    CopyLog(EngineId),
 }
 
 /// Identity of a command of the analysis view.

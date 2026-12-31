@@ -15,6 +15,7 @@ use tokio::time::Instant;
 use futures_util::FutureExt;
 
 use super::*;
+use crate::analyse_position::judge_searches::Decision;
 use crate::analyse_position::publish_analysis::{
     EngineConfig, EngineStatus, PositionPath, SearchSettings,
 };
@@ -91,13 +92,13 @@ fn insert_handle(shared: &Shared, engine: &EngineId, actor: u64) {
 fn poisoned_decision_and_actor_locks_recover() {
     let shared = test_shared();
     let poisoned = catch_unwind(AssertUnwindSafe(|| {
-        let _guard = shared.decision.lock().unwrap();
+        let _guard = shared.lock_decision();
         panic!("poison decision");
     }));
     assert!(poisoned.is_err());
     assert!(shared.lock_decision().engines.is_empty());
     let poisoned = catch_unwind(AssertUnwindSafe(|| {
-        let _guard = shared.actors.lock().unwrap();
+        let _guard = shared.lock_actors();
         panic!("poison actors");
     }));
     assert!(poisoned.is_err());

@@ -93,6 +93,8 @@
   "analysis.action.restart_engine": "Turn the engine off and on again.",
   "analysis.action.return_legal": "Return to a legal position and turn the engine on again.",
   "analysis.empty.description": "Install an engine to analyse this position.",
+  "analysis.log.copy": "Copy log",
+  "analysis.log.hint": "Copies the last lines between Kingfisher and the engine",
   "analysis.empty.install": "Install engine",
   "analysis.empty.title": "No engine installed",
   "analysis.engine.label": "Engine {engine}",

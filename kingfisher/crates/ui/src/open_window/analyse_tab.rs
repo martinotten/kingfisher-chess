@@ -4,10 +4,11 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Context, Entity, Task, WeakEntity};
+use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Task, WeakEntity};
 use kingfisher_app::analyse_position::{AnalyseError, AnalysisSnapshot, arrows_for_lines};
 use kingfisher_app::arrange_tabs::TabId;
 use kingfisher_app::edit_game::PlayChoice;
+use kingfisher_app::run_engine::{EngineId, write_engine_log};
 use shakmaty::Move;
 
 use super::Workspace;
@@ -292,6 +293,21 @@ impl Workspace {
                 }
             }
             AnalysisEvent::InstallEngine => self.prompt_install_engine(cx),
+            AnalysisEvent::CopyLog(engine) => self.copy_engine_log(tab_id, &engine, cx),
+        }
+    }
+}
+
+impl Workspace {
+    /// Copies what the program and an engine told each other.
+    fn copy_engine_log(&self, tab_id: TabId, engine: &EngineId, cx: &mut Context<Self>) {
+        let analysis = self.active.analysis.as_ref();
+        if let Some(active) = analysis.filter(|active| active.tab_id == tab_id) {
+            let text = write_engine_log(&active.control.engine_log(engine));
+            // An engine that never ran must not empty the clipboard.
+            if !text.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
         }
     }
 }
