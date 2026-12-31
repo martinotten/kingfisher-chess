@@ -4,8 +4,9 @@
 mod tests;
 
 mod create_databases_view;
-mod edit_database_dialogs;
+mod edit_labels;
 mod press_database_keys;
+mod remove_database;
 mod render_database_entries;
 mod render_database_toolbar;
 mod render_databases_page;
@@ -16,7 +17,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Entity, FocusHandle, ListState};
-use kingfisher_app::browse_databases::ManageDatabasesState;
+use kingfisher_app::browse_databases::{DatabaseLabels, ManageDatabasesState};
 use kingfisher_app::clean_database::CleanDatabaseState;
 use kingfisher_app::create_database::{CreateDatabaseRequest, CreateDatabaseState};
 use kingfisher_app::export_games::ExportGamesState;
@@ -24,9 +25,10 @@ use kingfisher_app::import_games::ImportGamesState;
 
 use crate::apply_theme::Dialog;
 use crate::create_database::CreateDatabaseView;
-use crate::enter_text::TextInputView;
 use crate::export_games::ExportGamesView;
 use crate::import_games::ImportGamesView;
+
+use self::edit_labels::RenameFields;
 
 const ROW_HEIGHT: f32 = 52.0;
 
@@ -110,8 +112,8 @@ pub enum ManageDatabasesEvent {
     CancelRemove,
     /// Ask to rename a database.
     AskRename(PathBuf),
-    /// Rename text changed.
-    RenameEdited(String),
+    /// A field of the rename form changed.
+    RenameEdited(DatabaseLabels),
     /// Confirm the rename.
     ConfirmRename,
     /// Cancel the rename.
@@ -132,7 +134,7 @@ pub struct ManageDatabasesView {
     create_open: bool,
     import: Entity<ImportGamesView>,
     export: Entity<ExportGamesView>,
-    rename_input: Entity<TextInputView>,
+    rename: RenameFields,
     list_state: ListState,
     focus_handle: FocusHandle,
     rows_len: usize,

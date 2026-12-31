@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use super::super::describe_databases::{DatabaseEntry, DatabaseLabels, DatabaseRename};
 use super::super::error::ManageDatabasesError;
 use super::{
     DatabaseRemoveJob, DatabaseRenameJob, ManageDatabasesState, RemoveQuestion, RenameQuestion,
@@ -58,7 +59,7 @@ impl ManageDatabasesState {
         true
     }
 
-    /// Opens the rename form with the name without its extension.
+    /// Opens the rename form with the present names.
     pub fn ask_rename(&mut self, path: &Path) -> bool {
         let Some(entry) = self.entries.iter().find(|entry| entry.path == path) else {
             return false;
@@ -68,18 +69,25 @@ impl ManageDatabasesState {
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let info = entry.info.as_ref();
         self.rename_question = Some(RenameQuestion {
             from: entry.path.clone(),
-            name,
+            labels: DatabaseLabels {
+                name,
+                title: info.map(|info| info.title.clone()).unwrap_or_default(),
+                description: info
+                    .map(|info| info.description.clone())
+                    .unwrap_or_default(),
+            },
         });
         self.rename_problem = None;
         true
     }
 
-    /// Edits the proposed name.
-    pub fn edit_rename(&mut self, name: String) {
+    /// Edits the proposed names.
+    pub fn edit_rename(&mut self, labels: DatabaseLabels) {
         if let Some(question) = self.rename_question.as_mut() {
-            question.name = name;
+            question.labels = labels;
         }
         self.rename_problem = None;
     }
@@ -93,7 +101,7 @@ impl ManageDatabasesState {
     /// Confirms the rename form and returns the numbered job to run.
     pub fn confirm_rename(&mut self) -> Option<DatabaseRenameJob> {
         let question = self.rename_question.as_ref()?;
-        let to = match path_from_name(question, &question.name) {
+        let to = match path_from_name(question, &question.labels.name) {
             Ok(path) => path,
             Err(error) => {
                 self.rename_problem = Some(error);
@@ -105,9 +113,11 @@ impl ManageDatabasesState {
         let id = self.next_operation_id();
         Some(DatabaseRenameJob {
             id,
-            rename: super::super::describe_databases::DatabaseRename {
+            rename: DatabaseRename {
                 from: question.from,
                 to,
+                title: question.labels.title.trim().to_owned(),
+                description: question.labels.description.trim().to_owned(),
             },
         })
     }
@@ -124,12 +134,9 @@ impl ManageDatabasesState {
         match result {
             Ok(()) => {
                 self.error = None;
-                if let Some(entry) = self
-                    .entries
-                    .iter_mut()
-                    .find(|entry| entry.path == job.rename.from)
-                {
-                    entry.path = job.rename.to.clone();
+                let mut entries = self.entries.iter_mut();
+                if let Some(entry) = entries.find(|entry| entry.path == job.rename.from) {
+                    apply_names(entry, &job.rename);
                 }
                 if self.selected.as_deref() == Some(job.rename.from.as_path()) {
                     self.selected = Some(job.rename.to.clone());
@@ -152,6 +159,14 @@ impl ManageDatabasesState {
         }
         self.active_operation = None;
         true
+    }
+}
+
+fn apply_names(entry: &mut DatabaseEntry, rename: &DatabaseRename) {
+    entry.path.clone_from(&rename.to);
+    if let Some(info) = entry.info.as_mut() {
+        info.title.clone_from(&rename.title);
+        info.description.clone_from(&rename.description);
     }
 }
 
@@ -222,9 +237,15 @@ mod tests {
         let remove = state.confirm_remove().expect("remove");
         assert!(state.finish_remove(&remove, Ok(())));
         assert_eq!(state.selected(), Some(Path::new("/tmp/db/b.duckdb")));
-        state.edit_rename("ignored".into());
+        state.edit_rename(DatabaseLabels {
+            name: "ignored".into(),
+            ..DatabaseLabels::default()
+        });
         assert!(state.ask_rename(Path::new("/tmp/db/b.duckdb")));
-        state.edit_rename("renamed".into());
+        state.edit_rename(DatabaseLabels {
+            name: "renamed".into(),
+            ..DatabaseLabels::default()
+        });
         let rename = state.confirm_rename().expect("rename");
         assert!(state.finish_rename(&rename, Ok(())));
         assert_eq!(state.selected(), Some(Path::new("/tmp/db/renamed.duckdb")));

@@ -3,7 +3,7 @@ use gpui::{
 };
 use kingfisher_app::browse_databases::{DatabaseEntry, ManageDatabasesState};
 
-use crate::apply_theme::{EmptyState, Theme};
+use crate::apply_theme::{EmptyState, Theme, surround_rows};
 use crate::translate_text::{
     Language, format_bytes, format_integer, format_plain_integer, tr, tr_args,
 };
@@ -12,7 +12,7 @@ use super::{ManageDatabasesEvent, ManageDatabasesView, ROW_HEIGHT};
 
 struct EntryCells {
     title: String,
-    path: String,
+    detail: String,
     size: String,
     games: String,
     players: String,
@@ -43,7 +43,7 @@ impl ManageDatabasesView {
                 .into_any_element();
         }
         let rows = cx.processor(|view, index: usize, _, cx| view.render_entry_item(index, cx));
-        let list_box = div()
+        let list_box = surround_rows(div())
             .id("manage-list-box")
             .debug_selector(|| "manage-list-box".to_owned())
             .relative()
@@ -51,7 +51,6 @@ impl ManageDatabasesView {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .w_full()
             .track_focus(&self.focus_handle)
             .tab_index(0)
             .role(Role::List)
@@ -219,12 +218,21 @@ fn entry_cells(language: Language, entry: &DatabaseEntry) -> EntryCells {
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_default()
         });
-    let path = entry.path.to_string_lossy().to_string();
+    let path = entry.path.to_string_lossy();
+    let description = entry
+        .info
+        .as_ref()
+        .map_or("", |info| info.description.trim());
+    let detail = if description.is_empty() {
+        path.into_owned()
+    } else {
+        format!("{description} · {path}")
+    };
     let size = format_bytes(language, entry.bytes);
     match &entry.info {
         Some(info) => EntryCells {
             title,
-            path,
+            detail,
             size,
             games: format_integer(language, info.games.min(i64::MAX as u64) as i64),
             players: format_integer(language, info.players.min(i64::MAX as u64) as i64),
@@ -232,7 +240,7 @@ fn entry_cells(language: Language, entry: &DatabaseEntry) -> EntryCells {
         },
         None => EntryCells {
             title,
-            path,
+            detail,
             size,
             games: if entry.problem.is_some() {
                 "—".into()
@@ -313,7 +321,7 @@ fn row_cells(
         let problem = super::translate_errors::error_problem(language, error);
         format!("{} {}", problem.message, problem.action)
     } else {
-        cells.path.clone()
+        cells.detail.clone()
     };
     let detail_color = if entry.problem.is_some() {
         theme.palette.danger

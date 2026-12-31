@@ -6,7 +6,7 @@ use kingfisher_app::find_games::{FindGamesState, PlayerSort, TournamentSort};
 use super::render_progress::{ErrorRowSpec, render_error_row};
 use super::render_table::{Align, SortHeadSpec, cell_box, header_cell_box, sort_direction};
 use super::{FindGamesEvent, FindGamesView, ROW_HEIGHT};
-use crate::apply_theme::Theme;
+use crate::apply_theme::{Theme, surround_rows};
 use crate::translate_text::{Language, format_integer, format_plain_integer, tr};
 
 impl FindGamesView {
@@ -19,14 +19,13 @@ impl FindGamesView {
         let theme = Theme::current(cx);
         let header = self.sort_header_players(state, cx);
         let rows = cx.processor(|view, index: usize, _, cx| view.render_player_item(index, cx));
-        let list_box = div()
+        let list_box = surround_rows(div())
             .id("find-players-list-box")
             .relative()
             .flex()
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .w_full()
             .track_focus(&self.players_focus)
             .tab_index(0)
             .role(Role::List)
@@ -154,14 +153,13 @@ impl FindGamesView {
         let theme = Theme::current(cx);
         let header = self.sort_header_tournaments(state, cx);
         let rows = cx.processor(|view, index: usize, _, cx| view.render_tournament_item(index, cx));
-        let list_box = div()
+        let list_box = surround_rows(div())
             .id("find-tournaments-list-box")
             .relative()
             .flex()
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .w_full()
             .track_focus(&self.tournaments_focus)
             .tab_index(0)
             .role(Role::List)

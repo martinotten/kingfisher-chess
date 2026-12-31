@@ -1,6 +1,7 @@
 //! The databases page and the explorer panel in the window.
 
 use gpui::InputEvent;
+use kingfisher_app::browse_databases::DatabaseLabels;
 use kingfisher_app::clean_database::CleanDatabaseError;
 use kingfisher_app::edit_game::GameOrigin;
 use kingfisher_app::explore_position::PositionStats;
@@ -480,10 +481,14 @@ async fn the_explorer_follows_a_renamed_database_and_forgets_a_removed_one(
         Some(database.clone())
     );
     let renamed = database.with_file_name("better.duckdb");
+    let better = DatabaseLabels {
+        name: "better".into(),
+        ..DatabaseLabels::default()
+    };
     workspace_click(&handle, &mut visual, |ws, cx| {
         ws.show_database_catalogue(cx);
         ws.on_manage_databases_event(ManageDatabasesEvent::AskRename(database), cx);
-        ws.on_manage_databases_event(ManageDatabasesEvent::RenameEdited("better".into()), cx);
+        ws.on_manage_databases_event(ManageDatabasesEvent::RenameEdited(better), cx);
         ws.on_manage_databases_event(ManageDatabasesEvent::ConfirmRename, cx);
     });
     settle(&mut visual, &harness);
@@ -629,4 +634,38 @@ async fn a_running_cleaning_can_be_stopped_and_holds_back_other_work(cx: &mut Te
     settle(&mut visual, &harness);
     assert!(harness.databases.cleaned().is_empty());
     assert!(handle.root(cx).is_err(), "the window is closed");
+}
+
+#[gpui::test]
+async fn title_and_description_are_edited_with_the_keyboard(cx: &mut TestAppContext) {
+    let (harness, _) = seeded_harness();
+    let (_, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    select_first_database(&mut visual, &harness);
+    click_debug(&mut visual, "manage-rename");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    visual.simulate_keystrokes("ctrl-a");
+    visual.simulate_input("Club");
+    visual.simulate_keystrokes("tab tab");
+    visual.simulate_input("Team games");
+    visual.simulate_keystrokes("enter");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("manage-rename-form").is_none());
+    let shown = a11y(&mut visual);
+    assert!(
+        shown.contains("Club") && !shown.contains("Magnus"),
+        "{shown}"
+    );
+    let renamed = harness.databases.renamed();
+    let rename = renamed.last().expect("renamed");
+    assert_eq!(rename.from, rename.to);
+    let labels = (rename.title.as_str(), rename.description.as_str());
+    assert_eq!(labels, ("Club", "Team games"));
+    // The list has the keyboard again.
+    visual.simulate_keystrokes("enter");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("find-games-view").is_some());
 }

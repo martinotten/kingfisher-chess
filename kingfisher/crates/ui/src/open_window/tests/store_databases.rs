@@ -130,6 +130,10 @@ impl FakeDatabases {
         lock(&self.state).cleaned.clone()
     }
 
+    pub(super) fn renamed(&self) -> Vec<DatabaseRename> {
+        lock(&self.state).renamed.clone()
+    }
+
     pub(super) fn create_calls(&self) -> Vec<CreateDatabaseRequest> {
         lock(&self.state).create_calls.clone()
     }
@@ -172,7 +176,11 @@ impl DatabaseCatalogPort for FakeDatabases {
         if let Some(file) = state.files.iter_mut().find(|file| file.path == rename.from) {
             file.path = rename.to.clone();
         }
-        if let Some(info) = state.infos.remove(&rename.from) {
+        if let Some(mut info) = state.infos.remove(&rename.from) {
+            if let Ok(info) = &mut info {
+                info.title.clone_from(&rename.title);
+                info.description.clone_from(&rename.description);
+            }
             state.infos.insert(rename.to.clone(), info);
         }
         if let Some(rows) = state.rows.remove(&rename.from) {

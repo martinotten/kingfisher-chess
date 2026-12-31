@@ -13,7 +13,7 @@ pub use browse_state::{
     RenameQuestion,
 };
 pub use describe_databases::{
-    DatabaseEntry, DatabaseFile, DatabaseInfo, DatabaseName, DatabaseRename,
+    DatabaseEntry, DatabaseFile, DatabaseInfo, DatabaseLabels, DatabaseName, DatabaseRename,
 };
 pub use error::ManageDatabasesError;
 pub use port::DatabaseCatalogPort;

@@ -7,13 +7,13 @@ use gpui::{
 };
 use kingfisher_app::browse_databases::ManageDatabasesState;
 
+use super::edit_labels::RenameFields;
 use super::{
     BrowseDatabasesState, ManageDatabasesAccess, ManageDatabasesEvent, ManageDatabasesView,
     ROW_HEIGHT,
 };
 use crate::apply_theme::Dialog;
 use crate::create_database::{CreateDatabaseEvent, CreateDatabaseView};
-use crate::enter_text::TextInputView;
 use crate::export_games::{ExportGamesEvent, ExportGamesView};
 use crate::import_games::{ImportGamesEvent, ImportGamesView};
 use crate::translate_text::{Language, tr};
@@ -27,7 +27,7 @@ impl ManageDatabasesView {
         let create_dialog = make_create_dialog(cx, weak.clone(), create.clone(), language);
         let import = make_import(cx, weak.clone());
         let export = make_export(cx, weak.clone());
-        let rename_input = make_rename_input(cx, weak, language);
+        let rename = RenameFields::new(&weak, language, cx);
         let initial = access.read(cx);
         let mut view = Self {
             access,
@@ -38,7 +38,7 @@ impl ManageDatabasesView {
             create_open: false,
             import,
             export,
-            rename_input,
+            rename,
             list_state: ListState::new(0, ListAlignment::Top, px(ROW_HEIGHT)),
             focus_handle: cx.focus_handle().tab_stop(true),
             rows_len: 0,
@@ -135,7 +135,7 @@ impl ManageDatabasesView {
                 .position(|entry| entry.path == selected)
         });
         if let Some(question) = state.rename_question() {
-            set_text(&self.rename_input, &question.name, cx);
+            self.rename.show(&question.labels, cx);
         }
         self.state = Some(snapshot);
     }
@@ -225,34 +225,4 @@ fn make_export(
         });
         view
     })
-}
-
-fn set_text(entity: &Entity<TextInputView>, text: &str, cx: &mut Context<ManageDatabasesView>) {
-    entity.update(cx, |input, cx| {
-        if input.text() != text {
-            input.set_text(text, cx);
-        }
-    });
-}
-
-fn make_rename_input(
-    cx: &mut Context<ManageDatabasesView>,
-    weak: gpui::WeakEntity<ManageDatabasesView>,
-    language: Language,
-) -> Entity<TextInputView> {
-    cx.new(move |cx| {
-        TextInputView::new(
-            cx,
-            tr!(language, "manage.rename.placeholder"),
-            tr!(language, "manage.rename.label"),
-            false,
-        )
-        .on_change(move |text, cx| emit_rename(&weak, text, cx))
-    })
-}
-
-fn emit_rename(weak: &gpui::WeakEntity<ManageDatabasesView>, text: String, cx: &mut App) {
-    drop(weak.update(cx, |view, cx| {
-        view.emit(ManageDatabasesEvent::RenameEdited(text), cx);
-    }));
 }

@@ -9,7 +9,9 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
-use crate::browse_databases::{DatabaseFile, DatabaseInfo, DatabaseName, ManageDatabasesError};
+use crate::browse_databases::{
+    DatabaseFile, DatabaseInfo, DatabaseLabels, DatabaseName, ManageDatabasesError,
+};
 
 fn file(path: &str) -> DatabaseFile {
     DatabaseFile {
@@ -205,23 +207,23 @@ fn rename_validation_keeps_extension_and_late_or_foreign_results_do_not_change_e
     assert_eq!(
         state
             .rename_question()
-            .map(|question| question.name.as_str()),
+            .map(|question| question.labels.name.as_str()),
         Some("a")
     );
-    state.edit_rename("CON".into());
+    state.edit_rename(named("CON"));
     assert!(state.confirm_rename().is_none());
     assert!(state.rename_problem().is_some());
     assert!(state.rename_question().is_some());
-    state.edit_rename("x".repeat(260));
+    state.edit_rename(named("x".repeat(260)));
     assert!(state.confirm_rename().is_none());
-    state.edit_rename(Path::new("/").to_string_lossy().into_owned());
+    state.edit_rename(named(Path::new("/").to_string_lossy().into_owned()));
     assert!(state.confirm_rename().is_none());
     state.cancel_rename();
     assert!(state.rename_question().is_none());
     assert!(state.rename_problem().is_none());
 
     assert!(state.ask_rename(Path::new("/tmp/db/a.duckdb")));
-    state.edit_rename("renamed".into());
+    state.edit_rename(named("renamed"));
     let job = state.confirm_rename().expect("rename job");
     assert_eq!(job.rename.from, PathBuf::from("/tmp/db/a.duckdb"));
     assert_eq!(job.rename.to, PathBuf::from("/tmp/db/renamed.duckdb"));
@@ -236,7 +238,7 @@ fn rename_validation_keeps_extension_and_late_or_foreign_results_do_not_change_e
     assert!(state.ask_rename(Path::new("/tmp/db/b.duckdb")));
     let slow = state.confirm_rename().expect("slow rename");
     assert!(state.ask_rename(Path::new("/tmp/db/renamed.duckdb")));
-    state.edit_rename("fresh".into());
+    state.edit_rename(named("fresh"));
     let fresh = state.confirm_rename().expect("fresh rename");
     assert!(!state.finish_rename(&slow, Err(ManageDatabasesError::File("late".into()))));
     assert!(state.finish_rename(&fresh, Ok(())));
@@ -262,4 +264,46 @@ fn rename_validation_keeps_extension_and_late_or_foreign_results_do_not_change_e
         Ok(())
     ));
     assert!(DatabaseName::new("ok").is_ok());
+}
+
+fn named(name: impl Into<String>) -> DatabaseLabels {
+    DatabaseLabels {
+        name: name.into(),
+        ..DatabaseLabels::default()
+    }
+}
+
+#[test]
+fn the_rename_form_starts_with_all_names_and_the_list_shows_the_new_ones() {
+    let mut state = listed();
+    let path = Path::new("/tmp/db/a.duckdb");
+    let inspection = state.next_inspection().expect("first file");
+    let info = DatabaseInfo {
+        title: "Old".into(),
+        description: "For study".into(),
+        games: 3,
+        players: 2,
+        first_year: None,
+        last_year: None,
+    };
+    state.finish_inspection(&inspection, Ok(info));
+    assert!(state.ask_rename(path));
+    let labels = &state.rename_question().expect("form").labels;
+    let shown = [&labels.name, &labels.title, &labels.description];
+    assert_eq!(shown, ["a", "Old", "For study"]);
+    state.edit_rename(DatabaseLabels {
+        name: "a".into(),
+        title: " New ".into(),
+        description: " ".into(),
+    });
+    let job = state.confirm_rename().expect("job");
+    assert_eq!(job.rename.from, job.rename.to);
+    assert!(state.finish_rename(&job, Ok(())));
+    let entry = &state.entries()[0];
+    let info = entry.info.as_ref().expect("info");
+    assert_eq!((entry.path.as_path(), info.games), (path, 3));
+    assert_eq!(
+        (info.title.as_str(), info.description.as_str()),
+        ("New", "")
+    );
 }

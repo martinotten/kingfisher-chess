@@ -4,7 +4,6 @@ Compared with `docs/gpui/parity-checklist.md`, in the order of use. A line leave
 journey or a window test uses the feature.
 
 ## Databases and training
-- Delete single games and empty games; reclaim space; edit title and description.
 - Save a game into a database; collections.
 - Player profile: results, ratings over time, openings.
 - Download puzzle databases from a catalogue.

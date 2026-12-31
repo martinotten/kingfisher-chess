@@ -12,9 +12,10 @@ use kingfisher_app::browse_databases::{
 use kingfisher_app::run_jobs::Cancel;
 
 use crate::filter_games::interruptible;
-use crate::open_database::is_database_in_use;
-use crate::open_database::open_read_only_for_search;
 use crate::open_database::store_schema::{self, HIGHEST_GAME_ID_KEY};
+use crate::open_database::{
+    OpenOutcome, open_database, open_read_only_for_search, wait_until_unused,
+};
 
 /// Lists, inspects, renames and trashes database files on disk.
 #[derive(Debug, Default)]
@@ -115,9 +116,6 @@ impl DatabaseCatalogPort for DuckDbCatalog {
         if cancel.is_cancelled() {
             return Err(ManageDatabasesError::Cancelled);
         }
-        if is_database_in_use(path) {
-            return Err(ManageDatabasesError::InUse(path.to_path_buf()));
-        }
         let stamp = file_stamp(path);
         if let Some(stamp) = &stamp
             && let Some(result) = self.cached(path, stamp)
@@ -135,20 +133,15 @@ impl DatabaseCatalogPort for DuckDbCatalog {
 
     fn rename(&self, rename: &DatabaseRename) -> Result<(), ManageDatabasesError> {
         validate_rename(rename)?;
-        let wal_from = wal_path(&rename.from);
-        let wal_to = wal_path(&rename.to);
-        fs::rename(&rename.from, &rename.to).map_err(|error| rename_error(&rename.from, &error))?;
-        if wal_from.exists()
-            && let Err(error) = fs::rename(&wal_from, &wal_to)
-        {
-            drop(fs::rename(&rename.to, &rename.from));
-            return Err(rename_error(&rename.from, &error));
+        write_labels(rename)?;
+        if rename.from == rename.to {
+            return Ok(());
         }
-        Ok(())
+        fs::rename(&rename.from, &rename.to).map_err(|error| rename_error(&rename.from, &error))
     }
 
     fn remove(&self, path: &Path) -> Result<(), ManageDatabasesError> {
-        if is_database_in_use(path) {
+        if !wait_until_unused(path) {
             return Err(ManageDatabasesError::InUse(path.to_path_buf()));
         }
         if !path.exists() {
@@ -185,10 +178,10 @@ fn validate_rename(rename: &DatabaseRename) -> Result<(), ManageDatabasesError> 
     if !rename.from.is_file() {
         return Err(ManageDatabasesError::NotFound(rename.from.clone()));
     }
-    if is_database_in_use(&rename.from) {
+    if !wait_until_unused(&rename.from) {
         return Err(ManageDatabasesError::InUse(rename.from.clone()));
     }
-    if rename.to.exists() || wal_path(&rename.to).exists() {
+    if !is_same_file(rename) && (rename.to.exists() || wal_path(&rename.to).exists()) {
         return Err(ManageDatabasesError::AlreadyExists(rename.to.clone()));
     }
     if let Some(parent) = rename.to.parent()
@@ -198,6 +191,37 @@ fn validate_rename(rename: &DatabaseRename) -> Result<(), ManageDatabasesError> 
         return Err(ManageDatabasesError::NotFound(rename.to.clone()));
     }
     Ok(())
+}
+
+/// The name stays, or only its case changes in a folder that ignores case.
+fn is_same_file(rename: &DatabaseRename) -> bool {
+    rename.from == rename.to
+        || fs::canonicalize(&rename.to)
+            .is_ok_and(|to| fs::canonicalize(&rename.from).is_ok_and(|from| from == to))
+}
+
+/// Title and description live inside the file.
+fn write_labels(rename: &DatabaseRename) -> Result<(), ManageDatabasesError> {
+    let failed = |reason: String| ManageDatabasesError::File(reason);
+    let database = match open_database(&rename.from).map_err(|error| failed(error.to_string()))? {
+        OpenOutcome::Writable(database) => database,
+        OpenOutcome::NewerFormat(_) | OpenOutcome::ReadOnlyPlace(_) => {
+            return Err(failed("the database cannot be changed".into()));
+        }
+    };
+    let session = database
+        .write_session()
+        .map_err(|error| failed(error.to_string()))?;
+    replace_labels(session.connection(), rename).map_err(|error| failed(error.to_string()))
+}
+
+fn replace_labels(connection: &duckdb::Connection, rename: &DatabaseRename) -> duckdb::Result<()> {
+    let transaction = connection.unchecked_transaction()?;
+    store_schema::write_info(&transaction, "title", &rename.title)?;
+    store_schema::write_info(&transaction, "description", &rename.description)?;
+    transaction.commit()?;
+    // The file is renamed alone, so nothing may be left in the file beside it.
+    connection.execute_batch("CHECKPOINT;")
 }
 
 fn rename_error(from: &Path, error: &std::io::Error) -> ManageDatabasesError {
@@ -421,16 +445,16 @@ mod tests {
     }
 
     #[test]
-    fn rename_moves_database_and_wal_and_reports_errors() {
+    fn rename_moves_the_database_with_new_labels_and_reports_errors() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.duckdb");
         create_database_with(&path, "A");
-        let wal = dir.path().join("a.duckdb.wal");
-        fs::write(&wal, "wal").unwrap();
         let catalog = DuckDbCatalog::new();
         let missing = DatabaseRename {
             from: dir.path().join("missing.duckdb"),
             to: dir.path().join("gone.duckdb"),
+            title: "New title".into(),
+            description: "New description".into(),
         };
         assert!(matches!(
             catalog.rename(&missing),
@@ -439,6 +463,8 @@ mod tests {
         let invalid = DatabaseRename {
             from: path.clone(),
             to: Path::new("/").to_path_buf(),
+            title: "New title".into(),
+            description: "New description".into(),
         };
         assert_eq!(
             catalog.rename(&invalid),
@@ -449,6 +475,8 @@ mod tests {
         let exists = DatabaseRename {
             from: path.clone(),
             to: target.clone(),
+            title: "New title".into(),
+            description: "New description".into(),
         };
         assert!(matches!(
             catalog.rename(&exists),
@@ -457,6 +485,8 @@ mod tests {
         let too_long = DatabaseRename {
             from: path.clone(),
             to: dir.path().join(format!("{}.duckdb", "x".repeat(300))),
+            title: "New title".into(),
+            description: "New description".into(),
         };
         assert!(matches!(
             catalog.rename(&too_long),
@@ -466,6 +496,8 @@ mod tests {
         let missing_parent = DatabaseRename {
             from: path.clone(),
             to: dir.path().join("missing").join("b.duckdb"),
+            title: "New title".into(),
+            description: "New description".into(),
         };
         assert!(matches!(
             catalog.rename(&missing_parent),
@@ -474,12 +506,30 @@ mod tests {
         let rename = DatabaseRename {
             from: path.clone(),
             to: target.clone(),
+            title: "New title".into(),
+            description: "New description".into(),
         };
         catalog.rename(&rename).unwrap();
         assert!(!path.exists());
-        assert!(!wal.exists());
-        assert!(target.exists());
-        assert!(dir.path().join("b.duckdb.wal").exists());
+        let left = fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(left, 1, "nothing stays beside the renamed file");
+        let info = catalog.inspect(&target, &Cancel::new()).unwrap();
+        assert_eq!(info.title, "New title");
+        assert_eq!(info.description, "New description");
+        let only_labels = DatabaseRename {
+            from: target.clone(),
+            to: target.clone(),
+            title: "It's \"mine\"".into(),
+            description: String::new(),
+        };
+        catalog.rename(&only_labels).unwrap();
+        let info = DuckDbCatalog::new()
+            .inspect(&target, &Cancel::new())
+            .unwrap();
+        assert_eq!(
+            (info.title.as_str(), info.description.as_str()),
+            ("It's \"mine\"", "")
+        );
     }
 
     #[test]
@@ -488,31 +538,13 @@ mod tests {
         let rename = DatabaseRename {
             from: dir.path().join("a.duckdb"),
             to: dir.path().join("missing/b.duckdb"),
+            title: "New title".into(),
+            description: "New description".into(),
         };
         create_database_with(&rename.from, "A");
         let refused = DuckDbCatalog::new().rename(&rename);
         assert_eq!(refused, Err(ManageDatabasesError::NotFound(rename.to)));
         assert!(rename.from.exists());
-    }
-
-    #[test]
-    fn a_file_is_busy_exactly_while_a_search_or_a_handle_uses_it() {
-        use crate::open_database::{is_database_in_use, open_read_only_for_search};
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.duckdb");
-        create_database_with(&path, "A");
-        let first = open_read_only_for_search(&path).unwrap();
-        let second = open_read_only_for_search(&path).unwrap();
-        assert!(is_database_in_use(&path));
-        drop(first);
-        assert!(is_database_in_use(&path), "the second search still reads");
-        drop(second);
-        assert!(!is_database_in_use(&path));
-        let handle = open_database(&path).unwrap();
-        assert!(is_database_in_use(&path));
-        drop(handle);
-        assert!(!is_database_in_use(&path));
     }
 
     #[test]
@@ -523,18 +555,14 @@ mod tests {
         let wal = dir.path().join("a.duckdb.wal");
         fs::write(&wal, "wal").unwrap();
         let catalog = DuckDbCatalog::new();
-        assert!(!crate::open_database::is_database_in_use(&path));
-        assert!(!crate::open_database::is_database_in_use(
-            &dir.path().join("missing.duckdb")
-        ));
         let handle = open_database(&path).unwrap();
-        assert!(matches!(
-            catalog.inspect(&path, &Cancel::new()),
-            Err(ManageDatabasesError::InUse(_))
-        ));
+        let info = catalog.inspect(&path, &Cancel::new()).unwrap();
+        assert_eq!(info.title, "A", "reading beside other work is fine");
         let rename = DatabaseRename {
             from: path.clone(),
             to: dir.path().join("b.duckdb"),
+            title: "New title".into(),
+            description: "New description".into(),
         };
         assert!(matches!(
             catalog.rename(&rename),

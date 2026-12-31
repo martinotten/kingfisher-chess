@@ -1,4 +1,9 @@
 //! Deleting games and cleaning up databases that were filled by importing.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "integration tests set up fixtures with assertions"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,7 +30,7 @@ fn many_games(count: usize) -> String {
 
 fn import(database: &Path, pgn: &str) {
     let source = database.with_extension("pgn");
-    fs::write(&source, pgn).unwrap();
+    fs::write(&source, pgn).expect("test database");
     let request = ImportRequest {
         database: database.to_path_buf(),
         sources: vec![source.clone()],
@@ -35,28 +40,32 @@ fn import(database: &Path, pgn: &str) {
         cancel: &Cancel::new(),
         on_event: &mut |_| {},
     };
-    DuckDbImporter::new().import_games(job).unwrap();
-    fs::remove_file(source).unwrap();
+    DuckDbImporter::new()
+        .import_games(job)
+        .expect("test database");
+    fs::remove_file(source).expect("test database");
 }
 
 fn database(name: &str, pgn: &str) -> (TempDir, PathBuf) {
-    let folder = tempdir().unwrap();
+    let folder = tempdir().expect("test database");
     let request = CreateDatabaseRequest {
         target: folder.path().join(name),
         title: "Mine".into(),
         description: "My games".into(),
     };
     let created = DuckDbCreator::new().create_database(&request, &Cancel::new());
-    let path = created.unwrap().path;
+    let path = created.expect("test database").path;
     import(&path, pgn);
     (folder, path)
 }
 
 fn texts(path: &Path, sql: &str) -> Vec<String> {
-    let connection = Connection::open(path).unwrap();
-    let mut statement = connection.prepare(sql).unwrap();
-    let rows = statement.query_map([], |row| row.get(0)).unwrap();
-    rows.map(Result::unwrap).collect()
+    let connection = Connection::open(path).expect("test database");
+    let mut statement = connection.prepare(sql).expect("test database");
+    let rows = statement
+        .query_map([], |row| row.get(0))
+        .expect("test database");
+    rows.map(|row| row.expect("row")).collect()
 }
 
 fn whites(path: &Path) -> Vec<String> {
@@ -76,9 +85,15 @@ fn content(path: &Path) -> [Vec<String>; 3] {
 }
 
 fn names(folder: &TempDir) -> Vec<String> {
-    let entries = fs::read_dir(folder.path()).unwrap();
+    let entries = fs::read_dir(folder.path()).expect("test database");
     entries
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .map(|entry| {
+            entry
+                .expect("test database")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
         .collect()
 }
 

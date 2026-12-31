@@ -11,13 +11,13 @@ use super::delete_games::delete_empty;
 use super::{map_engine, map_open_error, open_writable};
 use crate::filter_games::interruptible;
 use crate::open_database::check_source::map_io;
-use crate::open_database::{is_database_in_use, replace_closed_file};
+use crate::open_database::{replace_closed_file, wait_until_unused};
 
 pub(super) fn clean_up(path: &Path, cancel: &Cancel) -> Result<CleanReport, CleanDatabaseError> {
     if cancel.is_cancelled() {
         return Err(CleanDatabaseError::Cancelled);
     }
-    if is_database_in_use(path) {
+    if !wait_until_unused(path) {
         return Err(CleanDatabaseError::InUse);
     }
     let path = &fs::canonicalize(path).map_err(|_| CleanDatabaseError::NotFound)?;

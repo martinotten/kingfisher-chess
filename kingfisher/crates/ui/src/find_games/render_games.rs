@@ -10,7 +10,7 @@ use self::format_game_labels::append_footer;
 use self::render_table::{GameCellText, game_cells, render_header};
 use super::describe_chips::{chips, outcome_label, player_text};
 use super::{FindGamesEvent, FindGamesView, ROW_HEIGHT};
-use crate::apply_theme::{EmptyState, Theme};
+use crate::apply_theme::{EmptyState, Theme, surround_rows};
 use crate::translate_text::{Language, format_integer, tr, tr_args};
 
 struct GameItem<'a> {
@@ -153,7 +153,7 @@ impl FindGamesView {
     ) -> Stateful<gpui::Div> {
         let language = Language::current(cx);
         let theme = Theme::current(cx);
-        let list_box = div()
+        let list_box = surround_rows(div())
             .id("find-games-list-box")
             .debug_selector(|| "find-games-list-box".to_owned())
             .relative()
@@ -161,7 +161,6 @@ impl FindGamesView {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .w_full()
             .track_focus(&self.list_focus)
             .tab_index(0)
             .role(Role::List)

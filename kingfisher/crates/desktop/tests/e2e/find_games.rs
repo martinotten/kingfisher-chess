@@ -111,3 +111,36 @@ async fn databases_and_the_explorer_are_there_after_a_restart(cx: &mut TestAppCo
     program.ask_to_quit();
     program.wait_for_end();
 }
+
+#[gpui::test]
+async fn a_deleted_game_stays_away_until_it_is_imported_again(cx: &mut TestAppContext) {
+    let profile = tempdir().expect("profile");
+    let files = tempdir().expect("files");
+    let mut program = Program::start(cx, profile.path(), &[]).await;
+    program.wait_for("start-page");
+    build_club_database(&mut program, files.path());
+    program.click("manage-open");
+    program.wait_for("find-game-row-2");
+    program.click("find-game-row-0");
+    program.press("delete");
+    program.click("dialog-choice-delete_game");
+    program.wait_until("two games are left", |program| {
+        !program.shows("find-game-row-2")
+    });
+    program.click("find-back");
+    program.click("manage-clean");
+    program.click("dialog-choice-clean");
+    program.wait_for("clean-done");
+    program.click("manage-open");
+    program.wait_for("find-game-row-1");
+    assert!(!program.shows("find-game-row-2"));
+
+    program.click("find-back");
+    program.click("manage-import");
+    program.choose_files(vec![files.path().join("club.pgn")]);
+    program.wait_for("manage-import-summary");
+    program.click("manage-open");
+    program.wait_for("find-game-row-2");
+    program.ask_to_quit();
+    program.wait_for_end();
+}

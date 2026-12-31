@@ -18,7 +18,7 @@ pub trait DatabaseCatalogPort: Send + Sync {
     /// Reads the metadata of one database file.
     fn inspect(&self, path: &Path, cancel: &Cancel) -> Result<DatabaseInfo, ManageDatabasesError>;
 
-    /// Renames a database file with its WAL file when present.
+    /// Changes title and description and renames the file.
     fn rename(&self, rename: &DatabaseRename) -> Result<(), ManageDatabasesError>;
 
     /// Moves a database file and its WAL file to the trash.

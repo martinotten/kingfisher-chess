@@ -16,7 +16,7 @@ use gpui::{
     Modifiers, TestAppContext, VisualTestContext,
 };
 use kingfisher_app::browse_databases::{
-    DatabaseFile, DatabaseInfo, ManageDatabasesError, ManageDatabasesState,
+    DatabaseFile, DatabaseInfo, DatabaseLabels, ManageDatabasesError, ManageDatabasesState,
 };
 use kingfisher_app::create_database::CreateDatabaseRequest;
 use kingfisher_app::export_games::{ExportGamesState, ExportProgress};
@@ -49,6 +49,14 @@ fn info(title: &str, games: u64) -> DatabaseInfo {
         players: 42,
         first_year: Some(2023),
         last_year: Some(2024),
+    }
+}
+
+fn named(name: &str) -> DatabaseLabels {
+    DatabaseLabels {
+        name: name.into(),
+        title: "Alpha".into(),
+        description: "Test".into(),
     }
 }
 
@@ -323,17 +331,18 @@ async fn remove_question_and_rename_form_require_confirmation(cx: &mut TestAppCo
     refresh(&fixture, visual);
     visual.update(|window, cx| {
         fixture.view.update(cx, |view, cx| {
-            view.rename_input.update(cx, |input, cx| {
-                input.focus(window, cx);
-            });
+            view.rename.focus(window, cx);
         });
     });
     visual.simulate_keystrokes("x");
     assert_eq!(
         fixture.events.borrow().last(),
-        Some(&ManageDatabasesEvent::RenameEdited("ax".into()))
+        Some(&ManageDatabasesEvent::RenameEdited(DatabaseLabels {
+            title: "Alphax".into(),
+            ..named("a")
+        }))
     );
-    fixture.state.borrow_mut().catalog.edit_rename("CON".into());
+    fixture.state.borrow_mut().catalog.edit_rename(named("CON"));
     assert!(
         fixture
             .state
@@ -348,7 +357,7 @@ async fn remove_question_and_rename_form_require_confirmation(cx: &mut TestAppCo
         .state
         .borrow_mut()
         .catalog
-        .edit_rename("renamed".into());
+        .edit_rename(named("renamed"));
     refresh(&fixture, visual);
     let save = visual
         .debug_bounds("manage-rename-save")

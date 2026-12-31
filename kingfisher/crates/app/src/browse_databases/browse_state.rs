@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::describe_databases::{DatabaseEntry, DatabaseName, DatabaseRename};
+use super::describe_databases::{DatabaseEntry, DatabaseLabels, DatabaseName, DatabaseRename};
 use super::error::ManageDatabasesError;
 
 mod edit_database_names;
@@ -22,8 +22,8 @@ pub struct RemoveQuestion {
 pub struct RenameQuestion {
     /// Existing database path.
     pub from: PathBuf,
-    /// Name without the `.duckdb` extension.
-    pub name: String,
+    /// The names as edited so far.
+    pub labels: DatabaseLabels,
 }
 
 /// An inspection job for one listed database file.

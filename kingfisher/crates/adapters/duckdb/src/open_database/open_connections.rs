@@ -12,7 +12,7 @@ use super::store_schema::{self, CURRENT_FORMAT_VERSION};
 
 mod mark_database_use;
 
-pub(crate) use mark_database_use::{ReadOnlyLease, is_database_in_use};
+pub(crate) use mark_database_use::{ReadOnlyLease, wait_until_unused};
 
 type Registry = Mutex<HashMap<PathBuf, Weak<PathSlot>>>;
 
@@ -203,10 +203,11 @@ pub(crate) fn open_read_only_for_search(
     Ok((connection, lease))
 }
 
-/// Puts `new` in the place of a database file nobody uses. Returns false when it is in use.
+/// Puts `new` in the place of a database file nobody uses. Returns false when it stays in use.
 ///
 /// Openings wait meanwhile, so none of them can write into the file that goes away.
 pub(crate) fn replace_closed_file(path: &Path, new: &Path) -> std::io::Result<bool> {
+    wait_until_unused(path);
     let slot = slot_for(path);
     let _opening = lock(&slot.open_lock);
     if Arc::strong_count(&slot) > 1 {

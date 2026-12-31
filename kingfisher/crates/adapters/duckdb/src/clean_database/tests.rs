@@ -75,3 +75,17 @@ fn files_that_are_no_usable_database_are_refused() {
     }
     assert_eq!(games(&newer), 1);
 }
+
+#[test]
+fn a_short_reading_only_delays_the_cleaning() {
+    let (_folder, path) = database("mine.duckdb");
+    let search = open_read_only_for_search(&path).unwrap();
+    let report = std::thread::scope(|scope| {
+        let work = scope.spawn(|| DuckDbCleaner.clean_up(&path, &Cancel::new()));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!work.is_finished());
+        drop(search);
+        work.join().unwrap()
+    });
+    assert_eq!(report.unwrap().empty_games, 1);
+}

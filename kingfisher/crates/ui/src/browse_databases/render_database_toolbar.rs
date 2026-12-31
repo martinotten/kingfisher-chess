@@ -96,8 +96,11 @@ impl ManageDatabasesView {
         let event = action.event;
         Button::new(format!("manage-{}", action.id), action.label, action.kind)
             .disabled(action.disabled)
-            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
                 view.emit_selected(event, cx);
+                if action.id == "rename" {
+                    view.rename.focus(window, cx);
+                }
             }))
             .render(cx)
     }

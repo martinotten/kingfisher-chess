@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui::{App, AppContext as _, Context, Entity, WeakEntity};
 
 use kingfisher_app::browse_databases::{
-    DatabaseCatalogPort, DatabaseRemoveJob, DatabaseRenameJob, ManageDatabasesError,
+    DatabaseCatalogPort, DatabaseLabels, DatabaseRemoveJob, DatabaseRenameJob, ManageDatabasesError,
 };
 use kingfisher_app::run_jobs::Cancel;
 
@@ -153,7 +153,7 @@ impl Workspace {
             ManageDatabasesEvent::ConfirmRemove => self.confirm_remove_database(cx),
             ManageDatabasesEvent::CancelRemove => self.cancel_remove_database(cx),
             ManageDatabasesEvent::AskRename(path) => self.ask_rename_database(&path, cx),
-            ManageDatabasesEvent::RenameEdited(name) => self.edit_database_rename(name, cx),
+            ManageDatabasesEvent::RenameEdited(labels) => self.edit_database_rename(labels, cx),
             ManageDatabasesEvent::ConfirmRename => self.confirm_rename_database(cx),
             ManageDatabasesEvent::CancelRename => self.cancel_rename_database(cx),
             ManageDatabasesEvent::DismissError => self.dismiss_catalogue_error(cx),
@@ -260,8 +260,8 @@ impl Workspace {
         self.publish_databases(cx);
     }
 
-    fn edit_database_rename(&mut self, name: String, cx: &mut Context<Self>) {
-        self.databases.browse.state.catalog.edit_rename(name);
+    fn edit_database_rename(&mut self, labels: DatabaseLabels, cx: &mut Context<Self>) {
+        self.databases.browse.state.catalog.edit_rename(labels);
         self.publish_databases(cx);
     }
 

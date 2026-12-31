@@ -297,5 +297,13 @@ pub(crate) fn apply_focus(style: StyleRefinement, theme: &Theme) -> StyleRefinem
     style.border_color(ring).shadow(vec![shadow])
 }
 
+/// Leaves room for the focus ring around the rows of a list, which would cover it.
+///
+/// The room lies outside, so that the rows stay in line with their header. The list has to
+/// stretch over its parent and must not have a width of its own.
+pub(crate) fn surround_rows<E: Styled>(list: E) -> E {
+    list.mx(px(-FOCUS_RING_WIDTH)).p(px(FOCUS_RING_WIDTH))
+}
+
 #[cfg(test)]
 mod tests;

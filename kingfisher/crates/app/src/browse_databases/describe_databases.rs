@@ -93,11 +93,26 @@ impl DatabaseEntry {
     }
 }
 
-/// A rename request between two database files.
+/// What a person can call a database: its file, its title and what it is for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DatabaseLabels {
+    /// File name without the `.duckdb` extension.
+    pub name: String,
+    /// Display title; the file name is shown while it is empty.
+    pub title: String,
+    /// What the database is for.
+    pub description: String,
+}
+
+/// New names for an existing database.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseRename {
     /// Existing database file.
     pub from: PathBuf,
-    /// New database file.
+    /// New database file; the same as `from` when only the labels change.
     pub to: PathBuf,
+    /// New display title.
+    pub title: String,
+    /// New description.
+    pub description: String,
 }
