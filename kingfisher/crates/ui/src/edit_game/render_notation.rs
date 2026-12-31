@@ -4,7 +4,7 @@ use gpui::{AnyView, App, Context, Div, Stateful, div, list, prelude::*, px};
 
 use super::render_opening::render_opening;
 use super::{CommandId, EditGameView, GamePanel};
-use crate::apply_theme::{Button, ButtonKind, Theme, panel_header};
+use crate::apply_theme::{Button, ButtonKind, EmptyState, Theme, panel_header};
 use crate::edit_game::EditGameEvent;
 use crate::report_problem::{Notice, render_notice};
 use crate::translate_text::{Language, shortcut_text, tr, tr_args};
@@ -23,6 +23,7 @@ impl EditGameView {
             GamePanel::Moves => {}
             GamePanel::Explorer => return self.render_side_view(&self.explorer_panel, cx),
             GamePanel::Report => return self.render_side_view(&self.report_panel, cx),
+            GamePanel::Info => return self.render_info_panel(cx),
         }
         let language = Language::current(cx);
         let theme = Theme::current(cx);
@@ -37,7 +38,13 @@ impl EditGameView {
             .min_h_0()
             .min_w_0()
             .w_full()
-            .child(list(self.list_state.clone(), rows).size_full());
+            .map(|area| {
+                if self.moves_hidden {
+                    area.child(self.render_hidden_moves(language, cx))
+                } else {
+                    area.child(list(self.list_state.clone(), rows).size_full())
+                }
+            });
         let mut panel = div()
             .id("edit-notation-panel")
             .debug_selector(|| "edit-notation-panel".to_owned())
@@ -63,11 +70,30 @@ impl EditGameView {
         panel
     }
 
-    /// A panel filled by a view of another flow.
-    fn render_side_view(&self, view: &Option<AnyView>, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_hidden_moves(&self, language: Language, cx: &mut Context<Self>) -> Stateful<Div> {
+        let show = Button::new(
+            "edit-show-moves",
+            tr!(language, "edit.hidden_moves.show"),
+            ButtonKind::Secondary,
+        )
+        .on_click(cx.listener(|view, _, window, cx| {
+            view.execute_command(CommandId::ToggleMoves, window, cx);
+        }))
+        .render(cx);
+        EmptyState::new(
+            "edit-hidden-moves",
+            tr!(language, "edit.hidden_moves.title"),
+            tr!(language, "edit.hidden_moves.description"),
+        )
+        .action(show)
+        .render(cx)
+    }
+
+    /// The frame of a side panel other than the move list.
+    pub(super) fn side_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let id = format!("edit-{}-panel", self.panel.slug());
-        let mut panel = div()
+        div()
             .id(id.clone())
             .debug_selector(move || id)
             // The keys of the game keep working beside the view.
@@ -84,11 +110,12 @@ impl EditGameView {
             .border_color(theme.palette.border)
             .bg(theme.palette.panel)
             .overflow_hidden()
-            .children(self.render_edit_error(cx));
-        if let Some(view) = view {
-            panel = panel.child(view.clone());
-        }
-        panel
+            .children(self.render_edit_error(cx))
+    }
+
+    /// A panel filled by a view of another flow.
+    fn render_side_view(&self, view: &Option<AnyView>, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.side_panel(cx).children(view.clone())
     }
 
     /// A button that hands the shown position to the window.

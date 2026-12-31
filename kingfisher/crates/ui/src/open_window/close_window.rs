@@ -93,7 +93,11 @@ impl Workspace {
                 drop(self.tabs.close_discard(tab_id));
                 self.after_tab_closed(tab_id, cx);
             }
-            _ => self.focus_active(cx),
+            _ => {
+                // Whoever keeps one tab does not want the others closed either.
+                self.dialogs.forget_pending_tabs();
+                self.focus_active(cx);
+            }
         }
         cx.notify();
     }

@@ -3,6 +3,7 @@
 use gpui::{App, Context, Focusable, KeyDownEvent, Window};
 use kingfisher_domain::edit_tree::Edit;
 
+use super::report_moves::command_event;
 use super::{CommandId, EditGameView};
 use crate::translate_text::Language;
 
@@ -13,6 +14,8 @@ fn secondary_command(key: &str, shift: bool) -> Option<CommandId> {
         ("l", false) => Some(CommandId::ClearShapes),
         ("k", false) => Some(CommandId::CopyPgn),
         ("k", true) => Some(CommandId::CopyFen),
+        ("a", false) => Some(CommandId::ToggleEngines),
+        ("b", false) => Some(CommandId::ToggleMoves),
         _ => None,
     }
 }
@@ -35,6 +38,8 @@ fn plain_command(key: &str, shift: bool) -> Option<CommandId> {
         ("5", false) => Some(CommandId::Glyph5),
         ("6", false) => Some(CommandId::Glyph6),
         ("f12", false) => Some(CommandId::ReviewGame),
+        ("pageup", false) => Some(CommandId::PreviousGame),
+        ("pagedown", false) => Some(CommandId::NextGame),
         _ => None,
     }
 }
@@ -43,22 +48,17 @@ fn letter_command(key: &str, shift: bool) -> Option<CommandId> {
     if shift {
         return None;
     }
-    if key.eq_ignore_ascii_case("f") {
-        Some(CommandId::Flip)
-    } else if key.eq_ignore_ascii_case("c") {
-        Some(CommandId::NextVariation)
-    } else if key.eq_ignore_ascii_case("x") {
-        Some(CommandId::PreviousVariation)
-    } else if key.eq_ignore_ascii_case("d") {
-        Some(CommandId::Comment)
-    } else if key.eq_ignore_ascii_case("a") {
-        Some(CommandId::ShowMoves)
-    } else if key.eq_ignore_ascii_case("b") {
-        Some(CommandId::ShowExplorer)
-    } else if key.eq_ignore_ascii_case("r") {
-        Some(CommandId::ShowReport)
-    } else {
-        None
+    match key.to_ascii_lowercase().as_str() {
+        "f" => Some(CommandId::Flip),
+        "c" => Some(CommandId::NextVariation),
+        "x" => Some(CommandId::PreviousVariation),
+        "d" => Some(CommandId::Comment),
+        "a" => Some(CommandId::ShowMoves),
+        "b" => Some(CommandId::ShowExplorer),
+        "r" => Some(CommandId::ShowReport),
+        "i" => Some(CommandId::ShowInfo),
+        "z" => Some(CommandId::ToggleEvaluation),
+        _ => None,
     }
 }
 
@@ -80,6 +80,10 @@ fn command_for_event_on(event: &KeyDownEvent, is_mac: bool) -> Option<CommandId>
     };
     if secondary {
         return secondary_command(key, modifiers.shift);
+    }
+    // Ctrl on a Mac belongs to no command here.
+    if modifiers.control || modifiers.platform {
+        return None;
     }
     if key == "f10" {
         return modifiers.shift.then_some(CommandId::OpenMenu);
@@ -135,7 +139,8 @@ impl EditGameView {
             self.handle_comment_key(event, window, cx);
             return;
         }
-        if self.handle_menu_key(event, window, cx) {
+        // An open menu has the keys to itself.
+        if self.context_menu.is_some() || self.handle_tag_key(event, window, cx) {
             return;
         }
         if control_uses_key(window, event.keystroke.key.as_str()) {
@@ -193,11 +198,15 @@ impl EditGameView {
         cx: &mut Context<Self>,
     ) {
         let selected = self.snapshot.as_ref().map(|item| item.selected);
+        if let Some(event) = command_event(id) {
+            return self.emit_event(event, cx);
+        }
         match id {
             CommandId::Comment => self.start_comment(window, cx),
             CommandId::ShowMoves => self.show_panel(super::GamePanel::Moves, cx),
             CommandId::ShowExplorer => self.show_panel(super::GamePanel::Explorer, cx),
             CommandId::ShowReport => self.show_panel(super::GamePanel::Report, cx),
+            CommandId::ShowInfo => self.show_panel(super::GamePanel::Info, cx),
             CommandId::ReviewGame => {
                 self.show_panel(super::GamePanel::Report, cx);
                 self.emit_event(super::EditGameEvent::ReviewGame, cx);

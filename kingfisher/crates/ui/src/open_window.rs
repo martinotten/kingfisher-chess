@@ -27,6 +27,7 @@ mod navigate_tabs;
 mod navigate_window;
 mod open_activity;
 mod open_files;
+mod open_neighbour;
 mod paste_game;
 mod play_games;
 mod practice_openings;
@@ -67,6 +68,7 @@ use gpui::{
 };
 use kingfisher_app::arrange_tabs::{Page, Pages, TabId, Tabs};
 use kingfisher_app::browse_files::FilesSession;
+use kingfisher_app::edit_game::EditedGame;
 use kingfisher_app::install_engine::InstallEngineFlow;
 use kingfisher_app::remember_window::WindowPlacement;
 use kingfisher_app::restore_session::WriteSession;
@@ -171,6 +173,8 @@ pub struct Workspace {
     reviews: review_game::Reviews,
     practice: practice_openings::PracticeShared,
     explorer: show_explorer::Explorers,
+    /// Whether the moves of all games are hidden, to guess them.
+    moves_hidden: bool,
     /// The side panel each game tab shows.
     panels: HashMap<TabId, GamePanel>,
     activating: HashSet<TabId>,
@@ -195,13 +199,14 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Runs a user route after committing an open comment editor.
+    /// Runs a user route after everything typed became part of the game.
     fn run_route<R>(
         &mut self,
         cx: &mut Context<Self>,
         route: impl FnOnce(&mut Self, &mut Context<Self>) -> R,
     ) -> R {
         self.finish_active_comment(cx);
+        self.finish_active_tags(cx);
         route(self, cx)
     }
 
@@ -226,6 +231,20 @@ impl Workspace {
         if snapshot.is_some() {
             view.update(cx, |view, cx| view.reload(cx));
             self.focus_active(cx);
+        }
+    }
+
+    fn finish_active_tags(&mut self, cx: &mut Context<Self>) {
+        let Some((tab_id, view)) = self.active.view.clone() else {
+            return;
+        };
+        let edits = view.update(cx, |view, cx| view.take_pending_tags(cx));
+        if edits.is_empty() {
+            return;
+        }
+        let mut change = |game: &mut EditedGame| drop(game.apply_all(edits.clone()));
+        if self.apply_game_update(tab_id, &mut change, cx).is_some() {
+            view.update(cx, |view, cx| view.reload(cx));
         }
     }
 

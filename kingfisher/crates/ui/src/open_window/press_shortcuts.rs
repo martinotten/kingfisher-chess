@@ -30,6 +30,10 @@ pub(super) fn window_shortcuts(language: Language, is_mac: bool) -> Vec<Shortcut
         (tr!(language, "settings.keys.next_tab"), "Tab"),
         (tr!(language, "settings.keys.previous_tab"), "Shift+Tab"),
     ];
+    let rename = Shortcut {
+        name: tr!(language, "settings.keys.rename_tab"),
+        key: "F2".to_owned(),
+    };
     let named = named.map(|(name, key)| Shortcut {
         name,
         key: shortcut_text(language, is_mac, key),
@@ -42,6 +46,7 @@ pub(super) fn window_shortcuts(language: Language, is_mac: bool) -> Vec<Shortcut
     section_shortcuts(language, is_mac)
         .chain(named)
         .chain(cycling)
+        .chain([rename])
         .collect()
 }
 
@@ -91,6 +96,10 @@ impl Workspace {
         if cycles_tabs(key, modifiers) {
             self.show_tabs(cx);
             self.cycle_tab(modifiers.shift, cx);
+            return true;
+        }
+        if key == "f2" && !modifiers.modified() && self.tabs_shown() {
+            self.rename_active_tab(cx);
             return true;
         }
         let primary = modifiers.secondary(cx);

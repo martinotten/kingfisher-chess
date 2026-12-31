@@ -633,7 +633,11 @@ async fn find_games_filter_cycles_clear_chips_and_helper_formatting(cx: &mut Tes
     });
     assert_eq!(last_query(&fixture).filter.result, Some(Outcome::WhiteWins));
 
+    let chosen = last_query(&fixture);
+    replace_request(&fixture, visual, chosen);
     write_filter(&fixture, visual, FilterField::Player, "Magnus");
+    // A further condition keeps the chosen result.
+    assert_eq!(last_query(&fixture).filter.result, Some(Outcome::WhiteWins));
     for expected in [
         PlayerColour::White,
         PlayerColour::Black,

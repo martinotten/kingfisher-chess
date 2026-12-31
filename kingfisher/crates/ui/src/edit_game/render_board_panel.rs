@@ -1,14 +1,14 @@
 //! Root layout, bounds probe and board column of the game editor.
 
 use gpui::{
-    Context, Div, IntoElement, Pixels, Role, Stateful, WeakEntity, Window, canvas, div, prelude::*,
-    px,
+    AnyView, Context, Div, IntoElement, Pixels, Role, Stateful, WeakEntity, Window, canvas, div,
+    prelude::*, px,
 };
 use shakmaty::Color;
 
 use super::{EditGameView, GameSnapshot, PendingScroll};
 use crate::apply_theme::Theme;
-use crate::draw_board::Orientation as BoardOrientation;
+use crate::draw_board::{BoardDisplay, Orientation as BoardOrientation};
 use crate::translate_text::{Language, tr};
 use kingfisher_app::edit_game::Orientation;
 
@@ -65,6 +65,8 @@ impl EditGameView {
         let height = own.map_or(f32::from(viewport.height), |bounds| {
             f32::from(bounds.size.height)
         });
+        self.follow_board_display(cx);
+        self.sync_tag_fields(window, cx);
         let staged = self.stage_layout(width, height, cx);
         let Some(snapshot) = self.snapshot.clone() else {
             return div().id("edit-game-missing");
@@ -97,13 +99,30 @@ impl EditGameView {
                     .p(px(theme.spacing.lg))
                     .child(content),
             )
-            .children(self.render_context_menu(cx))
+            .children(self.context_menu.as_ref().map(|menu| menu.view.clone()))
+    }
+
+    fn shown_eval_bar(&self) -> Option<&AnyView> {
+        self.eval_bar.as_ref().filter(|_| self.evaluation_shown)
+    }
+
+    /// Shows or hides the evaluation when the setting changed.
+    fn follow_board_display(&mut self, cx: &mut Context<Self>) {
+        let shown = BoardDisplay::current(cx).evaluation;
+        if self.evaluation_shown != shown {
+            self.evaluation_shown = shown;
+            self.sync_board(cx);
+        }
     }
 
     fn stage_layout(&mut self, width: f32, height: f32, cx: &mut Context<Self>) -> BoardLayout {
         let theme = Theme::current(cx);
         let stacked = width < STACK_BREAKPOINT;
-        let eval_space = if self.eval_bar.is_some() { 48.0 } else { 0.0 };
+        let eval_space = if self.shown_eval_bar().is_some() {
+            48.0
+        } else {
+            0.0
+        };
         let layout = BoardLayout {
             width,
             height,
@@ -189,7 +208,11 @@ impl EditGameView {
             kingfisher_app::edit_game::Orientation::White => (Color::Black, Color::White),
             kingfisher_app::edit_game::Orientation::Black => (Color::White, Color::Black),
         };
-        let eval_width = if self.eval_bar.is_some() { 48.0 } else { 0.0 };
+        let eval_width = if self.shown_eval_bar().is_some() {
+            48.0
+        } else {
+            0.0
+        };
         div()
             .id("edit-game-board-column")
             .debug_selector(|| "edit-game-board-column".to_owned())
@@ -209,7 +232,7 @@ impl EditGameView {
             .flex_row()
             .items_start()
             .gap(px(theme.spacing.sm));
-        if let Some(eval_bar) = &self.eval_bar {
+        if let Some(eval_bar) = self.shown_eval_bar() {
             return board
                 .child(div().h(px(self.board_side)).flex().child(eval_bar.clone()))
                 .child(self.board.clone());
@@ -242,18 +265,6 @@ impl EditGameView {
         .absolute()
         .inset_0()
         .size_full()
-    }
-
-    pub(crate) fn local_point(&self, window_point: gpui::Point<Pixels>) -> (f32, f32) {
-        let origin = self
-            .bounds
-            .borrow()
-            .map(|bounds| (bounds.origin.x, bounds.origin.y))
-            .unwrap_or_default();
-        (
-            f32::from(window_point.x - origin.0),
-            f32::from(window_point.y - origin.1),
-        )
     }
 }
 

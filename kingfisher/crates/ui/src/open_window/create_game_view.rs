@@ -48,10 +48,12 @@ impl Workspace {
             .get(&tab_id)
             .copied()
             .unwrap_or(GamePanel::Moves);
+        let hidden = self.moves_hidden;
         view.update(cx, |view, cx| {
             view.set_explorer_panel(explorer.into(), cx);
             view.set_report_panel(report.into(), cx);
             view.show_panel(panel, cx);
+            view.hide_moves(hidden, cx);
         });
         self.active.view = Some((tab_id, view));
     }

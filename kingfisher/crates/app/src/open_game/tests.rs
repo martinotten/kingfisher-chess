@@ -7,7 +7,9 @@ use kingfisher_domain::game_tree::Outcome;
 use kingfisher_domain::parse_pgn::{ParseNoteKind, split_games};
 
 use super::*;
-use crate::locate_game::{FileStamp, GameKey, GameSummary, LineEnding, OpenedFile, TextEncoding};
+use crate::locate_game::{
+    FilePlace, FileStamp, GameKey, GameSummary, LineEnding, OpenedFile, TextEncoding,
+};
 use crate::remember_choice::{ChoiceStore, MemoryStore};
 
 fn stamp(seed: u8) -> FileStamp {
@@ -501,4 +503,70 @@ fn remember_recent_paths_follow_file_and_folder_renames() {
             PathBuf::from("/games/library/a.pgn"),
         ]
     );
+}
+
+fn step(reader: &FakeReader, place: &FilePlace, neighbour: Neighbour) -> Option<String> {
+    let opened = open_neighbour(reader, place, neighbour).unwrap()?;
+    assert_eq!(opened.place.index, opened.index);
+    let white = opened.tree.tags().iter().find(|tag| tag.name == "White");
+    white.map(|tag| tag.value.clone())
+}
+
+fn named_games(names: &[&str]) -> Vec<u8> {
+    let games = names
+        .iter()
+        .map(|name| format!("[White \"{name}\"]\n\n1. e4 *\n\n"));
+    games.collect::<String>().into_bytes()
+}
+
+#[test]
+fn neighbours_follow_the_order_of_the_file_and_end_at_its_edges() {
+    let reader = FakeReader::new();
+    reader.insert("a.pgn", named_games(&["Anna", "Ben", "Cleo"]), stamp(1));
+    let file = open_file(&reader, Path::new("a.pgn")).unwrap();
+    let middle = file.place(1).unwrap();
+    assert_eq!(step(&reader, &middle, Neighbour::Previous).unwrap(), "Anna");
+    assert_eq!(step(&reader, &middle, Neighbour::Next).unwrap(), "Cleo");
+    assert_eq!(
+        step(&reader, &file.place(0).unwrap(), Neighbour::Previous),
+        None
+    );
+    assert_eq!(
+        step(&reader, &file.place(2).unwrap(), Neighbour::Next),
+        None
+    );
+}
+
+#[test]
+fn neighbours_are_counted_from_where_the_game_is_now() {
+    let reader = FakeReader::new();
+    reader.insert("a.pgn", named_games(&["Anna", "Ben", "Cleo"]), stamp(1));
+    let place = open_file(&reader, Path::new("a.pgn"))
+        .unwrap()
+        .place(1)
+        .unwrap();
+    // Another program put two games before the opened one.
+    let names = ["New", "Newer", "Anna", "Ben", "Cleo"];
+    reader.insert("a.pgn", named_games(&names), stamp(2));
+    assert_eq!(step(&reader, &place, Neighbour::Next).unwrap(), "Cleo");
+    // The opened game was changed elsewhere: its old number still counts.
+    reader.insert("a.pgn", named_games(&["Anna", "Benno", "Cleo"]), stamp(3));
+    assert_eq!(step(&reader, &place, Neighbour::Next).unwrap(), "Cleo");
+    // The file became shorter than the old number.
+    reader.insert("a.pgn", named_games(&["Zoe"]), stamp(4));
+    assert_eq!(step(&reader, &place, Neighbour::Previous), None);
+    assert_eq!(step(&reader, &place, Neighbour::Next), None);
+}
+
+#[test]
+fn a_missing_file_has_no_neighbours_but_a_reason() {
+    let reader = FakeReader::new();
+    reader.insert("a.pgn", named_games(&["Anna", "Ben"]), stamp(1));
+    let place = open_file(&reader, Path::new("a.pgn"))
+        .unwrap()
+        .place(0)
+        .unwrap();
+    reader.insert_error("a.pgn", ErrorKind::NotFound);
+    let result = open_neighbour(&reader, &place, Neighbour::Next);
+    assert!(matches!(result, Err(OpenGameError::NotFound(_))));
 }

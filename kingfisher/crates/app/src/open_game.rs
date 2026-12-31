@@ -8,6 +8,7 @@
 
 mod error;
 mod open_file;
+mod open_neighbour;
 mod parse_launch;
 mod port;
 mod remember_recent;
@@ -16,6 +17,7 @@ mod tests;
 
 pub use error::OpenGameError;
 pub use open_file::open_file;
+pub use open_neighbour::{Neighbour, open_neighbour};
 pub use parse_launch::{
     CommandLine, filter_dropped, parse_command_line, parse_command_line_for, parse_file_url_for,
 };

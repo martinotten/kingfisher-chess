@@ -86,12 +86,17 @@ pub(super) fn command_enabled(id: CommandId, snapshot: Option<&GameSnapshot>) ->
         CommandId::ClearShapes => tree
             .node(selected)
             .is_some_and(|node| !node_shape_list(node).is_empty()),
+        CommandId::PreviousGame | CommandId::NextGame => snapshot.file_game.is_some(),
         CommandId::CopyPgn
         | CommandId::CopyFen
         | CommandId::OpenMenu
         | CommandId::ShowMoves
         | CommandId::ShowExplorer
         | CommandId::ShowReport
-        | CommandId::ReviewGame => true,
+        | CommandId::ShowInfo
+        | CommandId::ReviewGame
+        | CommandId::ToggleEvaluation
+        | CommandId::ToggleEngines
+        | CommandId::ToggleMoves => true,
     }
 }

@@ -5,16 +5,20 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Div, FocusHandle, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
-    Pixels, Render, Role, ScrollHandle, SharedString, Stateful, Window, canvas, div, prelude::*,
-    px,
+    App, Bounds, ClickEvent, Context, Div, FocusHandle, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
+    Window, canvas, div, prelude::*, px,
 };
 use kingfisher_app::arrange_tabs::{TabId, TabTitle};
 
 mod name_tabs;
+mod open_tab_menu;
+mod rename_tab;
 mod render_tab_mark;
 
 pub(crate) use self::name_tabs::title_label;
+use self::open_tab_menu::TabMenu;
+pub use self::rename_tab::{RenameEvent, RenameTabView};
 use self::render_tab_mark::tab_mark;
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::translate_text::{Language, tr};
@@ -33,6 +37,8 @@ pub struct TabBarItem {
     pub unsaved: bool,
     /// Whether the tab's file needs attention.
     pub issue: bool,
+    /// Whether the tab can be duplicated.
+    pub can_copy: bool,
 }
 
 /// The visible state of the tab bar.
@@ -53,6 +59,12 @@ pub enum TabEvent {
     Activate(TabId),
     /// Close a tab.
     Close(TabId),
+    /// Close all tabs but one.
+    CloseOthers(TabId),
+    /// Give a tab a name.
+    Rename(TabId),
+    /// Open a copy of a tab beside it.
+    Duplicate(TabId),
     /// Move a tab to a zero-based position.
     Reorder(TabId, usize),
     /// Open a new game tab.
@@ -73,6 +85,7 @@ pub struct TabBarView {
     strip_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     tab_bounds: Rc<RefCell<HashMap<TabId, Bounds<Pixels>>>>,
     scroll: ScrollHandle,
+    menu: Option<TabMenu>,
 }
 
 impl TabBarView {
@@ -87,6 +100,7 @@ impl TabBarView {
             strip_bounds: Rc::new(RefCell::new(None)),
             tab_bounds: Rc::new(RefCell::new(HashMap::new())),
             scroll: ScrollHandle::new(),
+            menu: None,
         }
     }
 
@@ -213,7 +227,13 @@ impl TabBarView {
             .role(Role::Tab)
             .aria_label(title_label(Language::current(cx), &item.title))
             .aria_selected(selected)
-            .on_click(cx.listener(move |view, _, _, cx| view.emit(TabEvent::Activate(id), cx)))
+            .on_click(cx.listener(move |view, event, _, cx| view.click_tab(id, event, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    view.open_menu((id, event.position), window, cx);
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, _, _, cx| {
@@ -227,6 +247,14 @@ impl TabBarView {
                     view.emit(TabEvent::Close(id), cx);
                 }),
             )
+    }
+
+    /// One click shows a tab, a second one asks for its name.
+    fn click_tab(&self, id: TabId, event: &ClickEvent, cx: &mut Context<Self>) {
+        self.emit(TabEvent::Activate(id), cx);
+        if event.click_count() == 2 {
+            self.emit(TabEvent::Rename(id), cx);
+        }
     }
 
     fn tab_probe(&self, id: TabId) -> impl IntoElement {
@@ -346,6 +374,7 @@ impl Render for TabBarView {
             .child(strip)
             .child(new_button)
             .child(reopen)
+            .children(self.menu.as_ref().map(|menu| menu.view.clone()))
     }
 }
 

@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::App;
-use kingfisher_app::edit_game::{EditedGame, NotationItem, Orientation};
+use kingfisher_app::edit_game::{EditedGame, GameOrigin, NotationItem, Orientation};
 use kingfisher_domain::edit_tree::Revision;
 use kingfisher_domain::game_tree::{GameTree, Node, NodeId, Step};
 use kingfisher_domain::name_opening::OpeningName;
@@ -19,6 +19,8 @@ pub struct GameSnapshot {
     pub notation: Arc<Vec<NotationItem>>,
     /// Opening of the last named position up to the selected move.
     pub opening: Option<OpeningName>,
+    /// Zero-based number of the game in its PGN file, if it is in one.
+    pub file_game: Option<usize>,
     /// The selected node.
     pub selected: NodeId,
     /// Board orientation.
@@ -40,6 +42,10 @@ impl GameSnapshot {
             tree: Arc::new(game.tree().clone()),
             notation: game.notation(),
             opening: game.opening(),
+            file_game: match game.origin() {
+                GameOrigin::File(place) => Some(place.index),
+                GameOrigin::New | GameOrigin::Database(_) => None,
+            },
             selected: game.selected(),
             orientation: game.orientation(),
             revision: game.revision(),

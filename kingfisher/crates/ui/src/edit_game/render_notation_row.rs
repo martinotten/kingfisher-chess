@@ -207,8 +207,8 @@ impl EditGameView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                    let (x, y) = view.local_point(event.position);
-                    view.open_context_menu(ContextMenuRequest { node, x, y }, window, cx);
+                    let at = event.position;
+                    view.open_context_menu(ContextMenuRequest { node, at }, window, cx);
                 }),
             )
             .child(text)
@@ -255,8 +255,8 @@ impl EditGameView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                    let (x, y) = view.local_point(event.position);
-                    view.open_context_menu(ContextMenuRequest { node, x, y }, window, cx);
+                    let at = event.position;
+                    view.open_context_menu(ContextMenuRequest { node, at }, window, cx);
                 }),
             )
     }

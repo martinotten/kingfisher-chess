@@ -2,6 +2,7 @@
 
 mod arrange_pages;
 mod arrange_paths;
+mod name_tab;
 mod store_tabs;
 #[cfg(test)]
 mod tests;
@@ -10,8 +11,9 @@ use std::collections::HashMap;
 
 use crate::locate_game::WriteOrder;
 pub use arrange_pages::{Page, Pages};
+pub use name_tab::TabTitle;
 use store_tabs::Tab as StoredTab;
-pub use store_tabs::{ActivityKind, PendingGame, Tab, TabContent, TabId, TabTitle};
+pub use store_tabs::{ActivityKind, PendingGame, Tab, TabContent, TabId};
 
 /// Maximum number of closed tabs kept for reopening.
 pub const CLOSED_LIMIT: usize = 20;
@@ -38,6 +40,7 @@ pub enum CloseOutcome {
 
 struct ClosedTab {
     content: TabContent,
+    name: Option<String>,
 }
 
 /// All open tabs with order, active selection and a bounded reopen history.
@@ -77,7 +80,11 @@ impl Tabs {
 
     fn push_tab(&mut self, content: TabContent) -> TabId {
         let id = self.next_id();
-        self.tabs.push(StoredTab { id, content });
+        self.tabs.push(StoredTab {
+            id,
+            content,
+            name: None,
+        });
         self.active = Some(id);
         id
     }
@@ -160,7 +167,12 @@ impl Tabs {
             .position(anchor)
             .ok_or(ArrangeTabsError::UnknownTab(anchor))?;
         let id = self.next_id();
-        self.tabs.insert(position + 1, StoredTab { id, content });
+        let tab = StoredTab {
+            id,
+            content,
+            name: None,
+        };
+        self.tabs.insert(position + 1, tab);
         if activate {
             self.active = Some(id);
         }
@@ -243,6 +255,7 @@ impl Tabs {
     fn remember_closed(&mut self, tab: Tab) {
         self.closed.push(ClosedTab {
             content: tab.content,
+            name: tab.name,
         });
         if self.closed.len() > CLOSED_LIMIT {
             self.closed.remove(0);
@@ -333,9 +346,12 @@ impl Tabs {
     /// Reopens the most recently closed tab with a fresh id as its own tab,
     /// even when a game of the same file is open elsewhere.
     pub fn reopen_closed(&mut self) -> Option<TabId> {
-        self.closed
-            .pop()
-            .map(|closed| self.push_tab(closed.content))
+        let closed = self.closed.pop()?;
+        let id = self.push_tab(closed.content);
+        if let Some(name) = closed.name {
+            self.rename(id, &name);
+        }
+        Some(id)
     }
 
     /// Number of tabs available for reopening.

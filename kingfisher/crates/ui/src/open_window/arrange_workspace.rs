@@ -252,6 +252,12 @@ impl Dialogs {
         }
     }
 
+    /// Drops the tabs still waiting to be closed.
+    pub(super) fn forget_pending_tabs(&mut self) {
+        self.pending_closes
+            .retain(|pending| *pending == PendingClose::Quit);
+    }
+
     pub(super) fn stop_quit_saves(&mut self) {
         self.quit_queue.clear();
         self.quit_running = false;

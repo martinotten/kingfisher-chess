@@ -15,6 +15,8 @@ pub const LEGAL_MOVES_KEY: &str = "draw_board.legal_moves";
 pub const LAST_MOVE_KEY: &str = "draw_board.last_move";
 /// Key of the arrow display switch.
 pub const ARROWS_KEY: &str = "draw_board.arrows";
+/// Key of the evaluation bar and engine arrow switch.
+pub const EVALUATION_KEY: &str = "draw_board.evaluation";
 
 /// How much of a board's move guidance is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +29,8 @@ pub struct BoardDisplay {
     pub last_move: bool,
     /// Draw arrows.
     pub arrows: bool,
+    /// Show the evaluation bar and the arrows of the engines.
+    pub evaluation: bool,
 }
 
 impl Default for BoardDisplay {
@@ -36,6 +40,7 @@ impl Default for BoardDisplay {
             legal_moves: true,
             last_move: true,
             arrows: true,
+            evaluation: true,
         }
     }
 }
@@ -53,6 +58,8 @@ pub enum BoardChange {
     LastMove(bool),
     /// Arrows.
     Arrows(bool),
+    /// Evaluation bar and arrows of the engines.
+    Evaluation(bool),
     /// Back to the defaults.
     Reset,
 }
@@ -77,14 +84,20 @@ impl BoardDisplay {
         let (legal_moves, legal_replaced) = shown(LEGAL_MOVES_KEY, store);
         let (last_move, last_replaced) = shown(LAST_MOVE_KEY, store);
         let (arrows, arrows_replaced) = shown(ARROWS_KEY, store);
+        let (evaluation, evaluation_replaced) = shown(EVALUATION_KEY, store);
         (
             Self {
                 coordinates,
                 legal_moves,
                 last_move,
                 arrows,
+                evaluation,
             },
-            coordinates_replaced || legal_replaced || last_replaced || arrows_replaced,
+            coordinates_replaced
+                || legal_replaced
+                || last_replaced
+                || arrows_replaced
+                || evaluation_replaced,
         )
     }
 
@@ -97,7 +110,8 @@ impl BoardDisplay {
         Stored::new(COORDINATES_KEY, |_: &Coordinates| true).write(store, &self.coordinates)?;
         save_shown(LEGAL_MOVES_KEY, store, self.legal_moves)?;
         save_shown(LAST_MOVE_KEY, store, self.last_move)?;
-        save_shown(ARROWS_KEY, store, self.arrows)
+        save_shown(ARROWS_KEY, store, self.arrows)?;
+        save_shown(EVALUATION_KEY, store, self.evaluation)
     }
 
     /// Makes all boards use these settings.
@@ -118,6 +132,7 @@ impl BoardDisplay {
             BoardChange::LegalMoves(on) => self.legal_moves = on,
             BoardChange::LastMove(on) => self.last_move = on,
             BoardChange::Arrows(on) => self.arrows = on,
+            BoardChange::Evaluation(on) => self.evaluation = on,
             BoardChange::Reset => self = Self::default(),
         }
         self
@@ -153,6 +168,12 @@ impl BoardDisplay {
                 tr!(language, "settings.arrows"),
                 tr!(language, "settings.arrows.description"),
                 toggle(self.arrows, BoardChange::Arrows),
+            ),
+            Row::new(
+                "evaluation",
+                tr!(language, "settings.evaluation"),
+                tr!(language, "settings.evaluation.description"),
+                toggle(self.evaluation, BoardChange::Evaluation),
             ),
         ]
     }
@@ -201,12 +222,14 @@ mod tests {
             legal_moves: false,
             last_move: false,
             arrows: false,
+            evaluation: false,
         };
         custom.save(&store).unwrap();
         assert_eq!(store.read(COORDINATES_KEY).as_deref(), Some("\"outside\""));
         assert_eq!(store.read(LEGAL_MOVES_KEY).as_deref(), Some("false"));
         assert_eq!(store.read(LAST_MOVE_KEY).as_deref(), Some("false"));
         assert_eq!(store.read(ARROWS_KEY).as_deref(), Some("false"));
+        assert_eq!(store.read(EVALUATION_KEY).as_deref(), Some("false"));
         let (loaded, replaced) = BoardDisplay::load(&store);
         assert!(!replaced);
         assert_eq!(loaded, custom);
@@ -235,6 +258,7 @@ mod tests {
                 legal_moves: false,
                 last_move: false,
                 arrows: false,
+                evaluation: false,
             };
             custom.apply(cx);
             assert_eq!(BoardDisplay::current(cx), custom);

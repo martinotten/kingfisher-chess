@@ -3,9 +3,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, FocusHandle, Focusable, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Role,
-    SharedString, Window, div, prelude::*, px,
+    App, Bounds, Context, CursorStyle, FocusHandle, Focusable, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Role, SharedString,
+    Window, div, prelude::*, px,
 };
 
 use super::edit_field::TextEditor;
@@ -104,6 +104,12 @@ impl TextInputView {
         cx.notify();
     }
 
+    /// Selects the whole text, so typing replaces it.
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.editor.select_all();
+        cx.notify();
+    }
+
     /// Moves keyboard focus to the field.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus_handle, cx);
@@ -163,55 +169,6 @@ impl TextInputView {
     pub(super) fn after_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify();
-    }
-
-    fn undo_or_redo(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let changed = if redo {
-            self.editor.redo()
-        } else {
-            self.editor.undo()
-        };
-        self.after_edit(changed, window, cx);
-        true
-    }
-
-    pub(super) fn handle_shortcut(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        match event.keystroke.key.as_str() {
-            "a" => {
-                self.editor.select_all();
-                self.after_selection(window, cx);
-                true
-            }
-            "c" => {
-                if let Some(text) = self.editor.copy() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                }
-                true
-            }
-            "x" => {
-                if let Some(text) = self.editor.cut() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    self.after_edit(true, window, cx);
-                }
-                true
-            }
-            "v" => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    let changed = self.editor.paste(&text);
-                    self.after_edit(changed, window, cx);
-                }
-                true
-            }
-            "z" if event.keystroke.modifiers.shift => self.undo_or_redo(true, window, cx),
-            "z" => self.undo_or_redo(false, window, cx),
-            "y" => self.undo_or_redo(true, window, cx),
-            _ => false,
-        }
     }
 
     pub(super) fn handle_movement(

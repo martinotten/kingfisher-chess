@@ -30,6 +30,9 @@ pub(super) struct StoredFile {
     pub(super) version: u64,
     pub(super) tabs: Vec<StoredContent>,
     pub(super) active: usize,
+    /// Names the user gave, in the order of the tabs; short when none follow.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) names: Vec<Option<String>>,
 }
 
 /// Result of checking the version and parsing a session file.
@@ -77,6 +80,7 @@ pub(super) fn empty_file() -> StoredFile {
         version: super::error::SESSION_VERSION,
         tabs: vec![StoredContent::Start],
         active: 0,
+        names: Vec::new(),
     }
 }
 

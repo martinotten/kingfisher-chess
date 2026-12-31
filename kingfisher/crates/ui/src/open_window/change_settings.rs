@@ -13,7 +13,7 @@ use super::start_workspace::defer_update;
 use super::{Page, Services, Workspace};
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::browse_files::FolderChange;
-use crate::draw_board::BoardDisplay;
+use crate::draw_board::{BoardChange, BoardDisplay};
 use crate::play_sound::SoundChange;
 use crate::show_settings::{SettingChange, SettingValues, ShowSettingsView, collect_sections};
 use crate::translate_text::{Language, LanguageSetting, tr};
@@ -143,6 +143,12 @@ impl Workspace {
         self.settings
             .view
             .update(cx, |view, cx| view.show(sections, cx));
+    }
+
+    /// Shows or hides the evaluation bar and the arrows of the engines.
+    pub(super) fn toggle_evaluation(&mut self, cx: &mut Context<Self>) {
+        let shown = self.settings.board.evaluation;
+        self.change_setting(SettingChange::Board(BoardChange::Evaluation(!shown)), cx);
     }
 
     fn change_setting(&mut self, change: SettingChange, cx: &mut Context<Self>) {

@@ -9,6 +9,7 @@ use crate::translate_text::{Language, tr, tr_args};
 /// The visible name of a tab.
 pub(crate) fn title_label(language: Language, title: &TabTitle) -> String {
     match title {
+        TabTitle::Named(name) => name.clone(),
         TabTitle::Start => tr!(language, "tabs.start").to_owned(),
         TabTitle::NewGame => tr!(language, "tabs.new_game").to_owned(),
         TabTitle::Activity(ActivityKind::PlayEngine) => {
@@ -69,6 +70,10 @@ mod tests {
     #[test]
     fn title_label_names_every_tab_kind() {
         assert_eq!(title_label(Language::English, &TabTitle::Start), "Start");
+        assert_eq!(
+            title_label(Language::German, &TabTitle::Named("Najdorf".into())),
+            "Najdorf"
+        );
         assert_eq!(
             title_label(
                 Language::English,

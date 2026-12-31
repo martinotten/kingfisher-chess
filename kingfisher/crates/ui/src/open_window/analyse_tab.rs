@@ -165,6 +165,23 @@ impl Workspace {
         }
     }
 
+    /// Pauses all engines when one is thinking, otherwise starts them all.
+    pub(super) fn toggle_engines(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
+        let Some(active) = &self.active.analysis else {
+            return;
+        };
+        let control = Rc::clone(&active.control);
+        let engines = control.snapshot().engines;
+        let enabled = !engines.iter().any(|engine| engine.enabled);
+        for engine in engines {
+            if let Err(error) = control.set_engine_enabled(&engine.id, enabled) {
+                self.report_analysis_error(&error, cx);
+                break;
+            }
+        }
+        self.refresh_analysis(tab_id, cx);
+    }
+
     pub(super) fn refresh_analysis(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
         let Some(active) = self.active.analysis.as_ref() else {
             return;

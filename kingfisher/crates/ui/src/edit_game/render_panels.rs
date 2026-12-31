@@ -15,11 +15,13 @@ pub enum GamePanel {
     Explorer,
     /// Engine review of the whole game.
     Report,
+    /// Players, event, date, result and other facts about the game.
+    Info,
 }
 
 impl GamePanel {
     /// All panel tabs in display order.
-    pub const ALL: [Self; 3] = [Self::Moves, Self::Explorer, Self::Report];
+    pub const ALL: [Self; 4] = [Self::Moves, Self::Explorer, Self::Report, Self::Info];
 
     /// Translated panel tab name.
     pub fn title(self, language: Language) -> &'static str {
@@ -27,6 +29,7 @@ impl GamePanel {
             Self::Moves => tr!(language, "edit.panel.moves"),
             Self::Explorer => tr!(language, "edit.panel.explorer"),
             Self::Report => tr!(language, "edit.panel.report"),
+            Self::Info => tr!(language, "edit.panel.info"),
         }
     }
 
@@ -36,6 +39,7 @@ impl GamePanel {
             Self::Moves => "a",
             Self::Explorer => "b",
             Self::Report => "r",
+            Self::Info => "i",
         }
     }
 
@@ -45,6 +49,7 @@ impl GamePanel {
             Self::Moves => "moves",
             Self::Explorer => "explorer",
             Self::Report => "report",
+            Self::Info => "info",
         }
     }
 
@@ -155,6 +160,12 @@ impl EditGameView {
             self.panel = panel;
             self.emit_event(super::EditGameEvent::PanelChanged(panel), cx);
         }
+        cx.notify();
+    }
+
+    /// Hides the moves behind a note, or shows them again.
+    pub fn hide_moves(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        self.moves_hidden = hidden;
         cx.notify();
     }
 

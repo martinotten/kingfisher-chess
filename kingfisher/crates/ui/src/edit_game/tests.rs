@@ -14,9 +14,10 @@ use shakmaty::Square;
 use shakmaty::san::SanPlus;
 
 use super::build_notation_rows::RowKind;
+use super::render_context_menu::ContextMenuRequest;
 use super::{
-    Command, CommandId, ContextMenuRequest, EditGameEvent, EditGameView, GameAccess, GameSnapshot,
-    PendingScroll, board_orientation,
+    Command, CommandId, EditGameEvent, EditGameView, GameAccess, GameSnapshot, PendingScroll,
+    board_orientation,
 };
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::draw_board::{BoardGeometry, Orientation as BoardOrientation, ShapeColor};
@@ -24,6 +25,7 @@ use crate::enter_move::{Intent, Premove};
 use crate::translate_text::Language;
 
 mod copy_game;
+mod enter_tags;
 
 const GAME: &str = r#"[Event "Test"]
 [White "Garry Kasparov"]
@@ -1126,8 +1128,7 @@ async fn the_move_menu_stays_inside_the_window_wherever_it_opens(cx: &mut TestAp
         fixture.view.update_in(visual, |view, window, cx| {
             let request = ContextMenuRequest {
                 node: view.snapshot.as_ref().expect("game").selected,
-                x: f32::from(corner.x),
-                y: f32::from(corner.y),
+                at: corner,
             };
             view.open_context_menu(request, window, cx);
         });
@@ -1178,20 +1179,6 @@ async fn context_menu_mouse_promotes_comments_and_closes_outside(cx: &mut TestAp
     right_click_row(visual, e4_row);
     visual.simulate_mouse_down(outside, MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(outside, MouseButton::Right, Modifiers::none());
-    assert!(visual.debug_bounds("edit-context-menu").is_none());
-}
-
-#[gpui::test]
-async fn context_menu_defensive_actions_are_noops_without_a_menu(cx: &mut TestAppContext) {
-    let (fixture, visual) = open(cx, GAME);
-    visual.update(|window, cx| {
-        fixture.view.update(cx, |view, cx| {
-            view.step_menu(1, cx);
-            view.activate_menu_item(99, window, cx);
-            view.activate_menu_item(0, window, cx);
-            view.activate_active_menu_item(window, cx);
-        });
-    });
     assert!(visual.debug_bounds("edit-context-menu").is_none());
 }
 
@@ -2201,20 +2188,6 @@ async fn keep_selected_offset_scrolls_the_selected_row_to_the_requested_offset(
         .read_with(visual, |view, _| view.visible_selected_offset(selected))
         .expect("selected row is visible after preserving offset");
     assert!(f32::from(offset).abs() < 1.0, "selected offset {offset:?}");
-}
-
-#[gpui::test]
-async fn local_point_subtracts_the_view_origin(cx: &mut TestAppContext) {
-    let (fixture, visual) = open(cx, GAME);
-    fixture.view.update(visual, |view, _| {
-        *view.bounds.borrow_mut() = Some(gpui::Bounds {
-            origin: gpui::point(px(50.0), px(70.0)),
-            size: size(px(400.0), px(300.0)),
-        });
-        let (x, y) = view.local_point(gpui::point(px(62.0), px(77.0)));
-        assert!((x - 12.0).abs() < 0.001, "x {x}");
-        assert!((y - 7.0).abs() < 0.001, "y {y}");
-    });
 }
 
 #[gpui::test]

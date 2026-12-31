@@ -5,6 +5,7 @@ use kingfisher_app::analyse_position::PositionPath;
 use kingfisher_app::arrange_tabs::{Page, TabContent, TabId};
 use kingfisher_app::edit_game::{EditedGame, GameOrigin};
 use kingfisher_app::locate_game::OpenedGame;
+use kingfisher_app::open_game::Neighbour;
 use kingfisher_app::play_sound::SoundChoice;
 use kingfisher_app::restore_session::{apply_activation, apply_check, take_activation, take_check};
 use shakmaty::{EnPassantMode, fen::Fen};
@@ -171,8 +172,21 @@ impl Workspace {
             }
             EditGameEvent::MovePlayed { san } => self.play_sound(SoundChoice::for_move(&san)),
             EditGameEvent::ReviewGame => self.start_review(tab_id, cx),
+            EditGameEvent::ToggleEvaluation => self.toggle_evaluation(cx),
+            EditGameEvent::ToggleEngines => self.toggle_engines(tab_id, cx),
+            EditGameEvent::ToggleMoves => self.toggle_moves(cx),
+            EditGameEvent::PreviousGame => self.open_neighbour(tab_id, Neighbour::Previous, cx),
+            EditGameEvent::NextGame => self.open_neighbour(tab_id, Neighbour::Next, cx),
             EditGameEvent::PlayFromHere => self.play_from_game(tab_id, cx),
             EditGameEvent::SetUpPosition => self.set_up_in_game(tab_id, cx),
+        }
+    }
+
+    fn toggle_moves(&mut self, cx: &mut Context<Self>) {
+        self.moves_hidden = !self.moves_hidden;
+        let hidden = self.moves_hidden;
+        if let Some((_, view)) = &self.active.view {
+            view.update(cx, |view, cx| view.hide_moves(hidden, cx));
         }
     }
 

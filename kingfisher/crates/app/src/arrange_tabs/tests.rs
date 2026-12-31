@@ -11,7 +11,7 @@ use kingfisher_domain::parse_pgn::parse_game;
 
 use super::*;
 use crate::edit_game::{DatabasePlace, EditedGame, GameOrigin, Orientation};
-use crate::locate_game::{FilePlace, FileStamp, GameKey, SavedUpdate, WriteOrder};
+use crate::locate_game::{FilePlace, FileStamp, GameKey, SavedUpdate, TabIssue, WriteOrder};
 
 struct Fixture {
     tabs: Tabs,
@@ -1045,4 +1045,76 @@ fn a_game_without_a_file_is_named_after_both_players() {
         both,
         TabTitle::Players(["Carlsen".to_owned(), "Nakamura".to_owned()])
     );
+}
+
+#[test]
+fn a_named_tab_keeps_its_name_when_closed_and_reopened_and_loses_it_when_emptied() {
+    let mut tabs = Tabs::new();
+    let id = tabs.open_new(file_game("games.pgn", 0));
+    assert!(tabs.rename(id, "  My repertoire "));
+    assert!(!tabs.rename(id, "My repertoire"));
+    let named = TabTitle::Named("My repertoire".into());
+    assert_eq!(tabs.tab(id).unwrap().title(), named);
+    assert_eq!(tabs.tab(id).unwrap().name(), Some("My repertoire"));
+    tabs.close(id).unwrap();
+    let id = tabs.reopen_closed().unwrap();
+    assert_eq!(tabs.tab(id).unwrap().title(), named);
+    assert!(tabs.rename(id, " "));
+    assert_eq!(tabs.tab(id).unwrap().name(), None);
+    assert!(matches!(
+        tabs.tab(id).unwrap().title(),
+        TabTitle::File { .. }
+    ));
+    assert!(!tabs.rename(ghost_id(), "Nobody"));
+}
+
+#[test]
+fn a_duplicated_game_stands_beside_the_original_and_has_no_file() {
+    let mut tabs = Tabs::new();
+    let id = tabs.open_new(file_game("games.pgn", 0));
+    let last = tabs.open_new(TabContent::Start);
+    let game = tabs
+        .tab_mut(id)
+        .unwrap()
+        .content_mut()
+        .as_game_mut()
+        .unwrap();
+    game.flip();
+    game.go_to_path(&[0]);
+    game.set_tag("White", "Anna").unwrap();
+    let copy = tabs.duplicate(id).unwrap();
+    assert_eq!(tabs.active(), Some(copy));
+    let order: Vec<_> = tabs.tabs().iter().skip(1).map(Tab::id).collect();
+    assert_eq!(order, [id, copy, last]);
+    let original = tabs.tab(id).unwrap().content().as_game().unwrap();
+    let copied = tabs.tab(copy).unwrap().content().as_game().unwrap();
+    assert_eq!(copied.tree(), original.tree());
+    assert_eq!(copied.orientation(), Orientation::Black);
+    assert_eq!(copied.selected_path(), [0]);
+    assert_eq!(*copied.origin(), GameOrigin::New);
+    assert!(!copied.is_unsaved());
+}
+
+#[test]
+fn restored_games_and_start_pages_can_be_duplicated_but_activities_cannot() {
+    let mut tabs = Tabs::new();
+    let id = tabs.open_new(pending("games.pgn", 3, true));
+    let content = tabs.tab_mut(id).unwrap().content_mut();
+    content.set_file_issue(Some(TabIssue::FileMissing {
+        path: "games.pgn".into(),
+    }));
+    let copy = tabs.duplicate(id).unwrap();
+    let copied = tabs.tab(copy).unwrap().content().as_pending().unwrap();
+    assert_eq!(copied.origin, GameOrigin::New);
+    assert!(!tabs.tab(copy).unwrap().needs_decision());
+    assert_eq!(
+        (copied.pgn.as_str(), &copied.selected),
+        ("1. e4 *", &vec![0])
+    );
+    let start = tabs.open_new(TabContent::Start);
+    let copy = tabs.duplicate(start).unwrap();
+    assert_eq!(tabs.tab(copy).unwrap().title(), TabTitle::Start);
+    let activity = tabs.open_new(TabContent::Activity(ActivityKind::PlayEngine));
+    assert_eq!(tabs.duplicate(activity), None);
+    assert_eq!(tabs.duplicate(ghost_id()), None);
 }

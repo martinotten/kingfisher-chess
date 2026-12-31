@@ -22,7 +22,12 @@ enum MetaStatus {
     Unreadable,
 }
 
-enum RestoredTab {
+struct RestoredTab {
+    content: RestoredContent,
+    name: Option<String>,
+}
+
+enum RestoredContent {
     Start,
     Pending(Box<PendingGame>),
     Activity(ActivityKind),
@@ -43,7 +48,7 @@ pub struct RestoredTabs {
 /// file that must be moved aside cannot be renamed.
 pub fn restore(port: &dyn SessionFilePort) -> Result<RestoredTabs, RestoreSessionError> {
     let (stored, notice) = load_file(port)?;
-    let (tabs, active) = build_tabs(stored.tabs, stored.active, port);
+    let (tabs, active) = build_tabs(stored, port);
     Ok(RestoredTabs {
         tabs,
         active,
@@ -115,9 +120,9 @@ fn restore_content(
     content: StoredContent,
     cache: &mut HashMap<PathBuf, Result<Option<FileMeta>, ()>>,
     port: &dyn SessionFilePort,
-) -> Option<RestoredTab> {
+) -> Option<RestoredContent> {
     match content {
-        StoredContent::Start => Some(RestoredTab::Start),
+        StoredContent::Start => Some(RestoredContent::Start),
         StoredContent::Game {
             pgn,
             origin,
@@ -126,7 +131,7 @@ fn restore_content(
             unsaved,
         } => {
             let issue = check_origin_meta(&origin, cache, port);
-            Some(RestoredTab::Pending(Box::new(PendingGame {
+            Some(RestoredContent::Pending(Box::new(PendingGame {
                 pgn,
                 origin,
                 orientation,
@@ -141,7 +146,7 @@ fn restore_content(
             pgn,
             orientation,
         } => match pgn {
-            Some(pgn) => Some(RestoredTab::Pending(Box::new(PendingGame {
+            Some(pgn) => Some(RestoredContent::Pending(Box::new(PendingGame {
                 pgn,
                 origin: GameOrigin::New,
                 orientation,
@@ -150,31 +155,33 @@ fn restore_content(
                 select_end: true,
                 issue: None,
             }))),
-            None => ActivityKind::from_key(&kind).map(RestoredTab::Activity),
+            None => ActivityKind::from_key(&kind).map(RestoredContent::Activity),
         },
     }
 }
 
-fn build_tabs(
-    tabs: Vec<StoredContent>,
-    active_index: usize,
-    port: &dyn SessionFilePort,
-) -> (Vec<RestoredTab>, usize) {
+fn build_tabs(stored: StoredFile, port: &dyn SessionFilePort) -> (Vec<RestoredTab>, usize) {
     let mut cache: HashMap<PathBuf, Result<Option<FileMeta>, ()>> = HashMap::new();
+    let active_index = stored.active;
+    let mut names = stored.names.into_iter();
     let mut restored = Vec::new();
     let mut active = 0usize;
     let mut active_kept = false;
-    for (index, content) in tabs.into_iter().enumerate() {
-        if let Some(tab) = restore_content(content, &mut cache, port) {
+    for (index, content) in stored.tabs.into_iter().enumerate() {
+        let name = names.next().flatten();
+        if let Some(content) = restore_content(content, &mut cache, port) {
             if index == active_index {
                 active = restored.len();
                 active_kept = true;
             }
-            restored.push(tab);
+            restored.push(RestoredTab { content, name });
         }
     }
     if restored.is_empty() {
-        restored.push(RestoredTab::Start);
+        restored.push(RestoredTab {
+            content: RestoredContent::Start,
+            name: None,
+        });
     }
     if !active_kept {
         active = active_index.min(restored.len().saturating_sub(1));
@@ -183,10 +190,13 @@ fn build_tabs(
 }
 
 fn title_for(tab: &RestoredTab) -> TabTitle {
-    match tab {
-        RestoredTab::Start => TabTitle::Start,
-        RestoredTab::Pending(pending) => pending.title(),
-        RestoredTab::Activity(kind) => TabTitle::Activity(*kind),
+    if let Some(name) = &tab.name {
+        return TabTitle::Named(name.clone());
+    }
+    match &tab.content {
+        RestoredContent::Start => TabTitle::Start,
+        RestoredContent::Pending(pending) => pending.title(),
+        RestoredContent::Activity(kind) => TabTitle::Activity(*kind),
     }
 }
 
@@ -206,22 +216,22 @@ impl RestoredTabs {
         self.tabs
             .iter()
             .enumerate()
-            .map(|(index, tab)| match tab {
-                RestoredTab::Start => RestoredTabInfo {
+            .map(|(index, tab)| match &tab.content {
+                RestoredContent::Start => RestoredTabInfo {
                     index,
                     title: title_for(tab),
                     start: true,
                     unsaved: false,
                     issue: None,
                 },
-                RestoredTab::Pending(pending) => RestoredTabInfo {
+                RestoredContent::Pending(pending) => RestoredTabInfo {
                     index,
                     title: title_for(tab),
                     start: false,
                     unsaved: pending.unsaved,
                     issue: pending.issue.clone(),
                 },
-                RestoredTab::Activity(_) => RestoredTabInfo {
+                RestoredContent::Activity(_) => RestoredTabInfo {
                     index,
                     title: title_for(tab),
                     start: false,
@@ -238,7 +248,7 @@ impl RestoredTabs {
             .iter()
             .enumerate()
             .filter_map(|(index, tab)| {
-                let RestoredTab::Pending(pending) = tab else {
+                let RestoredContent::Pending(pending) = &tab.content else {
                     return None;
                 };
                 let issue = pending.issue.as_ref()?;
@@ -260,12 +270,14 @@ impl RestoredTabs {
         tabs.clear();
         let mut ids = Vec::with_capacity(self.tabs.len());
         for tab in self.tabs {
-            let content = match tab {
-                RestoredTab::Start => TabContent::Start,
-                RestoredTab::Pending(pending) => TabContent::pending(*pending),
-                RestoredTab::Activity(kind) => TabContent::Activity(kind),
+            let content = match tab.content {
+                RestoredContent::Start => TabContent::Start,
+                RestoredContent::Pending(pending) => TabContent::pending(*pending),
+                RestoredContent::Activity(kind) => TabContent::Activity(kind),
             };
-            ids.push(tabs.open_new(content));
+            let id = tabs.open_new(content);
+            tabs.rename(id, tab.name.as_deref().unwrap_or_default());
+            ids.push(id);
         }
         if let Some(id) = ids.get(self.active).copied() {
             tabs.activate(id)?;

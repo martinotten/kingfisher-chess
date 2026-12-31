@@ -60,6 +60,16 @@ fn stored_content(
     }
 }
 
+fn stored_names(tabs: &Tabs) -> Vec<Option<String>> {
+    let names = tabs.tabs().iter().map(|tab| tab.name().map(str::to_owned));
+    let names: Vec<_> = names.collect();
+    if names.iter().any(Option::is_some) {
+        names
+    } else {
+        Vec::new()
+    }
+}
+
 pub(super) fn snapshot_bytes(
     tabs: &Tabs,
     activity_games: &HashMap<TabId, ActivityGame>,
@@ -80,5 +90,6 @@ pub(super) fn snapshot_bytes(
         version: super::error::SESSION_VERSION,
         tabs: stored_tabs,
         active,
+        names: stored_names(tabs),
     })
 }

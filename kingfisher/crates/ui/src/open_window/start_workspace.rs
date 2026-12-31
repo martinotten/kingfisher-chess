@@ -101,6 +101,7 @@ impl Workspace {
             active: ActivePanel::new(),
             activities: std::collections::HashMap::new(),
             setups: std::collections::HashMap::new(),
+            moves_hidden: false,
             panels: std::collections::HashMap::new(),
             activating: HashSet::new(),
             saving: SaveState::new(),
@@ -308,6 +309,7 @@ impl Workspace {
                 title: tab.title(),
                 unsaved: tab.content().is_unsaved(),
                 issue: tab.content().has_file_issue(),
+                can_copy: tab.content().can_copy(),
             })
             .collect();
         let state = TabBarState {
@@ -353,6 +355,9 @@ impl Workspace {
         match event {
             TabEvent::Activate(id) => self.activate_tab(id, cx),
             TabEvent::Close(id) => self.request_close_tab(id, Some(id), cx),
+            TabEvent::CloseOthers(id) => self.close_other_tabs(id, cx),
+            TabEvent::Rename(id) => self.ask_for_tab_name(id, cx),
+            TabEvent::Duplicate(id) => self.duplicate_tab(id, cx),
             TabEvent::Reorder(id, to) => self.reorder_tab(id, to, cx),
             TabEvent::NewTab => self.new_tab(cx),
             TabEvent::ReopenClosed => self.reopen_closed_tab(cx),

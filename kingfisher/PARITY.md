@@ -4,10 +4,6 @@ Compared with `docs/gpui/parity-checklist.md`, in the order of use. A line leave
 journey or a window test uses the feature.
 
 ## Daily use
-- Edit the game information (players, event, date, result, own tags).
-- Previous and next game of the opened file (`PageUp`, `PageDown`).
-- Rename and duplicate a tab, close a tab with the middle button, tab menu.
-- `z` shows and hides the evaluation bar and arrows, `Ctrl+A` pauses all engines, `Ctrl+B` hides the moves.
 - Native menu on macOS (application, file, edit, view, help).
 - Premoves while the engine thinks: the board can queue one, the engine game does not use it yet.
 - Board settings: piece sets, board images, moving pieces by click or drag, promotion without a

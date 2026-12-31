@@ -1,9 +1,19 @@
-//! Reordering, reopening and cycling tabs.
+//! Reordering, naming, copying, reopening and cycling tabs.
 
-use gpui::Context;
+use gpui::{AppContext as _, Context, Entity};
 use kingfisher_app::arrange_tabs::TabId;
 
-use super::Workspace;
+use super::show_overlay::Overlay;
+use super::start_workspace::defer_update;
+use super::{PendingClose, Workspace};
+use crate::arrange_tabs::{RenameEvent, RenameTabView, title_label};
+use crate::translate_text::Language;
+
+/// The open dialog and the tab it names.
+pub(super) struct RenameState {
+    tab_id: TabId,
+    pub(super) view: Entity<RenameTabView>,
+}
 
 impl Workspace {
     pub(super) fn reorder_tab(&mut self, id: TabId, to: usize, cx: &mut Context<Self>) {
@@ -12,6 +22,64 @@ impl Workspace {
             self.schedule_session(cx);
             cx.notify();
         }
+    }
+
+    pub(super) fn ask_for_tab_name(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.tab(tab_id) else {
+            return;
+        };
+        let title = title_label(Language::current(cx), &tab.title());
+        let weak = cx.weak_entity();
+        let handler = move |event, cx: &mut gpui::App| {
+            defer_update(cx, weak.clone(), move |workspace, cx| {
+                workspace.on_rename_event(event, cx);
+            });
+        };
+        let view = cx.new(|cx| RenameTabView::new(&title, handler, cx));
+        self.show_overlay(Overlay::Rename(RenameState { tab_id, view }), cx);
+    }
+
+    fn on_rename_event(&mut self, event: RenameEvent, cx: &mut Context<Self>) {
+        let Some(Overlay::Rename(state)) = self.close_overlay(cx) else {
+            return;
+        };
+        let RenameEvent::Rename(name) = event else {
+            return;
+        };
+        let Some(tab) = self.tabs.tab(state.tab_id) else {
+            return;
+        };
+        // The offered title is no name of its own when it stays as it was.
+        let kept =
+            tab.name().is_none() && title_label(Language::current(cx), &tab.title()) == name.trim();
+        if !kept && self.tabs.rename(state.tab_id, &name) {
+            self.sync_tabs(cx);
+            self.schedule_session(cx);
+        }
+    }
+
+    pub(super) fn rename_active_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.tabs.active() {
+            self.ask_for_tab_name(id, cx);
+        }
+    }
+
+    pub(super) fn duplicate_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.run_route(cx, |ws, cx| {
+            if ws.tabs.duplicate(id).is_some() {
+                ws.reveal_active_tab(cx);
+            }
+        });
+    }
+
+    /// Closes the tabs one after the other, asking for each unsaved game.
+    pub(super) fn close_other_tabs(&mut self, keep: TabId, cx: &mut Context<Self>) {
+        let others = self.tabs.tabs().iter().map(|tab| tab.id());
+        for id in others.filter(|id| *id != keep) {
+            self.dialogs.push_pending_close(PendingClose::Tab(id));
+        }
+        self.activate_tab(keep, cx);
+        self.drain_pending_closes(cx);
     }
 
     pub(super) fn reopen_closed_tab(&mut self, cx: &mut Context<Self>) {

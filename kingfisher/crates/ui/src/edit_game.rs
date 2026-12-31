@@ -8,7 +8,8 @@ mod capture_game;
 mod check_commands;
 mod copy_game;
 mod enter_comment;
-
+mod enter_tags;
+mod list_commands;
 mod press_keys;
 mod render_board_panel;
 mod render_context_menu;
@@ -17,6 +18,7 @@ mod render_notation_row;
 mod render_opening;
 mod render_panels;
 mod render_players;
+mod render_tags;
 mod report_moves;
 mod sync_scroll;
 mod translate_errors;
@@ -39,11 +41,14 @@ use kingfisher_domain::game_tree::NodeId;
 use self::apply_intents::request_intent;
 use self::apply_shapes::board_shapes;
 use self::build_notation_rows::NotationRow;
+use self::enter_tags::TagFields;
+use self::render_context_menu::{ContextMenu, ContextMenuRequest};
 use crate::apply_theme::EmptyState;
 use crate::enter_move::{BoardState, EnterMoveView};
 use crate::translate_text::{Language, tr};
 
-pub use self::build_commands::{Command, CommandId, GLYPH_COMMANDS, command_key, command_name};
+pub use self::build_commands::{Command, GLYPH_COMMANDS, command_key, command_name};
+pub use self::list_commands::CommandId;
 
 /// The editor command table without a tab, used by the shortcut overview.
 pub(crate) fn shortcut_commands(language: Language, cx: &App) -> Vec<Command> {
@@ -53,22 +58,6 @@ pub use self::capture_game::{GameAccess, GameSnapshot};
 pub(crate) use self::render_board_panel::board_orientation;
 pub use self::render_panels::GamePanel;
 pub use self::report_moves::EditGameEvent;
-
-#[derive(Clone, Copy)]
-struct ContextMenu {
-    node: NodeId,
-    x: f32,
-    y: f32,
-    active: usize,
-}
-
-/// Where a new move context menu opens.
-#[derive(Clone, Copy)]
-pub(crate) struct ContextMenuRequest {
-    pub(crate) node: NodeId,
-    pub(crate) x: f32,
-    pub(crate) y: f32,
-}
 
 /// What the move list must do after its next layout.
 #[derive(Clone, Copy, PartialEq)]
@@ -97,7 +86,6 @@ pub struct EditGameView {
     board: Entity<EnterMoveView>,
     board_side: f32,
     list_focus: FocusHandle,
-    menu_focus: FocusHandle,
     list_state: ListState,
     collapsed: HashSet<NodeId>,
     collapsed_version: u64,
@@ -106,6 +94,7 @@ pub struct EditGameView {
     row_index: HashMap<NodeId, usize>,
     context_menu: Option<ContextMenu>,
     comment: Option<CommentEdit>,
+    tags: Option<TagFields>,
     edit_error: Option<EditError>,
     opening_hovered: bool,
     event_handler: Option<EditEventHandler>,
@@ -116,6 +105,8 @@ pub struct EditGameView {
     report_panel: Option<AnyView>,
     eval_bar: Option<AnyView>,
     analysis_arrows: Vec<crate::draw_board::Arrow>,
+    evaluation_shown: bool,
+    moves_hidden: bool,
     panel: GamePanel,
 }
 
@@ -140,7 +131,6 @@ impl EditGameView {
             board,
             board_side: 480.0,
             list_focus: cx.focus_handle().tab_stop(true).tab_index(0),
-            menu_focus: cx.focus_handle().tab_stop(true).tab_index(0),
             list_state: ListState::new(0, ListAlignment::Top, px(180.0)),
             collapsed: HashSet::new(),
             collapsed_version: 0,
@@ -149,6 +139,7 @@ impl EditGameView {
             row_index: HashMap::new(),
             context_menu: None,
             comment: None,
+            tags: None,
             edit_error: None,
             opening_hovered: false,
             event_handler: None,
@@ -159,6 +150,8 @@ impl EditGameView {
             report_panel: None,
             eval_bar: None,
             analysis_arrows: Vec::new(),
+            evaluation_shown: true,
+            moves_hidden: false,
             panel: GamePanel::Moves,
         };
         view.rebuild_rows(None);
@@ -217,6 +210,7 @@ impl EditGameView {
         self.row_index.clear();
         self.rows_version = None;
         self.comment = None;
+        self.tags = None;
         self.context_menu = None;
         self.edit_error = None;
         self.opening_hovered = false;
@@ -344,7 +338,9 @@ impl EditGameView {
             .selected_node()
             .map(board_shapes)
             .unwrap_or_default();
-        arrows.extend(self.analysis_arrows.iter().cloned());
+        if self.evaluation_shown {
+            arrows.extend(self.analysis_arrows.iter().cloned());
+        }
         let state = BoardState {
             position: snapshot.position().clone(),
             last_move: snapshot.last_move(),

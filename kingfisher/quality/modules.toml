@@ -648,6 +648,7 @@ users = [
 module = "ui::enter_text"
 rule = "Text entry keeps editing input, selection and requests in one place."
 users = [
+    "ui::arrange_tabs",
     "ui::browse_databases",
     "ui::browse_files",
     "ui::connect_account",

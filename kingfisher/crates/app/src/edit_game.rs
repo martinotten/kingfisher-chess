@@ -14,6 +14,7 @@ use shakmaty::{Chess, Move};
 mod edit_nodes;
 mod navigate_node;
 mod play_step;
+mod read_date;
 mod read_notation;
 mod read_opening;
 mod store_place;
@@ -21,6 +22,7 @@ mod store_place;
 mod tests;
 
 pub use play_step::PlayChoice;
+pub use read_date::read_date;
 pub use read_notation::NotationItem;
 
 use crate::locate_game::{FilePlace, OpenedGame, TabIssue, WriteOrder};

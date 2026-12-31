@@ -337,6 +337,7 @@ fn pending_tabs_keep_their_pgn_when_the_session_is_written_again() {
             file_tab("1. d4 *", "a.pgn", 1, stamp(1)),
         ],
         active: 0,
+        names: Vec::new(),
     };
     store(&port, &file);
     let restored = restore(&port).unwrap();
@@ -365,6 +366,7 @@ fn closing_a_pending_tab_and_reopening_keeps_its_game() {
             file_tab("1. d4 *", "a.pgn", 1, stamp(1)),
         ],
         active: 0,
+        names: Vec::new(),
     };
     store(&port, &file);
     let restored = restore(&port).unwrap();
@@ -558,6 +560,7 @@ fn issue_file() -> StoredFile {
             file_tab(text, "same.pgn", 0, stamp(1)),
         ],
         active: 0,
+        names: Vec::new(),
     }
 }
 
@@ -585,6 +588,7 @@ fn activation_hashes_a_time_changed_file_and_clears_a_false_alarm() {
         version: SESSION_VERSION,
         tabs: vec![file_tab("1. e4 *", "same.pgn", 0, saved)],
         active: 0,
+        names: Vec::new(),
     };
     store(&port, &file);
     let session = restore(&port).unwrap();
@@ -631,6 +635,7 @@ fn many_tabs_file(count: usize) -> StoredFile {
         version: SESSION_VERSION,
         tabs,
         active: count / 2,
+        names: Vec::new(),
     }
 }
 
@@ -755,6 +760,7 @@ fn activation_of_time_changed_file_reports_missing_and_unreadable() {
             file_tab("1. d4 *", "broken.pgn", 0, saved),
         ],
         active: 9,
+        names: Vec::new(),
     };
     port.failing_stamps
         .lock()
@@ -846,6 +852,7 @@ fn activation_hash_io_does_not_run_on_the_calling_thread() {
         version: SESSION_VERSION,
         tabs: vec![file_tab("1. e4 *", "same.pgn", 0, saved)],
         active: 0,
+        names: Vec::new(),
     };
     store(&port, &file);
     let restored = restore(&port).unwrap();
@@ -1177,6 +1184,7 @@ fn activation_parses_without_hashing_the_file() {
         version: SESSION_VERSION,
         tabs: vec![file_tab("1. e4 *", "same.pgn", 0, saved)],
         active: 0,
+        names: Vec::new(),
     };
     store(&port, &file);
     let restored = restore(&port).unwrap();
@@ -1596,4 +1604,38 @@ fn session_of_only_unknown_activities_restores_one_start_tab_and_clamps_active()
         tabs.tab(ids[0]).unwrap().content(),
         TabContent::Start
     ));
+}
+
+#[test]
+fn names_of_tabs_survive_a_restart_even_when_a_tab_before_them_is_dropped() {
+    let port = FakePort::default();
+    port.set_stamp("a.pgn", stamp(1));
+    let unknown = StoredContent::Activity {
+        kind: "from_the_future".into(),
+        pgn: None,
+        orientation: Orientation::White,
+    };
+    let file = StoredFile {
+        version: SESSION_VERSION,
+        tabs: vec![
+            unknown,
+            file_tab("1. e4 *", "a.pgn", 0, stamp(1)),
+            StoredContent::Start,
+        ],
+        active: 1,
+        names: vec![None, Some("Najdorf".into())],
+    };
+    store(&port, &file);
+    let restored = restore(&port).unwrap();
+    let named = crate::arrange_tabs::TabTitle::Named("Najdorf".into());
+    assert_eq!(restored.tabs()[0].title, named);
+    let mut tabs = Tabs::new();
+    let ids = restored.install(&mut tabs).unwrap();
+    assert_eq!(tabs.tab(ids[0]).unwrap().title(), named);
+    assert_eq!(tabs.tab(ids[1]).unwrap().name(), None);
+    let mut session = WriteSession::new();
+    session.flush(&port, &tabs, &HashMap::new()).unwrap();
+    let again = restore(&port).unwrap();
+    assert_eq!(again.tabs()[0].title, named);
+    assert_eq!(again.tabs()[1].title, crate::arrange_tabs::TabTitle::Start);
 }

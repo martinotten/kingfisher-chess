@@ -1,11 +1,10 @@
 //! Tab identity, content, pending restored games and language-free titles.
 
 use std::fmt;
-use std::path::PathBuf;
 
-use kingfisher_domain::game_tree::Tag;
 use kingfisher_domain::parse_pgn::read_tags;
 
+use super::TabTitle;
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
 use crate::locate_game::{FilePlace, SavedUpdate, TabIssue};
 
@@ -60,62 +59,6 @@ impl ActivityKind {
             _ => None,
         }
     }
-}
-
-/// Language-free tab title. The UI turns these values into text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TabTitle {
-    /// The empty start page.
-    Start,
-    /// A new game without a file.
-    NewGame,
-    /// A game without a file that names White and Black.
-    Players([String; 2]),
-    /// An activity tab of one kind.
-    Activity(ActivityKind),
-    /// A game at an index in a file.
-    File {
-        /// Path of the file.
-        path: PathBuf,
-        /// Zero-based game index.
-        index: usize,
-    },
-    /// A game inside a database.
-    Database {
-        /// Path of the database file.
-        path: PathBuf,
-        /// Identifier of the game in the database.
-        game_id: u64,
-        /// White and Black, when the game names both.
-        players: Option<[String; 2]>,
-    },
-}
-
-impl TabTitle {
-    /// Derives a language-free title from a game's origin and tags.
-    pub(super) fn for_game(origin: &GameOrigin, tags: &[Tag]) -> Self {
-        match origin {
-            GameOrigin::New => players(tags).map_or(Self::NewGame, Self::Players),
-            GameOrigin::File(place) => Self::File {
-                path: place.path.clone(),
-                index: place.index,
-            },
-            GameOrigin::Database(place) => Self::Database {
-                path: place.path.clone(),
-                game_id: place.game_id,
-                players: players(tags),
-            },
-        }
-    }
-}
-
-fn players(tags: &[Tag]) -> Option<[String; 2]> {
-    let name = |side: &str| {
-        let tag = tags.iter().find(|tag| tag.name == side)?;
-        let name = tag.value.trim();
-        (!name.is_empty() && name != "?").then(|| name.to_owned())
-    };
-    Some([name("White")?, name("Black")?])
 }
 
 /// A restored game that is parsed only when its tab is activated.
@@ -363,6 +306,7 @@ fn rename_issue_path(issue: &mut TabIssue, from: &std::path::Path, to: &std::pat
 pub struct Tab {
     pub(super) id: TabId,
     pub(super) content: TabContent,
+    pub(super) name: Option<String>,
 }
 
 impl Tab {
@@ -371,9 +315,11 @@ impl Tab {
         self.id
     }
 
-    /// Language-free title derived from the tab's current content.
+    /// The user's name for the tab, or a title derived from its content.
     pub fn title(&self) -> TabTitle {
-        self.content.title()
+        self.name
+            .clone()
+            .map_or_else(|| self.content.title(), TabTitle::Named)
     }
 
     /// What this tab shows.

@@ -10,6 +10,8 @@ mod change_settings;
 mod close_activities;
 mod connect_account;
 mod move_focus;
+mod name_tabs;
+mod open_neighbour;
 mod paste_game;
 mod play_games;
 mod practice_openings;
