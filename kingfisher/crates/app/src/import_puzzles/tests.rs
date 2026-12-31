@@ -201,3 +201,258 @@ fn error_messages_name_the_failure() {
             .contains("detail")
     );
 }
+
+fn tab_flow() -> ImportPuzzlesFlow {
+    ImportPuzzlesFlow::new(Arc::new(FakeImporter {
+        result: Ok(ImportSummary::default()),
+        events: Vec::new(),
+        seen: Arc::new(Mutex::new(Vec::new())),
+    }))
+}
+
+#[test]
+fn acceptance_import_reports_progress_cancel_and_opens_the_finished_database() {
+    let mut flow = tab_flow();
+    assert_eq!(flow.snapshot().phase, super::ImportTabPhase::Idle);
+    let effects = flow.apply(super::ImportAction::Start(request()), Duration::ZERO);
+    assert!(matches!(
+        effects.as_slice(),
+        [super::ImportEffect::Start { job: 1, .. }]
+    ));
+    let started = flow.snapshot();
+    assert_eq!(started.phase, super::ImportTabPhase::Importing);
+    assert_eq!(started.source, Some(PathBuf::from("/tmp/puzzles.csv")));
+    assert_eq!(started.target, Some(PathBuf::from("/tmp/puzzles.duckdb")));
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::Progress(ImportProgress {
+                bytes_read: 2 * 1024 * 1024,
+                puzzles: 12,
+                invalid_lines: 1,
+            }),
+        },
+        Duration::from_millis(10),
+    );
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::InvalidLine(invalid()),
+        },
+        Duration::from_millis(20),
+    );
+    // Updates of older or newer jobs are dropped.
+    flow.apply(
+        super::ImportAction::Update {
+            job: 9,
+            update: ImportUpdate::Progress(ImportProgress::default()),
+        },
+        Duration::from_millis(30),
+    );
+    let running = flow.snapshot();
+    assert_eq!(running.progress.bytes_read, 2 * 1024 * 1024);
+    assert_eq!(running.progress.puzzles, 12);
+    assert_eq!(running.invalid_lines.as_slice(), &[invalid()]);
+
+    let summary = ImportSummary {
+        bytes_read: 3 * 1024 * 1024,
+        puzzles: 20,
+        invalid_lines: 2,
+    };
+    let effects = flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::Finished(Ok(summary)),
+        },
+        Duration::from_millis(40),
+    );
+    assert_eq!(
+        effects,
+        vec![super::ImportEffect::OpenDatabase(PathBuf::from(
+            "/tmp/puzzles.duckdb"
+        ))]
+    );
+    let done = flow.snapshot();
+    assert_eq!(done.phase, super::ImportTabPhase::Succeeded(summary));
+    assert_eq!(done.progress.puzzles, 20);
+    assert_eq!(done.progress.bytes_read, 3 * 1024 * 1024);
+
+    // Cancelling is visible immediately and stale results cannot resurrect the job.
+    let effects = flow.apply(
+        super::ImportAction::Start(request()),
+        Duration::from_millis(50),
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [super::ImportEffect::Start { job: 2, .. }]
+    ));
+    flow.apply(super::ImportAction::Cancel, Duration::from_millis(60));
+    assert_eq!(flow.snapshot().phase, super::ImportTabPhase::Cancelled);
+    flow.apply(
+        super::ImportAction::Update {
+            job: 2,
+            update: ImportUpdate::Finished(Ok(summary)),
+        },
+        Duration::from_millis(70),
+    );
+    assert_eq!(flow.snapshot().phase, super::ImportTabPhase::Cancelled);
+
+    let effects = flow.apply(
+        super::ImportAction::Start(request()),
+        Duration::from_millis(80),
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [super::ImportEffect::Start { job: 3, .. }]
+    ));
+    flow.apply(
+        super::ImportAction::Update {
+            job: 3,
+            update: ImportUpdate::Finished(Err(ImportPuzzlesError::DiskFull(PathBuf::from(
+                "/tmp/puzzles.duckdb",
+            )))),
+        },
+        Duration::from_millis(90),
+    );
+    assert!(matches!(
+        flow.snapshot().phase,
+        super::ImportTabPhase::Failed(ImportPuzzlesError::DiskFull(_))
+    ));
+    let bad = request();
+    let bad = ImportRequest {
+        source: PathBuf::new(),
+        ..bad
+    };
+    let effects = flow.apply(super::ImportAction::Start(bad), Duration::from_millis(100));
+    assert!(effects.is_empty());
+    assert!(matches!(
+        flow.snapshot().phase,
+        super::ImportTabPhase::Failed(ImportPuzzlesError::InvalidTarget)
+    ));
+}
+
+#[test]
+fn snapshot_default_and_idle_importing_flags_cover_initial_and_cancelled_states() {
+    let default = super::ImportSnapshot::default();
+    assert_eq!(default.job, 0);
+    assert_eq!(default.phase, super::ImportTabPhase::Idle);
+    assert!(default.source.is_none() && default.target.is_none());
+    assert!(default.invalid_lines.is_empty());
+    let mut flow = tab_flow();
+    assert!(flow.is_idle());
+    assert!(!flow.is_importing());
+    flow.apply(super::ImportAction::Cancel, Duration::ZERO);
+    assert_eq!(flow.snapshot().phase, super::ImportTabPhase::Idle);
+    flow.apply(super::ImportAction::Start(request()), Duration::ZERO);
+    assert!(!flow.is_idle());
+    assert!(flow.is_importing());
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::Finished(Err(ImportPuzzlesError::Cancelled)),
+        },
+        Duration::ZERO,
+    );
+    assert_eq!(flow.snapshot().phase, super::ImportTabPhase::Cancelled);
+}
+
+#[tokio::test]
+async fn begin_job_rejects_stale_and_invalid_requests_and_runs_the_active_job() {
+    let mut flow = tab_flow();
+    let runtime = tokio::runtime::Handle::current();
+    flow.apply(super::ImportAction::Start(request()), Duration::ZERO);
+    assert_eq!(
+        flow.begin_job(&runtime, 9, request()).err(),
+        Some(ImportPuzzlesError::Cancelled)
+    );
+    let invalid = ImportRequest {
+        source: PathBuf::new(),
+        ..request()
+    };
+    assert_eq!(
+        flow.begin_job(&runtime, 1, invalid).err(),
+        Some(ImportPuzzlesError::InvalidTarget)
+    );
+    let mut updates = flow.begin_job(&runtime, 1, request()).unwrap();
+    assert_eq!(
+        next(&mut updates).await,
+        Some(ImportUpdate::Finished(Ok(ImportSummary::default())))
+    );
+}
+
+#[test]
+fn invalid_lines_keep_the_first_hundred_count_all_and_share_snapshot_arcs() {
+    let mut flow = tab_flow();
+    flow.apply(super::ImportAction::Start(request()), Duration::ZERO);
+    let first = flow.snapshot();
+    let second = flow.snapshot();
+    assert!(Arc::ptr_eq(&first.invalid_lines, &second.invalid_lines));
+    for line in 1..=150 {
+        flow.apply(
+            super::ImportAction::Update {
+                job: 1,
+                update: ImportUpdate::InvalidLine(InvalidLine {
+                    line,
+                    reason: InvalidLineReason::BadLine,
+                }),
+            },
+            Duration::from_millis(line),
+        );
+    }
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::Progress(ImportProgress {
+                bytes_read: 10,
+                puzzles: 1,
+                invalid_lines: 150,
+            }),
+        },
+        Duration::from_millis(151),
+    );
+    let snap = flow.snapshot();
+    assert_eq!(snap.invalid_lines.len(), super::INVALID_LINE_LIMIT);
+    assert_eq!(snap.invalid_lines.first().unwrap().line, 1);
+    assert_eq!(snap.invalid_lines.last().unwrap().line, 100);
+    assert_eq!(snap.progress.invalid_lines, 150);
+    let again = flow.snapshot();
+    assert!(Arc::ptr_eq(&snap.invalid_lines, &again.invalid_lines));
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::Progress(ImportProgress {
+                bytes_read: 10,
+                puzzles: 1,
+                invalid_lines: 120,
+            }),
+        },
+        Duration::from_millis(152),
+    );
+    assert_eq!(flow.snapshot().progress.invalid_lines, 150);
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::InvalidLine(InvalidLine {
+                line: 151,
+                reason: InvalidLineReason::BadLine,
+            }),
+        },
+        Duration::from_millis(153),
+    );
+    let capped = flow.snapshot();
+    assert_eq!(capped.invalid_lines.len(), 100);
+    assert_eq!(capped.progress.invalid_lines, 150);
+    assert!(Arc::ptr_eq(&again.invalid_lines, &capped.invalid_lines));
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::Progress(ImportProgress {
+                bytes_read: 10,
+                puzzles: 1,
+                invalid_lines: 151,
+            }),
+        },
+        Duration::from_millis(154),
+    );
+    assert_eq!(flow.snapshot().progress.invalid_lines, 151);
+}

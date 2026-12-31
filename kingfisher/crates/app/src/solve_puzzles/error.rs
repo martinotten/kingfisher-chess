@@ -44,6 +44,9 @@ pub enum SolvePuzzlesError {
     /// The session could not be encoded.
     #[error("the puzzle session could not be encoded: {0}")]
     SessionFailed(String),
+    /// The puzzle settings could not be stored.
+    #[error("the puzzle settings could not be stored: {0}")]
+    SettingsStorage(String),
     /// The move is not legal in the current position.
     #[error("the move is not legal in this position")]
     IllegalMove,

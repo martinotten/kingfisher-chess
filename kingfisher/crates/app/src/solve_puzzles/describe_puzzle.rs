@@ -61,6 +61,9 @@ pub struct Puzzle {
     pub popularity: i32,
     /// Number of plays as stored in the source.
     pub nb_plays: u32,
+    /// Theme names attached to the puzzle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub themes: Vec<String>,
 }
 
 /// One theme and how many puzzles carry it.
