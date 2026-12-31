@@ -14,6 +14,7 @@ mod create_database;
 mod create_game_view;
 mod describe_activity;
 mod describe_tab;
+mod explore_online;
 mod explore_position;
 mod export_games;
 mod find_games;
@@ -26,8 +27,10 @@ mod open_files;
 mod play_games;
 mod practice_openings;
 mod press_shortcuts;
+mod probe_tablebase;
 mod render_workspace;
 mod report_problems;
+mod request_online;
 mod resolve_window;
 mod restore_session;
 mod review_game;
@@ -36,6 +39,7 @@ mod save_ordered;
 mod save_tab;
 mod set_up_position;
 mod show_databases;
+mod show_explorer;
 mod show_page;
 mod solve_puzzles;
 mod start_environment;
@@ -72,9 +76,9 @@ pub use self::describe_activity::{
 use self::save_ordered::OrderedSaves;
 pub use self::start_environment::{
     AnalysisControl, AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts,
-    GamePorts, ImportUpdates, Launch, NewPathPrompt, OpenFileShelf, PlayPorts, PlayRequest,
-    PlayRuntime, PracticePorts, ProbeEngine, PromptError, PromptPaths, PuzzlePorts, PuzzleRuntime,
-    ReviewPorts, Services, SpawnJobs, StartAnalysis, StartupProblem, WorkspacePorts,
+    GamePorts, ImportUpdates, Launch, NewPathPrompt, OnlinePorts, OpenFileShelf, PlayPorts,
+    PlayRequest, PlayRuntime, PracticePorts, ProbeEngine, PromptError, PromptPaths, PuzzlePorts,
+    PuzzleRuntime, ReviewPorts, Services, SpawnJobs, StartAnalysis, StartupProblem, WorkspacePorts,
 };
 use crate::arrange_tabs::TabBarView;
 use crate::open_game::{GameChooserView, StartPageView};
@@ -172,6 +176,7 @@ pub struct Workspace {
     setups: HashMap<TabId, Entity<SetupPositionView>>,
     reviews: review_game::Reviews,
     practice: practice_openings::PracticeShared,
+    explorer: show_explorer::Explorers,
     /// The side panel each game tab shows.
     panels: HashMap<TabId, GamePanel>,
     activating: HashSet<TabId>,

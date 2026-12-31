@@ -111,7 +111,8 @@ impl Editor {
 | `solve_puzzles` | flow | Puzzle databases and sessions. |
 | `play_engine` | flow | Games against engines or on one board, clocks, takeback, opening book. |
 | `connect_account` | flow | Lichess and Chess.com accounts, sign-in, game download. |
-| `explore_online` | flow | Lichess opening explorer. |
+| `query_position` | shared | Only the newest question about a position is answered; the old answer stays visible, marked as old. |
+| `explore_online` | flow | Master games and Lichess games played from a position. |
 | `probe_tablebase` | flow | Endgame tablebase. |
 | `check_update` | flow | Newer release available. |
 
@@ -254,6 +255,11 @@ one opens read-only with a message, it is never rewritten.
 - Truncated hashes are candidates: a hit is confirmed by replay. Games behind the index are replayed.
 - `explore_position` answers "what was played here": per move games, results, average rating, last
   year, and the total, honouring the same `GameFilter`. Its transposition-safe source is the index.
+- The explorer panel beside a game shows one source at a time: a database (default), master games or
+  Lichess. The choice and the filter are remembered. The tablebase appears above it by itself when it
+  covers the position and the network is allowed. A server is asked only about a position that stayed
+  on a visible board for 300 ms; answers are kept for some hours, a failure is asked again only on
+  request or on return.
 - Targets for 700,000 games: filter page < 100 ms, exact position with statistics < 300 ms for the
   start position and < 50 ms after ten moves, conditions over all games < 5 s on five cores with first
   hits < 300 ms and progress. Memory below 500 MB. Every search can be cancelled within 100 ms.
@@ -385,7 +391,9 @@ The window has three places for a flow, and each flow has exactly one of them:
 | `review_game` | start form; progress; accuracy, average loss, phases, chart, list of mistakes, opening exit | show a node; open the Engines page |
 | `practice_openings` | choice of the repertoire; overview with due cards, gaps and difficult lines; training board with hints | show a position in the repertoire file; choose another repertoire |
 | `find_games` | game, player and tournament lists with filters, sorting and endless scrolling | open a game |
-| `explore_position` | moves played in the shown position with counts and results; games below | play a move; open a game |
+| `explore_position` | moves played in the shown position in a database, with counts and results | play a move |
+| `explore_online` | the same from master games or Lichess, with a filter and notable games | play a move; open a game; ask again |
+| `probe_tablebase` | who wins an endgame with up to seven pieces, and where each move leads | play a move; ask again |
 | `manage_databases` | databases with size and counts; create, import, export, remove, each with progress | show the games of a database |
 | `solve_puzzles` | filter; board, hints, solution, session result | open the puzzle's game position |
 | `browse_files` | folder tree, search, create, rename, remove | open a file |

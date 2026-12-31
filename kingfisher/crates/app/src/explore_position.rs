@@ -2,7 +2,6 @@
 
 mod describe_request;
 mod error;
-mod explore_state;
 mod port;
 mod remember_database;
 mod validate_request;
@@ -12,13 +11,17 @@ mod tests;
 
 use std::sync::Arc;
 
+use crate::query_position::PositionQuery;
 use crate::run_jobs::Cancel;
 
 pub use describe_request::{ExplorePositionRequest, MoveStats, PositionStats};
 pub use error::ExplorePositionError;
-pub use explore_state::ExplorePositionState;
 pub use port::{ExplorePositionJob, ExplorePositionPort};
 pub use remember_database::{DATABASE_KEY, load_database, save_database};
+
+/// What the explorer knows about the position on the board.
+pub type ExplorePositionState =
+    PositionQuery<ExplorePositionRequest, PositionStats, ExplorePositionError>;
 
 /// Explores positions in a database.
 pub struct ExplorePositionFlow {

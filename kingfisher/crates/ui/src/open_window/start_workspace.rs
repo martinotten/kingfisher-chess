@@ -38,6 +38,8 @@ pub(super) fn defer_start_event(weak: WeakEntity<Workspace>, event: StartEvent, 
     });
 }
 
+use super::show_explorer::Explorers;
+
 fn defer_tab_event(weak: WeakEntity<Workspace>, event: TabEvent, cx: &mut App) {
     defer_update(cx, weak, move |workspace, cx| {
         workspace.on_tab_event(event, cx);
@@ -76,7 +78,8 @@ impl Workspace {
             &cx.weak_entity(),
             cx,
         );
-        let mut workspace = Self {
+        Self {
+            explorer: Explorers::load(services.workspace.choices.as_ref()),
             practice: PracticeShared::load(services.workspace.choices.as_ref()),
             reviews: Reviews::load(services.workspace.choices.as_ref()),
             files: files_session(&services),
@@ -111,12 +114,11 @@ impl Workspace {
             _subscriptions: Vec::new(),
             problems: std::collections::VecDeque::new(),
             timer_task: Task::ready(()),
-        };
-        workspace.finish_new(cx);
-        workspace
+        }
+        .finish_new(cx)
     }
 
-    fn finish_new(&mut self, cx: &mut Context<Self>) {
+    fn finish_new(mut self, cx: &mut Context<Self>) -> Self {
         let launch_errors = launch_error_texts(&self.services);
         let startup_problems = self.services.workspace.startup_problems.clone();
         self.wire_views(cx);
@@ -125,6 +127,7 @@ impl Workspace {
         self.sync_tabs(cx);
         self.sync_start_page(cx);
         self.start_restore(cx);
+        self
     }
 
     fn wire_views(&mut self, cx: &mut Context<Self>) {

@@ -6,7 +6,20 @@ use futures_util::future::BoxFuture;
 
 use crate::run_jobs::Cancel;
 
-use super::error::{Endpoint, ExplorerError};
+use super::error::ExplorerError;
+
+/// What a request asks for; it decides how the answer is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Endpoint {
+    /// Games played on Lichess.
+    Lichess,
+    /// Lichess games of one player.
+    Player,
+    /// Games of masters.
+    Masters,
+    /// One game as PGN text.
+    Game,
+}
 
 /// A Lichess token that never appears in debug output.
 #[derive(Clone, PartialEq, Eq)]

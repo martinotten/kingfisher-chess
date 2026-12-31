@@ -1061,3 +1061,22 @@ async fn send_uses_a_total_timeout_across_dripping_chunks() {
         .unwrap_err();
     assert_eq!(error, RequestError::TimedOut);
 }
+
+#[test]
+fn a_caller_outside_the_runtime_gets_its_answer() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(TestServer::start(|_, _| Reply::ok("hello")));
+    let client = server
+        .client(NetworkPermission::default())
+        .on_runtime(runtime.handle().clone());
+    // This runtime offers neither network nor time, like the executor of the window.
+    let bare = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let cancel = Cancel::new();
+    let response = bare.block_on(client.send(request("https://example.org/a"), &cancel));
+    assert_eq!(response.unwrap().body(), b"hello");
+    cancel.cancel();
+    let refused = bare.block_on(client.send(request("https://example.org/a"), &cancel));
+    assert_eq!(refused, Err(RequestError::Cancelled));
+}

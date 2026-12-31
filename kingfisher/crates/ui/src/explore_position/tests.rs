@@ -11,10 +11,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{
-    Entity, Focusable, KeyDownEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, px,
-    size,
-};
+use gpui::{Entity, Focusable, Modifiers, TestAppContext, VisualTestContext, px, size};
 use kingfisher_app::explore_position::{
     ExplorePositionError, ExplorePositionRequest, ExplorePositionState, MoveStats, PositionStats,
 };
@@ -70,14 +67,14 @@ fn request() -> ExplorePositionRequest {
 
 fn ready_state() -> ExplorePositionState {
     let mut state = ExplorePositionState::new();
-    let (generation, _) = state.begin(request());
+    let generation = state.begin(request());
     assert!(state.finish(generation, Ok(stats())));
     state
 }
 
 fn ready_state_with(stats: PositionStats) -> ExplorePositionState {
     let mut state = ExplorePositionState::new();
-    let (generation, _) = state.begin(request());
+    let generation = state.begin(request());
     assert!(state.finish(generation, Ok(stats)));
     state
 }
@@ -130,27 +127,6 @@ fn refresh(fixture: &Fixture, visual: &mut VisualTestContext) {
     draw(visual);
 }
 
-fn key_event(key: &str) -> KeyDownEvent {
-    KeyDownEvent {
-        keystroke: Keystroke {
-            modifiers: Modifiers::none(),
-            key: key.to_owned(),
-            key_char: None,
-        },
-        is_held: false,
-        prefer_character_input: false,
-    }
-}
-
-fn press_panel_key(fixture: &Fixture, visual: &mut VisualTestContext, key: &str) {
-    let event = key_event(key);
-    visual.update(|window, cx| {
-        fixture
-            .view
-            .update(cx, |view, cx| view.on_panel_key(&event, window, cx));
-    });
-}
-
 #[gpui::test]
 async fn moves_click_and_keyboard_work_in_a_narrow_panel(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, ready_state());
@@ -169,7 +145,7 @@ async fn moves_click_and_keyboard_work_in_a_narrow_panel(cx: &mut TestAppContext
     );
     visual.update(|window, cx| {
         fixture.view.update(cx, |view, cx| {
-            window.focus(&view.moves_focus, cx);
+            window.focus(&view.focus_handle(cx), cx);
         });
     });
     visual.simulate_keystrokes("down enter");
@@ -185,15 +161,15 @@ async fn moves_click_and_keyboard_work_in_a_narrow_panel(cx: &mut TestAppContext
 #[gpui::test]
 async fn old_numbers_stay_dimmed_until_the_new_result_arrives(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, ready_state());
-    let old = fixture.state.borrow().stats().cloned().unwrap();
-    let (generation, _) = fixture.state.borrow_mut().begin(request());
+    let old = fixture.state.borrow().answer().cloned().unwrap();
+    let generation = fixture.state.borrow_mut().begin(request());
     fixture.view.update(visual, |view, cx| view.refresh(cx));
     let shown = fixture
         .view
-        .read_with(visual, |view, _| view.displayed_state().cloned())
+        .read_with(visual, |view, _| view.displayed.clone())
         .unwrap();
     assert!(shown.is_stale());
-    assert_eq!(shown.visible_stats(), Some(&old));
+    assert_eq!(shown.visible_answer(), Some(&old));
     let new_stats = PositionStats {
         total: 3,
         moves: Vec::new(),
@@ -207,17 +183,17 @@ async fn old_numbers_stay_dimmed_until_the_new_result_arrives(cx: &mut TestAppCo
     fixture.view.update(visual, |view, cx| view.refresh(cx));
     let still_old = fixture
         .view
-        .read_with(visual, |view, _| view.displayed_state().cloned())
+        .read_with(visual, |view, _| view.displayed.clone())
         .unwrap();
     assert!(still_old.is_stale());
     visual.executor().advance_clock(UPDATE_DELAY);
     visual.run_until_parked();
     let fresh = fixture
         .view
-        .read_with(visual, |view, _| view.displayed_state().cloned())
+        .read_with(visual, |view, _| view.displayed.clone())
         .unwrap();
     assert!(!fresh.is_stale());
-    assert_eq!(fresh.stats(), Some(&new_stats));
+    assert_eq!(fresh.answer(), Some(&new_stats));
     draw(visual);
 }
 
@@ -226,7 +202,7 @@ async fn empty_working_and_error_states_are_visible(cx: &mut TestAppContext) {
     let state = ExplorePositionState::new();
     let (fixture, visual) = open(cx, state);
     assert!(visual.debug_bounds("explore-empty").is_some());
-    let (generation, _) = fixture.state.borrow_mut().begin(request());
+    let generation = fixture.state.borrow_mut().begin(request());
     fixture.view.update(visual, |view, cx| view.refresh(cx));
     draw(visual);
     assert!(visual.debug_bounds("explore-working").is_some());
@@ -258,51 +234,11 @@ async fn empty_working_and_error_states_are_visible(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn explore_position_keys_focus_and_empty_moves_work(cx: &mut TestAppContext) {
-    let (fixture, visual) = open(cx, ready_state());
-    for key in ["down", "up", "home", "end", "enter", "other"] {
-        press_panel_key(&fixture, visual, key);
-    }
-    assert!(matches!(
-        fixture.events.borrow().last(),
-        Some(ExplorePositionEvent::PlayMove(_))
-    ));
-    visual.update(|_, cx| {
-        fixture.view.update(cx, |view, cx| {
-            assert_eq!(view.active_move(), 1);
-            let _ = view.focus_handle(cx);
-            assert!(
-                ExplorePositionView::error_problem(Language::English, &ExplorePositionState::new())
-                    .is_none()
-            );
-        });
-    });
-    let mut empty = ExplorePositionState::new();
-    let (generation, _) = empty.begin(request());
-    empty.finish(generation, Err(ExplorePositionError::Cancelled));
-    let (empty_fixture, visual) = open(cx, empty);
-    for key in ["down", "up", "home", "end", "enter", "other"] {
-        press_panel_key(&empty_fixture, visual, key);
-    }
-    visual.update(|_, cx| {
-        empty_fixture.view.update(cx, |view, _cx| {
-            assert!(
-                ExplorePositionView::error_problem(
-                    Language::English,
-                    view.displayed_state().expect("displayed")
-                )
-                .is_some()
-            );
-        });
-    });
-}
-
-#[gpui::test]
 async fn explore_position_running_with_stats_and_unknown_move_fields_render(
     cx: &mut TestAppContext,
 ) {
     let (fixture, visual) = open(cx, ready_state());
-    let (generation, _) = fixture.state.borrow_mut().begin(request());
+    let generation = fixture.state.borrow_mut().begin(request());
     refresh(&fixture, visual);
     let cancel = visual.debug_bounds("explore-cancel").expect("cancel");
     visual.simulate_click(cancel.center(), Modifiers::none());
@@ -353,14 +289,7 @@ async fn explore_position_refresh_none_finishes_empty_cooldown_and_clears(cx: &m
     visual.update(|_, cx| {
         empty_view.update(cx, |view, cx| {
             view.emit(ExplorePositionEvent::Cancel, cx);
-            assert!(view.displayed_state().is_none());
-            assert_eq!(view.active_move(), 0);
-            let _ = view.focus_handle(cx);
-            let _ = view.render_moves(
-                Language::English,
-                crate::apply_theme::Theme::current(cx),
-                cx,
-            );
+            assert!(view.displayed.is_none());
         });
     });
 }

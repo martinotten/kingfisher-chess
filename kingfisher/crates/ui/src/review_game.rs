@@ -8,7 +8,6 @@ mod read_limit;
 mod read_state;
 mod render_chart;
 mod render_mistakes;
-mod render_problem;
 mod render_rating;
 mod render_result;
 mod render_shell;

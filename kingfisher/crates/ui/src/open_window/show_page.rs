@@ -183,12 +183,12 @@ impl Workspace {
             self.finish_active_comment(cx);
             self.hide_activities(cx);
             self.stop_current_analysis();
-            self.hide_explorer();
             if let Some((_, view)) = self.active.view.clone() {
                 view.update(cx, |view, cx| view.clear_analysis(cx));
             }
         }
         self.pages.show(page);
+        self.refresh_explorer(cx);
         match page {
             Page::Board => {
                 self.refresh_active_view(cx);

@@ -7,9 +7,9 @@ use kingfisher_app::practice_openings::{PracticeError, PracticeSaveState};
 
 use super::PracticeOpeningsView;
 use super::build_commands::{Command, CommandId, command_key};
-use super::render_problem::problem_box;
 use super::translate_errors::{notice_problem, practice_error_problem};
 use crate::apply_theme::{Button, ButtonKind, TextTooltip, Theme};
+use crate::report_problem::problem_box;
 use crate::report_problem::{Notice, render_notice};
 use crate::translate_text::Language;
 

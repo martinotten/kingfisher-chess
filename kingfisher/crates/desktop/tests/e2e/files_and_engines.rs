@@ -11,6 +11,8 @@ use kingfisher_app::install_engine::{
 use kingfisher_app::run_jobs::Cancel;
 use tempfile::tempdir;
 
+use kingfisher_desktop::connect_servers::Servers;
+
 use crate::drive_program::Program;
 
 const GAME: &str =
@@ -128,10 +130,9 @@ async fn a_catalogue_engine_archive_is_installed_analysed_and_listed_after_resta
     let folder = tempdir().expect("folder");
     let game = folder.path().join("game.pgn");
     std::fs::write(&game, GAME).expect("game file");
-    let source = Arc::new(LocalEngineSource::new());
-    let mut program =
-        Program::start_with_engine_http(cx, profile.path(), std::slice::from_ref(&game), source)
-            .await;
+    let servers = LocalEngineSource::servers();
+    let paths = std::slice::from_ref(&game);
+    let mut program = Program::start_with(cx, profile.path(), paths, Some(servers)).await;
     program.wait_for("edit-game-view");
     program.click("sidebar-engines");
     program.wait_for("engines-page");
@@ -203,6 +204,14 @@ struct LocalEngineSource {
 }
 
 impl LocalEngineSource {
+    /// A catalogue with the journey engine; nothing else answers.
+    fn servers() -> Servers {
+        Servers {
+            engines: Arc::new(Self::new()),
+            ..Servers::unreachable()
+        }
+    }
+
     fn new() -> Self {
         let archive = engine_archive();
         let os = std::env::consts::OS;

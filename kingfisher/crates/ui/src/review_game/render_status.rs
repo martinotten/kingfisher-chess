@@ -6,8 +6,9 @@ use kingfisher_app::review_game::{PartialReview, ReviewProgress, ReviewStatus};
 use super::read_state::ReviewGameState;
 use super::render_rating::rating_cards;
 use super::translate_errors::failure_problem;
-use super::{CommandId, ReviewGameView, render_problem::problem_box};
+use super::{CommandId, ReviewGameView};
 use crate::apply_theme::{ButtonKind, Theme, panel_header, progress_bar};
+use crate::report_problem::problem_box;
 use crate::translate_text::{Language, format_integer, tr, tr_args, tr_plural};
 
 impl ReviewGameView {

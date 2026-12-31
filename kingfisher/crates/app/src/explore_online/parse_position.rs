@@ -1,13 +1,19 @@
-//! Response models and parsing for the opening explorer.
+//! Reading the answers of the opening explorer.
+//!
+//! The server leaves fields out or sends `null`, so everything is optional here. Moves are checked
+//! against the asked position; one that is not legal there is left out.
 
 use serde::Deserialize;
+use shakmaty::san::SanPlus;
 use shakmaty::uci::UciMove;
-use shakmaty::{Chess, Move};
+use shakmaty::{Chess, Color, Move};
 
-use super::error::{Endpoint, ExplorerError};
+use super::error::ExplorerError;
+use super::port::Endpoint;
 
-/// Opening name and ECO code attached to a move or position.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Name of an opening.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct ExplorerOpening {
     /// ECO code.
     pub eco: String,
@@ -15,245 +21,202 @@ pub struct ExplorerOpening {
     pub name: String,
 }
 
-/// One player in a recent or top game.
+/// One player of a listed game.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PositionPlayer {
     /// Player name.
     pub name: String,
-    /// Player rating.
-    pub rating: u32,
+    /// Player rating, when known.
+    pub rating: Option<u32>,
 }
 
-/// A recent or top game shown with a position.
+/// A game listed with a position.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PositionGame {
-    /// Move played from the displayed position.
-    pub chess_move: Move,
-    /// Lichess game identifier.
+    /// Name of the game on the server.
     pub id: String,
-    /// Winning side, when the game was decisive.
-    pub winner: Option<String>,
-    /// Time control speed.
-    pub speed: String,
-    /// Game mode.
-    pub mode: String,
-    /// Black player.
-    pub black: PositionPlayer,
+    /// The move played from the asked position.
+    pub san: String,
+    /// The side that won; `None` for a draw.
+    pub winner: Option<Color>,
     /// White player.
     pub white: PositionPlayer,
-    /// Year of the game.
-    pub year: u32,
-    /// Month of the game.
-    pub month: String,
+    /// Black player.
+    pub black: PositionPlayer,
+    /// Year of the game, when known.
+    pub year: Option<u16>,
 }
 
-/// One candidate move and its statistics.
+/// One move played from the position and how its games ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PositionMove {
-    /// Move checked against the displayed position.
+    /// The move, legal in the asked position.
     pub chess_move: Move,
-    /// Move in SAN notation.
+    /// The move in SAN notation.
     pub san: String,
-    /// Average rating of the players.
-    pub average_rating: u32,
-    /// White wins.
+    /// Average rating of the players, when known.
+    pub average_rating: Option<u32>,
+    /// Games won by White.
     pub white: u64,
-    /// Black wins.
-    pub black: u64,
-    /// Draws.
+    /// Drawn games.
     pub draws: u64,
-    /// Opening reached by the move.
-    pub opening: Option<ExplorerOpening>,
+    /// Games won by Black.
+    pub black: u64,
 }
 
-/// The explorer response for one position.
+/// What was played in one position.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Position {
-    /// White wins in the position.
+pub struct OnlinePosition {
+    /// Games won by White.
     pub white: u64,
-    /// Black wins in the position.
-    pub black: u64,
-    /// Draws in the position.
+    /// Drawn games.
     pub draws: u64,
-    /// Candidate moves.
+    /// Games won by Black.
+    pub black: u64,
+    /// The moves played here, the most frequent first.
     pub moves: Vec<PositionMove>,
-    /// Recent games.
-    pub recent_games: Option<Vec<PositionGame>>,
-    /// Top games.
-    pub top_games: Option<Vec<PositionGame>>,
-    /// Opening of the position.
+    /// Notable games, then the newest ones.
+    pub games: Vec<PositionGame>,
+    /// Opening of the position, when it has a name.
     pub opening: Option<ExplorerOpening>,
 }
 
-#[derive(Deserialize, Default)]
-struct OpeningWire {
-    #[serde(default)]
-    eco: Option<String>,
-    #[serde(default)]
-    name: Option<String>,
+impl OnlinePosition {
+    /// The number of all counted games.
+    pub fn total(&self) -> u64 {
+        self.white
+            .saturating_add(self.draws)
+            .saturating_add(self.black)
+    }
 }
 
 #[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(default)]
 struct PlayerWire {
-    #[serde(default)]
     name: Option<String>,
-    #[serde(default)]
     rating: Option<u32>,
 }
 
 #[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(default)]
 struct GameWire {
-    #[serde(default)]
     uci: Option<String>,
-    #[serde(default)]
     id: Option<String>,
-    #[serde(default)]
     winner: Option<String>,
-    #[serde(default)]
-    speed: Option<String>,
-    #[serde(default)]
-    mode: Option<String>,
-    #[serde(default)]
     black: Option<PlayerWire>,
-    #[serde(default)]
     white: Option<PlayerWire>,
-    #[serde(default)]
-    year: Option<u32>,
-    #[serde(default)]
-    month: Option<String>,
+    year: Option<u16>,
 }
 
 #[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 struct MoveWire {
-    #[serde(default)]
     uci: Option<String>,
-    #[serde(default)]
-    san: Option<String>,
-    #[serde(default)]
     average_rating: Option<u32>,
-    #[serde(default)]
     average_opponent_rating: Option<u32>,
-    #[serde(default)]
     white: Option<u64>,
-    #[serde(default)]
     black: Option<u64>,
-    #[serde(default)]
     draws: Option<u64>,
-    #[serde(default)]
-    opening: Option<OpeningWire>,
 }
 
 #[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 struct PositionWire {
-    #[serde(default)]
     white: Option<u64>,
-    #[serde(default)]
     black: Option<u64>,
-    #[serde(default)]
     draws: Option<u64>,
-    #[serde(default)]
     moves: Option<Vec<Option<MoveWire>>>,
-    #[serde(default)]
     recent_games: Option<Vec<Option<GameWire>>>,
-    #[serde(default)]
     top_games: Option<Vec<Option<GameWire>>>,
-    #[serde(default)]
-    opening: Option<OpeningWire>,
+    opening: Option<ExplorerOpening>,
 }
 
-fn wire_opening(wire: OpeningWire) -> ExplorerOpening {
-    ExplorerOpening {
-        eco: wire.eco.unwrap_or_default(),
-        name: wire.name.unwrap_or_default(),
-    }
-}
-
-fn wire_player(wire: Option<PlayerWire>) -> PositionPlayer {
-    let Some(wire) = wire else {
-        return PositionPlayer::default();
-    };
+fn read_player(wire: Option<PlayerWire>) -> PositionPlayer {
+    let wire = wire.unwrap_or_default();
     PositionPlayer {
         name: wire.name.unwrap_or_default(),
-        rating: wire.rating.unwrap_or_default(),
+        rating: wire.rating.filter(|rating| *rating > 0),
     }
 }
 
-fn parse_move(uci: &str, position: &Chess) -> Option<Move> {
-    let parsed = UciMove::from_ascii(uci.as_bytes()).ok()?;
-    parsed.to_move(position).ok()
+fn read_move(uci: Option<&str>, position: &Chess) -> Option<(Move, String)> {
+    let chess_move = UciMove::from_ascii(uci?.as_bytes())
+        .ok()?
+        .to_move(position)
+        .ok()?;
+    let san = SanPlus::from_move(position.clone(), chess_move).to_string();
+    Some((chess_move, san))
 }
 
-fn convert_move(wire: MoveWire, position: &Chess) -> Option<PositionMove> {
-    let chess_move = parse_move(wire.uci.as_deref()?, position)?;
-    let average_rating = wire.average_rating.or(wire.average_opponent_rating);
+fn convert_move(wire: &MoveWire, position: &Chess) -> Option<PositionMove> {
+    let (chess_move, san) = read_move(wire.uci.as_deref(), position)?;
+    let rating = wire.average_rating.or(wire.average_opponent_rating);
     Some(PositionMove {
         chess_move,
-        san: wire.san.unwrap_or_default(),
-        average_rating: average_rating.unwrap_or_default(),
+        san,
+        average_rating: rating.filter(|rating| *rating > 0),
         white: wire.white.unwrap_or_default(),
-        black: wire.black.unwrap_or_default(),
         draws: wire.draws.unwrap_or_default(),
-        opening: wire.opening.map(wire_opening),
+        black: wire.black.unwrap_or_default(),
     })
 }
 
 fn convert_game(wire: GameWire, position: &Chess) -> Option<PositionGame> {
-    let chess_move = parse_move(wire.uci.as_deref()?, position)?;
+    let (_, san) = read_move(wire.uci.as_deref(), position)?;
     Some(PositionGame {
-        chess_move,
-        id: wire.id.unwrap_or_default(),
-        winner: wire.winner,
-        speed: wire.speed.unwrap_or_default(),
-        mode: wire.mode.unwrap_or_default(),
-        black: wire_player(wire.black),
-        white: wire_player(wire.white),
-        year: wire.year.unwrap_or_default(),
-        month: wire.month.unwrap_or_default(),
+        id: wire.id?,
+        san,
+        winner: match wire.winner.as_deref() {
+            Some("white") => Some(Color::White),
+            Some("black") => Some(Color::Black),
+            _ => None,
+        },
+        white: read_player(wire.white),
+        black: read_player(wire.black),
+        year: wire.year,
     })
 }
 
-fn convert_games(
-    games: Option<Vec<Option<GameWire>>>,
-    position: &Chess,
-) -> Option<Vec<PositionGame>> {
-    let games = games?;
-    Some(
-        games
-            .into_iter()
-            .flatten()
-            .filter_map(|game| convert_game(game, position))
-            .collect(),
-    )
+/// The games of a player arrive as one better answer per line while the server counts them.
+fn newest_answer(endpoint: Endpoint, body: &[u8]) -> &[u8] {
+    if endpoint != Endpoint::Player {
+        return body;
+    }
+    let mut lines = body.split(|byte| *byte == b'\n').rev();
+    lines
+        .find(|line| !line.trim_ascii().is_empty())
+        .unwrap_or(body)
 }
 
-pub(crate) fn parse_position(
+pub(super) fn parse_position(
     endpoint: Endpoint,
     body: &[u8],
     position: &Chess,
-) -> Result<Position, ExplorerError> {
+) -> Result<OnlinePosition, ExplorerError> {
     let wire: PositionWire =
-        serde_json::from_slice(body).map_err(|error| ExplorerError::InvalidResponse {
-            endpoint,
-            message: error.to_string(),
+        serde_json::from_slice(newest_answer(endpoint, body)).map_err(|error| {
+            ExplorerError::InvalidResponse {
+                message: error.to_string(),
+            }
         })?;
-    let moves = wire
-        .moves
-        .unwrap_or_default()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| convert_move(entry, position))
-        .collect();
-    Ok(Position {
+    let moves = wire.moves.unwrap_or_default().into_iter().flatten();
+    let listed = [wire.top_games, wire.recent_games];
+    let listed = listed.into_iter().flatten().flatten().flatten();
+    let mut games: Vec<PositionGame> = Vec::new();
+    for game in listed.filter_map(|game| convert_game(game, position)) {
+        // A notable game can be a new one as well.
+        if games.iter().all(|known| known.id != game.id) {
+            games.push(game);
+        }
+    }
+    Ok(OnlinePosition {
         white: wire.white.unwrap_or_default(),
-        black: wire.black.unwrap_or_default(),
         draws: wire.draws.unwrap_or_default(),
-        moves,
-        recent_games: convert_games(wire.recent_games, position),
-        top_games: convert_games(wire.top_games, position),
-        opening: wire.opening.map(wire_opening),
+        black: wire.black.unwrap_or_default(),
+        moves: moves
+            .filter_map(|entry| convert_move(&entry, position))
+            .collect(),
+        games,
+        opening: wire.opening.filter(|opening| !opening.name.is_empty()),
     })
 }

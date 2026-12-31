@@ -1,10 +1,7 @@
 //! The opening-explorer side panel for the position shown on the board.
 
-mod press_keys;
 mod refresh_view;
-mod render_moves;
 mod render_panel;
-mod render_share;
 mod translate_errors;
 
 #[cfg(test)]
@@ -14,9 +11,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, FocusHandle, Task};
+use gpui::{App, Entity, Task};
 use kingfisher_app::explore_position::ExplorePositionState;
 use shakmaty::Move;
+
+use crate::list_played_moves::PlayedMovesView;
 
 /// Delay between two visible explorer updates.
 pub const UPDATE_DELAY: Duration = Duration::from_millis(80);
@@ -62,7 +61,6 @@ pub struct ExplorePositionView {
     pending: Option<Arc<ExplorePositionState>>,
     cooldown: bool,
     cooldown_task: Option<Task<()>>,
-    moves_focus: FocusHandle,
-    active_move: usize,
+    moves: Entity<PlayedMovesView>,
     handler: Option<EventHandler>,
 }

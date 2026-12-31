@@ -21,7 +21,8 @@ pub(crate) fn title_label(language: Language, title: &TabTitle) -> String {
             tr!(language, "tabs.practice_openings").to_owned()
         }
         TabTitle::File { path, index } => file_title(language, path, *index),
-        TabTitle::Database {
+        TabTitle::Players([white, black])
+        | TabTitle::Database {
             players: Some([white, black]),
             ..
         } => format!("{white} – {black}"),
@@ -99,7 +100,12 @@ mod tests {
     }
 
     #[test]
-    fn database_games_are_named_after_their_players() {
+    fn games_are_named_after_their_players() {
+        let players = ["Judit".to_owned(), "Garry".to_owned()];
+        assert_eq!(
+            title_label(Language::English, &TabTitle::Players(players)),
+            "Judit – Garry"
+        );
         assert_eq!(
             title_label(
                 Language::English,

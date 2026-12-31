@@ -1,21 +1,22 @@
 //! Starts the program on a profile and drives it like a person: keys, clicks, looking, quitting.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
     WindowHandle,
 };
-use kingfisher_app::install_engine::{EngineHttp, InstalledEngines};
+use kingfisher_app::allow_network::NetworkPermission;
+use kingfisher_app::install_engine::InstalledEngines;
 use kingfisher_app::run_engine::EngineBinary;
-use kingfisher_desktop::build_window::{build_services, build_services_with_engine_http};
+use kingfisher_desktop::build_window::build_services_with;
+use kingfisher_desktop::connect_servers::Servers;
 use kingfisher_desktop::start_runtime::{start_runtime, stop_runtime};
 use kingfisher_ui::draw_board::{BoardGeometry, Orientation as BoardOrientation};
 use kingfisher_ui::open_window::{Launch, Workspace, open_window};
 use shakmaty::Square;
-use tokio::runtime::Runtime;
+use tokio::runtime::{Handle, Runtime};
 
 use crate::play_uci_engine::{ENGINE_NAME, engine_binary};
 
@@ -68,21 +69,12 @@ impl<'a> Program<'a> {
         Self::start_with(cx, profile, paths, None).await
     }
 
-    /// Starts the program with a local engine catalogue source instead of HTTP.
-    pub(crate) async fn start_with_engine_http(
+    /// Starts the program with servers from memory instead of the real ones.
+    pub(crate) async fn start_with(
         cx: &'a mut TestAppContext,
         profile: &Path,
         paths: &[PathBuf],
-        engine_http: Arc<dyn EngineHttp>,
-    ) -> Self {
-        Self::start_with(cx, profile, paths, Some(engine_http)).await
-    }
-
-    async fn start_with(
-        cx: &'a mut TestAppContext,
-        profile: &Path,
-        paths: &[PathBuf],
-        engine_http: Option<Arc<dyn EngineHttp>>,
+        servers: Option<Servers>,
     ) -> Self {
         cx.executor().allow_parking();
         let runtime = start_runtime().expect("runtime starts");
@@ -90,15 +82,12 @@ impl<'a> Program<'a> {
             paths: paths.to_vec(),
             errors: Vec::new(),
         };
-        let services = match engine_http {
-            Some(http) => build_services_with_engine_http(
-                profile.to_path_buf(),
-                launch,
-                runtime.handle().clone(),
-                http,
-            ),
-            None => build_services(profile.to_path_buf(), launch, runtime.handle().clone()),
+        let connect = |permission: &NetworkPermission, runtime: &Handle| match servers {
+            Some(servers) => servers,
+            None => Servers::connect(permission, runtime),
         };
+        let handle = runtime.handle().clone();
+        let services = build_services_with(profile.to_path_buf(), launch, handle, connect);
         let window = open_window(&cx.to_async(), services)
             .await
             .expect("the window opens");

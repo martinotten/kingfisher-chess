@@ -1,0 +1,251 @@
+use std::cell::RefCell;
+
+use gpui::{Modifiers, TestAppContext, VisualTestContext, px, size};
+use kingfisher_app::allow_network::RequestError;
+use kingfisher_app::explore_online::{
+    ExplorerOpening, GameSpeed, OnlineQuery, PlayerColor, PositionGame, PositionPlayer, Rating,
+};
+use shakmaty::uci::UciMove;
+use shakmaty::{Chess, Color};
+
+use super::*;
+use crate::apply_theme::{ThemeSettings, apply_theme};
+use crate::translate_text::Language;
+
+type Events = Rc<RefCell<Vec<ExploreOnlineEvent>>>;
+
+struct Fixture<'a> {
+    view: Entity<ExploreOnlineView>,
+    events: Events,
+    visual: &'a mut VisualTestContext,
+}
+
+fn open(cx: &mut TestAppContext, source: OnlineSource, state: OnlineState) -> Fixture<'_> {
+    cx.update(|cx| {
+        apply_theme(cx, ThemeSettings::default(), false);
+        Language::English.apply(cx);
+    });
+    let events = Events::default();
+    let sink = Rc::clone(&events);
+    let (view, visual) = cx.add_window_view(move |_, cx| {
+        let decide = move |event, _: &mut App| sink.borrow_mut().push(event);
+        let mut view = ExploreOnlineView::new(OnlineFilter::default(), decide, cx);
+        view.show(source, Arc::new(state), cx);
+        view
+    });
+    visual.simulate_accessibility_activation();
+    visual.simulate_resize(size(px(420.0), px(900.0)));
+    visual.run_until_parked();
+    Fixture {
+        view,
+        events,
+        visual,
+    }
+}
+
+impl Fixture<'_> {
+    fn click(&mut self, id: &'static str) {
+        let bounds = self.visual.debug_bounds(id).expect(id);
+        self.visual
+            .simulate_click(bounds.center(), Modifiers::none());
+        self.visual.run_until_parked();
+    }
+
+    fn shows(&mut self, id: &'static str) -> bool {
+        self.visual.debug_bounds(id).is_some()
+    }
+
+    fn says(&mut self, text: &str) -> bool {
+        self.visual.update(|window, _| window.refresh());
+        self.visual.run_until_parked();
+        let tree = self
+            .visual
+            .update(|window, _| window.debug_a11y_tree_json());
+        tree.expect("accessibility").contains(text)
+    }
+
+    fn last_filter(&self) -> OnlineFilter {
+        match self.events.borrow().last() {
+            Some(ExploreOnlineEvent::ChangeFilter(filter)) => filter.clone(),
+            other => panic!("no filter but {other:?}"),
+        }
+    }
+
+    fn type_in(&mut self, field: &'static str, text: &str) {
+        self.click(field);
+        self.visual.simulate_keystrokes("ctrl-a backspace");
+        self.visual.simulate_input(text);
+        self.visual.run_until_parked();
+    }
+}
+
+fn asked() -> (OnlineState, u64) {
+    let mut state = OnlineState::new();
+    let number = state.begin(OnlineQuery {
+        source: OnlineSource::Masters,
+        position: Chess::new(),
+        filter: OnlineFilter::default(),
+    });
+    (state, number)
+}
+
+fn game(id: &str) -> PositionGame {
+    let player = |name: &str| PositionPlayer {
+        name: name.to_owned(),
+        rating: Some(2800),
+    };
+    PositionGame {
+        id: id.to_owned(),
+        san: "e4".to_owned(),
+        winner: Some(Color::White),
+        white: player("Carlsen"),
+        black: player("Nakamura"),
+        year: Some(2025),
+    }
+}
+
+fn e4() -> Move {
+    let uci: UciMove = "e2e4".parse().unwrap();
+    uci.to_move(&Chess::new()).unwrap()
+}
+
+fn answered() -> OnlineState {
+    let (mut state, number) = asked();
+    let answer = OnlinePosition {
+        white: 5,
+        draws: 3,
+        black: 2,
+        moves: vec![PositionMove {
+            chess_move: e4(),
+            san: "e4".to_owned(),
+            white: 5,
+            draws: 3,
+            black: 2,
+            average_rating: Some(2700),
+        }],
+        games: vec![game("first"), game("second")],
+        opening: Some(ExplorerOpening {
+            eco: "A00".to_owned(),
+            name: "Start".to_owned(),
+        }),
+    };
+    state.finish(number, Ok(answer));
+    state
+}
+
+#[gpui::test]
+async fn an_answer_shows_moves_and_games_to_choose_from(cx: &mut TestAppContext) {
+    let mut fixture = open(cx, OnlineSource::Masters, answered());
+    fixture.click("explore-move-0");
+    fixture.click("online-game-1");
+    let open_game = |id: &str| ExploreOnlineEvent::OpenGame {
+        source: OnlineSource::Masters,
+        id: id.to_owned(),
+    };
+    let expected = [ExploreOnlineEvent::PlayMove(e4()), open_game("second")];
+    assert_eq!(*fixture.events.borrow(), expected);
+    let games = fixture
+        .view
+        .read_with(fixture.visual, |view, _| view.games_focus.clone());
+    fixture.visual.update(|window, cx| window.focus(&games, cx));
+    fixture.visual.simulate_keystrokes("home enter");
+    assert_eq!(fixture.events.borrow().last(), Some(&open_game("first")));
+}
+
+#[gpui::test]
+async fn old_games_disappear_while_the_next_position_is_asked(cx: &mut TestAppContext) {
+    let mut fixture = open(cx, OnlineSource::Masters, answered());
+    let mut state = answered();
+    state.begin(state.request().unwrap().clone());
+    fixture.view.update(fixture.visual, |view, cx| {
+        view.show(OnlineSource::Masters, Arc::new(state), cx);
+    });
+    fixture.visual.run_until_parked();
+    assert!(!fixture.shows("online-games"));
+    assert!(fixture.shows("explore-move-0") && !fixture.shows("online-working"));
+}
+
+#[gpui::test]
+async fn waiting_and_failures_are_told(cx: &mut TestAppContext) {
+    let (mut state, number) = asked();
+    let mut fixture = open(cx, OnlineSource::Lichess, state.clone());
+    assert!(fixture.shows("online-working") && !fixture.shows("online-problem"));
+    state.finish(number, Err(RequestError::Status(401).into()));
+    fixture.view.update(fixture.visual, |view, cx| {
+        view.show(OnlineSource::Lichess, Arc::new(state), cx);
+    });
+    fixture.visual.run_until_parked();
+    assert!(!fixture.shows("online-working") && fixture.shows("online-problem"));
+    fixture.click("online-retry");
+    assert_eq!(*fixture.events.borrow(), [ExploreOnlineEvent::Retry]);
+}
+
+#[gpui::test]
+async fn only_lichess_games_have_speeds_players_and_ratings(cx: &mut TestAppContext) {
+    let mut fixture = open(cx, OnlineSource::Masters, answered());
+    assert!(!fixture.shows("online-from-year"));
+    fixture.click("online-filter-toggle");
+    assert!(fixture.shows("online-from-year") && !fixture.shows("online-speed-0"));
+    fixture.view.update(fixture.visual, |view, cx| {
+        view.show(OnlineSource::Lichess, Arc::new(answered()), cx);
+    });
+    fixture.visual.run_until_parked();
+    assert!(fixture.shows("online-speed-0") && fixture.shows("online-rating-8"));
+    fixture.click("online-filter-toggle");
+    assert!(!fixture.shows("online-speed-0"));
+}
+
+#[gpui::test]
+async fn every_control_of_the_filter_counts_other_games(cx: &mut TestAppContext) {
+    let mut fixture = open(cx, OnlineSource::Lichess, answered());
+    fixture.click("online-filter-toggle");
+    let before = OnlineFilter::default();
+    fixture.click("online-speed-2");
+    let speeds = fixture.last_filter().speeds;
+    let toggled = |old: bool, new: bool| assert_ne!(old, new);
+    toggled(
+        before.speeds.contains(&GameSpeed::Blitz),
+        speeds.contains(&GameSpeed::Blitz),
+    );
+    fixture.click("online-rating-8");
+    let ratings = fixture.last_filter().ratings;
+    let highest = Rating::ALL[8];
+    toggled(
+        before.ratings.contains(&highest),
+        ratings.contains(&highest),
+    );
+    fixture.type_in("online-from-year", "2015");
+    assert_eq!(fixture.last_filter().from_year, Some(2015));
+    fixture.type_in("online-to-year", "2020");
+    assert_eq!(fixture.last_filter().to_year, Some(2020));
+    fixture.type_in("online-player", " DrNykterstein ");
+    assert_eq!(fixture.last_filter().player, "DrNykterstein");
+    assert!(
+        !fixture.shows("online-rating-8"),
+        "a player has all ratings"
+    );
+    fixture.click("online-player-black");
+    assert_eq!(fixture.last_filter().color, PlayerColor::Black);
+    fixture.click("online-player-white");
+    assert_eq!(fixture.last_filter().color, PlayerColor::White);
+}
+
+#[gpui::test]
+async fn half_typed_values_ask_nothing_and_say_what_is_wrong(cx: &mut TestAppContext) {
+    let mut fixture = open(cx, OnlineSource::Lichess, answered());
+    fixture.click("online-filter-toggle");
+    fixture.type_in("online-to-year", "20");
+    fixture.type_in("online-player", "a b");
+    assert_eq!(*fixture.events.borrow(), []);
+    let name = "A Lichess name has only";
+    let years = "Enter four-digit years";
+    assert!(
+        fixture.says(name) && !fixture.says(years),
+        "the name comes first"
+    );
+    fixture.type_in("online-player", "");
+    assert!(!fixture.says(name) && fixture.says(years));
+    fixture.type_in("online-to-year", "2020");
+    assert!(!fixture.says(name) && !fixture.says(years));
+    assert_eq!(fixture.last_filter().to_year, Some(2020));
+}

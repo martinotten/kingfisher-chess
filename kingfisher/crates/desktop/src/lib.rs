@@ -2,6 +2,7 @@
 
 pub mod build_window;
 pub mod choose_paths;
+pub mod connect_servers;
 pub mod find_data_dir;
 pub mod run_window;
 pub mod spawn_jobs;

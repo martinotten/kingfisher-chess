@@ -231,7 +231,7 @@ impl Workspace {
         if self.tabs.active() != Some(tab_id) {
             return;
         }
-        self.explorer_position_changed(tab_id, cx);
+        self.refresh_explorer(cx);
         let Some(path) = self
             .tabs
             .tab(tab_id)

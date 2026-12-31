@@ -24,6 +24,7 @@ pub mod play_engine;
 pub mod play_sound;
 pub mod practice_openings;
 pub mod probe_tablebase;
+pub mod query_position;
 pub mod remember_choice;
 pub mod remember_window;
 pub mod restore_session;

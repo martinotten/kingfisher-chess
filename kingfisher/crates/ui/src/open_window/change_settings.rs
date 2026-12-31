@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Context, Entity, WeakEntity, WindowAppearance};
 use kingfisher_app::allow_network::NetworkPermission;
+use kingfisher_app::explore_online::OnlineSettings;
 use kingfisher_app::play_sound::{PlaySound, SoundChoice, SoundSettings};
 
 use super::press_shortcuts::window_shortcuts;
@@ -46,11 +47,12 @@ impl SettingsState {
         let (sound, sound_replaced) = PlaySound::load(choices);
         let (_, practice_replaced) = PracticeSettings::load(choices);
         let (_, network_replaced) = NetworkPermission::load(choices);
+        let (_, online_replaced) = OnlineSettings::load(choices);
         let (_, folder_replaced) = kingfisher_app::browse_files::load_root(choices);
         language.apply(cx);
         show_theme(theme, cx);
         board.apply(cx);
-        let names: [(bool, SettingName); 7] = [
+        let names: [(bool, SettingName); 8] = [
             (theme_replaced, |language| {
                 tr!(language, "store.name.appearance")
             }),
@@ -64,6 +66,9 @@ impl SettingsState {
             }),
             (network_replaced, |language| {
                 tr!(language, "store.name.network")
+            }),
+            (online_replaced, |language| {
+                tr!(language, "store.name.online_settings")
             }),
             (folder_replaced, |language| {
                 tr!(language, "store.name.files")

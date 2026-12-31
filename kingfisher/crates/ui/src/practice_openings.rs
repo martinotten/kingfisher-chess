@@ -10,7 +10,6 @@ mod render_layout;
 mod render_lists;
 mod render_loading;
 mod render_overview;
-mod render_problem;
 mod render_result;
 mod render_training;
 mod translate_errors;
