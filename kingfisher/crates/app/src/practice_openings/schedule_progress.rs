@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kingfisher_domain::schedule_review::{
+use kingfisher_domain::practice_openings::schedule_review::{
     CardState, ReviewCard, ReviewGrade, ReviewItem, Scheduler, Timestamp, new_card,
 };
 use serde::{Deserialize, Serialize};

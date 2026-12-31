@@ -179,6 +179,7 @@ users = [
     "duckdb::store_game",
     "ui::edit_game",
     "ui::open_window",
+    "ui::review_game",
 ]
 
 [[shared]]
@@ -192,6 +193,7 @@ users = [
     "domain::read_comment",
     "engine::run_engine",
     "ui::analyse_position",
+    "ui::review_game",
 ]
 
 [[shared]]
@@ -256,7 +258,10 @@ users = [
     "ui::enter_text",
     "ui::open_game",
     "ui::open_window",
+    "ui::play_engine",
+    "ui::practice_openings",
     "ui::report_problem",
+    "ui::review_game",
     "ui::save_game",
 ]
 
@@ -272,7 +277,10 @@ users = [
     "ui::enter_move",
     "ui::open_game",
     "ui::open_window",
+    "ui::play_engine",
+    "ui::practice_openings",
     "ui::report_problem",
+    "ui::review_game",
     "ui::save_game",
 ]
 
@@ -348,6 +356,8 @@ users = [
     "engine::run_engine",
     "ui::analyse_position",
     "ui::open_window",
+    "ui::play_engine",
+    "ui::review_game",
 ]
 
 [[shared]]
@@ -418,6 +428,9 @@ users = [
     "ui::analyse_position",
     "ui::edit_game",
     "ui::open_window",
+    "ui::play_engine",
+    "ui::practice_openings",
+    "ui::review_game",
 ]
 
 [[shared]]
@@ -428,6 +441,8 @@ users = [
     "ui::edit_game",
     "ui::enter_move",
     "ui::open_window",
+    "ui::play_engine",
+    "ui::practice_openings",
 ]
 
 [[shared]]
@@ -466,12 +481,14 @@ module = "domain::rate_moves"
 rule = "Win chance, accuracy, move quality, phases and charts have one formula."
 users = [
     "app::review_game",
+    "ui::review_game",
 ]
 
 [[shared]]
 module = "domain::count_material"
 rule = "Material difference and captured pieces are counted in one way."
 users = [
+    "app::play_engine",
     "domain::rate_moves",
     "ui::edit_game",
 ]
@@ -481,13 +498,6 @@ module = "domain::name_opening"
 rule = "An opening position has one ECO code and name."
 users = [
     "app::review_game",
-]
-
-[[shared]]
-module = "domain::schedule_review"
-rule = "Review dates come from one FSRS scheduler."
-users = [
-    "app::practice_openings",
 ]
 
 [[shared]]
@@ -525,6 +535,17 @@ rule = "Text entry keeps editing input, selection and requests in one place."
 users = [
     "ui::edit_game",
     "ui::open_game",
+    "ui::play_engine",
+    "ui::review_game",
+]
+
+[[shared]]
+module = "ui::enter_move"
+rule = "A move is entered the same way on every board: click, drag, keyboard, promotion."
+users = [
+    "ui::edit_game",
+    "ui::play_engine",
+    "ui::practice_openings",
 ]
 
 [[composer]]

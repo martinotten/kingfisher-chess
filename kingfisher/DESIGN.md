@@ -33,7 +33,7 @@ Which modules exist, what each one owns, and the contracts between them. The rul
 | `rate_moves` | Win chance, accuracy, centipawn loss, move quality, game phases, chart series. |
 | `count_material` | Material difference and captured pieces. |
 | `name_opening` | ECO code and opening name for a position. |
-| `schedule_review` | FSRS schedule of a card. |
+| `practice_openings` | FSRS schedule of a training card (`schedule_review`). |
 | `build_repertoire` | Cards, coverage and gaps of a repertoire tree. |
 
 ### `game_tree`

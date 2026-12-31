@@ -502,7 +502,7 @@ async fn empty_game_finishes_without_starting_an_engine() {
         }
     );
     assert!(snapshot.report.as_ref().unwrap().moves.is_empty());
-    assert!(snapshot.report.as_ref().unwrap().edits().is_empty());
+    assert!(snapshot.report.as_ref().unwrap().edits.is_empty());
     assert_eq!(engine.lock().created, 0);
 }
 
@@ -528,7 +528,7 @@ fn assert_blunder_totals(report: &super::GameReport) {
     assert!(report.rating.white_accuracy.is_some());
     assert!(report.rating.black_accuracy.is_some());
     assert_eq!(report.chart.points.len(), 2);
-    assert!(!report.edits().is_empty());
+    assert!(!report.edits.is_empty());
     assert!(!report.phases.is_empty());
     assert_eq!(
         report.phases.iter().map(|phase| phase.plies).sum::<usize>(),
@@ -615,7 +615,7 @@ async fn only_mistakes_leaves_good_moves_unmarked() {
     );
     assert!(
         report
-            .edits()
+            .edits
             .iter()
             .all(|edit| matches!(edit, Edit::Attach { .. }))
     );
@@ -1798,7 +1798,7 @@ async fn dubious_quality_is_marked_and_skips_variation_when_only_mistakes() {
         assert_eq!(node.glyphs().contains(&Glyph(6)), !only_mistakes);
         assert_eq!(
             report
-                .edits()
+                .edits
                 .iter()
                 .any(|edit| matches!(edit, Edit::Attach { .. })),
             !only_mistakes

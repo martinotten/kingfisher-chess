@@ -21,6 +21,8 @@ pub(super) struct ResolvedSetup {
     pub(super) date: String,
     pub(super) start: StartChoice,
     pub(super) book: Option<BookSetup>,
+    pub(super) colours: ColourChoice,
+    pub(super) first_was_white: bool,
 }
 
 /// Assigns the configured sides to White and Black.
@@ -41,5 +43,7 @@ pub(super) fn resolve_setup(setup: GameSetup, random: &mut RandomSource) -> Reso
         date: setup.date,
         start: setup.start,
         book: setup.book,
+        colours: setup.colours,
+        first_was_white: first_is_white,
     }
 }
