@@ -1,7 +1,8 @@
 //! The virtualised move list with paired full-move rows and the last row highlighted.
 
 use gpui::{
-    AnyElement, Context, Div, IntoElement, Role, SharedString, Stateful, div, list, prelude::*, px,
+    AnyElement, Context, Div, FontWeight, IntoElement, Role, SharedString, Stateful, div, list,
+    prelude::*, px,
 };
 use kingfisher_app::play_engine::{GameSnapshot, PlayScreen};
 
@@ -118,12 +119,50 @@ struct MoveStyle {
     language: Language,
 }
 
-fn move_row(row: &super::MoveRow, index: usize, current: bool, style: MoveStyle) -> AnyElement {
-    let theme = style.theme;
-    let language = style.language;
-    let label = row_label(row, language);
-    let aria = tr_args!(language, "play.move.aria", "mv" => label);
-    let debug_id = format!("play-move-{index}");
+fn move_number(row: &super::MoveRow) -> String {
+    if row.white.is_none() && row.black.is_some() {
+        format!("{}...", row.number)
+    } else {
+        format!("{}.", row.number)
+    }
+}
+
+fn move_number_cell(debug_id: String, text: String, theme: Theme) -> Stateful<Div> {
+    let debug = debug_id.clone();
+    div()
+        .id(SharedString::from(debug_id))
+        .debug_selector(move || debug)
+        .flex_none()
+        .w(px(34.0))
+        .text_size(px(theme.text.xs))
+        .text_color(theme.palette.muted_text)
+        .child(text)
+}
+
+fn move_text_cell(
+    debug_id: String,
+    text: &str,
+    fixed_width: Option<f32>,
+    theme: Theme,
+) -> Stateful<Div> {
+    let debug = debug_id.clone();
+    let cell = div()
+        .id(SharedString::from(debug_id))
+        .debug_selector(move || debug)
+        .min_w(px(0.0))
+        .truncate()
+        .text_size(px(theme.text.sm))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.palette.text)
+        .child(text.to_owned());
+    match fixed_width {
+        Some(width) => cell.flex_none().w(px(width)),
+        None => cell.flex_1(),
+    }
+}
+
+fn move_row_shell(debug_id: &str, aria: String, current: bool, theme: Theme) -> Stateful<Div> {
+    let debug = debug_id.to_owned();
     let background = if current {
         theme.palette.panel_hover
     } else {
@@ -135,13 +174,14 @@ fn move_row(row: &super::MoveRow, index: usize, current: bool, style: MoveStyle)
         background
     };
     div()
-        .id(SharedString::from(debug_id.clone()))
-        .debug_selector(move || debug_id)
+        .id(SharedString::from(debug_id.to_owned()))
+        .debug_selector(move || debug)
         .role(Role::ListItem)
         .aria_label(aria)
         .aria_selected(current)
         .flex()
         .items_center()
+        .gap(px(theme.spacing.sm))
         .w_full()
         .h(px(MOVE_ROW_HEIGHT))
         .px(px(theme.spacing.sm))
@@ -151,7 +191,33 @@ fn move_row(row: &super::MoveRow, index: usize, current: bool, style: MoveStyle)
         .bg(background)
         .text_size(px(theme.text.sm))
         .text_color(theme.palette.text)
-        .truncate()
-        .child(label)
-        .into_any_element()
+}
+
+fn move_row(row: &super::MoveRow, index: usize, current: bool, style: MoveStyle) -> AnyElement {
+    let theme = style.theme;
+    let label = row_label(row, style.language);
+    let aria = tr_args!(style.language, "play.move.aria", "mv" => label);
+    let debug_id = format!("play-move-{index}");
+    let mut rendered = move_row_shell(&debug_id, aria, current, theme).child(move_number_cell(
+        format!("{debug_id}-number"),
+        move_number(row),
+        theme,
+    ));
+    if let Some(white) = &row.white {
+        rendered = rendered.child(move_text_cell(
+            format!("{debug_id}-white"),
+            white,
+            Some(80.0),
+            theme,
+        ));
+    }
+    if let Some(black) = &row.black {
+        rendered = rendered.child(move_text_cell(
+            format!("{debug_id}-black"),
+            black,
+            None,
+            theme,
+        ));
+    }
+    rendered.into_any_element()
 }

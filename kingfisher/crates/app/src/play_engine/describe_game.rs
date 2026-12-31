@@ -15,8 +15,7 @@ use super::error::BookError;
 pub struct SearchToken(u64);
 
 impl SearchToken {
-    /// Creates a token with the given numeric value.
-    pub const fn new(value: u64) -> Self {
+    pub(super) const fn new(value: u64) -> Self {
         Self(value)
     }
 

@@ -250,6 +250,28 @@ fn assert_command_table(fixture: &Fixture, visual: &mut VisualTestContext) {
 }
 
 #[gpui::test]
+async fn editor_board_file_labels_keep_bottom_margin(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let prefix = fixture.view.read_with(visual, |view, cx| {
+        view.board.read(cx).board_prefix().to_string()
+    });
+    let board_id = format!("{prefix}-board");
+    let board_bounds = visual
+        .debug_bounds(leak_id(board_id.clone()))
+        .expect("editor board bounds");
+    let board_bottom = f32::from(board_bounds.origin.y + board_bounds.size.height);
+    for column in 0..8 {
+        let selector = leak_id(format!("{board_id}-file-{column}"));
+        let label = visual.debug_bounds(selector).expect("editor file label");
+        let bottom = f32::from(label.origin.y + label.size.height);
+        assert!(
+            bottom <= board_bottom - 1.0,
+            "file {column}: bottom {bottom} vs board {board_bottom}"
+        );
+    }
+}
+
+#[gpui::test]
 async fn opening_a_game_shows_board_players_moves_comments_and_unread_text(
     cx: &mut TestAppContext,
 ) {
