@@ -512,6 +512,21 @@ async fn rows_show_kind_and_date_and_selection_buttons_explain_themselves(cx: &m
     click(visual, "file-row-0");
     let tree = a11y(visual);
     assert!(!tree.contains("Select a file or folder first."), "{tree}");
+
+    let mut special = entries();
+    special[0].status = EntryStatus::Unreadable;
+    special[1].game_count = Some(12);
+    view.update(visual, |view, cx| view.set_entries(special, cx));
+    draw(visual);
+    click(visual, "file-row-0");
+    view.update(visual, |view, cx| {
+        view.browser
+            .select(&EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"));
+        view.rebuild_visible(cx);
+    });
+    draw(visual);
+    let tree = a11y(visual);
+    assert!(tree.contains("12 games"), "{tree}");
 }
 
 #[gpui::test]

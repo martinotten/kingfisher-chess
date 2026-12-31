@@ -178,6 +178,8 @@ pub(super) fn feedback_box(
         .when(repeated, |box_| {
             box_.child(
                 div()
+                    .id("practice-feedback-repeat")
+                    .debug_selector(|| "practice-feedback-repeat".to_owned())
                     .text_size(px(theme.text.xs))
                     .text_color(theme.palette.muted_text)
                     .child(tr!(language, "practice.feedback.repeated")),

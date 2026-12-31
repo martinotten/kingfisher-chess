@@ -4,6 +4,7 @@ mod apply_options;
 
 use serde::{Deserialize, Serialize};
 
+use super::parse_catalog::EngineEntry;
 use crate::remember_choice::{Choice, ChoiceStore, StoreError};
 use crate::run_engine::{
     EngineBinary, EngineDescription, EngineError, EngineId, EngineLauncher, EngineOption,
@@ -206,6 +207,26 @@ impl InstalledEngines {
         self.entries.len() != before
     }
 
+    /// Whether `entry` is already installed by display name or managed folder.
+    pub fn is_installed(&self, entry: &EngineEntry) -> bool {
+        let title = if entry.version.is_empty() {
+            entry.name.trim().to_owned()
+        } else {
+            format!("{} {}", entry.name.trim(), entry.version.trim())
+        };
+        let base = entry.install_folder_name();
+        self.entries.iter().any(|engine| {
+            if engine.name.trim().eq_ignore_ascii_case(&title) {
+                return true;
+            }
+            engine
+                .managed_folder()
+                .and_then(|folder| folder.file_name())
+                .and_then(|name| name.to_str())
+                .is_some_and(|folder| folder_matches_entry(folder, &base))
+        })
+    }
+
     /// Installed engines whose binary paths are missing according to `is_file`.
     pub fn missing<'a>(
         &'a self,
@@ -215,6 +236,16 @@ impl InstalledEngines {
             .iter()
             .filter(move |engine| engine.path_missing(is_file))
     }
+}
+
+fn folder_matches_entry(folder: &str, base: &str) -> bool {
+    folder == base
+        || folder
+            .strip_prefix(base)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.chars().all(|character| character.is_ascii_digit())
+            })
 }
 
 /// Stable identifier for an engine binary path.

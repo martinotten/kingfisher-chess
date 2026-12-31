@@ -2562,3 +2562,36 @@ async fn missing_opening_keeps_the_move_list_in_the_same_place(cx: &mut TestAppC
     assert_eq!(list_with_opening, list_without_opening);
     assert_eq!(slot_with_opening, slot_without_opening);
 }
+
+#[gpui::test]
+async fn starting_position_shows_no_opening_text_and_keeps_row_height(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. e4 e5 2. Nf3 Nc6 3. Bc4 *");
+    draw(visual);
+    assert!(visual.debug_bounds("edit-notation-opening").is_some());
+    assert!(visual.debug_bounds("edit-opening-text").is_none());
+    let empty_tree = a11y_tree(visual).to_string();
+    assert!(!empty_tree.contains("Extra"), "{empty_tree}");
+    assert!(!empty_tree.contains("Starting Position"), "{empty_tree}");
+    let empty_slot = visual
+        .debug_bounds("edit-notation-opening")
+        .expect("empty opening slot");
+    let empty_list = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("list at start");
+    reload_path(&fixture, visual, &[0, 0, 0, 0, 0]);
+    draw(visual);
+    let text = visual
+        .debug_bounds("edit-opening-text")
+        .expect("named opening text");
+    let filled_slot = visual
+        .debug_bounds("edit-notation-opening")
+        .expect("named opening slot");
+    let filled_list = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("list with opening");
+    assert_eq!(empty_slot.size.height, filled_slot.size.height);
+    assert_eq!(empty_slot.origin.y, filled_slot.origin.y);
+    assert_eq!(empty_list.origin.y, filled_list.origin.y);
+    assert!(text.origin.x >= filled_slot.origin.x);
+    let _ = fixture;
+}

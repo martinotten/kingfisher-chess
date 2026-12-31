@@ -1121,7 +1121,7 @@ async fn opening_option_shows_eco_and_name(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
     fixture.view.update(visual, |view, cx| {
         view.opening.results = vec![kingfisher_domain::name_opening::OpeningSuggestion {
-            eco: "X00",
+            eco: Some("X00"),
             name: "Custom Opening",
             position: shakmaty::Setup::default(),
         }];
@@ -1131,4 +1131,23 @@ async fn opening_option_shows_eco_and_name(cx: &mut TestAppContext) {
     });
     draw(visual);
     assert_contains(&a11y(visual), &["X00 Custom Opening"]);
+}
+
+#[gpui::test]
+async fn opening_option_without_eco_shows_only_the_name(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    fixture.view.update(visual, |view, cx| {
+        view.opening.results = vec![kingfisher_domain::name_opening::OpeningSuggestion {
+            eco: None,
+            name: "Starting Position",
+            position: shakmaty::Setup::default(),
+        }];
+        view.opening.open = true;
+        view.opening.selected = None;
+        cx.notify();
+    });
+    draw(visual);
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Starting Position"]);
+    assert!(!tree.contains("Extra"), "{tree}");
 }

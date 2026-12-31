@@ -8,8 +8,8 @@ use crate::edit_game::EditGameView;
 
 const OPENING_ROW_HEIGHT: f32 = 20.0;
 
-pub(super) fn opening_label(opening: &OpeningName) -> String {
-    format!("{} {}", opening.eco, opening.name)
+pub(super) fn opening_label(opening: &OpeningName) -> Option<String> {
+    opening.eco.map(|eco| format!("{eco} {}", opening.name))
 }
 
 pub(super) fn render_opening(
@@ -27,10 +27,9 @@ pub(super) fn render_opening(
         .min_w(px(0.0))
         .h(px(OPENING_ROW_HEIGHT))
         .flex_none();
-    let Some(opening) = opening else {
+    let Some(full) = opening.as_ref().and_then(opening_label) else {
         return slot;
     };
-    let full = opening_label(&opening);
     slot.child(opening_content(theme, full, hovered, cx))
 }
 

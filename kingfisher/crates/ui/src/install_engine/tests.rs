@@ -588,12 +588,9 @@ async fn catalogue_respects_permission_lists_downloads_progress_and_cancel(
 
 #[gpui::test]
 async fn catalogue_marks_installed_engines_and_switches_load_to_reload(cx: &mut TestAppContext) {
-    let mut installed = InstalledEngines::default();
-    let engine = installed
-        .add(EngineBinary::new("/engines/engine"), "Engine 0 17")
-        .expect("installed engine");
-    let mut initial = state(engine, false);
+    let mut initial = state(described(), false);
     initial.catalogue.entries = vec![entry(0), entry(1)];
+    initial.catalogue.installed = vec![true, false];
     initial.catalogue.loaded = false;
     let (view, visual, events) = open_view(cx, initial);
     draw(visual);
@@ -632,23 +629,35 @@ async fn catalogue_marks_installed_engines_and_switches_load_to_reload(cx: &mut 
 }
 
 #[gpui::test]
-async fn catalogue_matches_a_managed_install_folder_when_the_engine_was_renamed(
+async fn reset_all_is_right_aligned_natural_width_and_hidden_without_options(
     cx: &mut TestAppContext,
 ) {
-    let engine: InstalledEngine = serde_json::from_str(
-        r#"{"id":"engine-x","name":"Journey Engine","binary":{"path":"/games/engines/Archive_Engine-1/engine","arguments":[]},"options":[],"values":[],"managed_folder":"/games/engines/Archive_Engine-1"}"#,
-    )
-    .expect("installed engine");
-    let mut initial = state(engine, false);
-    let mut catalogue_entry = entry(0);
-    catalogue_entry.name = "Archive Engine".to_owned();
-    catalogue_entry.version = "1".to_owned();
-    initial.catalogue.entries = vec![catalogue_entry];
-    initial.catalogue.loaded = true;
-    let (_view, visual, events) = open_view(cx, initial);
+    let (view, visual, _events) = open_view(cx, state(configured(), false));
     draw(visual);
-    let tree = a11y(visual);
-    assert!(tree.contains("Installed"), "{tree}");
-    click(visual, "engine-download-0");
-    assert!(events.lock().expect("events").is_empty());
+    let section = visual
+        .debug_bounds("engine-options")
+        .expect("options section");
+    let reset = visual.debug_bounds("engine-reset").expect("reset button");
+    assert!(f32::from(reset.size.width) < f32::from(section.size.width));
+    let reset_right = f32::from(reset.origin.x + reset.size.width);
+    let section_right = f32::from(section.origin.x + section.size.width);
+    assert!(
+        (reset_right - section_right).abs() <= 1.0,
+        "reset right {reset_right} vs section right {section_right}"
+    );
+    assert!(
+        f32::from(reset.origin.x) > f32::from(section.origin.x),
+        "reset should not span the section"
+    );
+
+    let mut installed = InstalledEngines::default();
+    let plain = installed
+        .add(EngineBinary::new("/engines/plain"), "Plain")
+        .expect("plain engine");
+    view.update(visual, |view, cx| {
+        view.set_state(state(plain, false), cx);
+    });
+    draw(visual);
+    assert!(visual.debug_bounds("engine-options-empty").is_some());
+    assert!(visual.debug_bounds("engine-reset").is_none());
 }
