@@ -1,6 +1,5 @@
 //! The Engines page: installed engines, UCI options and catalogue downloads.
 
-mod find_catalogue;
 mod render;
 mod render_catalogue;
 mod render_detail;

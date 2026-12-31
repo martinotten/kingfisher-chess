@@ -204,6 +204,13 @@ mod tests {
     }
 
     #[test]
+    fn app_defaults_enables_fuzzing() {
+        assert!(!ReviewParameters::default().enable_fuzz);
+        assert!(ReviewParameters::app_defaults().enable_fuzz);
+        assert!(Scheduler::app_defaults().parameters().enable_fuzz);
+    }
+
+    #[test]
     fn fuzzing_is_skipped_when_disabled_or_short() {
         let card = new_card(Timestamp(0));
         let frame = ReviewContext {

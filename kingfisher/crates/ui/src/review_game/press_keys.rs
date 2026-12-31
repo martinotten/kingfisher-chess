@@ -36,3 +36,55 @@ impl ReviewGameView {
         (self.event_handler)(event, cx);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Keystroke, Modifiers};
+
+    use super::*;
+
+    fn event(key: &str, modifiers: Modifiers) -> KeyDownEvent {
+        KeyDownEvent {
+            keystroke: Keystroke {
+                modifiers,
+                key: key.to_owned(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        }
+    }
+
+    #[test]
+    fn command_for_event_ignores_modified_escape_and_plain_letters() {
+        assert_eq!(
+            command_for_event(&event("escape", Modifiers::none())),
+            Some(CommandId::Cancel)
+        );
+        assert_eq!(
+            command_for_event(&event("f12", Modifiers::none())),
+            Some(CommandId::Start)
+        );
+        assert_eq!(
+            command_for_event(&event(
+                "escape",
+                Modifiers {
+                    control: true,
+                    ..Modifiers::none()
+                }
+            )),
+            None
+        );
+        assert_eq!(command_for_event(&event("a", Modifiers::none())), None);
+        assert_eq!(
+            command_for_event(&event(
+                "f12",
+                Modifiers {
+                    control: true,
+                    ..Modifiers::none()
+                }
+            )),
+            None
+        );
+    }
+}

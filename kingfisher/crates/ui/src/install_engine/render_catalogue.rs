@@ -3,11 +3,18 @@
 use gpui::{Context, Stateful, div, prelude::*, px};
 use kingfisher_app::install_engine::EngineEntry;
 
-use super::find_catalogue::{catalogue_installed, entry_title};
 use super::view_state::EnginePaint;
 use super::{DownloadView, InstallEngineEvent, InstallEngineView};
 use crate::apply_theme::{Button, ButtonKind, Checkbox, progress_bar};
 use crate::translate_text::{Language, tr, tr_args};
+
+fn entry_title(entry: &EngineEntry) -> String {
+    if entry.version.is_empty() {
+        entry.name.clone()
+    } else {
+        format!("{} {}", entry.name, entry.version)
+    }
+}
 
 fn format_bytes(bytes: u64) -> String {
     let mib = bytes as f64 / (1024.0 * 1024.0);
@@ -76,7 +83,7 @@ impl InstallEngineView {
             .download
             .as_ref()
             .is_some_and(|download| download.active);
-        let installed = catalogue_installed(&self.state.engines, target.entry);
+        let installed = self.state.catalogue.is_installed(target.index);
         let enabled = self.state.network_allowed && !active && !installed;
         let (label, kind) = if installed {
             (

@@ -1257,6 +1257,13 @@ async fn opens_window_with_start_tab_and_toolbar(cx: &mut TestAppContext) {
     let tree = a11y(&mut visual);
     assert!(tree.contains("Kingfisher"));
     let parsed: serde_json::Value = serde_json::from_str(&tree).expect("tree json");
+    assert_eq!(
+        parsed
+            .get("frame")
+            .and_then(|frame| frame.get("window_title"))
+            .and_then(serde_json::Value::as_str),
+        Some("Kingfisher")
+    );
     let window_label = parsed
         .get("nodes")
         .and_then(serde_json::Value::as_object)
