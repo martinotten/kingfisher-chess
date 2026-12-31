@@ -52,12 +52,6 @@ impl PuzzleFilter {
         }
     }
 
-    /// Adds required themes.
-    pub fn with_themes(mut self, themes: Vec<String>) -> Self {
-        self.themes = themes;
-        self
-    }
-
     /// Whether the range and every theme name are usable.
     pub fn is_valid(&self) -> bool {
         self.range.is_valid() && themes_valid(&self.themes)

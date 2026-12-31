@@ -28,6 +28,7 @@ use kingfisher_app::restore_session::{
 use kingfisher_app::save_game::{
     AutoSave, AutoSaveEvent, AutoSaveSetting, SaveOutcome, SaveRequest, SaveService, SavedGame,
 };
+use kingfisher_domain::edit_tree::Edit;
 use kingfisher_domain::game_tree::{GameTree, Glyph, Step};
 use kingfisher_domain::parse_pgn::{parse_game, split_games};
 use kingfisher_files::open_game::FileGameReader;
@@ -45,6 +46,11 @@ fn activate_tab(port: &FileSessionPort, tabs: &mut Tabs, id: TabId) -> Option<Ta
     issue
 }
 
+fn comment(node: kingfisher_domain::game_tree::NodeId, text: &str) -> Edit {
+    let text = text.to_owned();
+    Edit::SetComment { node, text }
+}
+
 fn edit_comment(tabs: &mut Tabs, id: TabId, text: &str) {
     let game = tabs
         .tab_mut(id)
@@ -52,7 +58,7 @@ fn edit_comment(tabs: &mut Tabs, id: TabId, text: &str) {
         .content_mut()
         .as_game_mut()
         .unwrap();
-    game.set_comment(game.selected(), text).unwrap();
+    game.apply(comment(game.selected(), text)).unwrap();
 }
 
 fn open_tab_for(path: &std::path::Path) -> (Tabs, TabId) {
@@ -189,9 +195,14 @@ fn edit_tab(tabs: &mut Tabs, tab_id: TabId, seed: u64, round: usize) {
     let tab = tabs.tab_mut(tab_id).unwrap();
     let game = tab.content_mut().as_game_mut().unwrap();
     game.go_to_path(&[0]);
-    game.set_comment(game.selected(), &format!("edit {seed} {tab_id} {round}"))
-        .unwrap();
-    game.toggle_glyph(game.selected(), Glyph(1)).unwrap();
+    game.apply(comment(
+        game.selected(),
+        &format!("edit {seed} {tab_id} {round}"),
+    ))
+    .unwrap();
+    let glyph = Glyph(1);
+    let node = game.selected();
+    game.apply(Edit::ToggleGlyph { node, glyph }).unwrap();
     if round.is_multiple_of(2) {
         game.play_step(Step::Null, PlayChoice::NewVariation)
             .unwrap();
@@ -285,8 +296,7 @@ fn save_edited_tabs(tabs: &mut Tabs, ids: &[TabId], changed: &[bool], order: &[u
             panic!("save needed a decision");
         };
         assert_eq!(saved.revision, revision);
-        game.set_origin(GameOrigin::File(saved.place));
-        game.mark_saved(saved.revision);
+        assert!(game.apply_saved_place(saved.revision, saved.place, saved.order));
         assert!(!game.is_unsaved());
     }
 }
@@ -344,7 +354,9 @@ fn session_after_saving_tabs() -> (tempfile::TempDir, FileSessionPort) {
         opened_first.open_game(0).unwrap(),
     )));
     let mut dirty = EditedGame::from_opened(opened_second.open_game(0).unwrap());
-    dirty.set_comment(dirty.selected(), "unsaved text").unwrap();
+    dirty
+        .apply(comment(dirty.selected(), "unsaved text"))
+        .unwrap();
     dirty.set_orientation(Orientation::Black);
     dirty.go_to_path(&[0]);
     tabs.open(TabContent::game(dirty));
@@ -439,7 +451,7 @@ impl CrashRunner {
     fn edit(&mut self, tick: u64, now: Duration) {
         let tab = self.tabs.tab_mut(self.tab_id).unwrap();
         let game = tab.content_mut().as_game_mut().unwrap();
-        game.set_comment(game.selected(), &format!("edit {tick}"))
+        game.apply(comment(game.selected(), &format!("edit {tick}")))
             .unwrap();
         self.auto.schedule(now);
         self.writer.schedule_save(now);
@@ -582,7 +594,7 @@ fn auto_save_and_manual_save_of_one_file_are_serialized() {
         _ => panic!("file origin"),
     };
     game_b
-        .set_comment(game_b.selected(), "from auto save")
+        .apply(comment(game_b.selected(), "from auto save"))
         .unwrap();
     let pgn_b = game_b.pgn();
     let revision_b = game_b.revision();
@@ -630,7 +642,7 @@ fn session_round_trips_a_non_unicode_file_path_without_losing_unsaved_work() {
     let opened = open_file(&FileGameReader, &path).unwrap();
     let mut dirty = EditedGame::from_opened(opened.open_game(0).unwrap());
     dirty
-        .set_comment(dirty.selected(), "unsaved in latin path")
+        .apply(comment(dirty.selected(), "unsaved in latin path"))
         .unwrap();
     let mut tabs = Tabs::new();
     tabs.clear();
@@ -680,13 +692,13 @@ fn a_session_encoding_failure_is_an_error_and_leaves_the_old_session_file() {
     let session_port = FileSessionPort::new(&profile);
     let old = b"{\"version\":1,\"tabs\":[{\"Start\":null}],\"active\":0}\n";
     fs::write(session_port.path(), old).unwrap();
-    let mut game = EditedGame::from_tree(parse_game("1. e4 *").tree);
-    game.set_origin(GameOrigin::File(kingfisher_app::locate_game::FilePlace {
+    let origin = GameOrigin::File(kingfisher_app::locate_game::FilePlace {
         path: std::path::PathBuf::from("bad\0path.pgn"),
         index: 0,
         key: kingfisher_app::locate_game::GameKey::of_text("1. e4 *"),
         stamp: FileStamp::new(0, None, [0; 32]),
-    }));
+    });
+    let game = EditedGame::from_restored(parse_game("1. e4 *").tree, origin, true);
     let mut tabs = Tabs::new();
     tabs.clear();
     tabs.open(TabContent::game(game));
@@ -736,14 +748,15 @@ fn session_metadata_is_judged_per_tab_stamp_for_one_file_path() {
     let mut tabs = Tabs::new();
     tabs.clear();
     let first = EditedGame::from_opened(opened.open_game(0).unwrap());
-    let mut second = EditedGame::from_opened(opened.open_game(1).unwrap());
+    let tree = opened.open_game(1).unwrap().tree;
     let stale = FileStamp::new(actual.len() + 1, actual.modified_nanos(), [9; 32]);
-    second.set_origin(GameOrigin::File(FilePlace {
+    let origin = GameOrigin::File(FilePlace {
         path,
         index: 1,
         key: GameKey::of_text("1. d4 *"),
         stamp: stale,
-    }));
+    });
+    let second = EditedGame::from_restored(tree, origin, false);
     tabs.open(TabContent::game(first));
     tabs.open(TabContent::game(second));
     let session_port = FileSessionPort::new(&profile);

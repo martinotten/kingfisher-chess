@@ -457,7 +457,7 @@
   "files.row.count": "{name}, {games}",
   "files.row.unreadable_mark": "Unreadable",
   "files.row.games.one": "{count} game",
-  "files.row.games": "{count} games",
+  "files.row.games.other": "{count} games",
   "files.dialog.create_file": "Create file",
   "files.dialog.create_folder": "New folder",
   "files.dialog.rename_folder": "Rename folder",

@@ -348,7 +348,7 @@ fn comment_with_closing_brace_uses_semicolon_lines_losslessly() {
             text: comment.into(),
         })
         .unwrap();
-    let tree = editor.into_tree();
+    let tree = editor.tree().clone();
     let written = write_pgn(&tree, PgnOptions::default());
     truth(written.contains(';'));
     let reparsed = parse_game(&written);

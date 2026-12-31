@@ -98,11 +98,6 @@ impl PlayTab {
         self.engines = engines;
     }
 
-    /// The last saved remembered settings.
-    pub fn remembered_settings(&self) -> &PlaySettings {
-        &self.remembered
-    }
-
     /// Describes the tab for the view at `now`.
     pub fn snapshot(&self, now: Timestamp) -> PlaySnapshot {
         let screen = match &self.stage {

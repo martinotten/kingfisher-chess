@@ -893,9 +893,7 @@ fn read_only_race_and_io_failures_are_distinguished() {
 }
 
 #[test]
-fn closing_decision_only_asks_when_something_is_unsaved() {
-    assert_eq!(decide_closing(false), CloseDecision::Close);
-    assert_eq!(decide_closing(true), CloseDecision::AskToSave);
+fn only_problems_the_user_can_solve_need_a_decision() {
     assert!(SaveGameError::ReadOnly(PathBuf::from("x")).needs_decision());
     assert!(
         !SaveGameError::Io {

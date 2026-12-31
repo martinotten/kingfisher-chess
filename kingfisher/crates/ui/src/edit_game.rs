@@ -48,7 +48,7 @@ use crate::assign_keys::NamedCommand;
 use crate::enter_move::{BoardState, EnterMoveView};
 use crate::translate_text::{Language, tr};
 
-pub use self::build_commands::{Command, GLYPH_COMMANDS, command_key, command_name};
+pub use self::build_commands::{Command, command_key, command_name};
 pub use self::list_commands::CommandId;
 
 /// All commands of the editor, for the list of keys.

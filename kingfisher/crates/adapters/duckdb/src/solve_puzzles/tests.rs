@@ -136,6 +136,12 @@ fn legacy_connection() -> Connection {
     connection
 }
 
+fn with_theme(min: u16, max: u16, theme: &str) -> PuzzleFilter {
+    let mut filter = range(min, max);
+    filter.themes = vec![theme.to_owned()];
+    filter
+}
+
 fn range(min: u16, max: u16) -> PuzzleFilter {
     PuzzleFilter::new(RatingRange {
         min: Rating::new(min),
@@ -150,18 +156,18 @@ fn modern_matches_cover_cancellation_themes_and_bad_columns() {
     let cancel = Cancel::new();
     let all = find_matches::modern(&connection, path, &range(1000, 2000), &cancel).unwrap();
     assert_eq!(all, vec![0, 1, 2]);
-    let themed = range(1000, 2000).with_themes(vec!["mate".into()]);
+    let themed = with_theme(1000, 2000, "mate");
     assert_eq!(
         find_matches::modern(&connection, path, &themed, &cancel).unwrap(),
         vec![0, 2]
     );
-    let missing = range(1000, 2000).with_themes(vec!["nope".into()]);
+    let missing = with_theme(1000, 2000, "nope");
     assert!(
         find_matches::modern(&connection, path, &missing, &cancel)
             .unwrap()
             .is_empty()
     );
-    let high = range(1000, 2000).with_themes(vec!["high".into()]);
+    let high = with_theme(1000, 2000, "high");
     assert!(matches!(
         find_matches::modern(&connection, path, &high, &cancel),
         Err(SolvePuzzlesError::DatabaseFailed(_))
@@ -202,12 +208,12 @@ fn legacy_matches_filter_by_rating_and_theme_and_cancel() {
     let cancel = Cancel::new();
     let all = find_matches::legacy(&connection, path, &range(1000, 2000), &cancel).unwrap();
     assert_eq!(all, vec![10, 20]);
-    let mate = range(1000, 1400).with_themes(vec!["mate".into()]);
+    let mate = with_theme(1000, 1400, "mate");
     assert_eq!(
         find_matches::legacy(&connection, path, &mate, &cancel).unwrap(),
         vec![10]
     );
-    let missing = range(1000, 2000).with_themes(vec!["none".into()]);
+    let missing = with_theme(1000, 2000, "none");
     assert!(
         find_matches::legacy(&connection, path, &missing, &cancel)
             .unwrap()
@@ -233,7 +239,7 @@ fn legacy_matches_without_theme_tables_are_empty() {
          );",
     )
     .unwrap();
-    let themed = range(1000, 2000).with_themes(vec!["mate".into()]);
+    let themed = with_theme(1000, 2000, "mate");
     assert!(
         find_matches::legacy(&bare, path, &themed, &cancel)
             .unwrap()
@@ -269,7 +275,7 @@ fn legacy_matches_stop_when_cancelled_during_theme_filtering() {
         .unwrap();
     let stopped = Cancel::new();
     stopped.cancel();
-    let mate = range(1000, 1400).with_themes(vec!["mate".into()]);
+    let mate = with_theme(1000, 1400, "mate");
     assert_eq!(
         find_matches::legacy(&empty_themed, path, &mate, &stopped).unwrap_err(),
         SolvePuzzlesError::Cancelled

@@ -2,8 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use kingfisher_domain::game_tree::Glyph;
-
 use super::super::read_engine_lines::PositionEvaluation;
 use super::super::read_mainline::MainlineData;
 use super::compute_ratings::aggregate_rating;
@@ -11,13 +9,13 @@ use super::{MoveReport, PartialReview, prepare_moves};
 
 pub(crate) struct PartialTracker {
     moves: Vec<MoveReport>,
-    glyphs: Vec<Vec<Glyph>>,
 }
 
 impl PartialTracker {
     pub(crate) fn new(data: &MainlineData, analyses: &BTreeMap<usize, PositionEvaluation>) -> Self {
-        let (moves, glyphs) = prepare_moves(data, analyses);
-        Self { moves, glyphs }
+        Self {
+            moves: prepare_moves(data, analyses),
+        }
     }
 
     pub(crate) fn update(
@@ -34,12 +32,6 @@ impl PartialTracker {
         let end = (index + 1).min(count - 1);
         for move_index in start..=end {
             let report = super::evaluate_move::describe_move(data, analyses, move_index);
-            if let Some(glyph) = self.glyphs.get_mut(move_index) {
-                *glyph = report
-                    .quality
-                    .map(|quality| vec![quality.glyph()])
-                    .unwrap_or_default();
-            }
             if let Some(slot) = self.moves.get_mut(move_index) {
                 *slot = report;
             }

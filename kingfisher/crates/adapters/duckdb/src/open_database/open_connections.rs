@@ -109,11 +109,6 @@ impl Database {
         self.inner.version
     }
 
-    /// Whether the handle was opened read-only.
-    pub fn is_read_only(&self) -> bool {
-        self.inner.access != AccessKind::Writable
-    }
-
     /// Highest game id covered by the derived position index.
     ///
     /// # Errors
@@ -558,5 +553,11 @@ mod tests {
             database.position_index_boundary(),
             Err(OpenError::Failed(_, _))
         ));
+    }
+
+    impl Database {
+        pub(crate) fn is_read_only(&self) -> bool {
+            self.inner.access != AccessKind::Writable
+        }
     }
 }

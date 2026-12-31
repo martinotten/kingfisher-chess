@@ -7,9 +7,6 @@ use kingfisher_app::solve_puzzles::PuzzleAction;
 
 use super::SolvePuzzlesView;
 
-/// Animation duration exposed for tests; the flow owns the real deadline.
-pub const OPPONENT_ANIMATION_MS: u64 = 220;
-
 impl SolvePuzzlesView {
     pub(super) fn schedule_next_timer(&mut self, cx: &mut Context<Self>) {
         self.timer_generation = self.timer_generation.wrapping_add(1);

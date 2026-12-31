@@ -134,14 +134,6 @@ impl TabContent {
         }
     }
 
-    /// Mutable access to the pending restored game.
-    pub fn as_pending_mut(&mut self) -> Option<&mut PendingGame> {
-        match self {
-            Self::Pending(pending) => Some(pending),
-            Self::Start | Self::Game(_) | Self::Activity(_) => None,
-        }
-    }
-
     /// The game origin of an editable or pending game, if this is a game tab.
     pub fn origin(&self) -> Option<&GameOrigin> {
         match self {

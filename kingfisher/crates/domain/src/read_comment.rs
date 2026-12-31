@@ -16,7 +16,7 @@ mod format_shapes;
 mod read_parts;
 mod write_parts;
 
-pub use edit_comment::{set_clock, set_elapsed_move_time, set_eval, set_shapes};
+pub use edit_comment::{set_clock, set_eval, set_shapes};
 pub use format_shapes::{Shape, ShapeBrush, extract_markups, replace_shapes};
 pub use read_parts::read;
 pub use write_parts::write;

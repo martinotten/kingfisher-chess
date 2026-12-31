@@ -389,12 +389,11 @@ fn snapshot_default_and_idle_importing_flags_cover_initial_and_cancelled_states(
     assert!(default.invalid_lines.is_empty());
     let mut flow = tab_flow();
     assert!(flow.is_idle());
-    assert!(!flow.is_importing());
     flow.apply(super::ImportAction::Cancel, Duration::ZERO);
     assert_eq!(flow.snapshot().phase, super::ImportTabPhase::Idle);
     flow.apply(super::ImportAction::Start(request()), Duration::ZERO);
     assert!(!flow.is_idle());
-    assert!(flow.is_importing());
+    assert_eq!(flow.snapshot().phase, super::ImportTabPhase::Importing);
     flow.apply(
         super::ImportAction::Update {
             job: 1,

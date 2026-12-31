@@ -58,11 +58,6 @@ impl DecisionDialogView {
         cx.notify();
     }
 
-    /// The choice that currently owns the dialog focus, if any.
-    pub fn preferred_choice(&self) -> Option<&'static str> {
-        self.spec.as_ref().and_then(|spec| spec.preferred)
-    }
-
     /// Whether a dialog is shown.
     pub fn is_visible(&self) -> bool {
         self.spec.is_some()
@@ -264,7 +259,6 @@ mod tests {
         dialog.update(visual, |view, cx| {
             view.choose("cancel", cx);
             assert!(!view.is_visible());
-            assert_eq!(view.preferred_choice(), None);
             view.show(close_tab_spec(Language::English, "Game", None), cx);
         });
         visual.update(|window, cx| {

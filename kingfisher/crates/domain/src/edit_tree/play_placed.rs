@@ -25,7 +25,6 @@ fn select(node: NodeId) -> Planned {
         changes: Vec::new(),
         selection: SelectionPlan::Node(node),
         created: None,
-        merge_node: None,
     }
 }
 
@@ -59,7 +58,6 @@ fn plan_variation(tree: &GameTree, selected: NodeId, step: Step) -> Result<Plann
         changes: new_step_changes(tree, selected, step)?,
         selection: SelectionPlan::Node(new_id),
         created: Some(new_id),
-        merge_node: None,
     })
 }
 
@@ -72,7 +70,6 @@ fn plan_main_line(tree: &GameTree, selected: NodeId, step: Step) -> Result<Plann
             changes,
             selection: SelectionPlan::Node(existing),
             created: None,
-            merge_node: None,
         });
     }
     let new_id = NodeId(tree.next_id);
@@ -87,7 +84,6 @@ fn plan_main_line(tree: &GameTree, selected: NodeId, step: Step) -> Result<Plann
         changes,
         selection: SelectionPlan::Node(new_id),
         created: Some(new_id),
-        merge_node: None,
     })
 }
 
@@ -136,7 +132,6 @@ impl OverwriteTarget<'_> {
             changes,
             selection: SelectionPlan::Node(existing),
             created: None,
-            merge_node: None,
         })
     }
 
@@ -160,7 +155,6 @@ impl OverwriteTarget<'_> {
             changes,
             selection: SelectionPlan::Node(new_id),
             created: Some(new_id),
-            merge_node: None,
         })
     }
 }

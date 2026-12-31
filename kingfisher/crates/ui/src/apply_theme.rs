@@ -4,6 +4,7 @@
 //! [`apply_theme`]. Controls never use literal colours.
 
 mod build_palette;
+#[cfg(test)]
 mod compute_contrast;
 mod move_focus;
 mod render_button;
@@ -16,7 +17,6 @@ mod render_menu;
 mod render_panel_header;
 mod render_progress_bar;
 mod render_select;
-mod render_tab_strip_item;
 mod render_toggle;
 mod render_tooltip;
 mod store_settings;
@@ -24,23 +24,23 @@ mod store_settings;
 #[cfg(test)]
 mod read_selection;
 
-pub use build_palette::{Palette, palette_for, palette_with_board};
-pub use compute_contrast::{contrast_ratio, relative_luminance};
+pub use build_palette::{Palette, palette_with_board};
+#[cfg(test)]
+pub(crate) use compute_contrast::contrast_ratio;
 pub use move_focus::{move_focus, move_focus_inside};
 #[cfg(test)]
 pub(crate) use read_selection::selected_labels;
-pub use render_button::{Button, ButtonKind, button, icon_button};
+pub use render_button::{Button, ButtonKind, button};
 pub use render_control::MIN_HIT_SIZE;
 pub use render_dialog::Dialog;
 pub(crate) use render_dialog::dialog_backdrop;
 pub use render_empty_state::EmptyState;
 pub use render_error_notice::{DismissHandler, error_notice};
-pub use render_list_row::{ListRow, list_row};
+pub use render_list_row::ListRow;
 pub use render_menu::{ActionMenu, MenuAction, MenuPlace};
 pub use render_panel_header::panel_header;
 pub use render_progress_bar::progress_bar;
 pub use render_select::{Select, SelectOption};
-pub use render_tab_strip_item::{TabStripItem, tab_strip_item};
 pub use render_toggle::{Checkbox, checkbox};
 pub(crate) use render_tooltip::TextTooltip;
 pub use store_settings::{ACCENT_KEY, BOARD_COLOURS_KEY, FONT_SIZE_KEY, MODE_KEY, ThemeChange};
@@ -270,11 +270,6 @@ impl Theme {
     /// Returns the installed theme, or the default theme before one is installed.
     pub fn current(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or_default()
-    }
-
-    /// Whether the resolved appearance is dark.
-    pub fn is_dark(&self) -> bool {
-        self.resolved == ResolvedTheme::Dark
     }
 }
 

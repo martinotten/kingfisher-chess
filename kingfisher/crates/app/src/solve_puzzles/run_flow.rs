@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::describe_filter::PuzzleFilter;
-use super::describe_puzzle::{Puzzle, PuzzleDatabaseInfo};
+use super::describe_puzzle::Puzzle;
 use super::describe_session::{PuzzleOutcome, PuzzleState};
 use super::error::SolvePuzzlesError;
 use super::request_delete::{DeletePuzzleRequest, DeletePuzzleResult};
@@ -135,11 +135,6 @@ impl SolvePuzzles {
     /// The open database path, if any.
     pub fn database(&self) -> Option<&Path> {
         self.open.as_ref().map(|open| open.database.as_path())
-    }
-
-    /// Summary of the open database, if any.
-    pub fn database_info(&self) -> Option<&PuzzleDatabaseInfo> {
-        self.open.as_ref().map(|open| &open.info)
     }
 
     /// What to tell the user after opening the session file.

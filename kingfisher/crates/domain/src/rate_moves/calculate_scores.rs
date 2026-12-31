@@ -53,9 +53,6 @@ pub struct MoveRating {
     pub centipawn_loss: Centipawns,
 }
 
-/// Neutral evaluation used when a game has no root evaluation.
-pub const INITIAL_EVAL: Score = Score::Centipawns(15);
-
 const CP_CEILING: f64 = 1_000.0;
 
 /// Converts a mover-perspective score into clamped centipawns.

@@ -57,36 +57,6 @@ impl MoveMachine {
         }
     }
 
-    /// Sets the board orientation for keyboard cursor movement.
-    pub fn with_orientation(mut self, orientation: Orientation) -> Self {
-        self.orientation = orientation;
-        self
-    }
-
-    /// Lets the side that is not to move enter its move in advance.
-    pub fn with_premove(mut self, allow: bool) -> Self {
-        self.allow_premove = allow;
-        self
-    }
-
-    /// Sets how the person enters moves.
-    pub fn with_entry(mut self, entry: MoveEntry) -> Self {
-        self.entry = entry;
-        self
-    }
-
-    /// Sets the starting keyboard cursor square.
-    pub fn with_cursor(mut self, cursor: Square) -> Self {
-        self.cursor = cursor;
-        self
-    }
-
-    /// Makes the board read-only, blocking moves, shapes and typed entry.
-    pub fn with_read_only(mut self, read_only: bool) -> Self {
-        self.read_only = read_only;
-        self
-    }
-
     /// The current position.
     pub fn position(&self) -> &Chess {
         &self.position

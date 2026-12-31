@@ -151,7 +151,7 @@ fn build_tree(ops: &[TreeOp]) -> GameTree {
     for op in ops {
         apply_tree_op(&mut editor, op.clone());
     }
-    editor.into_tree()
+    editor.tree().clone()
 }
 
 proptest! {

@@ -1432,3 +1432,11 @@ async fn resting_on_a_move_of_a_line_shows_where_it_leads(cx: &mut TestAppContex
     }
     assert_eq!(e4, [true, false]);
 }
+
+impl AnalysisView {
+    pub(crate) fn line_focused(&self, window: &gpui::Window, cx: &gpui::App) -> bool {
+        self.line_focus
+            .values()
+            .any(|handle| handle.contains_focused(window, cx))
+    }
+}

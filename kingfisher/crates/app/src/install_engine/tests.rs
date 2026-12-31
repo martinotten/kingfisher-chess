@@ -497,10 +497,14 @@ fn engine_option_defaults_and_validation_cover_every_type() {
         check.default_value(),
         Some(OptionValue::Check { value: true, .. })
     ));
-    assert!(check.accepts(&OptionValue::Check {
-        name: "check".to_owned(),
-        value: false,
-    }));
+    assert!(
+        check
+            .check(&OptionValue::Check {
+                name: "check".to_owned(),
+                value: false,
+            })
+            .is_ok()
+    );
     assert_eq!(
         check.check(&OptionValue::Spin {
             name: "Check".to_owned(),
@@ -533,10 +537,13 @@ fn engine_option_defaults_and_validation_cover_every_type() {
         spin.default_value(),
         Some(OptionValue::Spin { value: 16, .. })
     ));
-    assert!(spin.accepts(&OptionValue::Spin {
-        name: "Hash".to_owned(),
-        value: 64
-    }));
+    assert!(
+        spin.check(&OptionValue::Spin {
+            name: "Hash".to_owned(),
+            value: 64
+        })
+        .is_ok()
+    );
     assert_eq!(
         spin.check(&OptionValue::Spin {
             name: "Hash".to_owned(),
@@ -560,10 +567,14 @@ fn engine_option_defaults_and_validation_cover_every_type() {
         combo.default_value(),
         Some(OptionValue::Combo { value, .. }) if value == "A"
     ));
-    assert!(combo.accepts(&OptionValue::Combo {
-        name: "Style".to_owned(),
-        value: "B".to_owned()
-    }));
+    assert!(
+        combo
+            .check(&OptionValue::Combo {
+                name: "Style".to_owned(),
+                value: "B".to_owned()
+            })
+            .is_ok()
+    );
     assert_eq!(
         combo.check(&OptionValue::Combo {
             name: "Style".to_owned(),
@@ -579,10 +590,13 @@ fn engine_option_defaults_and_validation_cover_every_type() {
         text.default_value(),
         Some(OptionValue::String { value, .. }) if value == "book.bin"
     ));
-    assert!(text.accepts(&OptionValue::String {
-        name: "Book".to_owned(),
-        value: String::new()
-    }));
+    assert!(
+        text.check(&OptionValue::String {
+            name: "Book".to_owned(),
+            value: String::new()
+        })
+        .is_ok()
+    );
     assert_eq!(
         text.check(&OptionValue::String {
             name: "Book".to_owned(),
@@ -594,9 +608,13 @@ fn engine_option_defaults_and_validation_cover_every_type() {
         name: "Clear Hash".to_owned(),
     };
     assert_eq!(button.default_value(), None);
-    assert!(button.accepts(&OptionValue::Button {
-        name: "Clear Hash".to_owned()
-    }));
+    assert!(
+        button
+            .check(&OptionValue::Button {
+                name: "Clear Hash".to_owned()
+            })
+            .is_ok()
+    );
     assert_eq!(
         button.check(&OptionValue::Button {
             name: String::new()

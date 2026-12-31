@@ -69,7 +69,7 @@ mod tests {
                 })
                 .is_ok()
         );
-        tree = editor.into_tree();
+        tree = editor.tree().clone();
         let mut game = EditedGame::from_tree(tree);
         game.go_to_path(&[0]);
         assert!(position_path_of(&game).is_none());

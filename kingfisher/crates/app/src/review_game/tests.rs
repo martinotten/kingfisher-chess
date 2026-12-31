@@ -942,7 +942,7 @@ async fn game_from_fen_sends_the_fen_start_position() {
     let mut review = GameReview::new(engine.launcher(), &Handle::current());
     review.start(review_request(&tree)).unwrap();
     wait_finished(&review).await;
-    assert!(review.snapshot().is_finished());
+    assert_eq!(review.snapshot().status, ReviewStatus::Finished);
     let requests = engine.requests();
     assert_eq!(requests.len(), 2);
     assert!(
@@ -970,7 +970,7 @@ async fn chess960_castling_is_kept_in_the_search_request() {
     let mut review = GameReview::new(engine.launcher(), &Handle::current());
     review.start(review_request(&tree)).unwrap();
     wait_finished(&review).await;
-    assert!(review.snapshot().is_finished());
+    assert_eq!(review.snapshot().status, ReviewStatus::Finished);
     let requests = engine.requests();
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].moves, vec![castle]);

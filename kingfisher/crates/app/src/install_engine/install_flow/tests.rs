@@ -70,7 +70,6 @@ fn catalogue_jobs_ignore_stale_and_cancelled_results() {
             .is_none()
     );
     assert!(flow.catalogue().is_empty());
-    assert!(flow.is_current_catalogue(second));
     assert!(
         flow.finish_catalogue(second, Ok(vec![entry("Second", "second")]))
             .is_some()
@@ -81,7 +80,6 @@ fn catalogue_jobs_ignore_stale_and_cancelled_results() {
     assert!(flow.cancel_catalogue());
     assert!(third_cancel.is_cancelled());
     assert!(!flow.cancel_catalogue());
-    assert!(!flow.is_current_catalogue(third));
     assert!(
         flow.finish_catalogue(third, Ok(vec![entry("Third", "third")]))
             .is_none()

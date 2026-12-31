@@ -17,13 +17,13 @@ use kingfisher_app::review_game::{
 };
 use kingfisher_app::run_engine::{EngineError, EngineId, OptionRejection};
 use kingfisher_domain::edit_tree::{Edit, EditError, Revision};
-use kingfisher_domain::game_tree::{Glyph, NodeId, Step};
+use kingfisher_domain::game_tree::{NodeId, Step};
 use kingfisher_domain::name_opening::find_opening;
 use kingfisher_domain::parse_pgn::parse_game;
 use kingfisher_domain::position_score::Score;
 use kingfisher_domain::rate_moves::{
-    ChartMode, GamePhase, GamePhases, MoveContext, MoveQuality, RatedMove, build_chart_series,
-    judge_move_with, rate_game, rate_move,
+    Accuracy, Centipawns, GamePhase, GamePhases, GameRating, MoveContext, MoveQuality, RatedMove,
+    build_chart_series, harmonic_mean, judge_move_with, mean, rate_move,
 };
 use shakmaty::san::SanPlus;
 use shakmaty::uci::UciMove;
@@ -54,6 +54,37 @@ struct Fixture {
     events: Rc<RefCell<Vec<ReviewGameEvent>>>,
 }
 
+fn rating_of(moves: &[MoveReport]) -> GameRating {
+    let mut rating = GameRating::default();
+    for report in moves {
+        let qualities = match report.side {
+            Color::White => &mut rating.white_qualities,
+            Color::Black => &mut rating.black_qualities,
+        };
+        if let Some(quality) = report.quality {
+            qualities[quality.index()] += 1;
+        }
+    }
+    let of = |side| moves.iter().filter(move |report| report.side == side);
+    let loss = |side| {
+        let losses: Vec<f64> = of(side)
+            .filter_map(|report| Some(report.centipawn_loss?.value()))
+            .collect();
+        mean(&losses).and_then(Centipawns::new)
+    };
+    let accuracy = |side| {
+        let accuracies: Vec<f64> = of(side)
+            .filter_map(|report| Some(report.accuracy?.value()))
+            .collect();
+        harmonic_mean(&accuracies).and_then(Accuracy::from_percent)
+    };
+    rating.white_centipawn_loss = loss(Color::White);
+    rating.black_centipawn_loss = loss(Color::Black);
+    rating.white_accuracy = accuracy(Color::White);
+    rating.black_accuracy = accuracy(Color::Black);
+    rating
+}
+
 fn review_snapshot(pgn: &str, scores: impl Fn(usize) -> i32) -> ReviewSnapshot {
     let tree = parse_game(pgn).tree;
     let root_position = tree.start().position().clone();
@@ -61,7 +92,6 @@ fn review_snapshot(pgn: &str, scores: impl Fn(usize) -> i32) -> ReviewSnapshot {
     let _ = root;
     let nodes: Vec<NodeId> = tree.main_line().skip(1).collect();
     let mut moves = Vec::with_capacity(nodes.len());
-    let mut glyphs: Vec<Vec<Glyph>> = Vec::with_capacity(nodes.len());
     let mut positions: Vec<Chess> = vec![root_position];
     for (index, node_id) in nodes.iter().enumerate() {
         let node = tree.node(*node_id).expect("mainline node");
@@ -105,11 +135,6 @@ fn review_snapshot(pgn: &str, scores: impl Fn(usize) -> i32) -> ReviewSnapshot {
             judge_move_with(&context, || false)
         };
         let best_move = (!is_null).then(|| san.clone());
-        glyphs.push(
-            quality
-                .map(|quality| vec![quality.glyph()])
-                .unwrap_or_default(),
-        );
         moves.push(MoveReport {
             node: *node_id,
             side,
@@ -132,15 +157,14 @@ fn review_snapshot(pgn: &str, scores: impl Fn(usize) -> i32) -> ReviewSnapshot {
             side: report.side,
             score: report.score_after,
             wdl: None,
-            glyphs: glyphs.get(index).map_or(&[], Vec::as_slice),
             position: positions.get(index + 1),
         })
         .collect();
-    let chart = build_chart_series(&rated, ChartMode::Cp);
+    let chart = build_chart_series(&rated);
     for (index, report) in moves.iter_mut().enumerate() {
         report.phase = chart.phases.phase_at(index);
     }
-    let rating = rate_game(&rated, Score::Centipawns(scores(0)));
+    let rating = rating_of(&moves);
     let mut phases = Vec::new();
     for phase in [
         GamePhase::Opening,
@@ -159,7 +183,7 @@ fn review_snapshot(pgn: &str, scores: impl Fn(usize) -> i32) -> ReviewSnapshot {
         phases.push(PhaseReport {
             phase,
             plies: last - first + 1,
-            rating: rate_game(&rated[first..=last], Score::Centipawns(scores(first))),
+            rating: rating_of(&moves[first..=last]),
         });
     }
     let last_named = positions

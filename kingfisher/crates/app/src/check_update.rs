@@ -10,7 +10,7 @@ mod tests;
 use std::sync::Arc;
 
 pub use error::UpdateError;
-pub use parse_release::{Version, compare_versions};
+pub use parse_release::Version;
 pub use port::{UpdateHttp, UpdateRequest};
 
 use crate::allow_network::RequestError;

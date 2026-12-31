@@ -9,14 +9,6 @@ use super::read_positions::{
 };
 
 impl TextEditor {
-    /// Selects a range clamped to char boundaries.
-    pub fn select_range(&mut self, range: Range<usize>) {
-        let range = clamp_range(&self.text, range);
-        self.anchor = range.start;
-        self.focus = range.end;
-        self.marked = None;
-    }
-
     /// Selects the whole text.
     pub fn select_all(&mut self) {
         self.anchor = 0;

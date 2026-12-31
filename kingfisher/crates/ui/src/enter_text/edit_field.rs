@@ -78,12 +78,6 @@ impl TextEditor {
         self
     }
 
-    /// Marks the editor disabled without changing its text.
-    pub fn with_disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
     /// Sets a maximum grapheme count, truncating and clearing history.
     pub fn set_max_length(&mut self, max: Option<usize>) {
         self.max_length = max;

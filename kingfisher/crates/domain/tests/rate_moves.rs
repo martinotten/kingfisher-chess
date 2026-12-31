@@ -3,12 +3,11 @@
 use kingfisher_domain::game_tree::Glyph;
 use kingfisher_domain::position_score::{Score, Wdl, WinChance};
 use kingfisher_domain::rate_moves::{
-    Accuracy, Centipawns, ChartMode, ChartPoint, ChartSeries, GamePhase, GamePhases, GameRating,
-    INITIAL_EVAL, MoveContext, MoveQuality, PlotValue, RankedMove, RatedMove, TerminalKind,
-    annotation_for_glyph, annotations_from_glyphs, build_chart_series, calculate_accuracy,
-    calculate_centipawn_loss, calculate_win_chance, count_majors_and_minors, detect_game_phases,
-    gradient_offset, harmonic_mean, has_sparse_backrank, judge_move, judge_move_with, mean,
-    measure_mixedness, mixedness_region_score, normalize_score, rate_game, rate_move,
+    Accuracy, Centipawns, ChartSeries, GamePhase, GamePhases, MoveContext, MoveQuality, RankedMove,
+    RatedMove, build_chart_series, calculate_accuracy, calculate_centipawn_loss,
+    calculate_win_chance, count_majors_and_minors, detect_game_phases, harmonic_mean,
+    has_sparse_backrank, judge_move, judge_move_with, mean, measure_mixedness,
+    mixedness_region_score, normalize_score, rate_move,
 };
 use proptest::prelude::*;
 use shakmaty::{CastlingMode, Chess, Color, PositionError, fen::Fen};
@@ -306,15 +305,15 @@ fn qualities_map_to_glyphs_and_indices() {
 }
 
 #[allow(clippy::unwrap_used, reason = "test helper receives known glyphs")]
-fn assert_annotation(number: u8, symbol: &str) {
+fn assert_symbol(number: u8, symbol: &str) {
     let glyph = Glyph(number);
-    let annotation = annotation_for_glyph(glyph).unwrap();
-    assert_eq!(annotation.glyph.symbol(), Some(symbol));
-    assert_eq!(Glyph::from_symbol(symbol), Some(annotation.glyph));
+    assert_eq!(glyph.symbol(), Some(symbol));
+    let typed = Glyph::from_symbol(symbol).unwrap();
+    assert_eq!(typed.symbol(), Some(symbol));
 }
 
 #[test]
-fn annotations_map_all_known_glyphs() {
+fn all_known_glyphs_have_a_symbol() {
     for (number, symbol) in [
         (1, "!"),
         (2, "?"),
@@ -329,7 +328,7 @@ fn annotations_map_all_known_glyphs() {
         (14, "⩲"),
         (15, "⩱"),
     ] {
-        assert_annotation(number, symbol);
+        assert_symbol(number, symbol);
     }
     for (number, symbol) in [
         (16, "±"),
@@ -345,7 +344,7 @@ fn annotations_map_all_known_glyphs() {
         (40, "→"),
         (41, "→"),
     ] {
-        assert_annotation(number, symbol);
+        assert_symbol(number, symbol);
     }
     for (number, symbol) in [
         (44, "=∞"),
@@ -357,20 +356,10 @@ fn annotations_map_all_known_glyphs() {
         (140, "∆"),
         (146, "N"),
     ] {
-        assert_annotation(number, symbol);
+        assert_symbol(number, symbol);
     }
-    assert_eq!(annotation_for_glyph(Glyph(0)), None);
-    assert_eq!(annotation_for_glyph(Glyph(99)), None);
-}
-
-#[test]
-fn annotations_sort_by_canonical_number_and_skip_unknown() {
-    let sorted: Vec<u8> = annotations_from_glyphs(&[Glyph(146), Glyph(3), Glyph(22), Glyph(23)])
-        .into_iter()
-        .map(|annotation| annotation.glyph.0)
-        .collect();
-    assert_eq!(sorted, vec![3, 22, 22, 146]);
-    assert!(annotations_from_glyphs(&[Glyph(99)]).is_empty());
+    assert_eq!(Glyph(0).symbol(), None);
+    assert_eq!(Glyph(99).symbol(), None);
 }
 
 #[test]
@@ -386,201 +375,10 @@ fn mean_and_harmonic_mean_return_none_for_empty_input() {
 }
 
 #[test]
-fn empty_game_has_no_rating_and_no_accuracy_cards() {
-    let rating = rate_game(&[], INITIAL_EVAL);
-    assert_eq!(rating, GameRating::default());
-    assert!(!rating.shows_accuracy_cards());
-    assert_eq!(INITIAL_EVAL, score(15));
-}
-
-#[test]
-fn rating_counts_basic_qualities_by_side() {
-    let white_glyphs = [Glyph(3), Glyph(146), Glyph(99)];
-    let black_glyphs = [Glyph(4)];
-    let moves = [
-        RatedMove {
-            glyphs: &white_glyphs,
-            ..RatedMove::new(Color::White, None)
-        },
-        RatedMove {
-            glyphs: &black_glyphs,
-            ..RatedMove::new(Color::Black, None)
-        },
-        RatedMove::new(Color::White, None),
-    ];
-    let rating = rate_game(&moves, INITIAL_EVAL);
-    assert_eq!(rating.white_qualities, [1, 0, 0, 0, 0, 0]);
-    assert_eq!(rating.black_qualities, [0, 0, 0, 0, 0, 1]);
-    assert_eq!(
-        rating.quality_count(Color::White, MoveQuality::Brilliant),
-        1
-    );
-    assert_eq!(rating.quality_count(Color::Black, MoveQuality::Blunder), 1);
-    assert_eq!(rating.quality_count(Color::White, MoveQuality::Mistake), 0);
-}
-
-#[test]
-fn rating_counts_every_basic_quality_in_its_own_slot() {
-    let glyphs = [Glyph(3), Glyph(1), Glyph(5), Glyph(6), Glyph(2), Glyph(4)];
-    let mut moves = Vec::new();
-    for index in 0..glyphs.len() {
-        moves.push(RatedMove {
-            glyphs: &glyphs[index..index + 1],
-            ..RatedMove::new(Color::White, None)
-        });
-    }
-    let rating = rate_game(&moves, INITIAL_EVAL);
-    assert_eq!(rating.white_qualities, [1, 1, 1, 1, 1, 1]);
-    for quality in MoveQuality::BASIC {
-        assert_eq!(rating.quality_count(Color::White, quality), 1);
-        assert_eq!(rating.quality_count(Color::Black, quality), 0);
-    }
-}
-
-#[test]
-fn rating_averages_centipawn_loss_and_accuracy_of_scored_moves() {
-    let moves = [
-        RatedMove::new(Color::White, Some(score(0))),
-        RatedMove::new(Color::Black, Some(score(100))),
-    ];
-    let rating = rate_game(&moves, score(20));
-    assert_eq!(rating.white_centipawn_loss, Some(cp(20.0)));
-    assert_eq!(rating.black_centipawn_loss, Some(cp(100.0)));
-    assert!(rating.white_accuracy.unwrap().value() > 0.0);
-    assert!(rating.black_accuracy.unwrap().value() > 0.0);
-    assert!(rating.shows_accuracy_cards());
-}
-
-#[test]
-fn unscored_moves_are_skipped_while_keeping_the_previous_score() {
-    let moves = [
-        RatedMove::new(Color::White, Some(score(5))),
-        RatedMove::new(Color::Black, Some(score(-20))),
-        RatedMove::new(Color::White, None),
-        RatedMove::new(Color::Black, Some(score(-10))),
-    ];
-    let rating = rate_game(&moves, score(15));
-    assert_eq!(rating.white_centipawn_loss, Some(cp(10.0)));
-    assert_eq!(rating.black_centipawn_loss, Some(cp(5.0)));
-}
-
-#[test]
-fn hand_checked_game_fixture_matches_expected_numbers() {
-    let white_glyphs = [Glyph(3), Glyph(146)];
-    let black_glyphs = [Glyph(6)];
-    let good_glyph = [Glyph(1)];
-    let moves = [
-        RatedMove {
-            glyphs: &white_glyphs,
-            ..RatedMove::new(Color::White, Some(score(5)))
-        },
-        RatedMove {
-            glyphs: &black_glyphs,
-            ..RatedMove::new(Color::Black, Some(score(-20)))
-        },
-        RatedMove::new(Color::White, Some(score(-70))),
-        RatedMove {
-            glyphs: &good_glyph,
-            ..RatedMove::new(Color::Black, Some(score(-10)))
-        },
-    ];
-    let rating = rate_game(&moves, score(15));
-    assert_eq!(rating.white_centipawn_loss, Some(cp(30.0)));
-    assert_eq!(rating.black_centipawn_loss, Some(cp(30.0)));
-    assert!((rating.white_accuracy.unwrap().value() - 89.079_803_796_778_83).abs() < 1e-9);
-    assert!((rating.black_accuracy.unwrap().value() - 88.313_823_307_313_06).abs() < 1e-9);
-    assert_eq!(rating.white_qualities, [1, 0, 0, 0, 0, 0]);
-    assert_eq!(rating.black_qualities, [0, 1, 0, 1, 0, 0]);
-    assert!(rating.shows_accuracy_cards());
-}
-
-#[test]
-fn game_with_moves_but_no_scores_has_no_rating() {
-    let moves = [
-        RatedMove::new(Color::White, None),
-        RatedMove::new(Color::Black, None),
-    ];
-    let rating = rate_game(&moves, INITIAL_EVAL);
-    assert_eq!(rating.white_centipawn_loss, None);
-    assert_eq!(rating.black_centipawn_loss, None);
-    assert_eq!(rating.white_accuracy, None);
-    assert_eq!(rating.black_accuracy, None);
-    assert!(!rating.shows_accuracy_cards());
-}
-
-#[test]
-fn root_score_defaults_to_neutral_fifteen_centipawns() {
-    let moves = [RatedMove::new(Color::White, Some(score(35)))];
-    let rating = rate_game(&moves, INITIAL_EVAL);
-    assert_eq!(rating.white_centipawn_loss, Some(cp(0.0)));
-}
-
-#[test]
-fn mate_zero_counts_for_the_mating_side_in_game_rating() {
-    let white_mate =
-        parse_board("r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RN1QKBNR b KQkq - 0 4").unwrap();
-    let moves = [
-        RatedMove::new(Color::White, None),
-        RatedMove::new(Color::Black, None),
-        RatedMove::new(Color::White, None),
-        RatedMove::new(Color::Black, None),
-        RatedMove::new(Color::White, None),
-        RatedMove::new(Color::Black, Some(Score::Mate(1))),
-        RatedMove {
-            position: Some(&white_mate),
-            ..RatedMove::new(Color::White, Some(Score::Mate(0)))
-        },
-    ];
-    let rating = rate_game(&moves, INITIAL_EVAL);
-    assert_eq!(rating.white_centipawn_loss, Some(cp(0.0)));
-    assert_eq!(rating.white_accuracy.unwrap().value(), 100.0);
-}
-
-#[test]
-fn accuracy_cards_require_positive_accuracy_for_both_sides() {
-    let white_zero = GameRating {
-        white_accuracy: Some(Accuracy::from_percent(0.0).unwrap()),
-        black_accuracy: Some(Accuracy::from_percent(50.0).unwrap()),
-        ..GameRating::default()
-    };
-    assert!(!white_zero.shows_accuracy_cards());
-    let black_zero = GameRating {
-        white_accuracy: Some(Accuracy::from_percent(50.0).unwrap()),
-        black_accuracy: Some(Accuracy::from_percent(0.0).unwrap()),
-        ..GameRating::default()
-    };
-    assert!(!black_zero.shows_accuracy_cards());
-    assert!(!GameRating::default().shows_accuracy_cards());
-    let positive = GameRating {
-        white_accuracy: Some(Accuracy::from_percent(1.0).unwrap()),
-        black_accuracy: Some(Accuracy::from_percent(1.0).unwrap()),
-        ..GameRating::default()
-    };
-    assert!(positive.shows_accuracy_cards());
-}
-
-#[test]
-fn accuracy_cards_need_both_sides_rated() {
-    let moves = [
-        RatedMove::new(Color::White, Some(score(20))),
-        RatedMove::new(Color::Black, None),
-    ];
-    let rating = rate_game(&moves, INITIAL_EVAL);
-    assert!(rating.white_accuracy.unwrap().value() > 0.0);
-    assert_eq!(rating.black_accuracy, None);
-    assert!(!rating.shows_accuracy_cards());
-}
-
-#[test]
 fn unresolved_mate_zero_moves_do_not_enter_the_rating() {
-    let moves = [RatedMove::new(Color::White, Some(Score::Mate(0)))];
-    let rating = rate_game(&moves, score(15));
-    assert_eq!(rating.white_centipawn_loss, None);
-    assert_eq!(rating.white_accuracy, None);
-    let moves = [RatedMove::new(Color::White, Some(score(20)))];
-    let rating = rate_game(&moves, Score::Mate(0));
-    assert_eq!(rating.white_centipawn_loss, None);
-    assert_eq!(rating.white_accuracy, None);
+    let unresolved = Score::Mate(0);
+    assert_eq!(rate_move(score(15), unresolved, Color::White), None);
+    assert_eq!(rate_move(unresolved, score(20), Color::White), None);
 }
 
 #[test]
@@ -773,20 +571,12 @@ fn chart_points_hold_derived_data_only() {
         RatedMove::new(Color::White, Some(score(50))),
         RatedMove::new(Color::Black, Some(score(-200))),
     ];
-    let series = build_chart_series(&moves, ChartMode::Cp);
+    let series = build_chart_series(&moves);
     assert_eq!(series.points.len(), 2);
     let point = &series.points[0];
     assert_eq!(point.score, Some(score(50)));
-    assert_eq!(point.centipawns, Some(cp(50.0)));
     let expected = 2.0 / (1.0 + (-0.004 * 50.0_f64).exp()) - 1.0;
     assert!((point.y_value.unwrap() - expected).abs() < 1e-9);
-    assert_eq!(point.win_chance, Some(calculate_win_chance(cp(50.0))));
-    assert_eq!(
-        point.plot_value(ChartMode::Cp),
-        Some(PlotValue::Cp(point.y_value.unwrap()))
-    );
-    assert_eq!(series.point_at(1).unwrap().centipawns, Some(cp(-200.0)));
-    assert!(series.point_at(9).is_none());
 }
 
 #[test]
@@ -795,17 +585,9 @@ fn chart_mate_values_pin_centipawns_and_height() {
         RatedMove::new(Color::White, Some(Score::Mate(3))),
         RatedMove::new(Color::Black, Some(Score::Mate(-2))),
     ];
-    let series = build_chart_series(&moves, ChartMode::Cp);
-    assert_eq!(series.points[0].mate, Some(3));
-    assert_eq!(series.points[0].centipawns, Some(cp(1_000.0)));
+    let series = build_chart_series(&moves);
     assert_eq!(series.points[0].y_value, Some(1.0));
-    assert_eq!(series.points[1].mate, Some(-2));
-    assert_eq!(series.points[1].centipawns, Some(cp(-1_000.0)));
     assert_eq!(series.points[1].y_value, Some(-1.0));
-    assert_eq!(
-        series.cp_values(),
-        vec![series.points[0].y_value, series.points[1].y_value]
-    );
 }
 
 #[test]
@@ -814,9 +596,7 @@ fn chart_cp_values_clamp_centipawns_but_not_y_value() {
         RatedMove::new(Color::White, Some(score(2_500))),
         RatedMove::new(Color::Black, Some(score(-2_500))),
     ];
-    let series = build_chart_series(&moves, ChartMode::Cp);
-    assert_eq!(series.points[0].centipawns, Some(cp(1_000.0)));
-    assert_eq!(series.points[1].centipawns, Some(cp(-1_000.0)));
+    let series = build_chart_series(&moves);
     assert!(
         (series.points[0].y_value.unwrap() - (2.0 / (1.0 + (-0.004 * 2_500.0_f64).exp()) - 1.0))
             .abs()
@@ -835,12 +615,9 @@ fn mate_zero_resolves_from_a_checkmate_position() {
             position: Some(position),
             ..RatedMove::new(Color::White, Some(Score::Mate(0)))
         }];
-        let series = build_chart_series(&moves, ChartMode::Cp);
+        let series = build_chart_series(&moves);
         let last = &series.points[0];
-        assert_eq!(last.mate, Some(0));
-        assert_eq!(last.terminal, Some(TerminalKind::Checkmate));
         assert_eq!(last.y_value, Some(sign));
-        assert_eq!(last.centipawns, Some(cp(sign * 1_000.0)));
     }
 }
 
@@ -852,12 +629,9 @@ fn mate_zero_without_checkmate_is_a_chart_gap() {
             position,
             ..RatedMove::new(Color::White, Some(Score::Mate(0)))
         }];
-        let series = build_chart_series(&moves, ChartMode::Cp);
+        let series = build_chart_series(&moves);
         let point = &series.points[0];
-        assert_eq!(point.mate, Some(0));
-        assert_eq!(point.terminal, None);
         assert_eq!(point.y_value, None);
-        assert_eq!(point.centipawns, None);
     }
 }
 
@@ -868,18 +642,13 @@ fn unscored_terminal_leaves_fall_back_to_checkmate_and_stalemate() {
     let white_mates =
         parse_board("r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RN1QKBNR b KQkq - 0 4").unwrap();
     let stalemate = parse_board("7k/5K2/6Q1/8/8/8/8/8 b - - 1 1").unwrap();
-    let cases: [(Chess, f64, TerminalKind); 3] = [
-        (mate, -1.0, TerminalKind::Checkmate),
-        (white_mates, 1.0, TerminalKind::Checkmate),
-        (stalemate, 0.0, TerminalKind::Stalemate),
-    ];
-    for (position, y, terminal) in cases {
+    let cases: [(Chess, f64); 3] = [(mate, -1.0), (white_mates, 1.0), (stalemate, 0.0)];
+    for (position, y) in cases {
         let moves = [RatedMove {
             position: Some(&position),
             ..RatedMove::new(Color::White, None)
         }];
-        let series = build_chart_series(&moves, ChartMode::Cp);
-        assert_eq!(series.points[0].terminal, Some(terminal));
+        let series = build_chart_series(&moves);
         assert_eq!(series.points[0].y_value, Some(y));
         assert_eq!(series.points[0].score, None);
     }
@@ -896,8 +665,7 @@ fn non_last_unscored_positions_do_not_use_terminal_fallbacks() {
         },
         RatedMove::new(Color::White, None),
     ];
-    let series = build_chart_series(&moves, ChartMode::Cp);
-    assert_eq!(series.points[0].terminal, None);
+    let series = build_chart_series(&moves);
     assert_eq!(series.points[0].y_value, None);
 }
 
@@ -909,148 +677,27 @@ fn terminal_fallback_is_ignored_when_a_score_exists() {
         position: Some(&mate),
         ..RatedMove::new(Color::Black, Some(score(-100)))
     }];
-    let series = build_chart_series(&moves, ChartMode::Cp);
+    let series = build_chart_series(&moves);
     let last = &series.points[0];
-    assert_eq!(last.terminal, None);
     assert!((last.y_value.unwrap() - (2.0 / (1.0 + (0.004 * 100.0_f64).exp()) - 1.0)).abs() < 1e-9);
 }
 
 #[test]
-fn gradient_offset_matches_area_split_math() {
-    let point = ChartPoint {
-        score: None,
-        centipawns: None,
-        mate: None,
-        y_value: Some(0.5),
-        win_chance: None,
-        wdl: None,
-        annotation: None,
-        quality: None,
-        terminal: None,
-    };
-    let mut points = vec![
-        point.clone(),
-        ChartPoint {
-            y_value: Some(-0.5),
-            ..point
-        },
-    ];
-    assert!((gradient_offset(&points) - 0.5).abs() < 1e-9);
-    points[0].y_value = Some(0.25);
-    points[1].y_value = Some(0.75);
-    assert_eq!(gradient_offset(&points), 1.0);
-    points[0].y_value = Some(-0.25);
-    points[1].y_value = Some(-0.75);
-    assert_eq!(gradient_offset(&points), 0.0);
-    assert_eq!(gradient_offset(&[]), 0.0);
-}
-
-#[test]
-fn gradient_offset_treats_missing_values_as_zero() {
-    let moves = [
-        RatedMove::new(Color::White, None),
-        RatedMove::new(Color::Black, None),
-    ];
-    let mut series = build_chart_series(&moves, ChartMode::Cp);
-    assert_eq!(series.gradient_offset, 0.0);
-    series.points[0].y_value = Some(0.25);
-    assert!((gradient_offset(&series.points) - 1.0).abs() < 1e-9);
-    series.points[1].y_value = Some(-0.25);
-    assert!((gradient_offset(&series.points) - 0.5).abs() < 1e-9);
-}
-
-#[test]
-fn chart_annotations_come_from_the_first_sorted_glyph() {
-    let first_glyphs = [Glyph(1), Glyph(146)];
-    let second_glyphs = [Glyph(6)];
-    let moves = [
-        RatedMove {
-            glyphs: &first_glyphs,
-            ..RatedMove::new(Color::White, Some(score(20)))
-        },
-        RatedMove {
-            glyphs: &second_glyphs,
-            ..RatedMove::new(Color::Black, None)
-        },
-    ];
-    let series = build_chart_series(&moves, ChartMode::Cp);
-    assert_eq!(series.points[0].annotation, Some(Glyph(1)));
-    assert_eq!(series.points[0].quality, Some(MoveQuality::Good));
-    assert_eq!(series.points[1].annotation, Some(Glyph(6)));
-    assert_eq!(series.points[1].quality, Some(MoveQuality::Dubious));
-}
-
-#[test]
-fn non_basic_and_missing_annotations_have_no_quality() {
-    let novelty = [Glyph(146)];
-    let advantage = [Glyph(16)];
-    let moves = [
-        RatedMove {
-            glyphs: &novelty,
-            ..RatedMove::new(Color::White, None)
-        },
-        RatedMove {
-            glyphs: &advantage,
-            ..RatedMove::new(Color::Black, None)
-        },
-        RatedMove::new(Color::White, None),
-    ];
-    let series = build_chart_series(&moves, ChartMode::Cp);
-    assert_eq!(series.points[0].annotation, Some(Glyph(146)));
-    assert_eq!(series.points[0].quality, None);
-    assert_eq!(series.points[1].annotation, Some(Glyph(16)));
-    assert_eq!(series.points[1].quality, None);
-    assert_eq!(series.points[2].annotation, None);
-    assert_eq!(series.points[2].quality, None);
-}
-
-#[test]
-fn wdl_series_plots_supplied_expectations_and_ignores_zeros() {
-    let mut first = RatedMove::new(Color::White, Some(score(50)));
-    let mut second = RatedMove::new(Color::Black, Some(score(-20)));
-    let without_wdl = [first, second];
-    let cp_series = build_chart_series(&without_wdl, ChartMode::Cp);
-    assert!(!cp_series.is_wdl_available());
-    assert_eq!(cp_series.wdl_values(), vec![None, None]);
-    let wdl = Wdl {
-        win: 700,
-        draw: 200,
-        loss: 100,
-    };
-    first.wdl = Some(wdl);
-    second.wdl = Some(Wdl {
-        win: 200,
-        draw: 500,
-        loss: 300,
-    });
-    let moves = [first, second];
-    let series = build_chart_series(&moves, ChartMode::Wdl);
-    assert!(series.is_wdl_available());
-    assert_eq!(
-        series.plot_values(),
-        vec![
-            Some(PlotValue::Wdl(wdl)),
-            Some(PlotValue::Wdl(moves[1].wdl.unwrap())),
-        ]
-    );
-    assert!(series.cp_values()[0].is_some());
-    first.wdl = Some(Wdl {
-        win: 0,
-        draw: 0,
-        loss: 0,
-    });
-    second.wdl = None;
-    let zeros = build_chart_series(&[first, second], ChartMode::Wdl);
-    assert!(!zeros.is_wdl_available());
-    let mut only_loss = RatedMove::new(Color::White, None);
-    only_loss.wdl = Some(Wdl {
-        win: 0,
-        draw: 0,
-        loss: 1,
-    });
-    let single = build_chart_series(&[only_loss], ChartMode::Wdl);
-    assert!(single.is_wdl_available());
-    assert_eq!(ChartMode::default(), ChartMode::Cp);
+fn a_win_draw_loss_chart_needs_one_real_expectation() {
+    let mut played = RatedMove::new(Color::White, Some(score(50)));
+    assert!(!build_chart_series(&[played]).is_wdl_available());
+    for (triple, available) in [
+        ([0, 0, 0], false),
+        ([1, 0, 0], true),
+        ([0, 1, 0], true),
+        ([0, 0, 1], true),
+    ] {
+        let [win, draw, loss] = triple;
+        played.wdl = Some(Wdl { win, draw, loss });
+        let series = build_chart_series(&[RatedMove::new(Color::Black, None), played]);
+        assert_eq!(series.is_wdl_available(), available, "{triple:?}");
+        assert_eq!(series.points[1].wdl, played.wdl);
+    }
 }
 
 #[test]
@@ -1067,7 +714,7 @@ fn chart_series_derives_phases_from_supplied_positions() {
             ..RatedMove::new(Color::Black, None)
         },
     ];
-    let series: ChartSeries = build_chart_series(&moves, ChartMode::Cp);
+    let series: ChartSeries = build_chart_series(&moves);
     assert_eq!(
         series.phases,
         GamePhases {

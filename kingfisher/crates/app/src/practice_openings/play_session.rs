@@ -13,9 +13,7 @@ use shakmaty::{Chess, Move};
 use self::describe_hint::build_hint;
 use self::select_cards::{SessionRandom, build_queue, scan_queue};
 use super::read_repertoire::{ExpectedMove, PositionKey, Repertoire};
-use super::schedule_progress::{
-    DailyLimit, PracticeStats, PracticeTime, RepertoireProgress, is_due, is_new,
-};
+use super::schedule_progress::{DailyLimit, PracticeTime, RepertoireProgress, is_due, is_new};
 
 pub use self::describe_hint::{Hint, HintLevel};
 
@@ -202,12 +200,6 @@ impl PracticeSession {
             remaining: self.queue.len() + usize::from(self.current.is_some()),
             hint_level: self.hint_level(),
         }
-    }
-
-    /// Repertoire statistics at `time`.
-    pub fn statistics(&self, time: PracticeTime) -> PracticeStats {
-        self.progress
-            .stats(&self.repertoire, time, self.options.daily_new_limit)
     }
 
     pub(super) fn correct_grade(&self) -> ReviewGrade {

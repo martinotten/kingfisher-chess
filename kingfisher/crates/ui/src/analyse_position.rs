@@ -138,13 +138,6 @@ impl AnalysisView {
         self.displayed.as_ref()
     }
 
-    /// Whether a principal variation line currently owns keyboard focus.
-    pub fn line_focused(&self, window: &Window, cx: &App) -> bool {
-        self.line_focus
-            .values()
-            .any(|handle| handle.contains_focused(window, cx))
-    }
-
     fn line_cursor(&self, key: &LineKey, window: &Window, cx: &App) -> Option<usize> {
         let focused = self
             .line_focus

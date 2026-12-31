@@ -16,7 +16,7 @@ mod save_request;
 #[cfg(test)]
 mod tests;
 
-pub use error::{CloseDecision, SaveGameError, SaveOutcome, SavedGame, decide_closing};
+pub use error::{SaveGameError, SaveOutcome, SavedGame};
 pub use port::{PlanExpectation, ReadFile, SaveFilePort, SavePlan, WrittenFile};
 pub use run_save::{SaveService, reload_game};
 pub use save_auto::{

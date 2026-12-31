@@ -253,11 +253,6 @@ impl PlayGame {
         self.core.premove()
     }
 
-    /// The token of the engine search that can still change the game.
-    pub fn active_search_token(&self) -> Option<SearchToken> {
-        self.core.active_token
-    }
-
     /// Plays a person's move at `now`.
     ///
     /// # Errors

@@ -428,7 +428,6 @@ fn open_request_runs_off_thread_and_releases_handle_on_close_or_stale() {
     assert_eq!(db.opens(), 1);
     assert_eq!(db.alive(), 1);
     assert_eq!(flow.database(), Some(Path::new("/tmp/a.duckdb")));
-    assert_eq!(flow.database_info().unwrap().puzzle_count, 1);
 
     let stale = flow.request_open(Path::new("/tmp/b.duckdb"), 8);
     let fresh = flow.request_open(Path::new("/tmp/c.duckdb"), 9);
@@ -1060,7 +1059,6 @@ fn session_writes_are_debounced_compact_and_failures_do_not_reject_moves() {
         .take_session_write_request(Duration::from_millis(400))
         .unwrap()
         .unwrap();
-    assert!(request.bytes_len() > 10);
     let result = request.run();
     assert!(flow.take_session_write_result(result).unwrap());
     assert!(!flow.is_session_pending());
@@ -1255,10 +1253,6 @@ fn next_requests_do_no_io_until_run_and_stale_results_are_dropped() {
     let old_result = old.run(&Cancel::new());
     let applied = flow.apply_next_result(old_result, Duration::ZERO).unwrap();
     assert_eq!(applied, NextPuzzleApplication::StaleFilterChanged);
-    assert!(applied.needs_new_request());
-    assert!(!NextPuzzleApplication::Started.needs_new_request());
-    assert!(!NextPuzzleApplication::Ended.needs_new_request());
-    assert!(!NextPuzzleApplication::Stale.needs_new_request());
 }
 
 #[test]
@@ -1408,7 +1402,6 @@ fn attempt_getters_ranges_and_reveal_paths_are_covered() {
     {
         let attempt = flow.session().unwrap().state().attempt().unwrap();
         assert_eq!(attempt.line().len(), 2);
-        assert!(!attempt.was_helped());
         assert_eq!(attempt.hint(), HintStep::None);
     }
     flow.reveal_solution(Duration::from_millis(1)).unwrap();
@@ -3158,4 +3151,31 @@ fn settings_saves_return_an_effect_and_keep_only_the_newest_value_in_order() {
     );
     assert_eq!(flow.settings(), &before);
     assert!(flow.snapshot().error.is_none());
+}
+
+impl PuzzleFilter {
+    pub(crate) fn with_themes(mut self, themes: Vec<String>) -> Self {
+        self.themes = themes;
+        self
+    }
+}
+
+impl PuzzleSession {
+    pub(crate) fn with_results(
+        filter: PuzzleFilter,
+        seed: u64,
+        results: BTreeMap<PuzzleId, PuzzleOutcome>,
+    ) -> Self {
+        let excluded = Arc::new(results.keys().cloned().collect());
+        Self {
+            state: PuzzleState::Ended(EndReason::NotStarted),
+            filter,
+            seed,
+            cursor: 0,
+            results,
+            excluded,
+            progress: PuzzleProgress::default(),
+            history: Vec::new(),
+        }
+    }
 }

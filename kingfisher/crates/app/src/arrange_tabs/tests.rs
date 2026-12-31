@@ -205,13 +205,7 @@ fn close_others_checks_all_changed_tabs_first_then_closes_in_one_step() {
         fixture.tabs.close_others(clean).unwrap(),
         CloseOutcome::NeedsDecision(vec![changed])
     );
-    let closed = fixture.tabs.close_others_discard(clean).unwrap();
-    assert_eq!(closed.len(), 2);
-    assert_eq!(fixture.tabs.active(), Some(clean));
-    assert_eq!(
-        fixture.tabs.close_others(clean).unwrap(),
-        CloseOutcome::Closed(Vec::new())
-    );
+    assert!(fixture.tabs.tab(changed).is_some());
 }
 
 #[test]
@@ -283,10 +277,6 @@ fn unknown_tab_ids_are_rejected_by_close_operations() {
     ));
     assert!(matches!(
         fixture.tabs.close_others(ghost),
-        Err(ArrangeTabsError::UnknownTab(_))
-    ));
-    assert!(matches!(
-        fixture.tabs.close_others_discard(ghost),
         Err(ArrangeTabsError::UnknownTab(_))
     ));
 }
@@ -372,27 +362,6 @@ fn tab_content_reports_unsaved_state_for_start_games_and_pending() {
     assert!(!game.is_unsaved());
     let mut start_content = TabContent::Start;
     assert!(start_content.as_game_mut().is_none());
-    assert!(start_content.as_pending_mut().is_none());
-    let pending_content = fixture.tabs.tab_mut(fixture.first).unwrap().content_mut();
-    assert!(pending_content.as_pending_mut().is_none());
-}
-
-#[test]
-fn pending_content_can_be_edited_through_as_pending_mut_and_replaced() {
-    let mut fixture = fixture();
-    let id = fixture.tabs.open_new(pending("games.pgn", 0, false));
-    if let Some(stored) = fixture
-        .tabs
-        .tab_mut(id)
-        .unwrap()
-        .content_mut()
-        .as_pending_mut()
-    {
-        stored.unsaved = true;
-    }
-    assert!(fixture.tabs.tab(id).unwrap().content().is_unsaved());
-    fixture.tabs.replace_content(id, TabContent::Start).unwrap();
-    assert!(!fixture.tabs.tab(id).unwrap().is_pending());
 }
 
 #[test]

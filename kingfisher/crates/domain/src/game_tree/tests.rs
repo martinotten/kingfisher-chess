@@ -193,27 +193,17 @@ fn navigation_helpers_follow_tree_links() {
     let e4 = play(&mut tree, root, "e2e4");
     let e5 = play(&mut tree, e4, "e7e5");
     let c5 = play(&mut tree, e4, "c7c5");
-    let d4 = play(&mut tree, root, "d2d4");
+    play(&mut tree, root, "d2d4");
     same(tree.main_line().collect::<Vec<_>>(), vec![root, e4, e5]);
     same(tree.variations(e4), Some(&[c5][..]));
     same(tree.variations(e5), Some(&[] as &[NodeId]));
-    same(tree.next_sibling(e5), Some(c5));
-    same(tree.previous_sibling(c5), Some(e5));
-    same(tree.previous_sibling(e5), None);
-    same(tree.next_sibling(d4), None);
     same(tree.children(e5), Some(&[][..]));
     same(tree.children(NodeId(99)), None);
-    same(tree.next_sibling(NodeId(99)), None);
-    same(tree.previous_sibling(NodeId(99)), None);
     let descendants: Vec<_> = tree.descendants(e4).unwrap().collect();
     same(descendants, vec![e5, c5]);
     same(tree.descendants(root).unwrap().count(), 4);
     truth(tree.descendants(NodeId(99)).is_none());
     truth(tree.path_to(NodeId(99)).is_none());
-    same(
-        tree.position_fen(e4).unwrap().split(' ').next(),
-        Some("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR"),
-    );
 }
 
 #[test]
@@ -404,12 +394,8 @@ fn tree_internal_mutations_and_corruption_branches() {
         .children
         .truncate(1);
     corrupt.node_mut(e4).unwrap().parent = Some(NodeId(88));
-    same(corrupt.next_sibling(e4), None);
-    same(corrupt.previous_sibling(e4), None);
     corrupt.node_mut(e4).unwrap().parent = Some(corrupt.root());
     corrupt.node_mut(corrupt.root()).unwrap().children.clear();
-    same(corrupt.next_sibling(e4), None);
-    same(corrupt.previous_sibling(e4), None);
     corrupt.nodes.remove(&corrupt.root());
     let other = GameTree::new(StartPosition::standard());
     truth(!super::navigate_tree::same_structure(&corrupt, &other));

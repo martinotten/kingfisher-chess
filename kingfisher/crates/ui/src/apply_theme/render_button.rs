@@ -271,16 +271,6 @@ pub fn button(
     Button::new(id, label, kind).on_click(on_click)
 }
 
-/// Creates an icon-only button with an accessible label.
-pub fn icon_button(
-    id: impl Into<SharedString>,
-    symbol: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Button {
-    Button::icon(id, symbol, label).on_click(on_click)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -65,11 +65,6 @@ impl AccountSession {
         &self.profile
     }
 
-    /// Returns how the token is kept after sign-in.
-    pub fn token_storage(&self) -> TokenStorage {
-        self.storage
-    }
-
     /// Returns the session token, if the provider uses one.
     pub fn token(&self) -> Option<&AccessToken> {
         self.token.as_ref()

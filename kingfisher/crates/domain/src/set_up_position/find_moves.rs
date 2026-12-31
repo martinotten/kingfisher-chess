@@ -37,11 +37,6 @@ impl SetupPosition {
         }
     }
 
-    /// Sets an en passant square while loading a FEN, before validation.
-    pub fn set_en_passant_raw(&mut self, square: Option<Square>) {
-        self.ep_square = square;
-    }
-
     pub(super) fn prune_en_passant(&mut self) {
         if self
             .ep_square

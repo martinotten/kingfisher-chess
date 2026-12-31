@@ -117,11 +117,6 @@ impl InstallEngineFlow {
         true
     }
 
-    /// Whether `job` is the current catalogue request.
-    pub fn is_current_catalogue(&self, job: u64) -> bool {
-        self.catalogue_job == Some(job)
-    }
-
     /// Ends a catalogue request whose background job failed.
     pub fn abandon_catalogue(&mut self, job: u64) -> bool {
         if self.catalogue_job != Some(job) {

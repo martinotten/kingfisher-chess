@@ -55,7 +55,10 @@ fn actual_node(tree: &GameTree, id: NodeId) -> Value {
         .collect();
     serde_json::json!([
         san_of(tree, id).unwrap_or_default(),
-        hash(&tree.position_fen(id).unwrap_or_default()),
+        hash(
+            &shakmaty::fen::Fen::from_position(node.position(), shakmaty::EnPassantMode::Legal)
+                .to_string()
+        ),
         nags,
         words(&comments.join(" ")),
         node.starting_comments(),

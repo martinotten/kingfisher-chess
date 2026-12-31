@@ -224,11 +224,6 @@ impl EditedGame {
         text
     }
 
-    /// The current PGN text using export options.
-    pub fn pgn_with(&self, options: PgnOptions) -> String {
-        write_pgn(self.tree(), options)
-    }
-
     /// The cached flat notation list for the current revision.
     pub fn notation(&self) -> Arc<Vec<NotationItem>> {
         let revision = self.revision();

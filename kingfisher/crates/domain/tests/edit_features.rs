@@ -69,7 +69,7 @@ fn editor_selection_and_revision_basics() {
     same(editor.revision(), initial);
     same(editor.tree(), &before);
     same(initial.to_string(), initial.get().to_string());
-    let tree = editor.into_tree();
+    let tree = editor.tree().clone();
     same(tree, before);
 }
 
@@ -241,80 +241,6 @@ fn apply_all_rolls_back_a_failed_second_stage() {
     same(editor.tree(), &before);
     same(editor.selected(), e4);
     same(editor.revision(), before_rev);
-}
-
-#[test]
-fn comment_merging_happens_only_when_requested() {
-    let mut editor = Editor::new(tree_of("1. e4 *"));
-    let initial = editor.revision();
-    let e4 = node_named(editor.tree(), "e4");
-    editor
-        .apply_merged(Edit::SetComment {
-            node: e4,
-            text: "a".into(),
-        })
-        .unwrap();
-    let rev_a = editor.revision();
-    editor
-        .apply_merged(Edit::SetComment {
-            node: e4,
-            text: "ab".into(),
-        })
-        .unwrap();
-    let rev_b = editor.revision();
-    truth(rev_b > rev_a);
-    truth(editor.undo());
-    same(editor.revision(), initial);
-    truth(editor.tree().node(e4).unwrap().comments().is_empty());
-    truth(!editor.undo());
-    truth(editor.redo());
-    same(editor.tree().node(e4).unwrap().comments(), ["ab"]);
-    same(editor.revision(), rev_b);
-}
-
-#[test]
-fn normal_comment_edits_and_selection_break_merging() {
-    let mut editor = Editor::new(tree_of("1. e4 *"));
-    let e4 = node_named(editor.tree(), "e4");
-    editor
-        .apply(Edit::SetComment {
-            node: e4,
-            text: "a".into(),
-        })
-        .unwrap();
-    let rev_a = editor.revision();
-    editor
-        .apply_merged(Edit::SetComment {
-            node: e4,
-            text: "ab".into(),
-        })
-        .unwrap();
-    truth(editor.undo());
-    same(editor.revision(), rev_a);
-    same(editor.tree().node(e4).unwrap().comments(), ["a"]);
-    editor
-        .apply_merged(Edit::SetComment {
-            node: e4,
-            text: "ab".into(),
-        })
-        .unwrap();
-    editor
-        .apply_merged(Edit::SetComment {
-            node: e4,
-            text: "abc".into(),
-        })
-        .unwrap();
-    editor.select(editor.tree().root());
-    editor
-        .apply_merged(Edit::SetComment {
-            node: e4,
-            text: "abcd".into(),
-        })
-        .unwrap();
-    truth(editor.undo());
-    same(editor.tree().node(e4).unwrap().comments(), ["abc"]);
-    truth(editor.undo());
-    same(editor.revision(), rev_a);
 }
 
 #[test]

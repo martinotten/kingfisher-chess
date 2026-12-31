@@ -253,11 +253,6 @@ impl ReviewChoices {
             ReviewGrade::Easy => &self.easy,
         }
     }
-
-    /// Returns all four outcomes in grade order.
-    pub fn into_array(self) -> [ReviewItem; 4] {
-        [self.again, self.hard, self.good, self.easy]
-    }
 }
 
 /// Immutable FSRS scheduler configured with review parameters.

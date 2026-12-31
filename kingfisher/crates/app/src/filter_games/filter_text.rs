@@ -2,12 +2,6 @@
 
 use super::apply_folding::{fold_lower_char, text_fold_mode};
 
-/// Accented lower-case letters from the original ASCII folding table.
-pub const LATIN_ACCENTED: &str =
-    "àáâãäåāăąçćčďđèéêëēėęěğìíîïĩīįıłñńňòóôõöøōőœřśšşťţùúûüũūůűýÿžźżæß";
-/// Plain lower-case letters matching [`LATIN_ACCENTED`].
-pub const LATIN_PLAIN: &str = "aaaaaaaaacccddeeeeeeeeegiiiiiiiilnnnooooooorrsssttuuuuuuuuyyzzzas";
-
 /// Which SQL folding expression matches the stored searchable text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FoldMode {

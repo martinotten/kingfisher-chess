@@ -8,7 +8,7 @@
 )]
 
 use kingfisher_domain::solve_puzzles::{
-    MoveHint, MoveJudgement, PuzzleLine, PuzzleLineError, judge_move, parse_move,
+    MoveJudgement, PuzzleLine, PuzzleLineError, judge_move, parse_move,
 };
 use shakmaty::{Chess, Color, Position};
 
@@ -115,15 +115,11 @@ fn accepts_castling_promotion_and_en_passant() {
 }
 
 #[test]
-fn parses_black_puzzles_and_move_hints() {
+fn parses_puzzles_that_black_starts() {
     let fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
     let line = PuzzleLine::parse(fen, "e7e5 g1f3").unwrap();
     let after_setup = line.position_after(1).unwrap();
     assert_eq!(after_setup.turn(), Color::White);
-    let hint = MoveHint::from_move(line.move_at(1).unwrap());
-    assert_eq!(hint.from, "g1");
-    assert_eq!(hint.to, "f3");
-    assert_eq!(hint.uci, "g1f3");
 }
 
 #[test]

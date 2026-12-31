@@ -76,12 +76,6 @@ impl TextInputView {
         self
     }
 
-    /// Shows a validation message below the input.
-    pub fn with_validation(mut self, message: impl Into<SharedString>) -> Self {
-        self.validation = Some(message.into());
-        self
-    }
-
     /// Sets the callback for text changes.
     pub fn on_change(mut self, handler: impl Fn(String, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));

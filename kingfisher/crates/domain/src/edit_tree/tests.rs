@@ -509,31 +509,6 @@ mod edit_details {
     }
 
     #[test]
-    fn merging_requires_the_caller_to_ask_each_time() {
-        let mut editor = Editor::new(standard());
-        let root = editor.tree().root();
-        let initial = editor.revision();
-        editor
-            .apply_merged(Edit::SetComment {
-                node: root,
-                text: "a".into(),
-            })
-            .unwrap();
-        let rev_a = editor.revision();
-        editor
-            .apply(Edit::SetComment {
-                node: root,
-                text: "b".into(),
-            })
-            .unwrap();
-        truth(editor.undo());
-        same(editor.revision(), rev_a);
-        same(editor.tree().node(root).unwrap().comments(), ["a"]);
-        truth(editor.undo());
-        same(editor.revision(), initial);
-    }
-
-    #[test]
     fn shapes_markup_helpers_cover_all_brushes_and_unclosed_markup() {
         for (brush, code) in [
             (ShapeBrush::Green, 'G'),
@@ -570,49 +545,6 @@ mod edit_details {
             extract_markups("x [%a] y [%unclosed"),
             vec!["[%a]".to_string()],
         );
-    }
-
-    #[test]
-    fn editor_merge_paths_for_noops_and_non_comments() {
-        let mut editor = Editor::new(standard());
-        let root = editor.tree().root();
-        editor
-            .apply(Edit::SetComment {
-                node: root,
-                text: "x".into(),
-            })
-            .unwrap();
-        let rev = editor.revision();
-        editor
-            .apply_merged(Edit::SetComment {
-                node: root,
-                text: "x".into(),
-            })
-            .unwrap();
-        same(editor.revision(), rev);
-        editor
-            .apply_merged(Edit::ToggleGlyph {
-                node: root,
-                glyph: Glyph(1),
-            })
-            .unwrap();
-        truth(editor.revision() > rev);
-        truth(editor.undo());
-        let root = editor.tree().root();
-        editor
-            .apply(Edit::SetComment {
-                node: root,
-                text: "x".into(),
-            })
-            .unwrap();
-        editor.undo();
-        editor
-            .apply_merged(Edit::ToggleGlyph {
-                node: root,
-                glyph: Glyph(2),
-            })
-            .unwrap();
-        truth(!editor.redo());
     }
 
     #[test]

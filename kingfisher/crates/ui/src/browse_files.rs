@@ -183,11 +183,6 @@ impl BrowseFilesView {
         self.browser.filter()
     }
 
-    /// Focuses the search field for keyboard use.
-    pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.search.read(cx).focus_handle(cx), cx);
-    }
-
     /// The first visible file whose games were not counted yet.
     pub(crate) fn next_uncounted(&self) -> Option<&EntryPath> {
         self.browser.next_uncounted()

@@ -4,7 +4,7 @@ use gpui::{Context, Stateful, div, prelude::*, px};
 use kingfisher_app::browse_files::{EntryStatus, FileKind};
 
 use super::{BrowseFilesView, ViewPaint, VisibleRow};
-use crate::translate_text::{DateParts, Language, format_date, tr, tr_args};
+use crate::translate_text::{DateParts, Language, format_date, tr, tr_args, tr_plural};
 
 pub(super) fn kind_label(language: Language, kind: FileKind) -> &'static str {
     match kind {
@@ -39,11 +39,12 @@ fn date_text(language: Language, row: &VisibleRow) -> String {
 }
 
 fn count_text(language: Language, count: u64) -> String {
-    if count == 1 {
-        tr_args!(language, "files.row.games.one", "count" => count.to_string())
-    } else {
-        tr_args!(language, "files.row.games", "count" => count.to_string())
-    }
+    tr_plural!(
+        language,
+        "files.row.games.one",
+        "files.row.games.other",
+        count
+    )
 }
 
 fn row_aria(language: Language, row: &VisibleRow) -> String {

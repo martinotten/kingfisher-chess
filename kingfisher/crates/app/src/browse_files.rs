@@ -193,18 +193,6 @@ impl EntryPath {
         Ok(Self(path))
     }
 
-    /// Joins a validated name below this folder.
-    pub fn join_name(&self, name: &str) -> Result<Self, BrowseError> {
-        let name = validate_name::validate(name)?;
-        self.push_name(&name)
-    }
-
-    pub(super) fn push_name(&self, name: &str) -> Result<Self, BrowseError> {
-        let mut path = self.0.clone();
-        path.push(name);
-        Self::from_path(path)
-    }
-
     /// The underlying relative path.
     pub fn as_path(&self) -> &Path {
         &self.0

@@ -21,16 +21,6 @@ pub struct Command {
     pub enabled: bool,
 }
 
-/// The six glyph commands in key order.
-pub const GLYPH_COMMANDS: [CommandId; 6] = [
-    CommandId::Glyph1,
-    CommandId::Glyph2,
-    CommandId::Glyph3,
-    CommandId::Glyph4,
-    CommandId::Glyph5,
-    CommandId::Glyph6,
-];
-
 fn command_spec(id: CommandId) -> Option<&'static CommandSpec> {
     COMMAND_TABLE.iter().find(|spec| spec.id == id)
 }

@@ -67,21 +67,6 @@ impl PlaySound {
         self.play(player, SoundChoice::for_move(san))
     }
 
-    /// Plays the game start sound.
-    pub fn play_game_start(&self, player: &dyn SoundPlayer) -> bool {
-        self.play(player, SoundChoice::game_start())
-    }
-
-    /// Plays the game end sound.
-    pub fn play_game_end(&self, player: &dyn SoundPlayer) -> bool {
-        self.play(player, SoundChoice::game_end())
-    }
-
-    /// Plays the low clock warning sound.
-    pub fn play_low_clock(&self, player: &dyn SoundPlayer) -> bool {
-        self.play(player, SoundChoice::low_clock())
-    }
-
     /// Plays one preview move for the test button, even while sound is off.
     pub fn play_test(&self, player: &dyn SoundPlayer) {
         player.play(PlayRequest {

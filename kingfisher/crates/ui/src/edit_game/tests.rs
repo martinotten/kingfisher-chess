@@ -2074,7 +2074,11 @@ async fn content_and_position_changes_emit_only_their_events(cx: &mut TestAppCon
     fixture.events.borrow_mut().clear();
     fixture.view.update(visual, |view, cx| {
         view.update_game(cx, |game| {
-            game.set_tag("White", "Alice").expect("tag");
+            game.apply(kingfisher_domain::edit_tree::Edit::SetTag {
+                name: "White".into(),
+                value: "Alice".into(),
+            })
+            .expect("tag");
         });
     });
     assert_eq!(

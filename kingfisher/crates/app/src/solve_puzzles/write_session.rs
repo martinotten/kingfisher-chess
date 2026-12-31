@@ -321,11 +321,6 @@ impl SessionWriteRequest {
         self.revision
     }
 
-    /// Number of the overwritten bytes; exposed for tests and logs.
-    pub const fn bytes_len(&self) -> usize {
-        self.bytes.len()
-    }
-
     /// Runs the blocking write through the session port in gate order.
     pub fn run(self) -> SessionWriteResult {
         let outcome = self.gate.write_ordered(

@@ -313,18 +313,6 @@ impl Tabs {
         Ok(CloseOutcome::Closed(closed))
     }
 
-    /// Closes every tab except `keep` after the user confirmed discarding.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ArrangeTabsError::UnknownTab`] when `keep` is not open.
-    pub fn close_others_discard(&mut self, keep: TabId) -> Result<Vec<TabId>, ArrangeTabsError> {
-        if self.position(keep).is_none() {
-            return Err(ArrangeTabsError::UnknownTab(keep));
-        }
-        self.close_other_tabs(keep)
-    }
-
     fn close_other_tabs(&mut self, keep: TabId) -> Result<Vec<TabId>, ArrangeTabsError> {
         let others: Vec<TabId> = self
             .tabs

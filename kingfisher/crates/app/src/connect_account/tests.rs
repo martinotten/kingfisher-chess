@@ -1623,3 +1623,9 @@ fn error_messages_describe_account_failures_without_secrets() {
         "AccountFlow"
     );
 }
+
+impl AccountSession {
+    pub(crate) fn token_storage(&self) -> TokenStorage {
+        self.storage
+    }
+}

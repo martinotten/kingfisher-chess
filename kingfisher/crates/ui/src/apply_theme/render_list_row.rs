@@ -123,13 +123,3 @@ impl ListRow {
         attach_row_click(style_row(shape), self.on_click)
     }
 }
-
-/// Creates a list row builder.
-pub fn list_row(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    selected: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> ListRow {
-    ListRow::new(id, label, selected).on_click(on_click)
-}

@@ -19,7 +19,5 @@ pub use describe_filter::{
     GameFilter, PartialDate, PlayerColour, PlayerFilter, RatingRange, validate_filter,
 };
 pub use error::FilterError;
-pub use filter_text::{
-    FoldMode, LATIN_ACCENTED, LATIN_PLAIN, fold_mode_for_text, normalize_search_text, search_terms,
-};
+pub use filter_text::{FoldMode, fold_mode_for_text, normalize_search_text, search_terms};
 pub use judge_condition::{ConditionMatcher, validate_condition};

@@ -1,7 +1,7 @@
 //! Node edits: promote, make main, delete, comments, glyphs, shapes and tags.
 
 use kingfisher_domain::edit_tree::{Applied, Edit, EditError, Shape};
-use kingfisher_domain::game_tree::{Glyph, NodeId, Outcome};
+use kingfisher_domain::game_tree::{NodeId, Outcome};
 
 use super::EditedGame;
 
@@ -33,27 +33,6 @@ impl EditedGame {
         self.apply(Edit::Delete(node))
     }
 
-    /// Replaces the comment text of `node`, keeping command markup.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for an unknown node.
-    pub fn set_comment(&mut self, node: NodeId, text: &str) -> Result<Applied, EditError> {
-        self.apply(Edit::SetComment {
-            node,
-            text: text.to_owned(),
-        })
-    }
-
-    /// Toggles one numeric annotation glyph on `node`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for an unknown node.
-    pub fn toggle_glyph(&mut self, node: NodeId, glyph: Glyph) -> Result<Applied, EditError> {
-        self.apply(Edit::ToggleGlyph { node, glyph })
-    }
-
     /// Replaces all square and arrow highlights of `node`.
     ///
     /// # Errors
@@ -61,18 +40,6 @@ impl EditedGame {
     /// Returns an error for an unknown node.
     pub fn set_shapes(&mut self, node: NodeId, shapes: Vec<Shape>) -> Result<Applied, EditError> {
         self.apply(Edit::SetShapes { node, shapes })
-    }
-
-    /// Sets a tag, or removes it when `value` is empty.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for invalid tag names or values.
-    pub fn set_tag(&mut self, name: &str, value: &str) -> Result<Applied, EditError> {
-        self.apply(Edit::SetTag {
-            name: name.to_owned(),
-            value: value.to_owned(),
-        })
     }
 
     /// Removes all tags named `name`.

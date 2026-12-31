@@ -56,11 +56,6 @@ impl EditedGame {
         self.file_issue = issue;
     }
 
-    /// Replaces the origin after save-as or another flow re-associates it.
-    pub fn set_origin(&mut self, origin: GameOrigin) {
-        self.origin = origin;
-    }
-
     /// The current content revision.
     pub const fn revision(&self) -> Revision {
         self.editor.revision()
@@ -74,11 +69,6 @@ impl EditedGame {
     /// Whether the content differs from the last saved revision.
     pub fn is_unsaved(&self) -> bool {
         self.saved_revision != Some(self.editor.revision())
-    }
-
-    /// Marks `revision` as saved. Later edits stay unsaved.
-    pub fn mark_saved(&mut self, revision: Revision) {
-        self.saved_revision = Some(revision);
     }
 
     /// Applies a finished save if it is newer than the last applied write of

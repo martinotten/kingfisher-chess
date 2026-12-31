@@ -122,7 +122,11 @@ async fn a_change_from_outside_does_not_take_away_what_is_being_typed(cx: &mut T
     click_field(visual, "edit-tag-White");
     visual.simulate_input("!");
     for (name, value) in [("White", "Anna"), ("Black", "Ben")] {
-        fixture.game.borrow_mut().set_tag(name, value).expect("tag");
+        let edit = kingfisher_domain::edit_tree::Edit::SetTag {
+            name: name.into(),
+            value: value.into(),
+        };
+        fixture.game.borrow_mut().apply(edit).expect("tag");
     }
     fixture.view.update(visual, |view, cx| view.reload(cx));
     assert!(field_text(&fixture, visual, "White").contains("!"));
@@ -203,8 +207,14 @@ async fn games_of_a_file_offer_their_neighbours(cx: &mut TestAppContext) {
         key: kingfisher_app::locate_game::GameKey::of_text(""),
         stamp: kingfisher_app::locate_game::FileStamp::new(1, None, [0; 32]),
     };
-    let origin = kingfisher_app::edit_game::GameOrigin::File(place);
-    fixture.game.borrow_mut().set_origin(origin);
+    let order = kingfisher_app::locate_game::WriteOrder::new(1);
+    let revision = fixture.game.borrow().revision();
+    assert!(
+        fixture
+            .game
+            .borrow_mut()
+            .apply_saved_place(revision, place, order)
+    );
     fixture.view.update(visual, |view, cx| view.reload(cx));
     fixture.events.borrow_mut().clear();
     click(visual, "edit-next-game");

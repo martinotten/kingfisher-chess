@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 
 use kingfisher_domain::edit_tree::{Applied, Edit, Revision};
-use kingfisher_domain::game_tree::{Glyph, NodeId};
+use kingfisher_domain::game_tree::NodeId;
 use kingfisher_domain::position_score::Score;
 use kingfisher_domain::rate_moves::{
-    Accuracy, Centipawns, ChartMode, ChartSeries, GamePhase, GameRating, MoveQuality, RatedMove,
+    Accuracy, Centipawns, ChartSeries, GamePhase, GameRating, MoveQuality, RatedMove,
     build_chart_series,
 };
 use shakmaty::Color;
@@ -158,50 +158,36 @@ pub(super) fn build_report(
 pub(super) fn prepare_moves(
     data: &MainlineData,
     analyses: &BTreeMap<usize, PositionEvaluation>,
-) -> (Vec<MoveReport>, Vec<Vec<Glyph>>) {
-    let count = data.move_count();
-    let mut moves = Vec::with_capacity(count);
-    let mut glyphs: Vec<Vec<Glyph>> = Vec::with_capacity(count);
-    for index in 0..count {
-        let report = evaluate_move::describe_move(data, analyses, index);
-        glyphs.push(
-            report
-                .quality
-                .map(|quality| vec![quality.glyph()])
-                .unwrap_or_default(),
-        );
-        moves.push(report);
-    }
-    (moves, glyphs)
+) -> Vec<MoveReport> {
+    (0..data.move_count())
+        .map(|index| evaluate_move::describe_move(data, analyses, index))
+        .collect()
 }
 
 fn build_rated<'a>(
     data: &'a MainlineData,
     analyses: &BTreeMap<usize, PositionEvaluation>,
     moves: &[MoveReport],
-    glyphs: &'a [Vec<Glyph>],
 ) -> Vec<RatedMove<'a>> {
     moves
         .iter()
-        .zip(glyphs.iter())
         .enumerate()
-        .map(|(index, (report, glyph))| RatedMove {
+        .map(|(index, report)| RatedMove {
             side: report.side,
             score: report.score_after,
             wdl: analyses
                 .get(&(index + 1))
                 .and_then(PositionEvaluation::top_wdl),
-            glyphs: glyph.as_slice(),
             position: data.positions.get(index + 1),
         })
         .collect()
 }
 
 fn score_game(data: &MainlineData, analyses: &BTreeMap<usize, PositionEvaluation>) -> ScoredGame {
-    let (mut moves, glyphs) = prepare_moves(data, analyses);
-    let rated = build_rated(data, analyses, &moves, &glyphs);
+    let mut moves = prepare_moves(data, analyses);
+    let rated = build_rated(data, analyses, &moves);
     let rating = aggregate_rating(&moves);
-    let chart = build_chart_series(&rated, ChartMode::Cp);
+    let chart = build_chart_series(&rated);
     let phases = build_phases(&moves, &chart);
     for (index, report) in moves.iter_mut().enumerate() {
         report.phase = chart.phases.phase_at(index);

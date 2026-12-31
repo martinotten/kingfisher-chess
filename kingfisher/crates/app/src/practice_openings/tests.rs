@@ -794,8 +794,6 @@ fn fresh_progress_syncs_cards_inside_session_start() {
         PracticeTime::utc(Timestamp(0)),
     );
     assert_eq!(current_key(&session), rep.cards()[0].key);
-    let stats = session.statistics(PracticeTime::utc(Timestamp(0)));
-    assert_eq!(stats.new_available, 1);
     assert_eq!(session.totals().remaining, 1);
 }
 

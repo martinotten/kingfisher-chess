@@ -557,3 +557,9 @@ async fn rename_and_remove_stay_disabled_until_a_row_is_selected(cx: &mut TestAp
         Some(FilesDialog::Remove { .. })
     ));
 }
+
+impl BrowseFilesView {
+    pub(crate) fn focus_search(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.search.read(cx).focus_handle(cx), cx);
+    }
+}

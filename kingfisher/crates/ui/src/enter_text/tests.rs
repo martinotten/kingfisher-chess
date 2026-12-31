@@ -712,10 +712,10 @@ async fn gpui_text_input_ime_accessibility_and_bounds(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn gpui_text_input_disabled_and_validation(cx: &mut TestAppContext) {
-    let (view, _log, mut visual) = fixture(cx, false, |view| {
-        view.with_max_length(5)
-            .disabled(true)
-            .with_validation("Required")
+    let (view, _log, mut visual) =
+        fixture(cx, false, |view| view.with_max_length(5).disabled(true));
+    view.update(&mut visual, |view, cx| {
+        view.set_validation(Some("Required".into()), cx);
     });
     focus(&view, &mut visual);
     visual.simulate_input("abc");
@@ -779,7 +779,7 @@ async fn gpui_text_input_escape_and_empty_deletion_are_safe(cx: &mut TestAppCont
 #[test]
 fn selection_range_api_and_mid_character_clamping() {
     let mut editor = editor_with("a😀b");
-    editor.select_range(1..5);
+    editor.set_selection(1, 5);
     assert_eq!(editor.selection(), 1..5);
     assert_eq!(editor.copy(), Some("😀".to_owned()));
     editor.set_selection(2, 2);
@@ -804,11 +804,11 @@ fn replace_range_normalizes_reversed_ranges_and_set_text_respects_max() {
 #[test]
 fn replace_and_mark_deletion_and_reversed_selection() {
     let mut editor = editor_with("abc");
-    editor.select_range(0..1);
+    editor.set_selection(0, 1);
     assert!(editor.replace_and_mark_utf16(None, "", None));
     assert_eq!(editor.text(), "bc");
     assert_eq!(editor.marked_range(), None);
-    editor.select_range(0..2);
+    editor.set_selection(0, 2);
     let (start, end) = (2, 0);
     assert!(editor.replace_and_mark_utf16(None, "XY", Some(start..end)));
     assert_eq!(editor.text(), "XY");
@@ -819,7 +819,7 @@ fn replace_and_mark_deletion_and_reversed_selection() {
 #[test]
 fn empty_input_mouse_and_move_events_are_safe() {
     let mut editor = editor_with("abc");
-    editor.select_range(0..0);
+    editor.set_selection(0, 0);
     assert!(!editor.insert(""));
     assert_eq!(editor.text(), "abc");
 }
@@ -881,7 +881,7 @@ async fn gpui_text_input_without_submit_handler_accepts_enter(cx: &mut TestAppCo
             placeholder: "Type",
             aria: "No submit",
         },
-        |view| view.with_validation("Check"),
+        |view| view,
     );
     focus(&view, &mut visual);
     visual.simulate_input("x");
@@ -1266,3 +1266,12 @@ async fn an_empty_field_shows_that_it_has_the_keyboard(cx: &mut TestAppContext) 
     focus(&view, &mut visual);
     assert_eq!(painted(&mut visual), (true, true));
 }
+
+impl TextEditor {
+    pub(crate) fn with_disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl TextEditor {}

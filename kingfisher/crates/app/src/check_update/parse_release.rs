@@ -64,11 +64,6 @@ impl PartialOrd for Version {
     }
 }
 
-/// Compares two version strings, returning `None` when either is invalid.
-pub fn compare_versions(candidate: &str, current: &str) -> Option<Ordering> {
-    Some(Version::parse(candidate)?.cmp(&Version::parse(current)?))
-}
-
 fn split_prerelease(text: &str) -> Option<(&str, Option<&str>)> {
     match text.split_once('-') {
         Some((_, "")) => None,

@@ -405,3 +405,7 @@ fn only_a_newer_release_has_a_page_to_open() {
     let failed = UpdateState::from_answer(Err(RequestError::Offline.into()));
     assert_eq!(failed, UpdateState::Failed(RequestError::Offline.into()));
 }
+
+fn compare_versions(candidate: &str, current: &str) -> Option<Ordering> {
+    Some(Version::parse(candidate)?.cmp(&Version::parse(current)?))
+}

@@ -30,7 +30,10 @@ use kingfisher_app::solve_puzzles::{
 use shakmaty::Square;
 
 use super::connect_puzzles::PuzzleUpdate;
-use super::{OPPONENT_ANIMATION_MS, PuzzleAccess, SolvePuzzlesEvent, SolvePuzzlesView};
+use super::{PuzzleAccess, SolvePuzzlesEvent, SolvePuzzlesView};
+
+/// How long the flow shows the move of the opponent.
+const OPPONENT_ANIMATION_MS: u64 = 220;
 use crate::apply_theme::{ThemeMode, ThemeSettings, apply_theme};
 use crate::draw_board::{BoardGeometry, Orientation};
 use crate::translate_text::Language;

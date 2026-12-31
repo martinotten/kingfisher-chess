@@ -151,7 +151,7 @@ fn choosing_en_passant_and_turn_prunes_impossible_squares() {
     assert!(setup.fen().contains(" w - d6 "));
     setup.set_piece(square("d5"), None);
     assert_eq!(setup.ep_square(), None);
-    setup.set_en_passant_raw(Some(square("d6")));
+    setup.ep_square = Some(square("d6"));
     setup.set_turn(Color::Black);
     assert_eq!(setup.ep_square(), None);
     setup.set_en_passant(None);
@@ -222,7 +222,7 @@ fn validation_reports_precise_reasons_and_builds_a_valid_start() {
         Err(SetupError::IllegalPosition(problems)) if problems.contains(&PositionProblem::PawnsOnBackrank)
     ));
     let mut bad_ep = SetupPosition::from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").unwrap();
-    bad_ep.set_en_passant_raw(Some(square("e6")));
+    bad_ep.ep_square = Some(square("e6"));
     assert!(matches!(
         bad_ep.validate(),
         Err(SetupError::IllegalPosition(problems)) if problems.contains(&PositionProblem::InvalidEnPassantSquare)

@@ -4261,7 +4261,6 @@ async fn conflict_dialog_describes_choices_focuses_save_as_and_uses_real_plurals
     assert!(tree.contains("Saves your game") || tree.contains("Speichert"));
     let focused = handle.update(&mut visual, |ws, window, cx| {
         let dialog = ws.decision_dialog.read(cx);
-        assert_eq!(dialog.preferred_choice(), Some("save_as"));
         dialog.focus_handle(cx).is_focused(window)
     });
     assert!(focused.expect("window"));

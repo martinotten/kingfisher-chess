@@ -893,8 +893,6 @@ async fn find_games_progress_error_and_missing_state_render(cx: &mut TestAppCont
             view.refresh(cx);
             assert!(view.state().is_none());
             view.focus_list(window, cx);
-            view.focus_players(window, cx);
-            view.focus_tournaments(window, cx);
             assert_eq!(view.focus_handle(cx), view.list_focus);
             view.submit_inputs(cx);
             view.cycle_colour(cx);

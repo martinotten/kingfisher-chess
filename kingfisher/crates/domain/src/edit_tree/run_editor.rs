@@ -41,7 +41,6 @@ impl HistoryEntry {
 struct RawApplied {
     undo: Option<Vec<Change>>,
     created: Option<NodeId>,
-    merge_node: Option<NodeId>,
 }
 
 /// An editable tree with selection, revision and undo history.
@@ -53,7 +52,6 @@ pub struct Editor {
     undo_stack: VecDeque<HistoryEntry>,
     redo_stack: Vec<HistoryEntry>,
     history_bytes: usize,
-    merge_target: Option<NodeId>,
 }
 
 impl Editor {
@@ -68,18 +66,12 @@ impl Editor {
             undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
             history_bytes: 0,
-            merge_target: None,
         }
     }
 
     /// The current tree.
     pub const fn tree(&self) -> &GameTree {
         &self.tree
-    }
-
-    /// Consumes the editor and returns its tree.
-    pub fn into_tree(self) -> GameTree {
-        self.tree
     }
 
     /// The selected node.
@@ -98,54 +90,12 @@ impl Editor {
             return false;
         }
         self.selected = id;
-        self.merge_target = None;
         true
     }
 
     /// Applies one edit as one undo step.
     pub fn apply(&mut self, edit: Edit) -> Result<Applied, EditError> {
-        self.apply_with(edit, false)
-    }
-
-    /// Applies an edit, merging a consecutive edit of the same comment into
-    /// the previous undo step when the caller asks for it.
-    pub fn apply_merged(&mut self, edit: Edit) -> Result<Applied, EditError> {
-        self.apply_with(edit, true)
-    }
-
-    fn apply_with(&mut self, edit: Edit, merge_requested: bool) -> Result<Applied, EditError> {
-        let before = self.cursor();
-        let raw = self.apply_raw(edit)?;
-        let Some(undo_ops) = raw.undo else {
-            self.merge_target = if merge_requested {
-                raw.merge_node
-            } else {
-                None
-            };
-            return Ok(Applied {
-                changed: false,
-                created: raw.created,
-            });
-        };
-        let merge = self.can_merge(raw.merge_node, merge_requested);
-        let new_revision = self.next_revision();
-        self.revision = new_revision;
-        self.clear_redo();
-        if merge {
-            self.update_merged_entry(new_revision);
-        } else {
-            let entry = HistoryEntry::new(undo_ops, before, self.cursor());
-            self.push_undo(entry);
-        }
-        self.merge_target = if merge_requested {
-            raw.merge_node
-        } else {
-            None
-        };
-        Ok(Applied {
-            changed: true,
-            created: raw.created,
-        })
+        self.apply_all(vec![edit])
     }
 
     fn apply_raw(&mut self, edit: Edit) -> Result<RawApplied, EditError> {
@@ -156,7 +106,6 @@ impl Editor {
             return Ok(RawApplied {
                 undo: None,
                 created: planned.created,
-                merge_node: planned.merge_node,
             });
         }
         let undo = apply_change(&mut self.tree, planned.changes)?;
@@ -164,7 +113,6 @@ impl Editor {
         Ok(RawApplied {
             undo: Some(undo),
             created: planned.created,
-            merge_node: planned.merge_node,
         })
     }
 
@@ -172,17 +120,6 @@ impl Editor {
         CursorState {
             revision: self.revision,
             selection: self.selected,
-        }
-    }
-
-    fn can_merge(&self, merge_node: Option<NodeId>, merge_requested: bool) -> bool {
-        merge_requested && merge_node.is_some() && merge_node == self.merge_target
-    }
-
-    fn update_merged_entry(&mut self, new_revision: Revision) {
-        if let Some(entry) = self.undo_stack.back_mut() {
-            entry.after.revision = new_revision;
-            entry.after.selection = self.selected;
         }
     }
 
@@ -238,7 +175,6 @@ impl Editor {
                 }
             }
         }
-        self.merge_target = None;
         if blocks.is_empty() {
             return Ok(Applied {
                 changed: false,
@@ -294,7 +230,6 @@ impl Editor {
         };
         self.revision = before.revision;
         self.selected = before.selection;
-        self.merge_target = None;
         let redo = HistoryEntry::new(forward, before, after);
         self.history_bytes = self.history_bytes.saturating_add(redo.bytes);
         self.redo_stack.push(redo);
@@ -316,7 +251,6 @@ impl Editor {
         };
         self.revision = after.revision;
         self.selected = after.selection;
-        self.merge_target = None;
         let undo = HistoryEntry::new(backward, before, after);
         self.history_bytes = self.history_bytes.saturating_add(undo.bytes);
         self.undo_stack.push_back(undo);

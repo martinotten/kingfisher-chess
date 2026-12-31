@@ -48,12 +48,7 @@ pub enum NextPuzzleApplication {
     StaleFilterChanged,
 }
 
-impl NextPuzzleApplication {
-    /// Whether the caller should immediately request the next puzzle again.
-    pub const fn needs_new_request(self) -> bool {
-        matches!(self, Self::StaleFilterChanged)
-    }
-}
+impl NextPuzzleApplication {}
 
 pub(super) enum NextPuzzleOutcome {
     Started {

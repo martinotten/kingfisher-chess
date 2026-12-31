@@ -1,4 +1,4 @@
-//! Move quality grading and annotation glyph lookup.
+//! Move quality grading.
 
 use crate::game_tree::Glyph;
 use crate::position_score::Score;
@@ -66,35 +66,6 @@ impl MoveQuality {
             .copied()
             .find(|quality| quality.glyph() == glyph)
     }
-}
-
-/// One annotation glyph with its move quality when it is basic.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Annotation {
-    /// Canonical annotation glyph.
-    pub glyph: Glyph,
-    /// Move quality for the six basic annotations.
-    pub quality: Option<MoveQuality>,
-}
-
-/// Looks an annotation up by glyph, normalising symbol aliases.
-pub fn annotation_for_glyph(glyph: Glyph) -> Option<Annotation> {
-    let canonical = Glyph::from_symbol(glyph.symbol()?)?;
-    Some(Annotation {
-        glyph: canonical,
-        quality: MoveQuality::from_glyph(canonical),
-    })
-}
-
-/// Maps glyphs to annotations sorted by canonical glyph; unknown ones are
-/// ignored.
-pub fn annotations_from_glyphs(glyphs: &[Glyph]) -> Vec<Annotation> {
-    let mut annotations: Vec<Annotation> = glyphs
-        .iter()
-        .filter_map(|&glyph| annotation_for_glyph(glyph))
-        .collect();
-    annotations.sort_by_key(|annotation| annotation.glyph.0);
-    annotations
 }
 
 /// A candidate move with its evaluation and optional SAN.

@@ -87,11 +87,6 @@ impl SolvePuzzles {
         self
     }
 
-    /// Attaches the choice store used to persist settings from tab actions.
-    pub fn attach_store(&mut self, store: std::sync::Arc<dyn ChoiceStore>) {
-        self.store = Some(store);
-    }
-
     /// Reads remembered settings into the flow without touching the session.
     pub fn load_settings(&mut self, store: &dyn ChoiceStore) -> SettingsLoad {
         let loaded = PuzzleSettings::load(store);

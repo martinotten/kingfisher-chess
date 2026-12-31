@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use kingfisher_domain::edit_tree::{Edit, Shape, ShapeBrush};
 use kingfisher_domain::game_tree::{Glyph, NodeId, Outcome, Step};
 use kingfisher_domain::parse_pgn::parse_game;
-use kingfisher_domain::write_pgn::PgnOptions;
 use shakmaty::san::San;
 use shakmaty::{Color, Position, Square};
 
@@ -152,20 +151,6 @@ fn playing_moves_selects_last_move_and_formats_pgn() {
     let e5 = mv(&game, "e5");
     game.play_move(e5, PlayChoice::NewVariation).unwrap();
     assert!(game.pgn().contains("1. e4 e5"));
-}
-
-#[test]
-fn pgn_export_honours_options() {
-    let mut game = EditedGame::new();
-    let e4 = mv(&game, "e4");
-    game.play_move(e4, PlayChoice::NewVariation).unwrap();
-    let plain = game.pgn_with(PgnOptions {
-        comments: false,
-        glyphs: false,
-        variations: false,
-        extra_markups: false,
-    });
-    assert!(plain.contains("1. e4"));
 }
 
 #[test]
@@ -913,4 +898,38 @@ fn a_chess960_start_keeps_its_castling_mode() {
     game.replace_start(StartPosition::from_fen_with_mode(fen, chess960).unwrap())
         .unwrap();
     assert_eq!(game.tree().start().castling_mode(), chess960);
+}
+
+impl EditedGame {
+    pub(crate) fn set_comment(&mut self, node: NodeId, text: &str) -> Result<Applied, EditError> {
+        self.apply(Edit::SetComment {
+            node,
+            text: text.to_owned(),
+        })
+    }
+
+    pub(crate) fn toggle_glyph(
+        &mut self,
+        node: NodeId,
+        glyph: Glyph,
+    ) -> Result<Applied, EditError> {
+        self.apply(Edit::ToggleGlyph { node, glyph })
+    }
+
+    pub(crate) fn set_tag(&mut self, name: &str, value: &str) -> Result<Applied, EditError> {
+        self.apply(Edit::SetTag {
+            name: name.to_owned(),
+            value: value.to_owned(),
+        })
+    }
+}
+
+impl EditedGame {
+    pub(crate) fn set_origin(&mut self, origin: GameOrigin) {
+        self.origin = origin;
+    }
+
+    pub(crate) fn mark_saved(&mut self, revision: Revision) {
+        self.saved_revision = Some(revision);
+    }
 }

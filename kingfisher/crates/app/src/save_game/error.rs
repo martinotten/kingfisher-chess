@@ -90,21 +90,3 @@ pub enum SaveOutcome {
     /// The user has to answer a conflict or limitation.
     NeedsDecision(SaveGameError),
 }
-
-/// What closing a tab or the window should do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CloseDecision {
-    /// Nothing unsaved remains; close immediately.
-    Close,
-    /// Ask the user to save, discard or cancel.
-    AskToSave,
-}
-
-/// Decides whether closing a tab with this unsaved state needs a question.
-pub const fn decide_closing(has_unsaved: bool) -> CloseDecision {
-    if has_unsaved {
-        CloseDecision::AskToSave
-    } else {
-        CloseDecision::Close
-    }
-}

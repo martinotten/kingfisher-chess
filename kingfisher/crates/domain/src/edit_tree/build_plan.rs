@@ -15,7 +15,6 @@ pub(super) struct Planned {
     pub(super) changes: Vec<Change>,
     pub(super) selection: SelectionPlan,
     pub(super) created: Option<NodeId>,
-    pub(super) merge_node: Option<NodeId>,
 }
 
 impl Planned {
@@ -24,7 +23,6 @@ impl Planned {
             changes,
             selection: SelectionPlan::Keep,
             created: None,
-            merge_node: None,
         }
     }
 }
@@ -88,13 +86,11 @@ fn plan_set_comment(tree: &GameTree, node: NodeId, text: &str) -> Result<Planned
     if comments == node_ref.comments() {
         return Ok(Planned::keep(Vec::new()));
     }
-    let mut plan = Planned::keep(vec![Change::Comments {
+    Ok(Planned::keep(vec![Change::Comments {
         node,
         starting: false,
         comments,
-    }]);
-    plan.merge_node = Some(node);
-    Ok(plan)
+    }]))
 }
 
 fn plan_set_comments(
@@ -106,13 +102,11 @@ fn plan_set_comments(
     if node_ref.comments() == comments {
         return Ok(Planned::keep(Vec::new()));
     }
-    let mut plan = Planned::keep(vec![Change::Comments {
+    Ok(Planned::keep(vec![Change::Comments {
         node,
         starting: false,
         comments,
-    }]);
-    plan.merge_node = Some(node);
-    Ok(plan)
+    }]))
 }
 
 fn plan_toggle_glyph(tree: &GameTree, node: NodeId, glyph: Glyph) -> Result<Planned, EditError> {
@@ -232,7 +226,6 @@ fn plan_delete(tree: &GameTree, selected: NodeId, node: NodeId) -> Result<Planne
         changes: vec![Change::Remove { node }],
         selection,
         created: None,
-        merge_node: None,
     })
 }
 
@@ -329,7 +322,6 @@ fn plan_replace_start(tree: &GameTree, start: StartPosition) -> Result<Planned, 
         changes,
         selection: SelectionPlan::Node(NodeId::root()),
         created: None,
-        merge_node: None,
     })
 }
 
@@ -376,6 +368,5 @@ fn plan_attach(
         changes,
         selection: SelectionPlan::Keep,
         created: Some(root),
-        merge_node: None,
     })
 }

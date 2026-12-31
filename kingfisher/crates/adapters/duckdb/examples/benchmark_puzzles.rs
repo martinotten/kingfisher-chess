@@ -14,9 +14,8 @@ use std::time::{Duration, Instant};
 use kingfisher_app::import_puzzles::{ImportEvent, ImportJob, ImportPuzzlesPort};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::solve_puzzles::{
-    NextPuzzleAnswer, NextPuzzleQuery, PuzzleDatabasePort, PuzzleFilter, PuzzleId, PuzzleOutcome,
-    PuzzleSession, PuzzleSessionPort, PuzzleSettings, Rating, RatingRange, SessionSnapshot,
-    SessionWriter, SolvePuzzles, SolvePuzzlesError, encode_session,
+    NextPuzzleAnswer, NextPuzzleQuery, PuzzleDatabasePort, PuzzleFilter, PuzzleId,
+    PuzzleSessionPort, PuzzleSettings, Rating, RatingRange, SolvePuzzles, SolvePuzzlesError,
 };
 use kingfisher_duckdb::import_puzzles::DuckDbPuzzleImporter;
 use kingfisher_duckdb::solve_puzzles::DuckDbPuzzleDatabase;
@@ -156,7 +155,6 @@ fn run(count: usize, dir: &Path) -> Result<(), String> {
         status_kib("VmRSS:") as f64 / 1024.0
     );
     report_filter_change(&db)?;
-    report_session_size()?;
     let rss_mib = peak_rss_kib() as f64 / 1024.0;
     println!("peak RSS {rss_mib:.1} MiB");
     report(
@@ -524,47 +522,6 @@ fn report_filter_change(db: &Path) -> Result<(), String> {
         change.total_ms < TARGET_FILTER_MS,
         &format!("{:.2} ms", change.total_ms),
     );
-    Ok(())
-}
-
-fn report_session_size() -> Result<(), String> {
-    let mut results = BTreeMap::new();
-    for index in 0..50_000_u32 {
-        let outcome = match index % 3 {
-            0 => PuzzleOutcome::Solved,
-            1 => PuzzleOutcome::SolvedWithHelp,
-            _ => PuzzleOutcome::Failed,
-        };
-        results.insert(PuzzleId::new(base36(index as usize)), outcome);
-    }
-    let session = PuzzleSession::with_results(PuzzleFilter::default(), 1, results);
-    let started = Instant::now();
-    let bytes = encode_session(&session).map_err(|error| error.to_string())?;
-    let elapsed = started.elapsed().as_secs_f64() * 1000.0;
-    println!(
-        "session with 50,000 results: {} bytes, {elapsed:.2} ms compact encode",
-        bytes.len()
-    );
-    let sessions = Arc::new(MemorySession::default());
-    let database = PathBuf::from("/tmp/benchmark-session.duckdb");
-    let mut writer = SessionWriter::new();
-    writer.changed(Some(Duration::ZERO));
-    let started = Instant::now();
-    let request = writer
-        .take_flush_request(SessionSnapshot {
-            session: &session,
-            database: &database,
-            sessions: Arc::clone(&sessions) as Arc<dyn PuzzleSessionPort>,
-            memory_only: false,
-        })
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "no session write request".to_owned())?;
-    let result = request.run();
-    writer
-        .take_result(result)
-        .map_err(|error| error.to_string())?;
-    let write_ms = started.elapsed().as_secs_f64() * 1000.0;
-    println!("write session with 50,000 results: {write_ms:.2} ms");
     Ok(())
 }
 

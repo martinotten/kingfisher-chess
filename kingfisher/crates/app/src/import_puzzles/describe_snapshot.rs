@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::ImportPuzzlesFlow;
-use super::describe_tab::{ImportSnapshot, ImportTabPhase};
+use super::describe_tab::ImportSnapshot;
 
 impl ImportPuzzlesFlow {
     /// The complete immutable value the view draws for the import tab.
@@ -17,10 +17,5 @@ impl ImportPuzzlesFlow {
             progress: self.progress,
             invalid_lines: Arc::clone(&self.invalid_lines),
         })
-    }
-
-    /// Whether an import job is currently running.
-    pub const fn is_importing(&self) -> bool {
-        matches!(self.phase, ImportTabPhase::Importing)
     }
 }

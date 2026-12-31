@@ -297,10 +297,6 @@ async fn play_tab_loads_settings_updates_engines_and_finishes_cancelled_or_stale
     let store = MemoryStore::new();
     let (mut tab, replaced) = PlayTab::load(&store, engine_choices());
     assert!(replaced.is_empty());
-    assert_eq!(
-        tab.remembered_settings().first.name,
-        tab.remembered_settings().first.name
-    );
     let PlayScreen::Setup(view) = tab.snapshot(Timestamp(0)).screen else {
         panic!("setup expected");
     };
@@ -376,7 +372,6 @@ async fn play_tab_applies_game_actions_background_events_and_errors() {
         )
         .is_ok()
     );
-    assert!(tab.remembered_settings().first.clock == settings.first.clock);
     assert!(
         tab.apply(&PlayAction::PlayAgain, Timestamp(0), "2026.12.30")
             .is_ok()

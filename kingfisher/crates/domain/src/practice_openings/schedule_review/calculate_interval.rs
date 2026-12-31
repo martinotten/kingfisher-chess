@@ -75,11 +75,6 @@ impl Scheduler {
         Self::new(ReviewParameters::app_defaults())
     }
 
-    /// Parameters this scheduler was created with.
-    pub fn parameters(&self) -> &ReviewParameters {
-        &self.params
-    }
-
     pub(super) fn init_stability(&self, grade: ReviewGrade) -> f64 {
         let [w0, w1, w2, w3, ..] = self.params.w;
         match grade {
@@ -207,7 +202,7 @@ mod tests {
     fn app_defaults_enables_fuzzing() {
         assert!(!ReviewParameters::default().enable_fuzz);
         assert!(ReviewParameters::app_defaults().enable_fuzz);
-        assert!(Scheduler::app_defaults().parameters().enable_fuzz);
+        assert!(Scheduler::app_defaults().params.enable_fuzz);
     }
 
     #[test]
@@ -240,11 +235,8 @@ mod tests {
             last_review: Some(Timestamp(1_768_478_400_000)),
         };
         for interval in 3..500 {
-            let (min, max) = get_fuzz_range(
-                interval as f64,
-                Days(0),
-                scheduler.parameters().maximum_interval,
-            );
+            let (min, max) =
+                get_fuzz_range(interval as f64, Days(0), scheduler.params.maximum_interval);
             for review in 0..16u32 {
                 let frame = ReviewContext {
                     card: &card,
@@ -267,7 +259,7 @@ mod tests {
         ) {
             let scheduler = Scheduler::new(ReviewParameters::app_defaults());
             let card = new_card(Timestamp(1_768_478_400_000));
-            let (min, max) = get_fuzz_range(interval as f64, Days(elapsed), scheduler.parameters().maximum_interval);
+            let (min, max) = get_fuzz_range(interval as f64, Days(elapsed), scheduler.params.maximum_interval);
             let frame = ReviewContext { card: &card, review_number: review, elapsed: Days(elapsed) };
             let result = scheduler.apply_fuzz(Days(interval), &frame);
             prop_assert!(result.0 >= min.0);

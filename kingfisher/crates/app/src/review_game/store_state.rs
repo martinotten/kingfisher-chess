@@ -111,11 +111,6 @@ impl ReviewSnapshot {
         self.status == ReviewStatus::Running
     }
 
-    /// Whether the complete report is ready.
-    pub fn is_finished(&self) -> bool {
-        self.status == ReviewStatus::Finished
-    }
-
     /// Whether the partial result can be continued after a stop or failure.
     pub fn can_continue(&self) -> bool {
         matches!(

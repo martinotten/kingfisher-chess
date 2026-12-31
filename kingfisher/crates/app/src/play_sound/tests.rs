@@ -290,31 +290,11 @@ fn controller_plays_enabled_moves_with_settings() {
 }
 
 #[test]
-fn controller_plays_game_events() {
-    let player = RecordingPlayer::new();
-    let controller = PlaySound::new(SoundSettings::default());
-    assert!(controller.play_game_start(&player));
-    assert!(controller.play_game_end(&player));
-    assert!(controller.play_low_clock(&player));
-    let requests = player.requests();
-    assert_eq!(requests.len(), 3);
-    assert_eq!(requests[0].sound, Sound::GameStart);
-    assert_eq!(requests[1].sound, Sound::GameEnd);
-    assert_eq!(requests[2].sound, Sound::LowClock);
-    assert!(
-        requests
-            .iter()
-            .all(|request| request.fallback == Sound::Move)
-    );
-}
-
-#[test]
 fn controller_is_silent_when_disabled() {
     let player = RecordingPlayer::new();
     let mut controller = PlaySound::new(SoundSettings::default());
     controller.set_enabled(false);
     assert!(!controller.play_move(&player, "e4"));
-    assert!(!controller.play_game_start(&player));
     assert!(player.requests().is_empty());
 }
 

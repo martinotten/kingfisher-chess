@@ -999,3 +999,9 @@ mod read_book_files;
 mod remember_settings;
 mod start_failures;
 mod validate_setup;
+
+impl PlayGame {
+    pub(crate) fn active_search_token(&self) -> Option<SearchToken> {
+        self.core.active_token
+    }
+}

@@ -98,11 +98,6 @@ impl Attempt {
     pub fn hint(&self) -> HintStep {
         self.hint
     }
-
-    /// Whether any hint was shown during this attempt.
-    pub fn was_helped(&self) -> bool {
-        self.helped
-    }
 }
 
 /// The state machine of one puzzle session.
@@ -172,25 +167,6 @@ impl PuzzleSession {
             cursor: 0,
             results: BTreeMap::new(),
             excluded: Arc::new(BTreeSet::new()),
-            progress: PuzzleProgress::default(),
-            history: Vec::new(),
-        }
-    }
-
-    /// Creates a session with already recorded results and no active puzzle.
-    pub fn with_results(
-        filter: PuzzleFilter,
-        seed: u64,
-        results: BTreeMap<PuzzleId, PuzzleOutcome>,
-    ) -> Self {
-        let excluded = Arc::new(results.keys().cloned().collect());
-        Self {
-            state: PuzzleState::Ended(EndReason::NotStarted),
-            filter,
-            seed,
-            cursor: 0,
-            results,
-            excluded,
             progress: PuzzleProgress::default(),
             history: Vec::new(),
         }

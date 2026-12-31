@@ -34,9 +34,7 @@ fn explicit_modes_ignore_the_system_preference() {
     let light = resolve(ThemeMode::Light, true);
     let dark = resolve(ThemeMode::Dark, false);
     assert_eq!(light.resolved, ResolvedTheme::Light);
-    assert!(!light.is_dark());
     assert_eq!(dark.resolved, ResolvedTheme::Dark);
-    assert!(dark.is_dark());
     assert_eq!(light.mode, ThemeMode::Light);
     assert_eq!(dark.mode, ThemeMode::Dark);
 }
@@ -125,14 +123,15 @@ fn text_scale_follows_the_base_font_size() {
 
 #[test]
 fn accent_choice_changes_only_accent_tokens() {
-    let blue = palette_for(ResolvedTheme::Dark, Accent::Blue);
-    let teal = palette_for(ResolvedTheme::Dark, Accent::Teal);
-    let violet = palette_for(ResolvedTheme::Dark, Accent::Violet);
+    let blue = palette_with_board(ResolvedTheme::Dark, Accent::Blue, BoardColours::default());
+    let teal = palette_with_board(ResolvedTheme::Dark, Accent::Teal, BoardColours::default());
+    let violet = palette_with_board(ResolvedTheme::Dark, Accent::Violet, BoardColours::default());
     assert_ne!(blue.accent, teal.accent);
     assert_ne!(teal.accent, violet.accent);
     assert_ne!(blue.accent_foreground, teal.accent_foreground);
     assert_eq!(blue.background, teal.background);
-    let light_teal = palette_for(ResolvedTheme::Light, Accent::Teal);
+    let light_teal =
+        palette_with_board(ResolvedTheme::Light, Accent::Teal, BoardColours::default());
     assert_ne!(light_teal.accent, teal.accent);
 }
 
@@ -258,8 +257,8 @@ fn every_semantic_text_pair_meets_wcag_aa_in_both_themes() {
 fn contrast_math_matches_wcag_reference_values() {
     let black = gpui::rgb(0x000000);
     let white = gpui::rgb(0xFFFFFF);
-    assert_eq!(relative_luminance(black), 0.0);
-    assert!((relative_luminance(white) - 1.0).abs() < 1e-6);
+    assert_eq!(compute_contrast::relative_luminance(black), 0.0);
+    assert!((compute_contrast::relative_luminance(white) - 1.0).abs() < 1e-6);
     assert!((contrast_ratio(black, white) - 21.0).abs() < 1e-4);
     assert!((contrast_ratio(white, black) - 21.0).abs() < 1e-4);
     assert!((contrast_ratio(white, white) - 1.0).abs() < 1e-6);
@@ -268,7 +267,7 @@ fn contrast_math_matches_wcag_reference_values() {
 #[test]
 fn board_highlights_are_translucent_and_shapes_are_distinct() {
     for resolved in [ResolvedTheme::Light, ResolvedTheme::Dark] {
-        let p = palette_for(resolved, Accent::Blue);
+        let p = palette_with_board(resolved, Accent::Blue, BoardColours::default());
         for overlay in [
             p.board_last_move,
             p.board_selected,
@@ -307,7 +306,7 @@ fn applying_a_theme_installs_the_global(cx: &mut TestAppContext) {
         assert_eq!(current.mode, ThemeMode::Dark);
         assert_eq!(current.accent, Accent::Violet);
         assert_eq!(current.base_font_size, 18.0);
-        assert!(current.is_dark());
+        assert_eq!(current.resolved, ResolvedTheme::Dark);
         assert_eq!(current.text.md, 18.0);
     });
 }
@@ -402,15 +401,15 @@ impl DemoView {
             record(&toggle_log, if value { "checked" } else { "unchecked" });
         })
         .render(cx);
-        let icon = icon_button("btn-icon", "×", "Close panel", move |_, _, _| {
-            record(&icon_log, "icon");
-        })
-        .render(cx);
+        let icon = Button::icon("btn-icon", "×", "Close panel")
+            .on_click(move |_, _, _| {
+                record(&icon_log, "icon");
+            })
+            .render(cx);
         div().flex().flex_col().gap_2().child(checkbox).child(icon)
     }
 
     fn render_choices(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let tab_log = Rc::clone(&self.log);
         let row_log = Rc::clone(&self.log);
         div()
             .flex()
@@ -418,16 +417,11 @@ impl DemoView {
             .gap_2()
             .child(panel_header(cx, "panel-header", "Panel"))
             .child(
-                tab_strip_item("tab-one", "First", true, move |_, _| {
-                    record(&tab_log, "tab");
-                })
-                .render(cx),
-            )
-            .child(
-                list_row("row-one", "Row", false, move |_, _, _| {
-                    record(&row_log, "row");
-                })
-                .render(cx),
+                ListRow::new("row-one", "Row", false)
+                    .on_click(move |_, _, _| {
+                        record(&row_log, "row");
+                    })
+                    .render(cx),
             )
             .child(self.select.clone())
     }
@@ -510,7 +504,6 @@ async fn controls_expose_roles_labels_and_minimum_hit_sizes(cx: &mut TestAppCont
         "\"role\": \"Heading\"",
         "\"role\": \"Button\"",
         "\"role\": \"CheckBox\"",
-        "\"role\": \"Tab\"",
         "\"role\": \"ListItem\"",
         "\"role\": \"ComboBox\"",
         "\"role\": \"ProgressIndicator\"",
@@ -529,7 +522,6 @@ async fn controls_expose_roles_labels_and_minimum_hit_sizes(cx: &mut TestAppCont
         "btn-danger",
         "btn-icon",
         "checkbox",
-        "tab-one",
         "row-one",
         "select",
     ] {
@@ -604,10 +596,9 @@ async fn icon_button_shows_symbol_but_announces_its_label(cx: &mut TestAppContex
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let log = Rc::clone(&self.log);
             div().id("icon-root").size_full().child(
-                icon_button("icon", "×", "Remove item", move |_, _, _| {
-                    record(&log, "icon")
-                })
-                .render(cx),
+                Button::icon("icon", "×", "Remove item")
+                    .on_click(move |_, _, _| record(&log, "icon"))
+                    .render(cx),
             )
         }
     }
@@ -628,7 +619,7 @@ async fn icon_button_shows_symbol_but_announces_its_label(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-async fn checkbox_and_rows_and_tabs_run_handlers(cx: &mut TestAppContext) {
+async fn checkboxes_and_rows_run_handlers(cx: &mut TestAppContext) {
     install_theme(cx);
     let log = Rc::new(RefCell::new(Log::default()));
     struct RowView {
@@ -637,7 +628,6 @@ async fn checkbox_and_rows_and_tabs_run_handlers(cx: &mut TestAppContext) {
     impl Render for RowView {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let toggle = Rc::clone(&self.log);
-            let tab = Rc::clone(&self.log);
             let row = Rc::clone(&self.log);
             div()
                 .id("row-root")
@@ -651,15 +641,16 @@ async fn checkbox_and_rows_and_tabs_run_handlers(cx: &mut TestAppContext) {
                     .render(cx),
                 )
                 .child(
-                    tab_strip_item("tab", "Tab", false, move |_, _| record(&tab, "tab")).render(cx),
+                    ListRow::new("row", "Row", true)
+                        .on_click(move |_, _, _| record(&row, "row"))
+                        .render(cx),
                 )
-                .child(list_row("row", "Row", true, move |_, _, _| record(&row, "row")).render(cx))
         }
     }
     let (_view, visual) = cx.add_window_view(|_, _| RowView {
         log: Rc::clone(&log),
     });
-    for (id, expected) in [("check", "on"), ("tab", "tab"), ("row", "row")] {
+    for (id, expected) in [("check", "on"), ("row", "row")] {
         let bounds = visual
             .debug_bounds(id)
             .unwrap_or_else(|| panic!("{id} bounds"));
@@ -1057,29 +1048,22 @@ struct RowKeyboardView {
 impl Render for RowKeyboardView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row_log = Rc::clone(&self.log);
-        let tab_log = Rc::clone(&self.log);
         div()
             .id("row-keyboard-root")
             .flex()
             .flex_col()
             .size_full()
             .child(
-                list_row("kb-row", "Row", false, move |_, _, _| {
-                    record(&row_log, "row")
-                })
-                .render(cx),
-            )
-            .child(
-                tab_strip_item("kb-tab", "Tab", false, move |_, _| record(&tab_log, "tab"))
+                ListRow::new("kb-row", "Row", false)
+                    .on_click(move |_, _, _| record(&row_log, "row"))
                     .render(cx),
             )
             .child(ListRow::new("bare-row", "Bare row", false).render(cx))
-            .child(TabStripItem::new("bare-tab", "Bare tab", false).render(cx))
     }
 }
 
 #[gpui::test]
-async fn list_rows_and_tabs_activate_with_keyboard_and_ignore_other_keys(cx: &mut TestAppContext) {
+async fn list_rows_activate_with_keyboard_and_ignore_other_keys(cx: &mut TestAppContext) {
     install_theme(cx);
     let log = Rc::new(RefCell::new(Log::default()));
     let (_view, visual) = cx.add_window_view(|_, _| RowKeyboardView {
@@ -1100,30 +1084,8 @@ async fn list_rows_and_tabs_activate_with_keyboard_and_ignore_other_keys(cx: &mu
     visual.run_until_parked();
     draw(visual);
     visual.simulate_keystrokes("space");
-    assert_eq!(log.borrow().events, vec!["row", "tab"]);
-    visual.update(|window, cx| {
-        window.focus_next(cx);
-    });
-    visual.run_until_parked();
-    draw(visual);
-    visual.simulate_keystrokes("space");
-    assert_eq!(log.borrow().events.len(), 2);
-}
-
-#[gpui::test]
-async fn bare_tab_ignores_keys_and_clicks_without_a_handler(cx: &mut TestAppContext) {
-    install_theme(cx);
-    let (_view, visual) = cx.add_window_view(|_, _| BareControlsView);
-    visual.update(|window, cx| {
-        window.focus_next(cx);
-        window.focus_next(cx);
-        window.focus_next(cx);
-    });
-    visual.run_until_parked();
-    draw(visual);
-    visual.simulate_keystrokes("x space");
-    let tab = visual.debug_bounds("bare-tab").expect("tab bounds");
-    visual.simulate_click(tab.center(), Modifiers::default());
+    // A row without an action takes the keys and does nothing.
+    assert_eq!(log.borrow().events, vec!["row"]);
 }
 
 struct BareControlsView;
@@ -1137,7 +1099,6 @@ impl Render for BareControlsView {
             .size_full()
             .child(Checkbox::new("bare-check", "Check", true).render(cx))
             .child(Button::new("bare-button", "Button", ButtonKind::Quiet).render(cx))
-            .child(TabStripItem::new("bare-tab", "Bare tab", false).render(cx))
     }
 }
 
@@ -1334,7 +1295,7 @@ fn theme_settings_serialise_with_defaults() {
 #[test]
 fn danger_button_has_a_distinct_hover_token_with_contrast() {
     for resolved in [ResolvedTheme::Light, ResolvedTheme::Dark] {
-        let palette = palette_for(resolved, Accent::Blue);
+        let palette = palette_with_board(resolved, Accent::Blue, BoardColours::default());
         assert_ne!(palette.danger_hover, palette.danger);
         assert!(contrast_ratio(palette.danger_text, palette.danger_hover) >= 4.5);
     }

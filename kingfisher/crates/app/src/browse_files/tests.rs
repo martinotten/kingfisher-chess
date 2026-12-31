@@ -166,10 +166,6 @@ fn entry_path_accepts_relative_paths_and_reports_names() {
     assert!(nested.starts_with(&path("openings")));
     assert!(nested.starts_with(&EntryPath::root()));
     assert!(!nested.starts_with(&path("other")));
-    assert_eq!(
-        EntryPath::root().join_name("  study  ").unwrap().as_path(),
-        std::path::Path::new("study")
-    );
 }
 
 #[test]
@@ -191,10 +187,6 @@ fn entry_path_rejects_escapes_and_absolute_names() {
     );
     assert_eq!(
         EntryPath::from_path(PathBuf::from("/absolute")),
-        Err(BrowseError::InvalidName)
-    );
-    assert_eq!(
-        EntryPath::root().join_name(".."),
         Err(BrowseError::InvalidName)
     );
 }

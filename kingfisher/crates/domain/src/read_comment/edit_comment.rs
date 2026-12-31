@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use super::read_parts::command_name;
-use super::write_parts::{arrows_token, circles_token, clock_token, elapsed_token, eval_token};
+use super::write_parts::{arrows_token, circles_token, clock_token, eval_token};
 use crate::position_score::Score;
 
 use super::{Arrow, Circle};
@@ -27,13 +27,6 @@ pub fn set_eval(comment: &str, eval: Option<Score>) -> String {
 pub fn set_clock(comment: &str, clock: Option<Duration>) -> String {
     let replacement = clock.map(clock_token);
     replace_by_name(comment, "clk", replacement.as_deref())
-}
-
-/// Replaces the elapsed-move-time command in `comment`, or inserts one when
-/// absent. `None` removes the command.
-pub fn set_elapsed_move_time(comment: &str, elapsed: Option<Duration>) -> String {
-    let replacement = elapsed.map(elapsed_token);
-    replace_by_name(comment, "emt", replacement.as_deref())
 }
 
 /// Replaces all circle and arrow commands in `comment`, leaving text and other

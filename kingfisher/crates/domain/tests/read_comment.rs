@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use kingfisher_domain::position_score::Score;
 use kingfisher_domain::read_comment::{
-    Arrow, Circle, CommentParts, ShapeBrush, UnknownCommand, read, set_clock,
-    set_elapsed_move_time, set_eval, set_shapes, write,
+    Arrow, Circle, CommentParts, ShapeBrush, UnknownCommand, read, set_clock, set_eval, set_shapes,
+    write,
 };
 use proptest::prelude::*;
 use shakmaty::Square;
@@ -283,16 +283,6 @@ fn setting_clock_and_elapsed_time_changes_only_that_command() {
         "[%clk 0:00:05] note"
     );
     assert_eq!(set_clock("note", None), "note");
-    let with_elapsed = set_elapsed_move_time(original, Some(Duration::from_millis(875)));
-    assert_eq!(
-        with_elapsed,
-        "[%emt 0:00:00.875] note [%clk 0:01:00] [%foo keep] tail"
-    );
-    assert_eq!(set_elapsed_move_time(&with_elapsed, None), original);
-    assert_eq!(
-        set_elapsed_move_time("old [%emt 0:00:01] tail", Some(Duration::from_secs(2))),
-        "old [%emt 0:00:02] tail"
-    );
 }
 
 #[test]

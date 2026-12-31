@@ -198,8 +198,3 @@ pub fn palette_with_board(resolved: ResolvedTheme, accent: Accent, board: BoardC
         ResolvedTheme::Dark => dark_palette(accent, board),
     }
 }
-
-/// Returns the palette for an appearance and accent choice with the default board.
-pub fn palette_for(resolved: ResolvedTheme, accent: Accent) -> Palette {
-    palette_with_board(resolved, accent, BoardColours::default())
-}

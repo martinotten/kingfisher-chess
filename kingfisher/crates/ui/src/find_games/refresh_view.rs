@@ -34,16 +34,6 @@ impl FindGamesView {
         window.focus(&self.list_focus, cx);
     }
 
-    /// Focuses the player list.
-    pub fn focus_players(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.players_focus, cx);
-    }
-
-    /// Focuses the tournament list.
-    pub fn focus_tournaments(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.tournaments_focus, cx);
-    }
-
     pub(super) fn emit(&self, event: FindGamesEvent, cx: &mut App) {
         if let Some(handler) = &self.handler {
             handler(event, cx);

@@ -153,11 +153,6 @@ impl EngineOption {
             _ => Err(OptionRejection::WrongType),
         }
     }
-
-    /// Whether `value` can be sent to an engine for this option.
-    pub fn accepts(&self, value: &OptionValue) -> bool {
-        self.check(value).is_ok()
-    }
 }
 
 fn name_and_value_safe(value: &OptionValue) -> bool {

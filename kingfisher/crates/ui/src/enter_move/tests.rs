@@ -1785,3 +1785,30 @@ fn after_e4() -> Chess {
     let e4 = expected_uci(&start(), "e2e4");
     shakmaty::Position::play(start(), e4).expect("legal")
 }
+
+impl MoveMachine {
+    pub(crate) fn with_orientation(mut self, orientation: Orientation) -> Self {
+        self.orientation = orientation;
+        self
+    }
+
+    pub(crate) fn with_premove(mut self, allow: bool) -> Self {
+        self.allow_premove = allow;
+        self
+    }
+
+    pub(crate) fn with_entry(mut self, entry: super::MoveEntry) -> Self {
+        self.entry = entry;
+        self
+    }
+
+    pub(crate) fn with_cursor(mut self, cursor: Square) -> Self {
+        self.cursor = cursor;
+        self
+    }
+
+    pub(crate) fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+}

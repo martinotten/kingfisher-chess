@@ -260,9 +260,6 @@ fn default_parameters_match_fsrs_defaults() {
     assert!(!parameters.enable_fuzz);
     assert_eq!(parameters.w.len(), 17);
     assert!(ReviewParameters::app_defaults().enable_fuzz);
-    let scheduler = Scheduler::default();
-    assert_eq!(scheduler.parameters(), &parameters);
-    assert!(Scheduler::app_defaults().parameters().enable_fuzz);
 }
 
 #[test]
@@ -382,13 +379,12 @@ fn card_and_log_serialization_matches_stored_shape() {
 }
 
 #[test]
-fn custom_retention_changes_intervals_and_is_reported_back() {
+fn custom_retention_changes_intervals_() {
     let parameters = ReviewParameters {
         request_retention: 0.8,
         ..Default::default()
     };
-    let scheduler = Scheduler::new(parameters.clone());
-    assert_eq!(scheduler.parameters(), &parameters);
+    let scheduler = Scheduler::new(parameters);
     let start = Timestamp(1_768_478_400_000);
     let card = ReviewCard {
         due: start,
@@ -410,9 +406,8 @@ fn choices_expose_all_four_grades_in_order() {
     let scheduler = Scheduler::default();
     let start = Timestamp(1_768_478_400_000);
     let choices = scheduler.schedule(&new_card(start), start);
-    let array = choices.clone().into_array();
-    assert_eq!(array.len(), 4);
-    for (index, grade) in ReviewGrade::ALL.into_iter().enumerate() {
-        assert_eq!(array[index], *choices.get(grade));
+    let order = [&choices.again, &choices.hard, &choices.good, &choices.easy];
+    for (item, grade) in order.into_iter().zip(ReviewGrade::ALL) {
+        assert_eq!(item, choices.get(grade));
     }
 }
