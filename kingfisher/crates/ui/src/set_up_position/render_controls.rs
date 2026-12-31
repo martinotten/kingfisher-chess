@@ -5,7 +5,7 @@ use kingfisher_app::set_up_position::{SetupAction, SetupSnapshot};
 
 use super::SetupPositionView;
 use super::translate_setup::{fen_error_text, issue_text};
-use crate::apply_theme::{Button, ButtonKind, Theme, move_focus_inside};
+use crate::apply_theme::{Button, ButtonKind, Theme, dialog_backdrop, move_focus_inside};
 use crate::enter_text::TextInputView;
 use crate::translate_text::{Language, tr};
 
@@ -244,17 +244,8 @@ impl SetupPositionView {
                 move_focus_inside(&view.confirm_focus, event, window, cx);
             }));
         Some(
-            div()
-                .id("setup-confirm-overlay")
+            dialog_backdrop("setup-confirm-overlay", cx)
                 .debug_selector(|| "setup-confirm-overlay".to_owned())
-                .occlude()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(theme.spacing.xl))
-                .bg(theme.palette.background.opacity(0.75))
                 .child(card),
         )
     }

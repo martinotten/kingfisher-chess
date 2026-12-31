@@ -5,7 +5,7 @@ use kingfisher_app::play_engine::PlayAction;
 
 use super::ConfirmDialog;
 use super::PlayEngineView;
-use crate::apply_theme::{Button, ButtonKind, Theme, move_focus_inside};
+use crate::apply_theme::{Button, ButtonKind, Theme, dialog_backdrop, move_focus_inside};
 use crate::translate_text::{Language, tr};
 
 #[derive(Clone, Copy)]
@@ -83,20 +83,11 @@ impl PlayEngineView {
 
     pub(super) fn render_resign(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let dialog = self.dialog?;
-        let theme = Theme::current(cx);
         let texts = texts(Language::current(cx), dialog);
         let overlay_id = format!("play-{}-overlay", texts.slug);
         Some(
-            div()
-                .id(overlay_id.clone())
+            dialog_backdrop(overlay_id.clone(), cx)
                 .debug_selector(move || overlay_id)
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(theme.spacing.xl))
-                .bg(theme.palette.background.opacity(0.75))
                 .child(self.render_confirm_dialog(texts, cx)),
         )
     }

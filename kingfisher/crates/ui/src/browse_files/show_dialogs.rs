@@ -5,7 +5,7 @@ use kingfisher_app::browse_files::FileKind;
 
 use super::render_rows::kind_label;
 use super::{BrowseFilesView, FilesDialog, ViewPaint};
-use crate::apply_theme::{Button, ButtonKind, move_focus_inside};
+use crate::apply_theme::{Button, ButtonKind, dialog_backdrop, move_focus_inside};
 use crate::translate_text::{Language, tr, tr_args};
 
 fn dialog_title(language: Language, dialog: &FilesDialog) -> String {
@@ -195,17 +195,8 @@ impl BrowseFilesView {
             )
             .child(self.dialog_content(&dialog, paint, cx))
             .child(self.dialog_actions(&dialog, paint, cx));
-        div()
-            .id("files-dialog-overlay")
+        dialog_backdrop("files-dialog-overlay", cx)
             .debug_selector(|| "files-dialog-overlay".to_owned())
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(theme.spacing.xl))
-            .bg(theme.palette.background.opacity(0.75))
             .child(panel)
     }
 }

@@ -1415,8 +1415,7 @@ async fn dialog_returns_focus_to_opener_and_primary_action_works_with_enter(
         });
         OpenerDialogView { dialog }
     });
-    let opener_bounds = visual.debug_bounds("opener").expect("opener bounds");
-    visual.simulate_click(opener_bounds.center(), Modifiers::default());
+    visual.update(|window, cx| window.focus_next(cx));
     let opener_focus = visual
         .update(|window, cx| window.focused(cx))
         .expect("opener focused");
@@ -1609,4 +1608,28 @@ async fn the_focus_ring_never_moves_the_neighbours(cx: &mut TestAppContext) {
     draw(visual);
     assert!(visual.update(|window, cx| window.focused(cx).is_some()));
     assert_eq!(places(visual), before);
+}
+
+struct BackdropView {
+    open: bool,
+    clicks: usize,
+}
+
+impl Render for BackdropView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let behind = div().id("behind").size_full();
+        let behind = behind.on_click(cx.listener(|view, _, _, _| view.clicks += 1));
+        let shade = self.open.then(|| super::dialog_backdrop("shade", cx));
+        div().relative().size_full().child(behind).children(shade)
+    }
+}
+
+#[gpui::test]
+async fn nothing_behind_a_dialog_can_be_clicked(cx: &mut TestAppContext) {
+    install_theme(cx);
+    for (open, clicks) in [(false, 1), (true, 0)] {
+        let (view, visual) = cx.add_window_view(|_, _| BackdropView { open, clicks: 0 });
+        visual.simulate_click(gpui::point(px(20.0), px(20.0)), Modifiers::default());
+        assert_eq!(view.read_with(visual, |view, _| view.clicks), clicks);
+    }
 }

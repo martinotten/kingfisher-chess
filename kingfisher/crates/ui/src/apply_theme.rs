@@ -32,6 +32,7 @@ pub(crate) use read_selection::selected_labels;
 pub use render_button::{Button, ButtonKind, button, icon_button};
 pub use render_control::MIN_HIT_SIZE;
 pub use render_dialog::Dialog;
+pub(crate) use render_dialog::dialog_backdrop;
 pub use render_empty_state::EmptyState;
 pub use render_error_notice::{DismissHandler, error_notice};
 pub use render_list_row::{ListRow, list_row};

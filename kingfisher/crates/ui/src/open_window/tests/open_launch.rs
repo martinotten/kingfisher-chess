@@ -129,3 +129,20 @@ async fn a_closed_window_takes_nothing_more(cx: &mut TestAppContext) {
     assert!(cx.windows().is_empty());
     assert!(starts.unbounded_send(Launch::default()).is_err());
 }
+
+#[gpui::test]
+async fn an_open_dialog_keeps_clicks_from_the_window_behind(cx: &mut TestAppContext) {
+    let mut running = Running::start(cx, Launch::default()).await;
+    let both = format!("{PGN_ONE}\n{PGN_TWO}");
+    running
+        .harness
+        .fs
+        .put(&running.harness.path("both.pgn"), &both);
+    running.start_again(running.paths(&["both.pgn"]));
+    assert!(running.visual.debug_bounds("game-chooser").is_some());
+    let before = running.tabs();
+    click_debug(&mut running.visual, "tab-new");
+    running.settle();
+    assert_eq!(running.tabs(), before);
+    assert!(running.visual.debug_bounds("game-chooser").is_some());
+}

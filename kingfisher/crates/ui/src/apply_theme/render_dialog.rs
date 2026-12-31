@@ -16,6 +16,21 @@ use crate::translate_text::Language;
 type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 type ContentBuilder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
+/// The shade between a dialog and the window. Nothing under it can be clicked or scrolled.
+pub(crate) fn dialog_backdrop(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
+    let theme = Theme::current(cx);
+    div()
+        .id(id)
+        .absolute()
+        .inset_0()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(theme.spacing.xl))
+        .bg(theme.palette.background.opacity(0.75))
+}
+
 /// A modal frame that rebuilds its content each frame, traps focus and closes on Escape.
 pub struct Dialog {
     id: SharedString,
@@ -134,46 +149,38 @@ impl Render for Dialog {
         let theme = Theme::current(cx);
         let header = self.render_header(theme, cx);
         let content = self.content.as_ref().map(|build| build(window, cx));
-        div()
-            .id((ElementId::from(self.id.clone()), "overlay"))
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(theme.spacing.xl))
-            .bg(theme.palette.background.opacity(0.75))
-            .child(
-                div()
-                    .id(self.id.clone())
-                    .role(Role::Dialog)
-                    .aria_label(self.title.clone())
-                    .flex()
-                    .flex_col()
-                    .gap(px(theme.spacing.md))
-                    .min_w(px(280.0))
-                    .max_w(px(560.0))
-                    .max_h(relative(0.9))
-                    .p(px(theme.spacing.lg))
-                    .rounded(px(theme.radius.md))
-                    .border_1()
-                    .border_color(theme.palette.border)
-                    .bg(theme.palette.panel)
-                    .text_color(theme.palette.text)
-                    .track_focus(&self.focus_handle)
-                    .focus(focus_ring(theme))
-                    .on_key_down(cx.listener(Self::on_key_down))
-                    .child(header)
-                    .child(
-                        div()
-                            .id((ElementId::from(self.id.clone()), "body"))
-                            .debug_selector(|| "dialog-body".to_owned())
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .overflow_y_scroll()
-                            .children(content),
-                    ),
-            )
+        dialog_backdrop((ElementId::from(self.id.clone()), "overlay"), cx).child(
+            div()
+                .id(self.id.clone())
+                .role(Role::Dialog)
+                .aria_label(self.title.clone())
+                .flex()
+                .flex_col()
+                .gap(px(theme.spacing.md))
+                .min_w(px(280.0))
+                .max_w(px(560.0))
+                .max_h(relative(0.9))
+                .p(px(theme.spacing.lg))
+                .rounded(px(theme.radius.md))
+                .border_1()
+                .border_color(theme.palette.border)
+                .bg(theme.palette.panel)
+                .text_color(theme.palette.text)
+                .track_focus(&self.focus_handle)
+                .focus(focus_ring(theme))
+                .on_key_down(cx.listener(Self::on_key_down))
+                .child(header)
+                .child(
+                    div()
+                        .id((ElementId::from(self.id.clone()), "body"))
+                        .debug_selector(|| "dialog-body".to_owned())
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .overflow_y_scroll()
+                        .children(content),
+                ),
+        )
     }
 }

@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use crate::apply_theme::{Button, Theme, move_focus_inside};
+use crate::apply_theme::{Button, Theme, dialog_backdrop, move_focus_inside};
 use gpui::{
     App, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, Role, SharedString,
     Stateful, Window, div, prelude::*, px,
@@ -206,15 +206,8 @@ impl Render for DecisionDialogView {
                 .into_any_element();
         };
         let panel = self.render_panel(&spec, theme, cx);
-        div()
-            .id("decision-dialog-overlay")
+        dialog_backdrop("decision-dialog-overlay", cx)
             .debug_selector(|| "decision-dialog-overlay".to_owned())
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(theme.spacing.xl))
-            .bg(theme.palette.background.opacity(0.75))
             .child(panel)
             .into_any_element()
     }

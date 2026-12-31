@@ -4,7 +4,7 @@ use gpui::{Context, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px};
 
 use super::view_state::EnginePaint;
 use super::{EditTarget, InstallEngineView};
-use crate::apply_theme::{Button, ButtonKind, move_focus_inside};
+use crate::apply_theme::{Button, ButtonKind, dialog_backdrop, move_focus_inside};
 use crate::translate_text::{tr, tr_args};
 
 fn title_panel(title: String, paint: EnginePaint) -> Stateful<gpui::Div> {
@@ -36,19 +36,9 @@ fn title_panel(title: String, paint: EnginePaint) -> Stateful<gpui::Div> {
         )
 }
 
-fn overlay(panel: Stateful<gpui::Div>, paint: EnginePaint) -> Stateful<gpui::Div> {
-    let theme = paint.theme;
-    div()
-        .id("engines-dialog-overlay")
+fn overlay(panel: Stateful<gpui::Div>, cx: &gpui::App) -> Stateful<gpui::Div> {
+    dialog_backdrop("engines-dialog-overlay", cx)
         .debug_selector(|| "engines-dialog-overlay".to_owned())
-        .absolute()
-        .inset_0()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(px(theme.spacing.xl))
-        .bg(theme.palette.background.opacity(0.75))
         .child(panel)
 }
 
@@ -151,7 +141,7 @@ impl InstallEngineView {
                     .child(cancel)
                     .child(confirm),
             );
-        overlay(body, paint)
+        overlay(body, cx)
     }
 
     fn edit_option_name(&self) -> String {
@@ -203,7 +193,7 @@ impl InstallEngineView {
                     .child(cancel)
                     .child(save),
             );
-        overlay(body, paint)
+        overlay(body, cx)
     }
 
     pub(super) fn render_dialog(

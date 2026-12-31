@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use super::{ChooserEvent, GameChooserView, ROW_HEIGHT};
-use crate::apply_theme::{Button, ButtonKind, Theme};
+use crate::apply_theme::{Button, ButtonKind, Theme, dialog_backdrop};
 use crate::translate_text::{Language, tr};
 
 struct RowItem<'a> {
@@ -292,14 +292,6 @@ impl Render for GameChooserView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let panel = self.render_panel(theme, cx);
-        div()
-            .id("game-chooser-overlay")
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(theme.spacing.xl))
-            .bg(theme.palette.background.opacity(0.75))
-            .child(panel)
+        dialog_backdrop("game-chooser-overlay", cx).child(panel)
     }
 }
