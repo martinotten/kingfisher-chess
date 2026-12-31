@@ -26,7 +26,7 @@ impl SetupPositionView {
         let language = Language::current(cx);
         let cursor_piece = snapshot.position.piece_at(self.cursor);
         let label = describe_cursor(language, cursor_piece, self.cursor);
-        let board = self.build_board(snapshot, label).build_element(cx);
+        let board = self.build_board(snapshot, label).build_element(window, cx);
         let size = px(self.board_geometry(snapshot).outer_side());
         let focused = self.board_focus.contains_focused(window, cx);
         let hit = div()

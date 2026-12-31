@@ -3,15 +3,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Div, ElementId, ImageSource, IntoElement, Render, Role, SharedString, Stateful,
-    Styled, Window, canvas, div, img, prelude::*, px,
+    App, Context, Div, ElementId, IntoElement, Render, Role, SharedString, Stateful, Styled,
+    Window, canvas, div, prelude::*, px,
 };
 use shakmaty::{Board as ChessBoard, Chess, Piece, Position, Square};
 
 use super::choose_pieces::PieceSet;
 use super::compute_geometry::{BoardGeometry, Coordinates, Orientation};
 use super::describe_shapes::{Arrow, Circle};
-use super::load_pieces::piece_image;
+use super::draw_pieces::{fit_pixels, piece_picture};
 use super::render_labels::render_coordinates;
 use super::render_scene::{Painter, Scene};
 use super::slide_pieces::Slides;
@@ -216,7 +216,12 @@ impl Board {
         }
     }
 
-    fn render_pieces(&self, geometry: BoardGeometry, set: PieceSet) -> Vec<gpui::AnyElement> {
+    fn render_pieces(
+        &self,
+        geometry: BoardGeometry,
+        set: PieceSet,
+        scale: f32,
+    ) -> Vec<gpui::AnyElement> {
         let mut pieces = Vec::new();
         for square in Square::ALL {
             let Some(piece) = self.board.piece_at(square) else {
@@ -225,16 +230,14 @@ impl Board {
             let Some(rect) = geometry.square_rect(square) else {
                 continue;
             };
-            let image = piece_image(set, piece);
             let debug = format!("{}-piece-{}", self.id, square_name(square));
             let dimmed = self.dimmed == Some(square);
-            let element = img(ImageSource::Image(image))
+            let element = piece_picture(set, piece, fit_pixels(rect.width, scale))
                 .id(ElementId::from(format!("{}-piece-{square}", self.id)))
                 .debug_selector(move || debug)
                 .absolute()
                 .left(px(rect.x))
                 .top(px(rect.y))
-                .size(px(rect.width))
                 .when(dimmed, |element| element.opacity(0.35));
             pieces.push(match &self.slides {
                 Some(slides) => slides.animate(element, square, geometry),
@@ -244,19 +247,22 @@ impl Board {
         pieces
     }
 
-    fn render_ghost(&self, geometry: BoardGeometry, set: PieceSet) -> Option<gpui::AnyElement> {
+    fn render_ghost(
+        &self,
+        geometry: BoardGeometry,
+        set: PieceSet,
+        scale: f32,
+    ) -> Option<gpui::AnyElement> {
         let ghost = self.ghost?;
         let rect = geometry.square_rect(ghost.square)?;
-        let image = piece_image(set, ghost.piece);
         let debug = format!("{}-ghost", self.id);
         Some(
-            img(ImageSource::Image(image))
+            piece_picture(set, ghost.piece, fit_pixels(rect.width, scale))
                 .id(ElementId::from(format!("{}-ghost", self.id)))
                 .debug_selector(move || debug)
                 .absolute()
                 .left(px(rect.x + ghost.offset_x))
                 .top(px(rect.y + ghost.offset_y))
-                .size(px(rect.width))
                 .opacity(0.75)
                 .into_any_element(),
         )
@@ -298,7 +304,7 @@ fn board_canvas(
 
 impl Board {
     /// Builds the board element for use inside another view.
-    pub fn build_element(&self, cx: &App) -> Stateful<Div> {
+    pub fn build_element(&self, window: &Window, cx: &App) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let geometry = geometry_for(self.side, self.orientation, self.coordinates);
@@ -313,8 +319,8 @@ impl Board {
         let shape_canvas = board_canvas(geometry, theme, shape_scene, true);
         let labels = render_coordinates(&self.id, geometry, self.coordinates, &theme);
         let set = BoardDisplay::current(cx).pieces;
-        let pieces = self.render_pieces(geometry, set);
-        let ghost = self.render_ghost(geometry, set);
+        let pieces = self.render_pieces(geometry, set, window.scale_factor());
+        let ghost = self.render_ghost(geometry, set, window.scale_factor());
         div()
             .id(self.id.clone())
             .debug_selector(move || debug_id)
@@ -331,7 +337,7 @@ impl Board {
 }
 
 impl Render for Board {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.build_element(cx)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.build_element(window, cx)
     }
 }

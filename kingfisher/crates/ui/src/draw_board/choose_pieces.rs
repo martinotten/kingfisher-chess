@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// How the pieces look.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PieceSet {
     /// By Colin Burnett, the usual pieces of many sites.

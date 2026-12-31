@@ -143,7 +143,9 @@ impl EnterMoveView {
         let language = Language::current(cx);
         let display = BoardDisplay::current(cx);
         let geometry = self.geometry();
-        let board = self.board_element(language, display).build_element(cx);
+        let board = self
+            .board_element(language, display)
+            .build_element(window, cx);
         let probe = self.bounds_probe();
         let listener = self.global_move_listener(cx);
         let focus = self.focus_outline(self.focus_handle.is_focused(window), theme);

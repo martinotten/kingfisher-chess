@@ -1,8 +1,8 @@
 //! Palette, side to move, castling rights and en passant controls.
 
 use gpui::{
-    Context, FontWeight, ImageSource, IntoElement, MouseButton, MouseDownEvent, Role, Stateful,
-    div, img, prelude::*, px,
+    Context, FontWeight, IntoElement, MouseButton, MouseDownEvent, Role, Stateful, div, prelude::*,
+    px,
 };
 use kingfisher_app::set_up_position::{SetupAction, SetupSnapshot};
 use shakmaty::{CastlingSide, Color, Piece};
@@ -12,7 +12,7 @@ use super::translate_setup::{
     PALETTE, castle_label, en_passant_label, palette_label, piece_letter, side_label,
 };
 use crate::apply_theme::{Button, ButtonKind, Theme};
-use crate::draw_board::{BoardDisplay, PieceSet, piece_image};
+use crate::draw_board::{BoardDisplay, PieceSet, piece_picture};
 use crate::translate_text::{Language, tr};
 
 fn section_title(theme: Theme, slug: &'static str, title: &'static str) -> Stateful<gpui::Div> {
@@ -332,9 +332,7 @@ impl SetupPositionView {
 
 fn palette_symbol(option: Option<Piece>, set: PieceSet, theme: Theme) -> gpui::AnyElement {
     match option {
-        Some(piece) => img(ImageSource::Image(piece_image(set, piece)))
-            .size(px(32.0))
-            .into_any_element(),
+        Some(piece) => piece_picture(set, piece, 32.0).into_any_element(),
         None => div()
             .text_size(px(theme.text.lg))
             .text_color(theme.palette.text)

@@ -3,6 +3,7 @@
 mod choose_pieces;
 mod compute_geometry;
 mod describe_shapes;
+mod draw_pieces;
 mod load_pieces;
 mod render_board;
 mod render_labels;
@@ -14,6 +15,7 @@ mod write_picture;
 pub use choose_pieces::PieceSet;
 pub use compute_geometry::{BoardGeometry, Coordinates, Orientation, Rect, is_light_square};
 pub use describe_shapes::{Arrow, Circle, ShapeColor};
+pub use draw_pieces::piece_picture;
 pub use load_pieces::{piece_image, piece_letter};
 pub use render_board::{Board, GhostPiece};
 pub use slide_pieces::{Slide, SlideSpeed, Slides, find_slides};

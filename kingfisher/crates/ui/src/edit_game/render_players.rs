@@ -1,16 +1,16 @@
 //! Player names, ratings and captured material around the board.
 
-use gpui::{App, Div, Role, SharedString, Stateful, div, img, prelude::*, px};
+use gpui::{App, Div, Role, SharedString, Stateful, div, prelude::*, px};
 use kingfisher_domain::count_material::{
     MaterialBalance, MaterialDisplay, MaterialPoints, MaterialView, count_material,
     select_material_display,
 };
 use kingfisher_domain::game_tree::GameTree;
-use shakmaty::{Chess, Color, Piece, Role as ChessRole};
+use shakmaty::{Chess, Color, Role as ChessRole};
 
 use super::{EditGameView, GameSnapshot};
 use crate::apply_theme::Theme;
-use crate::draw_board::{BoardDisplay, PieceSet, piece_image};
+use crate::draw_board::{BoardDisplay, PieceSet, piece_picture};
 use crate::translate_text::{Language, tr, tr_args};
 
 struct PlayerStyle {
@@ -89,16 +89,7 @@ fn captured_div(
         .rounded(px(theme.radius.xs))
         .bg(theme.palette.board_light);
     for role in roles {
-        pieces = pieces.child(
-            {
-                let piece = Piece {
-                    color: opponent,
-                    role,
-                };
-                img(gpui::ImageSource::Image(piece_image(style.pieces, piece)))
-            }
-            .size(px(15.0)),
-        );
+        pieces = pieces.child(piece_picture(style.pieces, role.of(opponent), 15.0));
     }
     let debug_id = format!("edit-material-captured-{}", color_name(player));
     let mut row = div()
