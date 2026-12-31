@@ -3,6 +3,7 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use kingfisher_domain::solve_puzzles::PuzzleLine;
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,7 @@ use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Move};
 
 use super::describe_filter::PuzzleFilter;
+use super::describe_progress::{HISTORY_LIMIT, PuzzleProgress, PuzzleResultRecord};
 use super::describe_puzzle::{Puzzle, PuzzleId};
 use super::error::SolvePuzzlesError;
 
@@ -156,6 +158,8 @@ pub struct PuzzleSession {
     pub(super) cursor: u64,
     pub(super) results: BTreeMap<PuzzleId, PuzzleOutcome>,
     pub(super) excluded: Arc<BTreeSet<PuzzleId>>,
+    pub(super) progress: PuzzleProgress,
+    pub(super) history: Vec<PuzzleResultRecord>,
 }
 
 impl PuzzleSession {
@@ -168,6 +172,8 @@ impl PuzzleSession {
             cursor: 0,
             results: BTreeMap::new(),
             excluded: Arc::new(BTreeSet::new()),
+            progress: PuzzleProgress::default(),
+            history: Vec::new(),
         }
     }
 
@@ -185,6 +191,8 @@ impl PuzzleSession {
             cursor: 0,
             results,
             excluded,
+            progress: PuzzleProgress::default(),
+            history: Vec::new(),
         }
     }
 
@@ -236,17 +244,52 @@ impl PuzzleSession {
         self.state = PuzzleState::Ended(EndReason::FilterChanged);
     }
 
-    pub(super) fn record(&mut self, puzzle_id: PuzzleId, outcome: PuzzleOutcome) {
-        if let Entry::Vacant(entry) = self.results.entry(puzzle_id.clone()) {
-            entry.insert(outcome);
-            Arc::make_mut(&mut self.excluded).insert(puzzle_id);
-        }
+    pub(super) fn record_result(
+        &mut self,
+        puzzle: Puzzle,
+        outcome: PuzzleOutcome,
+        elapsed: Duration,
+    ) -> bool {
+        let puzzle_id = puzzle.id.clone();
+        let Entry::Vacant(entry) = self.results.entry(puzzle_id.clone()) else {
+            return false;
+        };
+        entry.insert(outcome);
+        Arc::make_mut(&mut self.excluded).insert(puzzle_id);
+        self.note_result(puzzle, outcome, elapsed);
+        true
+    }
+
+    /// Aggregate numbers of this session.
+    pub fn progress(&self) -> PuzzleProgress {
+        self.progress
+    }
+
+    /// The most recent results, newest first.
+    pub fn history(&self) -> &[PuzzleResultRecord] {
+        &self.history
+    }
+
+    fn note_result(&mut self, puzzle: Puzzle, outcome: PuzzleOutcome, elapsed: Duration) {
+        self.progress.record(outcome, elapsed);
+        let millis = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+        self.history.insert(
+            0,
+            PuzzleResultRecord {
+                puzzle,
+                outcome,
+                elapsed_ms: millis,
+            },
+        );
+        self.history.truncate(HISTORY_LIMIT);
     }
 
     /// Clears every recorded result and starts a fresh order with `seed`.
     pub fn start_over(&mut self, seed: u64) {
         self.results.clear();
         self.excluded = Arc::new(BTreeSet::new());
+        self.progress = PuzzleProgress::default();
+        self.history.clear();
         self.seed = seed;
         self.cursor = 0;
         self.state = PuzzleState::Ended(EndReason::NotStarted);
@@ -266,6 +309,35 @@ impl PuzzleSession {
 
     pub(super) fn end(&mut self, reason: EndReason) {
         self.state = PuzzleState::Ended(reason);
+    }
+
+    pub(super) fn revisit(
+        &mut self,
+        puzzle: Puzzle,
+        line: PuzzleLine,
+    ) -> Result<(), SolvePuzzlesError> {
+        let attempt = attempt_from_start(puzzle, line).ok_or(SolvePuzzlesError::InvalidPuzzle)?;
+        self.state = PuzzleState::Waiting(attempt);
+        Ok(())
+    }
+
+    pub(super) fn take_back_wrong_move(&mut self) -> Result<(), SolvePuzzlesError> {
+        let PuzzleState::Failed(attempt) = &self.state else {
+            return Ok(());
+        };
+        let mut restored = attempt.clone();
+        if restored.played.pop().is_none() {
+            return Err(SolvePuzzlesError::InvalidPuzzle);
+        }
+        let position = restored
+            .line
+            .position_after(restored.played.len())
+            .cloned()
+            .ok_or(SolvePuzzlesError::InvalidPuzzle)?;
+        restored.position = position;
+        restored.hint = HintStep::None;
+        self.state = PuzzleState::Waiting(restored);
+        Ok(())
     }
 }
 

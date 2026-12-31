@@ -259,6 +259,7 @@ users = [
     "ui::edit_game",
     "ui::enter_move",
     "ui::enter_text",
+    "ui::import_puzzles",
     "ui::install_engine",
     "ui::open_game",
     "ui::open_window",
@@ -267,6 +268,7 @@ users = [
     "ui::report_problem",
     "ui::review_game",
     "ui::save_game",
+    "ui::solve_puzzles",
 ]
 
 [[shared]]
@@ -280,6 +282,7 @@ users = [
     "ui::draw_board",
     "ui::edit_game",
     "ui::enter_move",
+    "ui::import_puzzles",
     "ui::install_engine",
     "ui::open_game",
     "ui::open_window",
@@ -288,6 +291,7 @@ users = [
     "ui::report_problem",
     "ui::review_game",
     "ui::save_game",
+    "ui::solve_puzzles",
 ]
 
 [[shared]]
@@ -458,6 +462,7 @@ users = [
     "ui::open_window",
     "ui::play_engine",
     "ui::practice_openings",
+    "ui::solve_puzzles",
 ]
 
 [[shared]]
@@ -558,6 +563,7 @@ users = [
     "ui::open_game",
     "ui::play_engine",
     "ui::review_game",
+    "ui::solve_puzzles",
 ]
 
 [[shared]]
@@ -567,6 +573,7 @@ users = [
     "ui::edit_game",
     "ui::play_engine",
     "ui::practice_openings",
+    "ui::solve_puzzles",
 ]
 
 [[composer]]

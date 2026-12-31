@@ -9,14 +9,14 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kingfisher_domain::solve_puzzles::PuzzleLine;
 use shakmaty::Position;
 
-use crate::remember_choice::{ChoiceStore, MemoryStore};
+use crate::remember_choice::{ChoiceStore, MemoryStore, StoreError};
 use crate::run_jobs::Cancel;
 
 use super::*;
@@ -275,6 +275,7 @@ fn puzzle(id: &str, fen: &str, moves: &str, rating: u16) -> Puzzle {
         rating_deviation: 50,
         popularity: 80,
         nb_plays: 100,
+        themes: Vec::new(),
     }
 }
 
@@ -346,6 +347,7 @@ fn settings_round_trip_validate_and_use_the_choice_store() {
         themes: vec!["mate".into(), "endgame".into()],
         progressive: true,
         hide_rating: true,
+        auto_next: false,
     };
     custom.save(&store).unwrap();
     let loaded = PuzzleSettings::load(&store);
@@ -983,6 +985,7 @@ fn settings_and_filter_validation_leave_state_unchanged() {
         themes: vec!["mate".into()],
         progressive: true,
         hide_rating: true,
+        auto_next: false,
     };
     flow.set_settings(changed.clone(), Duration::from_millis(1))
         .unwrap();
@@ -2064,4 +2067,1064 @@ fn reopening_with_an_in_flight_write_keeps_gate_order() {
         }
         _ => panic!("session must be readable"),
     }
+}
+
+fn drive_effects(
+    flow: &mut SolvePuzzles,
+    effects: Vec<PuzzleEffect>,
+    now: Duration,
+) -> Vec<PuzzleEffect> {
+    let mut queue: std::collections::VecDeque<PuzzleEffect> = effects.into();
+    let mut left = Vec::new();
+    while let Some(effect) = queue.pop_front() {
+        match effect {
+            PuzzleEffect::Open(request) => {
+                let result = request.run(&Cancel::new());
+                queue.extend(flow.apply(PuzzleAction::OpenResult(Box::new(result)), now));
+            }
+            PuzzleEffect::Next(request) => {
+                let result = request.run(&Cancel::new());
+                queue.extend(flow.apply(PuzzleAction::NextResult(Box::new(result)), now));
+            }
+            PuzzleEffect::Delete(request) => {
+                let result = request.run(&Cancel::new());
+                queue.extend(flow.apply(PuzzleAction::DeleteResult(result), now));
+            }
+            PuzzleEffect::Write(request) => {
+                let result = request.run();
+                queue.extend(flow.apply(PuzzleAction::WriteResult(result), now));
+            }
+            PuzzleEffect::SaveSettings(request) => {
+                let result = request.run();
+                queue.extend(flow.apply(PuzzleAction::SettingsSaveResult(result), now));
+            }
+            PuzzleEffect::OpenGame { .. } => left.push(effect),
+        }
+    }
+    left
+}
+
+fn start_tab(flow: &mut SolvePuzzles, path: &str, now: Duration) -> Vec<PuzzleEffect> {
+    let effects = flow.apply(PuzzleAction::OpenDatabase(PathBuf::from(path)), now);
+    drive_effects(flow, effects, now)
+}
+
+fn next_tab(flow: &mut SolvePuzzles, now: Duration) -> Vec<PuzzleEffect> {
+    let effects = flow.apply(PuzzleAction::Next, now);
+    drive_effects(flow, effects, now)
+}
+
+#[test]
+fn acceptance_no_database_snapshot_is_ready_for_import_and_open() {
+    let flow = SolvePuzzles::new(
+        FakeDatabase::new(Vec::new()),
+        Arc::new(FakeSessions::default()),
+    );
+    let snapshot = flow.snapshot();
+    assert_eq!(snapshot.phase, PuzzleTabPhase::NoDatabase);
+    assert!(snapshot.database.is_none());
+    assert!(snapshot.board.is_none());
+    assert!(snapshot.error.is_none());
+    assert_eq!(snapshot.progress, PuzzleProgress::default());
+    assert!(snapshot.history.is_empty());
+}
+
+#[test]
+fn acceptance_solve_animation_queue_wrong_takeback_and_underpromotion() {
+    let items = vec![
+        (standard("p1", "e2e4 e7e5", 1200), vec![]),
+        (
+            puzzle(
+                "promo",
+                "8/P6k/8/8/8/8/p6K/8 w - - 0 1",
+                "a7a8q a2a1n",
+                1300,
+            ),
+            vec![],
+        ),
+    ];
+    let (mut flow, _db, sessions) = setup(items);
+    let _ = sessions;
+    start_tab(&mut flow, "/tmp/accept-solve.duckdb", Duration::ZERO);
+    let snapshot = flow.snapshot();
+    let board = snapshot.board.as_ref().expect("board after open");
+    assert_eq!(snapshot.phase, PuzzleTabPhase::Solving);
+    assert!(snapshot.opponent_moving);
+    assert_eq!(board.turn, shakmaty::Color::Black);
+    assert_eq!(board.solver, shakmaty::Color::Black);
+    assert_eq!(
+        board.last_move,
+        Some((shakmaty::Square::E2, shakmaty::Square::E4))
+    );
+    assert_eq!(board.hint, HintStep::None);
+    assert_eq!(
+        board.solution.as_ref(),
+        &["e2e4".to_owned(), "e7e5".to_owned()]
+    );
+
+    // Premature input during the opponent move is queued, never counted wrong.
+    let effects = flow.apply(
+        PuzzleAction::SubmitMove("e7e5".into()),
+        Duration::from_millis(50),
+    );
+    assert!(effects.is_empty());
+    assert_eq!(flow.snapshot().queued_move.as_deref(), Some("e7e5"));
+    assert_eq!(flow.snapshot().progress.wrong, 0);
+    let effects = flow.apply(PuzzleAction::FinishOpponentMove, Duration::from_millis(250));
+    assert!(effects.is_empty());
+    let snapshot = flow.snapshot();
+    assert_eq!(snapshot.progress.solved, 1);
+    assert_eq!(
+        snapshot.board.as_ref().unwrap().outcome,
+        Some(PuzzleOutcome::Solved)
+    );
+
+    next_tab(&mut flow, Duration::from_millis(300));
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::from_millis(550));
+    flow.apply(
+        PuzzleAction::SubmitMove("a2a1q".into()),
+        Duration::from_millis(600),
+    );
+    // The underpromotion is the listed move and works.
+    let effects = flow.apply(PuzzleAction::Replay, Duration::from_millis(700));
+    assert!(effects.is_empty());
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::from_millis(950));
+    let effects = flow.apply(
+        PuzzleAction::SubmitMove("a2a1n".into()),
+        Duration::from_millis(1000),
+    );
+    assert!(effects.is_empty());
+    assert_eq!(
+        flow.snapshot().board.as_ref().unwrap().outcome,
+        Some(PuzzleOutcome::Failed)
+    );
+
+    // Take a fresh wrong move to check show, automatic take-back and single count.
+    let (mut flow2, _db2, _sessions2) = setup(vec![(standard("wrong", "e2e4 e7e5", 1200), vec![])]);
+    start_tab(&mut flow2, "/tmp/accept-wrong.duckdb", Duration::ZERO);
+    flow2.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+    flow2.apply(
+        PuzzleAction::SubmitMove("e7e6".into()),
+        Duration::from_millis(100),
+    );
+    let shown = flow2.snapshot();
+    assert_eq!(
+        shown.board.as_ref().unwrap().outcome,
+        Some(PuzzleOutcome::Failed)
+    );
+    assert!(shown.wrong_move_pending);
+    assert_eq!(shown.progress.wrong, 1);
+    assert_eq!(shown.history.len(), 1);
+    assert!(shown.board.as_ref().unwrap().last_move.is_some());
+    let effects = flow2.apply(PuzzleAction::Timer, Duration::from_millis(800));
+    assert!(
+        effects
+            .iter()
+            .all(|effect| matches!(effect, PuzzleEffect::Write(_)))
+    );
+    let taken_back = flow2.snapshot();
+    assert!(!taken_back.wrong_move_pending);
+    assert_eq!(taken_back.progress.wrong, 1);
+    assert_eq!(taken_back.history.len(), 1);
+    assert!(matches!(flow2.state(), Some(PuzzleState::Waiting(_))));
+    assert_eq!(
+        taken_back.board.as_ref().unwrap().outcome,
+        Some(PuzzleOutcome::Failed)
+    );
+}
+
+#[test]
+fn acceptance_hints_solution_replay_arrows_and_auto_next() {
+    let items = vec![
+        (standard("p1", "e2e4 e7e5 g1f3 b8c6", 1200), vec![]),
+        (standard("p2", "d2d4 d7d5", 1200), vec![]),
+    ];
+    let (mut flow, _db, _sessions) = setup(items);
+    start_tab(&mut flow, "/tmp/accept-hints.duckdb", Duration::ZERO);
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+    flow.apply(PuzzleAction::Hint, Duration::from_millis(10));
+    let first = flow.snapshot();
+    let board = first.board.as_ref().unwrap();
+    assert_eq!(board.hint, HintStep::Piece);
+    assert_eq!(board.hint_piece, Some(shakmaty::Square::E7));
+    assert_eq!(board.hint_target, None);
+    flow.apply(PuzzleAction::Hint, Duration::from_millis(20));
+    let second = flow.snapshot();
+    let board = second.board.as_ref().unwrap();
+    assert_eq!(board.hint, HintStep::Target);
+    assert_eq!(board.hint_piece, Some(shakmaty::Square::E7));
+    assert_eq!(board.hint_target, Some(shakmaty::Square::E5));
+
+    flow.apply(PuzzleAction::Hint, Duration::from_millis(30));
+    let shown = flow.snapshot();
+    assert_eq!(
+        shown.board.as_ref().unwrap().outcome,
+        Some(PuzzleOutcome::Failed)
+    );
+    assert_eq!(shown.progress.wrong, 1);
+    assert_eq!(shown.board.as_ref().unwrap().solution.len(), 4);
+    flow.apply(PuzzleAction::ReplayBack, Duration::from_millis(40));
+    let back = flow.snapshot();
+    assert_eq!(back.board.as_ref().unwrap().replaying, Some(3));
+    assert_eq!(back.board.as_ref().unwrap().position.fullmoves().get(), 2);
+    flow.apply(PuzzleAction::ReplayStart, Duration::from_millis(50));
+    assert_eq!(flow.snapshot().board.as_ref().unwrap().replaying, Some(0));
+    assert_eq!(
+        flow.snapshot().board.as_ref().unwrap().position.turn(),
+        shakmaty::Color::White
+    );
+    flow.apply(PuzzleAction::ReplayForward, Duration::from_millis(60));
+    flow.apply(PuzzleAction::ReplayEnd, Duration::from_millis(70));
+    assert_eq!(flow.snapshot().board.as_ref().unwrap().replaying, Some(4));
+    assert!(flow.snapshot().board.as_ref().unwrap().last_move.is_some());
+
+    next_tab(&mut flow, Duration::from_millis(80));
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::from_millis(300));
+    flow.apply(PuzzleAction::RevealSolution, Duration::from_millis(310));
+    assert_eq!(flow.snapshot().progress.wrong, 2);
+    assert_eq!(
+        flow.snapshot().board.as_ref().unwrap().outcome,
+        Some(PuzzleOutcome::Failed)
+    );
+
+    // Solving with auto-next asks for the next puzzle immediately.
+    let (mut auto_flow, _db2, _sessions2) = setup(vec![(standard("a", "e2e4 e7e5", 1200), vec![])]);
+    let mut settings = PuzzleSettings::default();
+    settings.auto_next = true;
+    auto_flow.apply(PuzzleAction::SetSettings(settings), Duration::ZERO);
+    start_tab(&mut auto_flow, "/tmp/accept-auto.duckdb", Duration::ZERO);
+    auto_flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+    let effects = auto_flow.apply(
+        PuzzleAction::SubmitMove("e7e5".into()),
+        Duration::from_millis(10),
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, PuzzleEffect::Next(_)))
+    );
+}
+
+#[test]
+fn acceptance_filter_change_keeps_board_and_no_match_names_filter() {
+    let items = vec![
+        (
+            standard("both", "e2e4 e7e5", 1200)
+                .tap(|p| p.themes = vec!["mate".into(), "fork".into()]),
+            vec!["mate".into(), "fork".into()],
+        ),
+        (
+            standard("other", "d2d4 d7d5", 1400).tap(|p| p.themes = vec!["mate".into()]),
+            vec!["mate".into()],
+        ),
+    ];
+    let (mut flow, _db, _sessions) = setup(items);
+    start_tab(&mut flow, "/tmp/accept-filter.duckdb", Duration::ZERO);
+    let before = flow.snapshot();
+    let old_position = before.board.as_ref().unwrap().position.clone();
+    let filter = PuzzleFilter::new(RatingRange {
+        min: Rating::new(1100),
+        max: Rating::new(1300),
+    })
+    .with_themes(vec!["mate".into(), "fork".into()]);
+    let effects = flow.apply(
+        PuzzleAction::SetFilter(filter.clone()),
+        Duration::from_millis(100),
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, PuzzleEffect::Next(_)))
+    );
+    let changing = flow.snapshot();
+    assert!(changing.loading_next);
+    assert_eq!(changing.phase, PuzzleTabPhase::Solving);
+    assert!(changing.board.is_some());
+    assert_eq!(changing.board.as_ref().unwrap().position, old_position);
+    assert_eq!(changing.filter, filter);
+    drive_effects(&mut flow, effects, Duration::from_millis(100));
+    let after = flow.snapshot();
+    assert!(!after.loading_next);
+    assert_eq!(after.board.as_ref().unwrap().id, PuzzleId::new("both"));
+    assert!(!after.board.as_ref().unwrap().themes.is_empty());
+
+    let empty = PuzzleFilter::new(RatingRange {
+        min: Rating::new(1100),
+        max: Rating::new(1300),
+    })
+    .with_themes(vec!["missing".into()]);
+    let effects = flow.apply(
+        PuzzleAction::SetFilter(empty.clone()),
+        Duration::from_millis(200),
+    );
+    drive_effects(&mut flow, effects, Duration::from_millis(200));
+    let ended = flow.snapshot();
+    assert_eq!(
+        ended.phase,
+        PuzzleTabPhase::Ended(EndReason::NoMatchingPuzzles)
+    );
+    assert_eq!(ended.filter, empty);
+    assert!(ended.board.is_none());
+    let invalid = PuzzleFilter::new(RatingRange {
+        min: Rating::new(1500),
+        max: Rating::new(1400),
+    });
+    let effects = flow.apply(PuzzleAction::SetFilter(invalid), Duration::from_millis(300));
+    assert!(effects.is_empty());
+    assert_eq!(
+        flow.snapshot().error,
+        Some(SolvePuzzlesError::InvalidSettings)
+    );
+}
+
+trait Tap: Sized {
+    fn tap(self, f: impl FnOnce(&mut Self)) -> Self;
+}
+
+impl<T> Tap for T {
+    fn tap(mut self, f: impl FnOnce(&mut Self)) -> Self {
+        f(&mut self);
+        self
+    }
+}
+
+#[test]
+fn acceptance_rating_and_themes_stay_hidden_until_result_and_choice_is_stored() {
+    let store = Arc::new(MemoryStore::new());
+    let items = vec![(
+        standard("p1", "e2e4 e7e5", 1200).tap(|p| p.themes = vec!["mate".into()]),
+        vec!["mate".into()],
+    )];
+    let db = FakeDatabase::new(items);
+    let sessions = Arc::new(FakeSessions::default());
+    let mut flow = SolvePuzzles::new(db, sessions).with_store(store.clone());
+    let mut settings = PuzzleSettings::default();
+    settings.hide_rating = true;
+    let effects = flow.apply(PuzzleAction::SetSettings(settings), Duration::ZERO);
+    drive_effects(&mut flow, effects, Duration::ZERO);
+    assert!(
+        store
+            .read(SETTINGS_KEY)
+            .unwrap()
+            .contains("\"hide_rating\":true")
+    );
+    start_tab(&mut flow, "/tmp/accept-hidden.duckdb", Duration::ZERO);
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+    let hidden = flow.snapshot();
+    let board = hidden.board.as_ref().unwrap();
+    assert_eq!(board.rating, None);
+    assert!(board.themes.is_empty());
+    flow.apply(
+        PuzzleAction::SubmitMove("e7e5".into()),
+        Duration::from_millis(10),
+    );
+    let revealed = flow.snapshot();
+    let board = revealed.board.as_ref().unwrap();
+    assert_eq!(board.rating, Some(Rating::new(1200)));
+    assert_eq!(board.themes, vec!["mate".to_owned()]);
+}
+
+#[test]
+fn acceptance_session_numbers_history_and_reopen_do_not_count_twice() {
+    let items = vec![
+        (standard("p1", "e2e4 e7e5", 1200), vec![]),
+        (standard("p2", "d2d4 d7d5", 1200), vec![]),
+        (standard("p3", "c2c4 c7c5", 1200), vec![]),
+    ];
+    let (mut flow, _db, _sessions) = setup(items);
+    start_tab(&mut flow, "/tmp/accept-history.duckdb", Duration::ZERO);
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+    flow.apply(
+        PuzzleAction::SubmitMove("e7e5".into()),
+        Duration::from_millis(2000),
+    );
+    next_tab(&mut flow, Duration::from_millis(2100));
+    flow.apply(
+        PuzzleAction::FinishOpponentMove,
+        Duration::from_millis(2100),
+    );
+    flow.apply(
+        PuzzleAction::SubmitMove("d7d6".into()),
+        Duration::from_millis(5100),
+    );
+    next_tab(&mut flow, Duration::from_millis(5200));
+    flow.apply(
+        PuzzleAction::FinishOpponentMove,
+        Duration::from_millis(5200),
+    );
+    flow.apply(
+        PuzzleAction::SubmitMove("c7c5".into()),
+        Duration::from_millis(6200),
+    );
+    let snapshot = flow.snapshot();
+    assert_eq!(snapshot.progress.solved, 2);
+    assert_eq!(snapshot.progress.wrong, 1);
+    assert_eq!(snapshot.progress.streak, 1);
+    assert_eq!(snapshot.progress.total_time_ms, 6000);
+    assert_eq!(snapshot.history.len(), 3);
+    assert_eq!(snapshot.history[0].puzzle.id, PuzzleId::new("p3"));
+    assert_eq!(snapshot.history[0].outcome, PuzzleOutcome::Solved);
+    assert_eq!(snapshot.history[1].puzzle.id, PuzzleId::new("p2"));
+    assert_eq!(snapshot.history[1].outcome, PuzzleOutcome::Failed);
+    assert_eq!(snapshot.history[2].elapsed_ms, 2000);
+
+    let before = snapshot.progress;
+    let effects = flow.apply(PuzzleAction::OpenHistory(1), Duration::from_millis(6300));
+    assert!(effects.is_empty());
+    let reopened = flow.snapshot();
+    assert_eq!(reopened.board.as_ref().unwrap().id, PuzzleId::new("p2"));
+    assert_eq!(reopened.progress, before);
+    assert_eq!(reopened.history.len(), 3);
+    flow.apply(
+        PuzzleAction::FinishOpponentMove,
+        Duration::from_millis(6400),
+    );
+    flow.apply(
+        PuzzleAction::SubmitMove("d7d5".into()),
+        Duration::from_millis(6500),
+    );
+    let after = flow.snapshot();
+    assert_eq!(after.progress, before);
+    assert_eq!(after.history.len(), 3);
+    assert_eq!(
+        flow.outcome_for(&PuzzleId::new("p2")),
+        Some(PuzzleOutcome::Failed)
+    );
+}
+
+#[test]
+fn acceptance_restart_preserves_puzzle_filter_numbers_and_failed_save_recovers() {
+    let store = Arc::new(MemoryStore::new());
+    let sessions = Arc::new(FakeSessions::default());
+    let items = vec![
+        (standard("p1", "e2e4 e7e5", 1200), vec![]),
+        (standard("p2", "d2d4 d7d5", 1300), vec![]),
+    ];
+    let db = FakeDatabase::new(items);
+    let mut flow = SolvePuzzles::new(db.clone(), sessions.clone()).with_store(store.clone());
+    let filter = PuzzleFilter::new(RatingRange {
+        min: Rating::new(1100),
+        max: Rating::new(1400),
+    });
+    let effects = flow.apply(PuzzleAction::SetFilter(filter.clone()), Duration::ZERO);
+    drive_effects(&mut flow, effects, Duration::ZERO);
+    start_tab(&mut flow, "/tmp/accept-restart.duckdb", Duration::ZERO);
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+    flow.apply(
+        PuzzleAction::SubmitMove("e7e5".into()),
+        Duration::from_millis(500),
+    );
+    next_tab(&mut flow, Duration::from_millis(600));
+    let effects = flow.apply(PuzzleAction::SaveNow, Duration::from_millis(700));
+    drive_effects(&mut flow, effects, Duration::from_millis(700));
+    let before = flow.snapshot();
+    assert_eq!(before.board.as_ref().unwrap().id, PuzzleId::new("p2"));
+    assert_eq!(before.progress.solved, 1);
+
+    // Reopening reads the same puzzle, filter and numbers.
+    let mut reopened = SolvePuzzles::new(db, sessions.clone()).with_store(store.clone());
+    let loaded = reopened.load_settings(store.as_ref());
+    assert!(!loaded.replaced);
+    assert_eq!(reopened.settings().filter(), filter);
+    start_tab(
+        &mut reopened,
+        "/tmp/accept-restart.duckdb",
+        Duration::from_millis(1000),
+    );
+    let restored = reopened.snapshot();
+    assert_eq!(restored.board.as_ref().unwrap().id, PuzzleId::new("p2"));
+    assert_eq!(restored.filter, filter);
+    assert_eq!(restored.progress, before.progress);
+    assert_eq!(restored.history.len(), before.history.len());
+
+    // A failed save is visible and retried until the state reaches disk.
+    reopened.apply(
+        PuzzleAction::SubmitMove("d7d6".into()),
+        Duration::from_millis(1050),
+    );
+    let effects = reopened.apply(PuzzleAction::SaveNow, Duration::from_millis(1100));
+    *sessions.fail_write.lock().unwrap() = true;
+    drive_effects(&mut reopened, effects, Duration::from_millis(1100));
+    let failed = reopened.snapshot();
+    assert!(failed.save_error.is_some());
+    assert!(failed.can_retry_save);
+    assert!(failed.save_pending);
+    *sessions.fail_write.lock().unwrap() = false;
+    let effects = reopened.apply(PuzzleAction::Timer, Duration::from_millis(1400));
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, PuzzleEffect::Write(_)))
+    );
+    drive_effects(&mut reopened, effects, Duration::from_millis(1400));
+    assert!(reopened.snapshot().save_error.is_none());
+    assert!(!reopened.snapshot().save_pending);
+
+    // Closing with a pending write hands out the last bytes and keeps them safe.
+    let mut close_flow = SolvePuzzles::new(db2(items_for_close()), sessions.clone());
+    start_tab(
+        &mut close_flow,
+        "/tmp/accept-close.duckdb",
+        Duration::from_millis(2000),
+    );
+    let effects = close_flow.apply(PuzzleAction::Close, Duration::from_millis(2100));
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, PuzzleEffect::Write(_)))
+    );
+    drive_effects(&mut close_flow, effects, Duration::from_millis(2100));
+    let mut third = SolvePuzzles::new(db2(items_for_close()), sessions);
+    start_tab(
+        &mut third,
+        "/tmp/accept-close.duckdb",
+        Duration::from_millis(3000),
+    );
+    assert!(third.snapshot().board.is_some());
+}
+
+fn items_for_close() -> Vec<(Puzzle, Vec<String>)> {
+    vec![(standard("close", "e2e4 e7e5", 1200), vec![])]
+}
+
+fn db2(items: Vec<(Puzzle, Vec<String>)>) -> Arc<FakeDatabase> {
+    FakeDatabase::new(items)
+}
+
+#[test]
+fn acceptance_exhausted_offers_start_over_and_change_filter() {
+    let items = vec![(standard("only", "e2e4 e7e5", 1200), vec![])];
+    let (mut flow, _db, _sessions) = setup(items);
+    start_tab(&mut flow, "/tmp/accept-exhausted.duckdb", Duration::ZERO);
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+    flow.apply(
+        PuzzleAction::SubmitMove("e7e5".into()),
+        Duration::from_millis(100),
+    );
+    next_tab(&mut flow, Duration::from_millis(200));
+    let ended = flow.snapshot();
+    assert_eq!(ended.phase, PuzzleTabPhase::Ended(EndReason::AllShown));
+    assert_eq!(ended.progress.solved, 1);
+    let effects = flow.apply(PuzzleAction::StartOver, Duration::from_millis(300));
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, PuzzleEffect::Next(_)))
+    );
+    drive_effects(&mut flow, effects, Duration::from_millis(300));
+    let started = flow.snapshot();
+    assert_eq!(started.phase, PuzzleTabPhase::Solving);
+    assert_eq!(started.progress.solved, 0);
+    assert_eq!(started.board.as_ref().unwrap().id, PuzzleId::new("only"));
+}
+
+#[test]
+fn acceptance_analyse_hands_a_puzzle_pgn_to_an_open_game_effect() {
+    let items = vec![(standard("analyse", "e2e4 e7e5 g1f3 b8c6", 1200), vec![])];
+    let (mut flow, _db, _sessions) = setup(items);
+    start_tab(&mut flow, "/tmp/accept-analyse.duckdb", Duration::ZERO);
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+    let effects = flow.apply(PuzzleAction::Analyse, Duration::from_millis(10));
+    let pgn = match effects.as_slice() {
+        [PuzzleEffect::OpenGame { pgn }] => pgn.clone(),
+        _ => panic!("expected one OpenGame effect"),
+    };
+    assert!(pgn.contains("[FEN \""));
+    assert!(pgn.contains("1. e4 e5 2. Nf3 Nc6"));
+    let parsed = kingfisher_domain::parse_pgn::parse_pgn(&pgn);
+    assert_eq!(parsed.len(), 1);
+    assert!(parsed[0].notes.is_empty());
+}
+
+#[test]
+fn a_wrong_move_takes_back_only_the_wrong_move_and_keeps_result_metadata() {
+    let items = vec![(
+        parallel_three_solver_move_puzzle().tap(|puzzle| puzzle.themes = vec!["fork".into()]),
+        vec!["fork".into()],
+    )];
+    let (mut flow, _db, _sessions) = setup(items);
+    let mut settings = PuzzleSettings::default();
+    settings.hide_rating = true;
+    flow.apply(PuzzleAction::SetSettings(settings), Duration::ZERO);
+    start_tab(&mut flow, "/tmp/takeback.duckdb", Duration::ZERO);
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+    flow.apply(
+        PuzzleAction::SubmitMove("e7e5".into()),
+        Duration::from_millis(10),
+    );
+    flow.apply(
+        PuzzleAction::SubmitMove("b8c6".into()),
+        Duration::from_millis(20),
+    );
+    let before_wrong = flow.snapshot().board.as_ref().unwrap().clone();
+    assert_eq!(before_wrong.rating, None);
+    assert!(before_wrong.themes.is_empty());
+    assert_eq!(before_wrong.played.len(), 5);
+    flow.apply(
+        PuzzleAction::SubmitMove("a7a5".into()),
+        Duration::from_millis(30),
+    );
+    let wrong = flow.snapshot();
+    assert_eq!(wrong.progress.wrong, 1);
+    assert!(wrong.wrong_move_pending);
+    assert_eq!(
+        wrong.board.as_ref().and_then(|board| board.outcome),
+        Some(PuzzleOutcome::Failed)
+    );
+    assert_eq!(
+        wrong.board.as_ref().and_then(|board| board.rating),
+        Some(Rating::new(1200))
+    );
+    flow.apply(PuzzleAction::Timer, Duration::from_millis(700));
+    let back = flow.snapshot();
+    let board = back.board.as_ref().unwrap();
+    assert!(!back.wrong_move_pending);
+    assert_eq!(back.progress.wrong, 1);
+    assert_eq!(back.history.len(), 1);
+    assert_eq!(board.played.len(), 5);
+    assert_eq!(board.played.last().unwrap().uci, "f1b5");
+    assert_eq!(board.position, before_wrong.position);
+    assert_eq!(board.outcome, Some(PuzzleOutcome::Failed));
+    assert_eq!(board.rating, Some(Rating::new(1200)));
+    assert_eq!(board.themes, vec!["fork".to_owned()]);
+    assert!(back.can_move);
+    assert!(back.can_hint);
+    assert!(back.can_reveal);
+    assert!(!back.can_replay_solution);
+}
+
+fn parallel_three_solver_move_puzzle() -> Puzzle {
+    standard("three", "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6", 1200)
+}
+
+#[test]
+fn solved_with_help_allows_solution_steps_and_never_offers_a_failing_reveal() {
+    let items = vec![(standard("help", "e2e4 e7e5 g1f3 b8c6", 1200), vec![])];
+    let (mut flow, _db, _sessions) = setup(items);
+    start_tab(&mut flow, "/tmp/help-capabilities.duckdb", Duration::ZERO);
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+    flow.apply(PuzzleAction::Hint, Duration::from_millis(10));
+    flow.apply(PuzzleAction::Hint, Duration::from_millis(20));
+    flow.apply(
+        PuzzleAction::SubmitMove("e7e5".into()),
+        Duration::from_millis(30),
+    );
+    flow.apply(
+        PuzzleAction::SubmitMove("b8c6".into()),
+        Duration::from_millis(40),
+    );
+    let solved = flow.snapshot();
+    assert_eq!(
+        solved.board.as_ref().and_then(|board| board.outcome),
+        Some(PuzzleOutcome::SolvedWithHelp)
+    );
+    assert!(solved.can_replay_solution);
+    assert!(solved.can_step_back);
+    assert!(!solved.can_step_forward);
+    assert!(solved.can_step_start);
+    assert!(!solved.can_step_end);
+    assert!(!solved.can_reveal);
+    assert!(!solved.can_hint);
+    assert!(solved.can_next);
+    flow.apply(PuzzleAction::ReplayBack, Duration::from_millis(50));
+    let back = flow.snapshot();
+    assert_eq!(
+        back.board.as_ref().and_then(|board| board.replaying),
+        Some(3)
+    );
+    assert!(back.can_step_back);
+    assert!(back.can_step_forward);
+    assert!(back.can_step_start);
+    assert!(back.can_step_end);
+    flow.apply(PuzzleAction::ReplayForward, Duration::from_millis(60));
+    let end = flow.snapshot();
+    assert_eq!(
+        end.board.as_ref().and_then(|board| board.replaying),
+        Some(4)
+    );
+    assert!(!end.can_step_forward);
+    flow.apply(PuzzleAction::ReplayStart, Duration::from_millis(70));
+    let start = flow.snapshot();
+    assert_eq!(
+        start.board.as_ref().and_then(|board| board.replaying),
+        Some(0)
+    );
+    assert!(!start.can_step_back);
+    assert!(!start.can_step_start);
+    flow.apply(PuzzleAction::ReplayEnd, Duration::from_millis(80));
+    assert_eq!(
+        flow.snapshot()
+            .board
+            .as_ref()
+            .and_then(|board| board.replaying),
+        Some(4)
+    );
+}
+
+#[test]
+fn dismissing_a_save_error_keeps_an_unrelated_action_error_visible() {
+    let items = vec![(standard("dismiss", "e2e4 e7e5", 1200), vec![])];
+    let (mut flow, _db, sessions) = setup(items);
+    let path = "/tmp/dismiss-error.duckdb";
+    start_tab(&mut flow, path, Duration::ZERO);
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::from_millis(5));
+    flow.apply(
+        PuzzleAction::SubmitMove("not-a-move".into()),
+        Duration::from_millis(10),
+    );
+    assert_eq!(flow.snapshot().error, Some(SolvePuzzlesError::IllegalMove));
+    *sessions.fail_write.lock().unwrap() = true;
+    let effects = flow.apply(PuzzleAction::Timer, Duration::from_millis(300));
+    let write = effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            PuzzleEffect::Write(request) => Some(request),
+            _ => None,
+        })
+        .expect("debounced write");
+    let result = write.run();
+    let effects = flow.apply(
+        PuzzleAction::WriteResult(result),
+        Duration::from_millis(300),
+    );
+    assert!(effects.is_empty());
+    let both = flow.snapshot();
+    assert!(both.save_error.is_some());
+    assert_eq!(both.error, Some(SolvePuzzlesError::IllegalMove));
+    assert!(both.can_dismiss_save_error);
+    flow.apply(PuzzleAction::DismissSaveError, Duration::from_millis(310));
+    let dismissed = flow.snapshot();
+    assert!(dismissed.save_error.is_none());
+    assert_eq!(dismissed.error, Some(SolvePuzzlesError::IllegalMove));
+    flow.apply(PuzzleAction::DismissError, Duration::from_millis(320));
+    assert!(flow.snapshot().error.is_none());
+}
+
+#[test]
+fn pause_resume_and_hidden_deadlines_keep_the_owner_clock_authoritative() {
+    let items = vec![(standard("clock", "e2e4 e7e5", 1200), vec![])];
+    let (mut flow, _db, _sessions) = setup(items);
+    start_tab(&mut flow, "/tmp/clock.duckdb", Duration::ZERO);
+    assert_eq!(flow.next_deadline(), Some(Duration::from_millis(220)));
+    flow.apply(PuzzleAction::Timer, Duration::from_millis(220));
+    assert!(!flow.snapshot().opponent_moving);
+    assert_eq!(flow.next_deadline(), Some(Duration::from_millis(300)));
+    let effects = flow.apply(PuzzleAction::Timer, Duration::from_millis(300));
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, PuzzleEffect::Write(_)))
+    );
+    drive_effects(&mut flow, effects, Duration::from_millis(300));
+    assert_eq!(flow.next_deadline(), None);
+
+    flow.apply(PuzzleAction::Pause, Duration::from_millis(5_000));
+    let paused = flow.snapshot();
+    assert_eq!(paused.elapsed_ms, 5_000);
+    assert!(!paused.clock_running);
+    flow.apply(PuzzleAction::Resume, Duration::from_millis(20_000));
+    assert!(flow.snapshot().clock_running);
+    assert_eq!(flow.snapshot().elapsed_ms, 5_000);
+    flow.apply(
+        PuzzleAction::SubmitMove("e7e5".into()),
+        Duration::from_millis(25_000),
+    );
+    let finished = flow.snapshot();
+    assert_eq!(finished.progress.solved, 1);
+    assert_eq!(finished.progress.total_time_ms, 10_000);
+    assert_eq!(finished.history[0].elapsed_ms, 10_000);
+    assert!(!finished.clock_running);
+}
+
+#[derive(Default)]
+struct FlakyStore {
+    fail: AtomicBool,
+    inner: MemoryStore,
+}
+
+impl ChoiceStore for FlakyStore {
+    fn read(&self, key: &str) -> Option<String> {
+        self.inner.read(key)
+    }
+
+    fn write(&self, key: &str, json: &str) -> Result<(), StoreError> {
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(StoreError::ReadOnly);
+        }
+        self.inner.write(key, json)
+    }
+}
+
+#[test]
+fn settings_save_failures_are_reported_and_cleared_by_a_successful_write() {
+    let store = Arc::new(FlakyStore::default());
+    let items = vec![(standard("flaky", "e2e4 e7e5", 1200), vec![])];
+    let db = FakeDatabase::new(items);
+    let sessions = Arc::new(FakeSessions::default());
+    let mut flow = SolvePuzzles::new(db, sessions).with_store(store.clone());
+    let first = PuzzleSettings {
+        progressive: true,
+        ..PuzzleSettings::default()
+    };
+    store.fail.store(true, Ordering::SeqCst);
+    let mut effects = flow.apply(PuzzleAction::SetSettings(first), Duration::ZERO);
+    let failed = match effects.pop() {
+        Some(PuzzleEffect::SaveSettings(request)) => request,
+        _ => panic!("expected save"),
+    };
+    assert!(effects.is_empty());
+    let result = failed.run();
+    assert!(matches!(
+        result.outcome,
+        Err(SolvePuzzlesError::SettingsStorage(_))
+    ));
+    let effects = flow.apply(
+        PuzzleAction::SettingsSaveResult(result),
+        Duration::from_millis(1),
+    );
+    assert!(effects.is_empty());
+    assert!(matches!(
+        flow.snapshot().error,
+        Some(SolvePuzzlesError::SettingsStorage(_))
+    ));
+    let mut effects = flow.apply(
+        PuzzleAction::SetSettings(PuzzleSettings {
+            progressive: true,
+            auto_next: true,
+            ..PuzzleSettings::default()
+        }),
+        Duration::from_millis(2),
+    );
+    let second = match effects.pop() {
+        Some(PuzzleEffect::SaveSettings(request)) => request,
+        _ => panic!("expected retry save"),
+    };
+    let result = second.run();
+    assert!(matches!(
+        result.outcome,
+        Err(SolvePuzzlesError::SettingsStorage(_))
+    ));
+    let effects = flow.apply(
+        PuzzleAction::SettingsSaveResult(result),
+        Duration::from_millis(3),
+    );
+    assert!(effects.is_empty());
+    store.fail.store(false, Ordering::SeqCst);
+    let mut effects = flow.apply(
+        PuzzleAction::SetSettings(PuzzleSettings {
+            progressive: true,
+            auto_next: true,
+            hide_rating: true,
+            ..PuzzleSettings::default()
+        }),
+        Duration::from_millis(4),
+    );
+    let third = match effects.pop() {
+        Some(PuzzleEffect::SaveSettings(request)) => request,
+        _ => panic!("expected successful save"),
+    };
+    let result = third.run();
+    assert!(result.outcome.is_ok());
+    let effects = flow.apply(
+        PuzzleAction::SettingsSaveResult(result),
+        Duration::from_millis(5),
+    );
+    assert!(effects.is_empty());
+    assert!(flow.snapshot().error.is_none());
+}
+
+#[test]
+fn action_dispatch_covers_no_database_errors_pauses_and_notice_dismissal() {
+    let mut empty = SolvePuzzles::new(
+        FakeDatabase::new(Vec::new()),
+        Arc::new(FakeSessions::default()),
+    );
+    assert!(matches!(
+        empty
+            .apply(
+                PuzzleAction::SetSettings(PuzzleSettings {
+                    range: RatingRange {
+                        min: Rating::new(1500),
+                        max: Rating::new(1000)
+                    },
+                    ..PuzzleSettings::default()
+                }),
+                Duration::ZERO
+            )
+            .as_slice(),
+        []
+    ));
+    assert!(empty.snapshot().error.is_some());
+    empty.apply(PuzzleAction::Pause, Duration::ZERO);
+    empty.apply(PuzzleAction::Resume, Duration::ZERO);
+    assert!(
+        empty
+            .apply(PuzzleAction::DeleteDatabase, Duration::ZERO)
+            .is_empty()
+    );
+    assert!(empty.snapshot().error.is_some());
+    assert!(
+        empty
+            .apply(PuzzleAction::Analyse, Duration::ZERO)
+            .is_empty()
+    );
+    assert_eq!(empty.snapshot().error, Some(SolvePuzzlesError::NoPuzzle));
+    assert!(empty.apply(PuzzleAction::Hint, Duration::ZERO).is_empty());
+    assert!(
+        empty
+            .apply(PuzzleAction::RevealSolution, Duration::ZERO)
+            .is_empty()
+    );
+    assert!(empty.apply(PuzzleAction::Replay, Duration::ZERO).is_empty());
+    assert!(
+        empty
+            .apply(PuzzleAction::StartOver, Duration::ZERO)
+            .is_empty()
+    );
+    assert!(
+        empty
+            .apply(PuzzleAction::OpenHistory(0), Duration::ZERO)
+            .is_empty()
+    );
+    let invalid_filter = PuzzleFilter::new(RatingRange {
+        min: Rating::new(1000),
+        max: Rating::new(1500),
+    })
+    .with_themes(vec!["\0".into()]);
+    assert!(
+        empty
+            .apply(PuzzleAction::SetFilter(invalid_filter), Duration::ZERO)
+            .is_empty()
+    );
+    assert!(empty.snapshot().error.is_some());
+
+    let items = vec![
+        (puzzle("bad-line", START_FEN, "e2e4 e7e4", 1200), vec![]),
+        (standard("good", "e2e4 e7e5", 1200), vec![]),
+    ];
+    assert!(empty.apply(PuzzleAction::Close, Duration::ZERO).is_empty());
+    let (mut flow, db, _sessions) = setup(items);
+    let opening = flow.apply(
+        PuzzleAction::OpenDatabase(PathBuf::from("/tmp/no-db.duckdb")),
+        Duration::ZERO,
+    );
+    assert!(!opening.is_empty());
+    assert_eq!(flow.snapshot().phase, PuzzleTabPhase::Opening);
+    let mut effects = flow.apply(
+        PuzzleAction::OpenDatabase(PathBuf::from("/tmp/notice.duckdb")),
+        Duration::ZERO,
+    );
+    let open_request = match effects.pop() {
+        Some(PuzzleEffect::Open(request)) => request,
+        _ => panic!("expected open request"),
+    };
+    let open_result = open_request.run(&Cancel::new());
+    let mut effects = flow.apply(
+        PuzzleAction::OpenResult(Box::new(open_result)),
+        Duration::ZERO,
+    );
+    let next_request = match effects.pop() {
+        Some(PuzzleEffect::Next(request)) => request,
+        _ => panic!("expected next request"),
+    };
+    assert!(effects.is_empty());
+    let next_result = next_request.run(&Cancel::new());
+    let effects = flow.apply(
+        PuzzleAction::NextResult(Box::new(next_result)),
+        Duration::ZERO,
+    );
+    assert!(effects.is_empty());
+    assert_eq!(
+        flow.notice(),
+        Some(&SessionNotice::DamagedPuzzles { count: 1 })
+    );
+    assert!(
+        flow.apply(PuzzleAction::DismissNotice, Duration::ZERO)
+            .is_empty()
+    );
+    assert!(flow.notice().is_none());
+
+    flow.apply(PuzzleAction::Pause, Duration::from_secs(1));
+    flow.apply(PuzzleAction::Pause, Duration::from_secs(2));
+    flow.apply(PuzzleAction::Resume, Duration::from_secs(3));
+    flow.apply(PuzzleAction::Resume, Duration::from_secs(4));
+    assert_eq!(flow.snapshot().elapsed_ms, 2_000);
+    flow.apply(PuzzleAction::Pause, Duration::from_secs(4));
+    assert_eq!(flow.snapshot().elapsed_ms, 2_000);
+
+    db.set_delete_error(Some(SolvePuzzlesError::DatabaseFailed("no".into())));
+    let mut effects = flow.apply(PuzzleAction::DeleteDatabase, Duration::from_millis(10));
+    let delete_request = match effects.pop() {
+        Some(PuzzleEffect::Delete(request)) => request,
+        _ => panic!("expected delete"),
+    };
+    assert!(effects.is_empty());
+    let delete_result = delete_request.run(&Cancel::new());
+    let effects = flow.apply(
+        PuzzleAction::DeleteResult(delete_result),
+        Duration::from_millis(20),
+    );
+    assert!(effects.is_empty());
+    assert!(matches!(
+        flow.snapshot().error,
+        Some(SolvePuzzlesError::DatabaseFailed(_))
+    ));
+}
+
+#[test]
+fn settings_saves_return_an_effect_and_keep_only_the_newest_value_in_order() {
+    let store = Arc::new(MemoryStore::new());
+    let items = vec![(standard("save", "e2e4 e7e5", 1200), vec![])];
+    let db = FakeDatabase::new(items);
+    let sessions = Arc::new(FakeSessions::default());
+    let mut flow = SolvePuzzles::new(db, sessions).with_store(store.clone());
+    let first = PuzzleSettings {
+        progressive: true,
+        ..PuzzleSettings::default()
+    };
+    let mut effects = flow.apply(PuzzleAction::SetSettings(first), Duration::ZERO);
+    let request = match effects.pop() {
+        Some(PuzzleEffect::SaveSettings(request)) => request,
+        _ => panic!("expected one SaveSettings effect"),
+    };
+    assert!(effects.is_empty());
+    assert!(store.read(SETTINGS_KEY).is_none());
+    let second = PuzzleSettings {
+        progressive: true,
+        auto_next: true,
+        ..PuzzleSettings::default()
+    };
+    let effects = flow.apply(
+        PuzzleAction::SetSettings(second.clone()),
+        Duration::from_millis(1),
+    );
+    assert!(effects.is_empty());
+    let result = request.run();
+    let mut effects = flow.apply(
+        PuzzleAction::SettingsSaveResult(result),
+        Duration::from_millis(2),
+    );
+    let next = match effects.pop() {
+        Some(PuzzleEffect::SaveSettings(request)) => request,
+        _ => panic!("expected the waiting SaveSettings effect"),
+    };
+    assert_eq!(next.settings, second);
+    assert!(effects.is_empty());
+    let result = next.run();
+    flow.apply(
+        PuzzleAction::SettingsSaveResult(result),
+        Duration::from_millis(3),
+    );
+    let stored = store.read(SETTINGS_KEY).unwrap();
+    assert!(stored.contains("\"auto_next\":true"));
+    let before = flow.settings().clone();
+    flow.apply(
+        PuzzleAction::SettingsSaveResult(SettingsSaveResult {
+            job: 0,
+            outcome: Err(SolvePuzzlesError::SettingsStorage("stale".into())),
+        }),
+        Duration::from_millis(4),
+    );
+    assert_eq!(flow.settings(), &before);
+    assert!(flow.snapshot().error.is_none());
 }

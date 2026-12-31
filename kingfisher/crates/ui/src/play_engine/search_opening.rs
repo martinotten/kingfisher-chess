@@ -10,6 +10,12 @@ use crate::translate_text::{Language, tr};
 
 const MAX_SUGGESTIONS: usize = 8;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpeningDirection {
+    Next,
+    Previous,
+}
+
 pub(super) struct OpeningSearch {
     pub(super) input: Entity<TextInputView>,
     pub(super) results: Vec<OpeningSuggestion>,
@@ -50,15 +56,16 @@ impl OpeningSearch {
         self.selected = None;
     }
 
-    fn step(&mut self, delta: i8) -> bool {
+    fn step(&mut self, direction: OpeningDirection) -> bool {
         if !self.open {
             return false;
         }
         let len = self.results.len();
-        let current = match self.selected {
-            None if delta < 0 => len - 1,
-            None => 0,
-            Some(index) => (index as i32 + i32::from(delta)).rem_euclid(len as i32) as usize,
+        let current = match (self.selected, direction) {
+            (None, OpeningDirection::Next) => 0,
+            (None, OpeningDirection::Previous) => len - 1,
+            (Some(index), OpeningDirection::Next) => (index + 1) % len,
+            (Some(index), OpeningDirection::Previous) => (index + len - 1) % len,
         };
         self.selected = Some(current);
         true
@@ -100,8 +107,8 @@ impl PlayEngineView {
         }
         let key = event.keystroke.key.as_str();
         let handled = match key {
-            "down" => self.opening.step(1),
-            "up" => self.opening.step(-1),
+            "down" => self.opening.step(OpeningDirection::Next),
+            "up" => self.opening.step(OpeningDirection::Previous),
             "escape" if self.opening.open => {
                 self.opening.close();
                 true
