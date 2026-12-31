@@ -84,8 +84,12 @@ impl EnterMoveView {
 
     /// Sets all board state in one call. A half-entered move survives as long as it can be finished.
     pub fn set_state(&mut self, state: BoardState, cx: &mut Context<Self>) {
-        if state.read_only || state.position != *self.machine.position() {
+        if state.read_only {
             self.machine.set_position(&state.position);
+        } else if state.position != *self.machine.position() {
+            self.machine.follow_position(&state.position);
+        }
+        if !self.machine.is_tracking_pointer() {
             self.pointer = None;
         }
         self.machine.set_orientation(state.orientation);

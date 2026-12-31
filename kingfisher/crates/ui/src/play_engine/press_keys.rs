@@ -1,10 +1,11 @@
-//! Global keys of the play view: Escape in the resign dialog and F for flip.
+//! Global keys of the play view: Escape and F.
 
 use gpui::{Context, KeyDownEvent, Window};
 use kingfisher_app::play_engine::PlayScreen;
 
 use super::PlayEngineView;
 use super::build_commands::CommandId;
+use crate::translate_text::Language;
 
 fn plain_key(event: &KeyDownEvent) -> bool {
     let modifiers = event.keystroke.modifiers;
@@ -43,11 +44,17 @@ impl PlayEngineView {
         if !in_game || self.board.read(cx).is_entering() {
             return;
         }
-        if !plain_key(event) || !event.keystroke.key.eq_ignore_ascii_case("f") {
+        let command = match event.keystroke.key.to_ascii_lowercase().as_str() {
+            "f" => CommandId::Flip,
+            "escape" => CommandId::CancelPremove,
+            _ => return,
+        };
+        let language = Language::current(cx);
+        if !plain_key(event) || !self.command_entry(command, language, cx).enabled {
             return;
         }
         window.prevent_default();
         cx.stop_propagation();
-        self.execute_command(CommandId::Flip, window, cx);
+        self.execute_command(command, window, cx);
     }
 }

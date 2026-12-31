@@ -1,11 +1,9 @@
-//! Pointer handling, promotions and premove values for [`MoveMachine`].
+//! Pointer handling and promotions for [`MoveMachine`].
 
 use shakmaty::{Move, Position, Role, Square};
 
 use super::read_legal_moves::{matches_squares, promotion_roles};
-use super::resolve_intent::{
-    Intent, Modifiers, MoveMachine, PointerButton, Premove, PromotionChoice,
-};
+use super::resolve_intent::{Intent, Modifiers, MoveMachine, PointerButton, PromotionChoice};
 use crate::draw_board::ShapeColor;
 
 pub(super) enum PlayOutcome {
@@ -76,8 +74,6 @@ impl MoveMachine {
                     self.pressed = Some(square);
                     self.dragging = false;
                     None
-                } else if self.allow_premove && self.has_piece(selected) {
-                    self.queue_premove(selected, square)
                 } else {
                     self.clear_selection();
                     None
@@ -124,17 +120,17 @@ impl MoveMachine {
                 None
             }
             PlayOutcome::Unmatched => {
-                if self.allow_premove && self.has_piece(from) && !self.can_select(to) {
-                    self.queue_premove(from, to)
-                } else {
-                    self.clear_selection();
-                    None
-                }
+                self.clear_selection();
+                None
             }
         }
     }
 
     pub(super) fn attempt_play(&mut self, from: Square, to: Square) -> PlayOutcome {
+        if self.allow_premove {
+            let premove = self.premove(from, to);
+            return premove.map_or(PlayOutcome::Unmatched, PlayOutcome::Intent);
+        }
         let matches: Vec<Move> = self
             .legal_moves
             .iter()
@@ -178,19 +174,8 @@ impl MoveMachine {
         let Some(piece) = self.position.board().piece_at(square) else {
             return false;
         };
-        self.allow_premove || piece.color == self.position.turn()
-    }
-
-    pub(super) fn has_piece(&self, square: Square) -> bool {
-        self.position.board().piece_at(square).is_some()
-    }
-
-    pub(super) fn queue_premove(&mut self, from: Square, to: Square) -> Option<Intent> {
-        let promotion = promotion_if_pawn_reaches_back_rank(self.position.board(), from, to);
-        let premove = Premove::new(from, to, promotion);
-        self.premoves.push(premove);
-        self.clear_selection();
-        Some(Intent::QueuePremove(premove))
+        // Only the side that does not think can enter a move in advance.
+        (piece.color == self.position.turn()) != self.allow_premove
     }
 }
 
@@ -198,23 +183,6 @@ fn promotion_role(moves: Move) -> Option<Role> {
     match moves {
         Move::Normal { promotion, .. } => promotion,
         _ => None,
-    }
-}
-
-fn promotion_if_pawn_reaches_back_rank(
-    board: &shakmaty::Board,
-    from: Square,
-    to: Square,
-) -> Option<Role> {
-    let piece = board.piece_at(from)?;
-    if piece.role != Role::Pawn {
-        return None;
-    }
-    let rank = u8::from(to) / 8;
-    if rank == 0 || rank == 7 {
-        Some(Role::Queen)
-    } else {
-        None
     }
 }
 

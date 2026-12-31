@@ -87,7 +87,7 @@ pub(crate) fn render_entry(
         .children(message.map(|message| validation_row(message, validation, theme)))
 }
 
-/// The screen-reader description of selection and premove status.
+/// The screen-reader description of the selection.
 pub(crate) fn status_description(machine: &MoveMachine, language: Language) -> String {
     let destinations = machine.destinations();
     let mut lines: Vec<String> = Vec::new();
@@ -98,9 +98,6 @@ pub(crate) fn status_description(machine: &MoveMachine, language: Language) -> S
             "move.destinations.other",
             destinations.len() as u64
         ));
-    }
-    if !machine.premoves().is_empty() {
-        lines.push(tr!(language, "move.premove_queued").to_owned());
     }
     lines.join(", ")
 }

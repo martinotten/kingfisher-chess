@@ -6,6 +6,7 @@ mod read_board_state;
 mod read_entry;
 mod read_input_events;
 mod read_legal_moves;
+mod read_premoves;
 mod render_enter_move;
 mod render_move_board;
 mod render_move_panels;

@@ -1066,3 +1066,41 @@ async fn move_numbers_show_black_start_and_fen_move_number(cx: &mut TestAppConte
     assert!(tree.contains("\"label\": \"17...\""), "{tree}");
     assert!(tree.contains("\"label\": \"18.\""), "{tree}");
 }
+
+#[gpui::test]
+async fn escape_and_the_right_button_give_a_premove_up(cx: &mut TestAppContext) {
+    let mut snapshot = running_with_premove();
+    if let PlayScreen::Game(game) = &mut snapshot.screen {
+        game.state = GameState::EngineThinking {
+            side: Color::White,
+            paused: None,
+        };
+        game.premove_allowed = true;
+    }
+    let cancelled = |fixture: &Fixture| {
+        let tab = fixture.tab.borrow();
+        let actions = tab.actions.iter();
+        actions
+            .filter(|action| matches!(action, PlayAction::CancelPremove))
+            .count()
+    };
+    let (fixture, visual) = open(cx, Some(snapshot.clone()), OpenOptions::default());
+    visual.simulate_keystrokes("shift-escape");
+    assert_eq!(cancelled(&fixture), 0);
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    assert_eq!(cancelled(&fixture), 1);
+    // Without a premove the key is left to others.
+    visual.simulate_keystrokes("escape");
+    assert_eq!(cancelled(&fixture), 1);
+
+    let (fixture, visual) = open(cx, Some(snapshot), OpenOptions::default());
+    let at = bounds(visual, "enter-move-hit").center();
+    let none = Modifiers::none();
+    for _ in 0..2 {
+        visual.simulate_mouse_down(at, gpui::MouseButton::Right, none);
+        visual.simulate_mouse_up(at, gpui::MouseButton::Right, none);
+        draw(visual);
+        assert_eq!(cancelled(&fixture), 1);
+    }
+}

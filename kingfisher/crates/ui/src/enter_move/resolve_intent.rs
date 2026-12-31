@@ -4,6 +4,7 @@ use shakmaty::{Chess, Move, Position, Square};
 
 use super::read_entry::validate;
 use super::read_legal_moves::{castle_king_destination, move_from};
+use super::read_premoves::premove_targets;
 use crate::draw_board::{Orientation, ShapeColor};
 use crate::translate_text::Language;
 
@@ -29,7 +30,6 @@ pub struct MoveMachine {
     pub(super) shape_from: Option<(Square, ShapeColor)>,
     pub(super) shape_to: Option<Square>,
     pub(super) typed: String,
-    pub(super) premoves: Vec<Premove>,
 }
 
 impl MoveMachine {
@@ -51,7 +51,6 @@ impl MoveMachine {
             shape_from: None,
             shape_to: None,
             typed: String::new(),
-            premoves: Vec::new(),
         }
     }
 
@@ -61,7 +60,7 @@ impl MoveMachine {
         self
     }
 
-    /// Enables or disables premove queueing.
+    /// Lets the side that is not to move enter its move in advance.
     pub fn with_premove(mut self, allow: bool) -> Self {
         self.allow_premove = allow;
         self
@@ -163,14 +162,13 @@ impl MoveMachine {
         &self.typed
     }
 
-    /// Queued premove values.
-    pub fn premoves(&self) -> &[Premove] {
-        &self.premoves
-    }
-
     /// The live validation of the typed entry.
     pub fn entry_validation(&self) -> EntryValidation {
-        validate(&self.position, &self.legal_moves, &self.typed)
+        match self.typing_position() {
+            Some((position, moves)) => validate(&position, &moves, &self.typed),
+            None if self.typed.is_empty() => EntryValidation::Empty,
+            None => EntryValidation::Invalid,
+        }
     }
 
     /// The accessible description of the keyboard cursor square.
@@ -211,6 +209,9 @@ impl MoveMachine {
         let Some(selected) = self.selected else {
             return Vec::new();
         };
+        if self.allow_premove {
+            return premove_targets(&self.position, selected);
+        }
         let mut squares = Vec::new();
         for moves in &self.legal_moves {
             if move_from(*moves) != Some(selected) {

@@ -17,6 +17,8 @@ use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::draw_board::{Arrow, BoardGeometry, Circle, Coordinates, Orientation, ShapeColor};
 use crate::translate_text::Language;
 
+mod enter_premoves;
+
 fn sq(name: &str) -> Square {
     name.parse().expect("square")
 }
@@ -485,56 +487,6 @@ fn right_click_cancels_selection_drag_and_promotion() {
 }
 
 #[test]
-fn premoves_are_queued_as_values_only_when_enabled() {
-    let position = start();
-    let mut normal = MoveMachine::new(&position);
-    let _ = click(&mut normal, "e7");
-    assert_eq!(normal.selected(), None);
-    assert!(normal.premoves().is_empty());
-
-    let mut machine = MoveMachine::new(&position).with_premove(true);
-    assert!(machine.premove_allowed());
-    assert_eq!(click(&mut machine, "e7"), None);
-    assert_eq!(machine.selected(), Some(sq("e7")));
-    let intent = click(&mut machine, "e5");
-    let premove = Premove::new(sq("e7"), sq("e5"), None);
-    assert_eq!(intent, Some(Intent::QueuePremove(premove)));
-    assert_eq!(machine.premoves(), &[premove]);
-    assert_eq!(machine.selected(), None);
-}
-
-#[test]
-fn premove_promotion_defaults_to_a_queen_value() {
-    let position = from_fen("4k3/8/8/8/8/8/4p3/K7 w - - 0 1");
-    let mut machine = MoveMachine::new(&position).with_premove(true);
-    let _ = click(&mut machine, "e2");
-    let intent = click(&mut machine, "e1");
-    let premove = Premove::new(sq("e2"), sq("e1"), Some(Role::Queen));
-    assert_eq!(intent, Some(Intent::QueuePremove(premove)));
-    assert_eq!(machine.premoves(), &[premove]);
-}
-
-#[test]
-fn premove_drag_queues_value_and_own_piece_reselects() {
-    let position = start();
-    let mut machine = MoveMachine::new(&position).with_premove(true);
-    let _ = press(&mut machine, "e2");
-    machine.handle(MoveInput::PointerMove {
-        square: Some(sq("e5")),
-    });
-    let intent = release(&mut machine, "e5");
-    assert_eq!(
-        intent,
-        Some(Intent::QueuePremove(Premove::new(sq("e2"), sq("e5"), None)))
-    );
-    assert_eq!(machine.selected(), None);
-    let _ = click(&mut machine, "e2");
-    let _ = click(&mut machine, "d2");
-    assert_eq!(machine.selected(), Some(sq("d2")));
-    assert_eq!(machine.premoves().len(), 1);
-}
-
-#[test]
 fn escape_cancels_selection_promotion_shapes_and_typed_text() {
     let position = start();
     let mut machine = MoveMachine::new(&position);
@@ -729,18 +681,6 @@ fn typed_input_ignores_control_characters_and_long_text() {
     type_text(&mut machine, "abcdefghijklmnop");
     assert_eq!(machine.typed().len(), 12);
     assert_eq!(machine.entry_validation(), EntryValidation::Invalid);
-}
-
-#[test]
-fn premove_is_not_created_when_clicking_own_piece_or_no_piece() {
-    let position = start();
-    let mut machine = MoveMachine::new(&position).with_premove(true);
-    let _ = click(&mut machine, "e4");
-    assert_eq!(machine.selected(), None);
-    let _ = click(&mut machine, "e2");
-    let _ = click(&mut machine, "e2");
-    assert_eq!(machine.selected(), None);
-    assert!(machine.premoves().is_empty());
 }
 
 #[test]
@@ -1135,23 +1075,6 @@ fn keyboard_enter_on_promotion_pawn_opens_and_confirms_promotion() {
 }
 
 #[test]
-fn keyboard_premove_queues_when_enabled() {
-    let position = start();
-    let mut machine = MoveMachine::new(&position)
-        .with_premove(true)
-        .with_cursor(sq("e2"));
-    start_cursor(&mut machine);
-    assert_eq!(key(&mut machine, KeyInput::Enter), None);
-    assert_eq!(key(&mut machine, KeyInput::Up), None);
-    assert_eq!(key(&mut machine, KeyInput::Up), None);
-    assert_eq!(key(&mut machine, KeyInput::Up), None);
-    assert_eq!(
-        key(&mut machine, KeyInput::Enter),
-        Some(Intent::QueuePremove(Premove::new(sq("e2"), sq("e5"), None)))
-    );
-}
-
-#[test]
 fn drag_release_promotion_opens_the_choice_and_ignores_clicks_while_pending() {
     let position = from_fen("k7/4P3/8/8/8/8/8/4K3 w - - 0 1");
     let mut machine = MoveMachine::new(&position);
@@ -1163,20 +1086,6 @@ fn drag_release_promotion_opens_the_choice_and_ignores_clicks_while_pending() {
     assert!(machine.promotion().is_some());
     assert_eq!(click(&mut machine, "e8"), None);
     assert!(machine.promotion().is_some());
-}
-
-#[test]
-fn premove_from_a_non_pawn_has_no_promotion_and_set_orientation_works() {
-    let position = start();
-    let mut machine = MoveMachine::new(&position).with_premove(true);
-    let _ = click(&mut machine, "b1");
-    let intent = click(&mut machine, "b3");
-    assert_eq!(
-        intent,
-        Some(Intent::QueuePremove(Premove::new(sq("b1"), sq("b3"), None)))
-    );
-    machine.set_orientation(Orientation::BlackBottom);
-    assert_eq!(machine.orientation(), Orientation::BlackBottom);
 }
 
 fn center_for(
@@ -1196,12 +1105,12 @@ fn center_for(
 }
 
 #[gpui::test]
-async fn gpui_board_builder_options_queue_premove_and_show_status(cx: &mut TestAppContext) {
+async fn gpui_board_builder_options_queue_premove(cx: &mut TestAppContext) {
     cx.update(|cx| {
         apply_theme(cx, ThemeSettings::default(), false);
         Language::English.apply(cx);
     });
-    let position = start();
+    let position = black_to_move();
     let intents = Rc::new(RefCell::new(Vec::new()));
     let log = Rc::clone(&intents);
     let (view, visual) = cx.add_window_view(move |_, cx| {
@@ -1218,21 +1127,14 @@ async fn gpui_board_builder_options_queue_premove_and_show_status(cx: &mut TestA
         visual: visual.clone(),
     };
     let geometry = BoardGeometry::for_board(320.0, Orientation::BlackBottom, Coordinates::Inside);
-    let e2 = center_for(&mut fixture, "e2", geometry);
-    let e5 = center_for(&mut fixture, "e5", geometry);
-    fixture.visual.simulate_click(e2, GpuiModifiers::default());
-    fixture.visual.simulate_click(e5, GpuiModifiers::default());
+    let b1 = center_for(&mut fixture, "b1", geometry);
+    let c3 = center_for(&mut fixture, "c3", geometry);
+    fixture.visual.simulate_click(b1, GpuiModifiers::default());
+    fixture.visual.simulate_click(c3, GpuiModifiers::default());
     assert_eq!(
         *fixture.intents.borrow(),
-        vec![Intent::QueuePremove(Premove::new(sq("e2"), sq("e5"), None))]
+        vec![Intent::QueuePremove(Premove::new(sq("b1"), sq("c3"), None))]
     );
-    fixture.visual.simulate_accessibility_activation();
-    fixture.visual.update(|window, _| window.refresh());
-    let tree = fixture
-        .visual
-        .update(|window, _| window.debug_a11y_tree_json())
-        .expect("tree");
-    assert!(tree.contains("Premove queued"), "{tree}");
 }
 
 #[gpui::test]
@@ -1284,7 +1186,6 @@ fn keyboard_confirm_on_illegal_target_clears_selection() {
     assert_eq!(key(&mut machine, KeyInput::Up), None);
     assert_eq!(key(&mut machine, KeyInput::Enter), None);
     assert_eq!(machine.selected(), None);
-    assert!(machine.premoves().is_empty());
 }
 
 #[test]
@@ -1493,6 +1394,11 @@ fn drag_tracks_the_hovered_target_inside_and_outside_the_board() {
     assert_eq!(machine.handle(MoveInput::PointerUp { square: None }), None);
     assert!(!machine.is_dragging());
     assert_eq!(machine.selected(), None);
+}
+
+/// The start position after 1. e4: White waits and may enter a move in advance.
+fn black_to_move() -> Chess {
+    from_fen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1")
 }
 
 fn draw(visual: &mut gpui::VisualTestContext) {

@@ -2,7 +2,6 @@
 
 use shakmaty::{Role, Square};
 
-use super::read_entry::validate;
 use super::resolve_intent::{
     EntryValidation, Intent, KeyInput, KeyResult, MoveMachine, PromotionChoice,
 };
@@ -155,11 +154,11 @@ impl MoveMachine {
     }
 
     fn submit_typed(&mut self) -> Option<Intent> {
-        match validate(&self.position, &self.legal_moves, &self.typed) {
+        match self.entry_validation() {
             EntryValidation::Valid(chosen) => {
                 self.typed.clear();
                 self.clear_selection();
-                Some(Intent::Move(chosen))
+                Some(self.typed_intent(chosen))
             }
             _ => None,
         }
@@ -195,8 +194,6 @@ impl MoveMachine {
                     self.pressed = None;
                     self.dragging = false;
                     None
-                } else if self.allow_premove && self.has_piece(selected) {
-                    self.queue_premove(selected, cursor)
                 } else {
                     self.clear_selection();
                     None

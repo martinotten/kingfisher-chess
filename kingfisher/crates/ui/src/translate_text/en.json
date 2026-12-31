@@ -38,7 +38,6 @@
   "move.promotion.rook": "Rook",
   "move.promotion.bishop": "Bishop",
   "move.promotion.knight": "Knight",
-  "move.premove_queued": "Premove queued",
   "move.destinations.one": "{count} legal destination",
   "move.destinations.other": "{count} legal destinations",
   "select.placeholder": "Select…",

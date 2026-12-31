@@ -32,7 +32,7 @@ impl PlayEngineView {
     pub(super) fn handle_intent(
         &mut self,
         intent: &Intent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match *intent {
@@ -51,7 +51,10 @@ impl PlayEngineView {
                     self.send_action(&PlayAction::QueuePremove(uci), cx);
                 }
             }
-            Intent::DrawCircle { .. } | Intent::DrawArrow { .. } => {}
+            // There is nothing to draw in a game: the right button gives a premove up.
+            Intent::DrawCircle { .. } | Intent::DrawArrow { .. } => {
+                self.execute_command(CommandId::CancelPremove, window, cx);
+            }
         }
     }
 

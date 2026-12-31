@@ -123,7 +123,7 @@ const COMMAND_TABLE: [CommandSpec; 15] = [
     CommandSpec {
         id: CommandId::CancelPremove,
         slug: "cancel-premove",
-        key: "",
+        key: "Escape",
         name: |language| tr!(language, "play.command.cancel_premove"),
     },
     CommandSpec {

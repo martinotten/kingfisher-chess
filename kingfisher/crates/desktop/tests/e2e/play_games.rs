@@ -99,6 +99,35 @@ async fn a_person_plays_resigns_analyses_and_returns_to_the_play_setup_after_res
 }
 
 #[gpui::test]
+async fn a_move_entered_while_the_engine_thinks_follows_its_reply(cx: &mut TestAppContext) {
+    let profile = tempdir().expect("profile");
+    let scripts = tempdir().expect("scripts");
+    installed_journey_engine(profile.path(), scripts.path());
+    let mut program = Program::start(cx, profile.path(), &[]).await;
+    program.click("start-play-engine");
+    program.click("play-second-strength-time-per-move");
+    program.click("play-second-strength-wrap");
+    program.press("ctrl-a");
+    // Seconds: long enough to enter a move, short enough to wait for.
+    program.type_text("2");
+    program.click("play-start-game");
+    program.wait_for("play-game");
+    program.click_board_square("e2");
+    program.click_board_square("e4");
+    program.wait_for("play-move-0");
+    program.click_board_square("g1");
+    program.click_board_square("f3");
+    program.wait_for("play-premove");
+    assert!(!program.accessibility().contains("e4 a6"));
+    program.wait_until("the engine reply and the move after it", |program| {
+        program.accessibility().contains("Nf3")
+    });
+    assert!(program.accessibility().contains("e4 a6"));
+    assert!(!program.shows("play-premove"));
+    program.crash();
+}
+
+#[gpui::test]
 async fn a_quitting_running_game_ends_its_uci_engine_process(cx: &mut TestAppContext) {
     let profile = tempdir().expect("profile");
     let scripts = tempdir().expect("scripts");

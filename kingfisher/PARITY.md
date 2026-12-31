@@ -5,7 +5,6 @@ journey or a window test uses the feature.
 
 ## Daily use
 - Native menu on macOS (application, file, edit, view, help).
-- Premoves while the engine thinks: the board can queue one, the engine game does not use it yet.
 - Board settings: piece sets, board images, moving pieces by click or drag, promotion without a
   question, animation, going through moves with the wheel, turning the board to the own colour.
 - Notation with piece symbols or letters.

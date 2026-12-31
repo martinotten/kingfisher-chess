@@ -38,7 +38,6 @@
   "move.promotion.rook": "Turm",
   "move.promotion.bishop": "Läufer",
   "move.promotion.knight": "Springer",
-  "move.premove_queued": "Vorauszug vorgemerkt",
   "move.destinations.one": "{count} legales Zielfeld",
   "move.destinations.other": "{count} legale Zielfelder",
   "select.placeholder": "Auswählen…",
