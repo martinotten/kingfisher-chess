@@ -1,7 +1,5 @@
 //! System key store backed token vault.
 
-use std::fmt;
-
 #[cfg(test)]
 use std::sync::Arc;
 
@@ -76,12 +74,6 @@ impl KeyringVault {
 impl Default for KeyringVault {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl fmt::Debug for KeyringVault {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("KeyringVault")
     }
 }
 

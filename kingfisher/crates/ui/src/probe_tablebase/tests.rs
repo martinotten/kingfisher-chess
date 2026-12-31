@@ -9,10 +9,11 @@ use shakmaty::{CastlingMode, Chess};
 
 use super::render_tablebase::{move_text, verdict};
 use super::*;
-use crate::apply_theme::{ThemeSettings, apply_theme};
+use crate::apply_theme::{ThemeSettings, apply_theme, selected_labels};
 use crate::translate_text::Language;
 
 const WHITE_WINS: &str = "4k3/6KP/8/8/8/8/7p/8 w - - 0 1";
+const OTHER_WIN: &str = "3k4/6KP/8/8/8/8/7p/8 w - - 0 1";
 const BLACK_LOSES: &str = "4k3/6KP/8/8/8/8/7p/8 b - - 0 1";
 
 fn position(fen: &str) -> Chess {
@@ -68,6 +69,11 @@ fn the_verdict_names_the_winner_not_the_side_to_move() {
     assert_eq!(text(WHITE_WINS, loss, None), "Black wins");
     assert_eq!(text(BLACK_LOSES, loss, Some(-4)), "White wins · mate in 2");
     assert_eq!(text(BLACK_LOSES, win, None), "Black wins");
+    assert_eq!(
+        text(WHITE_WINS, win, Some(0)),
+        "White wins",
+        "mate is on the board"
+    );
     assert_eq!(text(WHITE_WINS, TablebaseCategory::Draw, None), "Draw");
     assert_eq!(
         text(WHITE_WINS, TablebaseCategory::Unknown, None),
@@ -146,6 +152,17 @@ async fn mouse_and_keys_play_moves(cx: &mut TestAppContext) {
     fixture.visual.update(|window, cx| window.focus(&focus, cx));
     fixture.visual.simulate_keystrokes("up enter down enter");
     assert_eq!(*fixture.events.borrow(), [play(1), play(0), play(1)]);
+
+    // The same position keeps the chosen move, another one starts anew.
+    let [first, second] = ["h7h8q · wins", "g7g8 · loses"];
+    assert_eq!(selected_labels(fixture.visual), [second]);
+    for (fen, chosen) in [(WHITE_WINS, second), (OTHER_WIN, first)] {
+        let state = answered(fen, TablebaseCategory::Win, Some(5));
+        fixture
+            .view
+            .update(fixture.visual, |view, cx| view.show(Arc::new(state), cx));
+        assert_eq!(selected_labels(fixture.visual), [chosen]);
+    }
 }
 
 #[gpui::test]

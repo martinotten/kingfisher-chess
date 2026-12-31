@@ -5,6 +5,7 @@ use kingfisher_app::explore_online::{OnlineSettings, OnlineSource};
 
 use super::super::request_online::ASK_DELAY;
 use super::*;
+use crate::apply_theme::selected_labels;
 
 const MASTERS: &str = "explorer.lichess.org/masters";
 const LICHESS: &str = "explorer.lichess.org/lichess";
@@ -93,6 +94,58 @@ async fn masters_are_asked_once_per_position_after_a_pause(cx: &mut TestAppConte
     assert!(!explored.shows("online-working"), "the answer is known");
     explored.wait();
     assert_eq!(explored.asked(), [""; 0]);
+}
+
+#[gpui::test]
+async fn the_chosen_source_is_marked(cx: &mut TestAppContext) {
+    let mut explored = Explored::open(cx, Harness::new()).await;
+    for (button, name) in [
+        ("explorer-masters", "Masters"),
+        ("explorer-lichess", "Lichess"),
+        ("explorer-database", "Database"),
+    ] {
+        explored.click(button);
+        let names = ["Masters", "Lichess", "Database"];
+        let mut chosen = selected_labels(&mut explored.visual);
+        chosen.retain(|label| names.contains(&label.as_str()));
+        assert_eq!(chosen, [name]);
+    }
+}
+
+#[gpui::test]
+async fn a_closed_game_asks_nothing_any_more(cx: &mut TestAppContext) {
+    let mut explored = Explored::open(cx, Harness::new()).await;
+    explored.click("explorer-masters");
+    explored.press("ctrl-w");
+    explored.wait();
+    assert_eq!(explored.asked(), [""; 0]);
+}
+
+#[gpui::test]
+async fn a_move_from_the_explorer_leaves_the_played_game_alone(cx: &mut TestAppContext) {
+    for (played, after) in [
+        ("1. d4 d5 *", "1. d4 (1. e4) 1... d5"),
+        ("1. e4 c5 *", "1. e4 c5"),
+    ] {
+        let mut explored = Explored::open(cx, Harness::new()).await;
+        explored.click("explorer-masters");
+        let handle = explored.handle;
+        workspace_click(&handle, &mut explored.visual, |workspace, cx| {
+            let tree = kingfisher_domain::parse_pgn::parse_game(played).tree;
+            workspace.open_game_tab(kingfisher_app::edit_game::EditedGame::from_tree(tree), cx);
+        });
+        explored.settle();
+        explored.press("home");
+        explored.click("game-panel-tab-explorer");
+        explored.wait();
+        explored.click("explore-move-0");
+        assert_eq!(explored.selected_ply(), 1);
+        let pgn = workspace_click(&handle, &mut explored.visual, |workspace, _| {
+            let game = workspace.tabs.active_tab().unwrap().content().as_game();
+            game.unwrap().pgn()
+        });
+        assert!(pgn.contains(after), "{pgn}");
+    }
 }
 
 #[gpui::test]

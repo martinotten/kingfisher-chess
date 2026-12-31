@@ -21,12 +21,11 @@ impl Render for ExplorePositionView {
         let language = Language::current(cx);
         let theme = Theme::current(cx);
         let panel = base_panel(theme);
-        let Some(state) = self.displayed.clone().filter(|state| {
-            state.request().is_some()
-                || state.is_running()
-                || state.error().is_some()
-                || state.visible_answer().is_some()
-        }) else {
+        let Some(state) = self
+            .displayed
+            .clone()
+            .filter(|state| state.request().is_some())
+        else {
             return panel.child(empty_panel(language, cx));
         };
         self.render_state(panel, state.as_ref(), cx)

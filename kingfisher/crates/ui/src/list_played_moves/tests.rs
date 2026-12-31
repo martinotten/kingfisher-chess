@@ -6,7 +6,7 @@ use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Move};
 
 use super::*;
-use crate::apply_theme::{ThemeSettings, apply_theme};
+use crate::apply_theme::{ThemeSettings, apply_theme, selected_labels};
 use crate::translate_text::Language;
 
 type Chosen = Rc<RefCell<Vec<Move>>>;
@@ -62,6 +62,9 @@ async fn keys_choose_a_move_and_stop_at_both_ends(cx: &mut TestAppContext) {
     show(&view, visual, content(&["e2e4", "d2d4", "g1f3"]), false);
     visual.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
     visual.simulate_keystrokes("up enter down enter end down enter home enter");
+    let selected = selected_labels(visual);
+    assert_eq!(selected.len(), 1, "{selected:?}");
+    assert!(selected[0].contains("e2e4"), "{selected:?}");
     let names: Vec<_> = chosen.borrow().iter().map(ToString::to_string).collect();
     assert_eq!(names, ["e2-e4", "d2-d4", "Ng1-f3", "e2-e4"]);
 }
@@ -91,4 +94,20 @@ async fn moves_of_an_earlier_position_cannot_be_chosen(cx: &mut TestAppContext) 
     show(&view, visual, content(&["e2e4", "d2d4"]), false);
     visual.simulate_click(row, Modifiers::none());
     assert_eq!(*chosen.borrow(), [played("d2d4").chess_move]);
+}
+
+#[gpui::test]
+async fn an_empty_list_tells_whether_games_were_played_here(cx: &mut TestAppContext) {
+    let (view, _, visual) = open(cx);
+    visual.simulate_accessibility_activation();
+    for (total, text) in [
+        (0, "No games reached this position."),
+        (4, "The games end here."),
+    ] {
+        let mut content = content(&[]);
+        content.total = total;
+        show(&view, visual, content, false);
+        let tree = visual.update(|window, _| window.debug_a11y_tree_json());
+        assert!(tree.expect("accessibility").contains(text), "{text}");
+    }
 }

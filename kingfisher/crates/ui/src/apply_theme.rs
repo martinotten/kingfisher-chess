@@ -20,9 +20,14 @@ mod render_toggle;
 mod render_tooltip;
 mod store_settings;
 
+#[cfg(test)]
+mod read_selection;
+
 pub use build_palette::{Palette, palette_for, palette_with_board};
 pub use compute_contrast::{contrast_ratio, relative_luminance};
 pub use move_focus::{move_focus, move_focus_inside};
+#[cfg(test)]
+pub(crate) use read_selection::selected_labels;
 pub use render_button::{Button, ButtonKind, button, icon_button};
 pub use render_control::MIN_HIT_SIZE;
 pub use render_dialog::Dialog;

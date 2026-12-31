@@ -225,6 +225,7 @@ fn full_answer() -> OnlinePosition {
         "moves": [
             {"uci": "e2e4", "san": "wrong", "averageRating": 2400, "white": 5, "draws": 4, "black": 3},
             {"uci": "g1f3", "averageOpponentRating": 1500, "white": null},
+            {"uci": "b1c3", "averageRating": 0},
             {"uci": "e2e5"}, {"uci": null}, null],
         "topGames": [
             {"uci": "e2e4", "id": "one", "winner": "white", "year": 2025,
@@ -241,13 +242,14 @@ fn an_answer_lists_the_legal_moves() {
     let answer = full_answer();
     assert_eq!((answer.white, answer.draws, answer.black), (10, 30, 20));
     assert_eq!(answer.total(), 60);
-    assert_eq!(answer.moves.len(), 2);
+    assert_eq!(answer.moves.len(), 3);
     let e4 = &answer.moves[0];
     let uci = UciMove::from_ascii(b"e2e4").unwrap();
     assert_eq!(e4.chess_move, uci.to_move(&Chess::default()).unwrap());
     assert_eq!((e4.san.as_str(), e4.average_rating), ("e4", Some(2400)));
     assert_eq!((e4.white, e4.draws, e4.black), (5, 4, 3));
     assert_eq!(answer.moves[1].average_rating, Some(1500));
+    assert_eq!(answer.moves[2].average_rating, None, "0 stands for unknown");
     assert_eq!(answer.opening.unwrap().eco, "A00");
 }
 

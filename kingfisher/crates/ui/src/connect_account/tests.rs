@@ -272,6 +272,15 @@ fn a_download_tells_how_it_ended(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_narrow_page_keeps_room_for_the_name(cx: &mut TestAppContext) {
+    let page = open(cx, AccountsState::default());
+    page.visual.simulate_resize(size(px(330.0), px(900.0)));
+    page.visual.run_until_parked();
+    let name = page.visual.debug_bounds("accounts-name").expect("name");
+    assert!(name.size.width > px(150.0), "{name:?}");
+}
+
+#[gpui::test]
 fn the_page_speaks_the_chosen_language(cx: &mut TestAppContext) {
     let mut page = open(cx, AccountsState::default());
     page.visual.update(|_, cx| Language::German.apply(cx));

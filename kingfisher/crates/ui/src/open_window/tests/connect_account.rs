@@ -139,6 +139,40 @@ async fn signing_in_opens_the_browser_and_unlocks_the_lichess_games(cx: &mut Tes
 }
 
 #[gpui::test]
+async fn a_sign_in_asks_again_only_what_lichess_refused(cx: &mut TestAppContext) {
+    for (source, failure, asked_again) in [
+        (OnlineSource::Lichess, RequestError::Status(401), 1),
+        (OnlineSource::Masters, RequestError::Offline, 0),
+    ] {
+        let harness = Harness::new();
+        let settings = OnlineSettings {
+            source: Some(source),
+            ..OnlineSettings::default()
+        };
+        settings.save(harness.choices.as_ref()).expect("chosen");
+        *lock(&harness.online.failure) = Some(failure);
+        let mut accounts = Accounts::open(cx, harness).await;
+        accounts.click("accounts-sign-in");
+        accounts.press("ctrl-shift-g");
+        accounts.click("start-new-game");
+        accounts.click("game-panel-tab-explorer");
+        let wait = |accounts: &mut Accounts| {
+            let clock = accounts.visual.executor();
+            clock.advance_clock(Duration::from_secs(1));
+            accounts.settle();
+            accounts.harness.online.take_asked().len()
+        };
+        assert_eq!(wait(&mut accounts), 1);
+        assert!(accounts.shows("online-problem"));
+        *lock(&accounts.harness.online.failure) = None;
+        accounts.harness.accounts.allow_in_browser();
+        accounts.settle();
+        assert_eq!(wait(&mut accounts), asked_again, "{source:?}");
+        assert_eq!(accounts.shows("online-problem"), asked_again == 0);
+    }
+}
+
+#[gpui::test]
 async fn a_sign_in_can_be_given_up_or_replaced(cx: &mut TestAppContext) {
     let mut accounts = Accounts::open(cx, Harness::new()).await;
     accounts.click("accounts-sign-in");
@@ -226,8 +260,9 @@ async fn a_key_store_that_lost_the_token_ends_the_sign_in(cx: &mut TestAppContex
 async fn new_games_are_added_to_the_database_of_the_account(cx: &mut TestAppContext) {
     let mut accounts = Accounts::with_alice(cx, Harness::new()).await;
     accounts.send(&[("one", 5), ("two", 6)]);
+    *lock(&accounts.harness.accounts.blitz) = Some(1900);
     accounts.click("account-load-0");
-    assert!(accounts.says("2 new games loaded."));
+    assert!(accounts.says("2 new games loaded.") && accounts.says("Blitz 1900"));
     let asked = accounts.harness.accounts.take_asked();
     assert_eq!(asked[0], PROFILE, "the ratings are renewed, too");
     assert!(!asked[1].contains("since="), "{asked:?}");

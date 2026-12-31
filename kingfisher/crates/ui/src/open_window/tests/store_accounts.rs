@@ -33,6 +33,7 @@ pub(super) struct FakeAccounts {
     pub(super) breaks_off: Mutex<Option<AccountError>>,
     /// Holds the download open after its games until it is cancelled.
     pub(super) endless: AtomicBool,
+    pub(super) blitz: Mutex<Option<u32>>,
     pub(super) asked: Mutex<Vec<String>>,
     pub(super) revoked: Mutex<Vec<String>>,
     pub(super) inbox: Mutex<BTreeMap<PathBuf, String>>,
@@ -76,10 +77,12 @@ impl AccountHttp for FakeAccounts {
     ) -> BoxFuture<'static, Result<AccountProfile, AccountError>> {
         lock(&self.asked).push(request.url);
         let username = request.username.unwrap_or_else(|| "Alice".to_owned());
-        self.answer(AccountProfile {
+        let mut profile = AccountProfile {
             username,
             ..AccountProfile::default()
-        })
+        };
+        profile.ratings.blitz = *lock(&self.blitz);
+        self.answer(profile)
     }
 
     fn exchange_code(
