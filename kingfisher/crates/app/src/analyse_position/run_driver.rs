@@ -303,6 +303,15 @@ fn start_search(context: &DriverContext, effect: StartSearchEffect) {
     create_actor(context, &effect.engine, effect.binary, command);
 }
 
+/// Decrements the live actor count even when its task panics or is dropped.
+struct ActorDone(Arc<Shared>);
+
+impl Drop for ActorDone {
+    fn drop(&mut self) {
+        self.0.actor_finished();
+    }
+}
+
 fn create_actor(
     context: &DriverContext,
     engine: &EngineId,
@@ -336,9 +345,10 @@ fn create_actor(
             commands: receiver,
             control: actor_control,
         };
+        let done = ActorDone(shared);
         async move {
+            let _done = done;
             run_engine_job(job).await;
-            shared.actor_finished();
         }
     });
     registry.actors.insert(

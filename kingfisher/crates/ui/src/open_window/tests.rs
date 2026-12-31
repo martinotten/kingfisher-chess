@@ -7614,3 +7614,72 @@ async fn removing_a_managed_engine_waits_for_its_processes_and_trashes_its_folde
     }));
     assert_eq!(harness.downloads.trash_calls().len(), 2);
 }
+
+#[gpui::test]
+async fn closing_a_tab_waits_behind_a_rename_when_a_manual_save_is_also_queued(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    let games = harness.dir.join("games");
+    let alpha = games.join("alpha.pgn");
+    harness.fs.put(&alpha, PGN_GAME);
+    harness.shelf.set_entries(vec![test_entry(
+        "alpha.pgn",
+        "alpha",
+        FileKind::Game,
+        Vec::new(),
+    )]);
+    let launch = Launch {
+        paths: vec![alpha.clone()],
+        errors: Vec::new(),
+    };
+    let (handle, mut visual) = open_workspace(
+        cx,
+        harness.services_with(Arc::clone(&harness.choices) as Arc<dyn ChoiceStore>, launch),
+    )
+    .await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    let root = handle.root(cx).expect("root");
+    let tab_id = root.read_with(cx, |ws, _| ws.tabs.active().expect("file tab"));
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+                name: "renamed".to_owned(),
+                folder: false,
+            },
+            cx,
+        );
+        ws.request_close_tab(tab_id, Some(tab_id), cx);
+    });
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.handle_dialog_choice("save", cx);
+    });
+    workspace_click(&handle, &mut visual, |ws, cx| ws.save_active(false, cx));
+    assert!(root.read_with(cx, |ws, _| {
+        ws.saving
+            .waiting_saves
+            .iter()
+            .any(|save| save.continuation == super::SaveContinuation::CloseTab)
+    }));
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    let renamed = games.join("renamed.pgn");
+    let original = harness.fs.bytes(&alpha).expect("original bytes");
+    harness.fs.remove(&alpha);
+    harness.fs.put_bytes(&renamed, &original);
+    while harness.jobs.pending() > 0 {
+        harness.jobs.run_one();
+        visual.run_until_parked();
+    }
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| ws.tabs.tab(tab_id).is_none()));
+    assert_ne!(
+        harness.fs.bytes(&renamed).expect("saved new path"),
+        PGN_GAME.as_bytes()
+    );
+    assert!(harness.fs.bytes(&alpha).is_none());
+}

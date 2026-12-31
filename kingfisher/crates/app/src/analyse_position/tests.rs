@@ -2972,6 +2972,40 @@ async fn launch_faults_become_failed_with_their_reason() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn shutdown_resolves_after_an_actor_panics() {
+    let state = Arc::new(FakeState::default());
+    state.set_script(
+        "p",
+        FakeScript {
+            panic_launch: true,
+            ..FakeScript::default()
+        },
+    );
+    let analysis = analysis_with(&state, vec![config("p")], start_position());
+    analysis.set_engine_enabled(&id("p"), true).unwrap();
+    wait_snapshot(&analysis, |snapshot| {
+        snapshot
+            .engine(&id("p"))
+            .is_some_and(|engine| engine.enabled)
+    })
+    .await;
+    advance(100).await;
+    wait_engine_status(
+        &analysis,
+        "p",
+        EngineStatus::Failed(EngineError::Crashed {
+            stderr: Vec::new(),
+            stdout: Vec::new(),
+        }),
+    )
+    .await;
+    let mut stopped = Box::pin(analysis.shutdown());
+    assert!(stopped.as_mut().now_or_never().is_some());
+    assert_eq!(analysis.shared.actor_count(), 0);
+    assert_no_live(&state);
+}
+
+#[tokio::test(start_paused = true)]
 async fn actor_panic_becomes_failed_crashed() {
     let state = Arc::new(FakeState::default());
     state.set_script(
