@@ -113,8 +113,17 @@ impl SaveState {
     }
 
     pub(super) fn queue_waiting(&mut self, save: WaitingSave) {
-        self.waiting_saves
-            .retain(|other| other.tab_id != save.tab_id);
+        if let Some(index) = self
+            .waiting_saves
+            .iter()
+            .position(|other| other.tab_id == save.tab_id)
+        {
+            if let Some(existing) = self.waiting_saves.remove(index) {
+                self.waiting_saves
+                    .insert(index, merge_waiting(existing, save));
+            }
+            return;
+        }
         self.waiting_saves.push_back(save);
     }
 
@@ -158,6 +167,44 @@ impl SaveState {
         if let Some(auto) = self.auto_savers.get_mut(&tab_id) {
             auto.resume();
         }
+    }
+}
+
+fn continuation_strength(continuation: SaveContinuation) -> u8 {
+    match continuation {
+        SaveContinuation::Auto => 0,
+        SaveContinuation::Manual => 1,
+        SaveContinuation::CloseTab => 2,
+        SaveContinuation::QuitSave => 3,
+    }
+}
+
+fn merge_waiting(existing: WaitingSave, incoming: WaitingSave) -> WaitingSave {
+    let existing_strength = continuation_strength(existing.continuation);
+    let incoming_strength = continuation_strength(incoming.continuation);
+    let continuation = if incoming_strength > existing_strength {
+        incoming.continuation
+    } else {
+        existing.continuation
+    };
+    let kind = match (existing.kind, incoming.kind) {
+        (WaitingSaveKind::Request(request), WaitingSaveKind::InPlace) => {
+            WaitingSaveKind::Request(request)
+        }
+        (WaitingSaveKind::InPlace, kind) => kind,
+        (WaitingSaveKind::Request(request), WaitingSaveKind::Request(_))
+            if existing_strength > incoming_strength =>
+        {
+            WaitingSaveKind::Request(request)
+        }
+        (WaitingSaveKind::Request(_), WaitingSaveKind::Request(request)) => {
+            WaitingSaveKind::Request(request)
+        }
+    };
+    WaitingSave {
+        tab_id: existing.tab_id,
+        continuation,
+        kind,
     }
 }
 
@@ -358,5 +405,95 @@ mod tests {
         fresh.restore(snapshot, Vec::new());
         assert_eq!(fresh.entries.len(), 0);
         assert_eq!(fresh.recent.paths().len(), 2);
+    }
+
+    fn waiting_save(
+        tab_id: TabId,
+        continuation: super::super::SaveContinuation,
+        kind: WaitingSaveKind,
+    ) -> WaitingSave {
+        WaitingSave {
+            tab_id,
+            continuation,
+            kind,
+        }
+    }
+
+    #[test]
+    fn queued_saves_keep_the_stronger_continuation_for_the_same_tab() {
+        let id = tab_id();
+        let mut state = SaveState::new();
+        state.queue_waiting(waiting_save(
+            id,
+            super::super::SaveContinuation::Manual,
+            WaitingSaveKind::InPlace,
+        ));
+        state.queue_waiting(waiting_save(
+            id,
+            super::super::SaveContinuation::Auto,
+            WaitingSaveKind::InPlace,
+        ));
+        let waiting = state.take_waiting_saves();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].tab_id, id);
+        assert_eq!(
+            waiting[0].continuation,
+            super::super::SaveContinuation::Manual
+        );
+        state.queue_waiting(waiting_save(
+            id,
+            super::super::SaveContinuation::CloseTab,
+            WaitingSaveKind::InPlace,
+        ));
+        state.queue_waiting(waiting_save(
+            id,
+            super::super::SaveContinuation::Manual,
+            WaitingSaveKind::InPlace,
+        ));
+        state.queue_waiting(waiting_save(
+            id,
+            super::super::SaveContinuation::QuitSave,
+            WaitingSaveKind::InPlace,
+        ));
+        let waiting = state.take_waiting_saves();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(
+            waiting[0].continuation,
+            super::super::SaveContinuation::QuitSave
+        );
+        assert!(matches!(waiting[0].kind, WaitingSaveKind::InPlace));
+    }
+
+    #[test]
+    fn queued_saves_keep_an_explicit_save_as_over_a_later_in_place_save() {
+        let id = tab_id();
+        let request = SaveRequest::save_as(
+            PathBuf::from("/other.pgn"),
+            "1. e4 *".to_owned(),
+            kingfisher_domain::edit_tree::Revision::from(0),
+        );
+        let mut state = SaveState::new();
+        state.queue_waiting(waiting_save(
+            id,
+            super::super::SaveContinuation::CloseTab,
+            WaitingSaveKind::Request(request),
+        ));
+        state.queue_waiting(waiting_save(
+            id,
+            super::super::SaveContinuation::QuitSave,
+            WaitingSaveKind::InPlace,
+        ));
+        let waiting = state.take_waiting_saves();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(
+            waiting[0].continuation,
+            super::super::SaveContinuation::QuitSave
+        );
+        match &waiting[0].kind {
+            WaitingSaveKind::Request(request) => {
+                assert_eq!(request.path(), Path::new("/other.pgn"));
+            }
+            WaitingSaveKind::InPlace => panic!("explicit save-as was replaced"),
+        }
     }
 }
