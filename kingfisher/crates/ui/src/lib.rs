@@ -38,3 +38,4 @@ pub mod set_up_position;
 pub mod show_settings;
 pub mod solve_puzzles;
 pub mod translate_text;
+pub mod write_moves;

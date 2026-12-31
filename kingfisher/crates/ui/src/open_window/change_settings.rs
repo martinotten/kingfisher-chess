@@ -14,17 +14,33 @@ use super::{Page, Services, Workspace};
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::browse_files::FolderChange;
 use crate::draw_board::{BoardChange, BoardDisplay};
+use crate::enter_move::MoveEntry;
 use crate::play_sound::SoundChange;
 use crate::show_settings::{SettingChange, SettingValues, ShowSettingsView, collect_sections};
 use crate::translate_text::{Language, LanguageSetting, tr};
+use crate::write_moves::PieceNames;
 use kingfisher_app::practice_openings::PracticeSettings;
 
 const THEME_KEY: &str = "apply_theme";
 const LANGUAGE_KEY: &str = "translate_text.language";
 const BOARD_KEY: &str = "draw_board";
+const ENTRY_KEY: &str = "enter_move";
+const NAMES_KEY: &str = "write_moves";
 const SOUND_KEY: &str = "play_sound";
 
 type SettingName = fn(Language) -> &'static str;
+
+/// What the person reads when stored settings were unusable, in the order they are loaded.
+const SETTING_NAMES: [SettingName; 8] = [
+    |language| tr!(language, "store.name.appearance"),
+    |language| tr!(language, "store.name.language"),
+    |language| tr!(language, "store.name.board"),
+    |language| tr!(language, "store.name.sound"),
+    |language| tr!(language, "store.name.practice_settings"),
+    |language| tr!(language, "store.name.network"),
+    |language| tr!(language, "store.name.online_settings"),
+    |language| tr!(language, "store.name.files"),
+];
 
 /// The settings page and the values no other flow of the window holds.
 pub(super) struct SettingsState {
@@ -32,6 +48,8 @@ pub(super) struct SettingsState {
     theme: ThemeSettings,
     language: LanguageSetting,
     board: BoardDisplay,
+    entry: MoveEntry,
+    names: PieceNames,
     sound: PlaySound,
     /// Names of the settings that could not be read.
     replaced: Vec<SettingName>,
@@ -44,6 +62,8 @@ impl SettingsState {
         let (theme, theme_replaced) = ThemeSettings::load(choices);
         let (language, language_replaced) = LanguageSetting::load(choices);
         let (board, board_replaced) = BoardDisplay::load(choices);
+        let (entry, entry_replaced) = MoveEntry::load(choices);
+        let (names, names_replaced) = PieceNames::load(choices);
         let (sound, sound_replaced) = PlaySound::load(choices);
         let (_, practice_replaced) = PracticeSettings::load(choices);
         let (_, network_replaced) = NetworkPermission::load(choices);
@@ -52,34 +72,27 @@ impl SettingsState {
         language.apply(cx);
         show_theme(theme, cx);
         board.apply(cx);
-        let names: [(bool, SettingName); 8] = [
-            (theme_replaced, |language| {
-                tr!(language, "store.name.appearance")
-            }),
-            (language_replaced, |language| {
-                tr!(language, "store.name.language")
-            }),
-            (board_replaced, |language| tr!(language, "store.name.board")),
-            (sound_replaced, |language| tr!(language, "store.name.sound")),
-            (practice_replaced, |language| {
-                tr!(language, "store.name.practice_settings")
-            }),
-            (network_replaced, |language| {
-                tr!(language, "store.name.network")
-            }),
-            (online_replaced, |language| {
-                tr!(language, "store.name.online_settings")
-            }),
-            (folder_replaced, |language| {
-                tr!(language, "store.name.files")
-            }),
+        entry.apply(cx);
+        names.apply(cx);
+        let replaced: [bool; SETTING_NAMES.len()] = [
+            theme_replaced,
+            language_replaced,
+            board_replaced || entry_replaced || names_replaced,
+            sound_replaced,
+            practice_replaced,
+            network_replaced,
+            online_replaced,
+            folder_replaced,
         ];
-        let replaced = names.into_iter().filter(|(replaced, _)| *replaced);
+        let replaced = replaced.into_iter().zip(SETTING_NAMES);
+        let replaced = replaced.filter(|(replaced, _)| *replaced);
         Self {
             view: cx.new(ShowSettingsView::new),
             theme,
             language,
             board,
+            entry,
+            names,
             sound,
             replaced: replaced.map(|(_, name)| name).collect(),
         }
@@ -131,6 +144,8 @@ impl Workspace {
             theme: self.settings.theme,
             language: self.settings.language,
             board: self.settings.board,
+            entry: self.settings.entry,
+            names: self.settings.names,
             folder: self.files.root(),
             auto_save: self.saving.auto_save_setting,
             network: self.services.engines.permission.enabled(),
@@ -169,6 +184,17 @@ impl Workspace {
                 self.settings.board = board;
                 board.apply(cx);
                 self.save_setting_in_order(BOARD_KEY, move |store| board.save(store), cx);
+            }
+            SettingChange::Entry(change) => {
+                let entry = self.settings.entry.changed(change);
+                self.settings.entry = entry;
+                entry.apply(cx);
+                self.save_setting_in_order(ENTRY_KEY, move |store| entry.save(store), cx);
+            }
+            SettingChange::PieceNames(names) => {
+                self.settings.names = names;
+                names.apply(cx);
+                self.save_setting_in_order(NAMES_KEY, move |store| names.save(store), cx);
             }
             SettingChange::Folder(FolderChange::Choose) => self.choose_files_folder(cx),
             SettingChange::Folder(FolderChange::Reset) => self.reset_files_folder(cx),

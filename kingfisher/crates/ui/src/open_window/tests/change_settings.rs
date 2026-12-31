@@ -184,3 +184,89 @@ async fn a_newer_version_is_looked_for_only_on_request(cx: &mut TestAppContext) 
     click(&mut visual, &harness, check);
     assert_eq!(visual.opened_url().as_deref(), Some(RELEASE_PAGE));
 }
+
+#[gpui::test]
+async fn pieces_entry_and_notation_change_at_once_and_after_a_restart(cx: &mut TestAppContext) {
+    use crate::draw_board::{PieceSet, SlideSpeed};
+    use crate::enter_move::{EntryMethod, MoveEntry};
+    use crate::write_moves::PieceNames;
+
+    let harness = Harness::new();
+    let (_, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    visual.simulate_keystrokes("ctrl-,");
+    draw(&mut visual);
+    click_debug(&mut visual, "settings-section-board");
+    for choice in [
+        "settings-pieces-merida",
+        "settings-slide-off",
+        "settings-entry-method-drag",
+        "settings-piece-names-figures",
+    ] {
+        draw(&mut visual);
+        click_debug(&mut visual, choice);
+        settle(&mut visual, &harness);
+    }
+    let in_use = |visual: &mut VisualTestContext| {
+        visual.update(|_, cx| {
+            let board = crate::draw_board::BoardDisplay::current(cx);
+            let entry = MoveEntry::current(cx).method;
+            (board.pieces, board.slide, entry, PieceNames::current(cx))
+        })
+    };
+    let chosen = (
+        PieceSet::Merida,
+        SlideSpeed::Off,
+        EntryMethod::Drag,
+        PieceNames::Figures,
+    );
+    assert_eq!(in_use(&mut visual), chosen);
+    visual.update(|_, cx| {
+        crate::draw_board::BoardDisplay::default().apply(cx);
+        MoveEntry::default().apply(cx);
+        PieceNames::default().apply(cx);
+    });
+    let harness = harness.restarted();
+    let (_, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    assert_eq!(in_use(&mut visual), chosen);
+}
+
+#[gpui::test]
+async fn an_unreadable_setting_is_reported_by_its_own_name(cx: &mut TestAppContext) {
+    use crate::draw_board::PIECES_KEY;
+    use crate::enter_move::METHOD_KEY;
+    use crate::write_moves::PIECE_NAMES_KEY;
+
+    let named = [
+        ("apply_theme.mode", "store.name.appearance"),
+        ("translate_text.language", "store.name.language"),
+        (PIECES_KEY, "store.name.board"),
+        (METHOD_KEY, "store.name.board"),
+        (PIECE_NAMES_KEY, "store.name.board"),
+        ("play_sound.volume", "store.name.sound"),
+    ];
+    let texts: serde_json::Value =
+        serde_json::from_str(include_str!("../../translate_text/en.json")).expect("texts");
+    for (key, name) in named {
+        let harness = Harness::new();
+        harness
+            .choices
+            .write(key, "{\"broken\":1}")
+            .expect("written");
+        let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+        settle(&mut visual, &harness);
+        let problems = workspace_click(&handle, &mut visual, |workspace, _| {
+            let problems = workspace.problems.iter();
+            problems
+                .map(|problem| problem.message.clone())
+                .collect::<Vec<_>>()
+        });
+        let name = texts
+            .get(name)
+            .and_then(|name| name.as_str())
+            .expect("name");
+        assert_eq!(problems.len(), 1, "{key}: {problems:?}");
+        assert!(problems[0].contains(name), "{key}: {problems:?}");
+    }
+}

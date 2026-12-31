@@ -4,6 +4,7 @@ use shakmaty::{Move, Position, Role, Square};
 
 use super::read_legal_moves::{matches_squares, promotion_roles};
 use super::resolve_intent::{Intent, Modifiers, MoveMachine, PointerButton, PromotionChoice};
+use super::store_entry::EntryMethod;
 use crate::draw_board::ShapeColor;
 
 pub(super) enum PlayOutcome {
@@ -54,11 +55,15 @@ impl MoveMachine {
             return self.left_on_second_square(selected, square);
         }
         if self.can_select(square) {
-            self.selected = Some(square);
-            self.pressed = Some(square);
-            self.dragging = false;
+            self.take_up(square);
         }
         None
+    }
+
+    fn take_up(&mut self, square: Square) {
+        self.selected = Some(square);
+        self.pressed = (self.entry.method != EntryMethod::Click).then_some(square);
+        self.dragging = false;
     }
 
     fn left_on_second_square(&mut self, selected: Square, square: Square) -> Option<Intent> {
@@ -70,9 +75,7 @@ impl MoveMachine {
             PlayOutcome::Promotion => None,
             PlayOutcome::Unmatched => {
                 if self.can_select(square) {
-                    self.selected = Some(square);
-                    self.pressed = Some(square);
-                    self.dragging = false;
+                    self.take_up(square);
                     None
                 } else {
                     self.clear_selection();
@@ -108,6 +111,9 @@ impl MoveMachine {
             return None;
         };
         if to == from {
+            if self.entry.method == EntryMethod::Drag {
+                self.clear_selection();
+            }
             return None;
         }
         match self.attempt_play(from, to) {
@@ -146,6 +152,15 @@ impl MoveMachine {
         {
             self.clear_selection();
             return PlayOutcome::Intent(Intent::Move(chosen));
+        }
+        if self.entry.promote_to_queen {
+            let queen = matches
+                .into_iter()
+                .find(|chosen| chosen.promotion() == Some(Role::Queen));
+            self.clear_selection();
+            return queen.map_or(PlayOutcome::Unmatched, |queen| {
+                PlayOutcome::Intent(Intent::Move(queen))
+            });
         }
         let selected = roles.first().copied().unwrap_or(Role::Queen);
         self.promotion = Some(PromotionChoice {

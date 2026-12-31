@@ -11,6 +11,7 @@ use super::build_notation_rows::{MoveCell, NotationRow, RowKind};
 use super::{ContextMenuRequest, EditGameView};
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr, tr_args};
+use crate::write_moves::shown_move;
 
 /// Fixed height of every move-list row.
 pub(crate) const ROW_HEIGHT: f32 = 28.0;
@@ -182,7 +183,15 @@ impl EditGameView {
             Color::White => button.flex_none().w(px(80.0)),
             Color::Black => button.flex_1().min_w(px(0.0)),
         };
-        cell_content(button, CellContent { cell, selected }, theme)
+        cell_content(
+            button,
+            CellContent {
+                cell,
+                selected,
+                text: shown_move(&cell.san, cx),
+            },
+            theme,
+        )
     }
 
     fn move_number_cell(
@@ -262,10 +271,10 @@ impl EditGameView {
     }
 }
 
-#[derive(Clone, Copy)]
 struct CellContent<'a> {
     cell: &'a MoveCell,
     selected: bool,
+    text: String,
 }
 
 fn cell_content(
@@ -283,7 +292,7 @@ fn cell_content(
             .flex_none()
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(foreground)
-            .child(content.cell.san.clone()),
+            .child(content.text),
     );
     let glyphs = glyph_text(&content.cell.glyphs);
     if glyphs.is_empty() {

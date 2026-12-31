@@ -3,12 +3,16 @@
 use gpui::{App, Global};
 use kingfisher_app::remember_choice::{Choice as Stored, ChoiceStore, StoreError};
 
-use super::Coordinates;
+use super::{Coordinates, PieceSet, SlideSpeed};
 use crate::describe_settings::{Choice, Control, Row};
 use crate::translate_text::{Language, tr};
 
 /// Key of the coordinate label mode.
 pub const COORDINATES_KEY: &str = "draw_board.coordinates";
+/// Key of the piece set.
+pub const PIECES_KEY: &str = "draw_board.pieces";
+/// Key of the speed of sliding pieces.
+pub const SLIDE_KEY: &str = "draw_board.slide";
 /// Key of the legal destination marker switch.
 pub const LEGAL_MOVES_KEY: &str = "draw_board.legal_moves";
 /// Key of the last-move highlight switch.
@@ -21,6 +25,10 @@ pub const EVALUATION_KEY: &str = "draw_board.evaluation";
 /// How much of a board's move guidance is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoardDisplay {
+    /// How the pieces look.
+    pub pieces: PieceSet,
+    /// How fast pieces slide to their new square.
+    pub slide: SlideSpeed,
     /// Coordinate label mode.
     pub coordinates: Coordinates,
     /// Show legal destination dots and rings.
@@ -36,6 +44,8 @@ pub struct BoardDisplay {
 impl Default for BoardDisplay {
     fn default() -> Self {
         Self {
+            pieces: PieceSet::Cburnett,
+            slide: SlideSpeed::Normal,
             coordinates: Coordinates::Inside,
             legal_moves: true,
             last_move: true,
@@ -50,6 +60,10 @@ impl Global for BoardDisplay {}
 /// One change of what a board shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoardChange {
+    /// How the pieces look.
+    Pieces(PieceSet),
+    /// How fast pieces slide.
+    Slide(SlideSpeed),
     /// Where files and ranks are labelled.
     Coordinates(Coordinates),
     /// Dots on the squares a selected piece can reach.
@@ -79,6 +93,8 @@ impl BoardDisplay {
     ///
     /// The flag reports whether an invalid stored value was replaced.
     pub fn load(store: &dyn ChoiceStore) -> (Self, bool) {
+        let (pieces, pieces_replaced) = Stored::new(PIECES_KEY, |_: &PieceSet| true).read(store);
+        let (slide, slide_replaced) = Stored::new(SLIDE_KEY, |_: &SlideSpeed| true).read(store);
         let (coordinates, coordinates_replaced) =
             Stored::new(COORDINATES_KEY, |_: &Coordinates| true).read(store);
         let (legal_moves, legal_replaced) = shown(LEGAL_MOVES_KEY, store);
@@ -87,13 +103,17 @@ impl BoardDisplay {
         let (evaluation, evaluation_replaced) = shown(EVALUATION_KEY, store);
         (
             Self {
+                pieces,
+                slide,
                 coordinates,
                 legal_moves,
                 last_move,
                 arrows,
                 evaluation,
             },
-            coordinates_replaced
+            pieces_replaced
+                || slide_replaced
+                || coordinates_replaced
                 || legal_replaced
                 || last_replaced
                 || arrows_replaced
@@ -107,6 +127,8 @@ impl BoardDisplay {
     ///
     /// Returns the first store error.
     pub fn save(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        Stored::new(PIECES_KEY, |_: &PieceSet| true).write(store, &self.pieces)?;
+        Stored::new(SLIDE_KEY, |_: &SlideSpeed| true).write(store, &self.slide)?;
         Stored::new(COORDINATES_KEY, |_: &Coordinates| true).write(store, &self.coordinates)?;
         save_shown(LEGAL_MOVES_KEY, store, self.legal_moves)?;
         save_shown(LAST_MOVE_KEY, store, self.last_move)?;
@@ -128,6 +150,8 @@ impl BoardDisplay {
     #[must_use]
     pub fn changed(mut self, change: BoardChange) -> Self {
         match change {
+            BoardChange::Pieces(pieces) => self.pieces = pieces,
+            BoardChange::Slide(slide) => self.slide = slide,
             BoardChange::Coordinates(coordinates) => self.coordinates = coordinates,
             BoardChange::LegalMoves(on) => self.legal_moves = on,
             BoardChange::LastMove(on) => self.last_move = on,
@@ -145,6 +169,18 @@ impl BoardDisplay {
             change: change(!on),
         };
         vec![
+            Row::new(
+                "pieces",
+                tr!(language, "settings.pieces"),
+                tr!(language, "settings.pieces.description"),
+                self.piece_choices(),
+            ),
+            Row::new(
+                "slide",
+                tr!(language, "settings.slide"),
+                tr!(language, "settings.slide.description"),
+                self.slide_choices(language),
+            ),
             Row::new(
                 "coordinates",
                 tr!(language, "settings.coordinates"),
@@ -176,6 +212,42 @@ impl BoardDisplay {
                 toggle(self.evaluation, BoardChange::Evaluation),
             ),
         ]
+    }
+
+    fn piece_choices(&self) -> Control<BoardChange> {
+        Control::Choices(Vec::from(PieceSet::ALL.map(|set| Choice {
+            id: set.id(),
+            label: set.name(),
+            selected: self.pieces == set,
+            change: BoardChange::Pieces(set),
+        })))
+    }
+
+    fn slide_choices(&self, language: Language) -> Control<BoardChange> {
+        let choices = [
+            ("off", tr!(language, "settings.slide.off"), SlideSpeed::Off),
+            (
+                "fast",
+                tr!(language, "settings.slide.fast"),
+                SlideSpeed::Fast,
+            ),
+            (
+                "normal",
+                tr!(language, "settings.slide.normal"),
+                SlideSpeed::Normal,
+            ),
+            (
+                "slow",
+                tr!(language, "settings.slide.slow"),
+                SlideSpeed::Slow,
+            ),
+        ];
+        Control::Choices(Vec::from(choices.map(|(id, label, slide)| Choice {
+            id,
+            label,
+            selected: self.slide == slide,
+            change: BoardChange::Slide(slide),
+        })))
     }
 
     fn coordinate_choices(&self, language: Language) -> Control<BoardChange> {
@@ -218,6 +290,8 @@ mod tests {
         assert!(!replaced);
         assert_eq!(loaded, BoardDisplay::default());
         let custom = BoardDisplay {
+            pieces: PieceSet::Merida,
+            slide: SlideSpeed::Slow,
             coordinates: Coordinates::Outside,
             legal_moves: false,
             last_move: false,
@@ -225,11 +299,18 @@ mod tests {
             evaluation: false,
         };
         custom.save(&store).unwrap();
-        assert_eq!(store.read(COORDINATES_KEY).as_deref(), Some("\"outside\""));
-        assert_eq!(store.read(LEGAL_MOVES_KEY).as_deref(), Some("false"));
-        assert_eq!(store.read(LAST_MOVE_KEY).as_deref(), Some("false"));
-        assert_eq!(store.read(ARROWS_KEY).as_deref(), Some("false"));
-        assert_eq!(store.read(EVALUATION_KEY).as_deref(), Some("false"));
+        let stored = [
+            (PIECES_KEY, "\"merida\""),
+            (SLIDE_KEY, "\"slow\""),
+            (COORDINATES_KEY, "\"outside\""),
+            (LEGAL_MOVES_KEY, "false"),
+            (LAST_MOVE_KEY, "false"),
+            (ARROWS_KEY, "false"),
+            (EVALUATION_KEY, "false"),
+        ];
+        for (key, value) in stored {
+            assert_eq!(store.read(key).as_deref(), Some(value), "{key}");
+        }
         let (loaded, replaced) = BoardDisplay::load(&store);
         assert!(!replaced);
         assert_eq!(loaded, custom);
@@ -242,6 +323,11 @@ mod tests {
         let (loaded, replaced) = BoardDisplay::load(&store);
         assert!(replaced);
         assert_eq!(loaded.coordinates, Coordinates::Inside);
+        for key in [PIECES_KEY, SLIDE_KEY] {
+            let store = MemoryStore::new();
+            store.write(key, "\"unknown\"").unwrap();
+            assert_eq!(BoardDisplay::load(&store), (BoardDisplay::default(), true));
+        }
         let store = MemoryStore::new();
         store.write(LEGAL_MOVES_KEY, "\"yes\"").unwrap();
         let (loaded, replaced) = BoardDisplay::load(&store);
@@ -254,6 +340,8 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(BoardDisplay::current(cx), BoardDisplay::default());
             let custom = BoardDisplay {
+                pieces: PieceSet::Letter,
+                slide: SlideSpeed::Off,
                 coordinates: Coordinates::Off,
                 legal_moves: false,
                 last_move: false,

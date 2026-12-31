@@ -38,7 +38,7 @@ use kingfisher_app::edit_game::EditedGame;
 use kingfisher_domain::edit_tree::EditError;
 use kingfisher_domain::game_tree::NodeId;
 
-use self::apply_intents::request_intent;
+use self::apply_intents::{request_intent, request_step};
 use self::apply_shapes::board_shapes;
 use self::build_notation_rows::NotationRow;
 use self::enter_tags::TagFields;
@@ -120,10 +120,10 @@ impl EditGameView {
             .unwrap_or_default();
         let weak = cx.weak_entity();
         let board = cx.new(|cx| {
-            let view = EnterMoveView::new(cx, &initial_position);
-            view.on_intent(move |intent, window, cx| {
-                request_intent(&weak, *intent, window, cx);
-            })
+            let turned = weak.clone();
+            EnterMoveView::new(cx, &initial_position)
+                .on_intent(move |intent, window, cx| request_intent(&weak, *intent, window, cx))
+                .on_wheel(move |step, window, cx| request_step(&turned, step, window, cx))
         });
         let mut view = Self {
             access,

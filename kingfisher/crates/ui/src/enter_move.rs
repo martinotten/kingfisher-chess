@@ -13,6 +13,9 @@ mod render_move_panels;
 mod resolve_intent;
 mod resolve_keyboard;
 mod resolve_pointer;
+mod slide_pieces;
+mod store_entry;
+mod turn_wheel;
 
 pub use describe_square::{describe_square, square_name};
 pub use read_board_state::BoardState;
@@ -21,6 +24,8 @@ pub use resolve_intent::{
     EntryValidation, Intent, KeyInput, KeyResult, Modifiers, MoveInput, MoveMachine, PointerButton,
     Premove, PromotionChoice, ShapePreview,
 };
+pub use store_entry::{EntryChange, EntryMethod, METHOD_KEY, MoveEntry, QUEEN_KEY, WHEEL_KEY};
+pub use turn_wheel::WheelStep;
 
 #[cfg(test)]
 mod tests;

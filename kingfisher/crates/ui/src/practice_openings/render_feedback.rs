@@ -9,6 +9,7 @@ use shakmaty::{Position, Role as PieceRole};
 use super::{square_name, totals_items};
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr, tr_args};
+use crate::write_moves::PieceNames;
 
 pub(super) fn empty_panel(language: Language, theme: Theme) -> Vec<gpui::AnyElement> {
     vec![
@@ -77,8 +78,13 @@ fn chip(label: &'static str, value: String, theme: Theme) -> Stateful<Div> {
         )
 }
 
-pub(super) fn position_context(language: Language, card: &CardView, theme: Theme) -> Stateful<Div> {
-    let line = line_text(language, &card.line);
+pub(super) fn position_context(
+    language: Language,
+    names: PieceNames,
+    card: &CardView,
+    theme: Theme,
+) -> Stateful<Div> {
+    let line = line_text(language, names, &card.line);
     let line_label = if card.line.is_empty() {
         line
     } else {
@@ -94,7 +100,7 @@ pub(super) fn position_context(language: Language, card: &CardView, theme: Theme
         .child(line_label)
 }
 
-pub(super) fn line_text(language: Language, line: &[String]) -> String {
+pub(super) fn line_text(language: Language, names: PieceNames, line: &[String]) -> String {
     if line.is_empty() {
         return tr!(language, "practice.line.empty").to_owned();
     }
@@ -108,7 +114,7 @@ pub(super) fn line_text(language: Language, line: &[String]) -> String {
         } else {
             text.push(' ');
         }
-        text.push_str(san);
+        text.push_str(&names.write(san));
     }
     text
 }
@@ -252,12 +258,11 @@ fn feedback_text(language: Language, feedback: &PracticeFeedback) -> FeedbackTex
 
 pub(super) fn hint_box(
     language: Language,
-    hint: &Hint,
+    detail: String,
     level: Option<HintLevel>,
     theme: Theme,
 ) -> Stateful<Div> {
     let level_text = hint_level_text(language, level);
-    let detail = hint_detail(language, hint);
     div()
         .id("practice-hint")
         .debug_selector(|| "practice-hint".to_owned())
@@ -301,7 +306,7 @@ fn hint_level_text(language: Language, level: Option<HintLevel>) -> String {
     )
 }
 
-fn hint_detail(language: Language, hint: &Hint) -> String {
+pub(super) fn hint_detail(language: Language, names: PieceNames, hint: &Hint) -> String {
     match hint {
         Hint::Piece { roles } => {
             let names: Vec<&'static str> = roles
@@ -319,7 +324,7 @@ fn hint_detail(language: Language, hint: &Hint) -> String {
         Hint::Answer { moves } => {
             let moves = moves
                 .iter()
-                .map(|item| item.san.clone())
+                .map(|item| names.write(&item.san))
                 .collect::<Vec<_>>()
                 .join(", ");
             tr_args!(language, "practice.hint.answer", "moves" => moves)

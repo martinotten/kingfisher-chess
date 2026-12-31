@@ -8,6 +8,7 @@ use super::{ExploreOnlineEvent, ExploreOnlineView};
 use crate::apply_theme::{ListRow, Theme, apply_focus};
 use crate::navigate_rows::target_row;
 use crate::translate_text::{Language, tr};
+use crate::write_moves::PieceNames;
 
 fn player_text(player: &PositionPlayer) -> String {
     match player.rating {
@@ -17,7 +18,7 @@ fn player_text(player: &PositionPlayer) -> String {
 }
 
 /// One line about a game, for example `e4 · Nakamura (2816) – Carlsen (2839) · 0–1 · 2025`.
-fn game_text(game: &PositionGame) -> String {
+fn game_text(names: PieceNames, game: &PositionGame) -> String {
     let result = match game.winner {
         Some(Color::White) => "1–0",
         Some(Color::Black) => "0–1",
@@ -28,7 +29,7 @@ fn game_text(game: &PositionGame) -> String {
         player_text(&game.white),
         player_text(&game.black)
     );
-    let mut parts = vec![game.san.clone(), players, result.to_owned()];
+    let mut parts = vec![names.write(&game.san), players, result.to_owned()];
     parts.extend(game.year.map(|year| year.to_string()));
     parts.join(" · ")
 }
@@ -48,12 +49,17 @@ impl ExploreOnlineView {
         }
         let theme = Theme::current(cx);
         let title = tr!(language, "online.games.title");
+        let names = PieceNames::current(cx);
         let rows = self.games().iter().enumerate().map(|(index, game)| {
             let active = index == self.active_game;
-            ListRow::new(format!("online-game-{index}"), game_text(game), active)
-                .on_click(cx.listener(move |view, _, _, cx| view.open_game(index, cx)))
-                .render(cx)
-                .tab_stop(false)
+            ListRow::new(
+                format!("online-game-{index}"),
+                game_text(names, game),
+                active,
+            )
+            .on_click(cx.listener(move |view, _, _, cx| view.open_game(index, cx)))
+            .render(cx)
+            .tab_stop(false)
         });
         let rows: Vec<_> = rows.collect();
         let list = div()
@@ -133,13 +139,16 @@ mod tests {
             year: Some(2025),
         };
         assert_eq!(
-            game_text(&game),
+            game_text(PieceNames::Letters, &game),
             "e4 · Nakamura (2816) – Carlsen · 0–1 · 2025"
         );
         game.winner = Some(Color::White);
         game.year = None;
-        assert_eq!(game_text(&game), "e4 · Nakamura (2816) – Carlsen · 1–0");
+        assert_eq!(
+            game_text(PieceNames::Letters, &game),
+            "e4 · Nakamura (2816) – Carlsen · 1–0"
+        );
         game.winner = None;
-        assert!(game_text(&game).ends_with("½–½"));
+        assert!(game_text(PieceNames::Letters, &game).ends_with("½–½"));
     }
 }

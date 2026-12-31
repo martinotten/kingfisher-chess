@@ -7,6 +7,7 @@ use kingfisher_domain::rate_moves::MoveQuality;
 use super::{ReviewGameEvent, ReviewGameView};
 use crate::apply_theme::{ListRow, Theme};
 use crate::translate_text::{Language, tr, tr_args};
+use crate::write_moves::PieceNames;
 
 pub(super) const ROW_HEIGHT: f32 = 64.0;
 const MAX_VISIBLE_ROWS: usize = 4;
@@ -30,14 +31,15 @@ pub(super) fn move_text(index: usize, report: &MoveReport) -> String {
     }
 }
 
-fn row_label(language: Language, index: usize, report: &MoveReport) -> String {
-    let move_text = move_text(index, report);
+fn row_label(language: Language, names: PieceNames, index: usize, report: &MoveReport) -> String {
+    let move_text = names.write(&move_text(index, report));
     let quality = report
         .quality
         .map_or("", |quality| quality_label(language, quality));
     let better = report
         .best_move
-        .clone()
+        .as_deref()
+        .map(|san| names.write(san))
         .unwrap_or_else(|| tr!(language, "review.mistake.no_better").to_owned());
     tr_args!(
         language,
@@ -100,7 +102,7 @@ impl ReviewGameView {
             let move_index = *self.mistakes.get(row)?;
             let report_move = report.moves.get(move_index)?;
             Some((
-                row_label(language, move_index, report_move),
+                row_label(language, PieceNames::current(cx), move_index, report_move),
                 state.selected_node == report_move.node,
                 report_move.node,
             ))

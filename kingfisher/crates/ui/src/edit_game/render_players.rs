@@ -10,12 +10,13 @@ use shakmaty::{Chess, Color, Piece, Role as ChessRole};
 
 use super::{EditGameView, GameSnapshot};
 use crate::apply_theme::Theme;
-use crate::draw_board::piece_image;
+use crate::draw_board::{BoardDisplay, PieceSet, piece_image};
 use crate::translate_text::{Language, tr, tr_args};
 
 struct PlayerStyle {
     theme: Theme,
     language: Language,
+    pieces: PieceSet,
 }
 
 fn tag_value(tree: &GameTree, name: &str) -> Option<String> {
@@ -89,10 +90,13 @@ fn captured_div(
         .bg(theme.palette.board_light);
     for role in roles {
         pieces = pieces.child(
-            img(gpui::ImageSource::Image(piece_image(Piece {
-                color: opponent,
-                role,
-            })))
+            {
+                let piece = Piece {
+                    color: opponent,
+                    role,
+                };
+                img(gpui::ImageSource::Image(piece_image(style.pieces, piece)))
+            }
             .size(px(15.0)),
         );
     }
@@ -197,6 +201,7 @@ impl EditGameView {
         let style = PlayerStyle {
             theme: Theme::current(cx),
             language: Language::current(cx),
+            pieces: BoardDisplay::current(cx).pieces,
         };
         player_row(&snapshot.tree, snapshot.position(), color, &style)
     }

@@ -17,7 +17,9 @@ use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::draw_board::{Arrow, BoardGeometry, Circle, Coordinates, Orientation, ShapeColor};
 use crate::translate_text::Language;
 
+mod change_entry;
 mod enter_premoves;
+mod slide_pieces;
 
 fn sq(name: &str) -> Square {
     name.parse().expect("square")

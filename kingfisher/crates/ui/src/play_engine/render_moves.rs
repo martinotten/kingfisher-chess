@@ -9,6 +9,7 @@ use kingfisher_app::play_engine::{GameSnapshot, PlayScreen};
 use super::PlayEngineView;
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr, tr_args};
+use crate::write_moves::PieceNames;
 
 const MOVE_ROW_HEIGHT: f32 = 28.0;
 
@@ -83,7 +84,12 @@ impl PlayEngineView {
             return div().id("play-move-missing").into_any_element();
         };
         let current = index + 1 == self.move_rows.len();
-        move_row(row, index, current, MoveStyle { theme, language })
+        let style = MoveStyle {
+            names: PieceNames::current(cx),
+            theme,
+            language,
+        };
+        move_row(row, index, current, style)
     }
 }
 
@@ -115,6 +121,7 @@ fn row_label(row: &super::MoveRow, language: Language) -> String {
 
 #[derive(Clone, Copy)]
 struct MoveStyle {
+    names: PieceNames,
     theme: Theme,
     language: Language,
 }
@@ -208,7 +215,7 @@ fn move_row(row: &super::MoveRow, index: usize, current: bool, style: MoveStyle)
     if let Some(white) = &row.white {
         rendered = rendered.child(move_text_cell(
             format!("{debug_id}-white"),
-            white,
+            &style.names.write(white),
             Some(80.0),
             theme,
         ));
@@ -216,7 +223,7 @@ fn move_row(row: &super::MoveRow, index: usize, current: bool, style: MoveStyle)
     if let Some(black) = &row.black {
         rendered = rendered.child(move_text_cell(
             format!("{debug_id}-black"),
-            black,
+            &style.names.write(black),
             None,
             theme,
         ));

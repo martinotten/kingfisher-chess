@@ -4,11 +4,12 @@ use gpui::{Context, Div, Stateful, Window, div, prelude::*, px};
 use kingfisher_app::practice_openings::{CardView, PracticeFeedback, PracticeTraining};
 
 use super::render_feedback::{
-    card_prompt, empty_panel, feedback_box, hint_box, position_context, totals_chips,
+    card_prompt, empty_panel, feedback_box, hint_box, hint_detail, position_context, totals_chips,
 };
 use super::{CommandId, PracticeOpeningsView};
 use crate::apply_theme::{ButtonKind, Theme};
 use crate::translate_text::Language;
+use crate::write_moves::PieceNames;
 
 impl PracticeOpeningsView {
     pub(super) fn render_training(
@@ -110,11 +111,13 @@ impl PracticeOpeningsView {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let mut parts = vec![
-            position_context(language, card, theme).into_any_element(),
+            position_context(language, PieceNames::current(cx), card, theme).into_any_element(),
             card_prompt(language, card, theme).into_any_element(),
         ];
         if let Some(hint) = training.hint.as_ref() {
-            parts.push(hint_box(language, hint, training.hint_level, theme).into_any_element());
+            let detail = hint_detail(language, PieceNames::current(cx), hint);
+            let hint = hint_box(language, detail, training.hint_level, theme);
+            parts.push(hint.into_any_element());
         }
         let hint_button =
             self.render_action_button(CommandId::RevealHint, ButtonKind::Secondary, cx);

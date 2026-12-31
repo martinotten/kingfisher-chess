@@ -8,91 +8,16 @@ use gpui::{
 };
 use shakmaty::{Board as ChessBoard, Chess, Piece, Position, Square};
 
+use super::choose_pieces::PieceSet;
 use super::compute_geometry::{BoardGeometry, Coordinates, Orientation};
+use super::describe_shapes::{Arrow, Circle};
 use super::load_pieces::piece_image;
 use super::render_labels::render_coordinates;
 use super::render_scene::{Painter, Scene};
+use super::slide_pieces::Slides;
+use super::store_display::BoardDisplay;
 use crate::apply_theme::Theme;
 use crate::translate_text::Language;
-
-/// A colour kind for circles and arrows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShapeColor {
-    /// Green.
-    Green,
-    /// Red.
-    Red,
-    /// Yellow.
-    Yellow,
-    /// Blue.
-    Blue,
-    /// Engine arrow colour.
-    Engine,
-}
-
-/// A drawn circle on one square.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Circle {
-    /// The square carrying the circle.
-    pub square: Square,
-    /// The colour kind.
-    pub color: ShapeColor,
-}
-
-impl Circle {
-    /// Creates a circle on a square.
-    pub fn new(square: Square, color: ShapeColor) -> Self {
-        Self { square, color }
-    }
-}
-
-/// A drawn arrow between two squares.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Arrow {
-    /// Start square.
-    pub from: Square,
-    /// End square.
-    pub to: Square,
-    /// Colour kind.
-    pub color: ShapeColor,
-    /// Opacity from 0 to 1.
-    pub opacity: f32,
-    /// Shaft width in squares.
-    pub width: f32,
-}
-
-impl Arrow {
-    /// Creates an arrow with the default width and opacity.
-    pub fn new(from: Square, to: Square, color: ShapeColor) -> Self {
-        Self {
-            from,
-            to,
-            color,
-            opacity: 0.8,
-            width: 0.14,
-        }
-    }
-
-    /// Sets the opacity, clamped to 0..=1.
-    pub fn opacity(mut self, opacity: f32) -> Self {
-        self.opacity = if opacity.is_finite() {
-            opacity.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        self
-    }
-
-    /// Sets the shaft width in squares, clamped to 0.05..=0.5.
-    pub fn width(mut self, width: f32) -> Self {
-        self.width = if width.is_finite() {
-            width.clamp(0.05, 0.5)
-        } else {
-            0.14
-        };
-        self
-    }
-}
 
 /// A translucent piece shown while dragging.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -150,6 +75,7 @@ pub struct Board {
     circles: Rc<[Circle]>,
     arrows: Rc<[Arrow]>,
     ghost: Option<GhostPiece>,
+    slides: Option<Slides>,
     side: f32,
     label: Option<SharedString>,
 }
@@ -181,6 +107,7 @@ impl Board {
             circles: Rc::from([]),
             arrows: Rc::from([]),
             ghost: None,
+            slides: None,
             side: 480.0,
             label: None,
         }
@@ -258,6 +185,12 @@ impl Board {
         self
     }
 
+    /// Lets pieces slide to their square.
+    pub fn slides(mut self, slides: Option<Slides>) -> Self {
+        self.slides = slides;
+        self
+    }
+
     /// Overrides the accessible label.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
@@ -283,7 +216,7 @@ impl Board {
         }
     }
 
-    fn render_pieces(&self, geometry: BoardGeometry) -> Vec<gpui::AnyElement> {
+    fn render_pieces(&self, geometry: BoardGeometry, set: PieceSet) -> Vec<gpui::AnyElement> {
         let mut pieces = Vec::new();
         for square in Square::ALL {
             let Some(piece) = self.board.piece_at(square) else {
@@ -292,7 +225,7 @@ impl Board {
             let Some(rect) = geometry.square_rect(square) else {
                 continue;
             };
-            let image = piece_image(piece);
+            let image = piece_image(set, piece);
             let debug = format!("{}-piece-{}", self.id, square_name(square));
             let dimmed = self.dimmed == Some(square);
             let element = img(ImageSource::Image(image))
@@ -303,15 +236,18 @@ impl Board {
                 .top(px(rect.y))
                 .size(px(rect.width))
                 .when(dimmed, |element| element.opacity(0.35));
-            pieces.push(element.into_any_element());
+            pieces.push(match &self.slides {
+                Some(slides) => slides.animate(element, square, geometry),
+                None => element.into_any_element(),
+            });
         }
         pieces
     }
 
-    fn render_ghost(&self, geometry: BoardGeometry) -> Option<gpui::AnyElement> {
+    fn render_ghost(&self, geometry: BoardGeometry, set: PieceSet) -> Option<gpui::AnyElement> {
         let ghost = self.ghost?;
         let rect = geometry.square_rect(ghost.square)?;
-        let image = piece_image(ghost.piece);
+        let image = piece_image(set, ghost.piece);
         let debug = format!("{}-ghost", self.id);
         Some(
             img(ImageSource::Image(image))
@@ -376,8 +312,9 @@ impl Board {
         let background_canvas = board_canvas(geometry, theme, background_scene, false);
         let shape_canvas = board_canvas(geometry, theme, shape_scene, true);
         let labels = render_coordinates(&self.id, geometry, self.coordinates, &theme);
-        let pieces = self.render_pieces(geometry);
-        let ghost = self.render_ghost(geometry);
+        let set = BoardDisplay::current(cx).pieces;
+        let pieces = self.render_pieces(geometry, set);
+        let ghost = self.render_ghost(geometry, set);
         div()
             .id(self.id.clone())
             .debug_selector(move || debug_id)

@@ -7,6 +7,7 @@ use super::render_feedback::line_text;
 use super::{DIFFICULT_ROW_HEIGHT, GAP_ROW_HEIGHT, PracticeOpeningsEvent, PracticeOpeningsView};
 use crate::apply_theme::{ListRow, Theme};
 use crate::translate_text::{Language, format_integer, format_number, tr, tr_args};
+use crate::write_moves::PieceNames;
 
 const MAX_VISIBLE_ROWS_WIDE: usize = 4;
 const NARROW_LISTS_MIN_HEIGHT: f32 = 340.0;
@@ -82,7 +83,10 @@ impl PracticeOpeningsView {
         let language = Language::current(cx);
         let data = self.state.as_ref().and_then(|state| {
             let item = state.stats.difficult_lines.get(row)?;
-            Some((difficult_label(language, item), item.card.clone()))
+            Some((
+                difficult_label(language, PieceNames::current(cx), item),
+                item.card.clone(),
+            ))
         });
         let Some((label, position)) = data else {
             return div().id("practice-difficult-missing").into_any_element();
@@ -138,7 +142,10 @@ impl PracticeOpeningsView {
         let language = Language::current(cx);
         let data = self.state.as_ref().and_then(|state| {
             let gap = state.gaps.gaps.get(row)?;
-            Some((gap_label(language, gap), gap.position.clone()))
+            Some((
+                gap_label(language, PieceNames::current(cx), gap),
+                gap.position.clone(),
+            ))
         });
         let Some((label, position)) = data else {
             return div().id("practice-gap-missing").into_any_element();
@@ -152,8 +159,8 @@ impl PracticeOpeningsView {
     }
 }
 
-fn gap_label(language: Language, gap: &CoverageGap) -> String {
-    let line = line_text(language, &gap.line);
+fn gap_label(language: Language, names: PieceNames, gap: &CoverageGap) -> String {
+    let line = line_text(language, names, &gap.line);
     if let Some(games) = gap.games {
         tr_args!(
             language,
@@ -166,8 +173,8 @@ fn gap_label(language: Language, gap: &CoverageGap) -> String {
     }
 }
 
-fn difficult_label(language: Language, item: &DifficultLine) -> String {
-    let line = line_text(language, &item.line);
+fn difficult_label(language: Language, names: PieceNames, item: &DifficultLine) -> String {
+    let line = line_text(language, names, &item.line);
     let difficulty = format_number(language, item.difficulty, 1);
     tr_args!(
         language,

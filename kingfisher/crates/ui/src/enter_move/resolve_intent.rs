@@ -5,6 +5,7 @@ use shakmaty::{Chess, Move, Position, Square};
 use super::read_entry::validate;
 use super::read_legal_moves::{castle_king_destination, move_from};
 use super::read_premoves::premove_targets;
+use super::store_entry::MoveEntry;
 use crate::draw_board::{Orientation, ShapeColor};
 use crate::translate_text::Language;
 
@@ -19,6 +20,7 @@ pub struct MoveMachine {
     pub(super) legal_moves: Vec<Move>,
     pub(super) orientation: Orientation,
     pub(super) allow_premove: bool,
+    pub(super) entry: MoveEntry,
     pub(super) cursor: Square,
     pub(super) cursor_mode: bool,
     pub(super) read_only: bool,
@@ -40,6 +42,7 @@ impl MoveMachine {
             legal_moves: position.legal_moves().into_iter().collect(),
             orientation: Orientation::WhiteBottom,
             allow_premove: false,
+            entry: MoveEntry::default(),
             cursor: Square::A1,
             cursor_mode: false,
             read_only: false,
@@ -63,6 +66,12 @@ impl MoveMachine {
     /// Lets the side that is not to move enter its move in advance.
     pub fn with_premove(mut self, allow: bool) -> Self {
         self.allow_premove = allow;
+        self
+    }
+
+    /// Sets how the person enters moves.
+    pub fn with_entry(mut self, entry: MoveEntry) -> Self {
+        self.entry = entry;
         self
     }
 
@@ -197,6 +206,11 @@ impl MoveMachine {
     /// Enables or disables premove queueing.
     pub fn set_allow_premove(&mut self, allow: bool) {
         self.allow_premove = allow;
+    }
+
+    /// Changes how the person enters moves.
+    pub fn set_entry(&mut self, entry: MoveEntry) {
+        self.entry = entry;
     }
 
     /// Enables or disables read-only mode.

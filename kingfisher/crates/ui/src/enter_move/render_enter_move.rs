@@ -13,10 +13,14 @@ use shakmaty::Chess;
 use super::format_key_input::{key_from_event, map_modifiers};
 use super::read_board_state::BoardState;
 use super::resolve_intent::{Intent, KeyResult, MoveInput, MoveMachine, PointerButton};
+use super::slide_pieces::Sliding;
+use super::store_entry::MoveEntry;
+use super::turn_wheel::{WheelStep, WheelTravel};
 use crate::draw_board::{Arrow, BoardDisplay, Circle, Coordinates, Orientation};
 use crate::translate_text::{Language, tr};
 
 type IntentHandler = Rc<dyn Fn(&Intent, &mut Window, &mut App)>;
+type WheelHandler = Rc<dyn Fn(WheelStep, &mut Window, &mut App)>;
 
 /// An interactive board element that forwards input to [`MoveMachine`].
 pub struct EnterMoveView {
@@ -31,6 +35,9 @@ pub struct EnterMoveView {
     pub(super) pointer: Option<(f32, f32)>,
     pub(super) bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     on_intent: Option<IntentHandler>,
+    pub(super) on_wheel: Option<WheelHandler>,
+    pub(super) wheel: WheelTravel,
+    pub(super) sliding: Sliding,
 }
 
 impl EnterMoveView {
@@ -49,12 +56,24 @@ impl EnterMoveView {
             pointer: None,
             bounds: Rc::new(RefCell::new(None)),
             on_intent: None,
+            on_wheel: None,
+            wheel: WheelTravel::default(),
+            sliding: Sliding::default(),
         }
     }
 
     /// Sets the callback receiving each intent.
     pub fn on_intent(mut self, handler: impl Fn(&Intent, &mut Window, &mut App) + 'static) -> Self {
         self.on_intent = Some(Rc::new(handler));
+        self
+    }
+
+    /// Sets the callback that goes through the moves with the wheel.
+    pub fn on_wheel(
+        mut self,
+        handler: impl Fn(WheelStep, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_wheel = Some(Rc::new(handler));
         self
     }
 
@@ -84,6 +103,7 @@ impl EnterMoveView {
 
     /// Sets all board state in one call. A half-entered move survives as long as it can be finished.
     pub fn set_state(&mut self, state: BoardState, cx: &mut Context<Self>) {
+        self.slide_to(&state.position, cx);
         if state.read_only {
             self.machine.set_position(&state.position);
         } else if state.position != *self.machine.position() {
@@ -247,6 +267,7 @@ impl EnterMoveView {
         cx: &mut Context<Self>,
     ) {
         self.pointer = self.local_point(event.position);
+        self.sliding.dropped = self.machine.drag_target();
         let input = MoveInput::PointerUp {
             square: self.point_square(event.position),
         };
@@ -280,6 +301,7 @@ impl Render for EnterMoveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = Language::current(cx);
         self.coordinates = BoardDisplay::current(cx).coordinates;
+        self.machine.set_entry(MoveEntry::current(cx));
         let board = self.render_board(cx, window);
         let entry_area = self.render_entry_area(cx);
         let promotion = self.render_promotion(cx);

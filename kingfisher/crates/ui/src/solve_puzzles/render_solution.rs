@@ -5,6 +5,7 @@ use kingfisher_app::solve_puzzles::{HintStep, PuzzleBoardSnapshot, PuzzleOutcome
 
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr, tr_args};
+use crate::write_moves::PieceNames;
 
 fn solution_visible(board: &PuzzleBoardSnapshot) -> bool {
     matches!(
@@ -42,6 +43,7 @@ pub(super) fn solution_tokens(board: &PuzzleBoardSnapshot) -> Vec<SolutionToken>
 
 pub(super) fn solution_element(
     language: Language,
+    names: PieceNames,
     board: &PuzzleBoardSnapshot,
     theme: Theme,
 ) -> Option<Stateful<gpui::Div>> {
@@ -79,7 +81,7 @@ pub(super) fn solution_element(
                 } else {
                     gpui::FontWeight::NORMAL
                 })
-                .child(token.text),
+                .child(names.write(&token.text)),
         );
     }
     Some(line)

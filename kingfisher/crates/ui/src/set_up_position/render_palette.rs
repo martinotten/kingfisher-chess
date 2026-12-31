@@ -12,7 +12,7 @@ use super::translate_setup::{
     PALETTE, castle_label, en_passant_label, palette_label, piece_letter, side_label,
 };
 use crate::apply_theme::{Button, ButtonKind, Theme};
-use crate::draw_board::piece_image;
+use crate::draw_board::{BoardDisplay, PieceSet, piece_image};
 use crate::translate_text::{Language, tr};
 
 fn section_title(theme: Theme, slug: &'static str, title: &'static str) -> Stateful<gpui::Div> {
@@ -113,7 +113,11 @@ impl SetupPositionView {
             })
             .cursor_pointer()
             .hover(move |style| style.bg(theme.palette.panel_hover))
-            .child(palette_symbol(option, theme))
+            .child(palette_symbol(
+                option,
+                BoardDisplay::current(cx).pieces,
+                theme,
+            ))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, _event: &MouseDownEvent, window, cx| {
@@ -326,9 +330,9 @@ impl SetupPositionView {
     }
 }
 
-fn palette_symbol(option: Option<Piece>, theme: Theme) -> gpui::AnyElement {
+fn palette_symbol(option: Option<Piece>, set: PieceSet, theme: Theme) -> gpui::AnyElement {
     match option {
-        Some(piece) => img(ImageSource::Image(piece_image(piece)))
+        Some(piece) => img(ImageSource::Image(piece_image(set, piece)))
             .size(px(32.0))
             .into_any_element(),
         None => div()

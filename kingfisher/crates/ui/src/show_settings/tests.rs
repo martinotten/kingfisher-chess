@@ -12,6 +12,7 @@ use crate::apply_theme::{ThemeChange, ThemeMode, ThemeSettings, apply_theme};
 use crate::browse_files::FolderChange;
 use crate::describe_settings::Control;
 use crate::draw_board::{BoardChange, BoardDisplay, Coordinates};
+use crate::enter_move::MoveEntry;
 use crate::play_sound::SoundChange;
 use crate::translate_text::LanguageSetting;
 
@@ -26,6 +27,8 @@ fn sections(sound: &SoundSettings, cx: &App) -> Vec<Section<SettingChange>> {
         theme: ThemeSettings::default(),
         language: LanguageSetting::German,
         board: BoardDisplay::default(),
+        entry: MoveEntry::default(),
+        names: crate::write_moves::PieceNames::default(),
         folder: Path::new("/home/me/games"),
         auto_save: AutoSaveSetting { enabled: true },
         network: true,

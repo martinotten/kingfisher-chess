@@ -8,6 +8,7 @@ use super::{TablebaseEvent, TablebaseView};
 use crate::apply_theme::{Button, ButtonKind, ListRow, Theme, apply_focus};
 use crate::report_problem::{Problem, problem_box, request_problem};
 use crate::translate_text::{Language, tr, tr_args};
+use crate::write_moves::PieceNames;
 
 /// Rows that are visible at once; the rest scrolls.
 const LIST_HEIGHT: f32 = 200.0;
@@ -36,7 +37,7 @@ pub(super) fn verdict(language: Language, state: &TablebaseState) -> Option<Stri
     Some(mate.map_or_else(|| winner.to_owned(), |mate| format!("{winner} · {mate}")))
 }
 
-pub(super) fn move_text(language: Language, item: &TablebaseMove) -> String {
+pub(super) fn move_text(language: Language, names: PieceNames, item: &TablebaseMove) -> String {
     let outcome = match item.outcome() {
         Outcome::Win => tr!(language, "tablebase.move.wins"),
         Outcome::Draw => tr!(language, "tablebase.move.draws"),
@@ -48,7 +49,7 @@ pub(super) fn move_text(language: Language, item: &TablebaseMove) -> String {
         let plies = item.dtz?.unsigned_abs().to_string();
         Some(tr_args!(language, "tablebase.zeroing", "count" => plies))
     });
-    let mut parts = vec![item.san.clone(), outcome.to_owned()];
+    let mut parts = vec![names.write(&item.san), outcome.to_owned()];
     parts.extend(distance.filter(|_| decisive));
     parts.join(" · ")
 }
@@ -106,8 +107,9 @@ impl TablebaseView {
             return None;
         }
         let theme = Theme::current(cx);
+        let names = PieceNames::current(cx);
         let rows = self.moves().iter().enumerate().map(|(index, item)| {
-            let text = move_text(language, item);
+            let text = move_text(language, names, item);
             ListRow::new(
                 format!("tablebase-move-{index}"),
                 text,

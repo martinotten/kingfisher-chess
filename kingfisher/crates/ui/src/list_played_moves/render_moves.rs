@@ -6,6 +6,7 @@ use crate::apply_theme::Theme;
 use crate::translate_text::{
     Language, format_integer, format_plain_integer, format_plain_rating, tr, tr_args, tr_plural,
 };
+use crate::write_moves::shown_move;
 
 const ROW_HEIGHT: f32 = 32.0;
 const MOVE_WIDTH: f32 = 52.0;
@@ -125,7 +126,7 @@ impl PlayedMovesView {
                 fixed_cell(MOVE_WIDTH, false)
                     .text_size(px(theme.text.md))
                     .text_color(theme.palette.text)
-                    .child(item.san.clone()),
+                    .child(shown_move(&item.san, cx)),
             )
             .child(
                 fixed_cell(GAMES_WIDTH, true)

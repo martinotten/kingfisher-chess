@@ -13,8 +13,10 @@ use crate::browse_files::FolderChange;
 use crate::check_update::UpdateAction;
 use crate::describe_settings::Section;
 use crate::draw_board::{BoardChange, BoardDisplay};
+use crate::enter_move::{EntryChange, MoveEntry};
 use crate::play_sound::SoundChange;
 use crate::translate_text::{Language, LanguageSetting, tr};
+use crate::write_moves::PieceNames;
 
 /// The values the page shows, each still belonging to its owner.
 pub struct SettingValues<'a> {
@@ -24,6 +26,10 @@ pub struct SettingValues<'a> {
     pub language: LanguageSetting,
     /// What boards show.
     pub board: BoardDisplay,
+    /// How moves are entered.
+    pub entry: MoveEntry,
+    /// How the pieces are written in moves.
+    pub names: PieceNames,
     /// Folder of the Files page.
     pub folder: &'a Path,
     /// Automatic saving.
@@ -49,6 +55,10 @@ pub enum SettingChange {
     Language(LanguageSetting),
     /// What boards show.
     Board(BoardChange),
+    /// How moves are entered.
+    Entry(EntryChange),
+    /// How the pieces are written in moves.
+    PieceNames(PieceNames),
     /// Folder of the Files page.
     Folder(FolderChange),
     /// Automatic saving.
@@ -109,6 +119,16 @@ fn board(values: &SettingValues<'_>, language: Language) -> Section<SettingChang
         values.board.rows(language),
         BoardChange::Reset,
         SettingChange::Board,
+    )
+    .settings(
+        values.entry.rows(language),
+        EntryChange::Reset,
+        SettingChange::Entry,
+    )
+    .settings(
+        values.names.rows(language),
+        PieceNames::default(),
+        SettingChange::PieceNames,
     )
 }
 

@@ -8,6 +8,7 @@ use super::{AnalysisView, LINE_HEIGHT, LineKey};
 use crate::analyse_position::format_score::LineToken;
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr_args};
+use crate::write_moves::shown_move;
 
 #[derive(Clone, Copy)]
 struct TokenRef<'a> {
@@ -95,7 +96,7 @@ impl AnalysisView {
             .cursor_pointer()
             .hover(move |style| style.bg(theme.palette.panel_hover))
             .when(item.selected, |span| span.bg(background))
-            .child(item.token.label.clone())
+            .child(shown_move(&item.token.label, cx))
     }
 
     fn token_handlers(

@@ -6,7 +6,7 @@ use gpui::{Bounds, Corners, PathBuilder, Pixels, Point, Window, fill, point, px,
 use shakmaty::{Board, Piece, Square};
 
 use super::compute_geometry::{BoardGeometry, Rect, is_light_square};
-use super::render_board::{Arrow, Circle, ShapeColor};
+use super::describe_shapes::{Arrow, Circle, ShapeColor};
 use crate::apply_theme::{Palette, Theme};
 
 const SHAPE_ALPHA: f32 = 0.78;

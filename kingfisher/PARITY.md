@@ -5,9 +5,6 @@ journey or a window test uses the feature.
 
 ## Daily use
 - Native menu on macOS (application, file, edit, view, help).
-- Board settings: piece sets, board images, moving pieces by click or drag, promotion without a
-  question, animation, going through moves with the wheel, turning the board to the own colour.
-- Notation with piece symbols or letters.
 - Change keyboard shortcuts.
 
 ## Databases and training
@@ -17,6 +14,7 @@ journey or a window test uses the feature.
 - Download puzzle databases from a catalogue.
 
 ## Occasional use
+- Snap drawn arrows to possible moves; clear drawings with a click; preview of an engine line on hover.
 - Save the board as an image (SVG, PNG).
 - Cloud evaluations (Lichess, ChessDB) as engines.
 - FIDE profile of a player; rating history of accounts.
@@ -28,3 +26,7 @@ journey or a window test uses the feature.
 ## Decided against
 - Reading databases of En Croissant: games come in as PGN.
 - Telemetry, 3D boards, spell checking (GPUI has none), installing updates from inside the app.
+
+## Left out on purpose
+- Pictures as board background: the four colour pairs replace them.
+- Piece sets with a non-commercial licence, which does not fit the GPL of this program.

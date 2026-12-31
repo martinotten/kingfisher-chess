@@ -225,3 +225,33 @@ async fn one_key_pauses_all_engines_and_starts_them_again(cx: &mut TestAppContex
     reading.press("ctrl-a");
     assert_eq!(enabled(&reading), [false, false]);
 }
+
+#[gpui::test]
+async fn the_wheel_over_the_board_goes_through_the_moves(cx: &mut TestAppContext) {
+    let mut reading = Reading::open(cx, 0).await;
+    let played = |reading: &mut Reading| {
+        workspace_click(&reading.handle, &mut reading.visual, |workspace, cx| {
+            let (_, view) = workspace.active.view.as_ref().unwrap();
+            let snapshot = view.read(cx).snapshot().unwrap();
+            shakmaty::Position::turn(snapshot.position())
+        })
+    };
+    let turn = |reading: &mut Reading, lines: f32| {
+        let board = reading
+            .visual
+            .debug_bounds("enter-move-hit")
+            .expect("board");
+        reading.visual.simulate_event(gpui::ScrollEvent {
+            position: board.center(),
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, lines)),
+            ..gpui::ScrollEvent::default()
+        });
+        reading.settle();
+    };
+    reading.press("home");
+    assert_eq!(played(&mut reading), shakmaty::Color::White);
+    turn(&mut reading, -1.0);
+    assert_eq!(played(&mut reading), shakmaty::Color::Black);
+    turn(&mut reading, 1.0);
+    assert_eq!(played(&mut reading), shakmaty::Color::White);
+}

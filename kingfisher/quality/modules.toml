@@ -108,6 +108,7 @@ verbs = [
     "send",
     "set",
     "show",
+    "slide",
     "shuffle",
     "solve",
     "sort",
@@ -120,6 +121,7 @@ verbs = [
     "sync",
     "toggle",
     "translate",
+    "turn",
     "undo",
     "update",
     "validate",
@@ -335,6 +337,7 @@ users = [
     "ui::set_up_position",
     "ui::show_settings",
     "ui::solve_puzzles",
+    "ui::write_moves",
 ]
 
 [[shared]]
@@ -391,8 +394,10 @@ users = [
     "files::remember_choice",
     "ui::apply_theme",
     "ui::draw_board",
+    "ui::enter_move",
     "ui::open_window",
     "ui::translate_text",
+    "ui::write_moves",
 ]
 
 [[shared]]
@@ -672,9 +677,28 @@ module = "ui::enter_move"
 rule = "A move is entered the same way on every board: click, drag, keyboard, promotion."
 users = [
     "ui::edit_game",
+    "ui::open_window",
     "ui::play_engine",
     "ui::practice_openings",
     "ui::set_up_position",
+    "ui::show_settings",
+    "ui::solve_puzzles",
+]
+
+[[shared]]
+module = "ui::write_moves"
+rule = "Every list of moves writes the pieces the way the person chose."
+users = [
+    "ui::analyse_position",
+    "ui::edit_game",
+    "ui::explore_online",
+    "ui::list_played_moves",
+    "ui::open_window",
+    "ui::play_engine",
+    "ui::practice_openings",
+    "ui::probe_tablebase",
+    "ui::review_game",
+    "ui::show_settings",
     "ui::solve_puzzles",
 ]
 
@@ -739,10 +763,12 @@ users = [
     "ui::browse_files",
     "ui::check_update",
     "ui::draw_board",
+    "ui::enter_move",
     "ui::play_sound",
     "ui::save_game",
     "ui::show_settings",
     "ui::translate_text",
+    "ui::write_moves",
 ]
 
 [[composer]]

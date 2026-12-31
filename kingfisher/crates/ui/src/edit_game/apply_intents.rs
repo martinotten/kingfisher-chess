@@ -8,7 +8,8 @@ use shakmaty::Move;
 
 use super::EditGameView;
 use super::apply_shapes::{drawn_shape, node_shape_list, toggle_shape};
-use crate::enter_move::Intent;
+use super::list_commands::CommandId;
+use crate::enter_move::{Intent, WheelStep};
 
 #[derive(Clone, Copy)]
 struct ShapeInput {
@@ -26,6 +27,25 @@ pub(super) fn request_intent(
     let weak = weak.clone();
     window.defer(cx, move |window, cx| {
         deliver_intent(&weak, intent, window, cx);
+    });
+}
+
+pub(super) fn request_step(
+    weak: &WeakEntity<EditGameView>,
+    step: WheelStep,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let command = match step {
+        WheelStep::Back => CommandId::Previous,
+        WheelStep::Forward => CommandId::Next,
+    };
+    let weak = weak.clone();
+    window.defer(cx, move |window, cx| {
+        let run = |view: &mut EditGameView, cx: &mut Context<EditGameView>| {
+            view.execute_command(command, window, cx);
+        };
+        drop(weak.update(cx, run));
     });
 }
 

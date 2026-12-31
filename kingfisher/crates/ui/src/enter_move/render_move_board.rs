@@ -70,6 +70,7 @@ impl EnterMoveView {
             .orientation(self.machine.orientation())
             .coordinates(self.coordinates)
             .selected(self.machine.selected())
+            .slides(self.sliding.slides.clone())
             .destinations(destinations);
         if self.machine.cursor_mode() {
             board = board.cursor(Some(self.machine.cursor()));
@@ -164,6 +165,7 @@ impl EnterMoveView {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_scroll(cx.listener(Self::on_scroll_wheel))
     }
 
     fn ghost_marker(&self) -> Option<gpui::AnyElement> {

@@ -1,11 +1,14 @@
+use super::choose_pieces::PieceSet;
+use super::slide_pieces::{SlideSpeed, find_slides};
 use std::sync::Arc;
 
 use gpui::{TestAppContext, prelude::*};
 use shakmaty::{CastlingMode, Chess, Color, Piece, Role, Square};
 
 use super::compute_geometry::{BoardGeometry, Coordinates, Orientation, is_light_square};
-use super::load_pieces::{PIECES, piece_image, piece_letter};
-use super::render_board::{Arrow, Board, Circle, GhostPiece, ShapeColor, geometry_for};
+use super::describe_shapes::{Arrow, Circle, ShapeColor};
+use super::load_pieces::{piece_image, piece_letter};
+use super::render_board::{Board, GhostPiece, geometry_for};
 
 fn square(name: &str) -> Square {
     let parsed: Result<Square, _> = name.parse();
@@ -193,31 +196,98 @@ fn ghosts_and_circles_hold_their_values() {
 }
 
 #[test]
-fn piece_letters_cover_all_pieces_and_images_are_cached() {
-    assert_eq!(PIECES.len(), 12);
+fn every_set_has_an_own_image_for_every_piece() {
+    let mut seen = std::collections::HashSet::new();
+    for set in PieceSet::ALL {
+        for color in [Color::White, Color::Black] {
+            for role in Role::ALL {
+                let piece = piece(color, role);
+                let image = piece_image(set, piece);
+                assert!(Arc::ptr_eq(&image, &piece_image(set, piece)));
+                let text = std::str::from_utf8(&image.bytes).expect("SVG text");
+                assert!(text.contains("<svg"), "{} {piece:?}", set.id());
+                assert!(seen.insert(image.bytes.clone()), "{} {piece:?}", set.id());
+            }
+        }
+        assert!(!set.name().is_empty());
+    }
+    assert_eq!(piece_letter(piece(Color::White, Role::Knight)), 'N');
+    assert_eq!(piece_letter(piece(Color::Black, Role::Queen)), 'q');
+}
+
+#[test]
+fn every_piece_file_shows_the_piece_it_is_named_after() {
+    // The files of one role look alike for both colours; a mixed up file does not.
+    let bytes = |color, role| {
+        let image = piece_image(PieceSet::Cburnett, piece(color, role));
+        image.bytes.clone()
+    };
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/cburnett");
     for color in [Color::White, Color::Black] {
-        for role in [
-            Role::Pawn,
-            Role::Knight,
-            Role::Bishop,
-            Role::Rook,
-            Role::Queen,
-            Role::King,
-        ] {
-            let piece = piece(color, role);
-            let letter = piece_letter(piece);
-            assert_eq!(letter.is_ascii_uppercase(), color == Color::White);
-            let image = piece_image(piece);
-            let again = piece_image(piece);
-            assert!(Arc::ptr_eq(&image, &again));
-            assert!(!image.bytes.is_empty());
-            assert!(image.bytes.starts_with(b"<svg"));
+        for role in Role::ALL {
+            let name = format!("{}{}.svg", color.char(), role.upper_char());
+            let file = std::fs::read(folder.join(&name)).expect("piece file");
+            assert_eq!(bytes(color, role), file, "{name}");
         }
     }
-    let white = piece_image(piece(Color::White, Role::King));
-    let black = piece_image(piece(Color::Black, Role::King));
-    assert_ne!(white.bytes, black.bytes);
-    assert_ne!(white.id(), black.id());
+}
+
+fn slides(before: &str, after: &str) -> Vec<(String, String)> {
+    let board = |fen: &str| fen.parse::<shakmaty::Board>().expect("placement");
+    let mut slides: Vec<_> = find_slides(&board(before), &board(after))
+        .into_iter()
+        .map(|slide| (slide.from.to_string(), slide.to.to_string()))
+        .collect();
+    slides.sort();
+    slides
+}
+
+fn way(from: &str, to: &str) -> (String, String) {
+    (from.to_owned(), to.to_owned())
+}
+
+#[test]
+fn moved_pieces_are_found_forwards_and_backwards() {
+    let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
+    let e4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR";
+    assert_eq!(slides(start, start), []);
+    assert_eq!(slides(start, e4), [way("e2", "e4")]);
+    assert_eq!(slides(e4, start), [way("e4", "e2")]);
+    // Castling moves two pieces, a capture one.
+    assert_eq!(
+        slides("4k3/8/8/8/8/8/8/4K2R", "4k3/8/8/8/8/8/8/5RK1"),
+        [way("e1", "g1"), way("h1", "f1")]
+    );
+    assert_eq!(
+        slides("4k3/8/8/3p4/4P3/8/8/4K3", "4k3/8/8/3P4/8/8/8/4K3"),
+        [way("e4", "d5")]
+    );
+    // A new queen comes from nowhere.
+    assert_eq!(slides("4k3/P7/8/8/8/8/8/4K3", "Q3k3/8/8/8/8/8/8/4K3"), []);
+}
+
+#[test]
+fn of_two_equal_pieces_the_nearer_one_slides_and_another_position_jumps() {
+    assert_eq!(
+        slides("4k3/8/8/8/8/8/8/R3K2R", "4k3/8/8/8/8/8/8/1R2KR2"),
+        [way("a1", "b1"), way("h1", "f1")]
+    );
+    assert_eq!(
+        slides("4k3/8/8/8/8/8/PPPP4/4K3", "4k3/8/8/8/8/PPPP4/8/4K3").len(),
+        4
+    );
+    assert_eq!(
+        slides("4k3/8/8/8/8/8/PPPPP3/4K3", "4k3/8/8/8/8/PPPPP3/8/4K3"),
+        []
+    );
+}
+
+#[test]
+fn slower_speeds_take_longer_and_off_takes_no_time() {
+    let millis = [SlideSpeed::Fast, SlideSpeed::Normal, SlideSpeed::Slow]
+        .map(|speed| speed.duration().expect("time"));
+    assert!(millis.is_sorted() && millis[0] < millis[1] && millis[1] < millis[2]);
+    assert_eq!(SlideSpeed::Off.duration(), None);
 }
 
 #[test]
@@ -409,7 +479,7 @@ fn piece_images_are_infallible_and_geometry_matches_board_settings() {
             Role::Queen,
             Role::King,
         ] {
-            let image = piece_image(piece(color, role));
+            let image = piece_image(PieceSet::Cburnett, piece(color, role));
             assert!(!image.bytes.is_empty());
         }
     }

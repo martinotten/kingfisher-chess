@@ -8,6 +8,7 @@ use super::SolvePuzzlesView;
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::enter_move::square_name;
 use crate::translate_text::{Language, tr, tr_args};
+use crate::write_moves::PieceNames;
 
 /// Room for the result, one line of solution and its buttons.
 const STATUS_HEIGHT: f32 = 92.0;
@@ -90,7 +91,11 @@ impl SolvePuzzlesView {
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let style = StatusStyle { language, theme };
+        let style = StatusStyle {
+            names: PieceNames::current(cx),
+            language,
+            theme,
+        };
         let mut children = snapshot
             .board
             .as_ref()
@@ -167,6 +172,7 @@ impl SolvePuzzlesView {
 
 #[derive(Clone, Copy)]
 struct StatusStyle {
+    names: PieceNames,
     language: Language,
     theme: Theme,
 }
@@ -246,7 +252,9 @@ fn append_outcome_lines(
                 .into_any_element(),
         );
     }
-    if let Some(solution) = super::render_solution::solution_element(language, board, theme) {
+    if let Some(solution) =
+        super::render_solution::solution_element(language, style.names, board, theme)
+    {
         lines.push(solution.into_any_element());
     }
 }

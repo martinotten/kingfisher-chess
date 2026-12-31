@@ -11,6 +11,7 @@ use super::render_tablebase::{move_text, verdict};
 use super::*;
 use crate::apply_theme::{ThemeSettings, apply_theme, selected_labels};
 use crate::translate_text::Language;
+use crate::write_moves::PieceNames;
 
 const WHITE_WINS: &str = "4k3/6KP/8/8/8/8/7p/8 w - - 0 1";
 const OTHER_WIN: &str = "3k4/6KP/8/8/8/8/7p/8 w - - 0 1";
@@ -88,7 +89,7 @@ fn a_move_tells_its_result_for_the_player_and_how_far_it_is() {
     let text = |category, dtm, dtz| {
         let mut item = item(&position, "h7h8q", category);
         (item.dtm, item.dtz) = (dtm, dtz);
-        move_text(Language::English, &item)
+        move_text(Language::English, PieceNames::Letters, &item)
     };
     let lost_for_the_opponent = TablebaseCategory::Loss;
     assert_eq!(
