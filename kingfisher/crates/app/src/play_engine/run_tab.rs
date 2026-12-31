@@ -1,23 +1,22 @@
 //! One play tab: setup form, start job, running game, rematch and close.
 
-use kingfisher_domain::edit_tree::Revision;
-use kingfisher_domain::game_tree::GameTree;
+mod apply_play_action;
+mod describe_play_closing;
 
-use super::collect_events::GameEvents;
-use super::describe_form::{SetupEdit, SetupForm};
-use super::describe_game::{BackgroundEvent, GameState, Takeback};
+use super::describe_form::{SetupEdit, SetupForm, StartKind};
+use super::describe_game::{BackgroundEvent, GameState};
 use super::describe_snapshot::{
     EngineChoice, GameContent, PlayScreen, PlaySessionId, PlaySnapshot, SetupView, StartFailure,
-    StartFailureReason,
 };
-use super::describe_tab_actions::{PlayAction, PlayEffects, PlayFinished, PlayStart, StartedGame};
+use super::describe_tab_actions::{PlayFinished, StartedGame};
 use super::error::PlayError;
 use super::locate_failure_field::start_failure;
-use super::play_game::PlayGame;
+use super::port::{PlayEventStream, PlaySession};
 use super::remember_settings::{PlaySettings, SettingName};
 use super::run_clock::Timestamp;
 use crate::remember_choice::ChoiceStore;
 use crate::run_jobs::Cancel;
+use kingfisher_domain::edit_tree::Revision;
 
 enum Stage {
     Setup {
@@ -25,8 +24,8 @@ enum Stage {
     },
     Starting,
     Game {
-        game: Box<PlayGame>,
-        events: Option<GameEvents>,
+        game: Box<dyn PlaySession>,
+        events: Option<Box<dyn PlayEventStream>>,
         content: Box<GameContent>,
         revision: Revision,
     },
@@ -81,6 +80,18 @@ impl PlayTab {
         (Self::from_form(form, remembered, engines), loaded.replaced)
     }
 
+    /// Loads remembered settings and starts the setup form at `fen`.
+    pub fn load_at_fen(
+        store: &dyn ChoiceStore,
+        engines: Vec<EngineChoice>,
+        fen: String,
+    ) -> (Self, Vec<SettingName>) {
+        let (mut tab, replaced) = Self::load(store, engines);
+        tab.form.apply(SetupEdit::SetStartKind(StartKind::Fen));
+        tab.form.apply(SetupEdit::SetFen(fen));
+        (tab, replaced)
+    }
+
     /// Replaces the installed engines shown in the setup form.
     pub fn set_engines(&mut self, engines: Vec<EngineChoice>) {
         self.engines = engines;
@@ -89,24 +100,6 @@ impl PlayTab {
     /// The last saved remembered settings.
     pub fn remembered_settings(&self) -> &PlaySettings {
         &self.remembered
-    }
-
-    /// Whether closing the tab or quitting must ask before dropping a running game.
-    pub fn closing_needs_question(&self) -> bool {
-        matches!(
-            &self.stage,
-            Stage::Game { game, .. } if !matches!(game.state(), GameState::Over(_))
-        )
-    }
-
-    /// The finished game tree the window can hand over, if the game is over.
-    pub fn hand_over_tree(&self) -> Option<GameTree> {
-        match &self.stage {
-            Stage::Game { game, .. } if matches!(game.state(), GameState::Over(_)) => {
-                Some(game.tree())
-            }
-            _ => None,
-        }
     }
 
     /// Describes the tab for the view at `now`.
@@ -127,168 +120,6 @@ impl PlayTab {
             screen,
             engines: self.engines.clone(),
         }
-    }
-
-    /// Applies one action and reports the work the composer must run.
-    ///
-    /// # Errors
-    ///
-    /// Returns the typed error of a game action that refused the change.
-    pub fn apply(
-        &mut self,
-        action: &PlayAction,
-        now: Timestamp,
-        date: &str,
-    ) -> Result<PlayEffects, PlayError> {
-        let mut effects = PlayEffects::default();
-        match action {
-            PlayAction::EditSetup(edit) => self.edit_setup(edit, &mut effects),
-            PlayAction::StartGame => self.start_game(date, &mut effects),
-            PlayAction::CancelStart => self.cancel_start(&mut effects),
-            PlayAction::Flip => self.flipped = !self.flipped,
-            PlayAction::PlayAgain => self.play_again(date, &mut effects)?,
-            _ => self.apply_game(action, now)?,
-        }
-        Ok(effects)
-    }
-
-    fn edit_setup(&mut self, edit: &SetupEdit, effects: &mut PlayEffects) {
-        if !matches!(self.stage, Stage::Setup { .. }) {
-            return;
-        }
-        self.form.apply(edit.clone());
-        if let Stage::Setup { failure } = &mut self.stage {
-            *failure = None;
-        }
-        if let Some(settings) = self.form.settings()
-            && settings != self.remembered
-        {
-            self.remembered = settings.clone();
-            effects.settings = Some(settings);
-        }
-    }
-
-    fn start_game(&mut self, date: &str, effects: &mut PlayEffects) {
-        if !matches!(self.stage, Stage::Setup { .. }) {
-            return;
-        }
-        match self.form.setup_for(date.to_owned(), &self.engines) {
-            Ok(setup) => {
-                let session = self.next_session();
-                let cancel = Cancel::new();
-                self.active_start = Some(session);
-                self.start_cancel = Some(cancel.clone());
-                self.stage = Stage::Starting;
-                effects.start = Some(PlayStart {
-                    session,
-                    setup,
-                    cancel,
-                });
-            }
-            Err(mut problems) => {
-                let first = problems.remove(0);
-                self.stage = Stage::Setup {
-                    failure: Some(StartFailure {
-                        field: first.field,
-                        reason: StartFailureReason::Setup(first.problem),
-                    }),
-                };
-            }
-        }
-    }
-
-    fn cancel_start(&mut self, effects: &mut PlayEffects) {
-        if let Some(cancel) = self.start_cancel.take() {
-            cancel.cancel();
-        }
-        if matches!(self.stage, Stage::Starting) {
-            self.active_start = None;
-            self.stage = Stage::Setup { failure: None };
-            effects.cancel_start = true;
-        }
-    }
-
-    fn next_session(&mut self) -> PlaySessionId {
-        self.session_counter = self.session_counter.saturating_add(1);
-        self.session = PlaySessionId::new(self.session_counter);
-        self.session
-    }
-
-    fn play_again(&mut self, date: &str, effects: &mut PlayEffects) -> Result<(), PlayError> {
-        let Stage::Game { game, .. } = &self.stage else {
-            return Ok(());
-        };
-        if !matches!(game.state(), GameState::Over(_)) {
-            return Ok(());
-        }
-        let setup = game.rematch_setup(date.to_owned());
-        let session = self.next_session();
-        let old = std::mem::replace(&mut self.stage, Stage::Starting);
-        if let Stage::Game { game, .. } = old {
-            effects.hand_over = Some(game.tree());
-            effects.close_game = Some(*game);
-        }
-        let cancel = Cancel::new();
-        self.active_start = Some(session);
-        self.start_cancel = Some(cancel.clone());
-        effects.start = Some(PlayStart {
-            session,
-            setup,
-            cancel,
-        });
-        Ok(())
-    }
-
-    fn apply_game(&mut self, action: &PlayAction, now: Timestamp) -> Result<(), PlayError> {
-        let Stage::Game {
-            game,
-            content,
-            revision,
-            ..
-        } = &mut self.stage
-        else {
-            return Ok(());
-        };
-        match action {
-            PlayAction::PlayMove(mv) => {
-                game.make_move(*mv, now)?;
-            }
-            PlayAction::QueuePremove(uci) => {
-                game.set_premove(*uci)?;
-            }
-            PlayAction::CancelPremove => {
-                game.cancel_premove()?;
-            }
-            PlayAction::TakeBack => {
-                game.take_back(Takeback::Last, now)?;
-            }
-            PlayAction::Resign => {
-                game.resign_now(now)?;
-            }
-            PlayAction::Abort => {
-                game.abort(now)?;
-            }
-            PlayAction::OfferDraw => {
-                game.offer_draw_now(now)?;
-            }
-            PlayAction::AcceptDraw => {
-                game.accept_draw_now(now)?;
-            }
-            PlayAction::ClaimDraw => {
-                game.claim_draw_now(now)?;
-            }
-            PlayAction::ResolveFailure(choice) => {
-                game.resolve_engine_failure(*choice, now)?;
-            }
-            PlayAction::Tick => {
-                if !matches!(game.state(), GameState::SettingUp | GameState::Over(_)) {
-                    game.tick(now)?;
-                }
-            }
-            _ => return Ok(()),
-        }
-        refresh_content(game, content, revision);
-        Ok(())
     }
 
     /// Applies one background reply, ignoring replies from older games.
@@ -316,7 +147,7 @@ impl PlayTab {
         };
         match game.apply_background(event, now) {
             Ok(_) => {
-                refresh_content(game, content, revision);
+                refresh_content(game.as_ref(), content, revision);
                 Ok(())
             }
             Err(PlayError::StaleBackground { .. }) => Ok(()),
@@ -329,7 +160,7 @@ impl PlayTab {
         &mut self,
         session: PlaySessionId,
         result: Result<StartedGame, PlayError>,
-        _now: Timestamp,
+        now: Timestamp,
     ) -> PlayFinished {
         let current = self.active_start == Some(session) && matches!(self.stage, Stage::Starting);
         if !current {
@@ -341,11 +172,21 @@ impl PlayTab {
         self.active_start = None;
         self.start_cancel = None;
         match result {
-            Ok(started) => {
+            Ok(mut started) => {
+                if matches!(started.game.state(), GameState::SettingUp)
+                    && let Err(error) = started.game.begin(now)
+                {
+                    let failure = start_failure(error, &self.form);
+                    self.stage = Stage::Setup { failure };
+                    return PlayFinished {
+                        accepted: false,
+                        close: Some(started.game),
+                    };
+                }
                 let content = started.game.content();
                 let revision = started.game.revision();
                 self.stage = Stage::Game {
-                    game: Box::new(started.game),
+                    game: started.game,
                     events: Some(started.events),
                     content: Box::new(content),
                     revision,
@@ -370,7 +211,7 @@ impl PlayTab {
     }
 
     /// Takes the background event stream of the running game.
-    pub fn take_events(&mut self) -> Option<GameEvents> {
+    pub fn take_events(&mut self) -> Option<Box<dyn PlayEventStream>> {
         let Stage::Game { events, .. } = &mut self.stage else {
             return None;
         };
@@ -384,12 +225,12 @@ impl PlayTab {
         }
         self.active_start = None;
         if let Stage::Game { game, .. } = self.stage {
-            (*game).close().await;
+            game.close().await;
         }
     }
 }
 
-fn refresh_content(game: &PlayGame, content: &mut GameContent, revision: &mut Revision) {
+fn refresh_content(game: &dyn PlaySession, content: &mut GameContent, revision: &mut Revision) {
     let next = game.revision();
     if next != *revision {
         *revision = next;

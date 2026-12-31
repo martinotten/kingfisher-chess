@@ -6,6 +6,10 @@
 )]
 
 mod arrange_questions;
+mod close_activities;
+mod play_games;
+
+use play_games::FakePlay;
 
 use kingfisher_app::run_engine::EngineId;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -51,8 +55,8 @@ use shakmaty::{Chess, Move, Position};
 
 use super::start_environment::{
     AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, NewPathPrompt,
-    OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs, StartAnalysis,
-    WorkspacePorts,
+    OpenFileShelf, PlayPorts, PlayRuntime, ProbeEngine, PromptError, PromptPaths, Services,
+    SpawnJobs, StartAnalysis, WorkspacePorts,
 };
 use super::{AnalysisControl, Workspace, open_window};
 use crate::apply_theme::{ThemeSettings, apply_theme};
@@ -1050,6 +1054,7 @@ struct Harness {
     shelf: Arc<FakeShelf>,
     opener: Arc<FakeOpener>,
     downloads: Arc<FakeDownloads>,
+    play: Arc<FakePlay>,
     permission: Arc<NetworkPermission>,
     choices: Arc<MemoryStore>,
     clock: Clock,
@@ -1077,6 +1082,7 @@ impl Harness {
                 error: Mutex::new(None),
             }),
             downloads: FakeDownloads::new(),
+            play: FakePlay::new(),
             permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::new(MemoryStore::new()),
             clock: Clock::new(),
@@ -1103,6 +1109,7 @@ impl Harness {
                 error: Mutex::new(None),
             }),
             downloads: FakeDownloads::new(),
+            play: FakePlay::new(),
             permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::clone(&self.choices),
             clock: Clock::new(),
@@ -1135,6 +1142,10 @@ impl Harness {
                 downloads: Arc::clone(&self.downloads) as Arc<dyn DownloadEngines>,
                 permission: Arc::clone(&self.permission),
                 target: EngineTarget::new("linux", false).expect("target"),
+            },
+            play: PlayPorts {
+                runtime: Arc::clone(&self.play) as Arc<dyn PlayRuntime>,
+                today: Arc::new(|| "2026.12.30".to_owned()),
             },
             files: FilePorts {
                 shelf: Arc::clone(&self.shelf) as Arc<dyn FileShelf>,
@@ -4509,6 +4520,7 @@ async fn reload_prompt_choice_and_close_flush_failures_are_reported(cx: &mut Tes
                     orientation: Default::default(),
                     selected: Vec::new(),
                     unsaved: true,
+                    select_end: false,
                     issue: None,
                 },
             ));

@@ -91,6 +91,7 @@ impl Workspace {
             chooser: None,
             dialogs: Dialogs::new(),
             active: ActivePanel::new(),
+            activities: std::collections::HashMap::new(),
             activating: HashSet::new(),
             saving: SaveState::new(),
             saves: super::save_ordered::OrderedSaves::new(),
@@ -306,6 +307,7 @@ impl Workspace {
 
     fn on_start_event(&mut self, event: StartEvent, cx: &mut Context<Self>) {
         match event {
+            StartEvent::PlayEngine => self.open_play_engine(cx),
             StartEvent::NewGame => self.new_game(cx),
             StartEvent::OpenFile => self.prompt_open_files(cx),
             StartEvent::OpenRecent(path) => self.open_paths(vec![path], cx),

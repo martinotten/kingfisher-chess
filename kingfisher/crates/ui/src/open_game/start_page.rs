@@ -31,6 +31,8 @@ pub struct StartState {
 /// Something the user asked for on the start page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartEvent {
+    /// Open the play engine setup.
+    PlayEngine,
     /// Open an empty new game.
     NewGame,
     /// Ask the file dialog for PGN files.
@@ -131,10 +133,17 @@ impl StartPageView {
 
 impl StartPageView {
     fn render_actions(&self, language: Language, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        let play = Button::new(
+            "start-play-engine",
+            tr!(language, "start.play_engine"),
+            ButtonKind::Primary,
+        )
+        .on_click(cx.listener(|view, _, _, cx| view.emit(StartEvent::PlayEngine, cx)))
+        .render(cx);
         let new_game = Button::new(
             "start-new-game",
             tr!(language, "start.new_game"),
-            ButtonKind::Primary,
+            ButtonKind::Secondary,
         )
         .on_click(cx.listener(|view, _, _, cx| view.emit(StartEvent::NewGame, cx)))
         .render(cx);
@@ -150,6 +159,7 @@ impl StartPageView {
             .flex()
             .items_center()
             .gap(px(8.0))
+            .child(play)
             .child(new_game)
             .child(open_file)
     }

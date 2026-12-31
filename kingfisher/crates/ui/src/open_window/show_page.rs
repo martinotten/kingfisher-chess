@@ -1,11 +1,11 @@
-//! The left bar and switching between Board, Files and Engines.
+//! The left bar and switching between Board, Files, Engines and Play.
 
 use gpui::{Context, KeyDownEvent, Role, Stateful, div, prelude::*, px};
+use kingfisher_app::arrange_tabs::{ActivityKind, Page, TabContent};
 
 use super::Workspace;
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr};
-use kingfisher_app::arrange_tabs::Page;
 
 fn page_title(page: Page, language: Language) -> &'static str {
     match page {
@@ -31,6 +31,14 @@ fn page_key(page: Page) -> &'static str {
     }
 }
 
+fn page_debug_id(page: Page) -> &'static str {
+    match page {
+        Page::Board => "sidebar-board",
+        Page::Files => "sidebar-files",
+        Page::Engines => "sidebar-engines",
+    }
+}
+
 fn sidebar_colour(theme: Theme, active: bool, border: bool) -> gpui::Rgba {
     match (active, border) {
         (true, true) => theme.palette.accent,
@@ -47,21 +55,71 @@ fn sidebar_text_colour(theme: Theme, active: bool) -> gpui::Rgba {
     }
 }
 
-fn page_debug_id(page: Page) -> &'static str {
-    match page {
-        Page::Board => "sidebar-board",
-        Page::Files => "sidebar-files",
-        Page::Engines => "sidebar-engines",
+#[derive(Clone, Copy)]
+enum SidebarPlace {
+    Page(Page),
+    Play,
+}
+
+impl SidebarPlace {
+    fn active(self, workspace: &Workspace) -> bool {
+        match self {
+            Self::Page(page) => workspace.pages.page() == page,
+            Self::Play => {
+                workspace.pages.page() == Page::Board
+                    && workspace.tabs.active_tab().is_some_and(|tab| {
+                        matches!(
+                            tab.content(),
+                            TabContent::Activity(ActivityKind::PlayEngine)
+                        )
+                    })
+            }
+        }
+    }
+
+    fn title(self, language: Language) -> &'static str {
+        match self {
+            Self::Page(page) => page_title(page, language),
+            Self::Play => tr!(language, "page.play"),
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Page(page) => page_icon(page),
+            Self::Play => "♟",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Page(page) => page_key(page),
+            Self::Play => "Shift+P",
+        }
+    }
+
+    fn debug_id(self) -> &'static str {
+        match self {
+            Self::Page(page) => page_debug_id(page),
+            Self::Play => "sidebar-play",
+        }
+    }
+
+    fn activate(self, workspace: &mut Workspace, cx: &mut Context<Workspace>) {
+        match self {
+            Self::Page(page) => workspace.show_page(page, cx),
+            Self::Play => workspace.show_play_engine(cx),
+        }
     }
 }
 
-fn sidebar_content(page: Page, title: &str, key: &str, theme: Theme) -> gpui::Div {
+fn sidebar_content(icon: &str, title: &str, key: &str, theme: Theme) -> gpui::Div {
     div()
         .flex()
         .flex_col()
         .items_center()
         .gap(px(2.0))
-        .child(div().text_size(px(theme.text.lg)).child(page_icon(page)))
+        .child(div().text_size(px(theme.text.lg)).child(icon.to_owned()))
         .child(
             div()
                 .whitespace_nowrap()
@@ -125,21 +183,21 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn sidebar_item(
+    fn sidebar_entry(
         &self,
-        page: Page,
+        place: SidebarPlace,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let language = Language::current(cx);
-        let active = self.pages.page() == page;
-        let title = page_title(page, language);
+        let active = place.active(self);
+        let title = place.title(language);
         let key = crate::translate_text::shortcut_text(
             language,
             cx.platform_info().is_mac(),
-            page_key(page),
+            place.key(),
         );
-        let debug_id = page_debug_id(page);
+        let debug_id = place.debug_id();
         let aria = format!("{title} ({key})");
         div()
             .id(debug_id)
@@ -166,12 +224,21 @@ impl Workspace {
             .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
             .hover(move |style| style.bg(theme.palette.panel_hover))
             .on_click(cx.listener(move |workspace, _, _, cx| {
-                workspace.show_page(page, cx);
+                place.activate(workspace, cx);
             }))
-            .on_key_down(cx.listener(move |workspace, event, _, cx| {
-                workspace.sidebar_key(page, event, cx);
+            .on_key_down(cx.listener(move |workspace, event, _, cx| match place {
+                SidebarPlace::Page(page) => workspace.sidebar_key(page, event, cx),
+                SidebarPlace::Play => workspace.sidebar_play_key(event, cx),
             }))
-            .child(sidebar_content(page, title, &key, theme))
+            .child(sidebar_content(place.icon(), title, &key, theme))
+    }
+
+    fn sidebar_play_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let activation = matches!(event.keystroke.key.as_str(), "enter" | "space")
+            && !event.keystroke.modifiers.modified();
+        if activation {
+            self.show_play_engine(cx);
+        }
     }
 
     pub(super) fn sidebar_key(&mut self, page: Page, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -204,7 +271,10 @@ impl Workspace {
             .border_color(theme.palette.border)
             .bg(theme.palette.background);
         for page in Page::ALL {
-            bar = bar.child(self.sidebar_item(page, theme, cx));
+            bar = bar.child(self.sidebar_entry(SidebarPlace::Page(page), theme, cx));
+            if page == Page::Board {
+                bar = bar.child(self.sidebar_entry(SidebarPlace::Play, theme, cx));
+            }
         }
         bar
     }

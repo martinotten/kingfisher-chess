@@ -92,6 +92,7 @@ pub(crate) fn setup_failure_text(
                 "reason" => engine_error_message(language, error)
             )
         }
+        StartFailureReason::StartFailed => tr!(language, "play.error.start_failed").to_owned(),
     }
 }
 

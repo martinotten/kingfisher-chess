@@ -1,13 +1,14 @@
 //! Debounced session writes with snapshots, backoff and out-of-order safety.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::arrange_tabs::Tabs;
+use crate::arrange_tabs::{TabId, Tabs};
 
 use super::error::RestoreSessionError;
 use super::port::SessionFilePort;
-use super::write_tabs::snapshot_bytes;
+use super::write_tabs::{ActivityGame, snapshot_bytes};
 
 /// Default debounce for session writes.
 pub const SESSION_DEBOUNCE_MS: u64 = 300;
@@ -96,11 +97,12 @@ impl WriteSession {
         &mut self,
         tabs: &Tabs,
         now: Duration,
+        activity_games: &HashMap<TabId, ActivityGame>,
     ) -> Result<Option<SessionWriteRequest>, RestoreSessionError> {
         if !self.is_due(now) {
             return Ok(None);
         }
-        let bytes = snapshot_bytes(tabs)?;
+        let bytes = snapshot_bytes(tabs, activity_games)?;
         self.due_at = None;
         Ok(Some(self.issue_request(bytes)))
     }
@@ -125,8 +127,9 @@ impl WriteSession {
     pub fn take_flush_request(
         &mut self,
         tabs: &Tabs,
+        activity_games: &HashMap<TabId, ActivityGame>,
     ) -> Result<SessionWriteRequest, RestoreSessionError> {
-        let bytes = snapshot_bytes(tabs)?;
+        let bytes = snapshot_bytes(tabs, activity_games)?;
         self.due_at = None;
         Ok(self.issue_request(bytes))
     }
@@ -184,8 +187,9 @@ impl WriteSession {
         &mut self,
         port: &dyn SessionFilePort,
         tabs: &Tabs,
+        activity_games: &HashMap<TabId, ActivityGame>,
     ) -> Result<(), RestoreSessionError> {
-        let request = self.take_flush_request(tabs)?;
+        let request = self.take_flush_request(tabs, activity_games)?;
         let result = request.run(port);
         self.in_flight = None;
         match result.outcome {

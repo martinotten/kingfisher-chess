@@ -42,7 +42,12 @@ fn acts_as_engine() {
             }
             Some("isready") => say("readyok"),
             Some("position") => position = read_position(&line),
-            Some("go") => think(&position),
+            Some("go") => {
+                think(&position);
+                if !line.contains("infinite") {
+                    say(&format!("bestmove {}", first_move(&position)));
+                }
+            }
             Some("stop") => say(&format!("bestmove {}", first_move(&position))),
             Some("quit") => return,
             _ => {}

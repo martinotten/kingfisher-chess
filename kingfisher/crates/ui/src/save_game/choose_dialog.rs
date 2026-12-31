@@ -274,6 +274,24 @@ pub fn close_tab_spec(language: Language, tab_title: &str, issue: Option<&TabIss
     DialogSpec::new(title, message, vec![save, discard, cancel_choice(language)])
 }
 
+/// Builds the question for closing or quitting while a game is still running.
+pub fn running_game_spec(language: Language) -> DialogSpec {
+    let title = tr!(language, "play.close.title").to_owned();
+    let message = tr!(language, "play.close.message").to_owned();
+    let keep = choice(
+        "keep_playing",
+        tr!(language, "play.close.keep").to_owned(),
+        ButtonKind::Primary,
+    );
+    let end = choice(
+        "end_game",
+        tr!(language, "play.close.end").to_owned(),
+        ButtonKind::Danger,
+    );
+    DialogSpec::new(title, message, vec![keep, end, cancel_choice(language)])
+        .preferred("keep_playing")
+}
+
 /// Builds the one save-all/discard-all/cancel dialog for quitting.
 pub fn quit_spec(language: Language, count: usize, has_issue: bool) -> DialogSpec {
     let title = tr!(language, "close.quit.title").to_owned();

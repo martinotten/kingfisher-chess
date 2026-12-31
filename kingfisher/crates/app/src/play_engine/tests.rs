@@ -117,8 +117,8 @@ impl std::ops::DerefMut for TestGame {
     }
 }
 
-async fn next_event(events: &mut GameEvents) -> Option<BackgroundEvent> {
-    match tokio::time::timeout(std::time::Duration::from_secs(5), events.next()).await {
+async fn next_event(events: &mut dyn PlayEventStream) -> Option<BackgroundEvent> {
+    match tokio::time::timeout(std::time::Duration::from_secs(5), events.next_event()).await {
         Ok(event) => event,
         Err(_) => panic!("event stream stalled"),
     }

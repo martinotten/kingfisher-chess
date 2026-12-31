@@ -46,13 +46,13 @@ impl ActivePanel {
         }
     }
 
-    pub(super) fn remember_analysis_stop(&mut self, stopped: BoxFuture<'static, ()>) {
-        self.prune_analysis_stops();
+    pub(super) fn remember_closing(&mut self, stopped: BoxFuture<'static, ()>) {
+        self.prune_closing();
         self.closing.push(stopped.shared());
     }
 
-    pub(super) fn take_analysis_stops(&mut self) -> Option<BoxFuture<'static, ()>> {
-        self.prune_analysis_stops();
+    pub(super) fn take_closing(&mut self) -> Option<BoxFuture<'static, ()>> {
+        self.prune_closing();
         let pending = self.closing.clone();
         if pending.is_empty() {
             return None;
@@ -64,7 +64,7 @@ impl ActivePanel {
         }))
     }
 
-    fn prune_analysis_stops(&mut self) {
+    fn prune_closing(&mut self) {
         self.closing
             .retain(|stopped| stopped.clone().now_or_never().is_none());
     }

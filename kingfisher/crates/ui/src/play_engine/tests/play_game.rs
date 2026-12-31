@@ -220,11 +220,6 @@ async fn finished_game_shows_result_reason_and_actions(cx: &mut TestAppContext) 
             .map(|item| item.enabled)
             .unwrap_or(true)
     }));
-    click(visual, "play-analyse");
-    assert_eq!(
-        fixture.events.borrow().as_slice(),
-        &[PlayEvent::OpenAnalysis]
-    );
     click(visual, "play-play-again");
     assert!(
         fixture
@@ -239,6 +234,23 @@ async fn finished_game_shows_result_reason_and_actions(cx: &mut TestAppContext) 
     assert_eq!(snapshot.session, PlaySessionId::new(2));
     let tree = a11y(visual);
     assert_contains(&tree, &["White to move", "No moves yet."]);
+
+    let (fixture, visual) = open(
+        cx,
+        Some(finished_game(GameResult::WhiteWins(WinReason::Checkmate))),
+        OpenOptions::default(),
+    );
+    click(visual, "play-analyse");
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::Analyse))
+    );
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Set up a game"]);
 }
 
 #[gpui::test]

@@ -100,12 +100,18 @@ pub struct MoveSnapshot {
 
 /// The static part of a game that only changes when the moves change.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct GameContent {
+pub struct GameContent {
+    /// Moves of the main line.
     pub moves: Arc<Vec<MoveSnapshot>>,
+    /// Current position on the board.
     pub position: Chess,
+    /// Squares of the last move.
     pub last_move: Option<(Square, Square)>,
+    /// Material advantage in pawn units from White's point of view.
     pub material: MaterialPoints,
+    /// White side.
     pub white: PlayerSnapshot,
+    /// Black side.
     pub black: PlayerSnapshot,
 }
 

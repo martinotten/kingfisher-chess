@@ -196,6 +196,11 @@ impl Workspace {
             let page = self.start_page.clone();
             return div().size_full().child(page).into_any_element();
         }
+        if let super::describe_tab::ActiveKind::Activity(tab_id) = active_kind
+            && let Some(activity) = self.activities.get(&tab_id)
+        {
+            return div().size_full().child(activity.view()).into_any_element();
+        }
         let loading = matches!(active_kind, super::describe_tab::ActiveKind::Pending(_));
         let (title, description) = if loading {
             (

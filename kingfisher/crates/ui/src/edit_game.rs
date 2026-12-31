@@ -50,6 +50,8 @@ pub enum EditGameEvent {
     PositionChanged,
     /// The game content changed.
     ContentChanged,
+    /// The user wants to play from the selected position.
+    PlayFromHere,
 }
 
 #[derive(Clone, Copy)]
