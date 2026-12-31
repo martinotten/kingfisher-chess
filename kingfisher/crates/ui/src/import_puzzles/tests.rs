@@ -232,6 +232,83 @@ fn import_view_reports_choices_progress_mb_cancel_finish_and_errors(cx: &mut Tes
     ));
 }
 
+#[test]
+fn import_error_descriptions_cover_every_failure_in_both_languages() {
+    let path = PathBuf::from("/tmp/puzzles.duckdb");
+    let errors = [
+        ImportPuzzlesError::InvalidTarget,
+        ImportPuzzlesError::SourceNotFound(path.clone()),
+        ImportPuzzlesError::SourceUnreadable(path.clone()),
+        ImportPuzzlesError::DamagedSource(path.clone()),
+        ImportPuzzlesError::AlreadyExists(path.clone()),
+        ImportPuzzlesError::MissingFolder(path.clone()),
+        ImportPuzzlesError::ReadOnlyFolder(path.clone()),
+        ImportPuzzlesError::DiskFull(path.clone()),
+        ImportPuzzlesError::Cancelled,
+        ImportPuzzlesError::DatabaseFailed("broken".into()),
+    ];
+    for language in [Language::English, Language::German] {
+        for error in &errors {
+            let problem = super::translate_errors::import_problem(language, error);
+            assert!(!problem.message.is_empty());
+            assert!(!problem.action.is_empty());
+        }
+    }
+}
+
+#[gpui::test]
+fn import_view_controls_and_missing_snapshot_paths_are_safe(cx: &mut TestAppContext) {
+    let flow = Rc::new(RefCell::new(ImportPuzzlesFlow::new(Arc::new(NoPort))));
+    let reader = Rc::clone(&flow);
+    let writer = Rc::clone(&flow);
+    let access = ImportAccess::new(
+        move |_| Some(reader.borrow().snapshot()),
+        move |_, action, now| {
+            let mut guard = writer.borrow_mut();
+            guard.apply(action, now);
+            Some(guard.snapshot())
+        },
+    );
+    cx.update(|cx| {
+        apply_theme(cx, ThemeSettings::default(), false);
+        Language::English.apply(cx);
+    });
+    let (view, visual) = cx.add_window_view(move |_, cx| {
+        let mut view = ImportPuzzlesView::new(access, cx);
+        view.set_event_handler(|_, _| {});
+        view
+    });
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| {
+        window.refresh();
+        window.activate_window();
+    });
+    visual.simulate_resize(size(px(720.0), px(600.0)));
+    settle(&view, visual);
+    view.update(visual, |view, cx| {
+        assert!(view.snapshot().is_some());
+        view.start(cx);
+        view.set_paths(
+            PathBuf::from("/tmp/in.csv"),
+            PathBuf::from("/tmp/out.duckdb"),
+            cx,
+        );
+        view.start(cx);
+        view.reload(cx);
+    });
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| view.focus(window, cx));
+    });
+    settle(&view, visual);
+    assert_eq!(flow.borrow().snapshot().phase, ImportTabPhase::Importing);
+    assert_eq!(
+        flow.borrow().snapshot().source,
+        Some(PathBuf::from("/tmp/in.csv"))
+    );
+    let tree = a11y(visual);
+    assert!(tree.contains("Import puzzle list"));
+}
+
 #[gpui::test]
 fn import_view_speaks_german_in_dark_theme_and_fits_narrow_windows(cx: &mut TestAppContext) {
     let harness = Harness::new();

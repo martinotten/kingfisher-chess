@@ -9,14 +9,14 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kingfisher_domain::solve_puzzles::PuzzleLine;
 use shakmaty::Position;
 
-use crate::remember_choice::{ChoiceStore, MemoryStore};
+use crate::remember_choice::{ChoiceStore, MemoryStore, StoreError};
 use crate::run_jobs::Cancel;
 
 use super::*;
@@ -2834,6 +2834,241 @@ fn pause_resume_and_hidden_deadlines_keep_the_owner_clock_authoritative() {
     assert_eq!(finished.progress.total_time_ms, 10_000);
     assert_eq!(finished.history[0].elapsed_ms, 10_000);
     assert!(!finished.clock_running);
+}
+
+#[derive(Default)]
+struct FlakyStore {
+    fail: AtomicBool,
+    inner: MemoryStore,
+}
+
+impl ChoiceStore for FlakyStore {
+    fn read(&self, key: &str) -> Option<String> {
+        self.inner.read(key)
+    }
+
+    fn write(&self, key: &str, json: &str) -> Result<(), StoreError> {
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(StoreError::ReadOnly);
+        }
+        self.inner.write(key, json)
+    }
+}
+
+#[test]
+fn settings_save_failures_are_reported_and_cleared_by_a_successful_write() {
+    let store = Arc::new(FlakyStore::default());
+    let items = vec![(standard("flaky", "e2e4 e7e5", 1200), vec![])];
+    let db = FakeDatabase::new(items);
+    let sessions = Arc::new(FakeSessions::default());
+    let mut flow = SolvePuzzles::new(db, sessions).with_store(store.clone());
+    let first = PuzzleSettings {
+        progressive: true,
+        ..PuzzleSettings::default()
+    };
+    store.fail.store(true, Ordering::SeqCst);
+    let mut effects = flow.apply(PuzzleAction::SetSettings(first), Duration::ZERO);
+    let failed = match effects.pop() {
+        Some(PuzzleEffect::SaveSettings(request)) => request,
+        _ => panic!("expected save"),
+    };
+    assert!(effects.is_empty());
+    let result = failed.run();
+    assert!(matches!(
+        result.outcome,
+        Err(SolvePuzzlesError::SettingsStorage(_))
+    ));
+    let effects = flow.apply(
+        PuzzleAction::SettingsSaveResult(result),
+        Duration::from_millis(1),
+    );
+    assert!(effects.is_empty());
+    assert!(matches!(
+        flow.snapshot().error,
+        Some(SolvePuzzlesError::SettingsStorage(_))
+    ));
+    let mut effects = flow.apply(
+        PuzzleAction::SetSettings(PuzzleSettings {
+            progressive: true,
+            auto_next: true,
+            ..PuzzleSettings::default()
+        }),
+        Duration::from_millis(2),
+    );
+    let second = match effects.pop() {
+        Some(PuzzleEffect::SaveSettings(request)) => request,
+        _ => panic!("expected retry save"),
+    };
+    let result = second.run();
+    assert!(matches!(
+        result.outcome,
+        Err(SolvePuzzlesError::SettingsStorage(_))
+    ));
+    let effects = flow.apply(
+        PuzzleAction::SettingsSaveResult(result),
+        Duration::from_millis(3),
+    );
+    assert!(effects.is_empty());
+    store.fail.store(false, Ordering::SeqCst);
+    let mut effects = flow.apply(
+        PuzzleAction::SetSettings(PuzzleSettings {
+            progressive: true,
+            auto_next: true,
+            hide_rating: true,
+            ..PuzzleSettings::default()
+        }),
+        Duration::from_millis(4),
+    );
+    let third = match effects.pop() {
+        Some(PuzzleEffect::SaveSettings(request)) => request,
+        _ => panic!("expected successful save"),
+    };
+    let result = third.run();
+    assert!(result.outcome.is_ok());
+    let effects = flow.apply(
+        PuzzleAction::SettingsSaveResult(result),
+        Duration::from_millis(5),
+    );
+    assert!(effects.is_empty());
+    assert!(flow.snapshot().error.is_none());
+}
+
+#[test]
+fn action_dispatch_covers_no_database_errors_pauses_and_notice_dismissal() {
+    let mut empty = SolvePuzzles::new(
+        FakeDatabase::new(Vec::new()),
+        Arc::new(FakeSessions::default()),
+    );
+    assert!(matches!(
+        empty
+            .apply(
+                PuzzleAction::SetSettings(PuzzleSettings {
+                    range: RatingRange {
+                        min: Rating::new(1500),
+                        max: Rating::new(1000)
+                    },
+                    ..PuzzleSettings::default()
+                }),
+                Duration::ZERO
+            )
+            .as_slice(),
+        []
+    ));
+    assert!(empty.snapshot().error.is_some());
+    empty.apply(PuzzleAction::Pause, Duration::ZERO);
+    empty.apply(PuzzleAction::Resume, Duration::ZERO);
+    assert!(
+        empty
+            .apply(PuzzleAction::DeleteDatabase, Duration::ZERO)
+            .is_empty()
+    );
+    assert!(empty.snapshot().error.is_some());
+    assert!(
+        empty
+            .apply(PuzzleAction::Analyse, Duration::ZERO)
+            .is_empty()
+    );
+    assert_eq!(empty.snapshot().error, Some(SolvePuzzlesError::NoPuzzle));
+    assert!(empty.apply(PuzzleAction::Hint, Duration::ZERO).is_empty());
+    assert!(
+        empty
+            .apply(PuzzleAction::RevealSolution, Duration::ZERO)
+            .is_empty()
+    );
+    assert!(empty.apply(PuzzleAction::Replay, Duration::ZERO).is_empty());
+    assert!(
+        empty
+            .apply(PuzzleAction::StartOver, Duration::ZERO)
+            .is_empty()
+    );
+    assert!(
+        empty
+            .apply(PuzzleAction::OpenHistory(0), Duration::ZERO)
+            .is_empty()
+    );
+    let invalid_filter = PuzzleFilter::new(RatingRange {
+        min: Rating::new(1000),
+        max: Rating::new(1500),
+    })
+    .with_themes(vec!["\0".into()]);
+    assert!(
+        empty
+            .apply(PuzzleAction::SetFilter(invalid_filter), Duration::ZERO)
+            .is_empty()
+    );
+    assert!(empty.snapshot().error.is_some());
+
+    let items = vec![
+        (puzzle("bad-line", START_FEN, "e2e4 e7e4", 1200), vec![]),
+        (standard("good", "e2e4 e7e5", 1200), vec![]),
+    ];
+    assert!(empty.apply(PuzzleAction::Close, Duration::ZERO).is_empty());
+    let (mut flow, db, _sessions) = setup(items);
+    let opening = flow.apply(
+        PuzzleAction::OpenDatabase(PathBuf::from("/tmp/no-db.duckdb")),
+        Duration::ZERO,
+    );
+    assert!(!opening.is_empty());
+    assert_eq!(flow.snapshot().phase, PuzzleTabPhase::Opening);
+    let mut effects = flow.apply(
+        PuzzleAction::OpenDatabase(PathBuf::from("/tmp/notice.duckdb")),
+        Duration::ZERO,
+    );
+    let open_request = match effects.pop() {
+        Some(PuzzleEffect::Open(request)) => request,
+        _ => panic!("expected open request"),
+    };
+    let open_result = open_request.run(&Cancel::new());
+    let mut effects = flow.apply(
+        PuzzleAction::OpenResult(Box::new(open_result)),
+        Duration::ZERO,
+    );
+    let next_request = match effects.pop() {
+        Some(PuzzleEffect::Next(request)) => request,
+        _ => panic!("expected next request"),
+    };
+    assert!(effects.is_empty());
+    let next_result = next_request.run(&Cancel::new());
+    let effects = flow.apply(
+        PuzzleAction::NextResult(Box::new(next_result)),
+        Duration::ZERO,
+    );
+    assert!(effects.is_empty());
+    assert_eq!(
+        flow.notice(),
+        Some(&SessionNotice::DamagedPuzzles { count: 1 })
+    );
+    assert!(
+        flow.apply(PuzzleAction::DismissNotice, Duration::ZERO)
+            .is_empty()
+    );
+    assert!(flow.notice().is_none());
+
+    flow.apply(PuzzleAction::Pause, Duration::from_secs(1));
+    flow.apply(PuzzleAction::Pause, Duration::from_secs(2));
+    flow.apply(PuzzleAction::Resume, Duration::from_secs(3));
+    flow.apply(PuzzleAction::Resume, Duration::from_secs(4));
+    assert_eq!(flow.snapshot().elapsed_ms, 2_000);
+    flow.apply(PuzzleAction::Pause, Duration::from_secs(4));
+    assert_eq!(flow.snapshot().elapsed_ms, 2_000);
+
+    db.set_delete_error(Some(SolvePuzzlesError::DatabaseFailed("no".into())));
+    let mut effects = flow.apply(PuzzleAction::DeleteDatabase, Duration::from_millis(10));
+    let delete_request = match effects.pop() {
+        Some(PuzzleEffect::Delete(request)) => request,
+        _ => panic!("expected delete"),
+    };
+    assert!(effects.is_empty());
+    let delete_result = delete_request.run(&Cancel::new());
+    let effects = flow.apply(
+        PuzzleAction::DeleteResult(delete_result),
+        Duration::from_millis(20),
+    );
+    assert!(effects.is_empty());
+    assert!(matches!(
+        flow.snapshot().error,
+        Some(SolvePuzzlesError::DatabaseFailed(_))
+    ));
 }
 
 #[test]

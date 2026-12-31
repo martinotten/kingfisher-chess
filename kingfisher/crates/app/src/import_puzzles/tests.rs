@@ -332,6 +332,55 @@ fn acceptance_import_reports_progress_cancel_and_opens_the_finished_database() {
 }
 
 #[test]
+fn snapshot_default_and_idle_importing_flags_cover_initial_and_cancelled_states() {
+    let default = super::ImportSnapshot::default();
+    assert_eq!(default.job, 0);
+    assert_eq!(default.phase, super::ImportTabPhase::Idle);
+    assert!(default.source.is_none() && default.target.is_none());
+    assert!(default.invalid_lines.is_empty());
+    let mut flow = tab_flow();
+    assert!(flow.is_idle());
+    assert!(!flow.is_importing());
+    flow.apply(super::ImportAction::Cancel, Duration::ZERO);
+    assert_eq!(flow.snapshot().phase, super::ImportTabPhase::Idle);
+    flow.apply(super::ImportAction::Start(request()), Duration::ZERO);
+    assert!(!flow.is_idle());
+    assert!(flow.is_importing());
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::Finished(Err(ImportPuzzlesError::Cancelled)),
+        },
+        Duration::ZERO,
+    );
+    assert_eq!(flow.snapshot().phase, super::ImportTabPhase::Cancelled);
+}
+
+#[tokio::test]
+async fn begin_job_rejects_stale_and_invalid_requests_and_runs_the_active_job() {
+    let mut flow = tab_flow();
+    let runtime = tokio::runtime::Handle::current();
+    flow.apply(super::ImportAction::Start(request()), Duration::ZERO);
+    assert_eq!(
+        flow.begin_job(&runtime, 9, request()).err(),
+        Some(ImportPuzzlesError::Cancelled)
+    );
+    let invalid = ImportRequest {
+        source: PathBuf::new(),
+        ..request()
+    };
+    assert_eq!(
+        flow.begin_job(&runtime, 1, invalid).err(),
+        Some(ImportPuzzlesError::InvalidTarget)
+    );
+    let mut updates = flow.begin_job(&runtime, 1, request()).unwrap();
+    assert_eq!(
+        next(&mut updates).await,
+        Some(ImportUpdate::Finished(Ok(ImportSummary::default())))
+    );
+}
+
+#[test]
 fn invalid_lines_keep_the_first_hundred_count_all_and_share_snapshot_arcs() {
     let mut flow = tab_flow();
     flow.apply(super::ImportAction::Start(request()), Duration::ZERO);

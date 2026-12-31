@@ -429,7 +429,8 @@ mod tests {
 
     #[test]
     fn ordered_saves_write_a_then_the_newest_waiting_value() {
-        let mut saves = SaveInOrder::new();
+        let mut saves = SaveInOrder::default();
+        assert!(saves.is_settled());
         let first = saves.save("A".to_owned()).expect("start A");
         assert_eq!(first.value(), "A");
         assert!(!saves.is_settled());

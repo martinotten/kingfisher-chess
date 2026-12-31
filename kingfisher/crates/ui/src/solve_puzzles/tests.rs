@@ -13,6 +13,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1070,6 +1071,105 @@ fn owner_clock_keeps_elapsed_time_across_rebuild_and_pause_resume(cx: &mut TestA
     assert_eq!(finished.progress.total_time_ms, 10_000);
     assert_eq!(finished.history[0].elapsed_ms, 10_000);
     let _ = clock;
+}
+
+#[test]
+fn puzzle_problem_messages_cover_every_error_variant_in_both_languages() {
+    let path = PathBuf::from("/tmp/puzzles.duckdb");
+    let errors = [
+        SolvePuzzlesError::DatabaseNotFound(path.clone()),
+        SolvePuzzlesError::NotADatabase(path.clone()),
+        SolvePuzzlesError::LegacyDatabase(path.clone()),
+        SolvePuzzlesError::Locked(path.clone()),
+        SolvePuzzlesError::ReadOnlyFolder(path.clone()),
+        SolvePuzzlesError::DiskFull(path.clone()),
+        SolvePuzzlesError::SessionStorage(path.clone()),
+        SolvePuzzlesError::NoDatabase,
+        SolvePuzzlesError::InvalidSettings,
+        SolvePuzzlesError::NewerDatabase { version: 3 },
+        SolvePuzzlesError::DatabaseFailed("detail".into()),
+        SolvePuzzlesError::SessionFailed("detail".into()),
+        SolvePuzzlesError::SettingsStorage("detail".into()),
+        SolvePuzzlesError::IllegalMove,
+        SolvePuzzlesError::NotWaiting,
+        SolvePuzzlesError::NoPuzzle,
+        SolvePuzzlesError::InvalidPuzzle,
+        SolvePuzzlesError::Cancelled,
+    ];
+    for language in [Language::English, Language::German] {
+        for error in &errors {
+            let problem = super::translate_problems::solve_problem(language, error);
+            assert!(!problem.message.is_empty());
+            assert!(!problem.action.is_empty());
+        }
+    }
+    assert!(
+        super::translate_problems::solve_problem(
+            Language::English,
+            &SolvePuzzlesError::NewerDatabase { version: 7 }
+        )
+        .message
+        .contains('7')
+    );
+}
+
+#[gpui::test]
+fn missing_snapshot_and_view_helpers_are_safe(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        apply_theme(cx, ThemeSettings::default(), false);
+        Language::English.apply(cx);
+    });
+    let flow = Rc::new(RefCell::new(SolvePuzzles::new(
+        FakeDatabase::new(vec![]),
+        Arc::new(FakeSessions::default()),
+    )));
+    let reader = Rc::clone(&flow);
+    let writer = Rc::clone(&flow);
+    let clock = Rc::new(Cell::new(Duration::ZERO));
+    let access = PuzzleAccess::new(
+        move |_| Some(reader.borrow().snapshot()),
+        {
+            let clock = Rc::clone(&clock);
+            move |_| clock.get()
+        },
+        move |_, action, now| {
+            let mut guard = writer.borrow_mut();
+            let effects = guard.apply(action, now);
+            let open_game = pump_effects(&mut guard, effects, now).into_iter().next();
+            Some(PuzzleUpdate {
+                snapshot: Some(guard.snapshot()),
+                open_game,
+            })
+        },
+    );
+    let (view, visual) = cx.add_window_view(move |_, cx| {
+        let mut view = SolvePuzzlesView::new(access, cx);
+        view.set_event_handler(|_, _| {});
+        view
+    });
+    visual.simulate_accessibility_activation();
+    visual.simulate_resize(size(px(1100.0), px(900.0)));
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.focus(window, cx);
+            view.focus_board(window, cx);
+            view.refresh_after_bounds(cx);
+        });
+    });
+    settle(&view, visual);
+    view.update(visual, |view, cx| {
+        view.sync_filter_fields(cx);
+        view.sync_board(cx);
+        view.apply_filter_from_fields(cx);
+    });
+    let tree = a11y(visual);
+    assert!(tree.contains("Open database"));
+    let commands = view.read_with(visual, |view, cx| view.commands(Language::German, cx));
+    assert!(
+        commands
+            .iter()
+            .any(|command| command.id == super::CommandId::OpenDatabase && command.enabled)
+    );
 }
 
 #[test]
