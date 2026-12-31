@@ -58,6 +58,8 @@ pub enum TabTitle {
     Start,
     /// A new game without a file.
     NewGame,
+    /// An activity tab of one kind.
+    Activity(ActivityKind),
     /// A game at an index in a file.
     File {
         /// Path of the file.
@@ -104,6 +106,8 @@ pub struct PendingGame {
     pub selected: Vec<usize>,
     /// Whether the stored PGN had unsaved changes.
     pub unsaved: bool,
+    /// Whether the restored game should be selected at its last move.
+    pub select_end: bool,
     /// File problem found during restore or a file check, if any.
     pub issue: Option<TabIssue>,
 }
@@ -269,7 +273,7 @@ impl TabContent {
             Self::Start => TabTitle::Start,
             Self::Game(game) => TabTitle::for_origin(game.origin()),
             Self::Pending(pending) => TabTitle::for_origin(&pending.origin),
-            Self::Activity(_) => TabTitle::NewGame,
+            Self::Activity(kind) => TabTitle::Activity(*kind),
         }
     }
 

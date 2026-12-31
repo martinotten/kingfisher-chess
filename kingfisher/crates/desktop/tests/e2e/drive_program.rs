@@ -6,9 +6,12 @@ use std::time::{Duration, Instant};
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 use kingfisher_app::install_engine::{EngineHttp, InstalledEngines};
+use kingfisher_app::run_engine::EngineBinary;
 use kingfisher_desktop::build_window::{build_services, build_services_with_engine_http};
 use kingfisher_desktop::start_runtime::{start_runtime, stop_runtime};
+use kingfisher_ui::draw_board::{BoardGeometry, Orientation as BoardOrientation};
 use kingfisher_ui::open_window::{Launch, Workspace, open_window};
+use shakmaty::Square;
 use tokio::runtime::Runtime;
 
 use crate::play_uci_engine::{ENGINE_NAME, engine_binary};
@@ -22,6 +25,20 @@ pub(crate) struct Program<'a> {
     visual: VisualTestContext,
     runtime: Runtime,
     _window: WindowHandle<Workspace>,
+}
+
+/// Puts an engine binary at `path` on the list of installed engines of `profile`.
+pub(crate) fn install_engine_at(profile: &Path, path: PathBuf, name: &str) -> String {
+    let (store, _) = kingfisher_files::remember_choice::open(profile).expect("choices open");
+    let mut engines = InstalledEngines::default();
+    let id = engines
+        .add(EngineBinary::new(path), name)
+        .expect("engine is added")
+        .id()
+        .as_str()
+        .to_owned();
+    engines.save(&store).expect("engine list is stored");
+    id
 }
 
 /// Puts the journey engine on the list of installed engines of `profile`.
@@ -135,6 +152,15 @@ impl<'a> Program<'a> {
         self.go_on();
     }
 
+    /// Waits for the element and clicks a button that may close the window.
+    pub(crate) fn click_ending(&mut self, element: &str) {
+        self.wait_for(element);
+        let bounds = self.visual.debug_bounds(name(element)).expect("just seen");
+        self.visual
+            .simulate_click(bounds.center(), Modifiers::none());
+        self.visual.run_until_parked();
+    }
+
     /// Presses keys, separated by spaces.
     pub(crate) fn press(&mut self, keys: &str) {
         self.visual.simulate_keystrokes(keys);
@@ -154,6 +180,41 @@ impl<'a> Program<'a> {
         } else {
             "ctrl-s"
         });
+    }
+
+    /// Clicks one square of the play or game board.
+    pub(crate) fn click_board_square(&mut self, square: &str) {
+        self.wait_for("enter-move-hit");
+        let board = self
+            .visual
+            .debug_bounds(name("enter-move-hit"))
+            .expect("just seen");
+        let geometry =
+            BoardGeometry::new(f32::from(board.size.width), BoardOrientation::WhiteBottom);
+        let square: Square = square.parse().expect("square");
+        let (x, y) = geometry.square_center(square).expect("square centre");
+        let point = gpui::point(board.origin.x + gpui::px(x), board.origin.y + gpui::px(y));
+        self.visual.simulate_click(point, Modifiers::none());
+        self.go_on();
+    }
+
+    /// Reads the accessibility tree of the window.
+    pub(crate) fn accessibility(&mut self) -> String {
+        self.visual.update(|window, _| window.refresh());
+        self.visual
+            .update(|window, _| window.debug_a11y_tree_json())
+            .unwrap_or_default()
+    }
+
+    /// Ends the program abruptly without flushing the session.
+    pub(crate) fn crash(self) {
+        let Self {
+            visual, runtime, ..
+        } = self;
+        let mut visual = visual;
+        visual.update(|window, _| window.remove_window());
+        visual.run_until_parked();
+        stop_runtime(runtime);
     }
 
     /// Asks the window to close, as its close button does.

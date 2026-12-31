@@ -97,7 +97,7 @@ impl Workspace {
     pub(super) fn handle_dialog_choice(&mut self, choice: &'static str, cx: &mut Context<Self>) {
         match self.dialogs.dialog.take() {
             Some(DialogState::Save(question)) => self.handle_save_choice(question, choice, cx),
-            Some(DialogState::Activity(close)) => self.handle_activity_choice(close, choice, cx),
+            Some(DialogState::Activity(close)) => self.handle_activity_choice(&close, choice, cx),
             Some(DialogState::CloseTab(tab_id)) => self.handle_close_choice(tab_id, choice, cx),
             Some(DialogState::Quit { changed }) => self.handle_quit_choice(changed, choice, cx),
             Some(DialogState::SessionWriteFailed) => self.handle_session_failed_choice(choice, cx),
@@ -239,7 +239,7 @@ impl Workspace {
 
     fn begin_quit_flush(&mut self, cx: &mut Context<Self>) {
         let games = self.activity_games(cx);
-        let request = match self.session.take_flush_request_with(&self.tabs, &games) {
+        let request = match self.session.take_flush_request(&self.tabs, &games) {
             Ok(request) => request,
             Err(error) => {
                 self.show_session_write_failed(&error.to_string(), cx);

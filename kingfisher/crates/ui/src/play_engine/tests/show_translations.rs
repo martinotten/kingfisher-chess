@@ -144,6 +144,7 @@ fn error_translation_covers_play_errors_failures_and_results() {
             side: Color::Black,
             error: EngineError::Silent,
         },
+        StartFailureReason::StartFailed,
     ] {
         for language in [Language::English, Language::German] {
             assert!(!setup_failure_text(language, &reason).is_empty());

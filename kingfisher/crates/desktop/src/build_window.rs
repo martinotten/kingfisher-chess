@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use kingfisher_app::allow_network::NetworkPermission;
-use kingfisher_app::browse_files::ModifiedTime;
 use kingfisher_app::browse_files::{self, FileShelf};
 use kingfisher_app::install_engine::{EngineCatalogue, EngineHttp, EngineTarget};
+use kingfisher_app::play_engine::local_today;
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore};
 use kingfisher_app::run_engine::EngineLauncher;
 use kingfisher_app::save_game::SaveService;
@@ -32,7 +32,8 @@ use tokio::runtime::Handle;
 use self::build_fallbacks::{DiskShelves, UnavailableDownloads, UnavailableShelf};
 use crate::choose_paths::GpuiPrompts;
 use crate::spawn_jobs::BlockingJobs;
-use crate::start_analysis::{LocalAnalysis, LocalDownloads, LocalEngineProbe, LocalPlay};
+use crate::start_analysis::{LocalAnalysis, LocalDownloads, LocalEngineProbe};
+use crate::start_games::LocalPlay;
 
 /// Creates services with the real adapters for `data_dir`.
 pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Services {
@@ -89,12 +90,7 @@ fn build_services_with_downloads(
             permission,
             target,
         },
-        play: PlayPorts {
-            launcher,
-            books: Arc::new(FileOpeningBook),
-            runtime: Arc::new(LocalPlay::new(runtime.clone())),
-            today: Arc::new(today_date),
-        },
+        play: play_ports(&runtime, launcher),
         files: FilePorts {
             shelf,
             opener: Arc::new(DiskShelves),
@@ -110,11 +106,15 @@ fn build_services_with_downloads(
     }
 }
 
-fn today_date() -> String {
-    let Some(date) = ModifiedTime::from_system_time(std::time::SystemTime::now()) else {
-        return "????.??.??".to_owned();
-    };
-    format!("{:04}.{:02}.{:02}", date.year(), date.month(), date.day())
+fn play_ports(runtime: &Handle, launcher: Arc<dyn EngineLauncher>) -> PlayPorts {
+    PlayPorts {
+        runtime: Arc::new(LocalPlay::new(
+            runtime.clone(),
+            launcher,
+            Arc::new(FileOpeningBook),
+        )),
+        today: Arc::new(local_today),
+    }
 }
 
 fn open_files_root(

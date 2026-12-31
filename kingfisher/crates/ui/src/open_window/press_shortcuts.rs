@@ -101,7 +101,7 @@ impl Workspace {
         match key {
             "t" => self.reopen_closed_tab(cx),
             "b" => self.toggle_sidebar(cx),
-            "p" => self.open_play_engine(cx),
+            "p" => self.show_play_engine(cx),
             "f" => self.show_page(super::Page::Files, cx),
             "e" => self.show_page(super::Page::Engines, cx),
             "left" => self.nudge_active_tab(-1, cx),

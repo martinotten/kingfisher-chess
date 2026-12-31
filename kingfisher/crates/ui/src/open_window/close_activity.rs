@@ -8,6 +8,19 @@ use super::{ActivityClose, DialogState, Workspace};
 use crate::save_game::running_game_spec;
 use crate::translate_text::Language;
 
+#[derive(Clone, Copy)]
+struct ActivityQuestion {
+    tab_id: TabId,
+    question: ClosingQuestion,
+    quit: bool,
+}
+
+struct ActivityClosing {
+    tab_id: TabId,
+    closing: Closing,
+    quit: bool,
+}
+
 impl Workspace {
     pub(super) fn take_activity(&mut self, tab_id: TabId, cx: &mut Context<Self>) -> bool {
         let Some(activity) = self.activities.remove(&tab_id) else {
@@ -18,27 +31,24 @@ impl Workspace {
         true
     }
 
-    fn show_activity_question(
-        &mut self,
-        tab_id: TabId,
-        question: ClosingQuestion,
-        quit: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn show_activity_question(&mut self, question: ActivityQuestion, cx: &mut Context<Self>) {
         let language = Language::current(cx);
-        let spec = match question {
+        let spec = match question.question {
             ClosingQuestion::RunningGame => running_game_spec(language),
         };
         self.decision_dialog
             .update(cx, |view, cx| view.show(spec, cx));
-        self.dialogs.dialog = Some(DialogState::Activity(ActivityClose { tab_id, quit }));
+        self.dialogs.dialog = Some(DialogState::Activity(ActivityClose {
+            tab_id: question.tab_id,
+            quit: question.quit,
+        }));
         self.focus_active(cx);
         cx.notify();
     }
 
     pub(super) fn handle_activity_choice(
         &mut self,
-        close: ActivityClose,
+        close: &ActivityClose,
         choice: &str,
         cx: &mut Context<Self>,
     ) {
@@ -52,19 +62,32 @@ impl Workspace {
             .activities
             .get_mut(&close.tab_id)
             .map_or(Closing::Ready, |activity| activity.end_closing(cx));
-        self.process_activity_closing(close.tab_id, closing, close.quit, cx);
+        self.process_activity_closing(
+            ActivityClosing {
+                tab_id: close.tab_id,
+                closing,
+                quit: close.quit,
+            },
+            cx,
+        );
         cx.notify();
     }
 
-    fn process_activity_closing(
-        &mut self,
-        tab_id: TabId,
-        closing: Closing,
-        quit: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn process_activity_closing(&mut self, closing: ActivityClosing, cx: &mut Context<Self>) {
+        let ActivityClosing {
+            tab_id,
+            closing,
+            quit,
+        } = closing;
         match closing {
-            Closing::Ask(question) => self.show_activity_question(tab_id, question, quit, cx),
+            Closing::Ask(question) => self.show_activity_question(
+                ActivityQuestion {
+                    tab_id,
+                    question,
+                    quit,
+                },
+                cx,
+            ),
             Closing::Ready => {
                 self.take_activity(tab_id, cx);
                 drop(self.tabs.close_discard(tab_id));
@@ -77,7 +100,7 @@ impl Workspace {
             }
             Closing::HandOver(game) => {
                 self.take_activity(tab_id, cx);
-                drop(self.tabs.replace_content(tab_id, TabContent::game(game)));
+                drop(self.tabs.replace_content(tab_id, TabContent::game(*game)));
                 self.sync_tabs(cx);
                 self.schedule_session(cx);
                 if quit {
@@ -114,39 +137,59 @@ impl Workspace {
             .activities
             .get_mut(&tab_id)
             .map_or(Closing::Ready, |activity| activity.closing(cx));
-        self.process_activity_closing(tab_id, closing, false, cx);
+        self.process_activity_closing(
+            ActivityClosing {
+                tab_id,
+                closing,
+                quit: false,
+            },
+            cx,
+        );
         true
     }
 
-    pub(super) fn resolve_activities_before_quit(&mut self, cx: &mut Context<Self>) -> bool {
-        loop {
-            let Some(tab_id) = self
-                .tabs
-                .tabs()
-                .iter()
-                .find(|tab| matches!(tab.content(), TabContent::Activity(_)))
-                .map(|tab| tab.id())
-            else {
-                return true;
-            };
+    fn next_quit_activity(&mut self, cx: &mut Context<Self>) -> Option<(TabId, Closing)> {
+        let tab_ids: Vec<TabId> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter(|tab| matches!(tab.content(), TabContent::Activity(_)))
+            .map(|tab| tab.id())
+            .collect();
+        for tab_id in tab_ids {
             let closing = self
                 .activities
                 .get_mut(&tab_id)
                 .map_or(Closing::Ready, |activity| activity.closing(cx));
+            if !matches!(closing, Closing::Ready) {
+                return Some((tab_id, closing));
+            }
+        }
+        None
+    }
+
+    pub(super) fn resolve_activities_before_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        loop {
+            let Some((tab_id, closing)) = self.next_quit_activity(cx) else {
+                return true;
+            };
             match closing {
                 Closing::Ask(question) => {
-                    self.show_activity_question(tab_id, question, true, cx);
+                    self.show_activity_question(
+                        ActivityQuestion {
+                            tab_id,
+                            question,
+                            quit: true,
+                        },
+                        cx,
+                    );
                     return false;
-                }
-                Closing::Ready => {
-                    self.take_activity(tab_id, cx);
-                    drop(self.tabs.close_discard(tab_id));
-                    self.saving.clear_tab(tab_id);
                 }
                 Closing::HandOver(game) => {
                     self.take_activity(tab_id, cx);
-                    drop(self.tabs.replace_content(tab_id, TabContent::game(game)));
+                    drop(self.tabs.replace_content(tab_id, TabContent::game(*game)));
                 }
+                Closing::Ready => {}
             }
         }
     }
@@ -166,7 +209,8 @@ impl Workspace {
         let weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             stopped.await;
-            let _ = weak.update(cx, |workspace, cx| workspace.close_window_handle(cx));
+            weak.update(cx, |workspace, cx| workspace.close_window_handle(cx))
+                .unwrap_or(());
         })
         .detach();
     }

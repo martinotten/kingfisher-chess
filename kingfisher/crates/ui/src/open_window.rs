@@ -50,7 +50,7 @@ use kingfisher_app::restore_session::WriteSession;
 use kingfisher_app::save_game::SaveRequest;
 
 use self::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
-pub use self::describe_activity::{Closing, ClosingQuestion, TabActivity};
+pub use self::describe_activity::{Closing, ClosingQuestion, EngineListing, TabActivity};
 use self::save_ordered::OrderedSaves;
 pub use self::start_environment::{
     AnalysisControl, AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
@@ -101,6 +101,7 @@ pub(super) struct SaveTask {
     pub(super) continuation: SaveContinuation,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct ActivityClose {
     pub(super) tab_id: TabId,
     pub(super) quit: bool,

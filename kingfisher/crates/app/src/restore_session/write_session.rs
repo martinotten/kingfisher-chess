@@ -8,7 +8,7 @@ use crate::arrange_tabs::{TabId, Tabs};
 
 use super::error::RestoreSessionError;
 use super::port::SessionFilePort;
-use super::write_tabs::snapshot_bytes;
+use super::write_tabs::{ActivityGame, snapshot_bytes};
 
 /// Default debounce for session writes.
 pub const SESSION_DEBOUNCE_MS: u64 = 300;
@@ -97,20 +97,7 @@ impl WriteSession {
         &mut self,
         tabs: &Tabs,
         now: Duration,
-    ) -> Result<Option<SessionWriteRequest>, RestoreSessionError> {
-        self.take_write_request_with(tabs, now, &HashMap::new())
-    }
-
-    /// Takes a write request with the PGNs of unfinished activity tabs.
-    ///
-    /// # Errors
-    ///
-    /// Returns an encoding error when the session cannot be serialized.
-    pub fn take_write_request_with(
-        &mut self,
-        tabs: &Tabs,
-        now: Duration,
-        activity_games: &HashMap<TabId, String>,
+        activity_games: &HashMap<TabId, ActivityGame>,
     ) -> Result<Option<SessionWriteRequest>, RestoreSessionError> {
         if !self.is_due(now) {
             return Ok(None);
@@ -140,19 +127,7 @@ impl WriteSession {
     pub fn take_flush_request(
         &mut self,
         tabs: &Tabs,
-    ) -> Result<SessionWriteRequest, RestoreSessionError> {
-        self.take_flush_request_with(tabs, &HashMap::new())
-    }
-
-    /// Takes a flush request with the PGNs of unfinished activity tabs.
-    ///
-    /// # Errors
-    ///
-    /// Returns an encoding error when the session cannot be serialized.
-    pub fn take_flush_request_with(
-        &mut self,
-        tabs: &Tabs,
-        activity_games: &HashMap<TabId, String>,
+        activity_games: &HashMap<TabId, ActivityGame>,
     ) -> Result<SessionWriteRequest, RestoreSessionError> {
         let bytes = snapshot_bytes(tabs, activity_games)?;
         self.due_at = None;
@@ -212,22 +187,9 @@ impl WriteSession {
         &mut self,
         port: &dyn SessionFilePort,
         tabs: &Tabs,
+        activity_games: &HashMap<TabId, ActivityGame>,
     ) -> Result<(), RestoreSessionError> {
-        self.flush_with(port, tabs, &HashMap::new())
-    }
-
-    /// Flushes the session with the PGNs of unfinished activity tabs.
-    ///
-    /// # Errors
-    ///
-    /// Returns a port or encoding error when the write fails.
-    pub fn flush_with(
-        &mut self,
-        port: &dyn SessionFilePort,
-        tabs: &Tabs,
-        activity_games: &HashMap<TabId, String>,
-    ) -> Result<(), RestoreSessionError> {
-        let request = self.take_flush_request_with(tabs, activity_games)?;
+        let request = self.take_flush_request(tabs, activity_games)?;
         let result = request.run(port);
         self.in_flight = None;
         match result.outcome {

@@ -1,3 +1,8 @@
+#![allow(
+    clippy::cognitive_complexity,
+    reason = "session tests assemble whole stored files and assert restoration end to end"
+)]
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -13,7 +18,8 @@ use super::resolve_tab::{apply_activation, apply_check, take_activation, take_ch
 use super::restore_tabs::restore;
 use super::store_session::{StoredContent, StoredFile, encode_session};
 use super::write_session::{SESSION_DEBOUNCE_MS, WriteSession};
-use crate::arrange_tabs::{PendingGame, TabContent, TabId, TabTitle, Tabs};
+use super::write_tabs::ActivityGame;
+use crate::arrange_tabs::{ActivityKind, PendingGame, TabContent, TabId, TabTitle, Tabs};
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
 use crate::locate_game::TabIssue;
 use crate::locate_game::{FilePlace, FileStamp, GameKey};
@@ -176,7 +182,7 @@ fn write_due(
     tabs: &Tabs,
     now: Duration,
 ) -> Result<bool, RestoreSessionError> {
-    let Some(request) = writer.take_write_request(tabs, now)? else {
+    let Some(request) = writer.take_write_request(tabs, now, &HashMap::new())? else {
         return Ok(false);
     };
     let result = request.run(port);
@@ -436,7 +442,7 @@ fn flush_writes_immediately_and_clears_pending_work() {
     let mut tabs = Tabs::new();
     tabs.open_new(TabContent::Start);
     session.schedule_save(Duration::from_millis(0));
-    session.flush(&port, &tabs).unwrap();
+    session.flush(&port, &tabs, &HashMap::new()).unwrap();
     assert!(!session.is_pending());
     assert_eq!(port.write_count(), 1);
     let restored = restore(&port).unwrap();
@@ -702,6 +708,7 @@ fn direct_pending_content_can_be_restored_without_a_stored_file() {
         orientation: Orientation::White,
         selected: Vec::new(),
         unsaved: true,
+        select_end: false,
         issue: None,
     }));
     let mut session = WriteSession::with_debounce(Duration::from_millis(10));
@@ -724,11 +731,15 @@ fn default_writer_uses_the_standard_debounce_and_backoff_caps() {
     session.schedule_save(Duration::from_millis(0));
     assert!(
         session
-            .take_write_request(&tabs, Duration::from_millis(SESSION_DEBOUNCE_MS - 1))
+            .take_write_request(
+                &tabs,
+                Duration::from_millis(SESSION_DEBOUNCE_MS - 1),
+                &HashMap::new()
+            )
             .unwrap()
             .is_none()
     );
-    session.flush(&port, &tabs).unwrap();
+    session.flush(&port, &tabs, &HashMap::new()).unwrap();
 }
 
 #[test]
@@ -794,6 +805,7 @@ fn activation_of_a_pending_file_with_failing_hash_reports_unreadable() {
         orientation: Orientation::White,
         selected: Vec::new(),
         unsaved: false,
+        select_end: false,
         issue: None,
     }));
     let request = take_activation(&mut tabs, id).unwrap().unwrap();
@@ -813,7 +825,7 @@ fn session_write_io_does_not_run_on_the_calling_thread() {
     let tabs = Tabs::new();
     session.schedule_save(Duration::from_millis(0));
     let request = session
-        .take_write_request(&tabs, Duration::from_millis(10))
+        .take_write_request(&tabs, Duration::from_millis(10), &HashMap::new())
         .unwrap()
         .unwrap();
     let main = std::thread::current().id();
@@ -858,7 +870,7 @@ fn session_change_during_a_write_keeps_the_writer_pending_for_the_newer_snapshot
     let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
     writer.schedule_save(Duration::from_millis(0));
     let first = writer
-        .take_write_request(&tabs, Duration::from_millis(10))
+        .take_write_request(&tabs, Duration::from_millis(10), &HashMap::new())
         .unwrap()
         .unwrap();
     assert_eq!(first.revision(), 1);
@@ -881,12 +893,12 @@ fn session_change_during_a_write_keeps_the_writer_pending_for_the_newer_snapshot
     assert!(writer.is_pending());
     assert!(
         writer
-            .take_write_request(&tabs, Duration::from_millis(19))
+            .take_write_request(&tabs, Duration::from_millis(19), &HashMap::new())
             .unwrap()
             .is_none()
     );
     let second = writer
-        .take_write_request(&tabs, Duration::from_millis(20))
+        .take_write_request(&tabs, Duration::from_millis(20), &HashMap::new())
         .unwrap()
         .unwrap();
     assert_eq!(second.revision(), 2);
@@ -906,11 +918,14 @@ fn results_of_an_older_or_unknown_request_are_ignored() {
     let port = FakePort::default();
     let tabs = Tabs::new();
     let mut other = WriteSession::with_debounce(Duration::from_millis(10));
-    let foreign_result = other.take_flush_request(&tabs).unwrap().run(&port);
+    let foreign_result = other
+        .take_flush_request(&tabs, &HashMap::new())
+        .unwrap()
+        .run(&port);
     let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
     writer.schedule_save(Duration::from_millis(0));
     let request = writer
-        .take_write_request(&tabs, Duration::from_millis(10))
+        .take_write_request(&tabs, Duration::from_millis(10), &HashMap::new())
         .unwrap()
         .unwrap();
     let result = request.run(&port);
@@ -946,7 +961,7 @@ fn flush_snapshot_is_taken_without_io_and_result_clears_pending_work() {
     let mut tabs = Tabs::new();
     tabs.open_new(TabContent::Start);
     writer.schedule_save(Duration::from_millis(0));
-    let request = writer.take_flush_request(&tabs).unwrap();
+    let request = writer.take_flush_request(&tabs, &HashMap::new()).unwrap();
     assert_eq!(port.write_count(), 0);
     let result = request.run(&port);
     writer
@@ -966,7 +981,7 @@ fn flush_reports_port_errors_even_after_an_earlier_reported_failure() {
     assert!(write_due(&mut writer, &port, &tabs, Duration::from_millis(100)).is_err());
     assert!(write_due(&mut writer, &port, &tabs, Duration::from_millis(200)).is_ok());
     assert!(matches!(
-        writer.flush(&port, &tabs),
+        writer.flush(&port, &tabs, &HashMap::new()),
         Err(RestoreSessionError::Io { .. })
     ));
 }
@@ -977,7 +992,7 @@ fn empty_tab_list_snapshot_and_default_writer_store_a_start_tab() {
     let mut tabs = Tabs::new();
     tabs.clear();
     let mut writer: WriteSession = Default::default();
-    let request = writer.take_flush_request(&tabs).unwrap();
+    let request = writer.take_flush_request(&tabs, &HashMap::new()).unwrap();
     let result = request.run(&port);
     writer
         .take_write_result(result, Duration::from_millis(0))
@@ -995,11 +1010,11 @@ fn a_failed_flush_leaves_work_pending_for_a_later_request() {
     let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
     let tabs = Tabs::new();
     writer.schedule_save(Duration::from_millis(0));
-    assert!(writer.flush(&port, &tabs).is_err());
+    assert!(writer.flush(&port, &tabs, &HashMap::new()).is_err());
     assert!(writer.is_pending());
     port.fail_write.store(false, Ordering::SeqCst);
     let request = writer
-        .take_write_request(&tabs, Duration::from_millis(0))
+        .take_write_request(&tabs, Duration::from_millis(0), &HashMap::new())
         .unwrap()
         .unwrap();
     let result = request.run(&port);
@@ -1024,6 +1039,7 @@ fn activation_requests_expose_ids_and_apply_once_to_a_changed_file() {
         orientation: Orientation::White,
         selected: Vec::new(),
         unsaved: false,
+        select_end: false,
         issue: None,
     }));
     let first = take_activation(&mut tabs, id).unwrap().unwrap();
@@ -1055,6 +1071,7 @@ fn activation_requests_resolve_non_file_missing_and_unknown_tab_results() {
         orientation: Orientation::White,
         selected: Vec::new(),
         unsaved: false,
+        select_end: false,
         issue: None,
     }));
     let request = take_activation(&mut ghost_tabs, ghost).unwrap().unwrap();
@@ -1074,6 +1091,7 @@ fn activation_requests_resolve_non_file_missing_and_unknown_tab_results() {
         orientation: Orientation::White,
         selected: Vec::new(),
         unsaved: false,
+        select_end: false,
         issue: None,
     }));
     let request = take_activation(&mut missing_tabs, missing)
@@ -1102,12 +1120,12 @@ fn encoding_failure_of_a_snapshot_is_an_error_and_keeps_the_writer_pending() {
     let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
     writer.schedule_save(Duration::from_millis(0));
     assert!(matches!(
-        writer.take_write_request(&tabs, Duration::from_millis(10)),
+        writer.take_write_request(&tabs, Duration::from_millis(10), &HashMap::new()),
         Err(RestoreSessionError::Encode { .. })
     ));
     assert!(writer.is_pending());
     assert!(matches!(
-        writer.take_flush_request(&tabs),
+        writer.take_flush_request(&tabs, &HashMap::new()),
         Err(RestoreSessionError::Encode { .. })
     ));
     assert_eq!(port.write_count(), 0);
@@ -1187,6 +1205,7 @@ fn a_stale_file_check_does_not_restore_an_issue_after_a_newer_save() {
         orientation: Orientation::White,
         selected: Vec::new(),
         unsaved: false,
+        select_end: false,
         issue: None,
     }));
     let check = take_check(&tabs, id).unwrap().unwrap();
@@ -1244,6 +1263,7 @@ fn check_requests_ignore_start_tabs_and_update_pending_tabs() {
         orientation: Orientation::White,
         selected: Vec::new(),
         unsaved: false,
+        select_end: false,
         issue: Some(TabIssue::FileMissing {
             path: PathBuf::from("same.pgn"),
         }),
@@ -1274,7 +1294,7 @@ fn an_older_request_result_does_not_clear_a_newer_request_in_flight() {
     let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
     writer.schedule_save(Duration::from_millis(0));
     let slow = writer
-        .take_write_request(&tabs, Duration::from_millis(10))
+        .take_write_request(&tabs, Duration::from_millis(10), &HashMap::new())
         .unwrap()
         .unwrap();
     {
@@ -1286,7 +1306,7 @@ fn an_older_request_result_does_not_clear_a_newer_request_in_flight() {
             .unwrap();
         game.set_comment(game.selected(), "newer").unwrap();
     }
-    let flush = writer.take_flush_request(&tabs).unwrap();
+    let flush = writer.take_flush_request(&tabs, &HashMap::new()).unwrap();
     let slow_result = slow.run(&port);
     assert!(
         !writer
@@ -1311,7 +1331,7 @@ fn session_deadline_reports_debounce_retry_and_in_flight_and_can_be_abandoned() 
     writer.schedule_save(Duration::from_millis(20));
     assert_eq!(writer.deadline(), Some(Duration::from_millis(120)));
     let _request = writer
-        .take_write_request(&tabs, Duration::from_millis(120))
+        .take_write_request(&tabs, Duration::from_millis(120), &HashMap::new())
         .unwrap()
         .unwrap();
     assert_eq!(writer.deadline(), None);
@@ -1319,7 +1339,7 @@ fn session_deadline_reports_debounce_retry_and_in_flight_and_can_be_abandoned() 
     assert_eq!(writer.deadline(), Some(Duration::ZERO));
     let failing = port_with_failure();
     let request = writer
-        .take_write_request(&tabs, Duration::from_millis(120))
+        .take_write_request(&tabs, Duration::from_millis(120), &HashMap::new())
         .unwrap()
         .unwrap();
     let result = request.run(&failing);
@@ -1375,7 +1395,7 @@ fn a_fresh_writer_has_no_due_request() {
     let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
     assert!(
         writer
-            .take_write_request(&tabs, Duration::ZERO)
+            .take_write_request(&tabs, Duration::ZERO, &HashMap::new())
             .unwrap()
             .is_none()
     );
@@ -1389,7 +1409,7 @@ fn a_request_number_is_written_at_most_once() {
     let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
     writer.schedule_save(Duration::from_millis(0));
     let request = writer
-        .take_write_request(&tabs, Duration::from_millis(10))
+        .take_write_request(&tabs, Duration::from_millis(10), &HashMap::new())
         .unwrap()
         .unwrap();
     request.write_ordered(&port).unwrap();
@@ -1407,7 +1427,7 @@ fn an_older_request_run_after_a_newer_one_is_skipped() {
     let mut writer = WriteSession::with_debounce(Duration::from_millis(10));
     writer.schedule_save(Duration::from_millis(0));
     let slow = writer
-        .take_write_request(&tabs, Duration::from_millis(10))
+        .take_write_request(&tabs, Duration::from_millis(10), &HashMap::new())
         .unwrap()
         .unwrap();
     {
@@ -1419,7 +1439,7 @@ fn an_older_request_run_after_a_newer_one_is_skipped() {
             .unwrap();
         game.set_comment(game.selected(), "newest").unwrap();
     }
-    let flush = writer.take_flush_request(&tabs).unwrap();
+    let flush = writer.take_flush_request(&tabs, &HashMap::new()).unwrap();
     flush.run(&port);
     slow.run(&port);
     assert_eq!(port.write_count(), 1);
@@ -1428,4 +1448,119 @@ fn an_older_request_run_after_a_newer_one_is_skipped() {
             .unwrap()
             .contains("newest")
     );
+}
+
+#[test]
+fn activity_tab_round_trips_its_game_orientation_and_last_move() {
+    let port = FakePort::default();
+    let mut tabs = Tabs::new();
+    let id = tabs.active().expect("start tab");
+    tabs.replace_content(id, TabContent::Activity(ActivityKind::PlayEngine))
+        .unwrap();
+    let mut games = HashMap::new();
+    games.insert(
+        id,
+        ActivityGame {
+            pgn: "1. e4 e5 2. Nf3 *".into(),
+            orientation: Orientation::Black,
+        },
+    );
+    let mut writer = WriteSession::new();
+    let request = writer.take_flush_request(&tabs, &games).unwrap();
+    let result = request.run(&port);
+    writer.take_write_result(result, Duration::ZERO).unwrap();
+    let raw = port.session_bytes().expect("session written");
+    let stored: StoredFile = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(
+        stored.tabs,
+        vec![StoredContent::Activity {
+            kind: "play_engine".into(),
+            pgn: Some("1. e4 e5 2. Nf3 *".into()),
+            orientation: Orientation::Black,
+        }]
+    );
+    let restored = restore(&port).unwrap();
+    let info = restored.tabs();
+    assert_eq!(info[0].title, TabTitle::NewGame);
+    assert!(info[0].unsaved);
+    let mut target = Tabs::new();
+    let ids = restored.install(&mut target).unwrap();
+    assert!(matches!(
+        target.tab(ids[0]).unwrap().content(),
+        TabContent::Pending(pending) if pending.select_end && pending.orientation == Orientation::Black
+    ));
+    let issue = activate_tab(&port, &mut target, ids[0]).unwrap();
+    assert!(issue.is_none());
+    let game = target.tab(ids[0]).unwrap().content().as_game().unwrap();
+    assert_eq!(game.origin(), &GameOrigin::New);
+    assert!(game.is_unsaved());
+    assert_eq!(game.orientation(), Orientation::Black);
+    assert_eq!(game.tree().main_line().count(), 4);
+    assert_eq!(game.selected_path(), vec![0, 0, 0]);
+}
+
+#[test]
+fn unknown_activity_with_a_game_restores_as_game_and_without_game_is_skipped() {
+    let raw = br#"{
+      "version": 1,
+      "tabs": [
+        {"Activity": {"kind": "future_kind", "pgn": "1. d4 d5 *"}},
+        {"Activity": {"kind": "future_kind"}},
+        "Start"
+      ],
+      "active": 0
+    }"#;
+    let port = FakePort::with_session(raw);
+    let restored = restore(&port).unwrap();
+    assert_eq!(restored.tab_count(), 2);
+    assert_eq!(restored.tabs()[0].index, 0);
+    assert_eq!(restored.tabs()[1].title, TabTitle::Start);
+    let mut tabs = Tabs::new();
+    let ids = restored.install(&mut tabs).unwrap();
+    assert_eq!(tabs.len(), 2);
+    assert_eq!(tabs.active(), Some(ids[0]));
+    assert!(matches!(
+        tabs.tab(ids[0]).unwrap().content(),
+        TabContent::Pending(pending)
+            if pending.orientation == Orientation::White && pending.select_end
+    ));
+    activate_tab(&port, &mut tabs, ids[0]).unwrap();
+    let game = tabs.tab(ids[0]).unwrap().content().as_game().unwrap();
+    assert_eq!(game.tree().main_line().count(), 3);
+    assert_eq!(game.selected_path(), vec![0, 0]);
+    assert_eq!(game.orientation(), Orientation::White);
+}
+
+#[test]
+fn activity_tab_without_game_stores_only_its_kind_and_orientation() {
+    let port = FakePort::default();
+    let mut tabs = Tabs::new();
+    let id = tabs.active().expect("start tab");
+    tabs.replace_content(id, TabContent::Activity(ActivityKind::PlayEngine))
+        .unwrap();
+    let mut writer = WriteSession::new();
+    let request = writer.take_flush_request(&tabs, &HashMap::new()).unwrap();
+    let result = request.run(&port);
+    writer.take_write_result(result, Duration::ZERO).unwrap();
+    let raw = port.session_bytes().expect("session written");
+    let stored: StoredFile = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(
+        stored.tabs,
+        vec![StoredContent::Activity {
+            kind: "play_engine".into(),
+            pgn: None,
+            orientation: Orientation::White,
+        }]
+    );
+    let restored = restore(&port).unwrap();
+    assert_eq!(
+        restored.tabs()[0].title,
+        TabTitle::Activity(ActivityKind::PlayEngine)
+    );
+    let mut target = Tabs::new();
+    let ids = restored.install(&mut target).unwrap();
+    assert!(matches!(
+        target.tab(ids[0]).unwrap().content(),
+        TabContent::Activity(ActivityKind::PlayEngine)
+    ));
 }

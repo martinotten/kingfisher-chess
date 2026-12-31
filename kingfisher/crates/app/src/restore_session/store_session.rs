@@ -19,6 +19,8 @@ pub(super) enum StoredContent {
         kind: String,
         #[serde(default)]
         pgn: Option<String>,
+        #[serde(default)]
+        orientation: Orientation,
     },
 }
 

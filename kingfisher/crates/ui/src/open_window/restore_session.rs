@@ -8,11 +8,10 @@ use kingfisher_app::arrange_tabs::TabContent;
 use kingfisher_app::install_engine::InstalledEngines;
 use kingfisher_app::open_game::{RecentEntry, RecentFiles};
 use kingfisher_app::restore_session::{
-    RestoreSessionError, RestoredTabs, SessionWriteResult, restore,
+    ActivityGame, RestoreSessionError, RestoredTabs, SessionWriteResult, restore,
 };
 use kingfisher_app::run_engine::EngineError;
 use kingfisher_app::save_game::AutoSaveSetting;
-use kingfisher_domain::write_pgn::{PgnOptions, write_pgn};
 
 use super::report_problems::{
     job_failure_problem, restore_notice_problem, restore_problem, restore_report_problem,
@@ -204,7 +203,7 @@ impl Workspace {
     pub(super) fn activity_games(
         &self,
         cx: &App,
-    ) -> HashMap<kingfisher_app::arrange_tabs::TabId, String> {
+    ) -> HashMap<kingfisher_app::arrange_tabs::TabId, ActivityGame> {
         let mut games = HashMap::new();
         for tab in self.tabs.tabs() {
             if !matches!(tab.content(), TabContent::Activity(_)) {
@@ -213,7 +212,10 @@ impl Workspace {
             if let Some(activity) = self.activities.get(&tab.id())
                 && let Some(tree) = activity.unfinished_game(cx)
             {
-                games.insert(tab.id(), write_pgn(&tree, PgnOptions::default()));
+                games.insert(
+                    tab.id(),
+                    ActivityGame::from_tree(tree, activity.orientation(cx)),
+                );
             }
         }
         games
@@ -225,10 +227,7 @@ impl Workspace {
         }
         let now = self.services.now();
         let games = self.activity_games(cx);
-        let request = match self
-            .session
-            .take_write_request_with(&self.tabs, now, &games)
-        {
+        let request = match self.session.take_write_request(&self.tabs, now, &games) {
             Ok(Some(request)) => request,
             Ok(None) => return,
             Err(error) => {

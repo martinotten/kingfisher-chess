@@ -10,7 +10,7 @@ use gpui::{
     prelude::*,
 };
 use kingfisher_app::arrange_tabs::{ActivityKind, TabContent, TabId};
-use kingfisher_app::edit_game::{EditedGame, GameOrigin};
+use kingfisher_app::edit_game::{EditedGame, GameOrigin, Orientation};
 use kingfisher_domain::game_tree::{GameTree, StartPosition};
 
 use super::*;
@@ -75,7 +75,11 @@ impl FakeActivity {
 
     fn hand_over(&mut self) -> Closing {
         match self.handover.clone() {
-            Some(tree) => Closing::HandOver(EditedGame::from_restored(tree, GameOrigin::New, true)),
+            Some(tree) => Closing::HandOver(Box::new(EditedGame::from_restored(
+                tree,
+                GameOrigin::New,
+                true,
+            ))),
             None => Closing::Ready,
         }
     }
@@ -90,6 +94,8 @@ impl TabActivity for FakeActivity {
         let handle = self.view.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
     }
+
+    fn shown(&mut self, _cx: &mut App) {}
 
     fn closing(&mut self, _cx: &mut App) -> Closing {
         if self.ask_running {
@@ -107,7 +113,15 @@ impl TabActivity for FakeActivity {
         self.unfinished.clone()
     }
 
-    fn engines_changed(&mut self, _cx: &mut App) {
+    fn orientation(&self, _cx: &App) -> Orientation {
+        Orientation::White
+    }
+
+    fn is_idle(&self, _cx: &App) -> bool {
+        !self.ask_running && self.handover.is_none()
+    }
+
+    fn engines_changed(&mut self, _engines: &[super::super::EngineListing], _cx: &mut App) {
         self.engines.set(self.engines.get() + 1);
     }
 
@@ -115,7 +129,7 @@ impl TabActivity for FakeActivity {
         self.closed.set(self.closed.get() + 1);
         match self.close_wait {
             Some(receiver) => Box::pin(async move {
-                let _ = receiver.await;
+                receiver.await.unwrap_or(());
             }),
             None => Box::pin(async {}),
         }
@@ -297,12 +311,9 @@ async fn quitting_keeps_playing_or_waits_for_the_activity_close_before_closing(
     settle(&mut visual, &harness);
     pump_ui(&mut visual);
     assert_eq!(closed.get(), 1);
-    assert_eq!(
-        workspace_click(&handle, &mut visual, |ws, _| ws
-            .activities
-            .contains_key(&tab_id)),
-        false
-    );
+    assert!(!workspace_click(&handle, &mut visual, |ws, _| ws
+        .activities
+        .contains_key(&tab_id)));
     while harness.jobs.run_next() {
         pump_ui(&mut visual);
     }
@@ -311,7 +322,7 @@ async fn quitting_keeps_playing_or_waits_for_the_activity_close_before_closing(
         "window waits for the activity close"
     );
     if let Some(sender) = sender.borrow_mut().take() {
-        let _ = sender.send(());
+        sender.send(()).unwrap_or(());
     }
     for _ in 0..10 {
         if cx.windows().is_empty() {

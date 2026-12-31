@@ -9,6 +9,7 @@ use kingfisher_app::arrange_tabs::{TabContent, TabId};
 use kingfisher_app::edit_game::{EditedGame, GameOrigin};
 use kingfisher_app::locate_game::OpenedGame;
 use kingfisher_app::restore_session::{apply_activation, apply_check, take_activation, take_check};
+use shakmaty::{EnPassantMode, fen::Fen};
 
 use super::describe_tab::{ActiveKind, active_kind};
 use super::navigate_window::{defer_edit_event, position_path_of};
@@ -77,7 +78,12 @@ impl Workspace {
             ActiveKind::Start => self.sync_start_page(cx),
             ActiveKind::Game(id) => self.ensure_game_content(id, cx),
             ActiveKind::Pending(id) => self.request_activation(id, cx),
-            ActiveKind::Activity(id) => self.ensure_activity(id, cx),
+            ActiveKind::Activity(id) => {
+                self.ensure_activity(id, cx);
+                if let Some(activity) = self.activities.get_mut(&id) {
+                    activity.shown(cx);
+                }
+            }
             ActiveKind::Missing => {
                 self.stop_current_analysis();
             }
@@ -179,7 +185,20 @@ impl Workspace {
                     self.refresh_analysis_at_active(cx);
                 }
             }
+            EditGameEvent::PlayFromHere => self.play_from_game(tab_id, cx),
         }
+    }
+
+    fn play_from_game(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
+        let Some(game) = self
+            .tabs
+            .tab(tab_id)
+            .and_then(|tab| tab.content().as_game())
+        else {
+            return;
+        };
+        let fen = Fen::from_position(game.position(), EnPassantMode::Legal).to_string();
+        self.play_from_here(fen, cx);
     }
 
     pub(super) fn active_position_path(&self) -> Option<PositionPath> {
@@ -204,10 +223,43 @@ impl Workspace {
         }
     }
 
+    fn defer_focus_activity(&self, tab_id: TabId, cx: &mut Context<Self>) {
+        let Some(handle) = self
+            .window_handle
+            .and_then(|handle| handle.downcast::<Workspace>())
+        else {
+            return;
+        };
+        cx.defer(move |cx| {
+            drop(handle.update(cx, |workspace, window, cx| {
+                workspace.focus_activity_in_window(tab_id, window, cx);
+            }));
+        });
+    }
+
+    fn focus_activity_in_window(
+        &mut self,
+        tab_id: TabId,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(activity) = self.activities.get(&tab_id) {
+            activity.focus(window, cx);
+        }
+    }
+
     pub(super) fn focus_active(&mut self, cx: &mut Context<Self>) {
         let Some(handle) = self.window_handle else {
             return;
         };
+        let active_activity = self
+            .tabs
+            .active()
+            .filter(|tab_id| self.activities.contains_key(tab_id));
+        if let Some(tab_id) = active_activity {
+            self.defer_focus_activity(tab_id, cx);
+            return;
+        }
         let focus = if self.decision_dialog.read(cx).is_visible() {
             self.decision_dialog.read(cx).focus_handle(cx)
         } else if let Some(chooser) = &self.chooser {
@@ -216,24 +268,6 @@ impl Workspace {
             self.browse_view.read(cx).focus_handle(cx)
         } else if self.pages.page() == super::Page::Engines {
             self.install_view.read(cx).focus_handle(cx)
-        } else if let Some(tab_id) = self
-            .tabs
-            .active()
-            .filter(|tab_id| self.activities.contains_key(tab_id))
-        {
-            if let Some(handle) = self
-                .window_handle
-                .and_then(|handle| handle.downcast::<Workspace>())
-            {
-                cx.defer(move |cx| {
-                    drop(handle.update(cx, |workspace, window, cx| {
-                        if let Some(activity) = workspace.activities.get(&tab_id) {
-                            activity.focus(window, cx);
-                        }
-                    }));
-                });
-            }
-            return;
         } else if let Some((_, view)) = &self.active.view {
             view.read(cx).focus_handle(cx)
         } else {

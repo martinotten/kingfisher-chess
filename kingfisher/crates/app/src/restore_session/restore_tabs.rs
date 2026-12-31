@@ -111,6 +111,50 @@ fn check_origin_meta(
     }
 }
 
+fn restore_content(
+    content: StoredContent,
+    cache: &mut HashMap<PathBuf, Result<Option<FileMeta>, ()>>,
+    port: &dyn SessionFilePort,
+) -> Option<RestoredTab> {
+    match content {
+        StoredContent::Start => Some(RestoredTab::Start),
+        StoredContent::Game {
+            pgn,
+            origin,
+            orientation,
+            selected,
+            unsaved,
+        } => {
+            let issue = check_origin_meta(&origin, cache, port);
+            Some(RestoredTab::Pending(Box::new(PendingGame {
+                pgn,
+                origin,
+                orientation,
+                selected,
+                unsaved,
+                select_end: false,
+                issue,
+            })))
+        }
+        StoredContent::Activity {
+            kind,
+            pgn,
+            orientation,
+        } => match pgn {
+            Some(pgn) => Some(RestoredTab::Pending(Box::new(PendingGame {
+                pgn,
+                origin: GameOrigin::New,
+                orientation,
+                selected: Vec::new(),
+                unsaved: true,
+                select_end: true,
+                issue: None,
+            }))),
+            None => ActivityKind::from_key(&kind).map(RestoredTab::Activity),
+        },
+    }
+}
+
 fn build_tabs(
     tabs: Vec<StoredContent>,
     active_index: usize,
@@ -121,40 +165,7 @@ fn build_tabs(
     let mut active = 0usize;
     let mut active_kept = false;
     for (index, content) in tabs.into_iter().enumerate() {
-        let kept = match content {
-            StoredContent::Start => Some(RestoredTab::Start),
-            StoredContent::Game {
-                pgn,
-                origin,
-                orientation,
-                selected,
-                unsaved,
-            } => {
-                let issue = check_origin_meta(&origin, &mut cache, port);
-                Some(RestoredTab::Pending(Box::new(PendingGame {
-                    pgn,
-                    origin,
-                    orientation,
-                    selected,
-                    unsaved,
-                    issue,
-                })))
-            }
-            StoredContent::Activity { kind, pgn } => {
-                ActivityKind::from_key(&kind).map(|kind| match pgn {
-                    Some(pgn) => RestoredTab::Pending(Box::new(PendingGame {
-                        pgn,
-                        origin: GameOrigin::New,
-                        orientation: crate::edit_game::Orientation::White,
-                        selected: Vec::new(),
-                        unsaved: true,
-                        issue: None,
-                    })),
-                    None => RestoredTab::Activity(kind),
-                })
-            }
-        };
-        if let Some(tab) = kept {
+        if let Some(tab) = restore_content(content, &mut cache, port) {
             if index == active_index {
                 active = restored.len();
                 active_kept = true;
@@ -175,7 +186,7 @@ fn title_for(tab: &RestoredTab) -> TabTitle {
     match tab {
         RestoredTab::Start => TabTitle::Start,
         RestoredTab::Pending(pending) => TabTitle::for_origin(&pending.origin),
-        RestoredTab::Activity(_) => TabTitle::NewGame,
+        RestoredTab::Activity(kind) => TabTitle::Activity(*kind),
     }
 }
 

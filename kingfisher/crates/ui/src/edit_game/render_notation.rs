@@ -81,6 +81,16 @@ impl EditGameView {
             .render(cx);
             toolbar = toolbar.child(button);
         }
+        let play = Button::new(
+            "action-play-from-here",
+            tr!(language, "toolbar.play_from_here"),
+            ButtonKind::Quiet,
+        )
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.emit_event(crate::edit_game::EditGameEvent::PlayFromHere, cx);
+        }))
+        .render(cx);
+        toolbar = toolbar.child(play);
         div()
             .id("edit-notation-head")
             .flex()
