@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{Context, Entity};
+use kingfisher_app::import_puzzles::{ImportAction, ImportRequest, PuzzleSource};
 use kingfisher_app::solve_puzzles::PuzzleAction;
 
 use super::super::Workspace;
@@ -52,32 +53,57 @@ impl Workspace {
         view: Entity<ImportPuzzlesView>,
         cx: &mut Context<Self>,
     ) {
+        self.choose_new_puzzle_database("puzzles.duckdb", cx, move |_, path, cx| {
+            view.update(cx, |view, cx| view.set_target(path, cx));
+        });
+    }
+
+    /// Asks where the puzzles of Lichess belong and starts to download them.
+    pub(super) fn choose_download_target(&mut self, link: &PuzzleLink, cx: &mut Context<Self>) {
+        let link = link.clone();
+        self.choose_new_puzzle_database(
+            "lichess-puzzles.duckdb",
+            cx,
+            move |workspace, target, cx| {
+                let source = PuzzleSource::Lichess;
+                let start = ImportAction::Start(ImportRequest { source, target });
+                drop(workspace.apply_import_action(&link, start, cx));
+            },
+        );
+    }
+
+    fn choose_new_puzzle_database(
+        &mut self,
+        suggested_name: &str,
+        cx: &mut Context<Self>,
+        chosen: impl FnOnce(&mut Self, PathBuf, &mut Context<Self>) + 'static,
+    ) {
         let prompts = Arc::clone(&self.services.game.prompts);
         let answer = prompts.prompt_for_new_path(
             &*cx,
             NewPathPrompt {
                 title: tr!(Language::current(cx), "import.dialog.choose_target"),
                 directory: &self.services.game.data_dir,
-                suggested_name: Some("puzzles.duckdb"),
+                suggested_name: Some(suggested_name),
             },
         );
         cx.spawn(async move |weak, cx| {
             let result = answer.await;
             drop(weak.update(cx, |workspace, cx| {
-                workspace.finish_import_target(&view, result, cx);
+                workspace.finish_new_puzzle_database(result, chosen, cx);
             }));
         })
         .detach();
     }
 
-    fn finish_import_target(
+    fn finish_new_puzzle_database(
         &mut self,
-        view: &Entity<ImportPuzzlesView>,
         result: Result<Option<PathBuf>, PromptError>,
+        chosen: impl FnOnce(&mut Self, PathBuf, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) {
         if let Some(path) = self.chosen_path(result, cx) {
-            view.update(cx, |view, cx| view.set_target(path, cx));
+            chosen(self, path, cx);
         }
         self.focus_active(cx);
     }

@@ -5,10 +5,28 @@ use std::path::PathBuf;
 /// What to import where.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportRequest {
-    /// Lichess puzzle CSV file, optionally compressed as `.zst`.
-    pub source: PathBuf,
+    /// Where the puzzles come from.
+    pub source: PuzzleSource,
     /// File that receives the new puzzle database; it must not exist yet.
     pub target: PathBuf,
+}
+
+/// Where the puzzles of an import come from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PuzzleSource {
+    /// A Lichess puzzle CSV file, optionally compressed as `.zst`.
+    File(PathBuf),
+    /// The current list of Lichess, downloaded first.
+    Lichess,
+}
+
+/// How much of a list arrived so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ListDownload {
+    /// Bytes received so far.
+    pub received: u64,
+    /// Size of the whole list, when the server says so.
+    pub total: Option<u64>,
 }
 
 /// Counters reported while an import runs.
@@ -16,6 +34,8 @@ pub struct ImportRequest {
 pub struct ImportProgress {
     /// Source bytes read so far.
     pub bytes_read: u64,
+    /// Bytes of the whole source.
+    pub source_bytes: u64,
     /// Puzzles stored so far.
     pub puzzles: u64,
     /// Invalid lines seen so far.

@@ -21,7 +21,8 @@ impl Workspace {
     pub(super) fn create_puzzle_state(&mut self, cx: &mut Context<Self>) -> PuzzleState {
         let puzzles = &self.services.puzzles;
         let store = Arc::clone(&self.services.workspace.choices);
-        let import = ImportPuzzlesFlow::new(Arc::clone(&puzzles.importer));
+        let import =
+            ImportPuzzlesFlow::new(Arc::clone(&puzzles.importer), Arc::clone(&puzzles.lists));
         let mut flow = SolvePuzzles::new(
             Arc::clone(&puzzles.databases),
             Arc::clone(&puzzles.sessions),
@@ -64,16 +65,16 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Leaves the import screen; a first database is opened at once.
+    /// Leaves the import screen, with the imported database unless it is open already.
     fn finish_puzzle_import(&mut self, link: &PuzzleLink, cx: &mut Context<Self>) {
-        let first = {
+        let imported = {
             let state = link.lock();
             let import = state.import.snapshot();
             let succeeded = matches!(import.phase, ImportTabPhase::Succeeded(_));
-            let idle = state.flow.database().is_none() && !state.flow.snapshot().loading_open;
-            import.target.clone().filter(|_| succeeded && idle)
+            let target = import.target.clone().filter(|_| succeeded);
+            target.filter(|path| state.requested.as_ref() != Some(path))
         };
-        if let Some(path) = first {
+        if let Some(path) = imported {
             drop(self.apply_puzzle_action(link, PuzzleAction::OpenDatabase(path), cx));
         }
         self.show_puzzle_screen(link, PuzzleScreen::Solve, cx);
@@ -127,6 +128,7 @@ impl Workspace {
     ) {
         let (view, event) = sent;
         match event {
+            ImportPuzzlesEvent::DownloadList => self.choose_download_target(link, cx),
             ImportPuzzlesEvent::ChooseSource => self.choose_import_source(view, cx),
             ImportPuzzlesEvent::ChooseTarget => self.choose_import_target(view, cx),
             ImportPuzzlesEvent::SolvePuzzles => self.finish_puzzle_import(link, cx),

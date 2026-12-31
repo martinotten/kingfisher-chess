@@ -2,6 +2,8 @@
 
 mod connect_import;
 mod describe_choice;
+mod render_form;
+mod render_progress;
 mod render_result;
 mod translate_errors;
 
@@ -14,16 +16,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Context, FocusHandle, Focusable, IntoElement, Render, Role, Stateful, Window, div,
-    prelude::*, px,
+    App, Context, FocusHandle, Focusable, IntoElement, Render, Role, Window, div, prelude::*, px,
 };
-use kingfisher_app::import_puzzles::{ImportAction, ImportRequest, ImportSnapshot, ImportTabPhase};
+use kingfisher_app::import_puzzles::{
+    ImportAction, ImportRequest, ImportSnapshot, ImportTabPhase, PuzzleSource,
+};
 
-use crate::apply_theme::{Button, ButtonKind, Theme, progress_bar};
-use crate::translate_text::{Language, format_number, tr, tr_args};
+use crate::apply_theme::Theme;
+use crate::translate_text::{Language, tr};
 
 pub use self::connect_import::{ImportAccess, ImportPuzzlesEvent};
-use self::describe_choice::PathChoice;
 
 type EventHandler = Rc<dyn Fn(ImportPuzzlesEvent, &mut App)>;
 
@@ -41,16 +43,16 @@ impl ImportPuzzlesView {
     /// Creates the import view from its tab access.
     pub fn new(access: ImportAccess, cx: &mut Context<Self>) -> Self {
         let snapshot = access.read(cx);
-        let source = snapshot.as_ref().and_then(|value| value.source.clone());
-        let target = snapshot.as_ref().and_then(|value| value.target.clone());
-        Self {
+        let mut view = Self {
             access,
             snapshot,
-            source,
-            target,
+            source: None,
+            target: None,
             event_handler: None,
             root_focus: cx.focus_handle().tab_stop(true),
-        }
+        };
+        view.show_imported_paths();
+        view
     }
 
     /// Sets the callback that receives view events.
@@ -61,13 +63,6 @@ impl ImportPuzzlesView {
     /// The current snapshot, if the tab still exists.
     pub fn snapshot(&self) -> Option<&ImportSnapshot> {
         self.snapshot.as_deref()
-    }
-
-    /// Supplies the chosen source and target paths from the owner.
-    pub fn set_paths(&mut self, source: PathBuf, target: PathBuf, cx: &mut Context<Self>) {
-        self.source = Some(source);
-        self.target = Some(target);
-        cx.notify();
     }
 
     /// Supplies the chosen puzzle list path from the owner.
@@ -90,15 +85,19 @@ impl ImportPuzzlesView {
     /// Reads the access again and redraws when the owner changed the flow.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.snapshot = self.access.read(cx);
-        if let Some(snapshot) = &self.snapshot {
-            if snapshot.source.is_some() {
-                self.source = snapshot.source.clone();
-            }
-            if snapshot.target.is_some() {
-                self.target = snapshot.target.clone();
-            }
-        }
+        self.show_imported_paths();
         cx.notify();
+    }
+
+    /// Keeps the paths of an imported file in the form, so that it can be tried again.
+    fn show_imported_paths(&mut self) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        if let Some(PuzzleSource::File(source)) = &snapshot.source {
+            self.source = Some(source.clone());
+            self.target.clone_from(&snapshot.target);
+        }
     }
 
     /// Moves keyboard focus to the view root.
@@ -124,6 +123,7 @@ impl ImportPuzzlesView {
         let (Some(source), Some(target)) = (self.source.clone(), self.target.clone()) else {
             return;
         };
+        let source = PuzzleSource::File(source);
         self.dispatch(ImportAction::Start(ImportRequest { source, target }), cx);
     }
 
@@ -132,119 +132,6 @@ impl ImportPuzzlesView {
             .as_ref()
             .map(|snapshot| snapshot.phase.clone())
             .unwrap_or(ImportTabPhase::Idle)
-    }
-
-    fn render_form(&self, language: Language, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::current(cx);
-        let importing = matches!(self.phase(), ImportTabPhase::Importing);
-        let can_start = self.source.is_some() && self.target.is_some() && !importing;
-        let start = Button::new(
-            "import-start",
-            tr!(language, "import.start"),
-            ButtonKind::Primary,
-        )
-        .disabled(!can_start)
-        .on_click(cx.listener(|view, _, _, cx| view.start(cx)))
-        .render(cx);
-        div()
-            .id("import-form")
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(px(theme.spacing.xs))
-            .w_full()
-            .min_w_0()
-            .child(self.picker_row(language, PathChoice::Source, cx))
-            .child(self.picker_row(language, PathChoice::Target, cx))
-            .child(start)
-    }
-
-    fn picker_row(
-        &self,
-        language: Language,
-        choice: PathChoice,
-        cx: &mut Context<Self>,
-    ) -> Stateful<gpui::Div> {
-        let theme = Theme::current(cx);
-        let path = match choice {
-            PathChoice::Source => &self.source,
-            PathChoice::Target => &self.target,
-        };
-        let label = choice.label(language, path.as_deref());
-        let button = Button::new(choice.id(), choice.title(language), ButtonKind::Secondary)
-            .on_click(cx.listener(move |view, _, _, cx| view.emit(choice.event(), cx)))
-            .render(cx);
-        div()
-            .id(choice.row_id())
-            .debug_selector(move || choice.row_id().to_owned())
-            .role(Role::Group)
-            .aria_label(label.clone())
-            .flex()
-            .items_center()
-            .gap(px(theme.spacing.sm))
-            .w_full()
-            .min_w_0()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.muted_text)
-                    .child(label),
-            )
-            .child(button)
-    }
-
-    fn render_progress(
-        &self,
-        snapshot: &ImportSnapshot,
-        language: Language,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let theme = Theme::current(cx);
-        let progress = snapshot.progress;
-        let megabytes = format_number(language, progress.bytes_read as f64 / (1024.0 * 1024.0), 1);
-        let label = tr_args!(
-            language,
-            "import.progress.label",
-            "puzzles" => progress.puzzles.to_string(),
-            "megabytes" => megabytes
-        );
-        let invalid_label = tr_args!(
-            language,
-            "import.progress.invalid",
-            "count" => progress.invalid_lines.to_string()
-        );
-        let cancel = Button::new(
-            "import-cancel",
-            tr!(language, "import.cancel"),
-            ButtonKind::Secondary,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.dispatch_cancel(cx)))
-        .render(cx);
-        div()
-            .id("import-running")
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(px(theme.spacing.xs))
-            .w_full()
-            .min_w_0()
-            .child(progress_bar(cx, "import-progress", label, 0.0))
-            .child(
-                div()
-                    .id("import-progress-text")
-                    .role(Role::Group)
-                    .aria_label(invalid_label.clone())
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.text)
-                    .child(invalid_label),
-            )
-            .child(cancel)
-    }
-
-    fn dispatch_cancel(&mut self, cx: &mut Context<Self>) {
-        self.dispatch(ImportAction::Cancel, cx);
     }
 
     fn render_result(&self, language: Language, cx: &mut Context<Self>) -> impl IntoElement {
@@ -284,8 +171,7 @@ impl ImportPuzzlesView {
         match phase {
             ImportTabPhase::Importing => {
                 if let Some(snapshot) = &self.snapshot {
-                    self.render_progress(snapshot, language, cx)
-                        .into_any_element()
+                    render_progress::render_progress(snapshot, language, cx).into_any_element()
                 } else {
                     div().into_any_element()
                 }
@@ -362,18 +248,7 @@ impl Render for ImportPuzzlesView {
                             .max_w(px(560.0))
                             .min_w_0()
                             .track_focus(&self.root_focus)
-                            .child(
-                                div()
-                                    .text_size(px(theme.text.lg))
-                                    .text_color(theme.palette.text)
-                                    .child(tr!(language, "import.title")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(theme.text.sm))
-                                    .text_color(theme.palette.muted_text)
-                                    .child(tr!(language, "import.description")),
-                            )
+                            .child(self.render_heading(language, cx))
                             .child(body),
                     ),
             )

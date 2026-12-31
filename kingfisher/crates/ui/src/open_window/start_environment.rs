@@ -14,6 +14,7 @@ use kingfisher_app::find_games::FindGamesPort;
 use kingfisher_app::import_games::ImportGamesPort;
 use kingfisher_app::import_puzzles::{
     ImportPuzzlesError, ImportPuzzlesFlow, ImportPuzzlesPort, ImportRequest, ImportUpdate,
+    PuzzleListPort,
 };
 use kingfisher_app::insert_game::InsertGamePort;
 use kingfisher_app::install_engine::{
@@ -39,6 +40,7 @@ use kingfisher_app::review_game::GameReview;
 use kingfisher_app::run_engine::{EngineBinary, EngineDescription, EngineError, EngineId};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::{SaveFilePort, SaveService};
+use kingfisher_app::save_image::SaveImagePort;
 
 pub use self::choose_paths::{NewPathPrompt, PromptError, PromptPaths};
 pub use self::connect_servers::{AccountPorts, OnlinePorts, UpdatePorts};
@@ -195,6 +197,8 @@ pub struct GamePorts {
     pub session_port: Arc<dyn SessionFilePort>,
     /// Shared per-file save queue.
     pub save_service: Arc<SaveService>,
+    /// Saves pictures of the board.
+    pub images: Arc<dyn SaveImagePort>,
     /// Shows file dialogs.
     pub prompts: Arc<dyn PromptPaths>,
     /// Profile folder used as dialog starting point.
@@ -278,6 +282,8 @@ pub struct PuzzlePorts {
     pub sessions: Arc<dyn PuzzleSessionPort>,
     /// Imports puzzle CSV lists into new databases.
     pub importer: Arc<dyn ImportPuzzlesPort>,
+    /// Downloads the puzzle list of Lichess.
+    pub lists: Arc<dyn PuzzleListPort>,
     /// Runs puzzle imports on the desktop runtime.
     pub runtime: Arc<dyn PuzzleRuntime>,
 }

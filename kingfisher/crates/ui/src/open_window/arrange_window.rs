@@ -171,6 +171,7 @@ impl Workspace {
                 }
             }
             EditGameEvent::MovePlayed { san } => self.play_sound(SoundChoice::for_move(&san)),
+            EditGameEvent::SaveImage { svg } => self.save_board_image(svg, cx),
             EditGameEvent::ReviewGame => self.start_review(tab_id, cx),
             EditGameEvent::ToggleEvaluation => self.toggle_evaluation(cx),
             EditGameEvent::ToggleEngines => self.toggle_engines(tab_id, cx),

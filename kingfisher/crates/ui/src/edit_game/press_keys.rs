@@ -145,6 +145,7 @@ impl EditGameView {
             CommandId::ClearShapes => self.clear_shapes(cx),
             CommandId::CopyPgn => self.copy_pgn(cx),
             CommandId::CopyFen => self.copy_fen(cx),
+            CommandId::SaveImage => self.save_image(cx),
             CommandId::Flip => self.update_game(cx, |game| game.flip()),
             CommandId::Undo => self.execute_undo(false, cx),
             CommandId::Redo => self.execute_undo(true, cx),

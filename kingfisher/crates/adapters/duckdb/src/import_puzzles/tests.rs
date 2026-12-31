@@ -14,8 +14,7 @@ use std::path::{Path, PathBuf};
 
 use duckdb::Connection;
 use kingfisher_app::import_puzzles::{
-    ImportEvent, ImportJob, ImportPuzzlesError, ImportPuzzlesPort, ImportRequest, ImportSummary,
-    InvalidLineReason,
+    ImportEvent, ImportJob, ImportPuzzlesError, ImportPuzzlesPort, ImportSummary, InvalidLineReason,
 };
 use kingfisher_app::run_jobs::Cancel;
 use tempfile::tempdir;
@@ -49,13 +48,10 @@ fn import(
     cancel: &Cancel,
     events: &mut Vec<ImportEvent>,
 ) -> Result<ImportSummary, ImportPuzzlesError> {
-    let request = ImportRequest {
-        source: source.to_path_buf(),
-        target: target.to_path_buf(),
-    };
     let mut on_event = |event: ImportEvent| events.push(event);
     DuckDbPuzzleImporter::new().import_puzzles(ImportJob {
-        request: &request,
+        source,
+        target,
         cancel,
         on_event: &mut on_event,
     })
@@ -226,12 +222,9 @@ fn cancelling_at_each_stage_leaves_no_target_or_temporary_file() {
             cancel.cancel();
         }
     };
-    let request = ImportRequest {
-        source,
-        target: target.clone(),
-    };
     let result = DuckDbPuzzleImporter::new().import_puzzles(ImportJob {
-        request: &request,
+        source: &source,
+        target: &target,
         cancel: &cancel,
         on_event: &mut on_event,
     });
@@ -384,12 +377,9 @@ fn cancelling_after_the_last_batch_still_leaves_no_target() {
             cancel.cancel();
         }
     };
-    let request = ImportRequest {
-        source,
-        target: target.clone(),
-    };
     let result = DuckDbPuzzleImporter::new().import_puzzles(ImportJob {
-        request: &request,
+        source: &source,
+        target: &target,
         cancel: &cancel,
         on_event: &mut on_event,
     });
@@ -780,12 +770,9 @@ fn full_batches_flush_in_the_middle_and_cancel_after_a_progress_event() {
             }
         }
     };
-    let request = ImportRequest {
-        source: source.clone(),
-        target: target.clone(),
-    };
     let result = DuckDbPuzzleImporter::new().import_puzzles(ImportJob {
-        request: &request,
+        source: &source,
+        target: &target,
         cancel: &cancel,
         on_event: &mut on_event,
     });

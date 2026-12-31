@@ -9,24 +9,31 @@
     reason = "tests drive job slots and assemble complete event sequences"
 )]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use futures_util::future::BoxFuture;
 
 use super::{
     ImportEvent, ImportJob, ImportProgress, ImportPuzzlesError, ImportPuzzlesFlow,
     ImportPuzzlesPort, ImportRequest, ImportSummary, ImportUpdate, InvalidLine, InvalidLineReason,
+    ListDownload, ListJob, PuzzleListPort, PuzzleSource,
 };
+use crate::allow_network::RequestError;
 
 struct FakeImporter {
     result: Result<ImportSummary, ImportPuzzlesError>,
     events: Vec<ImportEvent>,
-    seen: Arc<Mutex<Vec<ImportRequest>>>,
+    seen: Arc<Mutex<Vec<(PathBuf, PathBuf)>>>,
 }
 
 impl ImportPuzzlesPort for FakeImporter {
     fn import_puzzles(&self, job: ImportJob<'_>) -> Result<ImportSummary, ImportPuzzlesError> {
-        self.seen.lock().unwrap().push(job.request.clone());
+        self.seen
+            .lock()
+            .unwrap()
+            .push((job.source.to_path_buf(), job.target.to_path_buf()));
         for event in &self.events {
             (job.on_event)(event.clone());
         }
@@ -34,9 +41,44 @@ impl ImportPuzzlesPort for FakeImporter {
     }
 }
 
+/// Writes nothing, but remembers what it was asked for.
+struct FakeLists {
+    result: Result<(), ImportPuzzlesError>,
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+impl PuzzleListPort for FakeLists {
+    fn download(&self, job: ListJob) -> BoxFuture<'static, Result<(), ImportPuzzlesError>> {
+        let call = format!("download {}", job.target.display());
+        self.calls.lock().unwrap().push(call);
+        (job.on_progress)(arrived());
+        Box::pin(std::future::ready(self.result.clone()))
+    }
+
+    fn discard(&self, list: &Path) {
+        let call = format!("discard {}", list.display());
+        self.calls.lock().unwrap().push(call);
+    }
+}
+
+fn arrived() -> ListDownload {
+    ListDownload {
+        received: 7,
+        total: Some(9),
+    }
+}
+
+fn flow_over(port: impl ImportPuzzlesPort + 'static) -> ImportPuzzlesFlow {
+    let lists = FakeLists {
+        result: Err(ImportPuzzlesError::Cancelled),
+        calls: Arc::default(),
+    };
+    ImportPuzzlesFlow::new(Arc::new(port), Arc::new(lists))
+}
+
 fn request() -> ImportRequest {
     ImportRequest {
-        source: PathBuf::from("/tmp/puzzles.csv"),
+        source: PuzzleSource::File(PathBuf::from("/tmp/puzzles.csv")),
         target: PathBuf::from("/tmp/puzzles.duckdb"),
     }
 }
@@ -51,9 +93,20 @@ fn invalid() -> InvalidLine {
 fn progress() -> ImportProgress {
     ImportProgress {
         bytes_read: 100,
+        source_bytes: 4 * 1024 * 1024,
         puzzles: 3,
         invalid_lines: 1,
     }
+}
+
+/// Starts `request` the way a tab does: the action first, then its job.
+fn start(
+    flow: &mut ImportPuzzlesFlow,
+    request: ImportRequest,
+) -> Result<crate::run_jobs::Updates<ImportUpdate>, ImportPuzzlesError> {
+    flow.apply(super::ImportAction::Start(request.clone()), Duration::ZERO);
+    let job = flow.snapshot().job;
+    flow.begin_job(&tokio::runtime::Handle::current(), job, request)
 }
 
 async fn next(updates: &mut crate::run_jobs::Updates<ImportUpdate>) -> Option<ImportUpdate> {
@@ -70,17 +123,15 @@ async fn events_and_final_summary_arrive_in_order() {
         invalid_lines: 1,
     };
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let mut flow = ImportPuzzlesFlow::new(Arc::new(FakeImporter {
+    let mut flow = flow_over(FakeImporter {
         result: Ok(summary),
         events: vec![
             ImportEvent::Progress(progress()),
             ImportEvent::InvalidLine(invalid()),
         ],
         seen: Arc::clone(&seen),
-    }));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .unwrap();
+    });
+    let mut updates = start(&mut flow, request()).unwrap();
     assert_eq!(
         next(&mut updates).await,
         Some(ImportUpdate::Progress(progress()))
@@ -94,21 +145,25 @@ async fn events_and_final_summary_arrive_in_order() {
         Some(ImportUpdate::Finished(Ok(summary)))
     );
     assert_eq!(next(&mut updates).await, None);
-    assert_eq!(*seen.lock().unwrap(), vec![request()]);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![(
+            PathBuf::from("/tmp/puzzles.csv"),
+            PathBuf::from("/tmp/puzzles.duckdb")
+        )]
+    );
     assert!(!flow.is_running());
 }
 
 #[tokio::test]
 async fn port_errors_become_finished_updates() {
     let error = ImportPuzzlesError::AlreadyExists(PathBuf::from("/tmp/puzzles.duckdb"));
-    let mut flow = ImportPuzzlesFlow::new(Arc::new(FakeImporter {
+    let mut flow = flow_over(FakeImporter {
         result: Err(error.clone()),
         events: Vec::new(),
         seen: Arc::new(Mutex::new(Vec::new())),
-    }));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .unwrap();
+    });
+    let mut updates = start(&mut flow, request()).unwrap();
     assert_eq!(
         next(&mut updates).await,
         Some(ImportUpdate::Finished(Err(error)))
@@ -118,24 +173,20 @@ async fn port_errors_become_finished_updates() {
 
 #[tokio::test]
 async fn invalid_requests_never_start_a_job() {
-    let mut flow = ImportPuzzlesFlow::new(Arc::new(FakeImporter {
+    let mut flow = flow_over(FakeImporter {
         result: Ok(ImportSummary::default()),
         events: Vec::new(),
         seen: Arc::new(Mutex::new(Vec::new())),
-    }));
-    let runtime = tokio::runtime::Handle::current();
+    });
+    let refused = super::ImportTabPhase::Failed(ImportPuzzlesError::InvalidTarget);
     let mut no_target = request();
     no_target.target = PathBuf::new();
-    assert_eq!(
-        flow.start(&runtime, no_target).err(),
-        Some(ImportPuzzlesError::InvalidTarget)
-    );
+    assert!(start(&mut flow, no_target).is_err());
+    assert_eq!(flow.snapshot().phase, refused);
     let mut no_source = request();
-    no_source.source = PathBuf::from("/");
-    assert_eq!(
-        flow.start(&runtime, no_source).err(),
-        Some(ImportPuzzlesError::InvalidTarget)
-    );
+    no_source.source = PuzzleSource::File(PathBuf::from("/"));
+    assert!(start(&mut flow, no_source).is_err());
+    assert_eq!(flow.snapshot().phase, refused);
     assert!(!flow.is_running());
 }
 
@@ -157,13 +208,11 @@ async fn cancelling_ends_without_a_finished_update() {
             Err(ImportPuzzlesError::Cancelled)
         }
     }
-    let mut flow = ImportPuzzlesFlow::new(Arc::new(WaitingImporter {
+    let mut flow = flow_over(WaitingImporter {
         entered: entered_tx,
         done: done_tx,
-    }));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .unwrap();
+    });
+    let mut updates = start(&mut flow, request()).unwrap();
     entered_rx.recv().unwrap();
     assert!(flow.is_running());
     flow.cancel();
@@ -186,6 +235,7 @@ fn error_messages_name_the_failure() {
         ImportPuzzlesError::DiskFull(path.clone()),
         ImportPuzzlesError::Cancelled,
         ImportPuzzlesError::DatabaseFailed("detail".into()),
+        ImportPuzzlesError::Download(RequestError::Offline),
     ];
     for error in cases {
         assert!(!error.to_string().is_empty());
@@ -203,11 +253,11 @@ fn error_messages_name_the_failure() {
 }
 
 fn tab_flow() -> ImportPuzzlesFlow {
-    ImportPuzzlesFlow::new(Arc::new(FakeImporter {
+    flow_over(FakeImporter {
         result: Ok(ImportSummary::default()),
         events: Vec::new(),
         seen: Arc::new(Mutex::new(Vec::new())),
-    }))
+    })
 }
 
 #[test]
@@ -221,13 +271,15 @@ fn acceptance_import_reports_progress_cancel_and_opens_the_finished_database() {
     ));
     let started = flow.snapshot();
     assert_eq!(started.phase, super::ImportTabPhase::Importing);
-    assert_eq!(started.source, Some(PathBuf::from("/tmp/puzzles.csv")));
+    assert_eq!(started.source, Some(request().source));
+    assert!(started.download.is_none());
     assert_eq!(started.target, Some(PathBuf::from("/tmp/puzzles.duckdb")));
     flow.apply(
         super::ImportAction::Update {
             job: 1,
             update: ImportUpdate::Progress(ImportProgress {
                 bytes_read: 2 * 1024 * 1024,
+                source_bytes: 4 * 1024 * 1024,
                 puzzles: 12,
                 invalid_lines: 1,
             }),
@@ -320,7 +372,7 @@ fn acceptance_import_reports_progress_cancel_and_opens_the_finished_database() {
     ));
     let bad = request();
     let bad = ImportRequest {
-        source: PathBuf::new(),
+        source: PuzzleSource::File(PathBuf::new()),
         ..bad
     };
     let effects = flow.apply(super::ImportAction::Start(bad), Duration::from_millis(100));
@@ -366,7 +418,7 @@ async fn begin_job_rejects_stale_and_invalid_requests_and_runs_the_active_job() 
         Some(ImportPuzzlesError::Cancelled)
     );
     let invalid = ImportRequest {
-        source: PathBuf::new(),
+        source: PuzzleSource::File(PathBuf::new()),
         ..request()
     };
     assert_eq!(
@@ -432,6 +484,7 @@ fn invalid_lines_keep_the_first_hundred_count_all_and_share_snapshot_arcs() {
             job: 1,
             update: ImportUpdate::Progress(ImportProgress {
                 bytes_read: 10,
+                source_bytes: 4 * 1024 * 1024,
                 puzzles: 1,
                 invalid_lines: 150,
             }),
@@ -450,6 +503,7 @@ fn invalid_lines_keep_the_first_hundred_count_all_and_share_snapshot_arcs() {
             job: 1,
             update: ImportUpdate::Progress(ImportProgress {
                 bytes_read: 10,
+                source_bytes: 4 * 1024 * 1024,
                 puzzles: 1,
                 invalid_lines: 120,
             }),
@@ -476,6 +530,7 @@ fn invalid_lines_keep_the_first_hundred_count_all_and_share_snapshot_arcs() {
             job: 1,
             update: ImportUpdate::Progress(ImportProgress {
                 bytes_read: 10,
+                source_bytes: 4 * 1024 * 1024,
                 puzzles: 1,
                 invalid_lines: 151,
             }),
@@ -483,4 +538,117 @@ fn invalid_lines_keep_the_first_hundred_count_all_and_share_snapshot_arcs() {
         Duration::from_millis(154),
     );
     assert_eq!(flow.snapshot().progress.invalid_lines, 151);
+}
+
+/// Runs a download with the given outcomes; returns what the user hears and what was called.
+async fn run_download(
+    downloaded: Result<(), ImportPuzzlesError>,
+    stored: Result<ImportSummary, ImportPuzzlesError>,
+) -> (Vec<ImportUpdate>, Vec<String>, Vec<(PathBuf, PathBuf)>) {
+    let (calls, seen) = (Arc::default(), Arc::default());
+    let importer = FakeImporter {
+        result: stored,
+        events: Vec::new(),
+        seen: Arc::clone(&seen),
+    };
+    let lists = FakeLists {
+        result: downloaded,
+        calls: Arc::clone(&calls),
+    };
+    let mut flow = ImportPuzzlesFlow::new(Arc::new(importer), Arc::new(lists));
+    let request = ImportRequest {
+        source: PuzzleSource::Lichess,
+        ..request()
+    };
+    let mut updates = start(&mut flow, request).unwrap();
+    let mut heard = Vec::new();
+    while let Some(update) = next(&mut updates).await {
+        heard.push(update);
+    }
+    let (calls, seen) = (calls.lock().unwrap().clone(), seen.lock().unwrap().clone());
+    (heard, calls, seen)
+}
+
+const LIST: &str = "/tmp/puzzles.download.csv.zst";
+
+#[tokio::test]
+async fn the_list_of_lichess_is_downloaded_stored_and_deleted() {
+    let summary = ImportSummary::default();
+    let (heard, calls, seen) = run_download(Ok(()), Ok(summary)).await;
+    let expected = [
+        ImportUpdate::Downloading(arrived()),
+        ImportUpdate::Finished(Ok(summary)),
+    ];
+    assert_eq!(heard, expected);
+    assert_eq!(
+        calls,
+        [format!("download {LIST}"), format!("discard {LIST}")]
+    );
+    let target = PathBuf::from("/tmp/puzzles.duckdb");
+    assert_eq!(seen, [(PathBuf::from(LIST), target)]);
+}
+
+#[tokio::test]
+async fn nothing_is_stored_when_the_download_fails() {
+    let offline = ImportPuzzlesError::Download(RequestError::Offline);
+    let stored = Ok(ImportSummary::default());
+    let (heard, _, seen) = run_download(Err(offline.clone()), stored).await;
+    assert_eq!(heard.last(), Some(&ImportUpdate::Finished(Err(offline))));
+    assert!(seen.is_empty());
+}
+
+#[tokio::test]
+async fn a_damaged_download_is_deleted_and_blamed_on_the_download() {
+    let list = || PathBuf::from(LIST);
+    let unusable = ImportPuzzlesError::Download(RequestError::Malformed);
+    let full = ImportPuzzlesError::DiskFull(PathBuf::from("/tmp"));
+    for (stored, told) in [
+        (ImportPuzzlesError::DamagedSource(list()), unusable.clone()),
+        (ImportPuzzlesError::SourceNotFound(list()), unusable.clone()),
+        (ImportPuzzlesError::SourceUnreadable(list()), unusable),
+        (full.clone(), full),
+    ] {
+        let (heard, calls, _) = run_download(Ok(()), Err(stored)).await;
+        assert_eq!(heard.last(), Some(&ImportUpdate::Finished(Err(told))));
+        assert_eq!(calls.last(), Some(&format!("discard {LIST}")));
+    }
+}
+
+#[test]
+fn the_download_shows_until_puzzles_are_stored_or_the_import_ends() {
+    let mut flow = tab_flow();
+    let lichess = ImportRequest {
+        source: PuzzleSource::Lichess,
+        ..request()
+    };
+    let update = |job, update| super::ImportAction::Update { job, update };
+    for end in 0..4 {
+        flow.apply(super::ImportAction::Start(lichess.clone()), Duration::ZERO);
+        assert_eq!(flow.snapshot().download, Some(ListDownload::default()));
+        let job = flow.snapshot().job;
+        flow.apply(
+            update(job, ImportUpdate::Downloading(arrived())),
+            Duration::ZERO,
+        );
+        assert_eq!(flow.snapshot().download, Some(arrived()));
+        let ending = match end {
+            0 => update(job, ImportUpdate::Progress(progress())),
+            1 => update(
+                job,
+                ImportUpdate::Finished(Err(ImportPuzzlesError::Cancelled)),
+            ),
+            2 => super::ImportAction::Cancel,
+            _ => super::ImportAction::Reset,
+        };
+        flow.apply(ending, Duration::ZERO);
+        assert_eq!(flow.snapshot().download, None, "ending {end}");
+    }
+}
+
+#[test]
+fn a_cancelled_request_is_no_failed_download() {
+    let cancelled = ImportPuzzlesError::from(RequestError::Cancelled);
+    assert_eq!(cancelled, ImportPuzzlesError::Cancelled);
+    let offline = ImportPuzzlesError::from(RequestError::Offline);
+    assert_eq!(offline, ImportPuzzlesError::Download(RequestError::Offline));
 }

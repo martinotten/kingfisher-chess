@@ -1,5 +1,6 @@
 //! The servers the program talks to, all through one HTTP client.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use futures_util::future::{BoxFuture, ready};
@@ -12,6 +13,7 @@ use kingfisher_app::connect_account::{
     TokenStorage, TokenVault,
 };
 use kingfisher_app::explore_online::{ExplorerError, ExplorerHttp, ExplorerRequest};
+use kingfisher_app::import_puzzles::{ImportPuzzlesError, ListJob, PuzzleListPort};
 use kingfisher_app::install_engine::{
     ArchiveRequest, ArchiveSink, CatalogueRequest, EngineError, EngineHttp,
 };
@@ -22,6 +24,7 @@ use kingfisher_network::allow_network::HttpClient;
 use kingfisher_network::check_update::UpdateClient;
 use kingfisher_network::connect_account::{ConnectAccountClient, KeyringVault, LoopbackServer};
 use kingfisher_network::explore_online::ExplorerClient;
+use kingfisher_network::import_puzzles::PuzzleListClient;
 use kingfisher_network::install_engine::EngineClient;
 use kingfisher_network::paste_game::LinkClient;
 use kingfisher_network::probe_tablebase::TablebaseClient;
@@ -39,6 +42,8 @@ pub struct Servers {
     pub explorer: Arc<dyn ExplorerHttp>,
     /// Knows single games by their link.
     pub games: Arc<dyn LinkHttp>,
+    /// Publishes the puzzles of Lichess.
+    pub puzzles: Arc<dyn PuzzleListPort>,
     /// Knows every endgame with few pieces.
     pub tablebase: Arc<dyn TablebaseHttp>,
 }
@@ -60,6 +65,7 @@ impl Servers {
             engines: Arc::new(EngineClient::new(client.clone())),
             explorer: Arc::new(ExplorerClient::new(client.clone())),
             games: Arc::new(LinkClient::new(client.clone())),
+            puzzles: Arc::new(PuzzleListClient::new(client.clone())),
             tablebase: Arc::new(TablebaseClient::new(client)),
         }
     }
@@ -76,6 +82,7 @@ impl Servers {
             engines: Arc::new(Unreachable),
             explorer: Arc::new(Unreachable),
             games: Arc::new(Unreachable),
+            puzzles: Arc::new(Unreachable),
             tablebase: Arc::new(Unreachable),
         }
     }
@@ -131,6 +138,14 @@ impl LinkHttp for Unreachable {
     fn fetch(&self, _: LinkRequest, _: Cancel) -> BoxFuture<'static, Result<Vec<u8>, PasteError>> {
         offline()
     }
+}
+
+impl PuzzleListPort for Unreachable {
+    fn download(&self, _: ListJob) -> BoxFuture<'static, Result<(), ImportPuzzlesError>> {
+        offline()
+    }
+
+    fn discard(&self, _: &Path) {}
 }
 
 impl TablebaseHttp for Unreachable {

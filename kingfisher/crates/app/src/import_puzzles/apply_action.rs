@@ -29,6 +29,7 @@ impl ImportPuzzlesFlow {
         self.active_job = None;
         self.source = None;
         self.target = None;
+        self.download = None;
         self.phase = ImportTabPhase::Idle;
         self.progress = ImportProgress::default();
         self.invalid_lines = Arc::new(Vec::new());
@@ -56,7 +57,12 @@ impl ImportPuzzlesFlow {
             return Vec::new();
         }
         match update {
+            ImportUpdate::Downloading(download) => {
+                self.download = Some(download);
+                Vec::new()
+            }
             ImportUpdate::Progress(mut progress) => {
+                self.download = None;
                 self.invalid_line_total = self.invalid_line_total.max(progress.invalid_lines);
                 progress.invalid_lines = self.invalid_line_total;
                 self.progress = progress;
@@ -77,11 +83,13 @@ impl ImportPuzzlesFlow {
         result: Result<super::ImportSummary, ImportPuzzlesError>,
     ) -> Vec<ImportEffect> {
         self.active_job = None;
+        self.download = None;
         match result {
             Ok(summary) => {
                 self.invalid_line_total = self.invalid_line_total.max(summary.invalid_lines);
                 self.progress = ImportProgress {
                     bytes_read: summary.bytes_read,
+                    source_bytes: summary.bytes_read,
                     puzzles: summary.puzzles,
                     invalid_lines: self.invalid_line_total,
                 };

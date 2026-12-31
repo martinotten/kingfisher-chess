@@ -63,6 +63,12 @@ impl PuzzleLink {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether the user solves puzzles meanwhile; an import must not take them away.
+    fn is_solving(&self) -> bool {
+        let state = self.lock();
+        state.screen == PuzzleScreen::Solve && state.flow.database().is_some()
+    }
+
     /// The state while the tab is open, `None` once it closed.
     fn open_state(&self) -> Option<MutexGuard<'_, PuzzleState>> {
         Some(self.lock()).filter(|state| !state.closed)

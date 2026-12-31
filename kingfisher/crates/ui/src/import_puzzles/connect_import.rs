@@ -10,11 +10,13 @@ use kingfisher_app::import_puzzles::{ImportAction, ImportSnapshot};
 /// Something the import view asks its owner to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImportPuzzlesEvent {
+    /// Download the puzzles of Lichess into a new database.
+    DownloadList,
     /// Choose the puzzle CSV list to import.
     ChooseSource,
     /// Choose the database file to create.
     ChooseTarget,
-    /// Open the newly imported database in the puzzle solving flow.
+    /// Go on solving, with the new database once the import succeeded.
     SolvePuzzles,
 }
 

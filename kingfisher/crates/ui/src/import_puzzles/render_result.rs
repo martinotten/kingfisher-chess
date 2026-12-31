@@ -8,7 +8,7 @@ use kingfisher_app::import_puzzles::{
 use super::translate_errors;
 use super::{ImportPuzzlesEvent, ImportPuzzlesView};
 use crate::apply_theme::{Button, ButtonKind, Theme};
-use crate::translate_text::{Language, tr, tr_args};
+use crate::translate_text::{Language, format_number, tr, tr_args};
 
 pub(super) fn result_message(language: Language, phase: &ImportTabPhase) -> String {
     match phase {
@@ -16,7 +16,7 @@ pub(super) fn result_message(language: Language, phase: &ImportTabPhase) -> Stri
         ImportTabPhase::Succeeded(summary) => tr_args!(
             language,
             "import.finished",
-            "puzzles" => summary.puzzles.to_string(),
+            "puzzles" => format_number(language, summary.puzzles as f64, 0),
             "invalid" => summary.invalid_lines.to_string()
         ),
         ImportTabPhase::Failed(error) => {
@@ -37,7 +37,7 @@ pub(super) fn result_detail(
             let opening = tr_args!(
                 language,
                 "import.opening",
-                "puzzles" => summary.puzzles.to_string()
+                "puzzles" => format_number(language, summary.puzzles as f64, 0)
             );
             Some(
                 div()

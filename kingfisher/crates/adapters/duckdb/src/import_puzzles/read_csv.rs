@@ -28,6 +28,7 @@ pub(crate) struct CsvStream {
     reader: Box<dyn Read>,
     compressed: bool,
     source: PathBuf,
+    source_bytes: u64,
     bytes_read: Arc<AtomicU64>,
     pending: Vec<u8>,
     cursor: usize,
@@ -68,6 +69,7 @@ impl CsvStream {
             reader,
             compressed,
             source: source.to_path_buf(),
+            source_bytes: metadata.len(),
             bytes_read,
             pending: Vec::new(),
             cursor: 0,
@@ -78,6 +80,11 @@ impl CsvStream {
             first: true,
             eof: false,
         })
+    }
+
+    /// Bytes of the whole source as it lies on disk.
+    pub(crate) const fn source_bytes(&self) -> u64 {
+        self.source_bytes
     }
 
     /// Raw source bytes read so far.

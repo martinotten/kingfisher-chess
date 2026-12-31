@@ -19,6 +19,11 @@ pub enum EditGameEvent {
     PlayFromHere,
     /// The user wants an engine review of the whole game.
     ReviewGame,
+    /// The user wants to save the shown board as an image.
+    SaveImage {
+        /// The picture as an SVG document.
+        svg: String,
+    },
     /// The user wants to edit the shown position.
     SetUpPosition,
     /// The user wants to show or hide the evaluation bar and arrows.

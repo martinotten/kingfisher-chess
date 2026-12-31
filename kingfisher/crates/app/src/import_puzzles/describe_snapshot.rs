@@ -13,6 +13,7 @@ impl ImportPuzzlesFlow {
             phase: self.phase.clone(),
             source: self.source.clone(),
             target: self.target.clone(),
+            download: self.download,
             progress: self.progress,
             invalid_lines: Arc::clone(&self.invalid_lines),
         })

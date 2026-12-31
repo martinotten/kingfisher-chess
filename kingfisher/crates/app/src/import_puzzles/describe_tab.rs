@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::describe_request::{ImportProgress, ImportRequest, ImportSummary, InvalidLine};
+use super::describe_request::{
+    ImportProgress, ImportRequest, ImportSummary, InvalidLine, ListDownload, PuzzleSource,
+};
 use super::error::ImportPuzzlesError;
 use super::report_update::ImportUpdate;
 
@@ -63,10 +65,12 @@ pub struct ImportSnapshot {
     pub job: u64,
     /// Current phase.
     pub phase: ImportTabPhase,
-    /// Source file chosen for the current import.
-    pub source: Option<PathBuf>,
+    /// Source of the current import.
+    pub source: Option<PuzzleSource>,
     /// Target database of the current import.
     pub target: Option<PathBuf>,
+    /// The download of the list while it still runs.
+    pub download: Option<ListDownload>,
     /// Latest counters.
     pub progress: ImportProgress,
     /// Invalid lines seen so far, in arrival order.
@@ -80,6 +84,7 @@ impl Default for ImportSnapshot {
             phase: ImportTabPhase::Idle,
             source: None,
             target: None,
+            download: None,
             progress: ImportProgress::default(),
             invalid_lines: Arc::new(Vec::new()),
         }

@@ -2,6 +2,7 @@
 
 use kingfisher_app::import_puzzles::ImportPuzzlesError;
 
+use crate::report_problem::request_problem;
 use crate::translate_text::{Language, tr, tr_args};
 
 pub(crate) struct ImportProblem {
@@ -43,6 +44,10 @@ pub(crate) fn import_problem(language: Language, error: &ImportPuzzlesError) -> 
             tr_args!(language, "import.error.disk_full", "path" => path.display().to_string()),
             tr!(language, "import.action.free_space"),
         ),
+        ImportPuzzlesError::Download(error) => {
+            let problem = request_problem(language, error);
+            (problem.message, problem.action)
+        }
         ImportPuzzlesError::Cancelled => (
             tr!(language, "import.error.cancelled").to_owned(),
             tr!(language, "import.action.retry"),

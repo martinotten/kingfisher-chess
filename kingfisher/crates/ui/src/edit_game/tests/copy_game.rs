@@ -61,3 +61,32 @@ async fn all_drawings_of_a_position_are_cleared_in_one_undoable_step(cx: &mut Te
     visual.simulate_keystrokes("ctrl-z");
     assert_eq!(comments_of(&fixture, selected), drawn);
 }
+
+fn saved_images(fixture: &Fixture) -> Vec<String> {
+    let events = fixture.events.borrow();
+    let images = events.iter().filter_map(|event| match event {
+        EditGameEvent::SaveImage { svg } => Some(svg.clone()),
+        _ => None,
+    });
+    images.collect()
+}
+
+#[gpui::test]
+async fn the_image_shows_the_board_with_its_drawings_and_side(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.simulate_keystrokes("ctrl-shift-i right");
+    right_drag(visual, "e2", "e4");
+    right_circle(visual, "d4");
+    visual.simulate_keystrokes("ctrl-shift-i f ctrl-shift-i");
+    let images = saved_images(&fixture);
+    let [start, drawn, flipped] = images.as_slice() else {
+        panic!("three images, not {}", images.len());
+    };
+    assert_eq!(start.matches("<image ").count(), 32);
+    assert!(!start.contains("<polygon") && !start.contains("<circle"));
+    for image in [drawn, flipped] {
+        assert_eq!(image.matches("<polygon ").count(), 1);
+        assert_eq!(image.matches("<circle ").count(), 1);
+    }
+    assert_ne!(drawn, flipped);
+}

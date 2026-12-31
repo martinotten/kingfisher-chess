@@ -1,8 +1,12 @@
 //! Importing a puzzle list, solving and failing puzzles, and returning after a restart.
 
 use std::path::Path;
+use std::sync::Arc;
 
+use futures_util::future::{BoxFuture, ready};
 use gpui::TestAppContext;
+use kingfisher_app::import_puzzles::{ImportPuzzlesError, ListJob, PuzzleListPort};
+use kingfisher_desktop::connect_servers::Servers;
 use kingfisher_ui::draw_board::Orientation;
 use tempfile::tempdir;
 
@@ -126,6 +130,47 @@ async fn a_person_imports_solves_fails_and_continues_after_restart(cx: &mut Test
     assert_one_solved_and_one_wrong(&mut program);
     next_puzzle(&mut program, &mut seen);
     assert_eq!(seen.len(), 4);
+    program.ask_to_quit();
+    program.wait_for_end();
+}
+
+/// Lichess with a short puzzle list.
+struct ShortList;
+
+impl PuzzleListPort for ShortList {
+    fn download(&self, job: ListJob) -> BoxFuture<'static, Result<(), ImportPuzzlesError>> {
+        let packed = zstd::encode_all(puzzle_csv().as_bytes(), 1).expect("packed list");
+        std::fs::write(&job.target, packed).expect("list on disk");
+        Box::pin(ready(Ok(())))
+    }
+
+    fn discard(&self, list: &Path) {
+        std::fs::remove_file(list).expect("the list was there");
+    }
+}
+
+#[gpui::test]
+async fn a_person_without_puzzles_gets_those_of_lichess(cx: &mut TestAppContext) {
+    let profile = tempdir().expect("profile");
+    let folder = tempdir().expect("folder");
+    let servers = || Servers {
+        puzzles: Arc::new(ShortList),
+        ..Servers::unreachable()
+    };
+    let mut program = Program::start_with(cx, profile.path(), &[], |_, _| servers()).await;
+    program.click("start-puzzles");
+    program.click("solve-import");
+    program.click("import-download");
+    let target = folder.path().join("lichess-puzzles.duckdb");
+    program.choose_new_file(target.clone());
+    program.click("import-solve");
+    wait_for_board_ready(&mut program);
+    answer(&mut program, "e5", "Solved!");
+    let files: Vec<_> = std::fs::read_dir(folder.path())
+        .expect("folder")
+        .map(|entry| entry.expect("file").path())
+        .collect();
+    assert_eq!(files, [target], "the downloaded list is gone");
     program.ask_to_quit();
     program.wait_for_end();
 }

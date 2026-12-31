@@ -89,6 +89,7 @@ pub(super) fn command_enabled(id: CommandId, snapshot: Option<&GameSnapshot>) ->
         CommandId::PreviousGame | CommandId::NextGame => snapshot.file_game.is_some(),
         CommandId::CopyPgn
         | CommandId::CopyFen
+        | CommandId::SaveImage
         | CommandId::OpenMenu
         | CommandId::ShowMoves
         | CommandId::ShowExplorer

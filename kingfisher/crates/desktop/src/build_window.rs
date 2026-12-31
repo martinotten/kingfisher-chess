@@ -11,6 +11,7 @@ use kingfisher_app::browse_files::{self, FileShelf};
 use kingfisher_app::check_update::{Repository, UpdateChecker, UpdateHttp};
 use kingfisher_app::connect_account::AccountFlow;
 use kingfisher_app::explore_online::{Explorer, ExplorerHttp};
+use kingfisher_app::import_puzzles::PuzzleListPort;
 use kingfisher_app::install_engine::{EngineCatalogue, EngineTarget};
 use kingfisher_app::paste_game::{GameFetcher, LinkHttp};
 use kingfisher_app::play_engine::format_date;
@@ -42,6 +43,7 @@ use kingfisher_files::practice_openings::FilePracticeStore;
 use kingfisher_files::remember_choice::{self, StoreNotice};
 use kingfisher_files::restore_session::FileSessionPort;
 use kingfisher_files::save_game::FileSavePort;
+use kingfisher_files::save_image::ImageFiles;
 use kingfisher_files::solve_puzzles::PuzzleSessionFiles;
 use kingfisher_sound::play_sound::SoundOutput;
 use kingfisher_ui::open_window::{
@@ -87,7 +89,7 @@ pub fn build_services_with(
     let catalogue = EngineCatalogue::new(servers.engines);
     let downloads = LocalDownloads::new(runtime.clone(), catalogue, data_dir.join("engines"));
     Services {
-        puzzles: puzzle_ports(&runtime, &data_dir),
+        puzzles: puzzle_ports(&runtime, &data_dir, servers.puzzles),
         practice: practice_ports(&data_dir),
         accounts: account_ports(servers.accounts, &data_dir),
         game: game_ports(data_dir),
@@ -153,6 +155,7 @@ fn game_ports(data_dir: PathBuf) -> GamePorts {
         save_port: Arc::new(FileSavePort),
         session_port: Arc::new(FileSessionPort::new(&data_dir)),
         save_service: Arc::new(SaveService::new()),
+        images: Arc::new(ImageFiles),
         prompts: Arc::new(GpuiPrompts),
         data_dir,
     }
@@ -165,11 +168,12 @@ fn review_ports(runtime: &Handle, launcher: &Arc<dyn EngineLauncher>) -> ReviewP
     }
 }
 
-fn puzzle_ports(runtime: &Handle, data_dir: &Path) -> PuzzlePorts {
+fn puzzle_ports(runtime: &Handle, data_dir: &Path, lists: Arc<dyn PuzzleListPort>) -> PuzzlePorts {
     PuzzlePorts {
         databases: Arc::new(DuckDbPuzzleDatabase::new()),
         sessions: Arc::new(PuzzleSessionFiles::new(data_dir)),
         importer: Arc::new(DuckDbPuzzleImporter::new()),
+        lists,
         runtime: Arc::new(LocalPuzzleRuntime::new(runtime.clone())),
     }
 }

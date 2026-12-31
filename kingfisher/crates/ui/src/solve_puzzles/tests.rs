@@ -402,7 +402,7 @@ fn no_database_page_offers_import_and_open_and_reports_both_events(cx: &mut Test
     assert!(visual.debug_bounds("solve-no-database").is_some());
     let tree = a11y(visual);
     assert!(tree.contains("Puzzles"));
-    assert!(tree.contains("Import list"));
+    assert!(tree.contains("Get puzzles"));
     assert!(tree.contains("Open database"));
     click(visual, "solve-import");
     click(visual, "solve-open-database");

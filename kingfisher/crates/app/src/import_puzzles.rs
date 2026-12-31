@@ -7,6 +7,7 @@ mod describe_tab;
 mod error;
 mod port;
 mod report_update;
+mod run_import;
 
 #[cfg(test)]
 mod tests;
@@ -16,26 +17,30 @@ use std::sync::Arc;
 
 use tokio::runtime::Handle;
 
-use crate::run_jobs::{JobSlot, Reporter, Updates};
+use self::run_import::ImportRun;
+use crate::run_jobs::{JobSlot, Updates};
 
 pub use describe_request::{
-    ImportProgress, ImportRequest, ImportSummary, InvalidLine, InvalidLineReason,
+    ImportProgress, ImportRequest, ImportSummary, InvalidLine, InvalidLineReason, ListDownload,
+    PuzzleSource,
 };
 pub use describe_tab::{
     INVALID_LINE_LIMIT, ImportAction, ImportEffect, ImportSnapshot, ImportTabPhase,
 };
 pub use error::ImportPuzzlesError;
-pub use port::{ImportEvent, ImportJob, ImportPuzzlesPort};
+pub use port::{ImportEvent, ImportJob, ImportPuzzlesPort, ListJob, PuzzleListPort};
 pub use report_update::ImportUpdate;
 
 /// Starts puzzle imports and owns their job state.
 pub struct ImportPuzzlesFlow {
     pub(super) port: Arc<dyn ImportPuzzlesPort>,
+    pub(super) lists: Arc<dyn PuzzleListPort>,
     pub(super) slot: JobSlot<ImportUpdate>,
     pub(super) job: u64,
     pub(super) active_job: Option<u64>,
-    pub(super) source: Option<PathBuf>,
+    pub(super) source: Option<PuzzleSource>,
     pub(super) target: Option<PathBuf>,
+    pub(super) download: Option<ListDownload>,
     pub(super) phase: ImportTabPhase,
     pub(super) progress: ImportProgress,
     pub(super) invalid_lines: Arc<Vec<InvalidLine>>,
@@ -43,35 +48,22 @@ pub struct ImportPuzzlesFlow {
 }
 
 impl ImportPuzzlesFlow {
-    /// Creates a flow over `port`.
-    pub fn new(port: Arc<dyn ImportPuzzlesPort>) -> Self {
+    /// Creates a flow that imports through `port` and downloads from `lists`.
+    pub fn new(port: Arc<dyn ImportPuzzlesPort>, lists: Arc<dyn PuzzleListPort>) -> Self {
         Self {
             port,
+            lists,
             slot: JobSlot::new(),
             job: 0,
             active_job: None,
             source: None,
             target: None,
+            download: None,
             phase: ImportTabPhase::Idle,
             progress: ImportProgress::default(),
             invalid_lines: Arc::new(Vec::new()),
             invalid_line_total: 0,
         }
-    }
-
-    /// Checks `request` and starts importing in a blocking job.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error without starting work when the request is invalid.
-    pub fn start(
-        &mut self,
-        runtime: &Handle,
-        request: ImportRequest,
-    ) -> Result<Updates<ImportUpdate>, ImportPuzzlesError> {
-        validate_request(&request)?;
-        self.prepare_job(request.clone());
-        Ok(self.start_slot(runtime, request))
     }
 
     /// Starts the job announced by [`ImportEffect::Start`] with its number.
@@ -95,6 +87,7 @@ impl ImportPuzzlesFlow {
     /// Cancels the running job, if any.
     pub fn cancel(&mut self) {
         self.slot.cancel();
+        self.download = None;
         if self.active_job.take().is_some() {
             self.phase = ImportTabPhase::Cancelled;
         }
@@ -103,6 +96,7 @@ impl ImportPuzzlesFlow {
     pub(super) fn prepare_job(&mut self, request: ImportRequest) {
         self.job = self.job.wrapping_add(1);
         self.active_job = Some(self.job);
+        self.download = (request.source == PuzzleSource::Lichess).then(ListDownload::default);
         self.source = Some(request.source);
         self.target = Some(request.target);
         self.progress = ImportProgress::default();
@@ -113,16 +107,18 @@ impl ImportPuzzlesFlow {
 
     fn start_slot(&mut self, runtime: &Handle, request: ImportRequest) -> Updates<ImportUpdate> {
         let port = Arc::clone(&self.port);
+        let lists = Arc::clone(&self.lists);
+        let waiting = runtime.clone();
         self.slot.start_blocking(runtime, move |cancel, reporter| {
-            let result = {
-                let mut on_event = |event| report_event(&event, &reporter);
-                port.import_puzzles(ImportJob {
-                    request: &request,
-                    cancel: &cancel,
-                    on_event: &mut on_event,
-                })
+            let run = ImportRun {
+                port: port.as_ref(),
+                lists: lists.as_ref(),
+                runtime: &waiting,
+                cancel,
+                reporter: Arc::new(reporter),
             };
-            reporter.report(ImportUpdate::Finished(result));
+            let result = run.import(&request);
+            run.reporter.report(ImportUpdate::Finished(result));
         })
     }
 
@@ -137,24 +133,15 @@ impl ImportPuzzlesFlow {
     }
 }
 
-fn report_event(event: &ImportEvent, reporter: &Reporter<ImportUpdate>) {
-    match event {
-        ImportEvent::Progress(progress) => {
-            reporter.report_latest(ImportUpdate::Progress(*progress));
-        }
-        ImportEvent::InvalidLine(line) => reporter.report(ImportUpdate::InvalidLine(*line)),
-    }
-}
-
 pub(super) fn validate_request(request: &ImportRequest) -> Result<(), ImportPuzzlesError> {
     let target_ok = request
         .target
         .file_name()
         .is_some_and(|name| !name.is_empty());
-    let source_ok = request
-        .source
-        .file_name()
-        .is_some_and(|name| !name.is_empty());
+    let source_ok = match &request.source {
+        PuzzleSource::File(path) => path.file_name().is_some_and(|name| !name.is_empty()),
+        PuzzleSource::Lichess => true,
+    };
     if target_ok && source_ok {
         Ok(())
     } else {

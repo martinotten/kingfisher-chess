@@ -30,7 +30,7 @@ fn open_batch(reader: &dyn GameFileReader, paths: Vec<PathBuf>) -> OpenBatch {
 }
 
 type PathResult = Result<Option<Vec<PathBuf>>, PromptError>;
-type NewPathResult = Result<Option<PathBuf>, PromptError>;
+pub(super) type NewPathResult = Result<Option<PathBuf>, PromptError>;
 
 impl Workspace {
     pub(super) fn prompt_open_files(&mut self, cx: &mut Context<Self>) {

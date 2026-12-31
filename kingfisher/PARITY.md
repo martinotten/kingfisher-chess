@@ -3,12 +3,8 @@
 Compared with `docs/gpui/parity-checklist.md`, in the order of use. A line leaves this list when a
 journey or a window test uses the feature.
 
-## Databases and training
-- Download puzzle databases from a catalogue.
-
 ## Occasional use
 - Snap drawn arrows to possible moves; clear drawings with a click; preview of an engine line on hover.
-- Save the board as an image (SVG, PNG).
 - FIDE profile of a player; rating history of accounts.
 - Open the log, about dialog and help menu, clear saved data, welcome screen.
 - French and Spanish, once the texts no longer change.

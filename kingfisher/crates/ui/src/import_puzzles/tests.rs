@@ -9,16 +9,19 @@
 )]
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use futures_util::future::BoxFuture;
+use gpui::{Context, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use kingfisher_app::allow_network::RequestError;
 use kingfisher_app::import_puzzles::{
     ImportAction, ImportEffect, ImportEvent, ImportJob, ImportProgress, ImportPuzzlesError,
     ImportPuzzlesFlow, ImportPuzzlesPort, ImportRequest, ImportSummary, ImportTabPhase,
-    ImportUpdate, InvalidLine, InvalidLineReason,
+    ImportUpdate, InvalidLine, InvalidLineReason, ListDownload, ListJob, PuzzleListPort,
+    PuzzleSource,
 };
 use kingfisher_app::run_jobs::Cancel;
 
@@ -34,6 +37,14 @@ impl ImportPuzzlesPort for NoPort {
     }
 }
 
+impl PuzzleListPort for NoPort {
+    fn download(&self, _: ListJob) -> BoxFuture<'static, Result<(), ImportPuzzlesError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn discard(&self, _: &Path) {}
+}
+
 struct Harness {
     flow: Rc<RefCell<ImportPuzzlesFlow>>,
     effects: Rc<RefCell<Vec<ImportEffect>>>,
@@ -43,7 +54,10 @@ struct Harness {
 impl Harness {
     fn new() -> Self {
         Self {
-            flow: Rc::new(RefCell::new(ImportPuzzlesFlow::new(Arc::new(NoPort)))),
+            flow: Rc::new(RefCell::new(ImportPuzzlesFlow::new(
+                Arc::new(NoPort),
+                Arc::new(NoPort),
+            ))),
             effects: Rc::new(RefCell::new(Vec::new())),
             events: Rc::new(RefCell::new(Vec::new())),
         }
@@ -73,8 +87,29 @@ impl Harness {
 
 fn request() -> ImportRequest {
     ImportRequest {
-        source: PathBuf::from("/tmp/list.csv"),
+        source: PuzzleSource::File(PathBuf::from("/tmp/list.csv")),
         target: PathBuf::from("/tmp/new-puzzles.duckdb"),
+    }
+}
+
+fn choose_paths(view: &mut ImportPuzzlesView, cx: &mut Context<ImportPuzzlesView>) {
+    view.set_source(PathBuf::from("/tmp/list.csv"), cx);
+    view.set_target(PathBuf::from("/tmp/new-puzzles.duckdb"), cx);
+}
+
+fn shown_percent(tree: &str) -> Option<f64> {
+    let tree: serde_json::Value = serde_json::from_str(tree).ok()?;
+    percent_below(&tree)
+}
+
+fn percent_below(node: &serde_json::Value) -> Option<f64> {
+    match node {
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .find_map(|(name, value)| value.as_f64().filter(|_| name == "numeric_value"))
+            .or_else(|| fields.values().find_map(percent_below)),
+        serde_json::Value::Array(items) => items.iter().find_map(percent_below),
+        _ => None,
     }
 }
 
@@ -129,7 +164,7 @@ fn import_view_reports_choices_progress_mb_cancel_finish_and_errors(cx: &mut Tes
     let harness = Harness::new();
     let (view, visual) = open(cx, &harness);
     let tree = a11y(visual);
-    assert!(tree.contains("Import puzzle list"));
+    assert!(tree.contains("Get puzzles"));
     assert!(tree.contains("Choose list"));
     assert!(tree.contains("Choose database path"));
     click(visual, "import-choose-source");
@@ -142,7 +177,7 @@ fn import_view_reports_choices_progress_mb_cancel_finish_and_errors(cx: &mut Tes
         ]
     );
     view.update(visual, |view, cx| {
-        view.set_paths(request().source, request().target, cx);
+        choose_paths(view, cx);
     });
     settle(&view, visual);
     click(visual, "import-start");
@@ -158,7 +193,8 @@ fn import_view_reports_choices_progress_mb_cancel_finish_and_errors(cx: &mut Tes
         1,
         ImportUpdate::Progress(ImportProgress {
             bytes_read: 2 * 1024 * 1024,
-            puzzles: 12,
+            source_bytes: 8 * 1024 * 1024,
+            puzzles: 12_000,
             invalid_lines: 1,
         }),
     );
@@ -172,9 +208,10 @@ fn import_view_reports_choices_progress_mb_cancel_finish_and_errors(cx: &mut Tes
     view.update(visual, |view, cx| view.reload(cx));
     settle(&view, visual);
     let progress_tree = a11y(visual);
-    assert!(progress_tree.contains("12 puzzles · 2.0 MB"));
+    assert!(progress_tree.contains("12,000 puzzles · 2.0 MB"));
     assert!(progress_tree.contains("Skipped invalid lines: 1"));
     assert!(progress_tree.contains("ProgressIndicator"));
+    assert_eq!(shown_percent(&progress_tree), Some(25.0));
 
     click(visual, "import-cancel");
     settle(&view, visual);
@@ -246,7 +283,7 @@ fn import_view_reports_choices_progress_mb_cancel_finish_and_errors(cx: &mut Tes
     assert_eq!(harness.flow.borrow().snapshot().phase, ImportTabPhase::Idle);
     assert!(visual.debug_bounds("import-start").is_some());
     view.update(visual, |view, cx| {
-        view.set_paths(request().source, request().target, cx);
+        choose_paths(view, cx);
     });
     settle(&view, visual);
     click(visual, "import-start");
@@ -319,7 +356,10 @@ fn import_error_descriptions_cover_every_failure_in_both_languages() {
 
 #[gpui::test]
 fn import_view_controls_and_missing_snapshot_paths_are_safe(cx: &mut TestAppContext) {
-    let flow = Rc::new(RefCell::new(ImportPuzzlesFlow::new(Arc::new(NoPort))));
+    let flow = Rc::new(RefCell::new(ImportPuzzlesFlow::new(
+        Arc::new(NoPort),
+        Arc::new(NoPort),
+    )));
     let reader = Rc::clone(&flow);
     let writer = Rc::clone(&flow);
     let access = ImportAccess::new(
@@ -349,11 +389,7 @@ fn import_view_controls_and_missing_snapshot_paths_are_safe(cx: &mut TestAppCont
     view.update(visual, |view, cx| {
         assert!(view.snapshot().is_some());
         view.start(cx);
-        view.set_paths(
-            PathBuf::from("/tmp/in.csv"),
-            PathBuf::from("/tmp/out.duckdb"),
-            cx,
-        );
+        choose_paths(view, cx);
         view.start(cx);
         view.reload(cx);
     });
@@ -362,12 +398,9 @@ fn import_view_controls_and_missing_snapshot_paths_are_safe(cx: &mut TestAppCont
     });
     settle(&view, visual);
     assert_eq!(flow.borrow().snapshot().phase, ImportTabPhase::Importing);
-    assert_eq!(
-        flow.borrow().snapshot().source,
-        Some(PathBuf::from("/tmp/in.csv"))
-    );
+    assert_eq!(flow.borrow().snapshot().source, Some(request().source));
     let tree = a11y(visual);
-    assert!(tree.contains("Import puzzle list"));
+    assert!(tree.contains("Get puzzles"));
 }
 
 #[gpui::test]
@@ -375,7 +408,7 @@ fn import_view_speaks_german_in_dark_theme_and_fits_narrow_windows(cx: &mut Test
     let harness = Harness::new();
     let (view, visual) = open(cx, &harness);
     view.update(visual, |view, cx| {
-        view.set_paths(request().source, request().target, cx);
+        choose_paths(view, cx);
     });
     visual.update(|_, cx| {
         Language::German.apply(cx);
@@ -391,7 +424,7 @@ fn import_view_speaks_german_in_dark_theme_and_fits_narrow_windows(cx: &mut Test
     view.update(visual, |view, cx| view.reload(cx));
     settle(&view, visual);
     let tree = a11y(visual);
-    assert!(tree.contains("Puzzleliste importieren"));
+    assert!(tree.contains("Puzzles laden"));
     assert!(tree.contains("Liste wählen"));
     assert!(tree.contains("Import starten"));
     visual.simulate_resize(size(px(360.0), px(640.0)));
@@ -404,4 +437,53 @@ fn import_view_speaks_german_in_dark_theme_and_fits_narrow_windows(cx: &mut Test
     assert!(visual.debug_bounds("import-start").is_some());
     let _ = Cancel::new();
     let _ = ImportEvent::Progress(ImportProgress::default());
+}
+
+#[gpui::test]
+fn a_download_shows_how_much_arrived_and_can_be_cancelled(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (view, visual) = open(cx, &harness);
+    click(visual, "import-download");
+    let asked = [ImportPuzzlesEvent::DownloadList];
+    assert_eq!(*harness.events.borrow(), asked);
+    let lichess = ImportRequest {
+        source: PuzzleSource::Lichess,
+        ..request()
+    };
+    let start = ImportAction::Start(lichess);
+    harness.flow.borrow_mut().apply(start, Duration::ZERO);
+    let mut shown = |total| {
+        let arrived = ListDownload {
+            received: 74 * 1024 * 1024,
+            total,
+        };
+        harness.feed(1, ImportUpdate::Downloading(arrived));
+        view.update(visual, |view, cx| view.reload(cx));
+        a11y(visual)
+    };
+    let unknown = shown(None);
+    assert!(unknown.contains("Downloading: 74.0 MB"), "{unknown}");
+    assert_eq!(shown_percent(&unknown), Some(0.0));
+    let known = shown(Some(296 * 1024 * 1024));
+    assert!(known.contains("Downloading: 74.0 of 296.0 MB"), "{known}");
+    assert_eq!(shown_percent(&known), Some(25.0));
+    assert!(!known.contains("Skipped invalid lines"));
+
+    click(visual, "import-cancel");
+    settle(&view, visual);
+    let form = a11y(visual);
+    assert!(form.contains("Import cancelled"), "{form}");
+    // The path belongs to the download, not to a list of the user's own.
+    assert!(form.contains("Choose database path"), "{form}");
+}
+
+#[test]
+fn a_failed_download_is_told_like_any_failed_request() {
+    let offline = ImportPuzzlesError::Download(RequestError::Offline);
+    let told = super::translate_errors::import_problem(Language::English, &offline);
+    let request = crate::report_problem::request_problem(Language::English, &RequestError::Offline);
+    assert_eq!(
+        (told.message, told.action),
+        (request.message, request.action)
+    );
 }

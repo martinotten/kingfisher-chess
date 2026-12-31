@@ -18,6 +18,7 @@ mod paste_game;
 mod play_games;
 mod practice_openings;
 mod review_games;
+mod save_image;
 mod set_up_position;
 mod show_databases;
 mod show_explorer;
@@ -73,6 +74,7 @@ use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::{
     PlanExpectation, ReadFile, SaveFilePort, SaveGameError, SavePlan, WrittenFile,
 };
+use kingfisher_app::save_image::{ImageKind, SaveImageError, SaveImagePort};
 use kingfisher_domain::position_score::Score;
 use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Move, Position};
@@ -246,6 +248,16 @@ impl GameFileReader for MemoryFs {
 
     fn is_file(&self, path: &Path) -> bool {
         lock(&self.state).files.contains_key(path)
+    }
+}
+
+impl SaveImagePort for MemoryFs {
+    fn write_image(&self, path: &Path, svg: &str, kind: ImageKind) -> Result<(), SaveImageError> {
+        if path.starts_with("/full") {
+            return Err(SaveImageError::DiskFull(path.to_path_buf()));
+        }
+        self.put(path, &format!("{kind:?} {svg}"));
+        Ok(())
     }
 }
 
@@ -1185,6 +1197,7 @@ impl Harness {
                 save_port: Arc::clone(&self.fs) as Arc<dyn SaveFilePort>,
                 session_port: Arc::clone(&self.fs) as Arc<dyn SessionFilePort>,
                 save_service: Arc::new(kingfisher_app::save_game::SaveService::new()),
+                images: Arc::clone(&self.fs) as Arc<dyn SaveImagePort>,
                 prompts: Arc::clone(&self.prompts) as Arc<dyn PromptPaths>,
                 data_dir: self.dir.clone(),
             },
@@ -1211,6 +1224,8 @@ impl Harness {
                     as Arc<dyn kingfisher_app::solve_puzzles::PuzzleSessionPort>,
                 importer: Arc::clone(&self.puzzles)
                     as Arc<dyn kingfisher_app::import_puzzles::ImportPuzzlesPort>,
+                lists: Arc::clone(&self.puzzles)
+                    as Arc<dyn kingfisher_app::import_puzzles::PuzzleListPort>,
                 runtime: Arc::clone(&self.puzzles)
                     as Arc<dyn super::start_environment::PuzzleRuntime>,
             },

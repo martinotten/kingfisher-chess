@@ -1,6 +1,11 @@
 //! The import port and its progress events.
 
-use super::describe_request::{ImportProgress, ImportRequest, ImportSummary, InvalidLine};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use futures_util::future::BoxFuture;
+
+use super::describe_request::{ImportProgress, ImportSummary, InvalidLine, ListDownload};
 use super::error::ImportPuzzlesError;
 use crate::run_jobs::Cancel;
 
@@ -15,8 +20,10 @@ pub enum ImportEvent {
 
 /// A blocking import call with its progress listener.
 pub struct ImportJob<'a> {
-    /// What to import where.
-    pub request: &'a ImportRequest,
+    /// Puzzle CSV file, optionally compressed as `.zst`.
+    pub source: &'a Path,
+    /// File that receives the new puzzle database; it must not exist yet.
+    pub target: &'a Path,
     /// Cancellation signal.
     pub cancel: &'a Cancel,
     /// Receives progress and invalid-line events.
@@ -25,6 +32,25 @@ pub struct ImportJob<'a> {
 
 /// Blocking storage that turns a puzzle CSV into a database file.
 pub trait ImportPuzzlesPort: Send + Sync {
-    /// Imports the source in `job.request`, reporting through the job.
+    /// Imports `job.source` into `job.target`, reporting through the job.
     fn import_puzzles(&self, job: ImportJob<'_>) -> Result<ImportSummary, ImportPuzzlesError>;
+}
+
+/// One download of the Lichess puzzle list.
+pub struct ListJob {
+    /// File that receives the compressed list; an older one is replaced.
+    pub target: PathBuf,
+    /// Cancellation signal.
+    pub cancel: Cancel,
+    /// Hears how much arrived.
+    pub on_progress: Arc<dyn Fn(ListDownload) + Send + Sync>,
+}
+
+/// The server that publishes the puzzle list of Lichess.
+pub trait PuzzleListPort: Send + Sync {
+    /// Downloads the list. Nothing stays at the target when this fails.
+    fn download(&self, job: ListJob) -> BoxFuture<'static, Result<(), ImportPuzzlesError>>;
+
+    /// Deletes a downloaded list that is no longer needed.
+    fn discard(&self, list: &Path);
 }

@@ -36,15 +36,16 @@ impl ImportPuzzlesPort for DuckDbPuzzleImporter {
 
 fn run_import(job: ImportJob<'_>) -> Result<ImportSummary, ImportPuzzlesError> {
     let ImportJob {
-        request,
+        source,
+        target,
         cancel,
         on_event,
     } = job;
     if cancel.is_cancelled() {
         return Err(ImportPuzzlesError::Cancelled);
     }
-    let target = TargetFile::prepare(&request.target)?;
-    let mut stream = CsvStream::open(&request.source)?;
+    let target = TargetFile::prepare(target)?;
+    let mut stream = CsvStream::open(source)?;
     let summary = write_database(&target, &mut stream, cancel, on_event)?;
     if cancel.is_cancelled() {
         return Err(ImportPuzzlesError::Cancelled);
@@ -72,6 +73,7 @@ fn write_database(
 }
 
 struct RunState<'a> {
+    source_bytes: u64,
     stats: ImportSummary,
     header_checked: bool,
     cancel: &'a Cancel,
@@ -82,6 +84,7 @@ impl RunState<'_> {
     fn report_progress(&mut self) {
         (self.on_event)(ImportEvent::Progress(ImportProgress {
             bytes_read: self.stats.bytes_read,
+            source_bytes: self.source_bytes,
             puzzles: self.stats.puzzles,
             invalid_lines: self.stats.invalid_lines,
         }));
@@ -102,6 +105,7 @@ fn import_records(
     writer: &mut PuzzleWriter<'_>,
 ) -> Result<ImportSummary, ImportPuzzlesError> {
     let mut state = RunState {
+        source_bytes: stream.source_bytes(),
         stats: ImportSummary::default(),
         header_checked: false,
         cancel,

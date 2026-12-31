@@ -9,7 +9,10 @@ use super::compute_geometry::{BoardGeometry, Rect, is_light_square};
 use super::describe_shapes::{Arrow, Circle, ShapeColor};
 use crate::apply_theme::{Palette, Theme};
 
-const SHAPE_ALPHA: f32 = 0.78;
+/// Opacity of circles.
+pub(super) const SHAPE_ALPHA: f32 = 0.78;
+/// Width of a circle's ring and its distance from the edge, in squares.
+pub(super) const RING_WIDTH: f32 = 0.08;
 
 #[derive(Clone)]
 pub(crate) struct Scene {
@@ -38,7 +41,7 @@ fn bounds_of(rect: Rect, origin: Point<Pixels>) -> Bounds<Pixels> {
     )
 }
 
-fn shape_colour(color: ShapeColor, palette: Palette) -> gpui::Rgba {
+pub(super) fn shape_colour(color: ShapeColor, palette: Palette) -> gpui::Rgba {
     match color {
         ShapeColor::Green => palette.shape_green,
         ShapeColor::Red => palette.shape_red,
@@ -127,12 +130,12 @@ fn paint_circle(painter: &Painter<'_>, circle: &Circle, window: &mut Window) {
     let Some(rect) = painter.geometry.square_rect(circle.square) else {
         return;
     };
-    let ring = inset_ring(rect, 0.08);
+    let ring = inset_ring(rect, RING_WIDTH);
     let colour = shape_colour(circle.color, painter.theme.palette).opacity(SHAPE_ALPHA);
     paint_ring(
         bounds_of(ring, painter.origin),
         colour,
-        rect.width * 0.08,
+        rect.width * RING_WIDTH,
         window,
     );
 }

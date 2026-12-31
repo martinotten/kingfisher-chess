@@ -1111,7 +1111,7 @@ async fn context_menu_keyboard_wraps_activates_and_ignores_unknown_keys(cx: &mut
     visual.simulate_keystrokes("a");
     assert!(visual.debug_bounds("edit-context-menu").is_some());
     // Going up from the first entry wraps to the last ones.
-    visual.simulate_keystrokes("up up up up");
+    visual.simulate_keystrokes("up up up up up");
     visual.simulate_keystrokes("space");
     assert!(visual.debug_bounds("edit-context-menu").is_none());
     assert!(glyph_present(&fixture, e4, 4));

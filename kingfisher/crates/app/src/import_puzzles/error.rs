@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use crate::allow_network::RequestError;
+
 /// Why an import did not complete.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ImportPuzzlesError {
@@ -29,10 +31,22 @@ pub enum ImportPuzzlesError {
     /// There was no space left while writing the database.
     #[error("the disk is full: {}", .0.display())]
     DiskFull(PathBuf),
+    /// The list could not be downloaded.
+    #[error("the list could not be downloaded: {0}")]
+    Download(RequestError),
     /// The operation was cancelled.
     #[error("the operation was cancelled")]
     Cancelled,
     /// The database engine refused the import.
     #[error("the database could not be created: {0}")]
     DatabaseFailed(String),
+}
+
+impl From<RequestError> for ImportPuzzlesError {
+    fn from(error: RequestError) -> Self {
+        match error {
+            RequestError::Cancelled => Self::Cancelled,
+            failed => Self::Download(failed),
+        }
+    }
 }

@@ -60,6 +60,8 @@ pub enum CommandId {
     CopyPgn,
     /// Copy the shown position as FEN.
     CopyFen,
+    /// Save the board as an image.
+    SaveImage,
     /// Open the move context menu.
     OpenMenu,
     /// Show the Moves side panel.
@@ -101,7 +103,7 @@ const fn game_key(slug: &'static str, keys: &'static str) -> KeyCommand {
 }
 
 /// The one table of editor commands: name, default key and glyph.
-pub(super) const COMMAND_TABLE: [CommandSpec; 37] = [
+pub(super) const COMMAND_TABLE: [CommandSpec; 38] = [
     CommandSpec {
         id: CommandId::Previous,
         key: game_key("previous", "Left"),
@@ -257,6 +259,12 @@ pub(super) const COMMAND_TABLE: [CommandSpec; 37] = [
         key: game_key("copy-fen", "Main+Shift+K"),
         glyph: None,
         name: |language| tr!(language, "edit.command.copy_fen"),
+    },
+    CommandSpec {
+        id: CommandId::SaveImage,
+        key: game_key("save-image", "Main+Shift+I"),
+        glyph: None,
+        name: |language| tr!(language, "edit.command.save_image"),
     },
     CommandSpec {
         id: CommandId::OpenMenu,

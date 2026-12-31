@@ -8,7 +8,7 @@ use super::{CommandId, EditGameView};
 use crate::apply_theme::{ActionMenu, MenuAction, MenuPlace};
 use crate::translate_text::{Language, tr};
 
-const MENU_ITEMS: [CommandId; 13] = [
+const MENU_ITEMS: [CommandId; 14] = [
     CommandId::Promote,
     CommandId::MakeMain,
     CommandId::Delete,
@@ -22,6 +22,7 @@ const MENU_ITEMS: [CommandId; 13] = [
     CommandId::ClearShapes,
     CommandId::CopyPgn,
     CommandId::CopyFen,
+    CommandId::SaveImage,
 ];
 
 /// The open menu of a move.

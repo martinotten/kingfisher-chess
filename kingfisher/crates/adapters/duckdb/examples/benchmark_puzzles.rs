@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use kingfisher_app::import_puzzles::{ImportEvent, ImportJob, ImportPuzzlesPort, ImportRequest};
+use kingfisher_app::import_puzzles::{ImportEvent, ImportJob, ImportPuzzlesPort};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::solve_puzzles::{
     NextPuzzleAnswer, NextPuzzleQuery, PuzzleDatabasePort, PuzzleFilter, PuzzleId, PuzzleOutcome,
@@ -250,10 +250,6 @@ fn report_import(db: &Path, source: &Path, count: usize) -> Result<(), String> {
 }
 
 fn import(source: &Path, target: &Path, count: usize) -> Result<Duration, String> {
-    let request = ImportRequest {
-        source: source.to_path_buf(),
-        target: target.to_path_buf(),
-    };
     let started = Instant::now();
     let mut last = 0_u64;
     let mut on_event = |event: ImportEvent| {
@@ -271,7 +267,8 @@ fn import(source: &Path, target: &Path, count: usize) -> Result<Duration, String
     };
     let summary = DuckDbPuzzleImporter::new()
         .import_puzzles(ImportJob {
-            request: &request,
+            source,
+            target,
             cancel: &Cancel::new(),
             on_event: &mut on_event,
         })

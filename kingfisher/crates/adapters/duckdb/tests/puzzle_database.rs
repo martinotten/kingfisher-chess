@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use duckdb::{Connection, params};
-use kingfisher_app::import_puzzles::{ImportJob, ImportPuzzlesPort, ImportRequest};
+use kingfisher_app::import_puzzles::{ImportJob, ImportPuzzlesPort};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::solve_puzzles::{
     MoveResult, NextPuzzleAnswer, NextPuzzleQuery, PuzzleDatabaseHandle, PuzzleDatabasePort,
@@ -48,14 +48,11 @@ fn write_csv(dir: &Path, rows: &[String]) -> PathBuf {
 }
 
 fn import_csv(source: &Path, target: &Path) {
-    let request = ImportRequest {
-        source: source.to_path_buf(),
-        target: target.to_path_buf(),
-    };
     let mut on_event = |_| {};
     DuckDbPuzzleImporter::new()
         .import_puzzles(ImportJob {
-            request: &request,
+            source,
+            target,
             cancel: &Cancel::new(),
             on_event: &mut on_event,
         })

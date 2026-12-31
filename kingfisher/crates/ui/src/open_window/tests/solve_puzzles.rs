@@ -6,12 +6,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use futures_channel::oneshot;
 use futures_util::future::BoxFuture;
 use gpui::{Modifiers, TestAppContext};
 use kingfisher_app::arrange_tabs::{ActivityKind, TabContent, TabTitle};
 use kingfisher_app::import_puzzles::{
     ImportEvent, ImportJob, ImportPuzzlesError, ImportPuzzlesPort, ImportRequest, ImportSummary,
-    ImportUpdate,
+    ImportUpdate, ListJob, PuzzleListPort, PuzzleSource,
 };
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::solve_puzzles::{
@@ -29,6 +30,8 @@ struct Inner {
     puzzles: Mutex<Vec<Puzzle>>,
     sessions: Mutex<BTreeMap<String, Vec<u8>>>,
     imports: Mutex<Vec<ImportRequest>>,
+    /// The next import ends once this is answered.
+    import_gate: Mutex<Option<oneshot::Receiver<()>>>,
     fail_write: AtomicBool,
 }
 
@@ -44,6 +47,7 @@ impl Default for FakePuzzles {
                 puzzles: Mutex::new(Vec::new()),
                 sessions: Mutex::new(BTreeMap::new()),
                 imports: Mutex::new(Vec::new()),
+                import_gate: Mutex::new(None),
                 fail_write: AtomicBool::new(false),
             }),
         }
@@ -77,6 +81,13 @@ impl FakePuzzles {
 
     pub(super) fn session_count(&self) -> usize {
         lock(&self.inner.sessions).len()
+    }
+
+    /// Keeps the next import running until the returned sender is used.
+    fn hold_import(&self) -> oneshot::Sender<()> {
+        let (end, gate) = oneshot::channel();
+        *lock(&self.inner.import_gate) = Some(gate);
+        end
     }
 
     pub(super) fn imports(&self) -> Vec<ImportRequest> {
@@ -197,10 +208,14 @@ impl PuzzleSessionPort for FakePuzzles {
 
 impl ImportPuzzlesPort for FakePuzzles {
     fn import_puzzles(&self, job: ImportJob<'_>) -> Result<ImportSummary, ImportPuzzlesError> {
-        lock(&self.inner.imports).push(job.request.clone());
+        lock(&self.inner.imports).push(ImportRequest {
+            source: PuzzleSource::File(job.source.to_path_buf()),
+            target: job.target.to_path_buf(),
+        });
         (job.on_event)(ImportEvent::Progress(
             kingfisher_app::import_puzzles::ImportProgress {
                 bytes_read: 10,
+                source_bytes: 10,
                 puzzles: 1,
                 invalid_lines: 0,
             },
@@ -213,14 +228,27 @@ impl ImportPuzzlesPort for FakePuzzles {
     }
 }
 
+impl PuzzleListPort for FakePuzzles {
+    fn download(&self, _: ListJob) -> BoxFuture<'static, Result<(), ImportPuzzlesError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn discard(&self, _: &Path) {}
+}
+
 struct FakeImportUpdates {
+    gate: Option<oneshot::Receiver<()>>,
     updates: VecDeque<ImportUpdate>,
 }
 
 impl ImportUpdates for FakeImportUpdates {
     fn next(&mut self) -> BoxFuture<'_, Option<ImportUpdate>> {
-        let next = self.updates.pop_front();
-        Box::pin(async move { next })
+        Box::pin(async move {
+            if let Some(gate) = self.gate.take() {
+                let _ended = gate.await;
+            }
+            self.updates.pop_front()
+        })
     }
 }
 
@@ -233,9 +261,11 @@ impl PuzzleRuntime for FakePuzzles {
     ) -> Result<Box<dyn ImportUpdates>, ImportPuzzlesError> {
         lock(&self.inner.imports).push(request);
         Ok(Box::new(FakeImportUpdates {
+            gate: lock(&self.inner.import_gate).take(),
             updates: VecDeque::from([
                 ImportUpdate::Progress(kingfisher_app::import_puzzles::ImportProgress {
                     bytes_read: 10,
+                    source_bytes: 10,
                     puzzles: 1,
                     invalid_lines: 0,
                 }),
@@ -606,4 +636,71 @@ async fn an_open_tab_can_change_to_another_database(cx: &mut TestAppContext) {
     settle(&mut visual, &harness);
     draw(&mut visual);
     assert!(visual.debug_bounds("import-puzzles-view").is_some());
+}
+
+#[gpui::test]
+async fn puzzles_of_lichess_are_downloaded_into_the_chosen_file(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    harness.puzzles.add_puzzle("p1", "e2e4 e7e5", 1200);
+    let (_handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    click_debug(&mut visual, "start-puzzles");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    click_debug(&mut visual, "solve-import");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    harness.prompts.push_new_path(Ok(None));
+    click_debug(&mut visual, "import-download");
+    settle(&mut visual, &harness);
+    assert!(harness.puzzles.imports().is_empty());
+
+    let target = PathBuf::from("/tmp/lichess.duckdb");
+    harness.prompts.push_new_path(Ok(Some(target.clone())));
+    click_debug(&mut visual, "import-download");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let source = PuzzleSource::Lichess;
+    assert_eq!(
+        harness.puzzles.imports(),
+        [ImportRequest { source, target }]
+    );
+    click_debug(&mut visual, "import-solve");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("puzzle-board").is_some());
+}
+
+#[gpui::test]
+async fn puzzles_go_on_while_new_ones_arrive_and_are_not_taken_away(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    harness.puzzles.add_puzzle("p1", "e2e4 e7e5", 1200);
+    let (_handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    open_puzzle_tab(&mut visual, &harness, "/tmp/ui-current.duckdb");
+    let show = |visual: &mut VisualTestContext, id| {
+        click_debug(visual, id);
+        settle(visual, &harness);
+        draw(visual);
+    };
+    show(&mut visual, "solve-import");
+    show(&mut visual, "import-back");
+    assert!(a11y(&mut visual).contains("ui-current.duckdb"));
+
+    show(&mut visual, "solve-import");
+    let end = harness.puzzles.hold_import();
+    let target = PathBuf::from("/tmp/ui-arriving.duckdb");
+    harness.prompts.push_new_path(Ok(Some(target)));
+    show(&mut visual, "import-download");
+    show(&mut visual, "import-back");
+    end.send(()).expect("the import runs");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(a11y(&mut visual).contains("ui-current.duckdb"));
+
+    show(&mut visual, "solve-import");
+    assert!(visual.debug_bounds("import-back").is_none());
+    show(&mut visual, "import-solve");
+    assert!(a11y(&mut visual).contains("ui-arriving.duckdb"));
 }

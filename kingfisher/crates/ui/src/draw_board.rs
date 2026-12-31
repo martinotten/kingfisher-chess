@@ -9,6 +9,7 @@ mod render_labels;
 mod render_scene;
 mod slide_pieces;
 mod store_display;
+mod write_picture;
 
 pub use choose_pieces::PieceSet;
 pub use compute_geometry::{BoardGeometry, Coordinates, Orientation, Rect, is_light_square};
@@ -20,6 +21,7 @@ pub use store_display::{
     ARROWS_KEY, BoardChange, BoardDisplay, COORDINATES_KEY, EVALUATION_KEY, LAST_MOVE_KEY,
     LEGAL_MOVES_KEY, PIECES_KEY, SLIDE_KEY,
 };
+pub use write_picture::BoardPicture;
 
 #[cfg(test)]
 mod tests;

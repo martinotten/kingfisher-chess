@@ -71,7 +71,9 @@ impl Workspace {
                 self.start_puzzle_import(link, ImportStart { job, request }, cx);
             }
             ImportEffect::OpenDatabase(path) => {
-                drop(self.apply_puzzle_action(link, PuzzleAction::OpenDatabase(path), cx));
+                if !link.is_solving() {
+                    drop(self.apply_puzzle_action(link, PuzzleAction::OpenDatabase(path), cx));
+                }
             }
         }
     }

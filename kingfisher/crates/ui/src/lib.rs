@@ -36,6 +36,7 @@ pub mod probe_tablebase;
 pub mod report_problem;
 pub mod review_game;
 pub mod save_game;
+mod save_image;
 pub mod search_opening;
 pub mod set_up_position;
 pub mod show_settings;
