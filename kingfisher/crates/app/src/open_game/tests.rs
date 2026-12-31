@@ -327,7 +327,7 @@ fn recent_files_invalid_stored_values_fall_back_to_default() {
     assert!(RecentFiles::load(&store).1);
 }
 
-fn parse_args(args: &[&str], cwd: &str) -> CommandLine {
+fn parse_args(args: &[&str], cwd: &str) -> Launch {
     let args: Vec<OsString> = args.iter().map(OsString::from).collect();
     parse_command_line(&args, Path::new(cwd))
 }
@@ -400,6 +400,42 @@ fn command_line_handles_empty_bare_and_host_only_urls() {
     let host_only = parse_args(&["file://host"], "/work");
     assert!(host_only.paths.is_empty());
     assert_eq!(host_only.errors.len(), 1);
+}
+
+#[test]
+fn links_of_the_browser_name_a_game_on_the_web() {
+    let parsed = parse_args(
+        &[
+            "kingfisher-chess://import?url=https%3A%2F%2Flichess.org%2Fabcdefgh%3Fa%3D1",
+            "Kingfisher-Chess://IMPORT/?x=1&url=http://chess.com/game/live/42",
+            "one.pgn",
+        ],
+        "/work",
+    );
+    let links = [
+        "https://lichess.org/abcdefgh?a=1",
+        "http://chess.com/game/live/42",
+    ];
+    assert_eq!(parsed.links, links);
+    assert_eq!(parsed.paths, [PathBuf::from("/work/one.pgn")]);
+    assert!(parsed.errors.is_empty());
+}
+
+#[test]
+fn other_links_are_refused() {
+    for link in [
+        "kingfisher-chess://import",
+        "kingfisher-chess://import?url=",
+        "kingfisher-chess://import?url=file:///etc/passwd",
+        "kingfisher-chess://delete?url=https://lichess.org/abcdefgh",
+        "kingfisher-chess://",
+        "other-chess://import?url=https://lichess.org/abcdefgh",
+    ] {
+        let error = single_error(link);
+        assert!(matches!(error, OpenGameError::UnsupportedUrl(_)), "{link}");
+    }
+    let literal = parse_args(&["--", "kingfisher-chess://import"], "/work");
+    assert_eq!(literal.paths.len(), 1);
 }
 
 #[test]

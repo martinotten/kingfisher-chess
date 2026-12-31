@@ -360,6 +360,17 @@ panel on the right with the moves and, under it, the live analysis. The board ta
 left and stays square. Under 900 px width the panel moves below the board. All parts are reachable by
 F6 / Shift+F6, every control by Tab.
 
+### One program for each profile
+
+Two programs on one profile would overwrite each other's session. The first start locks
+`running.lock` in the data folder and listens on the loopback address; port and a random token
+lie in `running.json`, which only the user can read (`network::forward_launch`). A later start
+sends its arguments there and ends. If the first program is closing, the later start waits until
+the profile is free and opens a window of its own. `desktop::forward_launch` puts every launch,
+also files and links from macOS, into one queue; `ui::open_window::open_launch` follows it.
+Links have the form `kingfisher-chess://import?url=<address of the game>` and use the dialog for
+pasted games, so its rules for allowed servers and for the network permission hold here too.
+
 ### Pages, tabs and side panels
 
 The window has three places for a flow, and each flow has exactly one of them:

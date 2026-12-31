@@ -13,6 +13,7 @@ mod connect_account;
 mod insert_game;
 mod move_focus;
 mod name_tabs;
+mod open_launch;
 mod open_neighbour;
 mod paste_game;
 mod play_games;
@@ -41,6 +42,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use futures_channel::mpsc::UnboundedSender;
 use futures_util::future::BoxFuture;
 use gpui::{
     App, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle,
@@ -59,7 +61,7 @@ use kingfisher_app::install_engine::{
     INSTALLED_ENGINES_KEY, InstalledEngines, stable_engine_id,
 };
 use kingfisher_app::locate_game::FileStamp;
-use kingfisher_app::open_game::{FileBytes, GameFileReader, OpenGameError};
+use kingfisher_app::open_game::{FileBytes, GameFileReader, Launch, OpenGameError};
 use kingfisher_app::play_sound::port::{PlayRequest, SoundPlayer};
 use kingfisher_app::practice_openings::PracticeStore;
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore, StoreError};
@@ -80,7 +82,7 @@ use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Move, Position};
 
 use super::start_environment::{
-    AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
+    AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts,
     NewPathPrompt, OpenFileShelf, PlayPorts, PlayRuntime, PracticePorts, ProbeEngine, PromptError,
     PromptPaths, PuzzlePorts, ReviewPorts, Services, SpawnJobs, StartAnalysis, WorkspacePorts,
 };
@@ -1112,6 +1114,8 @@ struct Harness {
     databases: Arc<store_databases::FakeDatabases>,
     clock: Clock,
     dir: PathBuf,
+    /// Later starts of the program hand over through this.
+    starts: Mutex<Option<UnboundedSender<Launch>>>,
 }
 
 impl Harness {
@@ -1147,6 +1151,7 @@ impl Harness {
             databases: Arc::new(store_databases::FakeDatabases::default()),
             clock: Clock::new(),
             dir,
+            starts: Mutex::default(),
         }
     }
 
@@ -1180,6 +1185,7 @@ impl Harness {
             databases: Arc::clone(&self.databases),
             clock: Clock::new(),
             dir: self.dir.clone(),
+            starts: Mutex::default(),
         }
     }
 
@@ -1191,6 +1197,9 @@ impl Harness {
     }
 
     fn services_with(&self, choices: Arc<dyn ChoiceStore>, launch: Launch) -> Services {
+        let (starts, launches) = futures_channel::mpsc::unbounded();
+        starts.unbounded_send(launch).expect("the first start");
+        *lock(&self.starts) = Some(starts);
         Services {
             game: GamePorts {
                 reader: Arc::clone(&self.fs) as Arc<dyn GameFileReader>,
@@ -1268,7 +1277,7 @@ impl Harness {
                 choices,
                 jobs: Arc::clone(&self.jobs) as Arc<dyn SpawnJobs>,
                 clock: self.clock.closure(),
-                launch,
+                launches,
                 startup_problems: Vec::new(),
             },
             sound: Arc::clone(&self.sound) as Arc<dyn SoundPlayer>,
@@ -1437,6 +1446,7 @@ async fn opening_one_game_path_opens_it_and_tracks_recent(cx: &mut TestAppContex
     let launch = Launch {
         paths: vec![path.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -1625,6 +1635,7 @@ async fn open_file_workspace(
     let launch = Launch {
         paths: vec![path],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -1763,6 +1774,7 @@ async fn save_writes_changed_game_back_to_its_file_and_clears_mark(cx: &mut Test
     let launch = Launch {
         paths: vec![path.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -1977,6 +1989,7 @@ async fn read_only_file_offers_save_as_and_encoding_errors_offer_choices(cx: &mu
     let launch = Launch {
         paths: vec![path.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -2035,6 +2048,7 @@ async fn utf16_file_changes_offer_save_as(cx: &mut TestAppContext) {
     let launch = Launch {
         paths: vec![path.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -2138,6 +2152,7 @@ async fn close_while_saving_waits_and_then_closes_the_written_tab(cx: &mut TestA
     let launch = Launch {
         paths: vec![path.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -2209,6 +2224,7 @@ async fn quitting_asks_once_and_handles_save_discard_cancel_and_pending_saves(
     let launch = Launch {
         paths: vec![path.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -2250,6 +2266,7 @@ async fn quit_discard_all_closes_changed_tabs_and_flushes(cx: &mut TestAppContex
     let launch = Launch {
         paths: vec![path.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (_handle, mut visual) = open_workspace(
         cx,
@@ -2276,6 +2293,7 @@ async fn quit_save_all_writes_each_changed_file_then_closes(cx: &mut TestAppCont
     let launch = Launch {
         paths: vec![path.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (_handle, mut visual) = open_workspace(
         cx,
@@ -2592,6 +2610,7 @@ async fn restore_reports_file_problems_and_missing_files_for_pending_tabs(cx: &m
     let launch = Launch {
         paths: vec![path.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -2637,6 +2656,7 @@ async fn launch_messages_and_startup_problems_fill_the_notice_queue(cx: &mut Tes
         Arc::clone(&harness.choices) as Arc<dyn ChoiceStore>,
         Launch {
             paths: vec![path.clone(), harness.path("extra.pgn")],
+            links: Vec::new(),
             errors: vec![OpenGameError::UnsupportedUrl(
                 "https://example.com".to_owned(),
             )],
@@ -3183,6 +3203,7 @@ async fn store_write_failures_are_reported_for_recent_autosave_and_engines(
     let launch = Launch {
         paths: vec![path],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -3239,6 +3260,7 @@ async fn missing_game_during_save_offers_save_as(cx: &mut TestAppContext) {
     let launch = Launch {
         paths: vec![path.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (_handle, mut visual) = open_workspace(
         cx,
@@ -3315,6 +3337,7 @@ async fn manual_save_io_failure_is_reported_and_tab_stays_unsaved(cx: &mut TestA
     let launch = Launch {
         paths: vec![path.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -6650,6 +6673,7 @@ async fn folder_rename_updates_open_tab_recent_and_in_flight_auto_save(cx: &mut 
     let launch = Launch {
         paths: vec![beta.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -6763,6 +6787,7 @@ async fn removing_a_file_marks_the_tab_immediately_and_drops_late_auto_save(
     let launch = Launch {
         paths: vec![alpha.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -6864,6 +6889,7 @@ async fn rename_waits_for_an_in_flight_save_and_then_follows_the_new_path(cx: &m
     let launch = Launch {
         paths: vec![alpha.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -7433,6 +7459,7 @@ async fn manual_save_during_a_file_rename_waits_and_writes_the_new_path(cx: &mut
     let launch = Launch {
         paths: vec![alpha.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -7502,6 +7529,7 @@ async fn failed_rename_releases_a_waiting_save_on_the_old_path(cx: &mut TestAppC
     let launch = Launch {
         paths: vec![alpha.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -7574,6 +7602,7 @@ async fn quitting_between_rename_and_save_waits_and_uses_the_new_path(cx: &mut T
     let launch = Launch {
         paths: vec![alpha.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,
@@ -7828,6 +7857,7 @@ async fn closing_a_tab_waits_behind_a_rename_when_a_manual_save_is_also_queued(
     let launch = Launch {
         paths: vec![alpha.clone()],
         errors: Vec::new(),
+        links: Vec::new(),
     };
     let (handle, mut visual) = open_workspace(
         cx,

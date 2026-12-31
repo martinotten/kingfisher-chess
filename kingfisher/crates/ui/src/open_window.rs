@@ -32,6 +32,7 @@ mod navigate_tabs;
 mod navigate_window;
 mod open_activity;
 mod open_files;
+mod open_launch;
 mod open_neighbour;
 mod paste_game;
 mod play_games;
@@ -91,10 +92,10 @@ pub use self::describe_activity::{
 use self::save_ordered::OrderedSaves;
 pub use self::start_environment::{
     AccountPorts, AnalysisControl, AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts,
-    FilePorts, GamePorts, ImportUpdates, Launch, NewPathPrompt, OnlinePorts, OpenFileShelf,
-    PlayPorts, PlayRequest, PlayRuntime, PracticePorts, ProbeEngine, PromptError, PromptPaths,
-    PuzzlePorts, PuzzleRuntime, ReviewPorts, Services, SpawnJobs, StartAnalysis, StartupProblem,
-    UpdatePorts, WorkspacePorts,
+    FilePorts, GamePorts, ImportUpdates, NewPathPrompt, OnlinePorts, OpenFileShelf, PlayPorts,
+    PlayRequest, PlayRuntime, PracticePorts, ProbeEngine, PromptError, PromptPaths, PuzzlePorts,
+    PuzzleRuntime, ReviewPorts, Services, SpawnJobs, StartAnalysis, StartupProblem, UpdatePorts,
+    WorkspacePorts,
 };
 use crate::arrange_tabs::TabBarView;
 use crate::open_game::StartPageView;
@@ -200,9 +201,10 @@ pub struct Workspace {
     activity_flushing: bool,
     recent: RecentState,
     init_done: bool,
-    launch_paths: Vec<PathBuf>,
     session: WriteSession,
     window_handle: Option<AnyWindowHandle>,
+    /// Waits for what later starts of the program hand over.
+    launches: Task<()>,
     window_placement: Option<WindowPlacement>,
     /// Keeps the window observers alive.
     _subscriptions: Vec<Subscription>,

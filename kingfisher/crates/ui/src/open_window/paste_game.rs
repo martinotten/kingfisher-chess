@@ -29,6 +29,14 @@ impl Drop for PasteState {
 }
 
 impl Workspace {
+    /// Asks the server for the game at `link`, in the dialog for games as text.
+    pub(super) fn open_linked_game(&mut self, link: &str, cx: &mut Context<Self>) {
+        self.ask_for_pasted_game(cx);
+        if let Some(Overlay::Paste(state)) = &self.overlay {
+            state.view.update(cx, |view, cx| view.open_text(link, cx));
+        }
+    }
+
     pub(super) fn ask_for_pasted_game(&mut self, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         let handler = move |event, cx: &mut gpui::App| {
@@ -47,6 +55,7 @@ impl Workspace {
         };
         let PasteEvent::Open(text) = event else {
             self.close_overlay(cx);
+            self.drain_pending_closes(cx);
             return;
         };
         let asking = state.asking.clone();

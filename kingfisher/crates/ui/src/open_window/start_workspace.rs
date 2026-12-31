@@ -23,7 +23,7 @@ use crate::browse_files::BrowseFilesEvent;
 use crate::install_engine::InstallEngineEvent;
 use crate::open_game::{StartEvent, StartPageView, StartRecent, StartState};
 use crate::save_game::DecisionDialogView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::Language;
 
 pub(super) fn defer_update(
     cx: &mut App,
@@ -83,7 +83,6 @@ impl Workspace {
             practice: PracticeShared::load(choices),
             reviews: Reviews::load(choices),
             files: files_session(&services),
-            launch_paths: services.workspace.launch.paths.clone(),
             services,
             tabs: kingfisher_app::arrange_tabs::Tabs::new(),
             focus_handle: cx.focus_handle(),
@@ -111,6 +110,7 @@ impl Workspace {
             init_done: false,
             session: WriteSession::new(),
             window_handle: None,
+            launches: Task::ready(()),
             window_placement: None,
             _subscriptions: Vec::new(),
             problems: std::collections::VecDeque::new(),
@@ -120,10 +120,9 @@ impl Workspace {
     }
 
     fn finish_new(mut self, cx: &mut Context<Self>) -> Self {
-        let launch_errors = launch_error_texts(&self.services);
         let startup_problems = self.services.workspace.startup_problems.clone();
         self.wire_views(cx);
-        self.report_launch_messages(&launch_errors, &startup_problems, cx);
+        self.report_startup_problems(&startup_problems, cx);
         self.report_replaced_settings(cx);
         self.sync_tabs(cx);
         self.sync_start_page(cx);
@@ -167,20 +166,12 @@ impl Workspace {
         });
     }
 
-    fn report_launch_messages(
+    fn report_startup_problems(
         &mut self,
-        raw_errors: &[String],
         startup: &[super::StartupProblem],
         cx: &mut Context<Self>,
     ) {
         let language = Language::current(cx);
-        for message in raw_errors {
-            let problem = crate::report_problem::Problem::new(
-                format!("{} {message}", tr!(language, "open.error.launch")),
-                tr!(language, "open.action.check_input"),
-            );
-            self.emit_problem(problem, cx);
-        }
         for item in startup {
             let problem = super::report_problems::choice_problem(language, item);
             self.emit_problem(problem, cx);
@@ -372,14 +363,4 @@ fn files_session(services: &Services) -> FilesSession {
         ports.root.clone(),
         ports.root.clone(),
     )
-}
-
-fn launch_error_texts(services: &Services) -> Vec<String> {
-    services
-        .workspace
-        .launch
-        .errors
-        .iter()
-        .map(ToString::to_string)
-        .collect()
 }

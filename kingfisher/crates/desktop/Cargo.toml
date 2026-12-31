@@ -25,6 +25,7 @@ kingfisher-sound.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 tokio.workspace = true
+futures-channel.workspace = true
 futures-util.workspace = true
 jiff.workspace = true
 

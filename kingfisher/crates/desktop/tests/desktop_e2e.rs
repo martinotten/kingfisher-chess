@@ -13,15 +13,17 @@ use std::time::Duration;
 
 use gpui::{TestAppContext, VisualTestContext};
 use kingfisher_app::analyse_position::{EngineConfig, EngineStatus, PositionPath, SearchSettings};
+use kingfisher_app::open_game::Launch;
 use kingfisher_app::run_engine::{EngineBinary, EngineError};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_desktop::build_window::build_services;
 use kingfisher_desktop::choose_paths::{GpuiPrompts, map_prompt_result};
+use kingfisher_desktop::forward_launch::queue_launch;
 use kingfisher_desktop::start_analysis::{LocalAnalysis, LocalEngineProbe};
 use kingfisher_desktop::start_runtime::{start_runtime, stop_runtime};
 use kingfisher_engine::run_engine::{EngineTimeouts, UciEngineLauncher};
 use kingfisher_ui::open_window::{
-    Launch, NewPathPrompt, ProbeEngine, PromptPaths, Services, StartAnalysis, open_window,
+    NewPathPrompt, ProbeEngine, PromptPaths, Services, StartAnalysis, open_window,
 };
 use shakmaty::Chess;
 use tempfile::tempdir;
@@ -60,10 +62,11 @@ async fn open_real_workspace(
 ) {
     let mut services: Services = build_services(
         profile.to_path_buf(),
-        Launch {
+        queue_launch(Launch {
             paths: vec![pgn],
-            errors: Vec::new(),
-        },
+            ..Launch::default()
+        })
+        .1,
         runtime.clone(),
     );
     assert!((services.workspace.clock)().as_secs() < 60);

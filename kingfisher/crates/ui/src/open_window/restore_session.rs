@@ -183,10 +183,7 @@ impl Workspace {
         self.sync_tabs(cx);
         self.refresh_active_view(cx);
         self.focus_active(cx);
-        let paths = std::mem::take(&mut self.launch_paths);
-        if !paths.is_empty() {
-            self.open_paths(paths, cx);
-        }
+        self.follow_launches(cx);
         self.drain_pending_closes(cx);
         cx.notify();
     }

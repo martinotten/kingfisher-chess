@@ -9,12 +9,14 @@ use gpui::{
 };
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::install_engine::InstalledEngines;
+use kingfisher_app::open_game::Launch;
 use kingfisher_app::run_engine::EngineBinary;
 use kingfisher_desktop::build_window::build_services_with;
 use kingfisher_desktop::connect_servers::Servers;
+use kingfisher_desktop::forward_launch::queue_launch;
 use kingfisher_desktop::start_runtime::{start_runtime, stop_runtime};
 use kingfisher_ui::draw_board::{BoardGeometry, Orientation as BoardOrientation};
-use kingfisher_ui::open_window::{Launch, Workspace, open_window};
+use kingfisher_ui::open_window::{Workspace, open_window};
 use shakmaty::Square;
 use tokio::runtime::{Handle, Runtime};
 
@@ -80,10 +82,11 @@ impl<'a> Program<'a> {
         let runtime = start_runtime().expect("runtime starts");
         let launch = Launch {
             paths: paths.to_vec(),
-            errors: Vec::new(),
+            ..Launch::default()
         };
+        let (_, launches) = queue_launch(launch);
         let handle = runtime.handle().clone();
-        let services = build_services_with(profile.to_path_buf(), launch, handle, connect);
+        let services = build_services_with(profile.to_path_buf(), launches, handle, connect);
         let window = open_window(&cx.to_async(), services)
             .await
             .expect("the window opens");

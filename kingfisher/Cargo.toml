@@ -43,6 +43,7 @@ cargo_metadata = "0.19"
 keyring = { version = "4.2", default-features = false, features = ["v1"] }
 keyring-core = "1.1"
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system"] }
+futures-channel = "0.3"
 futures-util = "0.3"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 serde = { version = "1", features = ["derive"] }

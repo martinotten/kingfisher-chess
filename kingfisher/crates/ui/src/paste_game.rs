@@ -79,6 +79,12 @@ impl PasteGameView {
         }
     }
 
+    /// Opens `text` as if the user had entered it.
+    pub fn open_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.text.update(cx, |field, cx| field.set_text(text, cx));
+        self.submit(cx);
+    }
+
     /// Says why the text leads to no game.
     pub fn refuse(&mut self, error: &PasteError, cx: &mut Context<Self>) {
         let problem = translate_errors::problem(Language::current(cx), error);

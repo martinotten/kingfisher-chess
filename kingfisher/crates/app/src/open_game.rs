@@ -19,7 +19,8 @@ pub use error::OpenGameError;
 pub use open_file::open_file;
 pub use open_neighbour::{Neighbour, open_neighbour};
 pub use parse_launch::{
-    CommandLine, filter_dropped, parse_command_line, parse_command_line_for, parse_file_url_for,
+    LINK_SCHEME, Launch, filter_dropped, parse_command_line, parse_command_line_for,
+    parse_file_url_for,
 };
 pub use port::{FileBytes, GameFileReader};
 pub use remember_recent::{RECENT_KEY, RECENT_LIMIT, RecentEntry, RecentFiles};

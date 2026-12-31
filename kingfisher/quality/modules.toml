@@ -52,6 +52,7 @@ verbs = [
     "flip",
     "focus",
     "format",
+    "forward",
     "generate",
     "grade",
     "import",
@@ -437,6 +438,7 @@ users = [
     "network::import_puzzles",
     "network::install_engine",
     "ui::connect_account",
+    "ui::import_puzzles",
     "ui::open_window",
     "ui::report_problem",
 ]

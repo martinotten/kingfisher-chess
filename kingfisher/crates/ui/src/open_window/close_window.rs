@@ -1,6 +1,6 @@
 //! Closing tabs, quitting, session flush and close decision routing.
 
-use gpui::{Context, Focusable, Window};
+use gpui::{Context, Focusable, Task, Window};
 use kingfisher_app::arrange_tabs::{CloseOutcome, TabId};
 use kingfisher_app::locate_game::TabIssue;
 
@@ -335,6 +335,8 @@ impl Workspace {
 
     pub(super) fn close_window_handle(&mut self, cx: &mut Context<Self>) {
         if let Some(handle) = self.window_handle {
+            // Later starts must not hand over to a window that is gone.
+            self.launches = Task::ready(());
             drop(handle.update(cx, |_, window, _| window.remove_window()));
         }
     }

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use futures_util::future::BoxFuture;
 use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 use kingfisher_app::install_engine::InstalledEngines;
+use kingfisher_app::open_game::Launch;
 use kingfisher_app::play_engine::{
     ClockSetting, PlayError, PlayGame, PlaySettings, PlayTab, StartedGame,
 };
@@ -25,14 +26,13 @@ use kingfisher_app::run_engine::{
 };
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_desktop::build_window::build_services;
+use kingfisher_desktop::forward_launch::queue_launch;
 use kingfisher_desktop::spawn_jobs::BlockingJobs;
 use kingfisher_desktop::start_games::LocalPlay;
 use kingfisher_desktop::start_runtime::{start_runtime, stop_runtime};
 use kingfisher_files::play_engine::FileOpeningBook;
 use kingfisher_ui::draw_board::{BoardGeometry, Orientation as BoardOrientation};
-use kingfisher_ui::open_window::{
-    Launch, PlayRequest, PlayRuntime, SpawnJobs, Workspace, open_window,
-};
+use kingfisher_ui::open_window::{PlayRequest, PlayRuntime, SpawnJobs, Workspace, open_window};
 use kingfisher_ui::translate_text::Language;
 use shakmaty::Square;
 use tempfile::tempdir;
@@ -237,7 +237,7 @@ impl TestApp {
         let runtime = start_runtime().expect("runtime");
         let mut services = build_services(
             profile.to_path_buf(),
-            Launch::default(),
+            queue_launch(Launch::default()).1,
             runtime.handle().clone(),
         );
         let local = LocalPlay::new(

@@ -12,8 +12,11 @@ workspace = true
 [dependencies]
 futures-util.workspace = true
 keyring.workspace = true
+rand.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net"] }
 url.workspace = true

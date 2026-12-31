@@ -26,11 +26,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_channel::mpsc::UnboundedReceiver;
 use futures_util::future::BoxFuture;
 use kingfisher_app::analyse_position::{
     AnalyseError, Analysis, AnalysisSnapshot, EngineConfig, PositionPath,
 };
-use kingfisher_app::open_game::{GameFileReader, OpenGameError};
+use kingfisher_app::open_game::{GameFileReader, Launch};
 use kingfisher_app::play_engine::{GameSetup, PlayError, PlayGame, PlayTab, StartedGame};
 use kingfisher_app::play_sound::port::SoundPlayer;
 use kingfisher_app::practice_openings::{PracticeStore, PracticeTime};
@@ -44,15 +45,6 @@ use kingfisher_app::save_image::SaveImagePort;
 
 pub use self::choose_paths::{NewPathPrompt, PromptError, PromptPaths};
 pub use self::connect_servers::{AccountPorts, OnlinePorts, UpdatePorts};
-
-/// The files and arguments passed when the window starts.
-#[derive(Debug, Default)]
-pub struct Launch {
-    /// PGN paths to open as tabs.
-    pub paths: Vec<PathBuf>,
-    /// Arguments that could not be used as paths.
-    pub errors: Vec<OpenGameError>,
-}
 
 /// Runs blocking jobs off the UI thread.
 pub trait SpawnJobs: Send + Sync {
@@ -344,8 +336,8 @@ pub struct WorkspacePorts {
     pub jobs: Arc<dyn SpawnJobs>,
     /// Monotonic elapsed time for debounces.
     pub clock: Arc<dyn Fn() -> Duration + Send + Sync>,
-    /// Command line paths and parsing failures.
-    pub launch: Launch,
+    /// What this start asks for, and then what further starts of the program hand over.
+    pub launches: UnboundedReceiver<Launch>,
     /// Problems from opening the profile before the window.
     pub startup_problems: Vec<StartupProblem>,
 }

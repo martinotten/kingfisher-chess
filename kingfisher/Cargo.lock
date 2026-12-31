@@ -3627,6 +3627,7 @@ name = "kingfisher-desktop"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "futures-channel",
  "futures-util",
  "gpui",
  "gpui_platform",
@@ -3722,8 +3723,11 @@ dependencies = [
  "keyring-core",
  "kingfisher-app",
  "kingfisher-domain",
+ "rand 0.8.8",
  "reqwest",
  "rustls",
+ "serde",
+ "serde_json",
  "shakmaty",
  "tempfile",
  "thiserror 2.0.27",

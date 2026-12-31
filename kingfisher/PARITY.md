@@ -8,7 +8,6 @@ journey or a window test uses the feature.
 - FIDE profile of a player; rating history of accounts.
 - Open the log, about dialog and help menu, clear saved data, welcome screen.
 - French and Spanish, once the texts no longer change.
-- Links from the browser, one running instance, opening `.pgn` files from the file manager.
 
 ## Decided against
 - Reading databases of En Croissant: games come in as PGN.

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use futures_channel::mpsc::UnboundedReceiver;
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_files::{self, FileShelf};
 use kingfisher_app::check_update::{Repository, UpdateChecker, UpdateHttp};
@@ -13,6 +14,7 @@ use kingfisher_app::connect_account::AccountFlow;
 use kingfisher_app::explore_online::{Explorer, ExplorerHttp};
 use kingfisher_app::import_puzzles::PuzzleListPort;
 use kingfisher_app::install_engine::{EngineCatalogue, EngineTarget};
+use kingfisher_app::open_game::Launch;
 use kingfisher_app::paste_game::{GameFetcher, LinkHttp};
 use kingfisher_app::play_engine::format_date;
 use kingfisher_app::practice_openings::{PracticeTime, Timestamp, UtcOffset};
@@ -47,9 +49,9 @@ use kingfisher_files::save_image::ImageFiles;
 use kingfisher_files::solve_puzzles::PuzzleSessionFiles;
 use kingfisher_sound::play_sound::SoundOutput;
 use kingfisher_ui::open_window::{
-    AccountPorts, AnalysisPorts, DatabasePorts, EnginePorts, FilePorts, GamePorts, Launch,
-    OnlinePorts, PlayPorts, PracticePorts, PuzzlePorts, ReviewPorts, Services, StartupProblem,
-    UpdatePorts, WorkspacePorts,
+    AccountPorts, AnalysisPorts, DatabasePorts, EnginePorts, FilePorts, GamePorts, OnlinePorts,
+    PlayPorts, PracticePorts, PuzzlePorts, ReviewPorts, Services, StartupProblem, UpdatePorts,
+    WorkspacePorts,
 };
 use tokio::runtime::Handle;
 
@@ -62,14 +64,18 @@ use crate::start_games::LocalPlay;
 use crate::start_puzzles::LocalPuzzleRuntime;
 
 /// Creates services with the real adapters for `data_dir`.
-pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Services {
-    build_services_with(data_dir, launch, runtime, Servers::connect)
+pub fn build_services(
+    data_dir: PathBuf,
+    launches: UnboundedReceiver<Launch>,
+    runtime: Handle,
+) -> Services {
+    build_services_with(data_dir, launches, runtime, Servers::connect)
 }
 
 /// Creates services that reach the servers through what `connect` returns.
 pub fn build_services_with(
     data_dir: PathBuf,
-    launch: Launch,
+    launches: UnboundedReceiver<Launch>,
     runtime: Handle,
     connect: impl FnOnce(&NetworkPermission, &Handle) -> Servers,
 ) -> Services {
@@ -116,7 +122,7 @@ pub fn build_services_with(
             choices,
             jobs: Arc::new(BlockingJobs::new(runtime)),
             clock: Arc::new(move || start.elapsed()),
-            launch,
+            launches,
             startup_problems: problems,
         },
         sound: Arc::new(SoundOutput::new()),
@@ -281,6 +287,7 @@ mod tests {
     )]
 
     use super::*;
+    use crate::forward_launch::queue_launch;
     use crate::start_runtime::{start_runtime, stop_runtime};
     use tempfile::tempdir;
 
@@ -290,7 +297,11 @@ mod tests {
         let profile = dir.path().join("profile-file");
         std::fs::write(&profile, "not a folder").expect("blocker");
         let runtime = start_runtime().expect("runtime");
-        let services = build_services(profile, Launch::default(), runtime.handle().clone());
+        let services = build_services(
+            profile,
+            queue_launch(Launch::default()).1,
+            runtime.handle().clone(),
+        );
         assert!(
             services
                 .workspace
@@ -317,7 +328,7 @@ mod tests {
         let runtime = start_runtime().expect("runtime");
         let services = build_services(
             dir.path().to_path_buf(),
-            Launch::default(),
+            queue_launch(Launch::default()).1,
             runtime.handle().clone(),
         );
         assert!(
@@ -339,7 +350,7 @@ mod tests {
         let runtime = start_runtime().expect("runtime");
         let services = build_services(
             dir.path().to_path_buf(),
-            Launch::default(),
+            queue_launch(Launch::default()).1,
             runtime.handle().clone(),
         );
         assert!(
@@ -368,7 +379,7 @@ mod tests {
         let runtime = start_runtime().expect("runtime");
         let services = build_services(
             dir.path().to_path_buf(),
-            Launch::default(),
+            queue_launch(Launch::default()).1,
             runtime.handle().clone(),
         );
         assert_eq!(services.files.root, chosen);
@@ -387,7 +398,7 @@ mod tests {
         let runtime = start_runtime().expect("runtime");
         let services = build_services(
             dir.path().to_path_buf(),
-            Launch::default(),
+            queue_launch(Launch::default()).1,
             runtime.handle().clone(),
         );
         assert_eq!(services.files.root, dir.path().join("games"));

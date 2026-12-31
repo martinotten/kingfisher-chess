@@ -1,15 +1,23 @@
-//! Local file paths from command line arguments, drag-and-drop and file URLs.
+//! What the program is asked to open: command line arguments, links and dropped files.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use url::Url;
+
 use super::error::OpenGameError;
 
-/// Result of parsing command line arguments.
+/// Scheme of the links that a browser hands to the program,
+/// as in `kingfisher-chess://import?url=https%3A%2F%2Flichess.org%2Fabcdefgh`.
+pub const LINK_SCHEME: &str = "kingfisher-chess";
+
+/// What one start of the program asks for.
 #[derive(Debug, Default)]
-pub struct CommandLine {
+pub struct Launch {
     /// Local paths to open, in argument order.
     pub paths: Vec<PathBuf>,
+    /// Addresses of games on the web, in argument order.
+    pub links: Vec<String>,
     /// Arguments that were not usable local paths.
     pub errors: Vec<OpenGameError>,
 }
@@ -17,14 +25,15 @@ pub struct CommandLine {
 /// Parses process arguments (without the program name) into local paths.
 ///
 /// `--` forces all following arguments to be paths. Other dash-prefixed
-/// options are ignored. `file:` URLs are decoded; other URLs are reported.
-pub fn parse_command_line(args: &[OsString], cwd: &Path) -> CommandLine {
+/// options are ignored. `file:` URLs are decoded, links of the browser give the
+/// address of a game, and other URLs are reported.
+pub fn parse_command_line(args: &[OsString], cwd: &Path) -> Launch {
     parse_command_line_for(args, cwd, cfg!(windows))
 }
 
 /// Like [`parse_command_line`] with the target platform chosen explicitly.
-pub fn parse_command_line_for(args: &[OsString], cwd: &Path, windows: bool) -> CommandLine {
-    let mut parsed = CommandLine::default();
+pub fn parse_command_line_for(args: &[OsString], cwd: &Path, windows: bool) -> Launch {
+    let mut parsed = Launch::default();
     let mut options_done = false;
     for arg in args {
         if !options_done && arg == "--" {
@@ -35,11 +44,11 @@ pub fn parse_command_line_for(args: &[OsString], cwd: &Path, windows: bool) -> C
         if !options_done && text.starts_with('-') {
             continue;
         }
-        if !options_done && let Some(url_result) = parse_url_argument(&text, windows) {
-            push_result(&mut parsed, url_result);
+        if !options_done && text.contains("://") {
+            parsed.push_url(&text, windows);
             continue;
         }
-        push_result(&mut parsed, path_from_argument(arg, cwd));
+        parsed.push_path(path_from_argument(arg, cwd));
     }
     parsed
 }
@@ -111,22 +120,35 @@ fn strip_drive_slash(path: String) -> String {
     }
 }
 
-fn push_result(parsed: &mut CommandLine, result: Result<PathBuf, OpenGameError>) {
-    match result {
-        Ok(path) => parsed.paths.push(path),
-        Err(error) => parsed.errors.push(error),
+impl Launch {
+    fn push_path(&mut self, path: Result<PathBuf, OpenGameError>) {
+        match path {
+            Ok(path) => self.paths.push(path),
+            Err(error) => self.errors.push(error),
+        }
+    }
+
+    fn push_url(&mut self, text: &str, windows: bool) {
+        if text.to_ascii_lowercase().starts_with("file://") {
+            self.push_path(parse_file_url_for(text, windows));
+        } else if let Some(link) = parse_browser_link(text) {
+            self.links.push(link);
+        } else {
+            self.errors
+                .push(OpenGameError::UnsupportedUrl(text.to_owned()));
+        }
     }
 }
 
-fn parse_url_argument(text: &str, windows: bool) -> Option<Result<PathBuf, OpenGameError>> {
-    let lower = text.to_ascii_lowercase();
-    if lower.starts_with("file://") {
-        return Some(parse_file_url_for(text, windows));
+/// The web address inside a link of the browser.
+fn parse_browser_link(text: &str) -> Option<String> {
+    let link = Url::parse(text).ok()?;
+    if link.scheme() != LINK_SCHEME || !link.host_str()?.eq_ignore_ascii_case("import") {
+        return None;
     }
-    if text.contains("://") {
-        return Some(Err(OpenGameError::UnsupportedUrl(text.to_owned())));
-    }
-    None
+    let (_, address) = link.query_pairs().find(|(name, _)| name == "url")?;
+    let web = Url::parse(&address).ok()?;
+    matches!(web.scheme(), "http" | "https").then(|| address.into_owned())
 }
 
 fn percent_decode(text: &str) -> Result<String, OpenGameError> {
