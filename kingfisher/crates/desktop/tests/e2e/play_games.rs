@@ -50,7 +50,7 @@ fn wait_for_engine_reply(program: &mut Program<'_>) {
 fn wait_for_both_moves_in_the_session(program: &mut Program<'_>, profile: &Path) {
     program.wait_until("both moves in the session", |_| {
         std::fs::read_to_string(profile.join("tabs.json"))
-            .map(|text| text.contains("1. e4 {[%clk") && text.contains("]} a6 {[%clk"))
+            .map(|text| text.contains("1. e4 {[%clk") && text.contains("]} 1... a6 {[%clk"))
             .unwrap_or(false)
     });
 }

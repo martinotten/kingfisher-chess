@@ -108,3 +108,27 @@ fn format_pgn_handles_null_and_black_line_start() {
     let text = format_pgn(&tree, PgnOptions::default());
     truth(text.contains("7... --"));
 }
+
+#[test]
+fn a_move_of_black_has_its_number_after_every_interruption() {
+    let written =
+        |source: &str, options| format_pgn(&crate::parse_pgn::parse_game(source).tree, options);
+    for text in [
+        "1. e4 e5 2. Nf3 Nc6 *",
+        "1. e4 {best} 1... e5 2. Nf3 *",
+        "1. d4 (1. e4 e5) 1... d5 (1... Nf6 2. c4) 2. c4 e6 *",
+        "1. e4 $1 e5 *",
+        "1. e4 {[%clk 0:01:00]} 1... e5 {[%clk 0:01:00]} 2. Nf3 *",
+    ] {
+        same(written(text, PgnOptions::default()), text);
+    }
+    let bare = PgnOptions {
+        comments: false,
+        variations: false,
+        ..PgnOptions::default()
+    };
+    same(
+        written("1. e4 {best} (1. d4) 1... e5 *", bare),
+        "1. e4 e5 *",
+    );
+}

@@ -20,15 +20,13 @@ pub(super) fn format_pgn(tree: &GameTree, options: PgnOptions) -> String {
         tree,
         options,
         writer: TokenWriter::new(),
+        interrupted: true,
     };
     if let Some(root_node) = root_node {
-        formatter.write_details(root, None, false);
+        formatter.write_details(root, None);
         write_unread(&mut formatter.writer, root_node.unread());
     }
-    formatter.run(vec![Action::Children {
-        parent: root,
-        line_start: true,
-    }]);
+    formatter.run(vec![Action::Children(root)]);
     formatter.writer.token(tree.outcome().as_str());
     output.push_str(&formatter.writer.into_string());
     output
@@ -68,7 +66,7 @@ fn escape_tag_value(output: &mut String, value: &str) {
 }
 
 enum Action {
-    Children { parent: NodeId, line_start: bool },
+    Children(NodeId),
     Variation { parent: NodeId, node: NodeId },
     Unread(NodeId),
     CloseParen,
@@ -78,40 +76,38 @@ struct Formatter<'a> {
     tree: &'a GameTree,
     options: PgnOptions,
     writer: TokenWriter,
+    /// The next move does not follow another one directly, so Black's needs its number, too.
+    interrupted: bool,
 }
 
 impl Formatter<'_> {
     fn run(&mut self, mut actions: Vec<Action>) {
         while let Some(action) = actions.pop() {
             match action {
-                Action::Children { parent, line_start } => {
-                    self.step_children(parent, line_start, &mut actions);
-                }
+                Action::Children(parent) => self.step_children(parent, &mut actions),
                 Action::Variation { parent, node } => {
                     self.writer.open_paren();
-                    self.write_details(node, Some(parent), true);
+                    self.interrupted = true;
+                    self.write_details(node, Some(parent));
                     actions.push(Action::CloseParen);
                     actions.push(Action::Unread(node));
-                    actions.push(Action::Children {
-                        parent: node,
-                        line_start: false,
-                    });
+                    actions.push(Action::Children(node));
                 }
                 Action::Unread(node) => self.write_node_unread(node),
-                Action::CloseParen => self.writer.close_paren(),
+                Action::CloseParen => {
+                    self.writer.close_paren();
+                    self.interrupted = true;
+                }
             }
         }
     }
 
-    fn step_children(&mut self, parent: NodeId, line_start: bool, actions: &mut Vec<Action>) {
+    fn step_children(&mut self, parent: NodeId, actions: &mut Vec<Action>) {
         let Some((main, alternatives)) = child_list(self.tree, parent) else {
             return;
         };
-        self.write_details(main, Some(parent), line_start);
-        actions.push(Action::Children {
-            parent: main,
-            line_start: false,
-        });
+        self.write_details(main, Some(parent));
+        actions.push(Action::Children(main));
         actions.push(Action::Unread(main));
         if self.options.variations {
             for alt in alternatives.into_iter().rev() {
@@ -126,27 +122,33 @@ impl Formatter<'_> {
         }
     }
 
-    fn write_details(&mut self, node_id: NodeId, parent_id: Option<NodeId>, line_start: bool) {
+    fn write_details(&mut self, node_id: NodeId, parent_id: Option<NodeId>) {
         let tree = self.tree;
         let options = self.options;
         let Some(node) = tree.node(node_id) else {
             return;
         };
         let parent_pos = parent_id.and_then(|id| tree.node(id)).map(Node::position);
-        for comment in node.starting_comments() {
-            write_comment(&mut self.writer, comment, options);
-        }
+        self.write_comments(node.starting_comments());
         if let Some(step) = node.step() {
-            let token = move_token(tree, step, parent_pos, line_start);
+            let token = move_token(tree, step, parent_pos, self.interrupted);
             self.writer.token(&token);
+            self.interrupted = false;
         }
         if options.glyphs {
             for glyph in node.glyphs() {
                 self.writer.token(&format!("${}", glyph.0));
             }
         }
-        for comment in node.comments() {
-            write_comment(&mut self.writer, comment, options);
+        self.write_comments(node.comments());
+    }
+
+    fn write_comments(&mut self, comments: &[String]) {
+        for comment in comments {
+            if let Some(formatted) = format_comment(comment, self.options) {
+                self.writer.comment(&formatted);
+                self.interrupted = true;
+            }
         }
     }
 }
@@ -157,13 +159,7 @@ fn child_list(tree: &GameTree, parent: NodeId) -> Option<(NodeId, Vec<NodeId>)> 
     Some((main, alternatives.to_vec()))
 }
 
-fn write_comment(writer: &mut TokenWriter, comment: &str, options: PgnOptions) {
-    if let Some(formatted) = format_comment(comment, options) {
-        writer.comment(&formatted);
-    }
-}
-
-fn move_token(tree: &GameTree, step: Step, parent: Option<&Chess>, line_start: bool) -> String {
+fn move_token(tree: &GameTree, step: Step, parent: Option<&Chess>, interrupted: bool) -> String {
     let position = parent.unwrap_or_else(|| tree.start().position());
     let san = match step {
         Step::Null => "--".to_string(),
@@ -172,7 +168,7 @@ fn move_token(tree: &GameTree, step: Step, parent: Option<&Chess>, line_start: b
     let fullmove = position.fullmoves().get();
     match position.turn() {
         Color::White => format!("{fullmove}. {san}"),
-        Color::Black if line_start => format!("{fullmove}... {san}"),
+        Color::Black if interrupted => format!("{fullmove}... {san}"),
         Color::Black => san,
     }
 }
