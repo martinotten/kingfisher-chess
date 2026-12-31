@@ -1,15 +1,15 @@
 //! Metadata-only directory listing with hidden, link and error handling.
 
-use std::fs::{self, DirEntry, ReadDir};
+use std::fs::{self, DirEntry, Metadata, ReadDir};
 use std::path::Path;
 
 use kingfisher_app::browse_files::{
     BrowseError, EntryPath, EntryStatus, FileEntry, FileKind, ModifiedTime,
 };
 
-use super::DiskShelf;
 use super::edit_info::read_sidecar;
-use super::resolve_entry::{child_path, ensure_root, map_io_error};
+use super::resolve_entry::{cached_count, child_path, ensure_root, map_io_error};
+use super::{CountStamp, DiskShelf};
 
 pub(super) enum FolderListing {
     Children(Vec<FileEntry>),
@@ -44,7 +44,7 @@ fn listed_entry(shelf: &DiskShelf, item: &DirEntry, parent: &EntryPath) -> Optio
     if file_type.is_symlink() {
         let target = fs::metadata(&path).ok()?;
         if target.is_file() && is_pgn(&path) {
-            return listed_file(parent, &name, &path);
+            return listed_file(shelf, parent, &name, &path);
         }
         return None;
     }
@@ -53,7 +53,7 @@ fn listed_entry(shelf: &DiskShelf, item: &DirEntry, parent: &EntryPath) -> Optio
     }
     if file_type.is_file() {
         return is_pgn(&path)
-            .then(|| listed_file(parent, &name, &path))
+            .then(|| listed_file(shelf, parent, &name, &path))
             .flatten();
     }
     None
@@ -78,7 +78,7 @@ pub(super) fn listed_folder(
         tags: Vec::new(),
         game_count: None,
         status,
-        modified: modified_time(path),
+        modified: fs::metadata(path).ok().as_ref().and_then(change_date),
         children,
     })
 }
@@ -98,25 +98,31 @@ pub(super) fn classify_read_error(kind: std::io::ErrorKind) -> FolderListing {
     }
 }
 
-fn listed_file(parent: &EntryPath, name: &str, path: &Path) -> Option<FileEntry> {
+fn listed_file(
+    shelf: &DiskShelf,
+    parent: &EntryPath,
+    name: &str,
+    path: &Path,
+) -> Option<FileEntry> {
     let stem = Path::new(name).file_stem()?.to_str()?.to_owned();
     let relative = child_path(parent, name).ok()?;
     let (kind, tags) = read_sidecar(path);
+    let metadata = fs::metadata(path).ok();
+    let stamp = metadata.as_ref().map(CountStamp::of);
     Some(FileEntry {
         path: relative,
         name: stem,
         kind,
         tags,
-        game_count: None,
+        game_count: stamp.and_then(|stamp| cached_count(shelf, path, stamp)),
         status: EntryStatus::Readable,
-        modified: modified_time(path),
+        modified: metadata.as_ref().and_then(change_date),
         children: Vec::new(),
     })
 }
 
-fn modified_time(path: &Path) -> Option<ModifiedTime> {
-    let modified = fs::metadata(path).ok()?.modified().ok()?;
-    ModifiedTime::from_system_time(modified)
+fn change_date(metadata: &Metadata) -> Option<ModifiedTime> {
+    ModifiedTime::from_system_time(metadata.modified().ok()?)
 }
 
 fn is_pgn(path: &Path) -> bool {

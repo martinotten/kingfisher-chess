@@ -188,7 +188,24 @@ impl BrowseFilesView {
         window.focus(&self.search.read(cx).focus_handle(cx), cx);
     }
 
-    pub(super) fn rebuild_visible(&mut self, cx: &mut Context<Self>) {
+    /// The first visible file whose games were not counted yet.
+    pub(crate) fn next_uncounted(&self) -> Option<&EntryPath> {
+        self.browser.next_uncounted()
+    }
+
+    /// Shows how many games a file has; without a count it could not be read.
+    pub(crate) fn set_game_count(
+        &mut self,
+        path: &EntryPath,
+        count: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        self.browser.set_game_count(path, count);
+        self.refresh_rows();
+        cx.notify();
+    }
+
+    fn refresh_rows(&mut self) {
         let rows = self.browser.visible_rows();
         self.visible = rows
             .iter()
@@ -204,6 +221,11 @@ impl BrowseFilesView {
                 expanded: self.browser.is_expanded(&row.entry.path),
             })
             .collect();
+    }
+
+    /// Shows other rows, from the top of the list.
+    pub(super) fn rebuild_visible(&mut self, cx: &mut Context<Self>) {
+        self.refresh_rows();
         let count = self.visible.len();
         self.list_state.reset(count);
         cx.notify();

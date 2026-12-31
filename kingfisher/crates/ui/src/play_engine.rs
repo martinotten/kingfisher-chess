@@ -39,7 +39,7 @@ use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, ListAlignment,
     ListState, Pixels, Render, Stateful, Task, Window, div, prelude::*, px,
 };
-use kingfisher_app::play_engine::{ClockFace, PlayError, PlayScreen, PlaySnapshot};
+use kingfisher_app::play_engine::{ClockFace, PlayError, PlayScreen, PlaySessionId, PlaySnapshot};
 use shakmaty::Color;
 
 use self::build_commands::{
@@ -88,6 +88,8 @@ pub struct PlayEngineView {
     move_rows: Vec<MoveRow>,
     board_state: Option<BoardState>,
     clock_task: Option<Task<()>>,
+    /// The game in which a person heard that time runs out; an increment must not repeat it.
+    time_warned: Option<PlaySessionId>,
     pending_focus_board: bool,
 }
 
@@ -153,6 +155,7 @@ impl PlayEngineView {
             move_rows: Vec::new(),
             board_state: None,
             clock_task: None,
+            time_warned: None,
             pending_focus_board: false,
         };
         if let Some(snapshot) = snapshot {
@@ -199,16 +202,7 @@ impl PlayEngineView {
         self.snapshot = Some(next.clone());
         match &next.screen {
             PlayScreen::Setup(setup) => self.install_setup(&setup.form, cx),
-            PlayScreen::Starting => {
-                self.dialog = None;
-                self.list_len = 0;
-                self.list_state.reset(0);
-                self.moves_source = None;
-                self.move_rows.clear();
-                self.update_clocks(None, None, cx);
-                self.board_state = None;
-                self.clock_task = None;
-            }
+            PlayScreen::Starting => self.clear_board(cx),
             PlayScreen::Game(game) => {
                 if game.resign_side.is_none() {
                     self.dialog = None;
@@ -224,7 +218,11 @@ impl PlayEngineView {
             }
         }
         for event in sound_events {
-            self.emit_event(event, cx);
+            let repeated = event == PlayEvent::ClockLow
+                && self.time_warned.replace(next.session) == Some(next.session);
+            if !repeated {
+                self.emit_event(event, cx);
+            }
         }
         cx.notify();
     }
@@ -242,15 +240,8 @@ impl PlayEngineView {
         form: &kingfisher_app::play_engine::SetupForm,
         cx: &mut Context<Self>,
     ) {
-        self.dialog = None;
+        self.clear_board(cx);
         sync_inputs(self, form, cx);
-        self.list_len = 0;
-        self.list_state.reset(0);
-        self.moves_source = None;
-        self.move_rows.clear();
-        self.update_clocks(None, None, cx);
-        self.board_state = None;
-        self.clock_task = None;
     }
 
     fn install_game_moves(
@@ -284,6 +275,12 @@ impl PlayEngineView {
 
     pub(super) fn clear_snapshot(&mut self, cx: &mut Context<Self>) {
         self.snapshot = None;
+        self.clear_board(cx);
+        cx.notify();
+    }
+
+    /// Forgets the board, moves and clocks of the last game.
+    fn clear_board(&mut self, cx: &mut Context<Self>) {
         self.dialog = None;
         self.list_len = 0;
         self.list_state.reset(0);
@@ -292,7 +289,6 @@ impl PlayEngineView {
         self.update_clocks(None, None, cx);
         self.board_state = None;
         self.clock_task = None;
-        cx.notify();
     }
 
     pub(super) fn update_clocks(

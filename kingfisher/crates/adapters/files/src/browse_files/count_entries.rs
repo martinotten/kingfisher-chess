@@ -14,13 +14,10 @@ const BUFFER_SIZE: usize = 65_536;
 pub(super) fn count_games(
     shelf: &DiskShelf,
     path: &EntryPath,
-    count: GameCounter,
+    count: GameCounter<'_>,
 ) -> Result<u64, BrowseError> {
     let (absolute, metadata) = locate_file(shelf, path)?;
-    let stamp = CountStamp {
-        size: metadata.len(),
-        modified: metadata.modified().ok(),
-    };
+    let stamp = CountStamp::of(&metadata);
     if let Some(cached) = cached_count(shelf, &absolute, stamp) {
         return Ok(cached);
     }

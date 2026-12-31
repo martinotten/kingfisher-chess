@@ -11,6 +11,16 @@ fn game_of(snapshot: &PlaySnapshot) -> Option<&GameSnapshot> {
     }
 }
 
+/// Whether the clock of a person is low. An engine needs no warning.
+fn people_short_of_time(game: &GameSnapshot) -> bool {
+    [
+        (&game.white, &game.white_clock),
+        (&game.black, &game.black_clock),
+    ]
+    .into_iter()
+    .any(|(player, clock)| !player.engine && clock.as_ref().is_some_and(|clock| clock.low))
+}
+
 /// What became audible between two snapshots.
 pub(super) fn sound_events(previous: Option<&PlaySnapshot>, next: &PlaySnapshot) -> Vec<PlayEvent> {
     let mut events = Vec::new();
@@ -34,6 +44,9 @@ pub(super) fn sound_events(previous: Option<&PlaySnapshot>, next: &PlaySnapshot)
                 san: added.san.clone(),
             });
         }
+    }
+    if !people_short_of_time(previous_game) && people_short_of_time(next_game) {
+        events.push(PlayEvent::ClockLow);
     }
     if matches!(next_game.state, GameState::Over(_))
         && !matches!(previous_game.state, GameState::Over(_))

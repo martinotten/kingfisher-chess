@@ -197,6 +197,7 @@ fn on_play_event(weak: &WeakEntity<Workspace>, event: PlayEvent, cx: &mut App) {
         PlayEvent::InstallEngine => workspace.show_page(super::Page::Engines, cx),
         PlayEvent::MovePlayed { san } => workspace.play_sound(SoundChoice::for_move(&san)),
         PlayEvent::GameStarted => workspace.play_sound(SoundChoice::game_start()),
+        PlayEvent::ClockLow => workspace.play_sound(SoundChoice::low_clock()),
         PlayEvent::GameEnded => workspace.play_sound(SoundChoice::game_end()),
     });
 }

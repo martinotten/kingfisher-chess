@@ -74,8 +74,7 @@ impl Workspace {
         let browse_view = cx.new(crate::browse_files::BrowseFilesView::new);
         let install_view = cx.new(crate::install_engine::InstallEngineView::new);
         let choices = services.workspace.choices.as_ref();
-        let weak = cx.weak_entity();
-        let databases = DatabasePage::new(&services.databases, choices, &weak, cx);
+        let databases = DatabasePage::new(&services.databases, choices, &cx.weak_entity(), cx);
         Self {
             accounts: AccountsPage::load(choices, cx),
             update: Default::default(),
@@ -83,6 +82,7 @@ impl Workspace {
             practice: PracticeShared::load(choices),
             reviews: Reviews::load(choices),
             files: files_session(&services),
+            file_count: None,
             services,
             tabs: kingfisher_app::arrange_tabs::Tabs::new(),
             focus_handle: cx.focus_handle(),
@@ -158,6 +158,10 @@ impl Workspace {
             view.set_event_handler(move |event, cx| defer_browse_event(weak.clone(), event, cx));
             cx.notify();
         });
+        cx.observe(&self.browse_view, |workspace, _, cx| {
+            workspace.count_next_file(cx);
+        })
+        .detach();
         let weak = cx.weak_entity();
         self.install_view.update(cx, |view, cx| {
             let weak = weak.clone();

@@ -185,6 +185,8 @@ pub struct Workspace {
     settings: SettingsState,
     pages: Pages,
     files: FilesSession,
+    /// Ends the count of the games in one file.
+    file_count: Option<kingfisher_app::run_jobs::Cancel>,
     install_flow: InstallEngineFlow,
     overlay: Option<show_overlay::Overlay>,
     dialogs: Dialogs,

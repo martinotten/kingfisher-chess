@@ -29,6 +29,15 @@ pub(super) struct CountStamp {
     pub(super) modified: Option<SystemTime>,
 }
 
+impl CountStamp {
+    pub(super) fn of(metadata: &std::fs::Metadata) -> Self {
+        Self {
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+        }
+    }
+}
+
 /// Cached game count keyed by file size and modification time.
 struct CachedCount {
     stamp: CountStamp,
@@ -72,7 +81,7 @@ impl FileShelf for DiskShelf {
         list_entries::list(self)
     }
 
-    fn count_games(&self, path: &EntryPath, count: GameCounter) -> Result<u64, BrowseError> {
+    fn count_games(&self, path: &EntryPath, count: GameCounter<'_>) -> Result<u64, BrowseError> {
         count_entries::count_games(self, path, count)
     }
 

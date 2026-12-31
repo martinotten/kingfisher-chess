@@ -38,6 +38,14 @@ fn date_text(language: Language, row: &VisibleRow) -> String {
         )
 }
 
+fn count_text(language: Language, count: u64) -> String {
+    if count == 1 {
+        tr_args!(language, "files.row.games.one", "count" => count.to_string())
+    } else {
+        tr_args!(language, "files.row.games", "count" => count.to_string())
+    }
+}
+
 fn row_aria(language: Language, row: &VisibleRow) -> String {
     let base = tr_args!(
         language,
@@ -54,7 +62,7 @@ fn row_aria(language: Language, row: &VisibleRow) -> String {
             language,
             "files.row.count",
             "name" => base,
-            "count" => count.to_string()
+            "games" => count_text(language, count)
         ),
         _ => base,
     }
@@ -84,11 +92,7 @@ fn row_badge(row: &VisibleRow, paint: ViewPaint, selected: bool) -> Option<gpui:
                 } else {
                     theme.palette.muted_text
                 })
-                .child(tr_args!(
-                    paint.language,
-                    "files.row.games",
-                    "count" => count.to_string()
-                )),
+                .child(count_text(paint.language, count)),
         ),
         _ => None,
     }

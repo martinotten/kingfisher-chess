@@ -228,6 +228,7 @@ rule = "A result counts only for the run that asked for it."
 users = [
     "app::analyse_position",
     "app::browse_databases",
+    "app::browse_files",
     "app::check_update",
     "app::clean_database",
     "app::connect_account",
@@ -377,6 +378,7 @@ module = "domain::parse_pgn"
 rule = "Reading never drops text: what is not understood is kept and reported."
 users = [
     "app::arrange_tabs",
+    "app::browse_files",
     "app::explore_online",
     "app::locate_game",
     "app::paste_game",

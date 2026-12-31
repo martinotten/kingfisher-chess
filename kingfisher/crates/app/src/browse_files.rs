@@ -2,6 +2,7 @@
 
 mod apply_operations;
 mod browse_state;
+mod count_games;
 mod edit_browser;
 mod error;
 mod filter_entries;
@@ -84,6 +85,7 @@ impl ModifiedTime {
     }
 }
 pub use browse_state::{FileChange, FilesSession};
+pub use count_games::count_games;
 pub use error::BrowseError;
 pub use port::{FileShelf, GameCounter, MoveEntry, NewFile, NewFolder, RenameEntry};
 
@@ -145,7 +147,7 @@ impl FileKind {
 pub enum EntryStatus {
     /// The entry was read normally.
     Readable,
-    /// The folder exists but its contents could not be read.
+    /// The entry exists but its contents could not be read.
     Unreadable,
 }
 

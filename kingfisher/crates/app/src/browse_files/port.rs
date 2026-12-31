@@ -8,7 +8,7 @@ use super::{EntryPath, FileEntry, FileKind, FileName};
 const DEFAULT_PGN: &str = "[Event \"?\"]\n[Site \"?\"]\n[Date \"????.??.??\"]\n[Round \"?\"]\n[White \"?\"]\n[Black \"?\"]\n[Result \"*\"]\n\n*\n";
 
 /// Streaming game counter over a buffered reader.
-pub type GameCounter = fn(&mut dyn BufRead) -> io::Result<u64>;
+pub type GameCounter<'a> = &'a dyn Fn(&mut dyn BufRead) -> io::Result<u64>;
 
 /// A new PGN file to create.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,7 +140,7 @@ pub trait FileShelf: Send + Sync {
     fn list(&self) -> Result<Vec<FileEntry>, BrowseError>;
 
     /// Counts games in one PGN file by streaming through a buffered reader.
-    fn count_games(&self, path: &EntryPath, count: GameCounter) -> Result<u64, BrowseError>;
+    fn count_games(&self, path: &EntryPath, count: GameCounter<'_>) -> Result<u64, BrowseError>;
 
     /// Creates a PGN file with its sidecar without overwriting anything.
     fn create_file(&self, request: &NewFile) -> Result<EntryPath, BrowseError>;

@@ -83,7 +83,7 @@ mod tests {
         let rename = RenameEntry::new(path.clone(), file_name);
         let moved = MoveEntry::new(path.clone(), EntryPath::root());
         assert!(matches!(
-            shelf.count_games(&path, |_| Ok(0)),
+            shelf.count_games(&path, &|_| Ok(0)),
             Err(BrowseError::Io(_))
         ));
         assert!(matches!(shelf.create_file(&file), Err(BrowseError::Io(_))));

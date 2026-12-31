@@ -35,6 +35,39 @@ async fn clock_redraws_only_at_the_next_visible_digit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn a_person_hears_once_a_game_that_time_runs_out(cx: &mut TestAppContext) {
+    let tab = Rc::new(RefCell::new(TabState::new(Some(running_game()))));
+    let fixture = open_existing(cx, Rc::clone(&tab), OpenOptions::default());
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let heard = Rc::clone(&events);
+    fixture.view.update(fixture.visual, |view, _| {
+        view.set_event_handler(move |event, _| heard.borrow_mut().push(event));
+    });
+    // White is an engine and low already; only Black is a person.
+    for (session, low, warned) in [
+        (1, false, false),
+        (1, true, true),
+        (1, false, false),
+        (1, true, false),
+        (2, false, false),
+        (2, true, true),
+    ] {
+        let mut next = running_game();
+        next.session = PlaySessionId::new(session);
+        if let PlayScreen::Game(game) = &mut next.screen {
+            game.black_clock.as_mut().unwrap().low = low;
+        }
+        tab.borrow_mut().snapshot = Some(next);
+        events.borrow_mut().clear();
+        fixture
+            .view
+            .update(fixture.visual, |view, cx| view.reload(cx));
+        let heard = events.borrow().contains(&PlayEvent::ClockLow);
+        assert_eq!(heard, warned, "game {session}, low: {low}");
+    }
+}
+
+#[gpui::test]
 async fn old_clock_timer_is_ignored_after_a_new_game_session(cx: &mut TestAppContext) {
     let tab = Rc::new(RefCell::new(TabState::new(Some(running_game()))));
     let fixture = open_existing(cx, Rc::clone(&tab), OpenOptions::default());

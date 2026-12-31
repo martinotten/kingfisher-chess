@@ -1,6 +1,7 @@
 //! Connecting the Files page view to the browse_files flow and its jobs.
 
 mod browse_changes;
+mod count_entries;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -28,6 +29,7 @@ type BrowseResult<T> = Result<Result<T, BrowseError>, JobFailure>;
 
 impl Workspace {
     pub(super) fn refresh_files(&mut self, cx: &mut Context<Self>) {
+        self.stop_counting_files();
         let job = self.files.begin_list();
         let shelf = self.files.shelf();
         let root = self.files.root().to_path_buf();

@@ -391,28 +391,23 @@ fn visible_rows_keep_folder_matching_name_filter() {
 }
 
 #[test]
-fn pending_counts_and_finished_counts_update_visible_entries() {
+fn visible_files_are_counted_from_top_to_bottom() {
     let mut browser = FileBrowser::new();
     browser.set_entries(sample_entries());
+    assert_eq!(browser.next_uncounted(), Some(&path("alpha.pgn")));
     browser.set_expanded(&path("openings"), true);
-    assert_eq!(
-        browser.pending_game_counts(),
-        [
-            path("openings/rep.pgn"),
-            path("alpha.pgn"),
-            path("zeta.pgn")
-        ]
-    );
-    browser.set_game_count(&path("zeta.pgn"), 4);
-    browser.set_game_count(&path("openings/rep.pgn"), 2);
-    browser.set_game_count(&path("missing.pgn"), 9);
-    assert_eq!(
-        browser.entry(&path("zeta.pgn")).unwrap().game_count,
-        Some(4)
-    );
-    assert_eq!(browser.pending_game_counts(), [path("alpha.pgn")]);
-    browser.set_filter(Some(FileKind::Game));
-    assert!(browser.pending_game_counts().is_empty());
+    assert_eq!(browser.next_uncounted(), Some(&path("openings/rep.pgn")));
+    browser.set_game_count(&path("openings/rep.pgn"), Some(2));
+    browser.set_game_count(&path("missing.pgn"), Some(9));
+    browser.set_game_count(&path("alpha.pgn"), None);
+    let entry = |name: &str| browser.entry(&path(name)).unwrap();
+    assert_eq!(entry("openings/rep.pgn").game_count, Some(2));
+    assert_eq!(entry("openings/rep.pgn").status, EntryStatus::Readable);
+    // A file that cannot be read is not tried again and again.
+    assert_eq!(entry("alpha.pgn").status, EntryStatus::Unreadable);
+    assert_eq!(browser.next_uncounted(), Some(&path("zeta.pgn")));
+    browser.set_game_count(&path("zeta.pgn"), Some(4));
+    assert_eq!(browser.next_uncounted(), None);
 }
 
 #[test]

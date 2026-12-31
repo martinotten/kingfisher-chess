@@ -10,6 +10,7 @@ mod change_keys;
 mod change_settings;
 mod close_activities;
 mod connect_account;
+mod count_entries;
 mod find_help;
 mod insert_game;
 mod move_focus;
@@ -567,11 +568,13 @@ impl FileShelf for FakeShelf {
         Ok(lock(&self.entries).clone())
     }
 
-    fn count_games(&self, path: &EntryPath, _count: GameCounter) -> Result<u64, BrowseError> {
+    fn count_games(&self, path: &EntryPath, _count: GameCounter<'_>) -> Result<u64, BrowseError> {
         let mut entries = lock(&self.entries);
         let entry = find_entry_mut(&mut entries, path).ok_or(BrowseError::NotFound)?;
-        entry.game_count = Some(3);
-        Ok(3)
+        if entry.name == "locked" {
+            return Err(BrowseError::PermissionDenied);
+        }
+        Ok(entry.name.len() as u64)
     }
 
     fn create_file(&self, request: &NewFile) -> Result<EntryPath, BrowseError> {

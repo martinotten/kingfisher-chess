@@ -19,6 +19,8 @@ pub enum PlayEvent {
     },
     /// A new game started.
     GameStarted,
+    /// The clock of a person runs low.
+    ClockLow,
     /// A game reached its result.
     GameEnded,
 }

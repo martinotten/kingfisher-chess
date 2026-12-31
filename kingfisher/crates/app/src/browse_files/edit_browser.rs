@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::filter_entries::Filter;
 use super::sort_entries;
-use super::{EntryPath, FileEntry, FileKind};
+use super::{EntryPath, EntryStatus, FileEntry, FileKind};
 
 /// One visible row of the browser tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,23 +68,27 @@ impl FileBrowser {
         walker.rows
     }
 
-    /// Visible files that still need a game count.
-    pub fn pending_game_counts(&self) -> Vec<EntryPath> {
-        self.visible_rows()
-            .into_iter()
-            .filter(|row| row.entry.kind != FileKind::Folder && row.entry.game_count.is_none())
-            .map(|row| row.entry.path.clone())
-            .collect()
+    /// The first visible file whose games were not counted yet.
+    pub fn next_uncounted(&self) -> Option<&EntryPath> {
+        let rows = self.visible_rows();
+        let uncounted = |entry: &FileEntry| {
+            entry.kind != FileKind::Folder
+                && entry.game_count.is_none()
+                && entry.status == EntryStatus::Readable
+        };
+        let row = rows.into_iter().find(|row| uncounted(row.entry))?;
+        Some(&row.entry.path)
     }
 
-    /// Stores a finished game count on one entry.
-    pub fn set_game_count(&mut self, path: &EntryPath, count: u64) {
-        let found = self
-            .entries
-            .iter_mut()
-            .find_map(|entry| entry.find_mut(path));
-        if let Some(entry) = found {
-            entry.game_count = Some(count);
+    /// Stores how many games a file has; without a count it could not be read.
+    pub fn set_game_count(&mut self, path: &EntryPath, count: Option<u64>) {
+        let mut entries = self.entries.iter_mut();
+        let Some(entry) = entries.find_map(|entry| entry.find_mut(path)) else {
+            return;
+        };
+        entry.game_count = count;
+        if count.is_none() {
+            entry.status = EntryStatus::Unreadable;
         }
     }
 

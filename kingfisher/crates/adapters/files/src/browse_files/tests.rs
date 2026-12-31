@@ -251,7 +251,7 @@ fn list_shows_followed_file_links_and_skips_linked_folders() {
     assert!(!names.contains(&"broken"));
     let linked = entries.iter().find(|entry| entry.name == "linked").unwrap();
     assert_eq!(linked.path, entry("linked.pgn"));
-    assert_eq!(shelf.count_games(&linked.path, count_lines).unwrap(), 2);
+    assert_eq!(shelf.count_games(&linked.path, &count_lines).unwrap(), 2);
     let target = entries.iter().find(|entry| entry.name == "target").unwrap();
     assert_eq!(target.kind, FileKind::Game);
 }
@@ -347,17 +347,25 @@ fn count_games_streams_and_caches_by_size_and_modification_time() {
     let shelf = shelf(root);
     COUNT_CALLS.set(0);
     assert_eq!(
-        shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
+        shelf
+            .count_games(&entry("game.pgn"), &count_marked)
+            .unwrap(),
         2
     );
     assert_eq!(
-        shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
+        shelf
+            .count_games(&entry("game.pgn"), &count_marked)
+            .unwrap(),
         2
     );
     assert_eq!(COUNT_CALLS.get(), 1);
+    assert_eq!(shelf.list().unwrap()[0].game_count, Some(2));
     fs::write(root.join("game.pgn"), "GAME\nGAME\nGAME").unwrap();
+    assert_eq!(shelf.list().unwrap()[0].game_count, None);
     assert_eq!(
-        shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
+        shelf
+            .count_games(&entry("game.pgn"), &count_marked)
+            .unwrap(),
         3
     );
     assert_eq!(COUNT_CALLS.get(), 2);
@@ -372,7 +380,9 @@ fn count_games_recounts_when_only_modification_time_changes() {
     let shelf = shelf(root);
     COUNT_CALLS.set(0);
     assert_eq!(
-        shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
+        shelf
+            .count_games(&entry("game.pgn"), &count_marked)
+            .unwrap(),
         1
     );
     fs::write(&path, "XXXX").unwrap();
@@ -381,7 +391,9 @@ fn count_games_recounts_when_only_modification_time_changes() {
     file.set_times(fs::FileTimes::new().set_modified(changed))
         .unwrap();
     assert_eq!(
-        shelf.count_games(&entry("game.pgn"), count_marked).unwrap(),
+        shelf
+            .count_games(&entry("game.pgn"), &count_marked)
+            .unwrap(),
         0
     );
     assert_eq!(COUNT_CALLS.get(), 2);
@@ -393,12 +405,12 @@ fn count_games_rejects_missing_folders_and_reports_counter_errors() {
     let root = temp.path();
     let shelf = shelf(root);
     assert_eq!(
-        shelf.count_games(&entry("missing.pgn"), count_lines),
+        shelf.count_games(&entry("missing.pgn"), &count_lines),
         Err(BrowseError::NotFound)
     );
     make_dir(&root.join("folder"));
     assert_eq!(
-        shelf.count_games(&entry("folder"), count_lines),
+        shelf.count_games(&entry("folder"), &count_lines),
         Err(BrowseError::NotRegularFile)
     );
     fs::write(root.join("game.pgn"), "GAME").unwrap();
@@ -406,7 +418,7 @@ fn count_games_rejects_missing_folders_and_reports_counter_errors() {
         Err(io::Error::from(io::ErrorKind::PermissionDenied))
     }
     assert_eq!(
-        shelf.count_games(&entry("game.pgn"), fail),
+        shelf.count_games(&entry("game.pgn"), &fail),
         Err(BrowseError::PermissionDenied)
     );
 }
@@ -1469,11 +1481,11 @@ fn clear_cache_removes_entries_after_delete_and_rename() {
     create(&shelf, "one", FileKind::Game, "GAME");
     create(&shelf, "two", FileKind::Game, "GAME");
     assert_eq!(
-        shelf.count_games(&entry("one.pgn"), count_lines).unwrap(),
+        shelf.count_games(&entry("one.pgn"), &count_lines).unwrap(),
         1
     );
     assert_eq!(
-        shelf.count_games(&entry("two.pgn"), count_lines).unwrap(),
+        shelf.count_games(&entry("two.pgn"), &count_lines).unwrap(),
         1
     );
     assert_eq!(shelf.counts.lock().unwrap().len(), 2);
@@ -1603,7 +1615,7 @@ fn count_games_rejects_root_path() {
     let temp = tempfile::tempdir().unwrap();
     let shelf = shelf(temp.path());
     assert_eq!(
-        shelf.count_games(&EntryPath::root(), count_lines),
+        shelf.count_games(&EntryPath::root(), &count_lines),
         Err(BrowseError::NotFound)
     );
 }
