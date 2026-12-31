@@ -991,3 +991,66 @@ async fn move_entry_keeps_f_from_flipping_the_board(cx: &mut TestAppContext) {
             .any(|action| matches!(action, PlayAction::Flip))
     );
 }
+
+#[gpui::test]
+async fn move_numbers_show_black_start_and_fen_move_number(cx: &mut TestAppContext) {
+    let mut black_start = active_game();
+    let PlayScreen::Game(game) = &mut black_start.screen else {
+        panic!("game expected");
+    };
+    game.moves = Arc::new(vec![
+        MoveSnapshot {
+            side: Color::Black,
+            number: 1,
+            san: "e5".into(),
+        },
+        MoveSnapshot {
+            side: Color::White,
+            number: 2,
+            san: "Nf3".into(),
+        },
+        MoveSnapshot {
+            side: Color::Black,
+            number: 2,
+            san: "Nc6".into(),
+        },
+    ]);
+    let tree = {
+        let (_fixture, visual) = open(cx, Some(black_start), OpenOptions::default());
+        let tree = a11y(visual);
+        assert!(tree.contains("\"label\": \"1...\""), "{tree}");
+        assert!(tree.contains("\"label\": \"2.\""), "{tree}");
+        tree
+    };
+    assert!(tree.contains("Move 2. Nf3 Nc6"), "{tree}");
+
+    let mut fen_game = active_game();
+    let PlayScreen::Game(game) = &mut fen_game.screen else {
+        panic!("game expected");
+    };
+    game.position = shakmaty::fen::Fen::from_ascii(b"4k3/8/8/8/8/8/8/4K3 b - - 0 17")
+        .expect("fen")
+        .into_position::<Chess>(shakmaty::CastlingMode::Standard)
+        .expect("position");
+    game.moves = Arc::new(vec![
+        MoveSnapshot {
+            side: Color::Black,
+            number: 17,
+            san: "e5".into(),
+        },
+        MoveSnapshot {
+            side: Color::White,
+            number: 18,
+            san: "Nf3".into(),
+        },
+        MoveSnapshot {
+            side: Color::Black,
+            number: 18,
+            san: "Nc6".into(),
+        },
+    ]);
+    let (_fixture, visual) = open(cx, Some(fen_game), OpenOptions::default());
+    let tree = a11y(visual);
+    assert!(tree.contains("\"label\": \"17...\""), "{tree}");
+    assert!(tree.contains("\"label\": \"18.\""), "{tree}");
+}

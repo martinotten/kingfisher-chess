@@ -351,3 +351,12 @@ fn clock_next_change_keeps_the_minute_boundary_and_rejects_other_scripts() {
         Err(SetupProblem::NotANumber)
     );
 }
+
+#[test]
+fn next_clock_change_is_exact_around_one_minute() {
+    use super::super::describe_clock::next_clock_change;
+    assert_eq!(next_clock_change(Millis(59_998)), Millis(99));
+    assert_eq!(next_clock_change(Millis(59_999)), Millis(100));
+    assert_eq!(next_clock_change(Millis(60_000)), Millis(1));
+    assert_eq!(next_clock_change(Millis(60_001)), Millis(2));
+}

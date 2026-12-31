@@ -50,7 +50,7 @@ pub(super) fn next_clock_change(remaining: Millis) -> Millis {
     if remaining.0 == 0 {
         return Millis(0);
     }
-    let step = if remaining.0 < 60_000 { 100 } else { 1000 };
+    let step = if remaining.0 <= 59_999 { 100 } else { 1000 };
     let delta = (remaining.0 % step) + 1;
     Millis(delta.min(remaining.0))
 }
