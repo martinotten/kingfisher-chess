@@ -87,6 +87,18 @@ impl DatabaseEntry {
         }
     }
 
+    /// The stored title, or the file name while there is none.
+    pub fn title(&self) -> String {
+        let title = self.info.as_ref().map(|info| info.title.trim());
+        match title.filter(|title| !title.is_empty()) {
+            Some(title) => title.to_owned(),
+            None => {
+                let name = self.path.file_stem().unwrap_or_default();
+                name.to_string_lossy().into_owned()
+            }
+        }
+    }
+
     /// Whether this entry is usable and has no reported problem.
     pub fn is_usable(&self) -> bool {
         self.problem.is_none()

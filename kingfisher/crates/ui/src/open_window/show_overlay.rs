@@ -4,6 +4,7 @@ use gpui::{AnyView, App, Context, FocusHandle, Focusable};
 
 use super::Workspace;
 use super::choose_games::ChooserState;
+use super::insert_game::InsertState;
 use super::navigate_tabs::RenameState;
 use super::paste_game::PasteState;
 
@@ -13,6 +14,8 @@ pub(super) enum Overlay {
     Choose(ChooserState),
     /// A text that describes a game.
     Paste(PasteState),
+    /// The database a game is saved into.
+    Insert(InsertState),
     /// The name of a tab.
     Rename(RenameState),
 }
@@ -22,6 +25,7 @@ impl Overlay {
         match self {
             Self::Choose(state) => state.view.clone().into(),
             Self::Paste(state) => state.view.clone().into(),
+            Self::Insert(state) => state.view.clone().into(),
             Self::Rename(state) => state.view.clone().into(),
         }
     }
@@ -30,6 +34,7 @@ impl Overlay {
         match self {
             Self::Choose(state) => state.view.read(cx).focus_handle(cx),
             Self::Paste(state) => state.view.read(cx).focus_handle(cx),
+            Self::Insert(state) => state.view.read(cx).focus_handle(cx),
             Self::Rename(state) => state.view.read(cx).focus_handle(cx),
         }
     }

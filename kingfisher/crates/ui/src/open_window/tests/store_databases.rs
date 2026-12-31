@@ -24,6 +24,7 @@ use kingfisher_app::import_games::{
     ImportEvent, ImportGamesError, ImportGamesPort, ImportJob, ImportPhase, ImportProgress,
     ImportSummary,
 };
+use kingfisher_app::insert_game::{InsertGameError, InsertGamePort, InsertGameRequest};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_domain::game_tree::GameTree;
 
@@ -48,6 +49,8 @@ struct DatabaseState {
     renamed: Vec<DatabaseRename>,
     cleaned: Vec<PathBuf>,
     clean_error: Option<CleanDatabaseError>,
+    inserted: Vec<InsertGameRequest>,
+    insert_error: Option<InsertGameError>,
 }
 
 pub(super) fn default_info(title: &str, games: u64) -> DatabaseInfo {
@@ -79,6 +82,8 @@ impl Default for FakeDatabases {
                 renamed: Vec::new(),
                 cleaned: Vec::new(),
                 clean_error: None,
+                inserted: Vec::new(),
+                insert_error: None,
             })),
         }
     }
@@ -124,6 +129,15 @@ impl FakeDatabases {
     /// The next change of a database fails.
     pub(super) fn fail_change(&self, error: CleanDatabaseError) {
         lock(&self.state).clean_error = Some(error);
+    }
+
+    /// The next game written into a database fails.
+    pub(super) fn fail_insert(&self, error: InsertGameError) {
+        lock(&self.state).insert_error = Some(error);
+    }
+
+    pub(super) fn inserted(&self) -> Vec<InsertGameRequest> {
+        lock(&self.state).inserted.clone()
     }
 
     pub(super) fn cleaned(&self) -> Vec<PathBuf> {
@@ -229,6 +243,20 @@ impl CleanDatabasePort for FakeDatabases {
             bytes_before: 8192,
             bytes_after: 4096,
         })
+    }
+}
+
+impl InsertGamePort for FakeDatabases {
+    fn insert_game(&self, request: &InsertGameRequest) -> Result<u64, InsertGameError> {
+        let mut state = lock(&self.state);
+        if let Some(error) = state.insert_error.take() {
+            return Err(error);
+        }
+        state.inserted.push(request.clone());
+        // New games get numbers no other test game has.
+        Ok(request
+            .replaces
+            .unwrap_or(100 + state.inserted.len() as u64))
     }
 }
 

@@ -16,6 +16,7 @@ mod read_row;
 mod replay_game;
 mod save_game;
 mod sort_moves;
+mod write_row;
 
 #[cfg(test)]
 mod tests;

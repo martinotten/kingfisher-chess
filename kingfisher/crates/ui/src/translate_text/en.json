@@ -1699,5 +1699,17 @@
   "clean.error.disk_full": "There is not enough free space.",
   "clean.action.disk_full": "Cleaning up needs room for a second copy of the database. Free some space and try again.",
   "clean.error.failed": "The database could not be changed. Its games are all still there.",
-  "clean.action.failed": "Try again. If it keeps failing, check the disk and the folder permissions."
+  "clean.action.failed": "Try again. If it keeps failing, check the disk and the folder permissions.",
+  "toolbar.save_into_database": "Save into database…",
+  "settings.keys.save_into_database": "Save into database…",
+  "insert.title": "Save into a database",
+  "insert.description": "The game is added to the database you choose. “Save” then writes later changes there too.",
+  "insert.reading": "Looking for databases…",
+  "insert.none": "There is no database yet. Create one first.",
+  "insert.show_databases": "Go to databases",
+  "insert.games.one": "{count} game",
+  "insert.games.other": "{count} games",
+  "insert.error.game_missing": "This game is no longer in its database.",
+  "insert.error.not_saved": "The game was not saved. The database is unchanged.",
+  "insert.action.other_database": "Use “Save into database…” to keep the game."
 }

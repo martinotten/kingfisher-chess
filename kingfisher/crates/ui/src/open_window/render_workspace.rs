@@ -111,29 +111,12 @@ impl Workspace {
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let has_game = self.active_game_present();
         let open = Button::new(
             "toolbar-open",
             tr!(language, "toolbar.open"),
             ButtonKind::Secondary,
         )
         .on_click(cx.listener(|view, _, _, cx| view.prompt_open_files(cx)))
-        .render(cx);
-        let save = Button::new(
-            "toolbar-save",
-            tr!(language, "toolbar.save"),
-            ButtonKind::Secondary,
-        )
-        .disabled(!has_game)
-        .on_click(cx.listener(|view, _, _, cx| view.save_active(false, cx)))
-        .render(cx);
-        let save_as = Button::new(
-            "toolbar-save-as",
-            tr!(language, "toolbar.save_as"),
-            ButtonKind::Quiet,
-        )
-        .disabled(!has_game)
-        .on_click(cx.listener(|view, _, _, cx| view.save_active(true, cx)))
         .render(cx);
         let weak = cx.weak_entity();
         let auto_save = Checkbox::new(
@@ -158,9 +141,35 @@ impl Workspace {
             .border_color(theme.palette.border)
             .bg(theme.palette.panel)
             .child(open)
-            .child(save)
-            .child(save_as)
+            .children(self.render_save_buttons(language, cx))
             .child(auto_save)
+    }
+
+    fn render_save_buttons(
+        &self,
+        language: Language,
+        cx: &mut Context<Self>,
+    ) -> [Stateful<Div>; 3] {
+        let disabled = !self.active_game_present();
+        let save = Button::new(
+            "toolbar-save",
+            tr!(language, "toolbar.save"),
+            ButtonKind::Secondary,
+        )
+        .on_click(cx.listener(|view, _, _, cx| view.save_active(false, cx)));
+        let save_as = Button::new(
+            "toolbar-save-as",
+            tr!(language, "toolbar.save_as"),
+            ButtonKind::Quiet,
+        )
+        .on_click(cx.listener(|view, _, _, cx| view.save_active(true, cx)));
+        let into_database = Button::new(
+            "toolbar-save-into-database",
+            tr!(language, "toolbar.save_into_database"),
+            ButtonKind::Quiet,
+        )
+        .on_click(cx.listener(|view, _, _, cx| view.ask_for_database(cx)));
+        [save, save_as, into_database].map(|button| button.disabled(disabled).render(cx))
     }
 
     fn render_problem(&mut self, theme: Theme, cx: &mut Context<Self>) -> Option<Stateful<Div>> {

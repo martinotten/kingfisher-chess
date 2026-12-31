@@ -129,9 +129,10 @@ impl Tabs {
         self.tabs.iter().position(|tab| tab.id == id)
     }
 
-    /// Opens `content`. A file game that is already open is activated instead.
+    /// Opens `content`. A game of a file or database that is already open is
+    /// activated instead.
     pub fn open(&mut self, content: TabContent) -> TabId {
-        if let Some(existing) = self.find_open_file(&content) {
+        if let Some(existing) = self.find_open_game(&content) {
             self.active = Some(existing);
             return existing;
         }
@@ -144,12 +145,14 @@ impl Tabs {
         self.push_tab(content)
     }
 
-    fn find_open_file(&self, content: &TabContent) -> Option<TabId> {
-        let place = content.file_place()?;
-        self.tabs.iter().find_map(|tab| {
-            let open = tab.content.file_place()?;
-            (open.path == place.path && open.index == place.index).then_some(tab.id)
-        })
+    fn find_open_game(&self, content: &TabContent) -> Option<TabId> {
+        let origin = content.origin()?;
+        let mut tabs = self.tabs.iter();
+        let open = tabs.find(|tab| {
+            let open = tab.content.origin();
+            open.is_some_and(|open| open.is_same_game(origin))
+        });
+        open.map(Tab::id)
     }
 
     /// Opens `content` directly after `anchor`, optionally activating it.

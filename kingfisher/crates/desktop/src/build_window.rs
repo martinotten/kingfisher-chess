@@ -28,6 +28,7 @@ use kingfisher_duckdb::export_games::DuckDbExporter;
 use kingfisher_duckdb::find_games::DuckDbFinder;
 use kingfisher_duckdb::import_games::DuckDbImporter;
 use kingfisher_duckdb::import_puzzles::DuckDbPuzzleImporter;
+use kingfisher_duckdb::insert_game::DuckDbInserter;
 use kingfisher_duckdb::solve_puzzles::DuckDbPuzzleDatabase;
 use kingfisher_engine::run_engine::UciEngineLauncher;
 use kingfisher_files::browse_files::DiskShelf;
@@ -214,6 +215,7 @@ fn database_ports(folder: PathBuf, problems: &mut Vec<StartupProblem>) -> Databa
         import: Arc::new(DuckDbImporter::new()),
         export: Arc::new(DuckDbExporter::new()),
         export_target: Arc::new(FileExportTarget::new()),
+        insert: Arc::new(DuckDbInserter),
         clean: Arc::new(DuckDbCleaner),
         find: Arc::new(DuckDbFinder::new()),
         explore: Arc::new(DuckDbExplorer::new()),

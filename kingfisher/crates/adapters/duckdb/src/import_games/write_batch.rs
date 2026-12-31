@@ -11,9 +11,9 @@ use super::parse_batch::PreparedGame;
 use super::read_games::BatchLimits;
 use super::run_import::map_database_error;
 use crate::open_database::store_schema::{self, HIGHEST_GAME_ID_KEY, SEARCH_FOLD_KEY};
-use kingfisher_app::filter_games::{FoldMode, fold_mode_for_text};
+use kingfisher_app::filter_games::FoldMode;
 
-use crate::filter_games::{fold_mode_name, parse_fold_mode};
+use crate::filter_games::{fold_mode_name, fold_mode_of, parse_fold_mode};
 use crate::store_game::StoredGame;
 
 /// Counters of one import run.
@@ -71,23 +71,8 @@ impl<'a> BatchWriter<'a> {
         connection: &'a Connection,
         database: &'a Path,
     ) -> Result<Self, ImportGamesError> {
-        let max_id: i64 = connection
-            .query_row(
-                "SELECT COALESCE(MAX(CAST(id AS BIGINT)), 0) FROM games;",
-                [],
-                |row| row.get(0),
-            )
+        let next_id = store_schema::next_game_id(connection)
             .map_err(|error| map_database_error(database, &error))?;
-        let stored_highest =
-            store_schema::read_counter(connection, store_schema::HIGHEST_GAME_ID_KEY)
-                .map_err(|error| map_database_error(database, &error))?;
-        let indexed_through =
-            store_schema::read_counter(connection, store_schema::POSITIONS_THROUGH_KEY)
-                .map_err(|error| map_database_error(database, &error))?;
-        let highest = max_id
-            .max(i64::from(stored_highest))
-            .max(i64::from(indexed_through));
-        let next_id = next_game_id(highest)?;
         let known_fingerprints = load_fingerprints(connection, database)?;
         let stored_fold = connection
             .query_row(
@@ -98,7 +83,7 @@ impl<'a> BatchWriter<'a> {
             .ok()
             .flatten();
         let persisted_fold = stored_fold.as_deref().and_then(parse_fold_mode);
-        let fold_mode = persisted_fold.unwrap_or(if highest > 0 {
+        let fold_mode = persisted_fold.unwrap_or(if next_id > 1 {
             FoldMode::Full
         } else {
             FoldMode::Ascii
@@ -166,7 +151,7 @@ impl<'a> BatchWriter<'a> {
     fn next_fold(&self, accepted: &[(&PreparedGame, &StoredGame)]) -> FoldMode {
         let mut fold = self.fold_mode;
         for &(_, stored) in accepted {
-            fold = fold.max(stored_game_fold_mode(stored));
+            fold = fold.max(fold_mode_of(stored.searched_texts()));
             if fold == FoldMode::Full {
                 break;
             }
@@ -233,7 +218,8 @@ impl<'a> BatchWriter<'a> {
             .map_err(|error| map_database_error(self.database, &error))?;
         for &(_, stored) in accepted {
             check_cancel(cancel)?;
-            append_game(&mut appender, stored, next_id)
+            stored
+                .write_row(next_id, |row| appender.append_row(row))
                 .map_err(|error| map_database_error(self.database, &error))?;
             next_id = increment_game_id(next_id)?;
         }
@@ -270,27 +256,6 @@ impl<'a> BatchWriter<'a> {
     }
 }
 
-fn stored_game_fold_mode(stored: &StoredGame) -> FoldMode {
-    let fields = [
-        stored.white.as_deref(),
-        stored.black.as_deref(),
-        stored.event.as_deref(),
-        stored.site.as_deref(),
-        stored.round.as_deref(),
-        stored.date.as_deref(),
-        stored.time_control.as_deref(),
-        stored.movetext.as_deref(),
-    ];
-    let mut mode = FoldMode::Ascii;
-    for value in fields.into_iter().flatten() {
-        mode = mode.max(fold_mode_for_text(value));
-        if mode == FoldMode::Full {
-            break;
-        }
-    }
-    mode
-}
-
 fn load_fingerprints(
     connection: &Connection,
     database: &Path,
@@ -315,42 +280,6 @@ fn check_cancel(cancel: &Cancel) -> Result<(), ImportGamesError> {
     } else {
         Ok(())
     }
-}
-
-fn append_game(
-    appender: &mut duckdb::Appender<'_>,
-    stored: &StoredGame,
-    id: u32,
-) -> duckdb::Result<()> {
-    appender.append_row(params![
-        id,
-        stored.fingerprint,
-        stored.white,
-        stored.white_rating,
-        stored.white_title,
-        stored.black,
-        stored.black_rating,
-        stored.black_title,
-        stored.event,
-        stored.site,
-        stored.round,
-        stored.date,
-        stored.date_key,
-        stored.result(),
-        stored.time_control,
-        stored.ply_count,
-        stored.start_fen,
-        stored.moves,
-        stored.tag_names,
-        stored.tag_values,
-        stored.movetext,
-    ])
-}
-
-fn next_game_id(max_id: i64) -> Result<u32, ImportGamesError> {
-    let max = u64::try_from(max_id.max(0)).unwrap_or_default();
-    u32::try_from(max.saturating_add(1))
-        .map_err(|_| ImportGamesError::DatabaseFailed("game id overflow".to_owned()))
 }
 
 fn increment_game_id(next_id: u32) -> Result<u32, ImportGamesError> {
@@ -566,8 +495,6 @@ mod tests {
 
     #[test]
     fn game_id_boundaries_are_checked() {
-        assert_eq!(next_game_id(-1), Ok(1));
-        assert!(next_game_id(i64::MAX).is_err());
         assert!(increment_game_id(u32::MAX).is_err());
         assert_eq!(increment_game_id(7), Ok(8));
     }

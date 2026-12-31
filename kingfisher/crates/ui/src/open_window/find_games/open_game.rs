@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use gpui::Context;
+use kingfisher_app::arrange_tabs::TabContent;
 use kingfisher_app::edit_game::{DatabasePlace, EditedGame};
 use kingfisher_app::find_games::{GameId, LoadGameRequest};
 use kingfisher_app::run_jobs::Cancel;
@@ -63,7 +64,7 @@ impl Workspace {
         }
     }
 
-    fn open_database_game(
+    pub(in crate::open_window) fn open_database_game(
         &mut self,
         request: LoadGameRequest,
         tree: kingfisher_domain::game_tree::GameTree,
@@ -74,7 +75,9 @@ impl Workspace {
             game_id: request.id.0,
         };
         let game = EditedGame::from_database(tree, place);
-        self.open_game_tab(game, cx);
+        let id = self.tabs.open(TabContent::game(game));
+        self.show_tabs(cx);
+        self.show_loaded_game(id, cx);
         self.set_explorer_database(Some(request.database), cx);
     }
 }

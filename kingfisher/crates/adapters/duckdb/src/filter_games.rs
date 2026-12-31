@@ -9,7 +9,9 @@ use kingfisher_app::filter_games::{
 };
 
 pub(crate) use cancel_running_sql::interruptible;
-pub(crate) use search_fold_sql::{fold_mode_name, normalized_sql, parse_fold_mode, read_fold_mode};
+pub(crate) use search_fold_sql::{
+    fold_mode_name, fold_mode_of, normalized_sql, parse_fold_mode, read_fold_mode,
+};
 
 #[cfg(test)]
 mod tests;

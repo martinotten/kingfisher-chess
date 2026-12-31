@@ -1,6 +1,9 @@
 //! Keeping open tabs, history and write order attached to renamed files.
 
+use kingfisher_domain::edit_tree::Revision;
+
 use super::{TabId, Tabs};
+use crate::edit_game::DatabasePlace;
 
 impl Tabs {
     /// Applies a finished save to every tab of that file: the saving tab gets
@@ -26,6 +29,14 @@ impl Tabs {
             for closed in &mut self.closed {
                 closed.content.apply_saved(saved, false);
             }
+        }
+    }
+
+    /// Ties a tab to the database game that `revision` of its game was written to.
+    pub fn apply_inserted(&mut self, tab_id: TabId, place: DatabasePlace, revision: Revision) {
+        let tab = self.tab_mut(tab_id);
+        if let Some(game) = tab.and_then(|tab| tab.content.as_game_mut()) {
+            game.apply_inserted_place(revision, place);
         }
     }
 

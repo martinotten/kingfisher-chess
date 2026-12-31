@@ -56,6 +56,14 @@ pub(crate) fn fold_mode_name(mode: FoldMode) -> &'static str {
     }
 }
 
+/// The comparison that finds all of `texts`.
+pub(crate) fn fold_mode_of<'a>(texts: impl Iterator<Item = &'a str>) -> FoldMode {
+    texts
+        .map(fold_mode_for_text)
+        .max()
+        .unwrap_or(FoldMode::Ascii)
+}
+
 /// Reads the stored fold mode, detecting it only for older databases.
 pub(crate) fn read_fold_mode(connection: &Connection) -> duckdb::Result<FoldMode> {
     match stored_fold_mode(connection)? {
@@ -101,16 +109,7 @@ fn detect_fold_mode(connection: &Connection) -> duckdb::Result<FoldMode> {
 }
 
 fn row_fold_mode(row: &duckdb::Row<'_>) -> duckdb::Result<FoldMode> {
-    let mut mode = FoldMode::Ascii;
-    for index in 0..8 {
-        let value: Option<String> = row.get(index)?;
-        let Some(text) = value else {
-            continue;
-        };
-        mode = mode.max(fold_mode_for_text(&text));
-        if mode == FoldMode::Full {
-            return Ok(mode);
-        }
-    }
-    Ok(mode)
+    let texts = (0..8).map(|index| row.get::<_, Option<String>>(index));
+    let texts = texts.collect::<duckdb::Result<Vec<_>>>()?;
+    Ok(fold_mode_of(texts.iter().flatten().map(String::as_str)))
 }

@@ -4,7 +4,7 @@ Compared with `docs/gpui/parity-checklist.md`, in the order of use. A line leave
 journey or a window test uses the feature.
 
 ## Databases and training
-- Save a game into a database; collections.
+- Export, copy or delete all games a search found.
 - Player profile: results, ratings over time, openings.
 - Download puzzle databases from a catalogue.
 
@@ -21,6 +21,7 @@ journey or a window test uses the feature.
 - Telemetry, 3D boards, spell checking (GPUI has none), installing updates from inside the app.
 
 ## Left out on purpose
+- Automatic saving into databases: trying moves in a reference game must not change it. “Save” does.
 - Recognising a position in a picture, and cloud evaluations: not needed (decided 2026-12-31).
 - The other languages of the old app: English, German, French and Spanish are enough to start.
 - Deleting duplicate games: importing already skips a game the database has.

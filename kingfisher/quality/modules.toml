@@ -287,6 +287,7 @@ users = [
     "ui::find_games",
     "ui::import_games",
     "ui::import_puzzles",
+    "ui::insert_game",
     "ui::install_engine",
     "ui::list_played_moves",
     "ui::open_game",
@@ -328,6 +329,7 @@ users = [
     "ui::find_games",
     "ui::import_games",
     "ui::import_puzzles",
+    "ui::insert_game",
     "ui::install_engine",
     "ui::list_played_moves",
     "ui::open_game",
@@ -350,6 +352,7 @@ users = [
 module = "domain::edit_tree"
 rule = "Every edit is one undo step and leaves a valid tree."
 users = [
+    "app::arrange_tabs",
     "app::edit_game",
     "app::locate_game",
     "app::play_engine",
@@ -373,6 +376,7 @@ users = [
     "app::restore_session",
     "app::save_game",
     "duckdb::import_games",
+    "duckdb::insert_game",
     "duckdb::store_game",
     "files::practice_openings",
     "ui::open_window",
@@ -530,6 +534,7 @@ users = [
     "ui::export_games",
     "ui::find_games",
     "ui::import_games",
+    "ui::insert_game",
     "ui::install_engine",
     "ui::open_window",
     "ui::paste_game",
@@ -567,6 +572,7 @@ users = [
     "duckdb::find_games",
     "duckdb::import_games",
     "duckdb::import_puzzles",
+    "duckdb::insert_game",
     "duckdb::solve_puzzles",
 ]
 
@@ -578,6 +584,7 @@ users = [
     "duckdb::export_games",
     "duckdb::find_games",
     "duckdb::import_games",
+    "duckdb::insert_game",
 ]
 
 [[shared]]
@@ -657,6 +664,7 @@ users = [
     "duckdb::explore_position",
     "duckdb::find_games",
     "duckdb::import_games",
+    "duckdb::insert_game",
 ]
 
 [[shared]]

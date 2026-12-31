@@ -146,6 +146,22 @@ pub(crate) fn read_counter(connection: &Connection, name: &str) -> duckdb::Resul
         .unwrap_or(0))
 }
 
+/// The number of the next new game. Numbers of deleted games are not used again.
+pub(crate) fn next_game_id(connection: &Connection) -> duckdb::Result<u32> {
+    let stored: Option<u32> =
+        connection.query_row("SELECT MAX(id) FROM games;", [], |row| row.get(0))?;
+    let highest = stored
+        .unwrap_or(0)
+        .max(read_counter(connection, HIGHEST_GAME_ID_KEY)?)
+        .max(read_counter(connection, POSITIONS_THROUGH_KEY)?);
+    highest
+        .checked_add(1)
+        .ok_or(duckdb::Error::UnsignedIntegralValueOutOfRange(
+            0,
+            u128::from(highest) + 1,
+        ))
+}
+
 /// Creates an appender for the `games` table.
 pub(crate) fn game_appender(connection: &Connection) -> duckdb::Result<Appender<'_>> {
     connection.appender_with_columns("games", GAME_COLUMNS)
@@ -156,7 +172,7 @@ pub(crate) fn engine_error(path: &Path, error: &duckdb::Error) -> OpenError {
     map_engine_error(path, &error.to_string())
 }
 
-#[cfg(test)]
-pub(crate) fn position_appender_for_test(connection: &Connection) -> duckdb::Result<Appender<'_>> {
+/// Creates an appender for the `positions` table.
+pub(crate) fn position_appender(connection: &Connection) -> duckdb::Result<Appender<'_>> {
     connection.appender_with_columns("positions", &["hash", "next_move", "game_id"])
 }

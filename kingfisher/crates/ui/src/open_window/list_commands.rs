@@ -16,6 +16,7 @@ pub(super) enum WindowCommand {
     PasteGame,
     Save,
     SaveAs,
+    SaveIntoDatabase,
     CloseTab,
     ReopenTab,
     MoveTabLeft,
@@ -51,7 +52,7 @@ const fn window_key(slug: &'static str, keys: &'static str) -> KeyCommand {
     }
 }
 
-const COMMAND_TABLE: [CommandSpec; 16] = [
+const COMMAND_TABLE: [CommandSpec; 17] = [
     CommandSpec {
         command: WindowCommand::NewGame,
         key: window_key("new-game", "Main+N"),
@@ -87,6 +88,12 @@ const COMMAND_TABLE: [CommandSpec; 16] = [
         key: window_key("save-as", "Main+Shift+S"),
         mac_only: false,
         name: |language| tr!(language, "settings.keys.save_as"),
+    },
+    CommandSpec {
+        command: WindowCommand::SaveIntoDatabase,
+        key: window_key("save-into-database", "Main+Alt+S"),
+        mac_only: false,
+        name: |language| tr!(language, "settings.keys.save_into_database"),
     },
     CommandSpec {
         command: WindowCommand::CloseTab,

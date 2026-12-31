@@ -24,6 +24,7 @@ mod explore_position;
 mod export_games;
 mod find_games;
 mod import_games;
+mod insert_game;
 mod install_engine;
 mod list_commands;
 mod navigate_tabs;

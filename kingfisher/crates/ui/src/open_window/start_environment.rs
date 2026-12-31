@@ -15,6 +15,7 @@ use kingfisher_app::import_games::ImportGamesPort;
 use kingfisher_app::import_puzzles::{
     ImportPuzzlesError, ImportPuzzlesFlow, ImportPuzzlesPort, ImportRequest, ImportUpdate,
 };
+use kingfisher_app::insert_game::InsertGamePort;
 use kingfisher_app::install_engine::{
     DownloadedEngine, EngineEntry, EngineError as CatalogueError, EngineTarget,
 };
@@ -314,6 +315,8 @@ pub struct DatabasePorts {
     pub export: Arc<dyn ExportGamesPort>,
     /// Atomically writes exported PGN files.
     pub export_target: Arc<dyn ExportTargetPort>,
+    /// Writes single games.
+    pub insert: Arc<dyn InsertGamePort>,
     /// Deletes games and frees space.
     pub clean: Arc<dyn CleanDatabasePort>,
     /// Searches, lists and loads games from databases.

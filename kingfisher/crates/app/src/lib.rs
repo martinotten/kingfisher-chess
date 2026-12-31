@@ -17,6 +17,7 @@ pub mod filter_games;
 pub mod find_games;
 pub mod import_games;
 pub mod import_puzzles;
+pub mod insert_game;
 pub mod install_engine;
 pub mod locate_game;
 pub mod name_file;

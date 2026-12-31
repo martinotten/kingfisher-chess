@@ -144,3 +144,44 @@ async fn a_deleted_game_stays_away_until_it_is_imported_again(cx: &mut TestAppCo
     program.ask_to_quit();
     program.wait_for_end();
 }
+
+#[gpui::test]
+async fn an_own_game_joins_the_database_and_later_changes_reach_it(cx: &mut TestAppContext) {
+    let profile = tempdir().expect("profile");
+    let files = tempdir().expect("files");
+    let mut program = Program::start(cx, profile.path(), &[]).await;
+    program.wait_for("start-page");
+    build_club_database(&mut program, files.path());
+    program.press("ctrl-n");
+    for square in ["b2", "b4"] {
+        program.click_board_square(square);
+    }
+    program.press("ctrl-alt-s");
+    program.wait_for("insert-choice-0");
+    program.press("enter");
+    wait_for_text(&mut program, "club-games · game 4");
+    for square in ["e7", "e5"] {
+        program.click_board_square(square);
+    }
+    program.press_save();
+    program.press("ctrl-shift-d");
+    program.click("manage-open");
+    program.wait_for("find-game-row-3");
+    assert!(!program.shows("find-game-row-4"));
+    program.ask_to_quit();
+    program.wait_for_end();
+
+    // The game still belongs to the database, which finds both of its moves.
+    let mut program = Program::start(cx, profile.path(), &[]).await;
+    program.wait_for("edit-game-view");
+    program.press("home right b");
+    program.wait_until("the answer to 1. b4", |program| {
+        let tree = program.accessibility();
+        program.shows("explore-move-0") && tree.contains("e5")
+    });
+    program.click_board_square("a2");
+    program.press("ctrl-w");
+    assert!(!program.shows("dialog-choice-save"));
+    program.ask_to_quit();
+    program.wait_for_end();
+}

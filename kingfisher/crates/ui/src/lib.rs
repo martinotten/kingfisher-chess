@@ -22,6 +22,7 @@ pub mod export_games;
 pub mod find_games;
 pub mod import_games;
 pub mod import_puzzles;
+pub mod insert_game;
 pub mod install_engine;
 mod list_played_moves;
 mod navigate_rows;

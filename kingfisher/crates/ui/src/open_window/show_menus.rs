@@ -32,6 +32,7 @@ pub(super) fn show_menus(cx: &App) {
         None,
         Some(WindowCommand::Save),
         Some(WindowCommand::SaveAs),
+        Some(WindowCommand::SaveIntoDatabase),
         None,
         Some(WindowCommand::CloseTab),
         Some(WindowCommand::ReopenTab),

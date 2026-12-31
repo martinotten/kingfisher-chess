@@ -1699,5 +1699,17 @@
   "clean.error.disk_full": "Es ist nicht genug Platz frei.",
   "clean.action.disk_full": "Zum Aufräumen braucht es Platz für eine zweite Kopie der Datenbank. Schaffe Platz und versuche es erneut.",
   "clean.error.failed": "Die Datenbank konnte nicht geändert werden. Alle Partien sind noch da.",
-  "clean.action.failed": "Versuche es erneut. Scheitert es weiter, prüfe den Datenträger und die Ordnerberechtigungen."
+  "clean.action.failed": "Versuche es erneut. Scheitert es weiter, prüfe den Datenträger und die Ordnerberechtigungen.",
+  "toolbar.save_into_database": "In Datenbank speichern…",
+  "settings.keys.save_into_database": "In Datenbank speichern…",
+  "insert.title": "In Datenbank speichern",
+  "insert.description": "Die Partie kommt in die gewählte Datenbank. „Speichern“ schreibt spätere Änderungen ebenfalls dorthin.",
+  "insert.reading": "Datenbanken werden gesucht…",
+  "insert.none": "Es gibt noch keine Datenbank. Lege zuerst eine an.",
+  "insert.show_databases": "Zu den Datenbanken",
+  "insert.games.one": "{count} Partie",
+  "insert.games.other": "{count} Partien",
+  "insert.error.game_missing": "Diese Partie ist nicht mehr in ihrer Datenbank.",
+  "insert.error.not_saved": "Die Partie wurde nicht gespeichert. Die Datenbank ist unverändert.",
+  "insert.action.other_database": "Mit „In Datenbank speichern…“ bleibt die Partie erhalten."
 }

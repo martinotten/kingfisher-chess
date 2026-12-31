@@ -6,7 +6,34 @@ use std::path::Path;
 
 use crate::locate_game::{FilePlace, TabIssue, WriteOrder, remap_path};
 
-use super::{EditedGame, GameOrigin};
+use super::{DatabasePlace, EditedGame, GameOrigin};
+
+impl GameOrigin {
+    /// Whether both name the same stored game.
+    pub(crate) fn is_same_game(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::File(one), Self::File(other)) => {
+                one.path == other.path && one.index == other.index
+            }
+            (Self::Database(one), Self::Database(other)) => one == other,
+            _ => false,
+        }
+    }
+
+    /// Follows a file, folder or database that was renamed.
+    pub(crate) fn rename_path(&mut self, from: &Path, to: &Path) -> bool {
+        let path = match self {
+            Self::New => return false,
+            Self::File(place) => &mut place.path,
+            Self::Database(place) => &mut place.path,
+        };
+        let Some(renamed) = remap_path(path, from, to) else {
+            return false;
+        };
+        *path = renamed;
+        true
+    }
+}
 
 impl EditedGame {
     /// Where the game came from.
@@ -72,6 +99,13 @@ impl EditedGame {
         true
     }
 
+    /// Takes over the place in a database that `revision` was written to.
+    pub fn apply_inserted_place(&mut self, revision: Revision, place: DatabasePlace) {
+        self.origin = GameOrigin::Database(place);
+        self.saved_revision = Some(revision);
+        self.file_issue = None;
+    }
+
     /// Updates the file stamp when another game of the same file was saved.
     pub fn update_file_stamp(&mut self, saved: &FilePlace) {
         if let GameOrigin::File(place) = &mut self.origin
@@ -83,13 +117,7 @@ impl EditedGame {
 
     /// Rewrites the game's file path after a file or folder rename.
     pub fn rename_file_path(&mut self, from: &Path, to: &Path) -> bool {
-        let mut changed = false;
-        if let GameOrigin::File(place) = &mut self.origin
-            && let Some(path) = remap_path(&place.path, from, to)
-        {
-            place.path = path;
-            changed = true;
-        }
+        let changed = self.origin.rename_path(from, to);
         if let Some(issue) = &mut self.file_issue {
             let old = match issue {
                 TabIssue::FileChanged { path }

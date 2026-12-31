@@ -206,18 +206,7 @@ fn header_row(language: Language, theme: Theme) -> gpui::Stateful<gpui::Div> {
 }
 
 fn entry_cells(language: Language, entry: &DatabaseEntry) -> EntryCells {
-    let title = entry
-        .info
-        .as_ref()
-        .map(|info| info.title.trim().to_owned())
-        .filter(|title| !title.is_empty())
-        .unwrap_or_else(|| {
-            entry
-                .path
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        });
+    let title = entry.title();
     let path = entry.path.to_string_lossy();
     let description = entry
         .info

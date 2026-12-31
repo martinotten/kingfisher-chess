@@ -68,6 +68,7 @@ impl Workspace {
         match command {
             WindowCommand::Save => self.save_active(false, cx),
             WindowCommand::SaveAs => self.save_active(true, cx),
+            WindowCommand::SaveIntoDatabase => self.ask_for_database(cx),
             WindowCommand::CloseTab => self.close_active_tab(cx),
             WindowCommand::MoveTabLeft => self.nudge_active_tab(-1, cx),
             WindowCommand::MoveTabRight => self.nudge_active_tab(1, cx),

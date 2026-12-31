@@ -156,7 +156,7 @@ async fn open_game_makes_a_selected_database_tab_and_saves_as_pgn(cx: &mut TestA
     });
     assert!(origin_ok);
     harness.prompts.push_new_path(Ok(Some(target.clone())));
-    visual.simulate_keystrokes("ctrl-s");
+    visual.simulate_keystrokes("ctrl-shift-s");
     settle(&mut visual, &harness);
     pump_ui(&mut visual);
     assert!(

@@ -1,6 +1,6 @@
 //! Grouped per-window state: saving, active tab, dialogs and recent files.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -77,6 +77,8 @@ impl ActivePanel {
 pub(super) enum WaitingSaveKind {
     InPlace,
     Request(SaveRequest),
+    /// Into this database as a new game.
+    Database(PathBuf),
 }
 
 pub(super) struct WaitingSave {
@@ -90,6 +92,8 @@ pub(super) struct SaveState {
     pub(super) auto_savers: HashMap<TabId, AutoSave>,
     pub(super) auto_save_setting: AutoSaveSetting,
     pub(super) auto_inflight: HashMap<TabId, SaveRequest>,
+    /// Tabs whose game is being written into a database.
+    pub(super) inserting: HashSet<TabId>,
     pub(super) waiting_saves: VecDeque<WaitingSave>,
 }
 
@@ -100,6 +104,7 @@ impl SaveState {
             auto_savers: HashMap::new(),
             auto_save_setting: AutoSaveSetting::default(),
             auto_inflight: HashMap::new(),
+            inserting: HashSet::new(),
             waiting_saves: VecDeque::new(),
         }
     }
@@ -188,18 +193,10 @@ fn merge_waiting(existing: WaitingSave, incoming: WaitingSave) -> WaitingSave {
         existing.continuation
     };
     let kind = match (existing.kind, incoming.kind) {
-        (WaitingSaveKind::Request(request), WaitingSaveKind::InPlace) => {
-            WaitingSaveKind::Request(request)
-        }
         (WaitingSaveKind::InPlace, kind) => kind,
-        (WaitingSaveKind::Request(request), WaitingSaveKind::Request(_))
-            if existing_strength > incoming_strength =>
-        {
-            WaitingSaveKind::Request(request)
-        }
-        (WaitingSaveKind::Request(_), WaitingSaveKind::Request(request)) => {
-            WaitingSaveKind::Request(request)
-        }
+        (kind, WaitingSaveKind::InPlace) => kind,
+        (kind, _) if existing_strength > incoming_strength => kind,
+        (_, kind) => kind,
     };
     WaitingSave {
         tab_id: existing.tab_id,
@@ -499,7 +496,7 @@ mod tests {
             WaitingSaveKind::Request(request) => {
                 assert_eq!(request.path(), Path::new("/other.pgn"));
             }
-            WaitingSaveKind::InPlace => panic!("explicit save-as was replaced"),
+            _ => panic!("explicit save-as was replaced"),
         }
     }
 }

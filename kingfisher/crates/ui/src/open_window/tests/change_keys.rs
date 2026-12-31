@@ -195,7 +195,7 @@ async fn the_menu_offers_the_commands_in_the_chosen_language(cx: &mut TestAppCon
     let names: Vec<_> = menus.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["Kingfisher", "File", "Edit", "View", "Window"]);
     let sizes: Vec<_> = menus.iter().map(|(_, items)| items.len()).collect();
-    assert_eq!(sizes, [5, 10, 8, 10, 6]);
+    assert_eq!(sizes, [5, 11, 8, 10, 6]);
     assert_eq!(menus[0].1[0], "Settings");
     assert_eq!(menus[1].1[0], "New game");
     assert!(

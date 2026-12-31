@@ -75,7 +75,7 @@ fn create_games(path: &Path, pgns: &[&str], with_index: bool) -> Vec<StoredGame>
     appender.flush().unwrap();
     drop(appender);
     if with_index {
-        let mut pos_appender = store_schema::position_appender_for_test(&connection).unwrap();
+        let mut pos_appender = store_schema::position_appender(&connection).unwrap();
         for (hash, next_move, game_id) in positions {
             pos_appender
                 .append_row(params![

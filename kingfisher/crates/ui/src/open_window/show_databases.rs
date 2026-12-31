@@ -11,6 +11,7 @@ use kingfisher_app::clean_database::{CleanDatabasePort, CleanDatabaseState};
 use kingfisher_app::create_database::CreateDatabaseState;
 use kingfisher_app::export_games::ExportGamesState;
 use kingfisher_app::import_games::ImportGamesState;
+use kingfisher_app::insert_game::InsertGamePort;
 use kingfisher_app::remember_choice::ChoiceStore;
 
 use super::browse_databases::BrowseDatabasesPage;
@@ -43,6 +44,9 @@ pub(super) struct DatabasePage {
     pub(super) create: CreateDatabasePage,
     pub(super) import: ImportGamesPage,
     pub(super) export: ExportGamesPage,
+    pub(super) insert: Arc<dyn InsertGamePort>,
+    /// The database that took the last single game.
+    pub(super) last_filled: Option<PathBuf>,
     pub(super) clean: Arc<dyn CleanDatabasePort>,
     pub(super) route: DatabaseRoute,
     pub(super) started: bool,
@@ -79,6 +83,8 @@ impl DatabasePage {
             create,
             import,
             export,
+            insert: Arc::clone(&ports.insert),
+            last_filled: None,
             clean: Arc::clone(&ports.clean),
             route: DatabaseRoute::Catalogue,
             started: false,
@@ -134,6 +140,7 @@ impl Workspace {
         *self.databases.browse.slot.borrow_mut() = Some(snapshot);
         let view = self.databases.browse.view.clone();
         view.update(cx, |view, cx| view.refresh(cx));
+        self.offer_databases(cx);
         cx.notify();
     }
 
@@ -207,6 +214,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.close_find_games(database);
+        if let Some(renamed) = renamed {
+            self.tabs.rename_path(database, renamed);
+            self.sync_tabs(cx);
+            self.schedule_session(cx);
+        }
         self.move_account_database(database, renamed, cx);
         if self.databases.explorer.database.as_deref() == Some(database) {
             self.set_explorer_database(renamed.map(Path::to_path_buf), cx);

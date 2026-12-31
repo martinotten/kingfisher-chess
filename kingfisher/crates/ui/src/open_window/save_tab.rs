@@ -10,6 +10,7 @@ use kingfisher_app::edit_game::GameOrigin;
 use kingfisher_app::save_game::{SaveGameError, SaveOutcome, SaveRequest};
 
 use super::arrange_workspace::{WaitingSave, WaitingSaveKind};
+use super::insert_game::Insertion;
 use super::report_problems::{job_failure_problem, prompt_problem, save_io_problem};
 use super::{JobFailure, SaveContinuation, SaveQuestion, SaveTask, Workspace};
 use crate::translate_text::Language;
@@ -201,6 +202,17 @@ impl Workspace {
             force_save_as,
             continuation,
         } = start;
+        if !force_save_as && self.saving.inserting.contains(&tab_id) {
+            self.saving.queue_waiting(WaitingSave {
+                tab_id,
+                continuation,
+                kind: WaitingSaveKind::InPlace,
+            });
+            return;
+        }
+        if !force_save_as && self.save_into_origin(tab_id, continuation, cx) {
+            return;
+        }
         if !force_save_as && let Some(request) = self.build_in_place_request(tab_id) {
             if self.files.save_blocked(request.path()) {
                 self.saving.queue_waiting(WaitingSave {
@@ -274,13 +286,32 @@ impl Workspace {
             if self.tabs.tab(save.tab_id).is_none() {
                 continue;
             }
-            let request = match &save.kind {
-                WaitingSaveKind::InPlace => self.build_in_place_request(save.tab_id),
-                WaitingSaveKind::Request(request) => Some(request.clone()),
-            };
-            let Some(request) = request else {
-                self.abort_continuation(save.continuation, cx);
-                continue;
+            let WaitingSave {
+                tab_id,
+                continuation,
+                ref kind,
+            } = save;
+            let request = match kind {
+                WaitingSaveKind::InPlace => {
+                    let start = SaveStart {
+                        tab_id,
+                        force_save_as: false,
+                        continuation,
+                    };
+                    self.begin_save(start, cx);
+                    continue;
+                }
+                WaitingSaveKind::Database(database) => {
+                    let insertion = Insertion {
+                        tab_id,
+                        database: database.clone(),
+                        replaces: None,
+                        continuation,
+                    };
+                    self.insert_game(insertion, cx);
+                    continue;
+                }
+                WaitingSaveKind::Request(request) => request.clone(),
             };
             if self.files.save_blocked(request.path()) {
                 self.saving.queue_waiting(save);

@@ -10,6 +10,7 @@ mod change_keys;
 mod change_settings;
 mod close_activities;
 mod connect_account;
+mod insert_game;
 mod move_focus;
 mod name_tabs;
 mod open_neighbour;
@@ -1230,6 +1231,8 @@ impl Harness {
                     as Arc<dyn kingfisher_app::import_games::ImportGamesPort>,
                 export: Arc::clone(&self.databases)
                     as Arc<dyn kingfisher_app::export_games::ExportGamesPort>,
+                insert: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::insert_game::InsertGamePort>,
                 clean: Arc::clone(&self.databases)
                     as Arc<dyn kingfisher_app::clean_database::CleanDatabasePort>,
                 export_target: Arc::clone(&self.databases)
