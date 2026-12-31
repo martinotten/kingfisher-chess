@@ -1,8 +1,11 @@
 //! Search and browse games in a database.
 
+mod build_position_condition;
 mod describe_game;
 mod describe_lists;
 mod error;
+mod find_state;
+mod load_page_list;
 mod port;
 mod report_update;
 mod validate_request;
@@ -16,6 +19,7 @@ use tokio::runtime::Handle;
 
 use crate::run_jobs::{JobSlot, Reporter, Updates};
 
+pub use build_position_condition::PositionMatch;
 pub use describe_game::{
     FindGamesEvent, FindGamesProgress, FindGamesRequest, FindGamesResult, GameCursor, GameId,
     GameOrder, GameRow, GameSort, MAX_PAGE_SIZE, SortDirection,
@@ -25,6 +29,7 @@ pub use describe_lists::{
     PlayerRow, PlayerSort, TournamentCursor, TournamentPage, TournamentRow, TournamentSort,
 };
 pub use error::FindGamesError;
+pub use find_state::{FILTER_DELAY, FindGamesState, FindGamesTab, MAX_LOADED_ROWS};
 pub use port::{FindGamesJob, FindGamesPort, ListPlayersJob, ListTournamentsJob, LoadGameJob};
 pub use report_update::FindGamesUpdate;
 
@@ -68,6 +73,25 @@ impl FindGamesFlow {
         Ok(self.slot.start_blocking(runtime, move |cancel, reporter| {
             run_search(&*port, &request, &cancel, &reporter);
         }))
+    }
+
+    /// Validates and runs one game page search synchronously, reporting page events.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation or database error.
+    pub fn search(
+        &self,
+        request: &FindGamesRequest,
+        cancel: &crate::run_jobs::Cancel,
+        on_event: &mut dyn FnMut(FindGamesEvent),
+    ) -> Result<FindGamesResult, FindGamesError> {
+        validate_request::validate_find(request)?;
+        self.port.find_games(FindGamesJob {
+            request,
+            cancel,
+            on_event,
+        })
     }
 
     /// Cancels the running job, if any.

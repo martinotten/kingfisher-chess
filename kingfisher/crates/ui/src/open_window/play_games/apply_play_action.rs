@@ -99,11 +99,10 @@ fn action_changes_session(action: &PlayAction) -> bool {
     )
 }
 
-fn spawn_start(link: &PlayLink, start: PlayStart, now: Timestamp, cx: &mut App) {
+fn spawn_start(link: &PlayLink, start: PlayStart, _now: Timestamp, cx: &mut App) {
     let request = PlayRequest {
         setup: start.setup,
         cancel: start.cancel,
-        now,
     };
     let future = link.runtime.start(request);
     let session = start.session;

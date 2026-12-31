@@ -18,6 +18,7 @@ flate2.workspace = true
 sha2.workspace = true
 shakmaty.workspace = true
 thiserror.workspace = true
+trash.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]

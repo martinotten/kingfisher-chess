@@ -1,6 +1,7 @@
 //! The puzzle list import view: source and target, progress in puzzles and MB, cancel and result.
 
 mod connect_import;
+mod describe_choice;
 mod render_result;
 mod translate_errors;
 
@@ -13,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Context, FocusHandle, Focusable, IntoElement, Render, Role, Stateful, Task, Window, div,
+    App, Context, FocusHandle, Focusable, IntoElement, Render, Role, Stateful, Window, div,
     prelude::*, px,
 };
 use kingfisher_app::import_puzzles::{ImportAction, ImportRequest, ImportSnapshot, ImportTabPhase};
@@ -22,6 +23,7 @@ use crate::apply_theme::{Button, ButtonKind, Theme, progress_bar};
 use crate::translate_text::{Language, format_number, tr, tr_args};
 
 pub use self::connect_import::{ImportAccess, ImportPuzzlesEvent};
+use self::describe_choice::PathChoice;
 
 type EventHandler = Rc<dyn Fn(ImportPuzzlesEvent, &mut App)>;
 
@@ -33,7 +35,6 @@ pub struct ImportPuzzlesView {
     target: Option<PathBuf>,
     event_handler: Option<EventHandler>,
     root_focus: FocusHandle,
-    _no_task: Option<Task<()>>,
 }
 
 impl ImportPuzzlesView {
@@ -49,7 +50,6 @@ impl ImportPuzzlesView {
             target,
             event_handler: None,
             root_focus: cx.focus_handle().tab_stop(true),
-            _no_task: None,
         }
     }
 
@@ -154,56 +154,31 @@ impl ImportPuzzlesView {
             .gap(px(theme.spacing.xs))
             .w_full()
             .min_w_0()
-            .child(self.picker_row(language, true, cx))
-            .child(self.picker_row(language, false, cx))
+            .child(self.picker_row(language, PathChoice::Source, cx))
+            .child(self.picker_row(language, PathChoice::Target, cx))
             .child(start)
     }
 
     fn picker_row(
         &self,
         language: Language,
-        source: bool,
+        choice: PathChoice,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
-        let path = if source { &self.source } else { &self.target };
-        let fallback = if source {
-            tr!(language, "import.choose_source")
-        } else {
-            tr!(language, "import.choose_target")
+        let path = match choice {
+            PathChoice::Source => &self.source,
+            PathChoice::Target => &self.target,
         };
-        let text = path
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| fallback.to_owned());
-        let label = if source {
-            tr_args!(language, "import.source_label", "path" => text)
-        } else {
-            tr_args!(language, "import.target_label", "path" => text)
-        };
-        let id = if source {
-            "import-choose-source"
-        } else {
-            "import-choose-target"
-        };
-        let button = Button::new(id, fallback, ButtonKind::Secondary)
-            .on_click(cx.listener(move |view, _, _, cx| {
-                let event = if source {
-                    ImportPuzzlesEvent::ChooseSource
-                } else {
-                    ImportPuzzlesEvent::ChooseTarget
-                };
-                view.emit(event, cx);
-            }))
+        let label = choice.label(language, path.as_deref());
+        let button = Button::new(choice.id(), choice.title(language), ButtonKind::Secondary)
+            .on_click(cx.listener(move |view, _, _, cx| view.emit(choice.event(), cx)))
             .render(cx);
-        let row_id = format!("import-picker-{source}");
-        let debug_id = row_id.clone();
-        let row_label = label.clone();
         div()
-            .id(row_id)
-            .debug_selector(move || debug_id)
+            .id(choice.row_id())
+            .debug_selector(move || choice.row_id().to_owned())
             .role(Role::Group)
-            .aria_label(row_label)
+            .aria_label(label.clone())
             .flex()
             .items_center()
             .gap(px(theme.spacing.sm))

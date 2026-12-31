@@ -9,11 +9,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{AnyView, App, AppContext as _, Context, Entity, Focusable, WeakEntity, Window};
+use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, WeakEntity};
 use kingfisher_app::arrange_tabs::TabId;
 use kingfisher_app::edit_game::{EditedGame, GameOrigin, Orientation};
 use kingfisher_app::play_engine::{PlayClosing, PlaySettings, PlayTab, Timestamp};
 use kingfisher_app::remember_choice::{ChoiceStore, StoreError};
+use kingfisher_app::restore_session::ActivityGame;
 use shakmaty::Color;
 
 use super::describe_activity::{Closing, ClosingQuestion, EngineListing, TabActivity};
@@ -119,9 +120,8 @@ impl TabActivity for PlayActivity {
         self.view.clone().into()
     }
 
-    fn focus(&self, window: &mut Window, cx: &mut App) {
-        let handle = self.view.read(cx).focus_handle(cx);
-        window.focus(&handle, cx);
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.view.read(cx).focus_handle(cx)
     }
 
     fn shown(&mut self, cx: &mut App) {
@@ -156,25 +156,14 @@ impl TabActivity for PlayActivity {
         }
     }
 
-    fn unfinished_game(&self, _cx: &App) -> Option<kingfisher_domain::game_tree::GameTree> {
+    fn unfinished_game(&self, _cx: &App) -> Option<ActivityGame> {
         let state = self.link.state.borrow();
-        state.tab.as_ref().and_then(PlayTab::unfinished_game)
+        let tab = state.tab.as_ref()?;
+        tab.unfinished_game()
+            .map(|tree| ActivityGame::from_tree(tree, orientation_of(tab)))
     }
 
-    fn orientation(&self, _cx: &App) -> Orientation {
-        let state = self.link.state.borrow();
-        let bottom = state
-            .tab
-            .as_ref()
-            .map_or(Color::White, PlayTab::bottom_color);
-        if bottom == Color::Black {
-            Orientation::Black
-        } else {
-            Orientation::White
-        }
-    }
-
-    fn is_idle(&self, _cx: &App) -> bool {
+    fn is_reusable(&self, _cx: &App) -> bool {
         let state = self.link.state.borrow();
         state.tab.as_ref().is_some_and(PlayTab::is_idle)
     }
@@ -215,19 +204,19 @@ impl TabActivity for PlayActivity {
     }
 }
 
-pub(super) fn orientation_of(tab: &PlayTab) -> Orientation {
-    if tab.bottom_color() == Color::Black {
-        Orientation::Black
-    } else {
-        Orientation::White
-    }
-}
-
 fn on_play_event(weak: &WeakEntity<Workspace>, event: PlayEvent, cx: &mut App) {
     match event {
         PlayEvent::InstallEngine => drop(weak.update(cx, |workspace, cx| {
             workspace.show_page(super::Page::Engines, cx);
         })),
+    }
+}
+
+pub(super) fn orientation_of(tab: &PlayTab) -> Orientation {
+    if tab.bottom_color() == Color::Black {
+        Orientation::Black
+    } else {
+        Orientation::White
     }
 }
 

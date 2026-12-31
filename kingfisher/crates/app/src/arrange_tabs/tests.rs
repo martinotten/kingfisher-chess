@@ -403,17 +403,7 @@ fn default_tabs_and_missing_active_accessors_are_safe() {
     let mut empty = Tabs::new();
     empty.clear();
     assert!(empty.active_tab().is_none());
-    assert_eq!(TabTitle::for_origin(&GameOrigin::New), TabTitle::NewGame);
-    assert_eq!(
-        TabTitle::for_origin(&GameOrigin::Database(DatabasePlace {
-            path: PathBuf::from("db.duckdb"),
-            game_id: 7,
-        })),
-        TabTitle::Database {
-            path: PathBuf::from("db.duckdb"),
-            game_id: 7
-        }
-    );
+    assert_eq!(TabTitle::for_game(&GameOrigin::New, &[]), TabTitle::NewGame);
     let mut reopened = Tabs::new();
     let new_id = reopened.open_new(TabContent::Start);
     assert!(new_id.get() > 1);
@@ -997,4 +987,43 @@ fn activity_kinds_have_stable_keys_and_language_free_titles() {
     assert!(tab.content().as_pending().is_none());
     assert!(tab.content().origin().is_none());
     assert!(tab.content().pending_pgn().is_none());
+}
+
+#[test]
+fn a_database_tab_is_named_after_its_players_before_and_after_parsing() {
+    let origin = GameOrigin::Database(DatabasePlace {
+        path: PathBuf::from("db.duckdb"),
+        game_id: 7,
+    });
+    let title = |pgn: &str| {
+        let pending = PendingGame {
+            pgn: pgn.to_owned(),
+            origin: origin.clone(),
+            orientation: Orientation::White,
+            selected: Vec::new(),
+            unsaved: false,
+            select_end: false,
+            issue: None,
+        };
+        let parsed = kingfisher_domain::parse_pgn::parse_game(pgn).tree;
+        let game = EditedGame::from_restored(parsed, origin.clone(), false);
+        let title = TabContent::pending(pending).title();
+        assert_eq!(TabContent::game(game).title(), title);
+        let TabTitle::Database {
+            path,
+            game_id,
+            players,
+        } = title
+        else {
+            panic!("a database title");
+        };
+        assert_eq!((path, game_id), (PathBuf::from("db.duckdb"), 7));
+        players
+    };
+    assert_eq!(
+        title("[White \"Judit\"]\n[Black \"Garry\"]\n\n1. e4 *"),
+        Some(["Judit".to_owned(), "Garry".to_owned()])
+    );
+    assert_eq!(title("[White \"Judit\"]\n[Black \"?\"]\n\n1. e4 *"), None);
+    assert_eq!(title("[White \"Judit\"]\n\n1. e4 *"), None);
 }

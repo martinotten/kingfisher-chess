@@ -1,7 +1,13 @@
 //! Ports and runtime handles the workspace needs from the desktop layer.
 
 use kingfisher_app::allow_network::NetworkPermission;
+use kingfisher_app::browse_databases::DatabaseCatalogPort;
 use kingfisher_app::browse_files::{BrowseError, FileShelf};
+use kingfisher_app::create_database::CreateDatabasePort;
+use kingfisher_app::explore_position::ExplorePositionPort;
+use kingfisher_app::export_games::{ExportGamesPort, ExportTargetPort};
+use kingfisher_app::find_games::FindGamesPort;
+use kingfisher_app::import_games::ImportGamesPort;
 use kingfisher_app::import_puzzles::{
     ImportPuzzlesError, ImportPuzzlesFlow, ImportPuzzlesPort, ImportRequest, ImportUpdate,
 };
@@ -20,9 +26,7 @@ use kingfisher_app::analyse_position::{
     AnalyseError, Analysis, AnalysisSnapshot, EngineConfig, PositionPath,
 };
 use kingfisher_app::open_game::{GameFileReader, OpenGameError};
-use kingfisher_app::play_engine::{
-    GameSetup, PlayError, PlaySession, PlayTab, StartedGame, Timestamp,
-};
+use kingfisher_app::play_engine::{GameSetup, PlayError, PlayGame, PlayTab, StartedGame};
 use kingfisher_app::remember_choice::ChoiceStore;
 use kingfisher_app::restore_session::SessionFilePort;
 use kingfisher_app::run_engine::{EngineBinary, EngineDescription, EngineError};
@@ -255,8 +259,6 @@ pub struct PlayRequest {
     pub setup: GameSetup,
     /// Cancellation for the start job.
     pub cancel: Cancel,
-    /// Monotonic start time for clocks.
-    pub now: Timestamp,
 }
 
 /// Starts, closes and drains play games without exposing Tokio to the UI.
@@ -268,7 +270,7 @@ pub trait PlayRuntime: Send + Sync {
     fn close(&self, tab: PlayTab) -> BoxFuture<'static, ()>;
 
     /// Stops the engine processes of a started game.
-    fn close_game(&self, game: Box<dyn PlaySession>) -> BoxFuture<'static, ()>;
+    fn close_game(&self, game: PlayGame) -> BoxFuture<'static, ()>;
 }
 
 /// Ports used by the play engine activity.
@@ -334,6 +336,26 @@ pub struct FilePorts {
     pub root: PathBuf,
 }
 
+/// Ports used by the databases pages and explorer.
+pub struct DatabasePorts {
+    /// Lists, inspects, renames and trashes database files.
+    pub catalog: Arc<dyn DatabaseCatalogPort>,
+    /// Creates empty database files.
+    pub create: Arc<dyn CreateDatabasePort>,
+    /// Imports PGN sources into a database.
+    pub import: Arc<dyn ImportGamesPort>,
+    /// Streams database games as PGN.
+    pub export: Arc<dyn ExportGamesPort>,
+    /// Atomically writes exported PGN files.
+    pub export_target: Arc<dyn ExportTargetPort>,
+    /// Searches, lists and loads games from databases.
+    pub find: Arc<dyn FindGamesPort>,
+    /// Explores moves after a position in a database.
+    pub explore: Arc<dyn ExplorePositionPort>,
+    /// Folder that contains the managed database files.
+    pub folder: PathBuf,
+}
+
 /// Ports and startup data shared by all routes.
 pub struct WorkspacePorts {
     /// Stores remembered choices.
@@ -362,6 +384,8 @@ pub struct Services {
     pub puzzles: PuzzlePorts,
     /// Files page ports.
     pub files: FilePorts,
+    /// Database pages and explorer ports.
+    pub databases: DatabasePorts,
     /// Shared workspace runtime and startup data.
     pub workspace: WorkspacePorts,
 }

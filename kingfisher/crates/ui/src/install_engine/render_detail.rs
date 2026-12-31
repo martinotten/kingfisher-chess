@@ -43,10 +43,10 @@ impl InstallEngineView {
                         Button::new(
                             "engine-remove",
                             tr!(paint.language, "engines.remove"),
-                            ButtonKind::Danger,
+                            ButtonKind::DangerQuiet,
                         )
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.open_remove(id.clone(), cx);
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.open_remove(id.clone(), window, cx);
                         }))
                         .render(cx),
                     ),

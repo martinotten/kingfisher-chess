@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use duckdb::{AccessMode, Config, Connection};
@@ -10,11 +11,16 @@ use super::check_source::{self, FileIdentity};
 use super::error::OpenError;
 use super::store_schema::{self, CURRENT_FORMAT_VERSION};
 
+mod mark_database_use;
+
+pub(crate) use mark_database_use::{ReadOnlyLease, is_database_in_use};
+
 type Registry = Mutex<HashMap<PathBuf, Weak<PathSlot>>>;
 
 struct PathSlot {
     open_lock: Mutex<()>,
     current: Mutex<Weak<OpenDb>>,
+    readers: AtomicUsize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,9 +187,13 @@ pub fn open_database(path: &Path) -> Result<OpenOutcome, OpenError> {
     Ok(outcome)
 }
 
-/// Opens a read-only connection for one search call without registering a handle.
-pub(crate) fn open_read_only_for_search(path: &Path) -> Result<Connection, OpenError> {
+/// Opens a read-only connection for one search call and marks the file busy.
+pub(crate) fn open_read_only_for_search(
+    path: &Path,
+) -> Result<(Connection, ReadOnlyLease), OpenError> {
     let (canonical, _) = check_source::preflight(path)?;
+    let slot = slot_for(&canonical);
+    let lease = ReadOnlyLease::new(Arc::clone(&slot));
     let config = config_for(&canonical, AccessMode::ReadOnly, false)?;
     let connection = Connection::open_with_flags(&canonical, config)
         .map_err(|error| store_schema::engine_error(&canonical, &error))?;
@@ -191,7 +201,7 @@ pub(crate) fn open_read_only_for_search(path: &Path) -> Result<Connection, OpenE
     if version < CURRENT_FORMAT_VERSION {
         return Err(OpenError::OlderFormat(canonical));
     }
-    Ok(connection)
+    Ok((connection, lease))
 }
 
 fn slot_for(path: &Path) -> Arc<PathSlot> {
@@ -203,6 +213,7 @@ fn slot_for(path: &Path) -> Arc<PathSlot> {
     let slot = Arc::new(PathSlot {
         open_lock: Mutex::new(()),
         current: Mutex::new(Weak::new()),
+        readers: AtomicUsize::new(0),
     });
     registry.insert(path.to_path_buf(), Arc::downgrade(&slot));
     slot

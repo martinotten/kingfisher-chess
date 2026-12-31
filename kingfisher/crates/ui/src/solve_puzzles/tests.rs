@@ -1128,7 +1128,7 @@ async fn solved_current_time_shows_the_needed_time_localized(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn german_solved_controls_stay_inside_the_card_padding(cx: &mut TestAppContext) {
+fn german_solution_controls_stay_inside_the_side_panel(cx: &mut TestAppContext) {
     let moves = "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7 f1e1 b7b5 a4b3 d7d6 c2c3 e8g8 h2h3 h7h6 d2d4 f8e8";
     let harness = Harness::new(cx, vec![standard("longest", moves)], true);
     let clock = Rc::clone(&harness.clock);
@@ -1145,9 +1145,7 @@ fn german_solved_controls_stay_inside_the_card_padding(cx: &mut TestAppContext) 
     settle(&view, visual);
     visual.update(|_, cx| Language::German.apply(cx));
     resize(&view, visual, 1280.0, 800.0);
-    let card = visual
-        .debug_bounds("puzzle-board-panel")
-        .expect("board card");
+    let card = visual.debug_bounds("solve-side-panel").expect("side panel");
     let theme = crate::apply_theme::Theme::default();
     let padding = theme.spacing.sm;
     let status = visual.debug_bounds("solve-status").expect("status block");
@@ -1558,4 +1556,25 @@ fn every_current_lichess_theme_name_has_english_and_german_translations() {
         super::render_filter::theme_label(Language::English, "custom_theme"),
         "Custom Theme"
     );
+}
+
+#[gpui::test]
+fn hints_and_solution_leave_board_and_buttons_in_place(cx: &mut TestAppContext) {
+    let harness = Harness::new(cx, vec![standard("p1", "e2e4 e7e5 g1f3 b8c6")], true);
+    let clock = Rc::clone(&harness.clock);
+    let (view, visual) = open_view(cx, &harness);
+    advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
+    settle(&view, visual);
+    resize(&view, visual, 1280.0, 800.0);
+    let places = |visual: &mut VisualTestContext| {
+        ["puzzle-board", "enter-move-hit", "solve-next"]
+            .map(|id| visual.debug_bounds(id).expect(id))
+    };
+    let before = places(visual);
+    for command in ["solve-hint", "solve-hint", "solve-solution"] {
+        click(visual, command);
+        settle(&view, visual);
+        assert_eq!(places(visual), before, "after {command}");
+    }
+    assert!(visual.debug_bounds("solve-solution-controls").is_some());
 }

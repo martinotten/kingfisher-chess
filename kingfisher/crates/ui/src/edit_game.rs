@@ -5,6 +5,7 @@ mod apply_shapes;
 mod build_commands;
 mod build_notation_rows;
 mod capture_game;
+mod check_commands;
 mod enter_comment;
 mod press_keys;
 mod render_board_panel;
@@ -50,6 +51,8 @@ pub enum EditGameEvent {
     PositionChanged,
     /// The game content changed.
     ContentChanged,
+    /// The visible side panel changed.
+    PanelChanged(GamePanel),
     /// The user wants to play from the selected position.
     PlayFromHere,
 }
@@ -112,6 +115,7 @@ pub struct EditGameView {
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     scroll_fix: Rc<Cell<PendingScroll>>,
     analysis_panel: Option<AnyView>,
+    explorer_panel: Option<AnyView>,
     eval_bar: Option<AnyView>,
     analysis_arrows: Vec<crate::draw_board::Arrow>,
     panel: GamePanel,
@@ -153,6 +157,7 @@ impl EditGameView {
             bounds: Rc::new(RefCell::new(None)),
             scroll_fix: Rc::new(Cell::new(PendingScroll::None)),
             analysis_panel: None,
+            explorer_panel: None,
             eval_bar: None,
             analysis_arrows: Vec::new(),
             panel: GamePanel::Moves,
@@ -197,7 +202,7 @@ impl EditGameView {
             id,
             name: command_name(id, language),
             key: command_key(id, language, cx.platform_info().is_mac()),
-            enabled: build_commands::command_enabled(id, self.snapshot.as_ref()),
+            enabled: check_commands::command_enabled(id, self.snapshot.as_ref()),
         }
     }
 
@@ -246,6 +251,8 @@ impl EditGameView {
             // Rebuilding rows already schedules reveal or keeps the old offset.
         } else if selected_changed {
             self.scroll_selected_if_needed();
+            // Rows with comments are taller than expected; look again once drawn.
+            self.scroll_fix.set(PendingScroll::Reveal);
         }
         self.sync_board(cx);
         cx.notify();

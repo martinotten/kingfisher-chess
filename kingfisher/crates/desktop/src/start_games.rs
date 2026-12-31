@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use kingfisher_app::play_engine::{
-    OpeningBookFiles, PlayDeps, PlayError, PlaySession, PlayTab, RandomSource, StartedGame,
-    Timestamp,
+    OpeningBookFiles, PlayDeps, PlayError, PlayGame, PlayTab, RandomSource, StartedGame,
 };
 use kingfisher_app::run_engine::EngineLauncher;
 use kingfisher_ui::open_window::{PlayRequest, PlayRuntime};
@@ -40,20 +39,15 @@ impl PlayRuntime for LocalPlay {
         let launcher = Arc::clone(&self.launcher);
         let books = Arc::clone(&self.books);
         let task = self.runtime.spawn(async move {
-            let requested_at = tokio::time::Instant::now();
-            let PlayRequest { setup, cancel, now } = request;
+            let PlayRequest { setup, cancel } = request;
             let deps = PlayDeps::new(
                 launcher,
                 books,
                 runtime,
                 RandomSource::seeded(entropy_seed()),
             );
-            let (mut game, events) =
-                kingfisher_app::play_engine::PlayGame::prepare_with_cancel(setup, deps, &cancel)
-                    .await?;
-            let elapsed = u64::try_from(requested_at.elapsed().as_millis()).unwrap_or(u64::MAX);
-            game.begin(Timestamp(now.0.saturating_add(elapsed)))?;
-            Ok(StartedGame::new(game, events))
+            let (game, events) = PlayGame::prepare_with_cancel(setup, deps, &cancel).await?;
+            Ok(StartedGame { game, events })
         });
         Box::pin(async move { task.await.unwrap_or(Err(PlayError::StartFailed)) })
     }
@@ -67,7 +61,7 @@ impl PlayRuntime for LocalPlay {
         })
     }
 
-    fn close_game(&self, game: Box<dyn PlaySession>) -> BoxFuture<'static, ()> {
+    fn close_game(&self, game: PlayGame) -> BoxFuture<'static, ()> {
         let task = self.runtime.spawn(async move {
             game.close().await;
         });
@@ -96,7 +90,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use kingfisher_app::play_engine::{
-        ClockSetting, PlaySettings, PlayerSetting, SideSettings, StrengthSetting,
+        ClockSetting, PlaySettings, PlayerSetting, SideSettings, StrengthSetting, Timestamp,
     };
     use kingfisher_app::run_engine::{
         EngineBinary, EngineDescription, EngineError, EngineLog, EngineSession, LineSink,
@@ -252,23 +246,31 @@ mod tests {
         let request = PlayRequest {
             setup: engine_setup(),
             cancel: Cancel::new(),
-            now: Timestamp(0),
         };
-        let started = play
+        let mut started = play
             .start(request)
             .await
             .expect("game starts after slow launch");
-        let content = started.game.content();
-        let shown = started
-            .game
-            .snapshot_with(Timestamp(2_000), false, &content);
+        assert_eq!(
+            started.game.state(),
+            &kingfisher_app::play_engine::GameState::SettingUp
+        );
+        assert_eq!(
+            started
+                .game
+                .snapshot(Timestamp(5_000), false)
+                .white_clock
+                .as_ref()
+                .map(|clock| clock.remaining),
+            Some(kingfisher_app::play_engine::Millis(60_000))
+        );
+        started.game.begin(Timestamp(2_000)).expect("clock begins");
+        let shown = started.game.snapshot(Timestamp(2_000), false);
         assert_eq!(
             shown.white_clock.as_ref().map(|clock| clock.remaining),
             Some(kingfisher_app::play_engine::Millis(60_000))
         );
-        let later = started
-            .game
-            .snapshot_with(Timestamp(3_000), false, &content);
+        let later = started.game.snapshot(Timestamp(3_000), false);
         assert_eq!(
             later.white_clock.as_ref().map(|clock| clock.remaining),
             Some(kingfisher_app::play_engine::Millis(59_000))
@@ -287,7 +289,6 @@ mod tests {
         let request = PlayRequest {
             setup: engine_setup(),
             cancel: Cancel::new(),
-            now: Timestamp(0),
         };
         let result = play.start(request).await;
         assert!(matches!(result, Err(PlayError::StartFailed)));

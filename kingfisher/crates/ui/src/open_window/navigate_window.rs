@@ -2,14 +2,14 @@
 
 use gpui::{App, WeakEntity};
 use kingfisher_app::analyse_position::PositionPath;
-use kingfisher_app::arrange_tabs::{ActivityKind, TabId, TabTitle};
+use kingfisher_app::arrange_tabs::TabId;
 use kingfisher_app::edit_game::EditedGame;
 use kingfisher_domain::game_tree::Step;
 
 use super::Workspace;
-use super::report_problems::path_text;
+use crate::arrange_tabs::title_label;
 use crate::edit_game::EditGameEvent;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::Language;
 
 pub(super) fn defer_edit_event(
     weak: WeakEntity<Workspace>,
@@ -46,86 +46,16 @@ pub(super) fn tab_display_name(workspace: &Workspace, tab_id: TabId, language: L
     let Some(tab) = workspace.tabs.tab(tab_id) else {
         return String::new();
     };
-    title_text(language, &tab.title())
-}
-
-fn title_text(language: Language, title: &TabTitle) -> String {
-    match title {
-        TabTitle::Start => tr!(language, "tabs.start").to_owned(),
-        TabTitle::NewGame => tr!(language, "tabs.new_game").to_owned(),
-        TabTitle::Activity(ActivityKind::PlayEngine) => {
-            tr!(language, "tabs.play_engine").to_owned()
-        }
-        TabTitle::Activity(ActivityKind::SolvePuzzles) => {
-            tr!(language, "tabs.solve_puzzles").to_owned()
-        }
-        TabTitle::File { path, index } => file_title(language, path, *index),
-        TabTitle::Database { path, .. } => path_text(path),
-    }
-}
-
-fn file_title(language: Language, path: &std::path::Path, index: usize) -> String {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default()
-        .to_owned();
-    let word = tr!(language, "tabs.game_word");
-    format!("{name} {word} {}", index.saturating_add(1))
+    title_label(language, &tab.title())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use kingfisher_domain::edit_tree::{Edit, PlayPlace};
     use kingfisher_domain::game_tree::{GameTree, StartPosition, Step};
     use shakmaty::Chess;
 
     use super::*;
-
-    #[test]
-    fn title_text_formats_every_tab_kind() {
-        assert_eq!(title_text(Language::English, &TabTitle::Start), "Start");
-        assert_eq!(
-            title_text(
-                Language::English,
-                &TabTitle::Activity(ActivityKind::PlayEngine)
-            ),
-            "Engine game"
-        );
-        assert_eq!(
-            title_text(
-                Language::German,
-                &TabTitle::Activity(ActivityKind::PlayEngine)
-            ),
-            "Engine-Partie"
-        );
-        assert_eq!(
-            title_text(Language::German, &TabTitle::NewGame),
-            "Neues Spiel"
-        );
-        assert_eq!(
-            title_text(
-                Language::English,
-                &TabTitle::File {
-                    path: PathBuf::from("/games/a.pgn"),
-                    index: 2
-                }
-            ),
-            "a.pgn game 3"
-        );
-        assert_eq!(
-            title_text(
-                Language::English,
-                &TabTitle::Database {
-                    path: PathBuf::from("/db/archive.duckdb"),
-                    game_id: 7
-                }
-            ),
-            "/db/archive.duckdb"
-        );
-    }
 
     #[test]
     fn null_steps_have_no_analysis_position_path() {

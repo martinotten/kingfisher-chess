@@ -2,7 +2,7 @@
 
 use futures_util::future::BoxFuture;
 use gpui::{App, AsyncApp, Context, WeakEntity};
-use kingfisher_app::play_engine::{PlayEventStream, PlaySessionId, PlaySnapshot};
+use kingfisher_app::play_engine::{GameEvents, PlaySessionId, PlaySnapshot};
 
 use super::super::Workspace;
 use super::arrange_play_tab::PlayBackground;
@@ -38,7 +38,7 @@ impl PlayActivity {
     pub(super) fn finish_events(
         link: PlayLink,
         session: PlaySessionId,
-        events: Box<dyn PlayEventStream>,
+        events: GameEvents,
         cx: &mut Context<Workspace>,
     ) {
         cx.spawn(async move |_, cx| {
@@ -51,11 +51,11 @@ impl PlayActivity {
 async fn pump_background(
     link: PlayLink,
     session: PlaySessionId,
-    mut events: Box<dyn PlayEventStream>,
+    mut events: GameEvents,
     cx: &mut AsyncApp,
 ) {
     let workspace = link.workspace.clone();
-    while let Some(event) = events.next_event().await {
+    while let Some(event) = events.next().await {
         let background = PlayBackground {
             link: link.clone(),
             session,

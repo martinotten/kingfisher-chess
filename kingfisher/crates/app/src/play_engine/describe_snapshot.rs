@@ -100,7 +100,7 @@ pub struct MoveSnapshot {
 
 /// The static part of a game that only changes when the moves change.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GameContent {
+pub(crate) struct GameContent {
     /// Moves of the main line.
     pub moves: Arc<Vec<MoveSnapshot>>,
     /// Current position on the board.

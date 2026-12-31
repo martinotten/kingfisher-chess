@@ -7,7 +7,9 @@ use kingfisher_app::locate_game::TabIssue;
 use super::navigate_window::tab_display_name;
 use super::report_problems::job_failure_problem;
 use super::save_tab::SaveStart;
-use super::{ActivityFlushError, DialogState, JobFailure, PendingClose, SaveContinuation, Workspace};
+use super::{
+    ActivityFlushError, DialogState, JobFailure, PendingClose, SaveContinuation, Workspace,
+};
 use crate::save_game::{close_tab_spec, quit_spec, session_write_failed_spec};
 use crate::translate_text::Language;
 
@@ -49,6 +51,7 @@ impl Workspace {
     pub(super) fn after_tab_closed(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
         self.saving.clear_tab(tab_id);
         self.activating.remove(&tab_id);
+        self.forget_explorer_tab(tab_id);
         self.clear_panel_for(tab_id);
         self.sync_tabs(cx);
         self.schedule_session(cx);
@@ -100,6 +103,9 @@ impl Workspace {
             Some(DialogState::Activity(close)) => self.handle_activity_choice(&close, choice, cx),
             Some(DialogState::CloseTab(tab_id)) => self.handle_close_choice(tab_id, choice, cx),
             Some(DialogState::Quit { changed }) => self.handle_quit_choice(changed, choice, cx),
+            Some(DialogState::DatabaseRunning) => {
+                self.handle_database_quit_choice(choice, cx);
+            }
             Some(DialogState::SessionWriteFailed) => self.handle_session_failed_choice(choice, cx),
             None => {}
         }
@@ -164,17 +170,28 @@ impl Workspace {
         let _ = self.try_quit(cx);
     }
 
+    /// Closing waits for running writes, and for the last session: quitting
+    /// before it is read would overwrite it with an empty one.
+    fn must_wait_to_close(&self) -> bool {
+        !self.init_done
+            || self.saving.any_saving()
+            || !self.saves.is_settled()
+            || !self.install_flow.save_settled()
+            || !self.files.save_settled()
+            || !self.files.changes_settled()
+            || self.databases.is_stopping()
+    }
+
     pub(super) fn try_quit(&mut self, cx: &mut Context<Self>) -> bool {
         self.run_route(cx, |ws, cx| {
             ws.retry_failed_saves(cx);
-            if ws.saving.any_saving()
-                || !ws.saves.is_settled()
-                || !ws.install_flow.save_settled()
-                || !ws.files.save_settled()
-                || !ws.files.changes_settled()
-            {
+            if ws.must_wait_to_close() {
                 ws.dialogs.push_pending_close(PendingClose::Quit);
                 cx.notify();
+                return false;
+            }
+            if ws.databases.busy() {
+                ws.show_database_quit_dialog(cx);
                 return false;
             }
             if !ws.resolve_activities_before_quit(cx) {
@@ -241,28 +258,7 @@ impl Workspace {
         if self.activity_flushing {
             return;
         }
-        let flushes: Vec<_> = self
-            .activities
-            .values_mut()
-            .filter_map(|activity| activity.begin_flush(cx))
-            .collect();
-        if !flushes.is_empty() {
-            self.activity_flushing = true;
-            let weak = cx.weak_entity();
-            cx.spawn(async move |_, cx| {
-                let mut failure = None;
-                for flush in flushes {
-                    if let Err(error) = flush.await
-                        && failure.is_none()
-                    {
-                        failure = Some(error);
-                    }
-                }
-                drop(weak.update(cx, |workspace, cx| {
-                    workspace.activity_flush_finished(failure, cx);
-                }));
-            })
-            .detach();
+        if self.flush_activities(cx) {
             return;
         }
         let games = self.activity_games(cx);
@@ -288,7 +284,7 @@ impl Workspace {
         );
     }
 
-    fn activity_flush_finished(
+    pub(super) fn activity_flush_finished(
         &mut self,
         failure: Option<ActivityFlushError>,
         cx: &mut Context<Self>,
@@ -342,14 +338,10 @@ impl Workspace {
 
     pub(super) fn drain_pending_closes(&mut self, cx: &mut Context<Self>) {
         self.continue_file_changes(cx);
-        if !self.dialogs.can_drain(
-            self.saving.any_saving()
-                || !self.saves.is_settled()
-                || !self.install_flow.save_settled()
-                || !self.files.save_settled()
-                || !self.files.changes_settled(),
-            self.chooser.is_some(),
-        ) {
+        if !self
+            .dialogs
+            .can_drain(self.must_wait_to_close(), self.chooser.is_some())
+        {
             return;
         }
         self.ask_waiting_question(cx);
@@ -364,13 +356,10 @@ impl Workspace {
                     return;
                 }
             }
-            if !self.dialogs.can_drain(
-                self.saving.any_saving()
-                    || !self.saves.is_settled()
-                    || !self.install_flow.save_settled()
-                    || !self.files.save_settled(),
-                self.chooser.is_some(),
-            ) {
+            if !self
+                .dialogs
+                .can_drain(self.must_wait_to_close(), self.chooser.is_some())
+            {
                 return;
             }
         }

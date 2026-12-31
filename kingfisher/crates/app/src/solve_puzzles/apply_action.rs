@@ -63,31 +63,6 @@ impl SolvePuzzles {
         }
     }
 
-    fn pause_clock(&mut self, now: Duration) {
-        let waiting = matches!(
-            self.open.as_ref().map(|open| open.session.state()),
-            Some(PuzzleState::Waiting(_))
-        );
-        if !waiting {
-            return;
-        }
-        if let Some(started) = self.started_at.take() {
-            self.elapsed_base = self
-                .elapsed_base
-                .saturating_add(now.saturating_sub(started));
-        }
-    }
-
-    fn resume_clock(&mut self, now: Duration) {
-        let waiting = matches!(
-            self.open.as_ref().map(|open| open.session.state()),
-            Some(PuzzleState::Waiting(_))
-        );
-        if waiting && self.started_at.is_none() {
-            self.started_at = Some(now);
-        }
-    }
-
     fn apply_open_database(&mut self, path: &std::path::Path) -> Vec<PuzzleEffect> {
         let seed = self.next_seed;
         self.next_seed = self.next_seed.wrapping_add(1);

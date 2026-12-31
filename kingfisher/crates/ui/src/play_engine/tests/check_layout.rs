@@ -1,5 +1,6 @@
 //! Tests for layout.
 
+use super::super::compute_layout::BOARD_MIN_SHARE;
 use super::*;
 
 #[gpui::test]
@@ -187,4 +188,27 @@ async fn layout_bounds_change_requests_a_redraw_once(cx: &mut TestAppContext) {
     assert!(notified.get() >= 1, "bounds change did not notify the view");
     let layout = fixture.view.read_with(visual, |view, _| view.own_layout());
     assert!(layout.stacked);
+}
+
+#[gpui::test]
+async fn board_floor_switches_at_the_share_boundary(_cx: &mut TestAppContext) {
+    let theme = Theme::default();
+    let threshold = 160.0 / BOARD_MIN_SHARE;
+    for (width, expected) in [
+        (threshold - 1.0, 160.0),
+        (threshold, 160.0),
+        (threshold + 1.0, (threshold + 1.0) * BOARD_MIN_SHARE),
+    ] {
+        let layout = BoardLayout {
+            width,
+            height: 2000.0,
+            stacked: false,
+            narrow: false,
+        };
+        let actual = board_side_for(&layout, &theme);
+        assert!(
+            (actual - expected).abs() < 0.05,
+            "width {width}: {actual} vs {expected}"
+        );
+    }
 }

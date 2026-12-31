@@ -356,8 +356,16 @@ impl InstallEngineView {
         if let Some(featured) = self.featured_options(engine, paint, cx) {
             section = section.child(featured);
         }
-        section
-            .child(self.other_options(engine, paint, cx))
-            .child(self.reset_all_button(engine, paint, cx))
+        section = section.child(self.other_options(engine, paint, cx));
+        if engine.options().is_empty() {
+            return section;
+        }
+        section.child(
+            div()
+                .flex()
+                .justify_end()
+                .w_full()
+                .child(self.reset_all_button(engine, paint, cx)),
+        )
     }
 }

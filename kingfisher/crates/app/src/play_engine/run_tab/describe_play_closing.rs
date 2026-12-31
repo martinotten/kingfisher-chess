@@ -13,15 +13,17 @@ use super::Stage;
 impl PlayTab {
     /// What closing this tab needs right now.
     pub fn closing(&self) -> PlayClosing {
-        let Some(tree) = self.tree_with_moves() else {
+        let Stage::Game { game, .. } = &self.stage else {
             return PlayClosing::Ready;
         };
-        match &self.stage {
-            Stage::Game { game, .. } if matches!(game.state(), GameState::Over(_)) => {
-                PlayClosing::HandOver(Box::new(tree))
-            }
-            Stage::Game { .. } => PlayClosing::AskRunning,
-            Stage::Setup { .. } | Stage::Starting => PlayClosing::Ready,
+        let tree = game.tree();
+        if tree.main_line().count() <= 1 {
+            return PlayClosing::Ready;
+        }
+        if matches!(game.state(), GameState::Over(_)) {
+            PlayClosing::HandOver(Box::new(tree))
+        } else {
+            PlayClosing::AskRunning
         }
     }
 

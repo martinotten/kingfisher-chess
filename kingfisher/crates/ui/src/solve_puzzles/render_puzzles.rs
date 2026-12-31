@@ -11,10 +11,12 @@ use gpui::{
 use super::{SolvePuzzlesEvent, SolvePuzzlesView};
 use crate::apply_theme::{Button, ButtonKind, EmptyState, Theme};
 use crate::translate_text::{Language, tr};
-use kingfisher_app::solve_puzzles::{HintStep, PuzzleOutcome, PuzzleSnapshot, PuzzleTabPhase};
+use kingfisher_app::solve_puzzles::{PuzzleSnapshot, PuzzleTabPhase};
 
 const STACK_BREAKPOINT: f32 = 900.0;
 const SIDE_PANEL_WIDTH: f32 = 420.0;
+/// Room below the board for the result, the solution and the main buttons.
+const STACKED_PANEL_HEIGHT: f32 = 220.0;
 
 impl SolvePuzzlesView {
     pub(super) fn render_body(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -148,7 +150,7 @@ impl SolvePuzzlesView {
         let theme = Theme::current(cx);
         let size = self.own_size();
         let stacked = size.0 < STACK_BREAKPOINT;
-        let board_side = board_side_for(snapshot, size, stacked, &theme);
+        let board_side = board_side_for(size, stacked, &theme);
         self.sync_board_side(board_side, cx);
         let board_area = if matches!(snapshot.phase, PuzzleTabPhase::Ended(_)) {
             self.render_exhausted(snapshot, cx)
@@ -183,11 +185,13 @@ impl SolvePuzzlesView {
             .gap(px(theme.spacing.sm))
             .size_full()
             .min_w_0()
-            .child(div().flex_1().min_h(px(200.0)).min_w_0().child(board_area))
+            .child(div().flex_none().w_full().child(board_area))
             .child(
                 div()
+                    .flex_1()
+                    .min_h_0()
                     .w_full()
-                    .max_w(px(side_panel_width()))
+                    .max_w(px(SIDE_PANEL_WIDTH))
                     .min_w_0()
                     .child(side_panel),
             )
@@ -209,7 +213,7 @@ impl SolvePuzzlesView {
             .child(div().flex_1().min_w_0().min_h_0().child(board_area))
             .child(
                 div()
-                    .w(px(side_panel_width()))
+                    .w(px(SIDE_PANEL_WIDTH))
                     .flex_none()
                     .min_w_0()
                     .min_h_0()
@@ -243,55 +247,22 @@ impl SolvePuzzlesView {
     }
 }
 
-fn board_side_for(
-    snapshot: &PuzzleSnapshot,
-    (width, height): (f32, f32),
-    stacked: bool,
-    theme: &Theme,
-) -> f32 {
+/// Largest board that fits beside or above the side panel.
+fn board_side_for((width, height): (f32, f32), stacked: bool, theme: &Theme) -> f32 {
     let outer_width = theme.spacing.sm * 4.0;
     let outer_height = theme.spacing.sm * 5.0;
-    let status = status_reserve(snapshot, theme);
-    let by_width = if stacked {
-        width - outer_width
+    let (by_width, by_height) = if stacked {
+        (
+            width - outer_width,
+            height - outer_height - STACKED_PANEL_HEIGHT,
+        )
     } else {
-        width - outer_width - side_panel_width()
+        (
+            width - outer_width - SIDE_PANEL_WIDTH,
+            height - outer_height,
+        )
     };
-    let by_height = height - outer_height - status;
     by_width.min(by_height).clamp(120.0, 680.0)
-}
-
-fn status_reserve(snapshot: &PuzzleSnapshot, theme: &Theme) -> f32 {
-    let gap = theme.spacing.xs.max(2.0);
-    let mut reserve = theme.text.md + gap;
-    if snapshot.opponent_moving || snapshot.queued_move.is_some() {
-        reserve += theme.text.sm + gap;
-    }
-    if let Some(board) = snapshot.board.as_ref() {
-        if board.outcome.is_some() {
-            reserve += theme.text.md + gap;
-        }
-        if board.hint != HintStep::None {
-            reserve += theme.text.sm + gap;
-        }
-        let solution = matches!(
-            board.outcome,
-            Some(PuzzleOutcome::Solved | PuzzleOutcome::SolvedWithHelp)
-        ) || board.hint == HintStep::Solution;
-        if solution {
-            let chars: usize = board
-                .solution_san
-                .iter()
-                .map(|token| token.chars().count() + 1)
-                .sum();
-            let lines = chars.div_ceil(30).clamp(1, 4) as f32;
-            reserve += lines * (theme.text.sm + gap);
-        }
-    }
-    if snapshot.can_replay_solution {
-        reserve += 32.0 + gap;
-    }
-    reserve + 16.0
 }
 
 fn update_bounds(
@@ -303,10 +274,6 @@ fn update_bounds(
     let previous = guard.map(|old| (f32::from(old.size.width), f32::from(old.size.height)));
     *guard = Some(bounds);
     previous != Some(current)
-}
-
-fn side_panel_width() -> f32 {
-    SIDE_PANEL_WIDTH
 }
 
 fn schedule_bounds_refresh(weak: WeakEntity<SolvePuzzlesView>, window: &mut Window, cx: &mut App) {

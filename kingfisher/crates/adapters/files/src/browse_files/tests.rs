@@ -9,6 +9,7 @@ use kingfisher_app::browse_files::{
     BrowseError, EntryPath, EntryStatus, FileBrowser, FileKind, FileName, FileShelf, MoveEntry,
     NewFile, NewFolder, RenameEntry,
 };
+use kingfisher_app::name_file::MAX_NAME_BYTES;
 use serde_json::Value;
 
 use super::create_entries::{
@@ -542,10 +543,28 @@ fn create_file_rolls_back_pgn_when_sidecar_write_fails() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let shelf = shelf(root);
-    let stem = "s".repeat(251);
-    let result = shelf.create_file(&new_file_request(&stem, FileKind::Game, Some("1. e4 *")));
-    assert!(matches!(result, Err(BrowseError::Io(_))));
-    assert!(!root.join(format!("{stem}.pgn")).exists());
+    // A folder is in the place of the second file.
+    make_dir(&root.join("taken.info"));
+    let result = shelf.create_file(&new_file_request("taken", FileKind::Game, Some("1. e4 *")));
+    assert!(result.is_err());
+    assert!(!root.join("taken.pgn").exists());
+    assert!(root.join("taken.info").is_dir());
+}
+
+#[test]
+fn the_longest_allowed_name_can_be_created_renamed_and_copied() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let shelf = shelf(root);
+    let (first, second) = ("s".repeat(MAX_NAME_BYTES), "t".repeat(MAX_NAME_BYTES));
+    let created = create(&shelf, &first, FileKind::Repertoire, "1. e4 *");
+    let renamed = shelf
+        .rename(&RenameEntry::new(created, file_name(&second)))
+        .unwrap();
+    assert!(root.join(format!("{second}.pgn")).is_file());
+    assert!(root.join(format!("{second}.info")).is_file());
+    let copy = shelf.duplicate(&renamed);
+    assert!(copy.is_ok(), "{copy:?}");
 }
 
 #[test]
@@ -900,20 +919,29 @@ fn rename_folder_and_reject_root_and_missing_sources() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn rename_rolls_back_pgn_when_sidecar_target_is_too_long() {
+    const LONGEST_PATH: usize = 4095;
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let shelf = shelf(root);
-    create(&shelf, "study", FileKind::Repertoire, "1. e4 *");
-    let long = "t".repeat(251);
-    let error = shelf
-        .rename(&RenameEntry::new(entry("study.pgn"), file_name(&long)))
-        .unwrap_err();
-    assert!(matches!(error, BrowseError::Io(_) | BrowseError::NotFound));
+    // The new path fits with ".pgn" but not with the longer ".info".
+    let name = "t".repeat(200);
+    let file = format!("/{name}.pgn");
+    let mut root = temp.path().canonicalize().unwrap();
+    while root.as_os_str().len() + 250 + file.len() < LONGEST_PATH {
+        root.push("d".repeat(200));
+    }
+    let rest = LONGEST_PATH - file.len() - root.as_os_str().len() - 1;
+    root.push("d".repeat(rest));
+    fs::create_dir_all(&root).unwrap();
+    let shelf = shelf(&root);
+    fs::write(root.join("study.pgn"), "1. e4 *").unwrap();
+    fs::write(root.join("study.info"), "{}").unwrap();
+    let result = shelf.rename(&RenameEntry::new(entry("study.pgn"), file_name(&name)));
+    assert!(matches!(result, Err(BrowseError::Io(_))), "{result:?}");
     assert!(root.join("study.pgn").is_file());
     assert!(root.join("study.info").is_file());
-    assert!(!root.join(format!("{long}.pgn")).exists());
+    assert!(!root.join(format!("{name}.pgn")).exists());
 }
 
 #[cfg(unix)]

@@ -90,9 +90,8 @@ impl TabActivity for FakeActivity {
         self.view.clone().into()
     }
 
-    fn focus(&self, window: &mut Window, cx: &mut App) {
-        let handle = self.view.read(cx).focus_handle(cx);
-        window.focus(&handle, cx);
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.view.read(cx).focus_handle(cx)
     }
 
     fn shown(&mut self, _cx: &mut App) {}
@@ -109,15 +108,13 @@ impl TabActivity for FakeActivity {
         self.hand_over()
     }
 
-    fn unfinished_game(&self, _cx: &App) -> Option<GameTree> {
-        self.unfinished.clone()
+    fn unfinished_game(&self, _cx: &App) -> Option<kingfisher_app::restore_session::ActivityGame> {
+        self.unfinished.clone().map(|tree| {
+            kingfisher_app::restore_session::ActivityGame::from_tree(tree, Orientation::White)
+        })
     }
 
-    fn orientation(&self, _cx: &App) -> Orientation {
-        Orientation::White
-    }
-
-    fn is_idle(&self, _cx: &App) -> bool {
+    fn is_reusable(&self, _cx: &App) -> bool {
         !self.ask_running && self.handover.is_none()
     }
 
@@ -239,7 +236,7 @@ async fn running_activity_question_keeps_game_or_hands_it_to_the_save_question(
     draw(&mut visual);
     let tree_text = a11y(&mut visual);
     assert!(tree_text.contains("Game is still running"), "{tree_text}");
-    click_debug(&mut visual, "dialog-choice-keep_playing");
+    click_debug(&mut visual, "dialog-choice-cancel");
     settle(&mut visual, &harness);
     draw(&mut visual);
     assert!(visual.debug_bounds("decision-dialog").is_none());
@@ -289,7 +286,7 @@ async fn quitting_keeps_playing_or_waits_for_the_activity_close_before_closing(
     draw(&mut visual);
     let tree_text = a11y(&mut visual);
     assert!(tree_text.contains("Game is still running"), "{tree_text}");
-    click_debug(&mut visual, "dialog-choice-keep_playing");
+    click_debug(&mut visual, "dialog-choice-cancel");
     settle(&mut visual, &harness);
     assert!(!cx.windows().is_empty());
     assert!(workspace_click(&handle, &mut visual, |ws, _| ws

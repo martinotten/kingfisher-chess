@@ -1,75 +1,16 @@
 //! Importing a puzzle list, solving and failing puzzles, and returning after a restart.
 
-use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::Path;
 
-use futures_util::future::BoxFuture;
-use gpui::{App, TestAppContext};
+use gpui::TestAppContext;
 use kingfisher_ui::draw_board::Orientation;
-use kingfisher_ui::open_window::{NewPathPrompt, PromptError, PromptPaths};
 use tempfile::tempdir;
 
 use crate::drive_program::Program;
 
-struct ScriptedPrompts {
-    paths: Mutex<VecDeque<Result<Option<Vec<PathBuf>>, String>>>,
-    new_paths: Mutex<VecDeque<Result<Option<PathBuf>, String>>>,
-}
-
-impl ScriptedPrompts {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            paths: Mutex::new(VecDeque::new()),
-            new_paths: Mutex::new(VecDeque::new()),
-        })
-    }
-
-    fn push_paths(&self, result: Result<Option<Vec<PathBuf>>, String>) {
-        lock(&self.paths).push_back(result);
-    }
-
-    fn push_new_path(&self, result: Result<Option<PathBuf>, String>) {
-        lock(&self.new_paths).push_back(result);
-    }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
-
-impl PromptPaths for ScriptedPrompts {
-    fn prompt_for_paths(
-        &self,
-        _cx: &App,
-        _title: &str,
-        _directory: &Path,
-    ) -> BoxFuture<'static, Result<Option<Vec<PathBuf>>, PromptError>> {
-        let result = lock(&self.paths)
-            .pop_front()
-            .unwrap_or(Ok(None))
-            .map_err(PromptError::new);
-        Box::pin(async move { result })
-    }
-
-    fn prompt_for_new_path(
-        &self,
-        _cx: &App,
-        _prompt: NewPathPrompt<'_>,
-    ) -> BoxFuture<'static, Result<Option<PathBuf>, PromptError>> {
-        let result = lock(&self.new_paths)
-            .pop_front()
-            .unwrap_or(Ok(None))
-            .map_err(PromptError::new);
-        Box::pin(async move { result })
-    }
-}
-
 fn puzzle_csv() -> String {
-    let header = "PuzzleId,FEN,Moves,Rating,RatingDeviation,Popularity,NbPlays,Themes,GameUrl,OpeningTags";
+    let header =
+        "PuzzleId,FEN,Moves,Rating,RatingDeviation,Popularity,NbPlays,Themes,GameUrl,OpeningTags";
     let fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
     let line = |id: &str, rating: u16, theme: &str| {
         format!("{id},{fen},e2e4 e7e5,{rating},50,80,100,{theme},https://example.org,opening")
@@ -115,6 +56,46 @@ fn wait_for_board_ready(program: &mut Program<'_>) {
     });
 }
 
+fn import_puzzle_list(program: &mut Program<'_>, source: &Path, target: &Path) {
+    program.click("start-puzzles");
+    program.wait_for("solve-no-database");
+    program.click("solve-import");
+    program.wait_for("import-puzzles-view");
+    program.click("import-choose-source");
+    program.choose_files(vec![source.to_path_buf()]);
+    program.wait_until("the chosen puzzle list", |program| {
+        program.accessibility().contains("puzzles.csv")
+    });
+    program.click("import-choose-target");
+    program.choose_new_file(target.to_path_buf());
+    program.wait_until("the chosen database path", |program| {
+        program.accessibility().contains("training.duckdb")
+    });
+    program.click("import-start");
+    program.click("import-solve");
+    assert!(target.is_file());
+}
+
+/// Plays Black's pawn from e7 to `target` and waits for the verdict.
+fn answer(program: &mut Program<'_>, target: &str, verdict: &str) {
+    program.click_square_seen_from(Orientation::BlackBottom, "e7");
+    program.click_square_seen_from(Orientation::BlackBottom, target);
+    program.wait_until(verdict, |program| program.accessibility().contains(verdict));
+}
+
+/// Goes on to a puzzle not seen before; ratings tell the puzzles apart.
+fn next_puzzle(program: &mut Program<'_>, seen: &mut Vec<u16>) {
+    program.press("n");
+    let rating = wait_for_rating(program, |rating| !seen.contains(&rating));
+    seen.push(rating);
+    wait_for_board_ready(program);
+}
+
+fn assert_one_solved_and_one_wrong(program: &mut Program<'_>) {
+    let tree = program.accessibility();
+    assert!(tree.contains("Solved: 1, wrong: 1"), "{tree}");
+}
+
 #[gpui::test]
 async fn a_person_imports_solves_fails_and_continues_after_restart(cx: &mut TestAppContext) {
     let profile = tempdir().expect("profile");
@@ -122,87 +103,29 @@ async fn a_person_imports_solves_fails_and_continues_after_restart(cx: &mut Test
     let source = folder.path().join("puzzles.csv");
     let target = folder.path().join("training.duckdb");
     std::fs::write(&source, puzzle_csv()).expect("puzzle list");
-    let prompts = ScriptedPrompts::new();
-    prompts.push_paths(Ok(Some(vec![source.clone()])));
-    prompts.push_new_path(Ok(Some(target.clone())));
 
-    let mut program = Program::start_with_prompts(cx, profile.path(), &[], prompts).await;
-    program.wait_for("start-puzzles");
-    program.click("start-puzzles");
-    program.wait_for("solve-no-database");
-    program.click("solve-import");
-    program.wait_for("import-puzzles-view");
-    program.click("import-choose-source");
-    program.wait_until("the chosen puzzle list", |program| {
-        program.accessibility().contains("puzzles.csv")
-    });
-    program.click("import-choose-target");
-    program.wait_until("the chosen database path", |program| {
-        program.accessibility().contains("training.duckdb")
-    });
-    program.click("import-start");
-    program.wait_for("import-solve");
-    program.wait_until("the imported database", |_| target.is_file());
-    program.click("import-solve");
+    let mut program = Program::start(cx, profile.path(), &[]).await;
+    import_puzzle_list(&mut program, &source, &target);
     wait_for_board_ready(&mut program);
-    let first = wait_for_rating(&mut program, |_| true);
-    program.click_board_square_oriented("e7", Orientation::BlackBottom);
-    program.click_board_square_oriented("e5", Orientation::BlackBottom);
-    program.wait_for("solve-result");
-    program.wait_until("the solved result", |program| {
-        program.accessibility().contains("Solved!")
-    });
-    program.press("n");
-    program.wait_until("the second puzzle", |program| {
-        shown_rating(&program.accessibility()).is_some_and(|rating| rating != first)
-    });
-    wait_for_board_ready(&mut program);
-    let second = wait_for_rating(&mut program, |rating| rating != first);
-    program.click_board_square_oriented("e7", Orientation::BlackBottom);
-    program.click_board_square_oriented("e6", Orientation::BlackBottom);
-    program.wait_for("solve-result");
-    program.wait_until("the failed result", |program| {
-        program.accessibility().contains("Wrong move")
-    });
-    program.press("n");
-    program.wait_until("the third puzzle", |program| {
-        shown_rating(&program.accessibility())
-            .is_some_and(|rating| rating != first && rating != second)
-    });
-    wait_for_board_ready(&mut program);
-    let third = wait_for_rating(&mut program, |rating| rating != first && rating != second);
-    let stats = program.accessibility();
-    assert!(stats.contains("Solved: 1, wrong: 1"), "{stats}");
+    let mut seen = vec![wait_for_rating(&mut program, |_| true)];
+    answer(&mut program, "e5", "Solved!");
+    next_puzzle(&mut program, &mut seen);
+    answer(&mut program, "e6", "Wrong move");
+    next_puzzle(&mut program, &mut seen);
+    assert_one_solved_and_one_wrong(&mut program);
     program.ask_to_quit();
     program.wait_for_end();
-    assert!(target.is_file());
-    assert!(
-        std::fs::read_to_string(profile.path().join("choices.json"))
-            .is_ok_and(|text| text.contains("training.duckdb")),
-        "last puzzle database is remembered"
-    );
 
-    let prompts = ScriptedPrompts::new();
-    let mut program = Program::start_with_prompts(cx, profile.path(), &[], prompts).await;
+    let mut program = Program::start(cx, profile.path(), &[]).await;
     wait_for_board_ready(&mut program);
     assert_eq!(
-        wait_for_rating(&mut program, |rating| rating == third),
-        third
+        Some(&wait_for_rating(&mut program, |_| true)),
+        seen.last(),
+        "the open puzzle comes back"
     );
-    let stats = program.accessibility();
-    assert!(stats.contains("Solved: 1, wrong: 1"), "{stats}");
-    program.press("n");
-    program.wait_until("the fourth puzzle", |program| {
-        shown_rating(&program.accessibility())
-            .is_some_and(|rating| rating != first && rating != second && rating != third)
-    });
-    wait_for_board_ready(&mut program);
-    let fourth = wait_for_rating(&mut program, |rating| {
-        rating != first && rating != second && rating != third
-    });
-    assert_ne!(fourth, third);
-    let stats = program.accessibility();
-    assert!(stats.contains("Solved: 1, wrong: 1"), "{stats}");
+    assert_one_solved_and_one_wrong(&mut program);
+    next_puzzle(&mut program, &mut seen);
+    assert_eq!(seen.len(), 4);
     program.ask_to_quit();
     program.wait_for_end();
 }

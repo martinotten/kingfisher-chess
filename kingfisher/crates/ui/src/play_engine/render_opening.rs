@@ -62,6 +62,13 @@ impl PlayEngineView {
     }
 }
 
+fn opening_option_label(suggestion: &OpeningSuggestion) -> String {
+    match suggestion.eco {
+        Some(eco) => format!("{eco} {}", suggestion.name),
+        None => suggestion.name.to_owned(),
+    }
+}
+
 fn opening_option(
     index: usize,
     suggestion: &OpeningSuggestion,
@@ -69,7 +76,7 @@ fn opening_option(
     cx: &mut Context<PlayEngineView>,
 ) -> Stateful<Div> {
     let theme = Theme::current(cx);
-    let name = SharedString::from(format!("{} {}", suggestion.eco, suggestion.name));
+    let name = SharedString::from(opening_option_label(suggestion));
     let debug_id = format!("play-opening-option-{index}");
     div()
         .id(SharedString::from(debug_id.clone()))

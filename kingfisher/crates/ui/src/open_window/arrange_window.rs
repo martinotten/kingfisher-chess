@@ -86,6 +86,7 @@ impl Workspace {
             }
         }
         self.sync_activity_visibility(cx);
+        self.refresh_explorer(cx);
         cx.notify();
     }
 
@@ -93,14 +94,11 @@ impl Workspace {
         let visible = (self.pages.page() == super::Page::Board)
             .then_some(self.tabs.active())
             .flatten();
-        let ids: Vec<TabId> = self.activities.keys().copied().collect();
-        for id in ids {
-            if let Some(activity) = self.activities.get_mut(&id) {
-                if Some(id) == visible {
-                    activity.shown(cx);
-                } else {
-                    activity.hidden(cx);
-                }
+        for (id, activity) in &mut self.activities {
+            if Some(*id) == visible {
+                activity.shown(cx);
+            } else {
+                activity.hidden(cx);
             }
         }
     }
@@ -148,6 +146,10 @@ impl Workspace {
                 defer_edit_event(event_weak.clone(), tab_id, event, cx);
             });
             view
+        });
+        let explorer = self.ensure_explorer_runtime(tab_id, cx);
+        view.update(cx, |view, cx| {
+            view.set_explorer_panel(explorer.into(), cx);
         });
         self.active.view = Some((tab_id, view));
     }
@@ -200,6 +202,9 @@ impl Workspace {
     ) {
         match event {
             EditGameEvent::PositionChanged => self.on_position_changed(tab_id, cx),
+            EditGameEvent::PanelChanged(panel) => {
+                self.on_game_panel_changed(tab_id, panel, cx);
+            }
             EditGameEvent::ContentChanged => {
                 if self.tabs.active() == Some(tab_id) {
                     self.refresh_analysis_at_active(cx);
@@ -243,51 +248,22 @@ impl Workspace {
         }
     }
 
-    fn defer_focus_activity(&self, tab_id: TabId, cx: &mut Context<Self>) {
-        let Some(handle) = self
-            .window_handle
-            .and_then(|handle| handle.downcast::<Workspace>())
-        else {
-            return;
-        };
-        cx.defer(move |cx| {
-            drop(handle.update(cx, |workspace, window, cx| {
-                workspace.focus_activity_in_window(tab_id, window, cx);
-            }));
-        });
-    }
-
-    fn focus_activity_in_window(
-        &mut self,
-        tab_id: TabId,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(activity) = self.activities.get(&tab_id) {
-            activity.focus(window, cx);
-        }
-    }
-
     pub(super) fn focus_active(&mut self, cx: &mut Context<Self>) {
         let Some(handle) = self.window_handle else {
             return;
         };
-        let active_activity = self
-            .tabs
-            .active()
-            .filter(|tab_id| self.activities.contains_key(tab_id));
-        if let Some(tab_id) = active_activity {
-            self.defer_focus_activity(tab_id, cx);
-            return;
-        }
         let focus = if self.decision_dialog.read(cx).is_visible() {
             self.decision_dialog.read(cx).focus_handle(cx)
         } else if let Some(chooser) = &self.chooser {
             chooser.view.read(cx).focus_handle(cx)
         } else if self.pages.page() == super::Page::Files {
             self.browse_view.read(cx).focus_handle(cx)
+        } else if self.pages.page() == super::Page::Databases {
+            self.databases.focus(cx)
         } else if self.pages.page() == super::Page::Engines {
             self.install_view.read(cx).focus_handle(cx)
+        } else if let Some(activity) = self.tabs.active().and_then(|id| self.activities.get(&id)) {
+            activity.focus_handle(cx)
         } else if let Some((_, view)) = &self.active.view {
             view.read(cx).focus_handle(cx)
         } else {
@@ -312,6 +288,7 @@ impl Workspace {
         let id = self
             .tabs
             .open(TabContent::game(EditedGame::from_opened(opened)));
+        self.show_tabs(cx);
         self.show_loaded_game(id, cx);
         self.start_check_tab(id, cx);
         id

@@ -41,6 +41,7 @@ use crate::translate_text::{Language, tr};
 pub use self::build_commands::{Command, CommandId, command_key, command_name};
 pub use self::connect_puzzles::{PuzzleAccess, PuzzleUpdate, SolvePuzzlesEvent};
 pub use self::schedule_timers::OPPONENT_ANIMATION_MS;
+pub(crate) use self::translate_problems::solve_problem;
 
 type EventHandler = Rc<dyn Fn(SolvePuzzlesEvent, &mut App)>;
 

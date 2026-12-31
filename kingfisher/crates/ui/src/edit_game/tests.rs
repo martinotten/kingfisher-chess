@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     Context, Entity, FocusHandle, Focusable, IntoElement, Modifiers, MouseButton, Render,
@@ -632,11 +633,13 @@ async fn selected_row_stays_fully_visible_when_comment_editor_opens(cx: &mut Tes
 struct KeyClaimLine {
     focus: FocusHandle,
     keys: Rc<RefCell<Vec<String>>>,
+    context: &'static str,
 }
 
 impl KeyClaimLine {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(context: &'static str, cx: &mut Context<Self>) -> Self {
         Self {
+            context,
             focus: cx.focus_handle().tab_stop(true).tab_index(0),
             keys: Rc::new(RefCell::new(Vec::new())),
         }
@@ -654,7 +657,7 @@ impl Render for KeyClaimLine {
         gpui::div()
             .id("key-claim-line")
             .track_focus(&self.focus)
-            .key_context("analysis_line")
+            .key_context(self.context)
             .on_key_down(cx.listener(|line, event: &gpui::KeyDownEvent, _, _| {
                 line.keys.borrow_mut().push(event.keystroke.key.clone());
             }))
@@ -666,7 +669,7 @@ impl Render for KeyClaimLine {
 async fn analysis_line_context_keeps_arrows_from_the_game_view(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, GAME);
     let stub = fixture.view.update(visual, |view, cx| {
-        let stub = cx.new(KeyClaimLine::new);
+        let stub = cx.new(|cx| KeyClaimLine::new("analysis_line", cx));
         view.set_analysis_panel(stub.clone().into(), cx);
         stub
     });
@@ -682,6 +685,27 @@ async fn analysis_line_context_keeps_arrows_from_the_game_view(cx: &mut TestAppC
 }
 
 #[gpui::test]
+async fn the_explorer_list_keeps_its_keys_from_the_game_view(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let stub = fixture.view.update(visual, |view, cx| {
+        let stub = cx.new(|cx| KeyClaimLine::new("explorer_moves", cx));
+        view.set_explorer_panel(stub.clone().into(), cx);
+        view.show_panel(super::GamePanel::Explorer, cx);
+        stub
+    });
+    draw(visual);
+    let handle = stub.read_with(visual, |line, cx| line.focus_handle(cx));
+    visual.update(|window, cx| window.focus(&handle, cx));
+    let before = fixture.game.borrow().selected();
+    visual.simulate_keystrokes("down up end home");
+    assert_eq!(fixture.game.borrow().selected(), before);
+    let keys = stub.read_with(visual, |line, _| line.keys.borrow().clone());
+    assert_eq!(keys, ["down", "up", "end", "home"]);
+    visual.simulate_keystrokes("right");
+    assert_ne!(fixture.game.borrow().selected(), before);
+}
+
+#[gpui::test]
 async fn initially_selected_move_is_fully_visible(cx: &mut TestAppContext) {
     let mut game = long_null_game(120);
     game.go_to_path(&vec![0; 80]);
@@ -694,6 +718,24 @@ async fn initially_selected_move_is_fully_visible(cx: &mut TestAppContext) {
     let row = row_of_node(&fixture, visual, selected);
     let row_id = leak_id(format!("edit-notation-row-{row}"));
     assert_row_inside_list(visual, row_id, "initial selected row");
+}
+
+#[gpui::test]
+async fn jumping_to_either_end_shows_the_selected_move(cx: &mut TestAppContext) {
+    let (fixture, visual) = open_edited(cx, long_null_game(300));
+    for key in ["end", "home", "right", "end"] {
+        visual.simulate_keystrokes(key);
+        for _ in 0..3 {
+            visual.run_until_parked();
+            draw(visual);
+        }
+        let selected = fixture.game.borrow().selected();
+        if key != "home" {
+            let row = row_of_node(&fixture, visual, selected);
+            let row_id = leak_id(format!("edit-notation-row-{row}"));
+            assert_row_inside_list(visual, row_id, key);
+        }
+    }
 }
 
 fn cyclic_game(fullmoves: usize) -> String {
@@ -1819,6 +1861,24 @@ async fn outside_cursor_letters_are_ignored_and_commands_run(cx: &mut TestAppCon
     assert_eq!(fixture.game.borrow().orientation(), Orientation::Black);
 }
 
+#[gpui::test]
+async fn the_keys_of_the_game_work_beside_the_explorer(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.simulate_keystrokes("b right");
+    assert!(visual.debug_bounds("edit-explorer-panel").is_some());
+    let selected = fixture.game.borrow().selected();
+    assert_ne!(selected, fixture.game.borrow().tree().root());
+    // The move list is hidden, so the edit has nothing to scroll.
+    visual.simulate_keystrokes("4");
+    assert!(glyph_present(&fixture, selected, 6));
+    assert!(visual.debug_bounds("edit-explorer-panel").is_some());
+    visual.simulate_keystrokes("d");
+    assert!(visual.debug_bounds("edit-comment-editor").is_some());
+    visual.simulate_keystrokes("escape b shift-f10");
+    assert!(visual.debug_bounds("edit-notation-panel").is_some());
+    assert!(visual.debug_bounds("edit-context-menu").is_some());
+}
+
 fn command_enabled(fixture: &Fixture, visual: &mut VisualTestContext, id: CommandId) -> bool {
     fixture
         .view
@@ -2163,6 +2223,76 @@ async fn modified_enter_does_not_activate_an_open_context_menu(cx: &mut TestAppC
 }
 
 #[gpui::test]
+async fn move_panel_tab_shows_key_only_in_tooltip_and_description(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    draw(visual);
+    let tab = visual
+        .debug_bounds("game-panel-tab-moves")
+        .expect("moves panel tab");
+    let tree = a11y_tree(visual);
+    let nodes = tree
+        .get("nodes")
+        .and_then(serde_json::Value::as_object)
+        .expect("nodes");
+    let tab_node = nodes
+        .values()
+        .find_map(|node| {
+            let aria = node.get("aria")?;
+            (aria.get("label").and_then(serde_json::Value::as_str) == Some("Moves")).then_some(aria)
+        })
+        .expect("moves tab accessible node");
+    assert_eq!(
+        tab_node
+            .get("description")
+            .and_then(serde_json::Value::as_str),
+        Some("a")
+    );
+    assert!(!tree.to_string().contains("Moves a"), "{tree}");
+    visual.simulate_mouse_move(tab.center(), None, Modifiers::none());
+    visual.executor().advance_clock(Duration::from_millis(600));
+    visual.run_until_parked();
+    draw(visual);
+    assert!(
+        visual.debug_bounds("text-tooltip").is_some(),
+        "panel tab shows its key in a tooltip"
+    );
+    let hovered = a11y_tree(visual);
+    assert!(hovered.to_string().contains("Moves"), "{hovered}");
+    let _ = fixture;
+}
+
+#[gpui::test]
+async fn move_list_aligns_number_white_and_black_columns(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. e4 e5 2. Nf3 Nc6 *");
+    draw(visual);
+    let e4 = node_named(&fixture.game.borrow(), "e4");
+    let e5 = node_named(&fixture.game.borrow(), "e5");
+    let nf3 = node_named(&fixture.game.borrow(), "Nf3");
+    let nc6 = node_named(&fixture.game.borrow(), "Nc6");
+    let bounds = |visual: &mut VisualTestContext, id: String| {
+        visual
+            .debug_bounds(leak_id(id))
+            .expect("move column bounds")
+    };
+    let number0 = bounds(visual, format!("edit-move-number-{e4}"));
+    let number1 = bounds(visual, format!("edit-move-number-{nf3}"));
+    let white0 = bounds(visual, format!("edit-move-{e4}"));
+    let white1 = bounds(visual, format!("edit-move-{nf3}"));
+    let black0 = bounds(visual, format!("edit-move-{e5}"));
+    let black1 = bounds(visual, format!("edit-move-{nc6}"));
+    assert_eq!(number0.origin.x, number1.origin.x);
+    assert_eq!(white0.origin.x, white1.origin.x);
+    assert_eq!(black0.origin.x, black1.origin.x);
+    assert!(
+        f32::from(black0.origin.x) >= f32::from(white0.origin.x) + 80.0,
+        "black column starts after the white column"
+    );
+    let row = row_of_node(&fixture, visual, e4);
+    let row_bounds = bounds(visual, format!("edit-notation-row-{row}"));
+    assert_eq!(f32::from(row_bounds.size.height), 28.0);
+}
+
+#[gpui::test]
 async fn selected_move_cell_is_the_only_selected_move_button(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, "1. e4 e5 *");
     let e4 = node_named(&fixture.game.borrow(), "e4");
@@ -2490,4 +2620,37 @@ async fn missing_opening_keeps_the_move_list_in_the_same_place(cx: &mut TestAppC
         .expect("empty opening slot");
     assert_eq!(list_with_opening, list_without_opening);
     assert_eq!(slot_with_opening, slot_without_opening);
+}
+
+#[gpui::test]
+async fn starting_position_shows_no_opening_text_and_keeps_row_height(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. e4 e5 2. Nf3 Nc6 3. Bc4 *");
+    draw(visual);
+    assert!(visual.debug_bounds("edit-notation-opening").is_some());
+    assert!(visual.debug_bounds("edit-opening-text").is_none());
+    let empty_tree = a11y_tree(visual).to_string();
+    assert!(!empty_tree.contains("Extra"), "{empty_tree}");
+    assert!(!empty_tree.contains("Starting Position"), "{empty_tree}");
+    let empty_slot = visual
+        .debug_bounds("edit-notation-opening")
+        .expect("empty opening slot");
+    let empty_list = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("list at start");
+    reload_path(&fixture, visual, &[0, 0, 0, 0, 0]);
+    draw(visual);
+    let text = visual
+        .debug_bounds("edit-opening-text")
+        .expect("named opening text");
+    let filled_slot = visual
+        .debug_bounds("edit-notation-opening")
+        .expect("named opening slot");
+    let filled_list = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("list with opening");
+    assert_eq!(empty_slot.size.height, filled_slot.size.height);
+    assert_eq!(empty_slot.origin.y, filled_slot.origin.y);
+    assert_eq!(empty_list.origin.y, filled_list.origin.y);
+    assert!(text.origin.x >= filled_slot.origin.x);
+    let _ = fixture;
 }

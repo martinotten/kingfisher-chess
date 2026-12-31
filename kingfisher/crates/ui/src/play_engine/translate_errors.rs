@@ -319,10 +319,6 @@ fn other_play_error_problem(language: Language, error: &PlayError) -> Problem {
             tr!(language, "play.error.no_engine_failure"),
             tr!(language, "play.error.action.continue"),
         ),
-        PlayError::StaleBackground { .. } => (
-            tr!(language, "play.error.stale"),
-            tr!(language, "play.error.action.continue"),
-        ),
         _ => return draw_or_takeback_problem(language, error),
     };
     fixed(message, action)

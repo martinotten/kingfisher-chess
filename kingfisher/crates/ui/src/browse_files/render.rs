@@ -46,7 +46,7 @@ impl BrowseFilesView {
             ToolbarAction::Remove => (
                 "files-delete",
                 tr!(language, "files.action.remove"),
-                ButtonKind::Danger,
+                ButtonKind::DangerQuiet,
                 self.selected_row().is_some(),
             ),
         };

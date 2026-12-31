@@ -102,7 +102,7 @@ pub fn open_atomic(path: &Path, expected: Expected) -> Result<StreamingAtomicFil
     let target = resolve_target(path)?;
     let original_permissions = inspect_target(&target, &expected)?;
     let parent = parent_directory(&target);
-    let (temp_path, file) = create_temp(parent, &target)?;
+    let (temp_path, file) = create_temp(parent)?;
     let temp = RemovedOnDrop(temp_path);
     if let Some(permissions) = original_permissions {
         file.set_permissions(permissions)?;
@@ -187,7 +187,7 @@ fn write_atomically_internal(
     let original_permissions = inspect_target(&target, expected)?;
     interrupt(Step::Inspected)?;
     let parent = parent_directory(&target);
-    let (temp_path, mut file) = create_temp(parent, &target)?;
+    let (temp_path, mut file) = create_temp(parent)?;
     let temp = RemovedOnDrop(temp_path);
     interrupt(Step::TempCreated)?;
     // First the permissions, so that the content of a private file is never readable by others.
@@ -275,14 +275,11 @@ fn inspect_existing(
     Ok(Some(permissions))
 }
 
-fn create_temp(parent: &Path, target: &Path) -> io::Result<(PathBuf, File)> {
-    let base = target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("file");
+/// The name does not repeat the target's, which may already be as long as allowed.
+fn create_temp(parent: &Path) -> io::Result<(PathBuf, File)> {
     for _ in 0..MAX_TEMP_ATTEMPTS {
         let count = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let name = format!(".{base}.{}.{count}.tmp", std::process::id());
+        let name = format!(".saving.{}.{count}.tmp", std::process::id());
         let path = parent.join(name);
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(file) => return Ok((path, file)),

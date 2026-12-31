@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Task, WeakEntity};
 use kingfisher_app::browse_files::FilesSession;
+use kingfisher_app::install_engine::{InstallEngineFlow, InstalledEngines};
 use kingfisher_app::remember_window::WindowPlacement;
 use kingfisher_app::restore_session::WriteSession;
 
@@ -66,14 +67,15 @@ impl Workspace {
         let decision_dialog = cx.new(DecisionDialogView::new);
         let browse_view = cx.new(crate::browse_files::BrowseFilesView::new);
         let install_view = cx.new(crate::install_engine::InstallEngineView::new);
+        let databases = super::show_databases::DatabasePage::new(
+            &services.databases,
+            services.workspace.choices.as_ref(),
+            &cx.weak_entity(),
+            cx,
+        );
         let launch_paths = services.workspace.launch.paths.clone();
         let launch_errors = launch_error_texts(&services);
-        let startup_problems = services.workspace.startup_problems.clone();
-        let files = FilesSession::new(
-            Arc::clone(&services.files.shelf),
-            services.files.root.clone(),
-            services.files.root.clone(),
-        );
+        let files = files_session(&services);
         let mut workspace = Self {
             services,
             tabs: kingfisher_app::arrange_tabs::Tabs::new(),
@@ -82,12 +84,11 @@ impl Workspace {
             tab_bar,
             decision_dialog,
             browse_view,
+            databases,
             install_view,
             pages: kingfisher_app::arrange_tabs::Pages::new(),
             files,
-            install_flow: kingfisher_app::install_engine::InstallEngineFlow::new(
-                kingfisher_app::install_engine::InstalledEngines::default(),
-            ),
+            install_flow: InstallEngineFlow::new(InstalledEngines::default()),
             chooser: None,
             dialogs: Dialogs::new(),
             active: ActivePanel::new(),
@@ -104,21 +105,18 @@ impl Workspace {
             window_placement: None,
             _window_bounds_subscription: None,
             _window_activation_subscription: None,
+            _focus_lost_subscription: None,
             problems: std::collections::VecDeque::new(),
             timer_task: Task::ready(()),
         };
-        workspace.finish_new(cx, &launch_errors, &startup_problems);
+        workspace.finish_new(cx, &launch_errors);
         workspace
     }
 
-    fn finish_new(
-        &mut self,
-        cx: &mut Context<Self>,
-        launch_errors: &[String],
-        startup_problems: &[super::StartupProblem],
-    ) {
+    fn finish_new(&mut self, cx: &mut Context<Self>, launch_errors: &[String]) {
+        let startup_problems = self.services.workspace.startup_problems.clone();
         self.wire_views(cx);
-        self.report_launch_messages(launch_errors, startup_problems, cx);
+        self.report_launch_messages(launch_errors, &startup_problems, cx);
         self.sync_tabs(cx);
         self.sync_start_page(cx);
         self.start_restore(cx);
@@ -190,6 +188,9 @@ impl Workspace {
                 workspace.window_activation_changed(window, cx)
             }),
         );
+        // A closed dialog takes the focused control with it.
+        self._focus_lost_subscription =
+            Some(cx.on_focus_lost(window, |workspace, _, cx| workspace.focus_active(cx)));
         let root = self.files.root().to_path_buf();
         self.browse_view
             .update(cx, |view, cx| view.set_root(root, cx));
@@ -231,9 +232,7 @@ impl Workspace {
             .activities
             .values()
             .filter_map(|activity| activity.next_deadline(cx));
-        auto.chain(self.session.deadline())
-            .chain(activities)
-            .min()
+        auto.chain(self.session.deadline()).chain(activities).min()
     }
 
     pub(super) fn arm_timer(&mut self, cx: &mut Context<Self>) {
@@ -343,6 +342,15 @@ impl Workspace {
             TabEvent::ReopenClosed => self.reopen_closed_tab(cx),
         }
     }
+}
+
+fn files_session(services: &Services) -> FilesSession {
+    let ports = &services.files;
+    FilesSession::new(
+        Arc::clone(&ports.shelf),
+        ports.root.clone(),
+        ports.root.clone(),
+    )
 }
 
 fn launch_error_texts(services: &Services) -> Vec<String> {

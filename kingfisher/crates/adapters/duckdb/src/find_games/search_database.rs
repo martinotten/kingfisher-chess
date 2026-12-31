@@ -6,7 +6,7 @@ use duckdb::Connection;
 use kingfisher_app::filter_games::FoldMode;
 use kingfisher_app::find_games::FindGamesError;
 
-use crate::open_database::{OpenError, open_read_only_for_search};
+use crate::open_database::{OpenError, ReadOnlyLease, open_read_only_for_search};
 
 /// An opened database, one connection and the snapshot bounds.
 pub(crate) struct SearchDatabase {
@@ -14,6 +14,7 @@ pub(crate) struct SearchDatabase {
     pub(crate) cutoff: u32,
     pub(crate) boundary: u32,
     pub(crate) fold: FoldMode,
+    pub(super) _lease: Option<ReadOnlyLease>,
 }
 
 impl SearchDatabase {
@@ -23,7 +24,7 @@ impl SearchDatabase {
 }
 
 pub(crate) fn open_search(path: &Path) -> Result<SearchDatabase, FindGamesError> {
-    let connection = open_read_only_for_search(path).map_err(open_error(path))?;
+    let (connection, lease) = open_read_only_for_search(path).map_err(open_error(path))?;
     connection
         .execute_batch("SET late_materialization_max_rows = 4096;")
         .map_err(|error| FindGamesError::DatabaseFailed(error.to_string()))?;
@@ -43,6 +44,7 @@ pub(crate) fn open_search(path: &Path) -> Result<SearchDatabase, FindGamesError>
         cutoff,
         boundary,
         fold,
+        _lease: Some(lease),
     })
 }
 

@@ -2,6 +2,7 @@
 
 mod describe_request;
 mod error;
+mod import_state;
 mod port;
 mod report_update;
 
@@ -9,12 +10,13 @@ use std::sync::Arc;
 
 use tokio::runtime::Handle;
 
-use crate::run_jobs::{JobSlot, Updates};
+use crate::run_jobs::{Cancel, JobSlot, Updates};
 
 pub use describe_request::{
     Damage, DamageKind, ImportPhase, ImportProgress, ImportRequest, ImportSummary,
 };
 pub use error::ImportGamesError;
+pub use import_state::ImportGamesState;
 pub use port::{ImportEvent, ImportGamesPort, ImportJob};
 pub use report_update::ImportUpdate;
 
@@ -56,6 +58,25 @@ impl ImportGamesFlow {
             };
             reporter.report(ImportUpdate::Finished(result));
         }))
+    }
+
+    /// Validates and imports synchronously, reporting progress and damage through `on_event`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation or database error.
+    pub fn run(
+        &self,
+        request: &ImportRequest,
+        cancel: &Cancel,
+        on_event: &mut dyn FnMut(ImportEvent),
+    ) -> Result<ImportSummary, ImportGamesError> {
+        validate_request(request)?;
+        self.port.import_games(ImportJob {
+            request,
+            cancel,
+            on_event,
+        })
     }
 
     /// Cancels the running job, if any.

@@ -184,6 +184,7 @@ fn chart_geometry_handles_values_clamping_centres_and_distances() {
     assert_eq!(geometry.x_for_index(2, 5), 56.0);
     assert_eq!(geometry.x_for_index(4, 5), 106.0);
     assert_eq!(geometry.nearest_index(6.0, 5), Some(0));
+    assert_eq!(geometry.nearest_index(36.0, 5), Some(1));
     assert_eq!(geometry.nearest_index(56.0, 5), Some(2));
     assert_eq!(geometry.nearest_index(106.0, 5), Some(4));
     assert_eq!(geometry.nearest_index(-50.0, 5), Some(0));
@@ -362,6 +363,77 @@ fn chart_shapes_handle_single_points_phase_spacing_and_narrow_widths() {
         narrow_shapes
             .iter()
             .all(|shape| !matches!(shape, ChartShape::Dashed { .. }))
+    );
+}
+
+#[test]
+fn phase_markers_use_exact_width_and_gap_boundaries() {
+    let origin = point(px(10.0), px(20.0));
+    let mut scene = ChartScene {
+        samples: (0..11)
+            .map(|_| ChartSample {
+                y: None,
+                quality: None,
+            })
+            .collect(),
+        phases: vec![0, 1],
+        selected: None,
+        hover: None,
+    };
+    // Geometry width 72 gives plot_w == PHASE_MIN_WIDTH (60).
+    let at_min_width = ChartGeometry::new(72.0);
+    assert_eq!(at_min_width.plot_w, 60.0);
+    let at_min = chart_shapes(&scene, at_min_width, origin);
+    assert_eq!(
+        at_min
+            .iter()
+            .filter(|shape| matches!(shape, ChartShape::Dashed { .. }))
+            .count(),
+        1
+    );
+    // Geometry width 76 gives a 64 px plot; count 9 puts phase indices 0
+    // and 1 exactly PHASE_GAP (8 px) apart.
+    let geometry = ChartGeometry::new(76.0);
+    assert_eq!(geometry.plot_w, 64.0);
+    scene.samples.truncate(9);
+    let boundary = chart_shapes(&scene, geometry, origin);
+    let dashed: Vec<_> = boundary
+        .iter()
+        .filter_map(|shape| match shape {
+            ChartShape::Dashed { points, .. } => Some(points.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        dashed.len(),
+        2,
+        "phase markers at exact width and gap boundaries must stay"
+    );
+    assert_eq!(
+        dashed[0],
+        vec![point(px(16.0), px(30.0)), point(px(16.0), px(122.0)),]
+    );
+    assert_eq!(
+        dashed[1],
+        vec![point(px(24.0), px(30.0)), point(px(24.0), px(122.0)),]
+    );
+
+    let narrower = chart_shapes(&scene, ChartGeometry::new(71.9), origin);
+    assert!(
+        narrower
+            .iter()
+            .all(|shape| !matches!(shape, ChartShape::Dashed { .. }))
+    );
+
+    let mut close_gap = scene;
+    close_gap.phases = vec![0, 1];
+    let close = chart_shapes(&close_gap, ChartGeometry::new(75.0), origin);
+    assert_eq!(
+        close
+            .iter()
+            .filter(|shape| matches!(shape, ChartShape::Dashed { .. }))
+            .count(),
+        1
     );
 }
 

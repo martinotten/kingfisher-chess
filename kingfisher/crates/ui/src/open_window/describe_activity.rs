@@ -1,13 +1,14 @@
 //! The generic contract of a tab that hosts a running activity.
 
 use std::fmt;
+use std::path::Path;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use gpui::{AnyView, App, Window};
-use kingfisher_app::edit_game::{EditedGame, Orientation};
+use gpui::{AnyView, App, FocusHandle};
+use kingfisher_app::edit_game::EditedGame;
+use kingfisher_app::restore_session::ActivityGame;
 use kingfisher_app::run_engine::EngineBinary;
-use kingfisher_domain::game_tree::GameTree;
 
 /// Why closing an activity tab needs a question first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,14 +64,17 @@ pub trait TabActivity {
     /// The view drawn for this activity.
     fn view(&self) -> AnyView;
 
-    /// Gives keyboard focus to the activity view.
-    fn focus(&self, window: &mut Window, cx: &mut App);
+    /// Where keyboard input goes while the tab is shown.
+    fn focus_handle(&self, cx: &App) -> FocusHandle;
 
     /// Reloads the view when the tab becomes visible again.
     fn shown(&mut self, cx: &mut App);
 
     /// Stops visible work when another tab or page replaces this one.
     fn hidden(&mut self, _cx: &mut App) {}
+
+    /// Reads the activity's state into its view again.
+    fn reload(&mut self, _cx: &mut App) {}
 
     /// Serves the activity's next deadline while the tab may be hidden.
     fn tick(&mut self, _cx: &mut App) {}
@@ -95,13 +99,15 @@ pub trait TabActivity {
     fn end_closing(&mut self, cx: &mut App) -> Closing;
 
     /// The unfinished or unsaved game to keep in the session file.
-    fn unfinished_game(&self, cx: &App) -> Option<GameTree>;
+    fn unfinished_game(&self, cx: &App) -> Option<ActivityGame>;
 
-    /// Board orientation stored with the game in the session file.
-    fn orientation(&self, cx: &App) -> Orientation;
+    /// Whether the left bar comes back to this tab instead of opening another one.
+    fn is_reusable(&self, cx: &App) -> bool;
 
-    /// Whether this activity shows an idle setup without a running job.
-    fn is_idle(&self, cx: &App) -> bool;
+    /// Whether this activity writes results that belong to the file `path`.
+    fn uses_file(&self, _path: &Path) -> bool {
+        false
+    }
 
     /// Tells the activity that the installed engines changed.
     fn engines_changed(&mut self, engines: &[EngineListing], cx: &mut App);

@@ -185,7 +185,7 @@ fn build_tabs(
 fn title_for(tab: &RestoredTab) -> TabTitle {
     match tab {
         RestoredTab::Start => TabTitle::Start,
-        RestoredTab::Pending(pending) => TabTitle::for_origin(&pending.origin),
+        RestoredTab::Pending(pending) => pending.title(),
         RestoredTab::Activity(kind) => TabTitle::Activity(*kind),
     }
 }

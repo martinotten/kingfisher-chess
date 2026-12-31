@@ -132,6 +132,8 @@ fn move_number_cell(debug_id: String, text: String, theme: Theme) -> Stateful<Di
     div()
         .id(SharedString::from(debug_id))
         .debug_selector(move || debug)
+        .role(Role::Label)
+        .aria_label(text.clone())
         .flex_none()
         .w(px(34.0))
         .text_size(px(theme.text.xs))

@@ -1,6 +1,10 @@
 //! Tests for setup screen.
 
 use super::*;
+use gpui::{
+    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+    Window, div,
+};
 
 #[gpui::test]
 async fn setup_shows_fields_explains_errors_and_keeps_start_pressable(cx: &mut TestAppContext) {
@@ -1121,7 +1125,7 @@ async fn opening_option_shows_eco_and_name(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
     fixture.view.update(visual, |view, cx| {
         view.opening.results = vec![kingfisher_domain::name_opening::OpeningSuggestion {
-            eco: "X00",
+            eco: Some("X00"),
             name: "Custom Opening",
             position: shakmaty::Setup::default(),
         }];
@@ -1131,4 +1135,234 @@ async fn opening_option_shows_eco_and_name(cx: &mut TestAppContext) {
     });
     draw(visual);
     assert_contains(&a11y(visual), &["X00 Custom Opening"]);
+}
+
+#[gpui::test]
+async fn setup_layout_switches_at_960_width_exactly(cx: &mut TestAppContext) {
+    for (width, wide) in [(959.0, false), (960.0, true), (961.0, true)] {
+        let (_fixture, visual) = open(
+            cx,
+            Some(default_setup()),
+            OpenOptions {
+                dark: false,
+                width,
+                height: 1200.0,
+            },
+        );
+        draw(visual);
+        let body = bounds(visual, "play-setup-body");
+        let sides = bounds(visual, "play-sides");
+        let start = bounds(visual, "play-section-play-start-position");
+        if wide {
+            assert!(
+                f32::from(start.origin.x - sides.origin.x) > 1.0,
+                "width {width} should place the right column beside the left"
+            );
+            assert!(
+                (f32::from(start.origin.y) - f32::from(sides.origin.y)).abs() < 1.0,
+                "width {width} should align the columns at the top"
+            );
+            assert!(
+                f32::from(start.size.width) < f32::from(body.size.width),
+                "width {width} should share the row with the left column"
+            );
+        } else {
+            assert!(
+                (f32::from(start.origin.x) - f32::from(sides.origin.x)).abs() < 1.0,
+                "width {width} should stack the right column below"
+            );
+            assert!(
+                f32::from(start.origin.y - sides.origin.y) > 1.0,
+                "width {width} should move the right column below the left"
+            );
+            assert!(
+                (f32::from(start.size.width) - f32::from(body.size.width)).abs() < 1.0,
+                "width {width} should make the right column full width"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+async fn opening_search_arrows_start_from_nothing_and_wrap_at_both_ends(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    type_into(visual, "play-opening-wrap", "sicilian");
+    let last = fixture.view.read_with(visual, |view, _| {
+        assert!(view.opening.results.len() > 1);
+        assert_eq!(view.opening.selected, None);
+        view.opening.results.len() - 1
+    });
+    assert_eq!(aria_selected(visual, "play-opening-option-0"), Some(false));
+    visual.simulate_keystrokes("up");
+    draw(visual);
+    assert_eq!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.opening.selected),
+        Some(last)
+    );
+    assert_eq!(
+        aria_selected(visual, &format!("play-opening-option-{last}")),
+        Some(true)
+    );
+    assert_eq!(aria_selected(visual, "play-opening-option-0"), Some(false));
+    visual.simulate_keystrokes("down");
+    draw(visual);
+    assert_eq!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.opening.selected),
+        Some(0)
+    );
+    assert_eq!(aria_selected(visual, "play-opening-option-0"), Some(true));
+    for (key, expected) in [("down", 1), ("down", 2), ("up", 1), ("up", 0)] {
+        visual.simulate_keystrokes(key);
+        draw(visual);
+        assert_eq!(
+            fixture
+                .view
+                .read_with(visual, |view, _| view.opening.selected),
+            Some(expected),
+            "{key}"
+        );
+    }
+    visual.simulate_keystrokes("up");
+    draw(visual);
+    assert_eq!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.opening.selected),
+        Some(last)
+    );
+    visual.simulate_keystrokes("down");
+    draw(visual);
+    assert_eq!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.opening.selected),
+        Some(0)
+    );
+    type_into(visual, "play-opening-wrap", "sicilian");
+    fixture
+        .view
+        .read_with(visual, |view, _| assert_eq!(view.opening.selected, None));
+    visual.simulate_keystrokes("down");
+    draw(visual);
+    assert_eq!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.opening.selected),
+        Some(0)
+    );
+}
+
+#[gpui::test]
+async fn opening_search_typing_after_escape_reopens_suggestions(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    type_into(visual, "play-opening-wrap", "sicilian");
+    assert!(visual.debug_bounds("play-opening-options").is_some());
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    assert!(visual.debug_bounds("play-opening-options").is_none());
+    visual.simulate_input(" defense");
+    draw(visual);
+    fixture.view.read_with(visual, |view, cx| {
+        assert_eq!(view.opening.input.read(cx).text(), "sicilian defense");
+        assert!(view.opening.open);
+        assert_eq!(view.opening.selected, None);
+    });
+    assert!(visual.debug_bounds("play-opening-options").is_some());
+}
+
+struct PlayParent {
+    view: Entity<PlayEngineView>,
+    log: Rc<RefCell<Vec<String>>>,
+}
+
+impl Render for PlayParent {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let log = Rc::clone(&self.log);
+        div()
+            .id("play-parent")
+            .size_full()
+            .on_key_down(cx.listener(move |_, event: &gpui::KeyDownEvent, _, _| {
+                log.borrow_mut().push(event.keystroke.key.clone());
+            }))
+            .child(self.view.clone())
+    }
+}
+
+#[gpui::test]
+async fn escape_with_closed_opening_list_reaches_the_parent(cx: &mut TestAppContext) {
+    install(cx, false);
+    let tab = Rc::new(RefCell::new(TabState::new(Some(default_setup()))));
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let log_handle = Rc::clone(&log);
+    let access = access(Rc::clone(&tab));
+    let (_parent, visual) = cx.add_window_view(move |_, cx| {
+        let view = cx.new(|cx| PlayEngineView::new(access, cx));
+        PlayParent {
+            view,
+            log: log_handle,
+        }
+    });
+    visual.simulate_accessibility_activation();
+    visual.update(|window, _| {
+        window.refresh();
+        window.activate_window();
+    });
+    visual.run_until_parked();
+    draw(visual);
+    visual.simulate_resize(size(px(1280.0), px(820.0)));
+    for _ in 0..4 {
+        draw(visual);
+    }
+    type_into(visual, "play-opening-wrap", "sicilian");
+    log.borrow_mut().clear();
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    assert!(visual.debug_bounds("play-opening-options").is_none());
+    assert!(
+        log.borrow().is_empty(),
+        "open list must consume escape: {:?}",
+        log.borrow()
+    );
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    assert_eq!(log.borrow().as_slice(), ["escape"]);
+}
+
+#[gpui::test]
+async fn opening_keys_are_ignored_while_another_field_has_focus(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    type_into(visual, "play-opening-wrap", "sicilian");
+    type_into(visual, "play-first-name-wrap", "Alice");
+    for key in ["down", "up", "escape", "enter"] {
+        visual.simulate_keystrokes(key);
+        draw(visual);
+        fixture.view.read_with(visual, |view, _| {
+            assert!(view.opening.open, "{key} closed the opening list");
+            assert_eq!(view.opening.selected, None, "{key} moved the selection");
+        });
+    }
+    assert_eq!(setup_form(&fixture).start, StartForm::Standard);
+}
+
+#[gpui::test]
+async fn opening_option_without_eco_shows_only_the_name(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    fixture.view.update(visual, |view, cx| {
+        view.opening.results = vec![kingfisher_domain::name_opening::OpeningSuggestion {
+            eco: None,
+            name: "Starting Position",
+            position: shakmaty::Setup::default(),
+        }];
+        view.opening.open = true;
+        view.opening.selected = None;
+        cx.notify();
+    });
+    draw(visual);
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Starting Position"]);
+    assert!(!tree.contains("Extra"), "{tree}");
 }

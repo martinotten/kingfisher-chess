@@ -75,6 +75,7 @@ pub struct PlayEngineView {
     opening: search_opening::OpeningSearch,
     show_start_summary: bool,
     dialog: Option<ConfirmDialog>,
+    confirm_focus: FocusHandle,
     confirm_cancel_focus: FocusHandle,
     confirm_ok_focus: FocusHandle,
     view_focus: FocusHandle,
@@ -139,6 +140,7 @@ impl PlayEngineView {
             opening,
             show_start_summary: false,
             dialog: None,
+            confirm_focus: cx.focus_handle(),
             confirm_cancel_focus: cx.focus_handle().tab_stop(true).tab_index(0),
             confirm_ok_focus: cx.focus_handle().tab_stop(true).tab_index(0),
             view_focus: cx.focus_handle(),
@@ -270,7 +272,7 @@ impl PlayEngineView {
         }
         self.list_len = row_count;
         if let Some(last) = row_count.checked_sub(1) {
-            self.list_state.scroll_to_reveal_item(last);
+            crate::navigate_rows::reveal_row(&self.list_state, last, px(28.0));
         }
     }
 

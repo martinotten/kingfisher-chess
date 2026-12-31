@@ -282,8 +282,8 @@ fn import_view_reports_choices_progress_mb_cancel_finish_and_errors(cx: &mut Tes
         "{left_gap} vs {right_gap}"
     );
     for (row_id, button_id) in [
-        ("import-picker-true", "import-choose-source"),
-        ("import-picker-false", "import-choose-target"),
+        ("import-picker-source", "import-choose-source"),
+        ("import-picker-target", "import-choose-target"),
     ] {
         let row = visual.debug_bounds(row_id).expect("picker row");
         let button = visual.debug_bounds(button_id).expect("picker button");

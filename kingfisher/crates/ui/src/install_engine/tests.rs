@@ -23,6 +23,13 @@ fn draw(visual: &mut VisualTestContext) {
     visual.run_until_parked();
 }
 
+fn a11y(visual: &mut VisualTestContext) -> String {
+    visual.update(|window, _| window.refresh());
+    visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .unwrap_or_default()
+}
+
 fn described() -> InstalledEngine {
     let mut engines = InstalledEngines::default();
     let description = EngineDescription {
@@ -577,4 +584,80 @@ async fn catalogue_respects_permission_lists_downloads_progress_and_cancel(
         view.read_with(visual, |view, cx| view.name_input.read(cx).text()),
         "Other"
     );
+}
+
+#[gpui::test]
+async fn catalogue_marks_installed_engines_and_switches_load_to_reload(cx: &mut TestAppContext) {
+    let mut initial = state(described(), false);
+    initial.catalogue.entries = vec![entry(0), entry(1)];
+    initial.catalogue.installed = vec![true, false];
+    initial.catalogue.loaded = false;
+    let (view, visual, events) = open_view(cx, initial);
+    draw(visual);
+    let tree = a11y(visual);
+    assert!(tree.contains("Installed"), "{tree}");
+    assert!(tree.contains("Load catalogue"), "{tree}");
+    click(visual, "engine-download-0");
+    assert!(events.lock().expect("events").is_empty());
+    click(visual, "engine-download-1");
+    assert_eq!(
+        events.lock().expect("events").last(),
+        Some(&InstallEngineEvent::Download(1))
+    );
+    view.update(visual, |view, cx| {
+        let mut state = view.state().clone();
+        state.catalogue.loaded = true;
+        view.set_state(state, cx);
+    });
+    draw(visual);
+    let tree = a11y(visual);
+    assert!(tree.contains("Reload"), "{tree}");
+    assert!(!tree.contains("Load catalogue"), "{tree}");
+    let command_name = view.read_with(visual, |view, cx| {
+        view.commands(Language::current(cx))
+            .into_iter()
+            .find(|command| command.id == InstallEngineCommandId::LoadCatalogue)
+            .map(|command| command.name)
+    });
+    assert_eq!(command_name, Some("Reload"));
+    events.lock().expect("events").clear();
+    click(visual, "engine-catalogue-load");
+    assert_eq!(
+        events.lock().expect("events").last(),
+        Some(&InstallEngineEvent::LoadCatalogue)
+    );
+}
+
+#[gpui::test]
+async fn reset_all_is_right_aligned_natural_width_and_hidden_without_options(
+    cx: &mut TestAppContext,
+) {
+    let (view, visual, _events) = open_view(cx, state(configured(), false));
+    draw(visual);
+    let section = visual
+        .debug_bounds("engine-options")
+        .expect("options section");
+    let reset = visual.debug_bounds("engine-reset").expect("reset button");
+    assert!(f32::from(reset.size.width) < f32::from(section.size.width));
+    let reset_right = f32::from(reset.origin.x + reset.size.width);
+    let section_right = f32::from(section.origin.x + section.size.width);
+    assert!(
+        (reset_right - section_right).abs() <= 1.0,
+        "reset right {reset_right} vs section right {section_right}"
+    );
+    assert!(
+        f32::from(reset.origin.x) > f32::from(section.origin.x),
+        "reset should not span the section"
+    );
+
+    let mut installed = InstalledEngines::default();
+    let plain = installed
+        .add(EngineBinary::new("/engines/plain"), "Plain")
+        .expect("plain engine");
+    view.update(visual, |view, cx| {
+        view.set_state(state(plain, false), cx);
+    });
+    draw(visual);
+    assert!(visual.debug_bounds("engine-options-empty").is_some());
+    assert!(visual.debug_bounds("engine-reset").is_none());
 }

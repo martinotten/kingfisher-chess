@@ -4,11 +4,11 @@ use std::path::Path;
 
 use kingfisher_app::arrange_tabs::{ActivityKind, TabTitle};
 
-use super::TabBarItem;
 use crate::translate_text::{Language, tr, tr_args};
 
-pub(super) fn title_label(language: Language, item: &TabBarItem) -> String {
-    match &item.title {
+/// The visible name of a tab.
+pub(crate) fn title_label(language: Language, title: &TabTitle) -> String {
+    match title {
         TabTitle::Start => tr!(language, "tabs.start").to_owned(),
         TabTitle::NewGame => tr!(language, "tabs.new_game").to_owned(),
         TabTitle::Activity(ActivityKind::PlayEngine) => {
@@ -18,7 +18,11 @@ pub(super) fn title_label(language: Language, item: &TabBarItem) -> String {
             tr!(language, "tabs.solve_puzzles").to_owned()
         }
         TabTitle::File { path, index } => file_title(language, path, *index),
-        TabTitle::Database { path, game_id } => database_title(language, path, *game_id),
+        TabTitle::Database {
+            players: Some([white, black]),
+            ..
+        } => format!("{white} – {black}"),
+        TabTitle::Database { path, game_id, .. } => database_title(language, path, *game_id),
     }
 }
 
@@ -39,7 +43,7 @@ fn file_title(language: Language, path: &Path, index: usize) -> String {
 
 fn database_title(language: Language, path: &Path, game_id: u64) -> String {
     let name = path
-        .file_name()
+        .file_stem()
         .and_then(|name| name.to_str())
         .unwrap_or_default()
         .to_owned();
@@ -50,4 +54,70 @@ fn database_title(language: Language, path: &Path, game_id: u64) -> String {
         "name" => name,
         "number" => number
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    #[test]
+    fn title_label_names_every_tab_kind() {
+        assert_eq!(title_label(Language::English, &TabTitle::Start), "Start");
+        assert_eq!(
+            title_label(
+                Language::English,
+                &TabTitle::Activity(ActivityKind::PlayEngine)
+            ),
+            "Engine game"
+        );
+        assert_eq!(
+            title_label(
+                Language::German,
+                &TabTitle::Activity(ActivityKind::PlayEngine)
+            ),
+            "Engine-Partie"
+        );
+        assert_eq!(
+            title_label(Language::German, &TabTitle::NewGame),
+            "Neues Spiel"
+        );
+        assert_eq!(
+            title_label(
+                Language::English,
+                &TabTitle::File {
+                    path: PathBuf::from("/games/a.pgn"),
+                    index: 2
+                }
+            ),
+            "a.pgn · game 3"
+        );
+    }
+
+    #[test]
+    fn database_games_are_named_after_their_players() {
+        assert_eq!(
+            title_label(
+                Language::English,
+                &TabTitle::Database {
+                    path: PathBuf::from("/db/archive.duckdb"),
+                    game_id: 7,
+                    players: None,
+                }
+            ),
+            "archive · game 7"
+        );
+        assert_eq!(
+            title_label(
+                Language::English,
+                &TabTitle::Database {
+                    path: PathBuf::from("/db/archive.duckdb"),
+                    game_id: 7,
+                    players: Some(["Judit".to_owned(), "Garry".to_owned()]),
+                }
+            ),
+            "Judit – Garry"
+        );
+    }
 }

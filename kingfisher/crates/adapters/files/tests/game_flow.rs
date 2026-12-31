@@ -612,9 +612,11 @@ fn auto_save_and_manual_save_of_one_file_are_serialized() {
 }
 
 #[cfg(unix)]
-fn non_utf8_file_name() -> std::ffi::OsString {
+fn non_utf8_name(extension: &str) -> std::ffi::OsString {
     use std::os::unix::ffi::OsStringExt;
-    std::ffi::OsString::from_vec(b"games\xe4.pgn".to_vec())
+    let mut name = b"games\xe4.".to_vec();
+    name.extend_from_slice(extension.as_bytes());
+    std::ffi::OsString::from_vec(name)
 }
 
 #[cfg(unix)]
@@ -623,7 +625,7 @@ fn session_round_trips_a_non_unicode_file_path_without_losing_unsaved_work() {
     let dir = tempdir().unwrap();
     let profile = dir.path().join("profile");
     fs::create_dir(&profile).unwrap();
-    let path = dir.path().join(non_utf8_file_name());
+    let path = dir.path().join(non_utf8_name("pgn"));
     fs::write(&path, b"[Event \"Latin\"]\n\n1. e4 *").unwrap();
     let opened = open_file(&FileGameReader, &path).unwrap();
     let mut dirty = EditedGame::from_opened(opened.open_game(0).unwrap());
@@ -633,10 +635,7 @@ fn session_round_trips_a_non_unicode_file_path_without_losing_unsaved_work() {
     let mut tabs = Tabs::new();
     tabs.clear();
     tabs.open(TabContent::game(dirty));
-    let database_path = dir.path().join({
-        use std::os::unix::ffi::OsStringExt;
-        std::ffi::OsString::from_vec(b"games\xe4.duckdb".to_vec())
-    });
+    let database_path = dir.path().join(non_utf8_name("duckdb"));
     let database_game = EditedGame::from_restored(
         parse_game("1. d4 *").tree,
         GameOrigin::Database(DatabasePlace {
@@ -708,7 +707,7 @@ fn recent_files_round_trip_a_non_unicode_path_through_the_choice_file() {
     let dir = tempdir().unwrap();
     let profile = dir.path().join("profile");
     fs::create_dir(&profile).unwrap();
-    let path = dir.path().join(non_utf8_file_name());
+    let path = dir.path().join(non_utf8_name("pgn"));
     let (store, _) = open(&profile).unwrap();
     let mut recent = RecentFiles::default();
     recent.record(path.clone(), &store).unwrap();

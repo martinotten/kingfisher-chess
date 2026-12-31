@@ -6,6 +6,7 @@ use kingfisher_domain::game_tree::NodeId;
 use super::build_notation_rows::{NotationRow, build_row_index, build_rows};
 use super::render_notation_row::ROW_HEIGHT;
 use super::{EditGameView, PendingScroll};
+use crate::navigate_rows::reveal_row;
 
 impl EditGameView {
     pub(super) fn rebuild_rows(&mut self, keep: Option<Pixels>) -> bool {
@@ -133,7 +134,7 @@ impl EditGameView {
             return;
         };
         if !self.selected_row_visible(row) {
-            self.list_state.scroll_to_reveal_item(row);
+            reveal_row(&self.list_state, row, px(ROW_HEIGHT));
         }
     }
 }

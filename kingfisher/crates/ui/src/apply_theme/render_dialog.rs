@@ -8,6 +8,7 @@ use gpui::{
 };
 
 use super::Theme;
+use super::move_focus::move_focus_inside;
 use super::render_button::Button;
 use super::render_control::focus_ring;
 use crate::translate_text::Language;
@@ -83,59 +84,13 @@ impl Dialog {
         }
     }
 
-    fn focus_first_inside(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.focus_handle, cx);
-        window.focus_next(cx);
-    }
-
-    /// Walks the tab order once. It ends when the focus leaves the dialog or
-    /// comes back to a control it has seen, so a lone dialog cannot loop forever.
-    fn focus_last_inside(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.focus_handle, cx);
-        let mut visited = vec![self.focus_handle.clone()];
-        loop {
-            window.focus_next(cx);
-            let Some(focused) = window.focused(cx) else {
-                break;
-            };
-            if visited.contains(&focused) || !self.focus_handle.contains(&focused, window) {
-                break;
-            }
-            visited.push(focused);
-        }
-        if let Some(last) = visited.last() {
-            window.focus(last, cx);
-        }
-    }
-
-    fn trap_tab(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
-        let shift = event.keystroke.modifiers.shift;
-        if shift {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
-        }
-        if self.focus_handle.contains_focused(window, cx) {
-            return;
-        }
-        if shift {
-            self.focus_last_inside(window, cx);
-        } else {
-            self.focus_first_inside(window, cx);
-        }
-    }
-
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => {
                 cx.stop_propagation();
                 self.close(window, cx);
             }
-            "tab" => {
-                cx.stop_propagation();
-                self.trap_tab(event, window, cx);
-            }
-            _ => {}
+            _ => move_focus_inside(&self.focus_handle, event, window, cx),
         }
     }
 

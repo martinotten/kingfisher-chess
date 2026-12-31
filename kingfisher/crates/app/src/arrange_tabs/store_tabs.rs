@@ -3,6 +3,9 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use kingfisher_domain::game_tree::Tag;
+use kingfisher_domain::parse_pgn::read_tags;
+
 use crate::edit_game::{EditedGame, GameOrigin, Orientation};
 use crate::locate_game::{FilePlace, SavedUpdate, TabIssue};
 
@@ -77,12 +80,14 @@ pub enum TabTitle {
         path: PathBuf,
         /// Identifier of the game in the database.
         game_id: u64,
+        /// White and Black, when the game names both.
+        players: Option<[String; 2]>,
     },
 }
 
 impl TabTitle {
-    /// Derives a language-free title from a game origin.
-    pub fn for_origin(origin: &GameOrigin) -> Self {
+    /// Derives a language-free title from a game's origin and tags.
+    pub(super) fn for_game(origin: &GameOrigin, tags: &[Tag]) -> Self {
         match origin {
             GameOrigin::New => Self::NewGame,
             GameOrigin::File(place) => Self::File {
@@ -92,9 +97,19 @@ impl TabTitle {
             GameOrigin::Database(place) => Self::Database {
                 path: place.path.clone(),
                 game_id: place.game_id,
+                players: players(tags),
             },
         }
     }
+}
+
+fn players(tags: &[Tag]) -> Option<[String; 2]> {
+    let name = |side: &str| {
+        let tag = tags.iter().find(|tag| tag.name == side)?;
+        let name = tag.value.trim();
+        (!name.is_empty() && name != "?").then(|| name.to_owned())
+    };
+    Some([name("White")?, name("Black")?])
 }
 
 /// A restored game that is parsed only when its tab is activated.
@@ -114,6 +129,13 @@ pub struct PendingGame {
     pub select_end: bool,
     /// File problem found during restore or a file check, if any.
     pub issue: Option<TabIssue>,
+}
+
+impl PendingGame {
+    /// The title this game keeps once it is parsed.
+    pub(crate) fn title(&self) -> TabTitle {
+        TabTitle::for_game(&self.origin, &read_tags(&self.pgn))
+    }
 }
 
 /// What a tab shows. Other flows add their own variants over time.
@@ -275,8 +297,8 @@ impl TabContent {
     pub fn title(&self) -> TabTitle {
         match self {
             Self::Start => TabTitle::Start,
-            Self::Game(game) => TabTitle::for_origin(game.origin()),
-            Self::Pending(pending) => TabTitle::for_origin(&pending.origin),
+            Self::Game(game) => TabTitle::for_game(game.origin(), game.tree().tags()),
+            Self::Pending(pending) => TabTitle::for_game(&pending.origin, &read_tags(&pending.pgn)),
             Self::Activity(kind) => TabTitle::Activity(*kind),
         }
     }

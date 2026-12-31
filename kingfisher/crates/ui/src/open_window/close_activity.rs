@@ -31,6 +31,28 @@ impl Workspace {
         true
     }
 
+    /// Starts writing what activities still hold; `false` when nothing is left.
+    pub(super) fn flush_activities(&mut self, cx: &mut Context<Self>) -> bool {
+        let flushes: Vec<_> = self
+            .activities
+            .values_mut()
+            .filter_map(|activity| activity.begin_flush(cx))
+            .collect();
+        if flushes.is_empty() {
+            return false;
+        }
+        self.activity_flushing = true;
+        cx.spawn(async move |weak, cx| {
+            let results = futures_util::future::join_all(flushes).await;
+            let failure = results.into_iter().find_map(Result::err);
+            drop(weak.update(cx, |workspace, cx| {
+                workspace.activity_flush_finished(failure, cx);
+            }));
+        })
+        .detach();
+        true
+    }
+
     fn show_activity_question(&mut self, question: ActivityQuestion, cx: &mut Context<Self>) {
         let language = Language::current(cx);
         let spec = match question.question {

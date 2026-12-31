@@ -1,42 +1,81 @@
-//! The left bar and switching between Board, Files, Engines and Play.
+//! The left bar: one table of its entries with their names, icons and keys.
 
-use gpui::{Context, KeyDownEvent, Role, Stateful, div, prelude::*, px};
-use kingfisher_app::arrange_tabs::{ActivityKind, Page, TabContent};
+use gpui::{Context, KeyDownEvent, Role, SharedString, Stateful, div, prelude::*, px};
+use kingfisher_app::arrange_tabs::{ActivityKind, Page, TabContent, TabId};
 
 use super::Workspace;
-use crate::apply_theme::Theme;
-use crate::translate_text::{Language, tr};
+use crate::apply_theme::{TextTooltip, Theme};
+use crate::translate_text::{Language, shortcut_text, tr};
 
-fn page_title(page: Page, language: Language) -> &'static str {
-    match page {
-        Page::Board => tr!(language, "page.board"),
-        Page::Files => tr!(language, "page.files"),
-        Page::Engines => tr!(language, "page.engines"),
-    }
+/// What an entry of the left bar shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Section {
+    Page(Page),
+    Activity(ActivityKind),
 }
 
-fn page_icon(page: Page) -> &'static str {
-    match page {
-        Page::Board => "♜",
-        Page::Files => "▤",
-        Page::Engines => "⚙",
-    }
+/// One entry of the left bar.
+struct SidebarEntry {
+    section: Section,
+    slug: &'static str,
+    icon: &'static str,
+    /// Letter pressed together with the main modifier and Shift.
+    letter: &'static str,
+    title: fn(Language) -> &'static str,
 }
 
-fn page_key(page: Page) -> &'static str {
-    match page {
-        Page::Board => "Shift+B",
-        Page::Files => "Shift+F",
-        Page::Engines => "Shift+E",
-    }
-}
+/// All entries from top to bottom. The keys are dispatched from here too.
+const SIDEBAR: [SidebarEntry; 6] = [
+    SidebarEntry {
+        section: Section::Page(Page::Board),
+        slug: "board",
+        icon: "♜",
+        letter: "g",
+        title: |language| tr!(language, "page.board"),
+    },
+    SidebarEntry {
+        section: Section::Activity(ActivityKind::PlayEngine),
+        slug: "play",
+        icon: "♟",
+        letter: "p",
+        title: |language| tr!(language, "page.play"),
+    },
+    SidebarEntry {
+        section: Section::Activity(ActivityKind::SolvePuzzles),
+        slug: "puzzles",
+        icon: "♞",
+        letter: "u",
+        title: |language| tr!(language, "page.puzzles"),
+    },
+    SidebarEntry {
+        section: Section::Page(Page::Files),
+        slug: "files",
+        icon: "▤",
+        letter: "f",
+        title: |language| tr!(language, "page.files"),
+    },
+    SidebarEntry {
+        section: Section::Page(Page::Databases),
+        slug: "databases",
+        icon: "▦",
+        letter: "d",
+        title: |language| tr!(language, "page.databases"),
+    },
+    SidebarEntry {
+        section: Section::Page(Page::Engines),
+        slug: "engines",
+        icon: "⚙",
+        letter: "e",
+        title: |language| tr!(language, "page.engines"),
+    },
+];
 
-fn page_debug_id(page: Page) -> &'static str {
-    match page {
-        Page::Board => "sidebar-board",
-        Page::Files => "sidebar-files",
-        Page::Engines => "sidebar-engines",
-    }
+/// The section opened by the main modifier, Shift and `letter`.
+pub(super) fn section_for_letter(letter: &str) -> Option<Section> {
+    SIDEBAR
+        .iter()
+        .find(|entry| entry.letter == letter)
+        .map(|entry| entry.section)
 }
 
 fn sidebar_colour(theme: Theme, active: bool, border: bool) -> gpui::Rgba {
@@ -55,98 +94,21 @@ fn sidebar_text_colour(theme: Theme, active: bool) -> gpui::Rgba {
     }
 }
 
-#[derive(Clone, Copy)]
-enum SidebarPlace {
-    Page(Page),
-    Play,
-    Puzzles,
-}
-
-impl SidebarPlace {
-    fn active(self, workspace: &Workspace) -> bool {
-        match self {
-            Self::Page(page) => workspace.pages.page() == page,
-            Self::Play => {
-                workspace.pages.page() == Page::Board
-                    && workspace.tabs.active_tab().is_some_and(|tab| {
-                        matches!(
-                            tab.content(),
-                            TabContent::Activity(ActivityKind::PlayEngine)
-                        )
-                    })
-            }
-            Self::Puzzles => {
-                workspace.pages.page() == Page::Board
-                    && workspace.tabs.active_tab().is_some_and(|tab| {
-                        matches!(
-                            tab.content(),
-                            TabContent::Activity(ActivityKind::SolvePuzzles)
-                        )
-                    })
-            }
-        }
-    }
-
-    fn title(self, language: Language) -> &'static str {
-        match self {
-            Self::Page(page) => page_title(page, language),
-            Self::Play => tr!(language, "page.play"),
-            Self::Puzzles => tr!(language, "page.puzzles"),
-        }
-    }
-
-    fn icon(self) -> &'static str {
-        match self {
-            Self::Page(page) => page_icon(page),
-            Self::Play => "♟",
-            Self::Puzzles => "♞",
-        }
-    }
-
-    fn key(self) -> &'static str {
-        match self {
-            Self::Page(page) => page_key(page),
-            Self::Play => "Shift+P",
-            Self::Puzzles => "Shift+U",
-        }
-    }
-
-    fn debug_id(self) -> &'static str {
-        match self {
-            Self::Page(page) => page_debug_id(page),
-            Self::Play => "sidebar-play",
-            Self::Puzzles => "sidebar-puzzles",
-        }
-    }
-
-    fn activate(self, workspace: &mut Workspace, cx: &mut Context<Workspace>) {
-        match self {
-            Self::Page(page) => workspace.show_page(page, cx),
-            Self::Play => workspace.show_play_engine(cx),
-            Self::Puzzles => workspace.show_solve_puzzles(cx),
-        }
-    }
-}
-
-fn sidebar_content(icon: &str, title: &str, key: &str, theme: Theme) -> gpui::Div {
+fn sidebar_content(entry: &SidebarEntry, title: &'static str, theme: Theme) -> gpui::Div {
+    let title_id = format!("sidebar-title-{}", entry.slug);
     div()
         .flex()
         .flex_col()
         .items_center()
         .gap(px(2.0))
-        .child(div().text_size(px(theme.text.lg)).child(icon.to_owned()))
+        .child(div().text_size(px(theme.text.md)).child(entry.icon))
         .child(
             div()
+                .id(title_id.clone())
+                .debug_selector(move || title_id)
                 .whitespace_nowrap()
                 .text_size(px(theme.text.xs))
-                .child(title.to_owned()),
-        )
-        .child(
-            div()
-                .whitespace_nowrap()
-                .text_size(px(theme.text.xs))
-                .text_color(theme.palette.muted_text)
-                .child(key.to_owned()),
+                .child(title),
         )
 }
 
@@ -167,12 +129,11 @@ impl Workspace {
             self.focus_active(cx);
             return;
         }
-        if self.pages.page() == Page::Board && page != Page::Board {
-            self.hide_activities(cx);
-        }
         if self.pages.page() == Page::Board {
             self.finish_active_comment(cx);
+            self.hide_activities(cx);
             self.stop_current_analysis();
+            self.hide_explorer();
             if let Some((_, view)) = self.active.view.clone() {
                 view.update(cx, |view, cx| view.clear_analysis(cx));
             }
@@ -185,12 +146,27 @@ impl Workspace {
             Page::Files => {
                 self.refresh_files(cx);
             }
+            Page::Databases => {
+                self.show_databases_page(cx);
+            }
             Page::Engines => {
                 self.sync_install_engine(cx);
             }
         }
         self.focus_active(cx);
         cx.notify();
+    }
+
+    /// Whether the tabs are visible, not another page.
+    pub(super) fn tabs_shown(&self) -> bool {
+        self.pages.page() == Page::Board
+    }
+
+    /// Brings the tabs back when another page covers them.
+    pub(super) fn show_tabs(&mut self, cx: &mut Context<Self>) {
+        if !self.tabs_shown() {
+            self.show_page(Page::Board, cx);
+        }
     }
 
     /// Hides or shows the left bar.
@@ -201,27 +177,72 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Shows a section of the left bar.
+    pub(super) fn show_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        match section {
+            Section::Activity(kind) => self.show_activity(kind, cx),
+            Section::Page(Page::Board) if self.pages.page() == Page::Board => {
+                self.leave_activity_tab(cx);
+            }
+            Section::Page(page) => self.show_page(page, cx),
+        }
+    }
+
+    /// From another page the board comes back as it was left. Chosen while an
+    /// activity is shown, it goes on to the last game or start tab.
+    fn leave_activity_tab(&mut self, cx: &mut Context<Self>) {
+        if self.shown_activity().is_none() {
+            self.focus_active(cx);
+            return;
+        }
+        match self.last_board_tab() {
+            Some(id) => self.activate_tab(id, cx),
+            None => self.new_tab(cx),
+        }
+    }
+
+    fn last_board_tab(&self) -> Option<TabId> {
+        self.tabs
+            .tabs()
+            .iter()
+            .rev()
+            .find(|tab| !matches!(tab.content(), TabContent::Activity(_)))
+            .map(|tab| tab.id())
+    }
+
+    fn shown_activity(&self) -> Option<ActivityKind> {
+        match self.tabs.active_tab()?.content() {
+            TabContent::Activity(kind) => Some(*kind),
+            _ => None,
+        }
+    }
+
+    fn current_section(&self) -> Section {
+        match (self.pages.page(), self.shown_activity()) {
+            (Page::Board, Some(kind)) => Section::Activity(kind),
+            (page, _) => Section::Page(page),
+        }
+    }
+
     fn sidebar_entry(
         &self,
-        place: SidebarPlace,
+        entry: &'static SidebarEntry,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let language = Language::current(cx);
-        let active = place.active(self);
-        let title = place.title(language);
-        let key = crate::translate_text::shortcut_text(
-            language,
-            cx.platform_info().is_mac(),
-            place.key(),
-        );
-        let debug_id = place.debug_id();
-        let aria = format!("{title} ({key})");
+        let section = entry.section;
+        let active = self.current_section() == section;
+        let title = (entry.title)(language);
+        let keys = format!("Shift+{}", entry.letter.to_uppercase());
+        let tip = SharedString::from(shortcut_text(language, cx.platform_info().is_mac(), &keys));
+        let id = format!("sidebar-{}", entry.slug);
         div()
-            .id(debug_id)
-            .debug_selector(move || debug_id.to_owned())
+            .id(id.clone())
+            .debug_selector(move || id)
             .role(Role::Button)
-            .aria_label(aria)
+            .aria_label(title)
+            .aria_description(tip.clone())
             .aria_selected(active)
             .tab_index(0)
             .flex()
@@ -230,7 +251,7 @@ impl Workspace {
             .justify_center()
             .gap(px(2.0))
             .w_full()
-            .min_h(px(56.0))
+            .min_h(px(44.0))
             .px(px(theme.spacing.xs))
             .py(px(theme.spacing.xs))
             .rounded(px(theme.radius.sm))
@@ -241,38 +262,26 @@ impl Workspace {
             .cursor_pointer()
             .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
             .hover(move |style| style.bg(theme.palette.panel_hover))
+            .tooltip(move |_window, cx| cx.new(|_| TextTooltip::new(tip.clone())).into())
             .on_click(cx.listener(move |workspace, _, _, cx| {
-                place.activate(workspace, cx);
+                workspace.show_section(section, cx);
             }))
-            .on_key_down(cx.listener(move |workspace, event, _, cx| match place {
-                SidebarPlace::Page(page) => workspace.sidebar_key(page, event, cx),
-                SidebarPlace::Play => workspace.sidebar_play_key(event, cx),
-                SidebarPlace::Puzzles => workspace.sidebar_puzzles_key(event, cx),
+            .on_key_down(cx.listener(move |workspace, event, _, cx| {
+                workspace.sidebar_key(section, event, cx);
             }))
-            .child(sidebar_content(place.icon(), title, &key, theme))
+            .child(sidebar_content(entry, title, theme))
     }
 
-    fn sidebar_play_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    pub(super) fn sidebar_key(
+        &mut self,
+        section: Section,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) {
         let activation = matches!(event.keystroke.key.as_str(), "enter" | "space")
             && !event.keystroke.modifiers.modified();
         if activation {
-            self.show_play_engine(cx);
-        }
-    }
-
-    pub(super) fn sidebar_puzzles_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let activation = matches!(event.keystroke.key.as_str(), "enter" | "space")
-            && !event.keystroke.modifiers.modified();
-        if activation {
-            self.show_solve_puzzles(cx);
-        }
-    }
-
-    pub(super) fn sidebar_key(&mut self, page: Page, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let activation = matches!(event.keystroke.key.as_str(), "enter" | "space")
-            && !event.keystroke.modifiers.modified();
-        if activation {
-            self.show_page(page, cx);
+            self.show_section(section, cx);
         }
     }
 
@@ -297,12 +306,8 @@ impl Workspace {
             .border_r_1()
             .border_color(theme.palette.border)
             .bg(theme.palette.background);
-        for page in Page::ALL {
-            bar = bar.child(self.sidebar_entry(SidebarPlace::Page(page), theme, cx));
-            if page == Page::Board {
-                bar = bar.child(self.sidebar_entry(SidebarPlace::Play, theme, cx));
-                bar = bar.child(self.sidebar_entry(SidebarPlace::Puzzles, theme, cx));
-            }
+        for entry in &SIDEBAR {
+            bar = bar.child(self.sidebar_entry(entry, theme, cx));
         }
         bar
     }
@@ -327,5 +332,25 @@ mod tests {
         );
         assert_eq!(sidebar_text_colour(theme, true), theme.palette.text);
         assert_eq!(sidebar_text_colour(theme, false), theme.palette.muted_text);
+    }
+
+    #[test]
+    fn every_page_has_one_entry_and_no_letter_or_name_is_used_twice() {
+        for page in Page::ALL {
+            let count = SIDEBAR
+                .iter()
+                .filter(|entry| entry.section == Section::Page(page))
+                .count();
+            assert_eq!(count, 1, "{page:?}");
+        }
+        for (index, entry) in SIDEBAR.iter().enumerate() {
+            for other in &SIDEBAR[index + 1..] {
+                assert_ne!(entry.letter, other.letter);
+                assert_ne!(entry.slug, other.slug);
+            }
+            assert_eq!(section_for_letter(entry.letter), Some(entry.section));
+        }
+        assert_eq!(section_for_letter("b"), None, "hides the bar");
+        assert_eq!(section_for_letter("t"), None, "reopens a tab");
     }
 }

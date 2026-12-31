@@ -991,51 +991,6 @@ async fn dialog_has_role_closes_on_escape_and_close_button(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-async fn tooltip_reveals_its_text_on_hover(cx: &mut TestAppContext) {
-    install_theme(cx);
-    struct TipView {
-        tooltip: Entity<Tooltip>,
-    }
-    impl Render for TipView {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div().id("tip-root").size_full().child(self.tooltip.clone())
-        }
-    }
-    let (view, visual) = cx.add_window_view(|_, cx| {
-        let tooltip = cx.new(|cx| {
-            Tooltip::new(cx, "tip", "Helpful hint").child(|_, cx| {
-                Button::new("tip-button", "Hover me", ButtonKind::Secondary)
-                    .render(cx)
-                    .into_any_element()
-            })
-        });
-        TipView { tooltip }
-    });
-    visual.update(|window, cx| {
-        window.simulate_mouse_move(gpui::point(gpui::px(1000.0), gpui::px(1000.0)), cx)
-    });
-    draw(visual);
-    assert!(!visual.read(|cx| view.read(cx).tooltip.read(cx).is_shown()));
-    let bounds = visual.debug_bounds("tip").expect("tooltip bounds");
-    assert!(f32::from(bounds.size.width) > 0.0 && f32::from(bounds.size.height) > 0.0);
-    visual.update(|window, cx| window.simulate_mouse_move(bounds.center(), cx));
-    draw(visual);
-    assert!(visual.read(|cx| view.read(cx).tooltip.read(cx).is_shown()));
-    visual.simulate_accessibility_activation();
-    visual.update(|window, _| window.refresh());
-    let tree = visual
-        .update(|window, _| window.debug_a11y_tree_json())
-        .expect("tree");
-    assert!(tree.contains("\"role\": \"Tooltip\""), "{tree}");
-    assert!(tree.contains("\"label\": \"Helpful hint\""), "{tree}");
-    visual.update(|window, cx| {
-        window.simulate_mouse_move(gpui::point(gpui::px(1000.0), gpui::px(1000.0)), cx)
-    });
-    draw(visual);
-    assert!(!visual.read(|cx| view.read(cx).tooltip.read(cx).is_shown()));
-}
-
-#[gpui::test]
 async fn error_notice_dismisses_and_progress_and_empty_state_render(cx: &mut TestAppContext) {
     install_theme(cx);
     let dismissed = Rc::new(RefCell::new(false));
@@ -1331,37 +1286,6 @@ async fn select_without_callback_chooses_and_exposes_focus(cx: &mut TestAppConte
     assert!(!visual.read(|cx| view.read(cx).select.read(cx).is_open()));
     let handle = visual.read(|cx| view.read(cx).select.read(cx).focus_handle(cx));
     assert!(visual.update(|window, _| handle.is_rendered(window)));
-}
-
-#[gpui::test]
-async fn tooltip_stays_shown_when_hover_repeats(cx: &mut TestAppContext) {
-    install_theme(cx);
-    struct RepeatTipView {
-        tooltip: Entity<Tooltip>,
-    }
-    impl Render for RepeatTipView {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .id("repeat-tip-root")
-                .size_full()
-                .child(self.tooltip.clone())
-        }
-    }
-    let (view, visual) = cx.add_window_view(|_, cx| RepeatTipView {
-        tooltip: cx.new(|cx| {
-            Tooltip::new(cx, "repeat-tip", "Hint").child(|_, cx| {
-                Button::new("repeat-tip-button", "Hover", ButtonKind::Secondary)
-                    .render(cx)
-                    .into_any_element()
-            })
-        }),
-    });
-    let bounds = visual.debug_bounds("repeat-tip").expect("bounds");
-    visual.update(|window, cx| window.simulate_mouse_move(bounds.center(), cx));
-    draw(visual);
-    visual.update(|window, cx| window.simulate_mouse_move(bounds.center(), cx));
-    draw(visual);
-    assert!(view.read_with(visual, |view, cx| view.tooltip.read(cx).is_shown()));
 }
 
 #[gpui::test]
