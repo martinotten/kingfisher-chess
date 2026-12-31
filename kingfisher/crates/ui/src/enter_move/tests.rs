@@ -1826,3 +1826,49 @@ async fn entering_state_covers_cursor_and_promotion_modes(cx: &mut TestAppContex
             .read(|cx| promoting.view.read(cx).is_entering())
     );
 }
+
+#[gpui::test]
+async fn an_update_without_a_new_position_keeps_a_half_entered_move(cx: &mut TestAppContext) {
+    let mut fixture = view_fixture(cx, start());
+    let update = |fixture: &mut ViewFixture, change: &dyn Fn(&mut BoardState)| {
+        fixture.view.update(&mut fixture.visual, |view, cx| {
+            let mut state = view.state();
+            state.circles = vec![Circle::new(sq("a1"), ShapeColor::Green)];
+            change(&mut state);
+            view.set_state(state, cx);
+        });
+    };
+    let e4 = Intent::Move(expected_uci(&start(), "e2e4"));
+    click_gpui(&mut fixture, "e2");
+    update(&mut fixture, &|_| {});
+    click_gpui(&mut fixture, "e4");
+    assert_eq!(fixture.intents.take(), std::slice::from_ref(&e4), "clicked");
+
+    let from = center_of(&mut fixture, "e2");
+    let to = center_of(&mut fixture, "e4");
+    let (left, none) = (MouseButton::Left, GpuiModifiers::default());
+    fixture.visual.simulate_mouse_down(from, left, none);
+    fixture.visual.simulate_mouse_move(to, Some(left), none);
+    update(&mut fixture, &|_| {});
+    fixture.visual.simulate_mouse_up(to, left, none);
+    assert_eq!(fixture.intents.take(), [e4], "dragged");
+
+    let changes: [&dyn Fn(&mut BoardState); 2] = [&|state| state.position = after_e4(), &|state| {
+        state.read_only = true
+    }];
+    for change in changes {
+        fixture.view.update(&mut fixture.visual, |view, cx| {
+            view.set_state(BoardState::new(&start()), cx);
+        });
+        click_gpui(&mut fixture, "e2");
+        update(&mut fixture, change);
+        let view = fixture.view.clone();
+        let selected = fixture.visual.read(|cx| view.read(cx).machine().selected());
+        assert_eq!(selected, None, "the move cannot be finished any more");
+    }
+}
+
+fn after_e4() -> Chess {
+    let e4 = expected_uci(&start(), "e2e4");
+    shakmaty::Position::play(start(), e4).expect("legal")
+}

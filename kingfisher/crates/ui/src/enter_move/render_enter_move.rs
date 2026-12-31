@@ -82,9 +82,12 @@ impl EnterMoveView {
         self
     }
 
-    /// Sets all board state in one call.
+    /// Sets all board state in one call. A half-entered move survives as long as it can be finished.
     pub fn set_state(&mut self, state: BoardState, cx: &mut Context<Self>) {
-        self.machine.set_position(&state.position);
+        if state.read_only || state.position != *self.machine.position() {
+            self.machine.set_position(&state.position);
+            self.pointer = None;
+        }
         self.machine.set_orientation(state.orientation);
         self.machine.set_allow_premove(state.premove_allowed);
         self.machine.set_read_only(state.read_only);
@@ -92,7 +95,6 @@ impl EnterMoveView {
         self.last_move = state.last_move;
         self.circles = state.circles;
         self.arrows = state.arrows;
-        self.pointer = None;
         cx.notify();
     }
 
