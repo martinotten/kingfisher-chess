@@ -45,10 +45,8 @@ fn list_starts_files_without_metadata_and_fills_each_entry() {
     assert_eq!(state.folder(), Path::new("/tmp"));
     assert!(state.entries().is_empty());
     assert!(state.selected_entry().is_none());
-    assert!(state.is_stale());
     assert!(!state.loading());
     assert!(state.error().is_none());
-    assert_eq!(state.generation(), 0);
     assert!(!state.finish_list(9, Ok(vec![])));
     let generation = state.begin_list();
     assert!(state.loading());
@@ -81,6 +79,7 @@ fn list_starts_files_without_metadata_and_fills_each_entry() {
     );
     assert!(state.entries()[1].problem.is_some());
     assert!(!state.entries()[1].is_usable());
+    assert!(state.entries()[0].is_usable());
     assert_eq!(state.next_inspection(), None);
     assert!(state.ask_remove(Path::new("/tmp/b.duckdb")));
     assert_eq!(
@@ -114,11 +113,23 @@ fn list_and_selection_clear_and_errors_are_kept() {
     let mut state = listed();
     assert!(state.select(Path::new("/tmp/db/a.duckdb")));
     assert!(!state.select(Path::new("/tmp/db/missing.duckdb")));
-    assert!(state.selected_entry().is_some());
-    state.clear_selection();
-    assert!(state.selected().is_none());
+    let selected = state.selected_entry().map(|entry| entry.path.clone());
+    assert_eq!(selected, Some(PathBuf::from("/tmp/db/a.duckdb")));
+    let generation = state.begin_list();
+    assert!(state.finish_list(
+        generation,
+        Ok(vec![file("/tmp/db/a.duckdb"), file("/tmp/db/new.duckdb")])
+    ));
+    assert_eq!(state.selected(), Some(Path::new("/tmp/db/a.duckdb")));
+    assert!(!state.is_stale());
     state.mark_stale();
     assert!(state.is_stale());
+    let generation = state.begin_list();
+    assert!(state.finish_list(generation, Ok(vec![file("/tmp/db/new.duckdb")])));
+    assert!(state.selected().is_none(), "the selected file is gone");
+    assert!(state.select(Path::new("/tmp/db/new.duckdb")));
+    state.clear_selection();
+    assert!(state.selected().is_none());
     let generation = state.begin_list();
     assert!(state.finish_list(
         generation,
@@ -127,8 +138,8 @@ fn list_and_selection_clear_and_errors_are_kept() {
         )))
     ));
     assert!(state.error().is_some());
-    assert!(state.is_stale());
     state.dismiss_error();
+    assert!(state.is_stale(), "the list may be out of date");
     assert!(state.error().is_none());
     let generation = state.begin_list();
     assert!(state.finish_list(generation, Ok(vec![file("/tmp/db/only.duckdb")])));

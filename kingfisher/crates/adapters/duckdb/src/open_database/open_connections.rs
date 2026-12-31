@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use duckdb::{AccessMode, Config, Connection};
@@ -17,10 +16,10 @@ pub(crate) use mark_database_use::{ReadOnlyLease, is_database_in_use};
 
 type Registry = Mutex<HashMap<PathBuf, Weak<PathSlot>>>;
 
+/// One used database file; it lives as long as a handle, search or opening uses it.
 struct PathSlot {
     open_lock: Mutex<()>,
     current: Mutex<Weak<OpenDb>>,
-    readers: AtomicUsize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,7 +192,7 @@ pub(crate) fn open_read_only_for_search(
 ) -> Result<(Connection, ReadOnlyLease), OpenError> {
     let (canonical, _) = check_source::preflight(path)?;
     let slot = slot_for(&canonical);
-    let lease = ReadOnlyLease::new(Arc::clone(&slot));
+    let lease = ReadOnlyLease::new(slot);
     let config = config_for(&canonical, AccessMode::ReadOnly, false)?;
     let connection = Connection::open_with_flags(&canonical, config)
         .map_err(|error| store_schema::engine_error(&canonical, &error))?;
@@ -213,7 +212,6 @@ fn slot_for(path: &Path) -> Arc<PathSlot> {
     let slot = Arc::new(PathSlot {
         open_lock: Mutex::new(()),
         current: Mutex::new(Weak::new()),
-        readers: AtomicUsize::new(0),
     });
     registry.insert(path.to_path_buf(), Arc::downgrade(&slot));
     slot

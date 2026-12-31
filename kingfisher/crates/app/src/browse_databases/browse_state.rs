@@ -125,11 +125,6 @@ impl ManageDatabasesState {
         self.stale
     }
 
-    /// Current list generation.
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
     /// Pending removal confirmation.
     pub fn remove_question(&self) -> Option<&RemoveQuestion> {
         self.remove_question.as_ref()

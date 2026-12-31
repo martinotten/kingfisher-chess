@@ -175,11 +175,6 @@ impl FindGamesState {
         self.games.select_key(&id)
     }
 
-    /// Clears the selection.
-    pub fn clear_selection(&mut self) {
-        self.games.clear_selection();
-    }
-
     /// Records a typed filter draft and schedules it for [`FILTER_DELAY`].
     pub fn schedule_filter(&mut self, request: FindGamesRequest, now: Instant) -> FindGamesRequest {
         self.games.schedule(request, &self.database, now)
@@ -315,7 +310,10 @@ mod tests {
             sort: GameSort::Date,
             direction: SortDirection::Ascending,
         };
-        let (new, _) = state.begin_games(second);
+        second.database = PathBuf::from("/tmp/elsewhere.duckdb");
+        let (new, sent) = state.begin_games(second);
+        assert_eq!(sent.database, Path::new("/tmp/a.duckdb"));
+        assert_eq!(state.order(), sent.order);
         assert_ne!(old, new);
         assert!(state.is_stale());
         assert_eq!(state.rows().len(), 1);
@@ -327,6 +325,8 @@ mod tests {
             state.rows().map(|row| row.id).collect::<Vec<_>>(),
             [GameId(9), GameId(8)]
         );
+        assert_eq!(state.row(1).map(|row| row.id), Some(GameId(8)));
+        assert_eq!(state.row(2), None);
         assert_eq!(state.total(), None);
         assert!(state.apply_games_update(new, FindGamesUpdate::Count(44)));
         assert_eq!(state.total(), Some(44));
@@ -406,6 +406,7 @@ mod tests {
                 }),
             })),
         );
+        assert!(state.has_more_games());
         let (page_generation, next) = state.begin_next_games_page().unwrap();
         assert_eq!(page_generation, generation);
         assert_eq!(next.after.map(|cursor| cursor.id), Some(GameId(2)));
@@ -444,14 +445,14 @@ mod tests {
                     highest_rating: Some(2500),
                     games: 3,
                 }],
-                total: 1,
+                total: 2,
                 next: Some(super::super::describe_lists::PlayerCursor {
                     sort_key: 2500,
                     name: "New".into(),
                 }),
             }),
         ));
-        assert_eq!(state.player_total(), Some(1));
+        assert_eq!(state.player_total(), Some(2));
         assert!(state.apply_players_page(
             new,
             Err(FindGamesError::DatabaseNotFound(PathBuf::from("x")))
@@ -492,14 +493,15 @@ mod tests {
                     name: "Tata".into(),
                     games: 5,
                 }],
-                total: 1,
+                total: 2,
                 next: Some(super::super::describe_lists::TournamentCursor {
                     sort_key: 5,
                     name: "Tata".into(),
                 }),
             }),
         ));
-        assert_eq!(state.tournament_total(), Some(1));
+        assert_eq!(state.tournament_total(), Some(2));
+        assert_eq!(state.tournaments().len(), 1);
         assert_eq!(
             state
                 .tournament_request()
@@ -537,7 +539,6 @@ mod tests {
         assert_eq!(state.selected(), None);
         assert_eq!(state.selected_game(), None);
         assert_eq!(state.select(0), None);
-        state.clear_selection();
         state.mark_stale();
         assert!(state.is_stale());
         state.dismiss_error();
@@ -599,6 +600,27 @@ mod tests {
         let request = state.submit_filter(submitted);
         assert_eq!(request.filter.event.as_deref(), Some("Magnus Carlsen"));
         assert_eq!(state.take_due_filter(start + Duration::from_secs(10)), None);
+    }
+
+    #[test]
+    fn a_list_that_shows_every_game_offers_no_further_page() {
+        let mut state = FindGamesState::new(PathBuf::from("/tmp/a.duckdb"));
+        let (generation, _) = state.begin_games(request());
+        state.apply_games_update(generation, FindGamesUpdate::Hits(vec![row(1), row(2)]));
+        for (total, more) in [(2, false), (3, true)] {
+            state.apply_games_update(
+                generation,
+                FindGamesUpdate::Finished(Ok(super::super::describe_game::FindGamesResult {
+                    total: Some(total),
+                    returned: 2,
+                    next: Some(GameCursor {
+                        sort_key: 2,
+                        id: GameId(2),
+                    }),
+                })),
+            );
+            assert_eq!(state.has_more_games(), more, "{total}");
+        }
     }
 
     #[test]

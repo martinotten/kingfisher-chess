@@ -1016,3 +1016,113 @@ fn flow_keeps_the_loaded_progress_notice_in_its_state() {
     let mut flow = open_flow(&store, Color::White);
     assert_eq!(snapshot(&mut flow).notice, store.notice);
 }
+
+/// Answers the only card correctly, so that it becomes due later; returns when.
+fn learn_one_card(flow: &mut PracticeFlow) -> Timestamp {
+    flow.apply(PracticeAction::StartSession, at(0)).unwrap();
+    answer(flow, "e4");
+    flow.apply(PracticeAction::Next, at(0)).unwrap();
+    let due = snapshot(flow).stats.next_due.expect("due later");
+    assert!(due.0 > 0);
+    due
+}
+
+#[test]
+fn the_overview_says_how_long_until_the_next_card_only_when_nothing_is_left() {
+    let mut flow = open_flow(&TestStore::new(ONE_CARD), Color::White);
+    assert!(snapshot(&mut flow).stats.has_cards_now(), "a new card");
+    let due = learn_one_card(&mut flow);
+    let view = snapshot(&mut flow);
+    assert!(!view.stats.has_cards_now());
+    let wait = Duration::from_millis(due.0.unsigned_abs());
+    assert_eq!(view.next_due_in, Some(wait));
+
+    let mut second = Timestamp(due.0 - 1);
+    let view = flow.snapshot(PracticeTime::utc(second));
+    assert_eq!(view.next_due_in, Some(Duration::from_millis(1)));
+    second.0 += 1;
+    let view = flow.snapshot(PracticeTime::utc(second));
+    assert_eq!((view.stats.due_today, view.next_due_in), (1, None));
+    assert!(view.stats.has_cards_now(), "a learned card is due");
+}
+
+#[test]
+fn a_waiting_time_is_not_shown_while_new_cards_are_left() {
+    let mut flow = open_flow(&TestStore::new(PGN), Color::White);
+    flow.apply(PracticeAction::StartSession, at(0)).unwrap();
+    answer(&mut flow, "e4");
+    flow.apply(PracticeAction::BackToOverview, at(0)).unwrap();
+    let view = snapshot(&mut flow);
+    assert!(view.stats.next_due.is_some() && view.stats.has_cards_now());
+    assert_eq!(view.next_due_in, None);
+}
+
+#[test]
+fn every_session_meets_other_replies() {
+    let store =
+        TestStore::new("1. e4 e5 (1... c5 2. Nf3) (1... e6 2. d4) (1... c6 2. Nc3) 2. Nf3 *");
+    let line_at = |millis: i64| {
+        let mut flow = open_flow_at(&store, Color::White, at(millis));
+        flow.apply(PracticeAction::SetMode(SessionMode::WholeLines), at(millis))
+            .unwrap();
+        flow.apply(PracticeAction::StartSession, at(millis))
+            .unwrap();
+        answer_at(&mut flow, "e4", at(millis));
+        flow.apply(PracticeAction::Next, at(millis)).unwrap();
+        card(&mut flow).line
+    };
+    let lines: std::collections::BTreeSet<_> = (0..20).map(|step| line_at(step * 977)).collect();
+    assert!(lines.len() > 1, "{lines:?}");
+}
+
+#[test]
+fn a_save_is_due_from_the_answer_until_it_is_written_or_fails() {
+    let store = TestStore::new(PGN);
+    let mut flow = open_flow(&store, Color::White);
+    assert!(!flow.is_save_due());
+    flow.apply(PracticeAction::StartSession, at(0)).unwrap();
+    assert!(!flow.is_save_due(), "nothing answered yet");
+    answer(&mut flow, "e4");
+    assert!(flow.is_save_due());
+    store.fail_next();
+    let request = flow.take_save_request().expect("save");
+    flow.take_save_result(request.run(&store));
+    assert!(
+        flow.has_unsaved() && !flow.is_save_due(),
+        "waits for the user"
+    );
+    assert!(matches!(
+        flow.save_error().map(AsRef::as_ref),
+        Some(PracticeError::Write { .. })
+    ));
+    flow.apply(PracticeAction::RetrySave, at(0)).unwrap();
+    assert!(flow.is_save_due() && flow.save_error().is_none());
+    let request = flow.take_save_request().expect("save");
+    flow.take_save_result(request.run(&store));
+    assert!(!flow.is_save_due());
+}
+
+#[test]
+fn a_notice_stays_until_another_side_is_opened() {
+    let mut store = TestStore::new(ONE_CARD);
+    let newer = Some(PracticeNotice::NewerVersion {
+        path: PathBuf::from("new.progress.json"),
+        version: 4,
+    });
+    store.notice.clone_from(&newer);
+    let mut flow = open_flow(&store, Color::White);
+    let reopen = |flow: &mut PracticeFlow, store: &TestStore| {
+        let request = flow.take_open_request(at(0)).expect("open");
+        flow.take_open_result(request.run(store), at(0)).unwrap();
+        snapshot(flow).notice
+    };
+    store.notice = None;
+    flow.reload();
+    assert_eq!(reopen(&mut flow, &store), newer, "the same side again");
+    flow.apply(PracticeAction::SetColor(Color::Black), at(0))
+        .unwrap();
+    assert_eq!(reopen(&mut flow, &store), None);
+    store.notice.clone_from(&newer);
+    flow.reload();
+    assert_eq!(reopen(&mut flow, &store), newer, "something new");
+}

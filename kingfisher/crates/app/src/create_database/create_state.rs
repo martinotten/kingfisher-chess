@@ -110,6 +110,7 @@ mod tests {
         state.edit(request());
         let (old, sent) = state.begin();
         assert_eq!(sent, request());
+        assert!(state.is_running());
         state.edit(CreateDatabaseRequest {
             title: "B".into(),
             ..request()

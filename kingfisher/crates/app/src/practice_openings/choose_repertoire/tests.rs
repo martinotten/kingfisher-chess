@@ -376,3 +376,40 @@ fn a_position_is_found_in_the_game_and_at_the_move_that_reaches_it() {
     );
     assert!(game_with_position(&file, &PositionKey::from_text("nowhere")).is_none());
 }
+
+#[test]
+fn only_the_orientation_decides_which_side_a_file_is_for() {
+    let files = Files::new();
+    let mut settings = PracticeSettings::default();
+    let mut side = |tags: &str| {
+        files.put("/other.pgn", &format!("{tags}\n\n1. e4 e5 *"));
+        settings = PracticeSettings::default();
+        view(&mut opened(&files, "/other.pgn", &mut settings)).color
+    };
+    assert_eq!(side("[Orientation \"black\"]"), Color::Black);
+    assert_eq!(side("[Orientation \"White\"]"), Color::White);
+    assert_eq!(side("[Event \"Black\"]"), Color::White);
+}
+
+#[test]
+fn a_tab_changes_by_itself_when_a_card_follows_or_becomes_due() {
+    let files = Files::new();
+    files.put(WHITE, "1. e4 *");
+    let mut settings = PracticeSettings::default();
+    let clock = Duration::from_secs(100);
+    let empty = PracticeTab::new();
+    assert_eq!(empty.next_change(clock, time()), None);
+    let mut tab = opened(&files, WHITE, &mut settings);
+    assert_eq!(tab.next_change(clock, time()), None, "nothing learned yet");
+    act(&mut tab, PracticeAction::StartSession);
+    answer(&mut tab, "e4");
+    assert_eq!(tab.next_change(clock, time()), None, "a session is running");
+    tab.plan_next(clock, true);
+    let follows = clock + AUTO_NEXT_DELAY;
+    assert_eq!(tab.next_change(clock, time()), Some(follows));
+    tab.plan_next(clock, false);
+    act(&mut tab, PracticeAction::Next);
+    let due = view(&mut tab).stats.next_due.expect("due later");
+    let wait = Duration::from_millis(due.0.unsigned_abs());
+    assert_eq!(tab.next_change(clock, time()), Some(clock + wait));
+}

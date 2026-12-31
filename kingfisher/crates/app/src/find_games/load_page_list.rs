@@ -62,7 +62,6 @@ impl<Q: PagedRequest, R: RowKey> PageList<Q, R> {
     pub(super) fn with_request(request: Q, row_limit: usize) -> Self {
         Self {
             request,
-            has_request: true,
             row_limit,
             ..Self::default()
         }
@@ -78,7 +77,7 @@ impl<Q: PagedRequest, R: RowKey> PageList<Q, R> {
         &mut self.request
     }
 
-    /// Whether any request has been set yet.
+    /// Whether a request was set after the list was created.
     pub(super) fn has_request(&self) -> bool {
         self.has_request
     }
@@ -155,11 +154,6 @@ impl<Q: PagedRequest, R: RowKey> PageList<Q, R> {
         } else {
             false
         }
-    }
-
-    /// Clears the selection.
-    pub(super) fn clear_selection(&mut self) {
-        self.selected = None;
     }
 
     /// Clears the last error.
@@ -291,9 +285,7 @@ impl PageList<FindGamesRequest, GameRow> {
         }
         let stored = Arc::make_mut(&mut self.rows);
         stored.extend(hits);
-        if stored.len() > limit {
-            stored.truncate(limit);
-        }
+        stored.truncate(limit);
         true
     }
 

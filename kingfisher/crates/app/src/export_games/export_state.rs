@@ -46,11 +46,6 @@ impl ExportGamesState {
         self.running
     }
 
-    /// Current generation.
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
     /// Starts a fresh export state.
     pub fn begin(&mut self, request: ExportRequest) -> (u64, ExportRequest) {
         self.generation = self.generation.wrapping_add(1);
@@ -120,6 +115,7 @@ mod tests {
             bytes: 100,
         };
         assert!(state.apply_update(new, ExportUpdate::Progress(progress)));
+        assert_eq!(state.progress(), progress);
         let summary = ExportSummary {
             games: 2,
             bytes: 100,
@@ -149,10 +145,11 @@ mod tests {
         let mut state = ExportGamesState::new();
         assert!(state.request().is_none());
         assert_eq!(state.progress(), ExportProgress::default());
-        assert_eq!(state.generation(), 0);
         assert!(!state.cancelled(3));
         let (generation, _) = state.begin(request());
         assert_eq!(state.request(), Some(&request()));
-        assert_eq!(state.generation(), generation);
+        assert!(state.is_running());
+        assert!(!state.cancelled(generation + 1));
+        assert!(state.is_running());
     }
 }

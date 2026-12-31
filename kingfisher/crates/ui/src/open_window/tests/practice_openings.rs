@@ -5,8 +5,8 @@ use std::sync::atomic::AtomicI64;
 
 use kingfisher_app::arrange_tabs::{ActivityKind, TabContent};
 use kingfisher_app::practice_openings::{
-    AUTO_NEXT_DELAY, PositionKey, PracticeError, PracticeStore, PracticeTime, ProgressLoad,
-    RepertoireProgress, RepertoireRef, Timestamp,
+    AUTO_NEXT_DELAY, PositionKey, PracticeError, PracticeSettings, PracticeStore, PracticeTime,
+    ProgressLoad, RepertoireProgress, RepertoireRef, Timestamp,
 };
 use shakmaty::{Color, Square};
 
@@ -443,4 +443,96 @@ async fn a_lost_reload_is_shown_in_the_overview(cx: &mut TestAppContext) {
     click(visual, &harness, "practice-color-black");
     assert!(shows(visual, "practice-open-error"));
     assert!(a11y(visual).contains("lines · White"));
+}
+
+#[gpui::test]
+async fn a_repertoire_that_opens_late_leaves_the_keys_to_what_is_shown(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = repertoire(&harness, "lines.pgn");
+    let (_handle, mut visual) = open_workspace(cx, harness.services()).await;
+    let visual = &mut visual;
+    let focused = |visual: &mut VisualTestContext| {
+        draw(visual);
+        visual.update(|window, cx| window.focused(cx))
+    };
+    settle(visual, &harness);
+    click(visual, &harness, "start-practice");
+    let choice = focused(visual);
+    choose(visual, &harness, &path);
+    assert_ne!(focused(visual), choice, "the overview takes the keys");
+
+    // Each time the repertoire is opened again while the user is elsewhere.
+    for elsewhere in ["ctrl-t", "ctrl-shift-f"] {
+        click(visual, &harness, "sidebar-practice");
+        click(visual, &harness, "practice-button-ChooseRepertoire");
+        draw(visual);
+        click_debug(visual, "practice-recent-0");
+        visual.simulate_keystrokes(elsewhere);
+        visual.update(|window, cx| window.focus_next(cx));
+        let before = focused(visual);
+        settle(visual, &harness);
+        assert_eq!(focused(visual), before, "{elsewhere}");
+    }
+}
+
+#[gpui::test]
+async fn another_repertoire_gets_its_own_tab(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let first = repertoire(&harness, "lines.pgn");
+    let second = repertoire(&harness, "more.pgn");
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    let visual = &mut visual;
+    practice(visual, &harness, &first);
+    visual.simulate_keystrokes("ctrl-t");
+    settle(visual, &harness);
+    click(visual, &harness, "start-practice");
+    choose(visual, &harness, &second);
+    assert!(a11y(visual).contains("more · White"));
+    let tabs = workspace_click(&handle, visual, |ws, _| ws.activities.len());
+    assert_eq!(tabs, 2);
+}
+
+#[gpui::test]
+async fn a_renamed_repertoire_is_still_known_after_a_restart(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = repertoire(&harness, "lines.pgn");
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    let visual = &mut visual;
+    practice(visual, &harness, &path);
+    let renamed = repertoire(&harness, "main.pgn");
+    workspace_click(&handle, visual, |ws, cx| {
+        ws.rename_practised(&path, &renamed, cx)
+    });
+    settle(visual, &harness);
+    let (settings, _) = PracticeSettings::load(harness.choices.as_ref());
+    let known: Vec<_> = settings.recent().iter().map(|known| known.path()).collect();
+    assert_eq!(known, [renamed.as_path()]);
+}
+
+#[gpui::test]
+async fn a_gap_is_shown_in_a_file_tab_that_was_not_loaded_yet(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = repertoire(&harness, "lines.pgn");
+    let (_handle, mut visual) = open_workspace(cx, harness.services()).await;
+    practice(&mut visual, &harness, &path);
+    click(&mut visual, &harness, "practice-gap-0");
+    settle(&mut visual, &harness);
+    visual.simulate_keystrokes("home");
+    click(&mut visual, &harness, "sidebar-practice");
+    wait(&mut visual, &harness, Duration::from_secs(5));
+    visual.simulate_close();
+    settle(&mut visual, &harness);
+
+    let restarted = harness.restarted();
+    let (handle, mut visual) = open_workspace(cx, restarted.services()).await;
+    let visual = &mut visual;
+    settle(visual, &restarted);
+    let waiting = workspace_click(&handle, visual, |ws, _| {
+        let mut tabs = ws.tabs.tabs().iter();
+        tabs.any(|tab| matches!(tab.content(), TabContent::Pending(_)))
+    });
+    assert!(waiting, "the file is not loaded yet");
+    click(visual, &restarted, "practice-gap-0");
+    settle(visual, &restarted);
+    assert_eq!(active_line(&handle, visual), 2);
 }

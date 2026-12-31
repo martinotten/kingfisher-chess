@@ -483,6 +483,39 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_into_a_missing_folder_names_the_missing_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let rename = DatabaseRename {
+            from: dir.path().join("a.duckdb"),
+            to: dir.path().join("missing/b.duckdb"),
+        };
+        create_database_with(&rename.from, "A");
+        let refused = DuckDbCatalog::new().rename(&rename);
+        assert_eq!(refused, Err(ManageDatabasesError::NotFound(rename.to)));
+        assert!(rename.from.exists());
+    }
+
+    #[test]
+    fn a_file_is_busy_exactly_while_a_search_or_a_handle_uses_it() {
+        use crate::open_database::{is_database_in_use, open_read_only_for_search};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.duckdb");
+        create_database_with(&path, "A");
+        let first = open_read_only_for_search(&path).unwrap();
+        let second = open_read_only_for_search(&path).unwrap();
+        assert!(is_database_in_use(&path));
+        drop(first);
+        assert!(is_database_in_use(&path), "the second search still reads");
+        drop(second);
+        assert!(!is_database_in_use(&path));
+        let handle = open_database(&path).unwrap();
+        assert!(is_database_in_use(&path));
+        drop(handle);
+        assert!(!is_database_in_use(&path));
+    }
+
+    #[test]
     fn busy_files_refuse_rename_and_remove_and_remove_trashes_wal() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.duckdb");

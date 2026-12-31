@@ -169,6 +169,8 @@ mod tests {
             phase: ImportPhase::Reading,
         };
         assert!(state.apply_update(new, ImportUpdate::Progress(progress)));
+        assert_eq!(state.progress(), progress);
+        assert!(state.is_running());
         let damage = Damage {
             source: PathBuf::from("/tmp/a.pgn"),
             game: 2,
