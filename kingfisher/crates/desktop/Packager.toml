@@ -1,0 +1,77 @@
+# Installers of Kingfisher, built by cargo-packager 0.11.8. See PACKAGING.md in the workspace folder.
+#
+# cargo-packager resolves every path from the folder of this file. tests/package_identity.rs keeps
+# the values that the program knows too (version, identifier, link scheme) the same.
+
+name = "kingfisher"
+product-name = "Kingfisher"
+version = "0.1.0"
+identifier = "io.github.martinotten.kingfisher-chess"
+publisher = "Martin Otten"
+authors = ["Martin Otten", "Francisco Salgueiro"]
+homepage = "https://github.com/martinotten/kingfisher-chess"
+description = "Chess analysis, play and training"
+license-file = "../../../LICENSE"
+category = "BoardGame"
+
+out-dir = "../../target/packages"
+binaries-dir = "../../target/release"
+formats = ["app", "dmg", "nsis", "deb", "appimage"]
+
+icons = [
+  "icons/32x32.png",
+  "icons/64x64.png",
+  "icons/128x128.png",
+  "icons/256x256.png",
+  "icons/512x512.png",
+  "icons/icon.icns",
+  "icons/icon.ico",
+]
+
+[[binaries]]
+path = "kingfisher"
+main = true
+
+# Pieces and sounds are part of the program; their authors ask to be named.
+[[resources]]
+src = "../ui/assets/NOTICE-*"
+target = "notices/pieces"
+
+[[resources]]
+src = "../adapters/sound/assets/NOTICE*"
+target = "notices/sounds"
+
+[[file-associations]]
+extensions = ["pgn"]
+mime-type = "application/x-chess-pgn"
+description = "Chess games in Portable Game Notation"
+name = "Kingfisher PGN chess games"
+role = "editor"
+
+[[deep-link-protocols]]
+schemes = ["kingfisher-chess"]
+name = "Kingfisher link"
+role = "editor"
+
+[macos]
+# Signed for this machine only; a Developer ID and notarisation come with a later version.
+signing-identity = "-"
+
+[deb]
+section = "games"
+priority = "optional"
+package-name = "kingfisher-chess"
+# What the window needs at run time. libvulkan1 only loads the driver of the graphics card.
+depends = [
+  "libasound2t64 | libasound2",
+  "libfontconfig1",
+  "libvulkan1",
+  "libwayland-client0",
+  "libwayland-cursor0",
+  "libwayland-egl1",
+  "libx11-6",
+  "libx11-xcb1",
+  "libxcb1",
+  "libxkbcommon0",
+  "libxkbcommon-x11-0",
+]

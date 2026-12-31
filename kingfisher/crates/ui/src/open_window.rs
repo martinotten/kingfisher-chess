@@ -102,6 +102,8 @@ use crate::arrange_tabs::TabBarView;
 use crate::open_game::StartPageView;
 use crate::set_up_position::SetupPositionView;
 
+/// Name under which desktops group the windows of the program and find their icon.
+pub const APP_ID: &str = "kingfisher";
 const WINDOW_TITLE: &str = "Kingfisher";
 const DEFAULT_WIDTH: f32 = 1280.0;
 const DEFAULT_HEIGHT: f32 = 820.0;
@@ -309,6 +311,7 @@ pub async fn open_window(
         resolve_window::resolve(remembered, &screens, fallback)
     });
     let mut options = WindowOptions {
+        app_id: Some(APP_ID.to_owned()),
         window_bounds: Some(resolve_window::window_bounds(bounds, maximized)),
         ..Default::default()
     };
