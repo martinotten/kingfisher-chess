@@ -25,7 +25,8 @@ impl Workspace {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let board_page = self.pages.page() == super::Page::Board;
-        let toolbar = board_page.then(|| self.render_toolbar(language, theme, cx));
+        let toolbar =
+            (board_page && self.shows_game()).then(|| self.render_toolbar(language, theme, cx));
         let notice = self.render_problem(theme, cx);
         let content = self.render_content(language, cx);
         let sidebar = self
@@ -56,6 +57,13 @@ impl Workspace {
             .children(sidebar)
             .child(main);
         self.attach_overlays(root, cx)
+    }
+
+    /// Whether the tab holds a game or will once it is loaded. Only then is there
+    /// anything to save.
+    fn shows_game(&self) -> bool {
+        let kind = super::describe_tab::active_kind(&self.tabs);
+        self.active_game_present() || matches!(kind, super::describe_tab::ActiveKind::Pending(_))
     }
 
     /// The empty window. It stays empty until the last session is read, because

@@ -83,7 +83,7 @@ fn row_shell(
             theme.palette.text
         })
         .cursor_pointer()
-        .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+        .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
         .hover(crate::apply_theme::hover_choice(theme, selected))
         .on_click(cx.listener(move |view, _, _, cx| {
             view.select_engine(id.clone(), cx);

@@ -1390,7 +1390,7 @@ fn workspace_click<T>(
 }
 
 #[gpui::test]
-async fn opens_window_with_start_tab_and_toolbar(cx: &mut TestAppContext) {
+async fn opens_window_with_start_tab_and_nothing_to_save(cx: &mut TestAppContext) {
     let harness = Harness::new();
     let (handle, mut visual) = open_workspace(cx, harness.services()).await;
     settle(&mut visual, &harness);
@@ -1398,7 +1398,7 @@ async fn opens_window_with_start_tab_and_toolbar(cx: &mut TestAppContext) {
     assert!(visual.debug_bounds("workspace").is_some());
     assert!(visual.debug_bounds("tab-bar").is_some());
     assert!(visual.debug_bounds("start-page").is_some());
-    assert!(visual.debug_bounds("workspace-toolbar").is_some());
+    assert!(visual.debug_bounds("workspace-toolbar").is_none());
     assert!(visual.debug_bounds("start-new-game").is_some());
     assert!(visual.debug_bounds("start-open-file").is_some());
     let tree = a11y(&mut visual);
@@ -1574,7 +1574,7 @@ async fn opening_an_already_open_file_activates_the_existing_tab(cx: &mut TestAp
     let second_len = root.read_with(cx, |ws, _| ws.tabs.len());
     assert_eq!(second_len, first_len + 1);
     harness.prompts.push_paths(Ok(Some(vec![path.clone()])));
-    click_debug(&mut visual, "toolbar-open");
+    click_debug(&mut visual, "start-open-file");
     settle(&mut visual, &harness);
     let len = root.read_with(cx, |ws, _| ws.tabs.len());
     let active = root.read_with(cx, |ws, _| ws.tabs.active().map(|id| id.get()));

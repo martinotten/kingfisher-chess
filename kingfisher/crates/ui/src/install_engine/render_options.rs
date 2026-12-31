@@ -4,14 +4,19 @@ use gpui::{Context, Stateful, div, prelude::*, px};
 use kingfisher_app::install_engine::InstalledEngine;
 use kingfisher_app::run_engine::{EngineOption, OptionValue};
 
+mod draw_rows;
 mod draw_widgets;
 
 use super::view_state::EnginePaint;
 use super::{EngineRow, InstallEngineEvent, InstallEngineView};
 use crate::apply_theme::{Button, ButtonKind};
 use crate::translate_text::{tr, tr_args};
+use draw_rows::{option_group, render_option};
 pub(super) use draw_widgets::option_label;
-use draw_widgets::{OptionCtx, default_text, render_check, render_spin, reset_button, slug};
+use draw_widgets::{OptionCtx, render_check, render_spin, slug};
+
+/// The longest text shown before it is cut off.
+const LONGEST_TEXT: f32 = 280.0;
 
 const FEATURED: [&str; 3] = ["MultiPV", "Hash", "Threads"];
 
@@ -92,7 +97,7 @@ fn render_combo(ctx: OptionCtx<'_>, cx: &mut Context<InstallEngineView>) -> Stat
     for choice in choices {
         row = row.child(combo_choice(ctx, choice, choice == &current, cx));
     }
-    row.child(reset_button(ctx, cx))
+    row
 }
 
 fn render_string(ctx: OptionCtx<'_>, cx: &mut Context<InstallEngineView>) -> Stateful<gpui::Div> {
@@ -137,14 +142,13 @@ fn render_string(ctx: OptionCtx<'_>, cx: &mut Context<InstallEngineView>) -> Sta
         .gap(px(ctx.paint.theme.spacing.xs))
         .child(
             div()
-                .flex_1()
-                .min_w_0()
+                .max_w(px(LONGEST_TEXT))
                 .truncate()
                 .text_size(px(ctx.paint.theme.text.sm))
+                .text_color(ctx.paint.theme.palette.muted_text)
                 .child(shown),
         )
         .child(edit)
-        .child(reset_button(ctx, cx))
 }
 
 fn render_button_option(
@@ -183,52 +187,6 @@ fn render_control(
         EngineOption::String { .. } => render_string(ctx, cx).into_any_element(),
         EngineOption::Button { .. } => render_button_option(ctx, cx).into_any_element(),
     }
-}
-
-fn option_head(ctx: OptionCtx<'_>) -> gpui::Div {
-    let theme = ctx.paint.theme;
-    div()
-        .flex()
-        .items_center()
-        .gap(px(theme.spacing.sm))
-        .child(
-            div()
-                .text_size(px(theme.text.sm))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(option_label(ctx.paint.language, ctx.option.name())),
-        )
-        .child(
-            div()
-                .text_size(px(theme.text.xs))
-                .text_color(theme.palette.muted_text)
-                .child(default_text(ctx)),
-        )
-}
-
-fn render_option(
-    view: &InstallEngineView,
-    ctx: OptionCtx<'_>,
-    cx: &mut Context<InstallEngineView>,
-) -> Stateful<gpui::Div> {
-    let theme = ctx.paint.theme;
-    let slugged = slug(ctx.option.name());
-    let control = render_control(view, ctx, cx);
-    let mut row = div()
-        .id(format!("engine-option-{slugged}"))
-        .flex()
-        .flex_col()
-        .gap(px(theme.spacing.xs))
-        .w_full()
-        .min_w_0()
-        .p(px(theme.spacing.sm))
-        .rounded(px(theme.radius.sm))
-        .border_1()
-        .border_color(theme.palette.border)
-        .bg(theme.palette.panel);
-    if !matches!(ctx.option, EngineOption::Check { .. }) {
-        row = row.child(option_head(ctx));
-    }
-    row.child(control)
 }
 
 fn is_featured(name: &str) -> bool {
@@ -275,7 +233,11 @@ impl InstallEngineView {
         if options.is_empty() {
             return None;
         }
-        let mut section = div()
+        let rows = options
+            .into_iter()
+            .map(|option| render_option(self, context(engine, option, paint), cx))
+            .collect();
+        let section = div()
             .id("engine-lines-hash-threads")
             .debug_selector(|| "engine-lines-hash-threads".to_owned())
             .flex()
@@ -285,10 +247,7 @@ impl InstallEngineView {
                 paint,
                 tr!(paint.language, "engines.option.featured"),
             ));
-        for option in options {
-            section = section.child(render_option(self, context(engine, option, paint), cx));
-        }
-        Some(section)
+        Some(section.child(option_group(paint, rows)))
     }
 
     fn other_options(
@@ -310,16 +269,17 @@ impl InstallEngineView {
                 .text_color(paint.theme.palette.muted_text)
                 .child(tr!(paint.language, "engines.options.empty"));
         }
-        let mut section = div()
+        let rows = options
+            .into_iter()
+            .map(|option| render_option(self, context(engine, option, paint), cx))
+            .collect();
+        let section = div()
             .id("engine-other-options")
             .flex()
             .flex_col()
             .gap(px(paint.theme.spacing.xs))
             .child(heading(paint, tr!(paint.language, "engines.options.title")));
-        for option in options {
-            section = section.child(render_option(self, context(engine, option, paint), cx));
-        }
-        section
+        section.child(option_group(paint, rows))
     }
 
     fn reset_all_button(

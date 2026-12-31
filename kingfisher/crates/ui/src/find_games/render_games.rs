@@ -165,7 +165,7 @@ impl FindGamesView {
             .tab_index(0)
             .role(Role::List)
             .aria_label(tr!(language, "find.games.label"))
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
             .on_key_down(cx.listener(Self::game_key))
             .child(list(self.list_state.clone(), rows).size_full());
         if state.is_stale() {

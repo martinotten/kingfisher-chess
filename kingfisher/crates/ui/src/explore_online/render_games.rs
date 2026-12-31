@@ -76,7 +76,7 @@ impl ExploreOnlineView {
             .w_full()
             .min_w_0()
             .rounded(px(theme.radius.sm))
-            .focus(move |style| apply_focus(style, &theme))
+            .focus_visible(move |style| apply_focus(style, &theme))
             .on_key_down(cx.listener(Self::on_games_key))
             .children(rows);
         let section = div()

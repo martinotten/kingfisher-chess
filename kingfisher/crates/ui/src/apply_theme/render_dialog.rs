@@ -167,7 +167,7 @@ impl Render for Dialog {
                 .bg(theme.palette.panel)
                 .text_color(theme.palette.text)
                 .track_focus(&self.focus_handle)
-                .focus(focus_ring(theme))
+                .focus_visible(focus_ring(theme))
                 .on_key_down(cx.listener(Self::on_key_down))
                 .child(header)
                 .child(

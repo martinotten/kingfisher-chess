@@ -220,7 +220,7 @@ impl AnalysisView {
             .rounded(px(theme.radius.full))
             .bg(track)
             .cursor_pointer()
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
             .when(enabled, |switch| switch.justify_end())
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.toggle_engine(id.clone(), next, cx);

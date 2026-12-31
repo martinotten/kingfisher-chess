@@ -313,7 +313,7 @@ fn chart_area(
         .cursor_pointer()
         .key_context("review_chart")
         .track_focus(&view.chart_focus)
-        .focus(|style| crate::apply_theme::apply_focus(style, &theme))
+        .focus_visible(|style| crate::apply_theme::apply_focus(style, &theme))
         .on_key_down(cx.listener(ReviewGameView::on_chart_key))
         .on_mouse_down(
             MouseButton::Left,

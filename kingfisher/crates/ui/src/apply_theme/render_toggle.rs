@@ -67,7 +67,7 @@ fn style_checkbox(shape: CheckboxShape) -> Stateful<Div> {
         .py(px(theme.spacing.xs))
         .tab_index(0)
         .rounded(px(theme.radius.sm))
-        .focus(focus_ring(theme))
+        .focus_visible(focus_ring(theme))
         .cursor_pointer()
         .child(box_mark(&theme, shape.checked))
         .when(!shape.label.is_empty(), |row| {

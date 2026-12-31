@@ -7,7 +7,7 @@ use gpui::{
     App, Context, IntoElement, Render, Role, SharedString, Stateful, Window, div, prelude::*, px,
 };
 
-use crate::apply_theme::{Button, ButtonKind, Checkbox, ListRow, Theme};
+use crate::apply_theme::{Button, ButtonKind, Checkbox, Icon, ListRow, Theme};
 use crate::translate_text::{Language, tr, tr_args};
 
 /// One recent file shown on the start page.
@@ -51,46 +51,67 @@ pub enum StartEvent {
     ToggleAutoSave(bool),
 }
 
-type StartAction = (&'static str, fn(Language) -> &'static str, StartEvent);
+/// A way to begin, with its button id and name.
+struct StartAction {
+    id: &'static str,
+    title: fn(Language) -> &'static str,
+    event: StartEvent,
+}
 
-/// The buttons of the start page in their order.
-static ACTIONS: [StartAction; 7] = [
+/// What most people come for, shown large with its picture from the left bar.
+static ACTIVITIES: [(Icon, StartAction); 3] = [
     (
-        "start-play-engine",
-        |language| tr!(language, "start.play_engine"),
-        StartEvent::PlayEngine,
+        Icon::Play,
+        StartAction {
+            id: "start-play-engine",
+            title: |language| tr!(language, "start.play_engine"),
+            event: StartEvent::PlayEngine,
+        },
     ),
     (
-        "start-puzzles",
-        |language| tr!(language, "start.puzzles"),
-        StartEvent::SolvePuzzles,
+        Icon::Puzzles,
+        StartAction {
+            id: "start-puzzles",
+            title: |language| tr!(language, "start.puzzles"),
+            event: StartEvent::SolvePuzzles,
+        },
     ),
     (
-        "start-practice",
-        |language| tr!(language, "start.practice"),
-        StartEvent::PracticeOpenings,
-    ),
-    (
-        "start-new-game",
-        |language| tr!(language, "start.new_game"),
-        StartEvent::NewGame,
-    ),
-    (
-        "start-set-up-position",
-        |language| tr!(language, "start.set_up_position"),
-        StartEvent::SetUpPosition,
-    ),
-    (
-        "start-open-file",
-        |language| tr!(language, "start.open_file"),
-        StartEvent::OpenFile,
-    ),
-    (
-        "start-paste-game",
-        |language| tr!(language, "start.paste_game"),
-        StartEvent::PasteGame,
+        Icon::Openings,
+        StartAction {
+            id: "start-practice",
+            title: |language| tr!(language, "start.practice"),
+            event: StartEvent::PracticeOpenings,
+        },
     ),
 ];
+
+/// The ways to a game on the board, in their order.
+static GAMES: [StartAction; 4] = [
+    StartAction {
+        id: "start-new-game",
+        title: |language| tr!(language, "start.new_game"),
+        event: StartEvent::NewGame,
+    },
+    StartAction {
+        id: "start-set-up-position",
+        title: |language| tr!(language, "start.set_up_position"),
+        event: StartEvent::SetUpPosition,
+    },
+    StartAction {
+        id: "start-open-file",
+        title: |language| tr!(language, "start.open_file"),
+        event: StartEvent::OpenFile,
+    },
+    StartAction {
+        id: "start-paste-game",
+        title: |language| tr!(language, "start.paste_game"),
+        event: StartEvent::PasteGame,
+    },
+];
+
+/// The common width of everything on the page.
+const PAGE_WIDTH: f32 = 640.0;
 
 type EventHandler = Rc<dyn Fn(StartEvent, &mut App)>;
 
@@ -126,14 +147,18 @@ impl StartPageView {
         }
     }
 
-    fn recent_label(language: Language, recent: &StartRecent) -> String {
-        let text = recent.path.to_string_lossy().into_owned();
+    /// The file name and where it lies, as many files share a long path.
+    fn recent_label(language: Language, recent: &StartRecent) -> (String, String) {
+        let path = recent.path.as_path();
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        let name = name.to_string_lossy().into_owned();
+        let folder = path.parent().unwrap_or(path).to_string_lossy().into_owned();
         if recent.available {
-            text
-        } else {
-            let marker = tr!(language, "start.recent.missing");
-            tr_args!(language, "start.recent.label", "name" => text, "state" => marker)
+            return (name, folder);
         }
+        let marker = tr!(language, "start.recent.missing");
+        let name = tr_args!(language, "start.recent.label", "name" => name, "state" => marker);
+        (name, folder)
     }
 
     fn render_recent(&self, language: Language, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -165,11 +190,13 @@ impl StartPageView {
         }
         for (index, recent) in self.state.recent.iter().enumerate() {
             let path = recent.path.clone();
+            let (name, folder) = Self::recent_label(language, recent);
             let row = ListRow::new(
                 SharedString::from(format!("start-recent-{index}")),
-                Self::recent_label(language, recent),
+                name,
                 false,
             )
+            .detail(folder)
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.emit(StartEvent::OpenRecent(path.clone()), cx);
             }))
@@ -181,32 +208,40 @@ impl StartPageView {
 }
 
 impl StartPageView {
-    fn render_action(
+    fn action_button(
         action: &'static StartAction,
         language: Language,
-        cx: &mut Context<Self>,
-    ) -> Stateful<gpui::Div> {
-        let (id, title, event) = action;
+        cx: &Context<Self>,
+    ) -> Button {
         // Playing is what most people come for.
-        let kind = match event {
+        let kind = match action.event {
             StartEvent::PlayEngine => ButtonKind::Primary,
             _ => ButtonKind::Secondary,
         };
-        Button::new(*id, title(language), kind)
-            .on_click(cx.listener(move |view, _, _, cx| view.emit(event.clone(), cx)))
-            .render(cx)
+        Button::new(action.id, (action.title)(language), kind)
+            .on_click(cx.listener(|view, _, _, cx| view.emit(action.event.clone(), cx)))
     }
 
-    fn render_actions(&self, language: Language, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
-        let actions = ACTIONS.iter();
+    fn render_actions(language: Language, cx: &Context<Self>) -> Stateful<gpui::Div> {
+        let activities = ACTIVITIES.iter().map(|(icon, action)| {
+            let button = Self::action_button(action, language, cx).picture(*icon);
+            button.render(cx).h(px(48.0)).flex_1()
+        });
+        let games = GAMES.iter().map(|action| {
+            Self::action_button(action, language, cx)
+                .render(cx)
+                .flex_1()
+        });
+        let row = || div().flex().flex_wrap().gap(px(8.0));
         div()
             .id("start-actions")
             .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_center()
+            .flex_col()
             .gap(px(8.0))
-            .children(actions.map(|action| Self::render_action(action, language, cx)))
+            .w(px(PAGE_WIDTH))
+            .max_w_full()
+            .child(row().children(activities))
+            .child(row().children(games))
     }
 
     fn render_settings(
@@ -233,10 +268,10 @@ impl StartPageView {
             .flex()
             .flex_col()
             .gap(px(theme.spacing.sm))
-            .w(px(520.0))
+            .w(px(PAGE_WIDTH))
             .max_w_full()
-            .child(auto_save)
             .child(recent)
+            .child(auto_save)
     }
 }
 
@@ -244,7 +279,7 @@ impl Render for StartPageView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let actions = self.render_actions(language, cx);
+        let actions = Self::render_actions(language, cx);
         let settings = self.render_settings(language, theme, cx);
         div()
             .id("start-page")
@@ -264,12 +299,6 @@ impl Render for StartPageView {
                     .text_size(px(theme.text.xl))
                     .text_color(theme.palette.text)
                     .child(tr!(language, "start.title")),
-            )
-            .child(
-                div()
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.muted_text)
-                    .child(tr!(language, "start.description")),
             )
             .child(actions)
             .child(settings)

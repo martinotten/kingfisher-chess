@@ -55,7 +55,7 @@ impl ManageDatabasesView {
             .tab_index(0)
             .role(Role::List)
             .aria_label(tr!(language, "manage.list.label"))
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
             .on_key_down(cx.listener(Self::on_game_key))
             .child(list(self.list_state.clone(), rows).size_full());
         div()

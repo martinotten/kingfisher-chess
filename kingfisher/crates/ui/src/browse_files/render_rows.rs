@@ -137,7 +137,7 @@ fn row_shell(
         .text_color(text)
         .text_size(px(theme.text.sm))
         .cursor_pointer()
-        .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+        .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
         .hover(crate::apply_theme::hover_choice(theme, row.selected))
         .on_click(
             cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {

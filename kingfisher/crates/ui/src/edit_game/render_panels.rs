@@ -108,7 +108,7 @@ impl EditGameView {
             })
             .text_size(px(theme.text.sm))
             .cursor_pointer()
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
             .hover(crate::apply_theme::hover_choice(theme, active))
             .tooltip(move |_window, cx| cx.new(|_| TextTooltip::new(key.clone())).into())
             .on_click(cx.listener(move |view, _, _, cx| view.activate_panel_tab(panel, cx)))

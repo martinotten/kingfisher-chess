@@ -49,7 +49,7 @@ impl Render for PlayedMovesView {
             .w_full()
             .min_w_0()
             .rounded(px(theme.radius.sm))
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
             .on_key_down(cx.listener(Self::on_key));
         let list = if self.content.moves.is_empty() {
             list.child(no_moves(self.content.total, language, theme))

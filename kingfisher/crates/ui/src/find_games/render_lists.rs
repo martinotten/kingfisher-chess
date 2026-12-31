@@ -30,7 +30,7 @@ impl FindGamesView {
             .tab_index(0)
             .role(Role::List)
             .aria_label(tr!(language, "find.players.label"))
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
             .on_key_down(cx.listener(Self::player_key))
             .child(list(self.players_list.clone(), rows).size_full());
         let mut page = div()
@@ -166,7 +166,7 @@ impl FindGamesView {
             .tab_index(0)
             .role(Role::List)
             .aria_label(tr!(language, "find.tournaments.label"))
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
             .on_key_down(cx.listener(Self::tournament_key))
             .child(list(self.tournaments_list.clone(), rows).size_full());
         let mut page = div()

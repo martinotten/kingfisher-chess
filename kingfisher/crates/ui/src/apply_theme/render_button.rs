@@ -9,8 +9,8 @@ use gpui::{
 
 use crate::translate_text::{Language, tr};
 
-use super::Theme;
 use super::render_control::{MIN_HIT_SIZE, focus_ring, is_activation};
+use super::{Icon, Theme};
 
 /// The visual weight of a button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +27,9 @@ pub enum ButtonKind {
     DangerQuiet,
 }
 
+/// How much of a button is left while it is pressed.
+const PRESSED: f32 = 0.75;
+
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// A keyboard-accessible button builder.
@@ -35,6 +38,7 @@ pub struct Button {
     label: SharedString,
     kind: ButtonKind,
     icon: Option<SharedString>,
+    picture: Option<Icon>,
     on_click: Option<ClickHandler>,
     disabled: bool,
     hint: Option<SharedString>,
@@ -52,10 +56,16 @@ struct ButtonShape {
     id: SharedString,
     label: SharedString,
     body: SharedString,
+    picture: Option<Icon>,
     is_icon: bool,
     disabled: bool,
     colors: ButtonColors,
     theme: Theme,
+}
+
+/// Buttons without emphasis take the ground they stand on.
+fn see_through(colour: Rgba) -> Rgba {
+    Rgba { a: 0.0, ..colour }
 }
 
 fn colours(theme: &Theme, kind: ButtonKind) -> ButtonColors {
@@ -74,10 +84,10 @@ fn colours(theme: &Theme, kind: ButtonKind) -> ButtonColors {
             border: palette.border,
         },
         ButtonKind::Quiet => ButtonColors {
-            background: palette.panel,
+            background: see_through(palette.panel),
             hover: palette.panel_hover,
             text: palette.text,
-            border: palette.panel,
+            border: see_through(palette.panel),
         },
         ButtonKind::Danger => ButtonColors {
             background: palette.danger,
@@ -86,12 +96,41 @@ fn colours(theme: &Theme, kind: ButtonKind) -> ButtonColors {
             border: palette.danger,
         },
         ButtonKind::DangerQuiet => ButtonColors {
-            background: palette.panel,
+            background: see_through(palette.panel),
             hover: palette.danger_surface,
             text: palette.danger,
-            border: palette.panel,
+            border: see_through(palette.panel),
         },
     }
+}
+
+fn button_frame(shape: ButtonShape) -> Stateful<Div> {
+    let theme = shape.theme;
+    let debug_id = shape.id.to_string();
+    let (width, padding) = if shape.is_icon {
+        (32.0_f32.max(MIN_HIT_SIZE), theme.spacing.sm)
+    } else {
+        (MIN_HIT_SIZE, theme.spacing.md)
+    };
+    div()
+        .id(shape.id)
+        .debug_selector(move || debug_id)
+        .role(Role::Button)
+        .aria_label(shape.label)
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(theme.spacing.sm))
+        .h(px(32.0_f32.max(MIN_HIT_SIZE)))
+        .min_w(px(width))
+        .px(px(padding))
+        .rounded(px(theme.radius.sm))
+        .border_1()
+        .border_color(shape.colors.border)
+        .bg(shape.colors.background)
+        .text_size(px(theme.text.md))
+        .tab_index(0)
+        .focus_visible(focus_ring(theme))
 }
 
 fn style_button(
@@ -100,51 +139,29 @@ fn style_button(
     hint: Option<SharedString>,
 ) -> Stateful<Div> {
     let theme = shape.theme;
-    let colors = shape.colors;
     let disabled = shape.disabled;
-    let hover = colors.hover;
-    let debug_id = shape.id.to_string();
-    let width = if shape.is_icon {
-        32.0_f32.max(MIN_HIT_SIZE)
+    let hover = shape.colors.hover;
+    let text = if disabled {
+        theme.palette.muted_text
     } else {
-        MIN_HIT_SIZE
+        shape.colors.text
     };
-    let padding = if shape.is_icon {
-        theme.spacing.sm
-    } else {
-        theme.spacing.md
-    };
-    let button = div()
-        .id(shape.id)
-        .debug_selector(move || debug_id)
-        .role(Role::Button)
-        .aria_label(shape.label)
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(32.0_f32.max(MIN_HIT_SIZE)))
-        .min_w(px(width))
-        .px(px(padding))
-        .rounded(px(theme.radius.sm))
-        .border_1()
-        .border_color(colors.border)
-        .bg(colors.background)
-        .text_color(colors.text)
-        .text_size(px(theme.text.md))
-        .tab_index(0)
-        .focus(focus_ring(theme));
+    let picture = shape.picture;
+    let body = shape.body.clone();
+    let button = button_frame(shape).text_color(text);
     let button = if disabled {
         button
-            .bg(theme.palette.panel)
-            .border_color(theme.palette.panel)
-            .text_color(theme.palette.muted_text)
+            .bg(see_through(theme.palette.panel))
+            .border_color(see_through(theme.palette.panel))
             .aria_description(hint.unwrap_or_else(|| disabled_label.into()))
     } else {
         button
             .cursor_pointer()
             .hover(move |style| style.bg(hover).border_color(hover))
+            .active(|style| style.opacity(PRESSED))
     };
-    button.child(shape.body)
+    let picture = picture.map(|icon| icon.draw(theme.text.lg).text_color(text));
+    button.children(picture).child(body)
 }
 
 fn attach_handler(element: Stateful<Div>, handler: Option<ClickHandler>) -> Stateful<Div> {
@@ -179,6 +196,7 @@ impl Button {
             label: label.into(),
             kind,
             icon: None,
+            picture: None,
             on_click: None,
             disabled: false,
             hint: None,
@@ -197,11 +215,18 @@ impl Button {
             label: label.into(),
             kind: ButtonKind::Quiet,
             icon: Some(symbol.into()),
+            picture: None,
             on_click: None,
             disabled: false,
             hint: None,
             focus: None,
         }
+    }
+
+    /// Shows a picture before the text.
+    pub(crate) fn picture(mut self, picture: Icon) -> Self {
+        self.picture = Some(picture);
+        self
     }
 
     /// Focuses this button through `handle` instead of the default tab order handle.
@@ -244,6 +269,7 @@ impl Button {
             id: self.id,
             label: self.label,
             body,
+            picture: self.picture,
             is_icon,
             disabled,
             colors,
@@ -281,8 +307,8 @@ mod tests {
         let quiet = colours(&theme, ButtonKind::DangerQuiet);
         let danger = colours(&theme, ButtonKind::Danger);
         assert_eq!(quiet.text, theme.palette.danger);
-        assert_eq!(quiet.background, theme.palette.panel);
-        assert_eq!(quiet.border, theme.palette.panel);
+        assert!(quiet.background.a < f32::EPSILON);
+        assert!(quiet.border.a < f32::EPSILON);
         assert_eq!(quiet.hover, theme.palette.danger_surface);
         assert_ne!(quiet.background, danger.background);
         assert_eq!(danger.background, theme.palette.danger);

@@ -52,33 +52,47 @@ pub(super) fn current(engine: &InstalledEngine, option: &EngineOption) -> Option
     engine.current_value(option)
 }
 
-pub(super) fn default_text(ctx: OptionCtx<'_>) -> String {
-    let Some(default) = ctx.option.default_value() else {
-        return String::new();
+/// The default and, for a number, the limits.
+pub(super) fn default_text(ctx: OptionCtx<'_>) -> Option<String> {
+    let language = ctx.paint.language;
+    let value = value_text(language, &ctx.option.default_value()?);
+    let value = if value.is_empty() {
+        tr!(language, "engines.option.empty").to_owned()
+    } else {
+        value
     };
-    let value = value_text(ctx.paint.language, &default);
-    tr_args!(ctx.paint.language, "engines.option.default", "value" => value)
+    Some(match ctx.option {
+        EngineOption::Spin { min, max, .. } => tr_args!(
+            language,
+            "engines.option.limits",
+            "min" => min.to_string(),
+            "max" => max.to_string(),
+            "value" => value
+        ),
+        _ => tr_args!(language, "engines.option.default", "value" => value),
+    })
 }
 
 pub(super) fn reset_button(
     ctx: OptionCtx<'_>,
     cx: &mut Context<InstallEngineView>,
-) -> Stateful<gpui::Div> {
+) -> Option<Stateful<gpui::Div>> {
+    if !ctx.engine.is_modified(ctx.option) {
+        return None;
+    }
     let name = ctx.option.name().to_owned();
     let debug_id = format!("engine-option-reset-{}", slug(&name));
-    let modified = ctx.engine.is_modified(ctx.option);
     let label = tr_args!(
         ctx.paint.language,
         "engines.option.reset_for",
         "name" => option_label(ctx.paint.language, &name)
     );
     let id = ctx.engine.id().clone();
-    Button::new(
+    let button = Button::new(
         debug_id,
         tr!(ctx.paint.language, "engines.option.reset"),
         ButtonKind::Quiet,
     )
-    .disabled(!modified)
     .on_click(cx.listener(move |view, _, _, cx| {
         view.emit(
             InstallEngineEvent::ResetOption {
@@ -89,10 +103,14 @@ pub(super) fn reset_button(
         );
     }))
     .render(cx)
-    .aria_label(label)
+    .aria_label(label);
+    Some(button)
 }
 
-pub(super) fn render_check(ctx: OptionCtx<'_>, cx: &mut Context<InstallEngineView>) -> gpui::Div {
+pub(super) fn render_check(
+    ctx: OptionCtx<'_>,
+    cx: &mut Context<InstallEngineView>,
+) -> Stateful<gpui::Div> {
     let checked = match current(ctx.engine, ctx.option) {
         Some(OptionValue::Check { value, .. }) => value,
         _ => match ctx.option {
@@ -105,7 +123,7 @@ pub(super) fn render_check(ctx: OptionCtx<'_>, cx: &mut Context<InstallEngineVie
     let engine_id = ctx.engine.id().clone();
     let option_name = name.to_owned();
     let label = option_label(ctx.paint.language, name);
-    let checkbox = Checkbox::new(
+    Checkbox::new(
         format!("engine-option-check-{}", slug(name)),
         label,
         checked,
@@ -120,19 +138,7 @@ pub(super) fn render_check(ctx: OptionCtx<'_>, cx: &mut Context<InstallEngineVie
             view.emit(InstallEngineEvent::SetOption { id, value }, cx);
         }));
     })
-    .render(cx);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .child(checkbox)
-        .child(
-            div()
-                .text_size(px(10.0))
-                .text_color(ctx.paint.theme.palette.muted_text)
-                .child(default_text(ctx)),
-        )
-        .child(reset_button(ctx, cx))
+    .render(cx)
 }
 
 fn spin_value(ctx: OptionCtx<'_>) -> (i64, i64, i64) {
@@ -176,7 +182,6 @@ pub(super) fn render_spin(
     ctx: OptionCtx<'_>,
     cx: &mut Context<InstallEngineView>,
 ) -> gpui::Div {
-    let (_, min, max) = spin_value(ctx);
     let theme = ctx.paint.theme;
     let name = ctx.option.name();
     let debug_id = format!("engine-option-spin-value-{}", slug(name));
@@ -194,11 +199,4 @@ pub(super) fn render_spin(
                 .children(input),
         )
         .child(spin_button(ctx, 1, cx))
-        .child(
-            div()
-                .text_size(px(theme.text.xs))
-                .text_color(theme.palette.muted_text)
-                .child(format!("{min} – {max}")),
-        )
-        .child(reset_button(ctx, cx))
 }

@@ -430,8 +430,9 @@ async fn missing_program_empty_states_and_disabled_edges_render(cx: &mut TestApp
     draw(visual);
     assert!(visual.debug_bounds("engine-missing").is_some());
     assert!(visual.debug_bounds("engine-notice").is_some());
-    // Default check reset is disabled; clicking it does nothing.
-    click(visual, "engine-option-reset-uci-showwdl");
+    // There is nothing to undo while an option has its default.
+    let reset = visual.debug_bounds("engine-option-reset-uci-showwdl");
+    assert!(reset.is_none());
     assert!(events.lock().expect("events").is_empty());
     // Empty engine list and detail.
     view.update(visual, |view, cx| {

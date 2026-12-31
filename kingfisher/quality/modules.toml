@@ -277,6 +277,7 @@ users = [
 module = "ui::apply_theme"
 rule = "The same meaning looks the same everywhere and stays readable in every theme."
 users = [
+    "desktop::run_window",
     "ui::analyse_position",
     "ui::arrange_tabs",
     "ui::browse_databases",

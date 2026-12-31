@@ -275,7 +275,7 @@ impl Render for Select {
             .min_w(px(160.0))
             .track_focus(&self.focus_handle)
             .rounded(px(theme.radius.sm))
-            .focus(focus_ring(theme))
+            .focus_visible(focus_ring(theme))
             .cursor_pointer()
             .child(self.render_trigger(theme, language))
             .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)))

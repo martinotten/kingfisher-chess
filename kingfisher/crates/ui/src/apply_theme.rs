@@ -6,6 +6,7 @@
 mod build_palette;
 #[cfg(test)]
 mod compute_contrast;
+mod draw_icon;
 mod move_focus;
 mod render_button;
 mod render_control;
@@ -27,6 +28,8 @@ mod read_selection;
 pub use build_palette::{Palette, palette_with_board};
 #[cfg(test)]
 pub(crate) use compute_contrast::contrast_ratio;
+pub(crate) use draw_icon::Icon;
+pub use draw_icon::IconAssets;
 pub use move_focus::{move_focus, move_focus_inside};
 #[cfg(test)]
 pub(crate) use read_selection::selected_labels;

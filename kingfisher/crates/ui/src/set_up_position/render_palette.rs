@@ -61,7 +61,7 @@ impl SetupPositionView {
             .aria_label(tr!(language, "setup.pieces"))
             .tab_index(0)
             .track_focus(&self.palette_focus)
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
             .on_key_down(cx.listener(Self::on_palette_key))
             .flex()
             .flex_col()

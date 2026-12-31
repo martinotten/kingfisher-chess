@@ -124,7 +124,7 @@ impl ChooseRepertoireView {
             }))
             .render(cx);
         let forget_label = tr_args!(language, "practice.choose.forget", "name" => name);
-        let button = Button::icon(format!("practice-forget-{index}"), "✕", forget_label)
+        let button = Button::icon(format!("practice-forget-{index}"), "×", forget_label)
             .on_click(cx.listener(move |view, _, _, cx| {
                 (view.handler)(ChooseRepertoireEvent::Forget(forget.clone()), cx);
             }))
@@ -192,6 +192,7 @@ impl Render for ChooseRepertoireView {
             .child(
                 div()
                     .max_w(px(520.0))
+                    .text_center()
                     .text_size(px(theme.text.sm))
                     .text_color(theme.palette.muted_text)
                     .child(tr!(language, "practice.choose.description")),

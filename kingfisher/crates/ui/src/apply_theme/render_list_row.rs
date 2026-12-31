@@ -13,6 +13,7 @@ type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub struct ListRow {
     id: SharedString,
     label: SharedString,
+    detail: Option<SharedString>,
     selected: bool,
     on_click: Option<ClickHandler>,
 }
@@ -20,6 +21,7 @@ pub struct ListRow {
 struct RowShape {
     id: SharedString,
     label: SharedString,
+    detail: Option<SharedString>,
     selected: bool,
     theme: Theme,
 }
@@ -37,11 +39,16 @@ fn style_row(shape: RowShape) -> Stateful<Div> {
     } else {
         background
     };
+    let spoken = match &shape.detail {
+        Some(detail) => SharedString::from(format!("{}, {detail}", shape.label)),
+        None => shape.label.clone(),
+    };
+    let detail = shape.detail.map(|detail| render_detail(detail, theme));
     div()
         .id(shape.id)
         .debug_selector(move || debug_id)
         .role(Role::ListItem)
-        .aria_label(shape.label.clone())
+        .aria_label(spoken)
         .aria_selected(shape.selected)
         .flex()
         .items_center()
@@ -57,9 +64,10 @@ fn style_row(shape: RowShape) -> Stateful<Div> {
         .text_color(theme.palette.text)
         .text_size(px(theme.text.sm))
         .tab_index(0)
-        .focus(focus_ring(theme))
+        .focus_visible(focus_ring(theme))
         .cursor_pointer()
         .hover(move |style| style.bg(theme.palette.panel_hover))
+        .gap(px(theme.spacing.md))
         .child(
             div()
                 .flex_1()
@@ -67,6 +75,18 @@ fn style_row(shape: RowShape) -> Stateful<Div> {
                 .whitespace_normal()
                 .child(shape.label),
         )
+        .children(detail)
+}
+
+fn render_detail(detail: SharedString, theme: Theme) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_right()
+        .text_size(px(theme.text.xs))
+        .text_color(theme.palette.muted_text)
+        .child(detail)
 }
 
 fn attach_row_click(element: Stateful<Div>, handler: Option<ClickHandler>) -> Stateful<Div> {
@@ -98,9 +118,16 @@ impl ListRow {
         Self {
             id: id.into(),
             label: label.into(),
+            detail: None,
             selected,
             on_click: None,
         }
+    }
+
+    /// Shows quieter text at the end of the row, such as where a file lies.
+    pub(crate) fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
     }
 
     /// Sets the activation handler.
@@ -117,6 +144,7 @@ impl ListRow {
         let shape = RowShape {
             id: self.id,
             label: self.label,
+            detail: self.detail,
             selected: self.selected,
             theme: Theme::current(cx),
         };

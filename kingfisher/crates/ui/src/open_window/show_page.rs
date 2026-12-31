@@ -4,7 +4,7 @@ use gpui::{Context, KeyDownEvent, Role, SharedString, Stateful, div, prelude::*,
 use kingfisher_app::arrange_tabs::{ActivityKind, Page, TabContent, TabId};
 
 use super::Workspace;
-use crate::apply_theme::{TextTooltip, Theme};
+use crate::apply_theme::{Icon, TextTooltip, Theme};
 use crate::assign_keys::{KeyCommand, NamedCommand, WINDOW_AREA};
 use crate::translate_text::{Language, tr};
 
@@ -19,7 +19,7 @@ pub(super) enum Section {
 struct SidebarEntry {
     section: Section,
     slug: &'static str,
-    icon: &'static str,
+    icon: Icon,
     keys: &'static str,
     title: fn(Language) -> &'static str,
 }
@@ -27,68 +27,71 @@ struct SidebarEntry {
 /// The width of the bar on the left in multiples of its text size.
 const SIDEBAR_WIDTH: f32 = 104.0 / 12.0;
 
+/// The size of an icon in multiples of the larger text.
+const ICON_SIZE: f32 = 1.25;
+
 /// All entries from top to bottom.
 const SIDEBAR: [SidebarEntry; 9] = [
     SidebarEntry {
         section: Section::Page(Page::Board),
         slug: "board",
-        icon: "♜",
+        icon: Icon::Board,
         keys: "Main+Shift+G",
         title: |language| tr!(language, "page.board"),
     },
     SidebarEntry {
         section: Section::Activity(ActivityKind::PlayEngine),
         slug: "play",
-        icon: "♟",
+        icon: Icon::Play,
         keys: "Main+Shift+P",
         title: |language| tr!(language, "page.play"),
     },
     SidebarEntry {
         section: Section::Activity(ActivityKind::SolvePuzzles),
         slug: "puzzles",
-        icon: "♞",
+        icon: Icon::Puzzles,
         keys: "Main+Shift+U",
         title: |language| tr!(language, "page.puzzles"),
     },
     SidebarEntry {
         section: Section::Activity(ActivityKind::PracticeOpenings),
         slug: "practice",
-        icon: "♝",
+        icon: Icon::Openings,
         keys: "Main+Shift+O",
         title: |language| tr!(language, "page.practice"),
     },
     SidebarEntry {
         section: Section::Page(Page::Files),
         slug: "files",
-        icon: "▤",
+        icon: Icon::Files,
         keys: "Main+Shift+F",
         title: |language| tr!(language, "page.files"),
     },
     SidebarEntry {
         section: Section::Page(Page::Databases),
         slug: "databases",
-        icon: "▦",
+        icon: Icon::Databases,
         keys: "Main+Shift+D",
         title: |language| tr!(language, "page.databases"),
     },
     SidebarEntry {
         section: Section::Page(Page::Accounts),
         slug: "accounts",
-        icon: "☺",
+        icon: Icon::Accounts,
         keys: "Main+Shift+A",
         title: |language| tr!(language, "page.accounts"),
     },
     SidebarEntry {
         section: Section::Page(Page::Engines),
         slug: "engines",
-        icon: "⚙",
+        icon: Icon::Engines,
         keys: "Main+Shift+E",
         title: |language| tr!(language, "page.engines"),
     },
     SidebarEntry {
         section: Section::Page(Page::Settings),
         slug: "settings",
-        icon: "☰",
+        icon: Icon::Settings,
         keys: "Main+,",
         title: |language| tr!(language, "page.settings"),
     },
@@ -117,11 +120,19 @@ pub(super) fn section_commands(
     })
 }
 
-fn sidebar_colour(theme: Theme, active: bool, border: bool) -> gpui::Rgba {
-    match (active, border) {
-        (true, true) => theme.palette.accent,
-        (true, false) => theme.palette.panel_hover,
-        (false, _) => theme.palette.background,
+fn sidebar_colour(theme: Theme, active: bool) -> gpui::Rgba {
+    if active {
+        theme.palette.panel_hover
+    } else {
+        theme.palette.background
+    }
+}
+
+fn sidebar_icon_colour(theme: Theme, active: bool) -> gpui::Rgba {
+    if active {
+        theme.palette.accent
+    } else {
+        theme.palette.muted_text
     }
 }
 
@@ -133,14 +144,25 @@ fn sidebar_text_colour(theme: Theme, active: bool) -> gpui::Rgba {
     }
 }
 
-fn sidebar_content(entry: &SidebarEntry, title: &'static str, theme: Theme) -> gpui::Div {
+fn sidebar_content(
+    entry: &SidebarEntry,
+    language: Language,
+    active: bool,
+    theme: Theme,
+) -> gpui::Div {
+    let title = (entry.title)(language);
     let title_id = format!("sidebar-title-{}", entry.slug);
     div()
         .flex()
         .flex_col()
         .items_center()
         .gap(px(2.0))
-        .child(div().text_size(px(theme.text.md)).child(entry.icon))
+        .child(
+            entry
+                .icon
+                .draw(theme.text.lg * ICON_SIZE)
+                .text_color(sidebar_icon_colour(theme, active)),
+        )
         .child(
             div()
                 .id(title_id.clone())
@@ -299,20 +321,24 @@ impl Workspace {
             .py(px(theme.spacing.xs))
             .rounded(px(theme.radius.sm))
             .border_1()
-            .border_color(sidebar_colour(theme, active, true))
-            .bg(sidebar_colour(theme, active, false))
+            .border_color(sidebar_colour(theme, active))
+            .bg(sidebar_colour(theme, active))
             .text_color(sidebar_text_colour(theme, active))
             .cursor_pointer()
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
             .hover(move |style| style.bg(theme.palette.panel_hover))
-            .tooltip(move |_window, cx| cx.new(|_| TextTooltip::new(tip.clone())).into())
+            .tooltip(move |window, cx| {
+                let edge = px(theme.text.xs * SIDEBAR_WIDTH);
+                let tip = TextTooltip::new(tip.clone()).right_of(edge, window);
+                cx.new(|_| tip).into()
+            })
             .on_click(cx.listener(move |workspace, _, _, cx| {
                 workspace.show_section(section, cx);
             }))
             .on_key_down(cx.listener(move |workspace, event, _, cx| {
                 workspace.sidebar_key(section, event, cx);
             }))
-            .child(sidebar_content(entry, title, theme))
+            .child(sidebar_content(entry, language, active, theme))
     }
 
     pub(super) fn sidebar_key(
@@ -364,16 +390,10 @@ mod tests {
     #[test]
     fn sidebar_colours_distinguish_active_items_from_inactive_ones() {
         let theme = Theme::default();
-        assert_eq!(sidebar_colour(theme, true, true), theme.palette.accent);
-        assert_eq!(
-            sidebar_colour(theme, true, false),
-            theme.palette.panel_hover
-        );
-        assert_eq!(sidebar_colour(theme, false, true), theme.palette.background);
-        assert_eq!(
-            sidebar_colour(theme, false, false),
-            theme.palette.background
-        );
+        assert_eq!(sidebar_colour(theme, true), theme.palette.panel_hover);
+        assert_eq!(sidebar_colour(theme, false), theme.palette.background);
+        assert_eq!(sidebar_icon_colour(theme, true), theme.palette.accent);
+        assert_eq!(sidebar_icon_colour(theme, false), theme.palette.muted_text);
         assert_eq!(sidebar_text_colour(theme, true), theme.palette.text);
         assert_eq!(sidebar_text_colour(theme, false), theme.palette.muted_text);
     }

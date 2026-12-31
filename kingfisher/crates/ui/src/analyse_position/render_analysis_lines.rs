@@ -162,7 +162,7 @@ impl AnalysisView {
             .min_w_0()
             .overflow_hidden()
             .rounded(px(theme.radius.xs))
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
             .on_key_down(cx.listener(move |view, event, window, cx| {
                 if view.key_line(&key_for_handler, event, cx) {
                     window.prevent_default();

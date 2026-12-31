@@ -114,7 +114,7 @@ impl EditGameView {
             .rounded(px(theme.radius.xs))
             .cursor_pointer()
             .text_color(theme.palette.muted_text)
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
             .on_click(cx.listener(move |view, _, _, cx| view.toggle_collapsed(node, cx)))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
                 view.key_toggle_variation(node, event, cx);
@@ -251,7 +251,7 @@ impl EditGameView {
             } else {
                 theme.palette.text
             })
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
             .hover(crate::apply_theme::hover_choice(theme, look.selected))
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.select_node(node, window, cx);

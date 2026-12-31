@@ -137,7 +137,7 @@ impl TablebaseView {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .rounded(px(theme.radius.sm))
-            .focus(move |style| apply_focus(style, &theme))
+            .focus_visible(move |style| apply_focus(style, &theme))
             .on_key_down(cx.listener(Self::on_key))
             .children(rows);
         Some(list)

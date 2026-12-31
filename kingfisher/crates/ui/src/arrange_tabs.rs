@@ -316,7 +316,6 @@ impl TabBarView {
     }
 
     fn render_strip(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = Theme::current(cx);
         let tabs = self
             .items
             .iter()
@@ -347,8 +346,6 @@ impl TabBarView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_drag))
             .child(probe)
             .child(div().flex().items_center().children(tabs))
-            .border_b_1()
-            .border_color(theme.palette.border)
     }
 }
 

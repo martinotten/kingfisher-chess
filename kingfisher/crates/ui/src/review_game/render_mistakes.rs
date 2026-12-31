@@ -85,7 +85,7 @@ impl ReviewGameView {
                 .track_focus(&self.mistakes_focus)
                 .tab_index(0)
                 .rounded(px(theme.radius.sm))
-                .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+                .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
                 .on_key_down(cx.listener(Self::on_mistakes_key))
                 .relative()
                 .w_full()
