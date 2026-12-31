@@ -4,7 +4,7 @@ use gpui::{Context, Stateful, div, prelude::*, px};
 
 use super::view_state::EnginePaint;
 use super::{EngineRow, InstallEngineEvent, InstallEngineView};
-use crate::apply_theme::{Button, ButtonKind, EmptyState};
+use crate::apply_theme::{Button, ButtonKind, EmptyState, Theme};
 use crate::translate_text::{tr, tr_args};
 
 fn engine_aria(paint: EnginePaint, row: &EngineRow) -> String {
@@ -24,6 +24,22 @@ fn engine_aria(paint: EnginePaint, row: &EngineRow) -> String {
             "name" => name,
             "path" => path
         )
+    }
+}
+
+fn row_secondary_colour(theme: Theme, selected: bool) -> gpui::Rgba {
+    if selected {
+        theme.palette.selection_text
+    } else {
+        theme.palette.muted_text
+    }
+}
+
+fn row_missing_colour(theme: Theme, selected: bool) -> gpui::Rgba {
+    if selected {
+        theme.palette.selection_text
+    } else {
+        theme.palette.danger
     }
 }
 
@@ -81,6 +97,7 @@ fn render_engine_row(
     cx: &mut Context<InstallEngineView>,
 ) -> Stateful<gpui::Div> {
     let theme = paint.theme;
+    let selected = view.selected.as_ref() == Some(row.engine.id());
     let name = row.engine.name().to_owned();
     let path = row.engine.binary().path.display().to_string();
     let mut element = row_shell(view, row, paint, cx)
@@ -98,14 +115,14 @@ fn render_engine_row(
                 .min_w_0()
                 .truncate()
                 .text_size(px(theme.text.xs))
-                .text_color(theme.palette.muted_text)
+                .text_color(row_secondary_colour(theme, selected))
                 .child(path),
         );
     if row.missing {
         element = element.child(
             div()
                 .text_size(px(theme.text.xs))
-                .text_color(theme.palette.danger)
+                .text_color(row_missing_colour(theme, selected))
                 .child(tr!(paint.language, "engines.missing.badge")),
         );
     }
@@ -278,5 +295,37 @@ impl InstallEngineView {
                 .child(list)
                 .child(right),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::apply_theme::{Accent, Theme, ThemeMode, ThemeSettings, contrast_ratio};
+
+    #[test]
+    fn selected_engine_row_secondary_text_meets_contrast() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let theme = Theme::from_settings(
+                ThemeSettings {
+                    mode,
+                    accent: Accent::Blue,
+                    base_font_size: 14.0,
+                },
+                false,
+            );
+            assert_eq!(
+                row_secondary_colour(theme, true),
+                theme.palette.selection_text
+            );
+            assert!(
+                contrast_ratio(row_secondary_colour(theme, true), theme.palette.selection) >= 4.5
+            );
+            assert!(
+                contrast_ratio(row_missing_colour(theme, true), theme.palette.selection) >= 4.5
+            );
+            assert_eq!(row_secondary_colour(theme, false), theme.palette.muted_text);
+            assert_eq!(row_missing_colour(theme, false), theme.palette.danger);
+        }
     }
 }

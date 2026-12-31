@@ -1,10 +1,10 @@
 //! The left bar and switching between Board, Files and Engines.
 
-use gpui::{Context, KeyDownEvent, Role, Stateful, div, prelude::*, px};
+use gpui::{Context, KeyDownEvent, Role, SharedString, Stateful, div, prelude::*, px};
 
 use super::Workspace;
-use crate::apply_theme::Theme;
-use crate::translate_text::{Language, tr};
+use crate::apply_theme::{TextTooltip, Theme};
+use crate::translate_text::{Language, shortcut_text, tr};
 use kingfisher_app::arrange_tabs::Page;
 
 fn page_title(page: Page, language: Language) -> &'static str {
@@ -55,25 +55,29 @@ fn page_debug_id(page: Page) -> &'static str {
     }
 }
 
-fn sidebar_content(page: Page, title: &str, key: &str, theme: Theme) -> gpui::Div {
+fn sidebar_slug(page: Page) -> &'static str {
+    match page {
+        Page::Board => "board",
+        Page::Files => "files",
+        Page::Engines => "engines",
+    }
+}
+
+fn sidebar_content(page: Page, title: &str, theme: Theme) -> gpui::Div {
+    let title_id = format!("sidebar-title-{}", sidebar_slug(page));
     div()
         .flex()
         .flex_col()
         .items_center()
         .gap(px(2.0))
-        .child(div().text_size(px(theme.text.lg)).child(page_icon(page)))
+        .child(div().text_size(px(theme.text.md)).child(page_icon(page)))
         .child(
             div()
+                .id(title_id.clone())
+                .debug_selector(move || title_id)
                 .whitespace_nowrap()
                 .text_size(px(theme.text.xs))
                 .child(title.to_owned()),
-        )
-        .child(
-            div()
-                .whitespace_nowrap()
-                .text_size(px(theme.text.xs))
-                .text_color(theme.palette.muted_text)
-                .child(key.to_owned()),
         )
 }
 
@@ -134,18 +138,15 @@ impl Workspace {
         let language = Language::current(cx);
         let active = self.pages.page() == page;
         let title = page_title(page, language);
-        let key = crate::translate_text::shortcut_text(
-            language,
-            cx.platform_info().is_mac(),
-            page_key(page),
-        );
+        let key = shortcut_text(language, cx.platform_info().is_mac(), page_key(page));
+        let tip = SharedString::from(key);
         let debug_id = page_debug_id(page);
-        let aria = format!("{title} ({key})");
         div()
             .id(debug_id)
             .debug_selector(move || debug_id.to_owned())
             .role(Role::Button)
-            .aria_label(aria)
+            .aria_label(title)
+            .aria_description(tip.clone())
             .aria_selected(active)
             .tab_index(0)
             .flex()
@@ -154,7 +155,7 @@ impl Workspace {
             .justify_center()
             .gap(px(2.0))
             .w_full()
-            .min_h(px(56.0))
+            .min_h(px(44.0))
             .px(px(theme.spacing.xs))
             .py(px(theme.spacing.xs))
             .rounded(px(theme.radius.sm))
@@ -165,13 +166,14 @@ impl Workspace {
             .cursor_pointer()
             .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
             .hover(move |style| style.bg(theme.palette.panel_hover))
+            .tooltip(move |_window, cx| cx.new(|_| TextTooltip::new(tip.clone())).into())
             .on_click(cx.listener(move |workspace, _, _, cx| {
                 workspace.show_page(page, cx);
             }))
             .on_key_down(cx.listener(move |workspace, event, _, cx| {
                 workspace.sidebar_key(page, event, cx);
             }))
-            .child(sidebar_content(page, title, &key, theme))
+            .child(sidebar_content(page, title, theme))
     }
 
     pub(super) fn sidebar_key(&mut self, page: Page, event: &KeyDownEvent, cx: &mut Context<Self>) {

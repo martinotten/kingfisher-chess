@@ -61,12 +61,21 @@ impl DownloadView {
 pub struct CatalogueView {
     /// Catalogue entries loaded for the platform.
     pub entries: Vec<EngineEntry>,
+    /// For each entry in `entries`, whether an installed engine matches it.
+    pub installed: Vec<bool>,
     /// Whether a catalogue request is running.
     pub loading: bool,
     /// Failure of the catalogue list request.
     pub failure: Option<Problem>,
     /// Whether the list was requested at least once.
     pub loaded: bool,
+}
+
+impl CatalogueView {
+    /// Whether the catalogue entry at `index` is already installed.
+    pub(super) fn is_installed(&self, index: usize) -> bool {
+        self.installed.get(index).copied().unwrap_or(false)
+    }
 }
 
 /// Everything the Engines page draws.

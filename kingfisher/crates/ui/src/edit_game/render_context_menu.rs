@@ -37,6 +37,14 @@ fn menu_item_colours(active: bool, theme: Theme) -> (gpui::Rgba, gpui::Rgba) {
     }
 }
 
+fn menu_key_colour(active: bool, theme: Theme) -> gpui::Rgba {
+    if active {
+        theme.palette.selection_text
+    } else {
+        theme.palette.muted_text
+    }
+}
+
 impl EditGameView {
     pub(crate) fn selected_row_menu_request(&self) -> Option<ContextMenuRequest> {
         let snapshot = self.snapshot.as_ref()?;
@@ -162,6 +170,7 @@ impl EditGameView {
         let entry = self.command_entry(shape.id, language, cx);
         let slug = super::build_commands::command_slug(shape.id);
         let (background, foreground) = menu_item_colours(shape.active, theme);
+        let key_colour = menu_key_colour(shape.active, theme);
         let label = entry.name;
         let key = entry.key;
         let index = shape.index;
@@ -197,7 +206,7 @@ impl EditGameView {
                         .id(SharedString::from(key_id.clone()))
                         .debug_selector(move || key_id)
                         .flex_none()
-                        .text_color(theme.palette.muted_text)
+                        .text_color(key_colour)
                         .child(key),
                 )
             })
@@ -289,6 +298,14 @@ mod tests {
         assert_eq!(
             menu_item_colours(false, theme),
             (theme.palette.panel, theme.palette.text)
+        );
+        assert_eq!(menu_key_colour(true, theme), theme.palette.selection_text);
+        assert_eq!(menu_key_colour(false, theme), theme.palette.muted_text);
+        assert!(
+            crate::apply_theme::contrast_ratio(
+                menu_key_colour(true, theme),
+                theme.palette.selection
+            ) >= 4.5
         );
     }
 }

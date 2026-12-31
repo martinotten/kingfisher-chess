@@ -145,6 +145,7 @@ async fn wrong_feedback_offers_show_answer_without_leaking_and_reveals_on_reques
         tree.contains("The card will be asked again later."),
         "{tree}"
     );
+    assert!(visual.debug_bounds("practice-feedback-repeat").is_some());
     assert!(tree.contains("\"label\": \"Show answer\""), "{tree}");
     assert!(
         !tree.contains("Nf3"),
@@ -387,6 +388,7 @@ async fn correct_feedback_does_not_show_the_repeat_note(cx: &mut TestAppContext)
         !tree.contains("The card will be asked again later."),
         "correct feedback leaked repeat note: {tree}"
     );
+    assert!(visual.debug_bounds("practice-feedback-repeat").is_none());
 }
 
 #[gpui::test]
@@ -409,8 +411,11 @@ async fn board_sizes_exactly_from_view_bounds_and_refresh_after_probe(cx: &mut T
     for (width, height, expected) in [
         (420.0, 700.0, 315.0),
         (340.0, 500.0, 225.0),
+        (420.0, 1200.0, 388.0),
         (900.0, 700.0, 572.0),
         (700.0, 700.0, 372.0),
+        (900.0, 400.0, 368.0),
+        (850.0, 450.0, 418.0),
     ] {
         visual.simulate_resize(size(px(width), px(height)));
         settle(visual);

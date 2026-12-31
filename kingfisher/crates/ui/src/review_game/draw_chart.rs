@@ -123,7 +123,7 @@ impl ChartGeometry {
             return Some(0);
         }
         let fraction = ((x - self.left) / self.plot_w).clamp(0.0, 1.0);
-        Some(((fraction * (count - 1) as f32).round() as usize).min(count - 1))
+        Some((fraction * (count - 1) as f32).round() as usize)
     }
 }
 

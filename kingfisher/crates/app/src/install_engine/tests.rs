@@ -7,13 +7,14 @@
 )]
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
 
 use crate::allow_network::RequestError;
 use crate::remember_choice::{ChoiceStore, MemoryStore};
-use crate::run_engine::EngineBinary;
+use crate::run_engine::{EngineBinary, EngineDescription};
 use crate::run_jobs::Cancel;
 
 use super::*;
@@ -850,4 +851,93 @@ async fn describe_engine_and_press_option_use_handshake_description_and_close() 
         [crate::run_engine::OptionValue::Button { name }] if name == "Clear Hash"
     ));
     assert_eq!(*closed.lock().expect("closed"), 2);
+}
+
+#[test]
+fn catalogue_folder_naming_and_installed_matching_share_one_rule() {
+    let entry = EngineEntry {
+        name: "Stock fish 17".to_owned(),
+        version: "17.0-beta/1".to_owned(),
+        os: "linux".to_owned(),
+        bmi2: false,
+        image: None,
+        download_url: "https://example.test/engine".to_owned(),
+        path: "engine".to_owned(),
+        elo: None,
+        download_size: None,
+        checksum: None,
+    };
+    assert_eq!(entry.install_folder_name(), "Stock_fish_17-17.0-beta1");
+    assert_eq!(
+        EngineEntry {
+            version: String::new(),
+            ..entry.clone()
+        }
+        .install_folder_name(),
+        "Stock_fish_17"
+    );
+
+    let mut installed = InstalledEngines::default();
+    assert!(!installed.is_installed(&entry));
+    installed
+        .add(EngineBinary::new("/engines/renamed"), "Other Name")
+        .expect("installed by name");
+    assert!(!installed.is_installed(&entry));
+
+    let mut managed = InstalledEngines::default();
+    managed
+        .add_managed(
+            EngineBinary::new("/games/engines/Armageddon-1/engine"),
+            &EngineDescription {
+                name: "Renamed UCI Name".to_owned(),
+                ..EngineDescription::default()
+            },
+            PathBuf::from("/games/engines/Armageddon-1"),
+        )
+        .expect("managed engine");
+    let catalogue = EngineEntry {
+        name: "Armageddon".to_owned(),
+        version: "1".to_owned(),
+        ..entry.clone()
+    };
+    assert!(managed.is_installed(&catalogue));
+    assert!(!managed.is_installed(&EngineEntry {
+        name: "Armageddon".to_owned(),
+        version: "2".to_owned(),
+        ..entry.clone()
+    }));
+
+    let mut suffix = InstalledEngines::default();
+    suffix
+        .add_managed(
+            EngineBinary::new("/games/engines/Stock_fish_17-17.0-beta1-2/engine"),
+            &EngineDescription {
+                name: "Unrelated UCI Name".to_owned(),
+                ..EngineDescription::default()
+            },
+            PathBuf::from("/games/engines/Stock_fish_17-17.0-beta1-2"),
+        )
+        .expect("suffixed folder");
+    assert!(suffix.is_installed(&entry));
+    let mut unrelated = InstalledEngines::default();
+    unrelated
+        .add_managed(
+            EngineBinary::new("/games/engines/Stock_fish_17-17.0-beta1-extra/engine"),
+            &EngineDescription {
+                name: "Unrelated UCI Name".to_owned(),
+                ..EngineDescription::default()
+            },
+            PathBuf::from("/games/engines/Stock_fish_17-17.0-beta1-extra"),
+        )
+        .expect("unrelated folder");
+    assert!(!unrelated.is_installed(&entry));
+
+    let mut by_name = InstalledEngines::default();
+    by_name
+        .add(
+            EngineBinary::new("/engines/stockfish"),
+            "stock fish 17 17.0-beta/1",
+        )
+        .expect("installed by name");
+    assert!(by_name.is_installed(&entry));
 }

@@ -1027,7 +1027,6 @@
   "edit.command.show_moves": "Show moves panel",
   "edit.panel.moves": "Moves",
   "edit.panel.label": "Side panel",
-  "edit.panel.tab_aria": "{name} panel, key {key}",
   "engines.value.true": "On",
   "engines.value.false": "Off",
   "store.error.chosen_folder": "The remembered Files folder “{path}” is not available.",
@@ -1043,5 +1042,7 @@
   "files.row.no_date": "No date",
   "files.selection_hint": "Select a file or folder first.",
   "play.setup.start.opening_label": "Opening",
-  "play.setup.start.opening_placeholder": "Search openings"
+  "play.setup.start.opening_placeholder": "Search openings",
+  "engines.catalogue.reload": "Reload",
+  "engines.catalogue.installed": "Installed"
 }
