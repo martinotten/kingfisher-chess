@@ -4,6 +4,9 @@ use gpui::{
     Context, Div, FocusHandle, MouseButton, Role, SharedString, Stateful, div, prelude::*, px,
 };
 
+use shakmaty::Chess;
+
+use super::render_preview::LinePreview;
 use super::{AnalysisView, LINE_HEIGHT, LineKey};
 use crate::analyse_position::format_score::LineToken;
 use crate::apply_theme::Theme;
@@ -12,6 +15,7 @@ use crate::write_moves::shown_move;
 
 #[derive(Clone, Copy)]
 struct TokenRef<'a> {
+    start: &'a Chess,
     key: &'a LineKey,
     index: usize,
     token: &'a LineToken,
@@ -27,6 +31,7 @@ struct TokenPress {
 
 #[derive(Clone, Copy)]
 pub(super) struct TokenLineRef<'a> {
+    pub(super) start: &'a Chess,
     pub(super) key: &'a LineKey,
     pub(super) tokens: &'a [LineToken],
     pub(super) cursor: usize,
@@ -49,6 +54,7 @@ impl AnalysisView {
         for (index, token) in line.tokens.iter().enumerate() {
             row = row.child(self.token_span(
                 TokenRef {
+                    start: line.start,
                     key: line.key,
                     index,
                     token,
@@ -63,6 +69,12 @@ impl AnalysisView {
 
     fn token_span(&self, item: TokenRef<'_>, cx: &mut Context<Self>) -> Stateful<Div> {
         let span = self.token_base(&item, cx);
+        let (start, moves) = (item.start.clone(), item.token.moves.clone());
+        let orientation = self.orientation;
+        let span = span.tooltip(move |_, cx| {
+            cx.new(|cx| LinePreview::new(&start, &moves, orientation, cx))
+                .into()
+        });
         self.token_handlers(span, item, cx)
     }
 

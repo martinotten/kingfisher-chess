@@ -4,12 +4,13 @@ Compared with `docs/gpui/parity-checklist.md`, in the order of use. A line leave
 journey or a window test uses the feature.
 
 ## Occasional use
-- Snap drawn arrows to possible moves; clear drawings with a click; preview of an engine line on hover.
 - FIDE profile of a player.
 - French and Spanish, once the texts no longer change.
 
 ## Decided against
 - Reading databases of En Croissant: games come in as PGN.
+- Clearing drawings with a click on the board: a stray click would delete them from the game; the
+  command "Clear arrows and marks" does it.
 - Telemetry, 3D boards, spell checking (GPUI has none), installing updates from inside the app.
 
 ## Left out on purpose

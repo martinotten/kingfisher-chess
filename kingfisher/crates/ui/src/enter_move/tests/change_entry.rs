@@ -7,7 +7,7 @@ use super::*;
 use crate::describe_settings::Control;
 use crate::enter_move::turn_wheel::WheelTravel;
 use crate::enter_move::{
-    EntryChange, EntryMethod, METHOD_KEY, MoveEntry, QUEEN_KEY, WHEEL_KEY, WheelStep,
+    EntryChange, EntryMethod, METHOD_KEY, MoveEntry, QUEEN_KEY, SNAP_KEY, WHEEL_KEY, WheelStep,
 };
 
 fn entry(method: EntryMethod) -> MoveEntry {
@@ -82,6 +82,33 @@ fn a_queen_comes_without_a_question_when_that_is_chosen() {
 }
 
 #[test]
+fn a_drawn_arrow_is_straightened_unless_that_is_turned_off() {
+    let position = start();
+    for (snap_arrows, end) in [(true, "e4"), (false, "f4")] {
+        let entry = MoveEntry {
+            snap_arrows,
+            ..MoveEntry::default()
+        };
+        let mut machine = MoveMachine::new(&position).with_entry(entry);
+        let (from, to, color) = (sq("e1"), sq(end), ShapeColor::Green);
+        machine.handle(MoveInput::PointerDown {
+            square: Some(from),
+            button: PointerButton::Right,
+            modifiers: Modifiers::default(),
+        });
+        let drawn = Some(sq("f4"));
+        machine.handle(MoveInput::PointerMove { square: drawn });
+        let preview = Some(ShapePreview::Arrow { from, to, color });
+        assert_eq!(machine.shape_preview(), preview);
+        let arrow = Some(Intent::DrawArrow { from, to, color });
+        assert_eq!(
+            machine.handle(MoveInput::PointerUp { square: drawn }),
+            arrow
+        );
+    }
+}
+
+#[test]
 fn the_settings_survive_a_restart_and_broken_ones_fall_back() {
     let store = MemoryStore::new();
     assert_eq!(MoveEntry::load(&store), (MoveEntry::default(), false));
@@ -89,17 +116,18 @@ fn the_settings_survive_a_restart_and_broken_ones_fall_back() {
     for change in [
         EntryChange::Method(EntryMethod::Drag),
         EntryChange::PromoteToQueen(true),
+        EntryChange::SnapArrows(false),
         EntryChange::Wheel(false),
     ] {
         chosen = chosen.changed(change);
     }
     chosen.save(&store).expect("saved");
     assert_eq!(MoveEntry::load(&store), (chosen, false));
-    assert_eq!(store.read(METHOD_KEY).as_deref(), Some("\"drag\""));
-    assert_eq!(store.read(QUEEN_KEY).as_deref(), Some("true"));
-    assert_eq!(store.read(WHEEL_KEY).as_deref(), Some("false"));
+    let stored = [METHOD_KEY, QUEEN_KEY, SNAP_KEY, WHEEL_KEY].map(|key| store.read(key));
+    let expected = ["\"drag\"", "true", "false", "false"].map(|value| Some(value.to_owned()));
+    assert_eq!(stored, expected);
     assert_eq!(chosen.changed(EntryChange::Reset), MoveEntry::default());
-    for key in [METHOD_KEY, QUEEN_KEY, WHEEL_KEY] {
+    for key in [METHOD_KEY, QUEEN_KEY, SNAP_KEY, WHEEL_KEY] {
         let store = MemoryStore::new();
         store.write(key, "\"other\"").expect("written");
         assert_eq!(MoveEntry::load(&store), (MoveEntry::default(), true));
@@ -110,7 +138,10 @@ fn the_settings_survive_a_restart_and_broken_ones_fall_back() {
 fn the_rows_offer_the_other_state_and_mark_the_current_one() {
     let rows = entry(EntryMethod::Click).rows(Language::English);
     let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
-    assert_eq!(ids, ["entry-method", "promote-to-queen", "wheel"]);
+    assert_eq!(
+        ids,
+        ["entry-method", "promote-to-queen", "snap-arrows", "wheel"]
+    );
     let Control::Choices(choices) = &rows[0].control else {
         panic!("choices expected");
     };
@@ -125,7 +156,11 @@ fn the_rows_offer_the_other_state_and_mark_the_current_one() {
         let selected = after.iter().find(|choice| choice.selected);
         assert_eq!(selected.map(|choice| choice.id), Some(choice.id));
     }
-    let toggles = [EntryChange::PromoteToQueen(true), EntryChange::Wheel(false)];
+    let toggles = [
+        EntryChange::PromoteToQueen(true),
+        EntryChange::SnapArrows(false),
+        EntryChange::Wheel(false),
+    ];
     for (row, change) in rows[1..].iter().zip(toggles) {
         assert!(matches!(&row.control, Control::Toggle { change: asked, .. } if *asked == change));
     }

@@ -1394,3 +1394,41 @@ async fn long_captions_stay_on_one_line(cx: &mut TestAppContext) {
     heights.sort_by(|a, b| a.partial_cmp(b).expect("heights"));
     assert_eq!(heights[0], heights[1]);
 }
+
+#[gpui::test]
+async fn resting_on_a_move_of_a_line_shows_where_it_leads(cx: &mut TestAppContext) {
+    let start = start();
+    let snapshot = AnalysisSnapshot {
+        position: start.clone(),
+        allowed: true,
+        engines: vec![ready_engine(&start)],
+    };
+    let (fixture, visual) = open(cx, snapshot);
+    let mut e4 = Vec::new();
+    for orientation in [Orientation::WhiteBottom, Orientation::BlackBottom] {
+        fixture.view.update(visual, |view, cx| {
+            view.set_orientation(orientation);
+            cx.notify();
+        });
+        visual.simulate_mouse_move(gpui::point(px(1.0), px(1.0)), None, Modifiers::none());
+        visual.run_until_parked();
+        let token = visual
+            .debug_bounds("analysis-token-Stockfish 17.1-0-1")
+            .expect("the second move");
+        assert!(visual.debug_bounds("analysis-preview").is_none());
+        visual.simulate_mouse_move(token.center(), None, Modifiers::none());
+        visual.executor().advance_clock(Duration::from_millis(600));
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("analysis-preview").is_some());
+        for gone in ["e2", "e7"] {
+            let id = leak(format!("analysis-preview-board-piece-{gone}"));
+            assert!(visual.debug_bounds(id).is_none(), "{gone}");
+        }
+        let mut place = |square: &str| {
+            let id = leak(format!("analysis-preview-board-piece-{square}"));
+            visual.debug_bounds(id).expect("a pawn").origin.y
+        };
+        e4.push(place("e4") > place("e5"));
+    }
+    assert_eq!(e4, [true, false]);
+}

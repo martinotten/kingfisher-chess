@@ -216,6 +216,7 @@ impl Workspace {
             return;
         }
         let eval = active.eval.clone();
+        let lines = active.view.clone();
         let score = top_score(snapshot);
         let orientation = self
             .tabs
@@ -228,6 +229,7 @@ impl Workspace {
             bar.set_orientation(orientation, cx);
             bar.set_score(score, cx);
         });
+        lines.update(cx, |lines, _| lines.set_orientation(orientation));
         let mut lines_by_slot: BTreeMap<usize, &[kingfisher_app::run_engine::SearchLine]> =
             BTreeMap::new();
         for (slot, engine) in snapshot.engines.iter().enumerate() {

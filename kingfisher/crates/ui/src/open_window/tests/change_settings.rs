@@ -193,6 +193,7 @@ async fn pieces_entry_and_notation_change_at_once_and_after_a_restart(cx: &mut T
 
     let harness = Harness::new();
     let (_, mut visual) = open_workspace(cx, harness.services()).await;
+    visual.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(1200.0)));
     settle(&mut visual, &harness);
     visual.simulate_keystrokes("ctrl-,");
     draw(&mut visual);

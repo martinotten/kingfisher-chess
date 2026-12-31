@@ -11,6 +11,8 @@ use crate::translate_text::{Language, tr};
 pub const METHOD_KEY: &str = "enter_move.method";
 /// Key of the switch that promotes to a queen without a question.
 pub const QUEEN_KEY: &str = "enter_move.promote_to_queen";
+/// Key of the switch that turns a drawn arrow to a line a piece can move along.
+pub const SNAP_KEY: &str = "enter_move.snap_arrows";
 /// Key of the switch that goes through the moves with the wheel.
 pub const WHEEL_KEY: &str = "enter_move.wheel";
 
@@ -34,6 +36,8 @@ pub struct MoveEntry {
     pub method: EntryMethod,
     /// A pawn on the last rank becomes a queen without a question.
     pub promote_to_queen: bool,
+    /// A drawn arrow turns to the nearest square a queen or knight could reach.
+    pub snap_arrows: bool,
     /// The wheel over the board goes through the moves.
     pub wheel: bool,
 }
@@ -43,6 +47,7 @@ impl Default for MoveEntry {
         Self {
             method: EntryMethod::Both,
             promote_to_queen: false,
+            snap_arrows: true,
             wheel: true,
         }
     }
@@ -57,6 +62,8 @@ pub enum EntryChange {
     Method(EntryMethod),
     /// Promotion without a question.
     PromoteToQueen(bool),
+    /// Arrows along the lines of pieces.
+    SnapArrows(bool),
     /// Going through the moves with the wheel.
     Wheel(bool),
     /// Back to the defaults.
@@ -73,13 +80,16 @@ impl MoveEntry {
         };
         let (method, method_replaced) = Stored::new(METHOD_KEY, |_: &EntryMethod| true).read(store);
         let (promote_to_queen, queen_replaced) = switch(QUEEN_KEY, default.promote_to_queen);
+        let (snap_arrows, snap_replaced) = switch(SNAP_KEY, default.snap_arrows);
         let (wheel, wheel_replaced) = switch(WHEEL_KEY, default.wheel);
         let entry = Self {
             method,
             promote_to_queen,
+            snap_arrows,
             wheel,
         };
-        (entry, method_replaced || queen_replaced || wheel_replaced)
+        let replaced = method_replaced || queen_replaced || snap_replaced || wheel_replaced;
+        (entry, replaced)
     }
 
     /// Stores the settings.
@@ -91,6 +101,7 @@ impl MoveEntry {
         let switch = |key| Stored::new(key, |_: &Option<bool>| true);
         Stored::new(METHOD_KEY, |_: &EntryMethod| true).write(store, &self.method)?;
         switch(QUEEN_KEY).write(store, &Some(self.promote_to_queen))?;
+        switch(SNAP_KEY).write(store, &Some(self.snap_arrows))?;
         switch(WHEEL_KEY).write(store, &Some(self.wheel))
     }
 
@@ -110,6 +121,7 @@ impl MoveEntry {
         match change {
             EntryChange::Method(method) => self.method = method,
             EntryChange::PromoteToQueen(on) => self.promote_to_queen = on,
+            EntryChange::SnapArrows(on) => self.snap_arrows = on,
             EntryChange::Wheel(on) => self.wheel = on,
             EntryChange::Reset => self = Self::default(),
         }
@@ -134,6 +146,12 @@ impl MoveEntry {
                 tr!(language, "settings.promote_to_queen"),
                 tr!(language, "settings.promote_to_queen.description"),
                 toggle(self.promote_to_queen, EntryChange::PromoteToQueen),
+            ),
+            Row::new(
+                "snap-arrows",
+                tr!(language, "settings.snap_arrows"),
+                tr!(language, "settings.snap_arrows.description"),
+                toggle(self.snap_arrows, EntryChange::SnapArrows),
             ),
             Row::new(
                 "wheel",

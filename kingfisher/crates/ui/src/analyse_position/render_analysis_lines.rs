@@ -1,5 +1,6 @@
 //! Reserved line slots, principal variations and failure text of an engine card.
 
+mod render_preview;
 mod render_tokens;
 
 use self::render_tokens::TokenLineRef;
@@ -170,6 +171,7 @@ impl AnalysisView {
             }))
             .child(score);
         let line_ref = TokenLineRef {
+            start: item.engine.lines.position(),
             key: &key,
             tokens: &tokens,
             cursor,

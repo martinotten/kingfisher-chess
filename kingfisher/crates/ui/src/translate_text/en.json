@@ -1405,6 +1405,8 @@
   "settings.auto_save.description": "Automatically save changes to the opened file after a short delay",
   "settings.network_access": "Allow network access",
   "settings.network_access.description": "Allow online requests to Lichess and other services",
+  "settings.snap_arrows": "Straighten drawn arrows",
+  "settings.snap_arrows.description": "Turn an arrow to the nearest line a queen or knight could move along",
   "settings.sound_enabled": "Sound",
   "settings.sound_enabled.description": "Play sounds for moves and games",
   "settings.sound_volume": "Volume",

@@ -22,6 +22,7 @@ use gpui::{App, Context, FocusHandle, Render, Task, Window};
 use kingfisher_app::analyse_position::{AnalyseError, AnalysisSnapshot};
 use shakmaty::Move;
 
+use crate::draw_board::Orientation;
 use crate::translate_text::{Language, tr};
 
 pub use self::build_arrows::{arrow_width, build_board_arrows};
@@ -87,6 +88,7 @@ pub struct AnalysisView {
     event_handler: Option<AnalysisEventHandler>,
     action_error: Option<AnalyseError>,
     draws: u64,
+    orientation: Orientation,
     line_focus: HashMap<LineKey, FocusHandle>,
     line_cursors: HashMap<LineKey, usize>,
     pressed_token: Option<(LineKey, usize, Vec<Move>)>,
@@ -105,10 +107,16 @@ impl AnalysisView {
             event_handler: None,
             action_error: None,
             draws: 0,
+            orientation: Orientation::WhiteBottom,
             line_focus: HashMap::new(),
             line_cursors: HashMap::new(),
             pressed_token: None,
         }
+    }
+
+    /// Shows the boards of the lines from the same side as the board of the game.
+    pub fn set_orientation(&mut self, orientation: Orientation) {
+        self.orientation = orientation;
     }
 
     /// Sets the callback that receives view events.

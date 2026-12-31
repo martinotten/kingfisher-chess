@@ -5,6 +5,7 @@ use shakmaty::{Move, Position, Role, Square};
 use super::read_legal_moves::{matches_squares, promotion_roles};
 use super::resolve_intent::{Intent, Modifiers, MoveMachine, PointerButton, PromotionChoice};
 use super::store_entry::EntryMethod;
+use super::turn_arrow::snap_arrow;
 use crate::draw_board::ShapeColor;
 
 pub(super) enum PlayOutcome {
@@ -86,8 +87,8 @@ impl MoveMachine {
     }
 
     pub(super) fn pointer_move(&mut self, square: Option<Square>) {
-        if self.shape_from.is_some() {
-            self.shape_to = square;
+        if let Some((from, _)) = self.shape_from {
+            self.shape_to = self.arrow_end(from, square);
             return;
         }
         if let Some(from) = self.pressed {
@@ -98,10 +99,19 @@ impl MoveMachine {
         }
     }
 
+    fn arrow_end(&self, from: Square, to: Option<Square>) -> Option<Square> {
+        let snaps = self.entry.snap_arrows && to != Some(from);
+        if snaps {
+            to.map(|to| snap_arrow(from, to))
+        } else {
+            to
+        }
+    }
+
     pub(super) fn pointer_up(&mut self, square: Option<Square>) -> Option<Intent> {
         if let Some((from, colour)) = self.shape_from.take() {
             self.shape_to = None;
-            return shape_intent(from, square, colour);
+            return shape_intent(from, self.arrow_end(from, square), colour);
         }
         let from = self.pressed.take()?;
         self.dragging = false;

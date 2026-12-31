@@ -1405,6 +1405,8 @@
   "settings.auto_save.description": "Änderungen an der geöffneten Datei nach kurzer Zeit automatisch speichern",
   "settings.network_access": "Netzwerkzugriff erlauben",
   "settings.network_access.description": "Online-Anfragen an Lichess und andere Dienste erlauben",
+  "settings.snap_arrows": "Gezeichnete Pfeile ausrichten",
+  "settings.snap_arrows.description": "Einen Pfeil auf die nächste Linie drehen, auf der Dame oder Springer ziehen könnten",
   "settings.sound_enabled": "Ton",
   "settings.sound_enabled.description": "Töne für Züge und Partien abspielen",
   "settings.sound_volume": "Lautstärke",
