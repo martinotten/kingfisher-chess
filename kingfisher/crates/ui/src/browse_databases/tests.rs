@@ -153,6 +153,17 @@ async fn list_keys_mouse_select_open_and_toolbar_actions_work(cx: &mut TestAppCo
                 "/tmp/db/b.duckdb"
             )))
     );
+    fixture
+        .state
+        .borrow_mut()
+        .catalog
+        .select(std::path::Path::new("/tmp/db/b.duckdb"));
+    refresh(&fixture, visual);
+    visual.update(|_, cx| {
+        fixture.view.update(cx, |view, _| {
+            view.selected_index = None;
+        });
+    });
     visual.update(|window, cx| {
         fixture
             .view
@@ -730,4 +741,41 @@ async fn catalogue_access_hands_out_shared_state(cx: &mut TestAppContext) {
     let second = cx.update(|cx| access.read(cx).expect("state"));
     assert!(Arc::ptr_eq(&first, &shared));
     assert!(Arc::ptr_eq(&second, &shared));
+}
+
+#[gpui::test]
+async fn cancel_events_without_handler_are_ignored(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, ready_state());
+    fixture.view.update(visual, |view, _| view.handler = None);
+    let mut state = fixture.state.borrow().clone();
+    let (generation, _) = state.import.begin(
+        kingfisher_app::import_games::ImportRequest {
+            database: PathBuf::from("/tmp/db/a.duckdb"),
+            sources: Vec::new(),
+        },
+        std::time::Instant::now(),
+        None,
+    );
+    *fixture.state.borrow_mut() = state;
+    refresh(&fixture, visual);
+    let cancel = visual
+        .debug_bounds("manage-cancel-import")
+        .expect("cancel import");
+    visual.simulate_click(cancel.center(), Modifiers::none());
+    let mut state = fixture.state.borrow().clone();
+    let _ = generation;
+    let (generation, _) = state
+        .export
+        .begin(kingfisher_app::export_games::ExportRequest {
+            database: PathBuf::from("/tmp/db/a.duckdb"),
+            target: PathBuf::from("/tmp/a.pgn"),
+            selection: kingfisher_app::export_games::ExportSelection::All,
+        });
+    let _ = generation;
+    *fixture.state.borrow_mut() = state;
+    refresh(&fixture, visual);
+    let cancel = visual
+        .debug_bounds("manage-cancel-export")
+        .expect("cancel export");
+    visual.simulate_click(cancel.center(), Modifiers::none());
 }

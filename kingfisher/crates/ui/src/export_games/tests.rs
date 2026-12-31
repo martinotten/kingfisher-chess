@@ -65,6 +65,8 @@ fn draw(visual: &mut VisualTestContext) {
 async fn export_view_renders_running_done_cancel_and_error(cx: &mut TestAppContext) {
     let (view, events, visual) = open(cx);
     assert!(!view.read_with(visual, |view, _| view.is_running()));
+    assert!(!view.read_with(visual, |view, _| view.state().is_running()));
+    assert!(!ExportGamesView::default().is_running());
     let mut state = ExportGamesState::default();
     let (generation, _) = state.begin(request());
     state.apply_update(

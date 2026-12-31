@@ -70,6 +70,13 @@ async fn create_databases_form_writes_external_state_and_reports_typing(cx: &mut
         Some(CreateDatabaseEvent::Edited(CreateDatabaseRequest { title, .. }))
             if title == "My games"
     ));
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert!(matches!(
+        events.borrow().last(),
+        Some(CreateDatabaseEvent::Submit(CreateDatabaseRequest { title, .. }))
+            if title == "My games"
+    ));
     let submit = visual.debug_bounds("manage-create-submit").expect("submit");
     visual.simulate_click(submit.center(), Modifiers::none());
     assert!(matches!(
@@ -122,4 +129,25 @@ async fn create_databases_form_writes_external_state_and_reports_typing(cx: &mut
     draw(visual);
     assert!(visual.debug_bounds("manage-create-error").is_some());
     view.update(visual, |view, _| assert!(!view.is_running()));
+}
+
+#[gpui::test]
+async fn create_form_ignores_events_without_handler(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        apply_theme(cx, ThemeSettings::default(), false);
+        Language::English.apply(cx);
+    });
+    let (view, visual) = cx.add_window_view(|_, cx| {
+        let view = CreateDatabaseView::new(cx);
+        view.emit(CreateDatabaseEvent::Cancel, cx);
+        view
+    });
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    visual.run_until_parked();
+    view.update(visual, |view, cx| {
+        view.emit(CreateDatabaseEvent::Cancel, cx)
+    });
 }

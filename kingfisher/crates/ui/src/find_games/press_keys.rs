@@ -91,26 +91,28 @@ impl FindGamesView {
             .or_else(|| state.selected_player().map(|row| row.name.as_str()))
             .and_then(|name| state.players().iter().position(|row| row.name == name))
             .unwrap_or(0) as isize;
-        if event.keystroke.key.as_str() == "enter" {
-            if let Some(row) = state.players().get(current as usize) {
-                let name = row.name.clone();
-                self.selected_player = Some(name.clone());
-                self.emit(FindGamesEvent::SelectPlayer(name.clone()), cx);
-                self.emit(FindGamesEvent::FilterByPlayer(name), cx);
+        let enter = event.keystroke.key.as_str() == "enter";
+        let target = if enter {
+            current
+        } else {
+            match event.keystroke.key.as_str() {
+                "down" => (current + 1).min(len as isize - 1),
+                "up" => (current - 1).max(0),
+                "home" => 0,
+                "end" => len as isize - 1,
+                _ => current,
             }
-            return;
-        }
-        let next = match event.keystroke.key.as_str() {
-            "down" => (current + 1).min(len as isize - 1),
-            "up" => (current - 1).max(0),
-            "home" => 0,
-            "end" => len as isize - 1,
-            _ => current,
         } as usize;
-        if let Some(row) = state.players().get(next) {
-            let name = row.name.clone();
-            self.selected_player = Some(name.clone());
-            self.players_list.scroll_to_reveal_item(next);
+        let Some(row) = state.players().get(target) else {
+            return;
+        };
+        let name = row.name.clone();
+        self.selected_player = Some(name.clone());
+        if enter {
+            self.emit(FindGamesEvent::SelectPlayer(name.clone()), cx);
+            self.emit(FindGamesEvent::FilterByPlayer(name), cx);
+        } else {
+            self.players_list.scroll_to_reveal_item(target);
             self.emit(FindGamesEvent::SelectPlayer(name), cx);
         }
     }
@@ -134,26 +136,28 @@ impl FindGamesView {
             .or_else(|| state.selected_tournament().map(|row| row.name.as_str()))
             .and_then(|name| state.tournaments().iter().position(|row| row.name == name))
             .unwrap_or(0) as isize;
-        if event.keystroke.key.as_str() == "enter" {
-            if let Some(row) = state.tournaments().get(current as usize) {
-                let name = row.name.clone();
-                self.selected_tournament = Some(name.clone());
-                self.emit(FindGamesEvent::SelectTournament(name.clone()), cx);
-                self.emit(FindGamesEvent::FilterByTournament(name), cx);
+        let enter = event.keystroke.key.as_str() == "enter";
+        let target = if enter {
+            current
+        } else {
+            match event.keystroke.key.as_str() {
+                "down" => (current + 1).min(len as isize - 1),
+                "up" => (current - 1).max(0),
+                "home" => 0,
+                "end" => len as isize - 1,
+                _ => current,
             }
-            return;
-        }
-        let next = match event.keystroke.key.as_str() {
-            "down" => (current + 1).min(len as isize - 1),
-            "up" => (current - 1).max(0),
-            "home" => 0,
-            "end" => len as isize - 1,
-            _ => current,
         } as usize;
-        if let Some(row) = state.tournaments().get(next) {
-            let name = row.name.clone();
-            self.selected_tournament = Some(name.clone());
-            self.tournaments_list.scroll_to_reveal_item(next);
+        let Some(row) = state.tournaments().get(target) else {
+            return;
+        };
+        let name = row.name.clone();
+        self.selected_tournament = Some(name.clone());
+        if enter {
+            self.emit(FindGamesEvent::SelectTournament(name.clone()), cx);
+            self.emit(FindGamesEvent::FilterByTournament(name), cx);
+        } else {
+            self.tournaments_list.scroll_to_reveal_item(target);
             self.emit(FindGamesEvent::SelectTournament(name), cx);
         }
     }

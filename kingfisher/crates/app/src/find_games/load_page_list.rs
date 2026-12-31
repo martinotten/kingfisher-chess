@@ -257,17 +257,12 @@ impl<Q: PagedRequest, R: RowKey> PageList<Q, R> {
     }
 
     fn finish_page_ok(&mut self, rows: Vec<R>, total: u64, next: Option<Q::Cursor>) {
-        let limit = self.row_limit;
         if self.awaiting_replacement {
             Arc::make_mut(&mut self.rows).clear();
             self.awaiting_replacement = false;
             self.stale = false;
         }
-        let stored = Arc::make_mut(&mut self.rows);
-        stored.extend(rows);
-        if stored.len() > limit {
-            stored.truncate(limit);
-        }
+        Arc::make_mut(&mut self.rows).extend(rows);
         self.total = Some(total);
         self.next = next;
     }

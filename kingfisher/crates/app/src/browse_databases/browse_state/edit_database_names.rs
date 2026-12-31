@@ -156,13 +156,16 @@ impl ManageDatabasesState {
 }
 
 #[allow(
+    clippy::cognitive_complexity,
     clippy::too_many_lines,
-    reason = "validation test walks all name rules in one place"
+    reason = "validation and operation tests walk name rules and job results in one place"
 )]
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
-    use crate::browse_databases::DatabaseName;
+    use crate::browse_databases::{DatabaseFile, DatabaseName};
 
     #[test]
     fn database_names_strip_extension_and_reject_bad_names() {
@@ -195,5 +198,39 @@ mod tests {
                 Err(ManageDatabasesError::InvalidName)
             );
         }
+    }
+
+    #[test]
+    fn removing_and_renaming_other_entries_keeps_the_selected_path() {
+        let mut state = ManageDatabasesState::new(PathBuf::from("/tmp/db"));
+        let generation = state.begin_list();
+        state.finish_list(
+            generation,
+            Ok(vec![
+                DatabaseFile {
+                    path: PathBuf::from("/tmp/db/a.duckdb"),
+                    bytes: 2048,
+                },
+                DatabaseFile {
+                    path: PathBuf::from("/tmp/db/b.duckdb"),
+                    bytes: 2048,
+                },
+            ]),
+        );
+        assert!(state.select(Path::new("/tmp/db/b.duckdb")));
+        assert!(state.ask_remove(Path::new("/tmp/db/a.duckdb")));
+        let remove = state.confirm_remove().expect("remove");
+        assert!(state.finish_remove(&remove, Ok(())));
+        assert_eq!(state.selected(), Some(Path::new("/tmp/db/b.duckdb")));
+        state.edit_rename("ignored".into());
+        assert!(state.ask_rename(Path::new("/tmp/db/b.duckdb")));
+        state.edit_rename("renamed".into());
+        let rename = state.confirm_rename().expect("rename");
+        assert!(state.finish_rename(&rename, Ok(())));
+        assert_eq!(state.selected(), Some(Path::new("/tmp/db/renamed.duckdb")));
+        assert!(state.ask_rename(Path::new("/tmp/db/renamed.duckdb")));
+        let second = state.confirm_rename().expect("second rename");
+        assert!(state.finish_rename(&second, Ok(())));
+        assert_eq!(state.selected(), Some(Path::new("/tmp/db/renamed.duckdb")));
     }
 }

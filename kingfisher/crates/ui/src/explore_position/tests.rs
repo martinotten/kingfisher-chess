@@ -333,7 +333,10 @@ async fn explore_position_refresh_none_finishes_empty_cooldown_and_clears(cx: &m
     visual.run_until_parked();
     *slot.borrow_mut() = None;
     visual.update(|_, cx| {
-        view.update(cx, |view, cx| view.refresh(cx));
+        view.update(cx, |view, cx| {
+            view.refresh(cx);
+            view.refresh(cx);
+        });
     });
     draw(visual);
     let (empty_view, visual) =
@@ -362,4 +365,13 @@ async fn explore_access_hands_out_shared_state(cx: &mut TestAppContext) {
     let second = cx.update(|cx| access.read(cx).expect("state"));
     assert!(Arc::ptr_eq(&first, &shared));
     assert!(Arc::ptr_eq(&second, &shared));
+}
+
+#[gpui::test]
+async fn unchanged_refresh_during_cooldown_finishes_without_pending(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, ready_state());
+    fixture.view.update(visual, |view, cx| view.refresh(cx));
+    visual.executor().advance_clock(UPDATE_DELAY);
+    visual.run_until_parked();
+    draw(visual);
 }

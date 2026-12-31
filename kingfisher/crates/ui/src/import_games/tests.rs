@@ -16,7 +16,7 @@ use kingfisher_app::import_games::{
     ImportRequest, ImportSummary, ImportUpdate,
 };
 
-use super::{ImportGamesEvent, ImportGamesView, format_duration, remaining_time};
+use super::{ImportGamesEvent, ImportGamesView, format_duration, progress_text, remaining_time};
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::translate_text::Language;
 
@@ -65,6 +65,21 @@ fn draw(visual: &mut VisualTestContext) {
 async fn import_view_renders_running_summary_damage_cancel_and_error(cx: &mut TestAppContext) {
     let (view, events, visual) = open(cx);
     assert!(view.read_with(visual, |view, _| !view.is_running()));
+    assert!(!view.read_with(visual, |view, _| view.state().is_running()));
+    assert!(!ImportGamesView::default().is_running());
+    assert!(
+        progress_text(
+            Language::English,
+            ImportProgress {
+                bytes_read: 1,
+                games: 2,
+                damaged_games: 0,
+                phase: ImportPhase::Sorting,
+            },
+            1.0,
+        )
+        .contains("index")
+    );
     let mut state = ImportGamesState::default();
     let (generation, _) = state.begin(request(), Instant::now(), None);
     state.apply_update(
@@ -169,7 +184,7 @@ fn rebuilt_import_view_reads_elapsed_and_total_bytes_from_state() {
         database: PathBuf::from("/tmp/db/a.duckdb"),
         sources: vec![PathBuf::from("/tmp/a.pgn")],
     };
-    let (generation, _) = state.begin(request, started, Some(10_000));
+    let (generation, _) = state.begin(request.clone(), started, Some(10_000));
     let progress = ImportProgress {
         bytes_read: 100,
         games: 50,
@@ -188,4 +203,11 @@ fn rebuilt_import_view_reads_elapsed_and_total_bytes_from_state() {
     assert_eq!(first_fraction, rebuilt_fraction);
     assert!(rebuilt_details.contains("10"), "{rebuilt_details}");
     assert!((rebuilt_fraction - 0.01).abs() < f32::EPSILON * 100.0);
+    let mut zero = ImportGamesState::default();
+    let (zero_generation, _) = zero.begin(request, started, Some(0));
+    zero.apply_update(zero_generation, ImportUpdate::Progress(progress));
+    let mut zero_view = ImportGamesView::new();
+    zero_view.state = zero;
+    let (_, zero_fraction) = zero_view.progress_details(Language::English, progress, now);
+    assert_eq!(zero_fraction, 0.0);
 }

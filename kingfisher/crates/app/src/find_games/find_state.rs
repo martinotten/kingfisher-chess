@@ -797,4 +797,50 @@ mod tests {
             Some("Tata Steel")
         );
     }
+
+    #[test]
+    fn stale_updates_are_ignored_oversized_hits_trim_and_list_errors_keep_old_rows() {
+        let mut state = FindGamesState::new(PathBuf::from("/tmp/a.duckdb"));
+        let (old, _) = state.begin_games(request());
+        let (new, _) = state.begin_games(request());
+        assert!(
+            !state.apply_games_update(old, FindGamesUpdate::Progress(FindGamesProgress::default()))
+        );
+        assert!(!state.apply_games_update(old, FindGamesUpdate::Count(4)));
+        assert!(!state.apply_games_update(
+            old,
+            FindGamesUpdate::Finished(Ok(super::super::describe_game::FindGamesResult::default()))
+        ));
+        let rows: Vec<GameRow> = (0..(MAX_LOADED_ROWS as u64 + 3)).map(row).collect();
+        assert!(state.apply_games_update(new, FindGamesUpdate::Hits(rows)));
+        assert_eq!(state.loaded_rows(), MAX_LOADED_ROWS);
+
+        let (generation, _) = state.begin_players(ListPlayersRequest::new(PathBuf::new()));
+        assert!(state.apply_players_page(
+            generation,
+            Ok(PlayerPage {
+                rows: vec![PlayerRow {
+                    name: "Old".into(),
+                    highest_rating: None,
+                    games: 1,
+                }],
+                total: 2,
+                next: None,
+            })
+        ));
+        assert!(state.select_player("missing").is_none());
+        assert!(state.select_tournament("missing").is_none());
+        let scheduled =
+            state.schedule_players_search(ListPlayersRequest::new(PathBuf::new()), Instant::now());
+        state.cancel_pending_players_search();
+        assert_eq!(state.next_players_search_deadline(), None);
+        let _ = scheduled;
+        let (next_generation, _) = state.begin_players(ListPlayersRequest::new(PathBuf::new()));
+        assert!(state.apply_players_page(next_generation, Err(FindGamesError::Cancelled)));
+        assert!(state.players_error().is_some());
+        assert_eq!(
+            state.players().first().map(|row| row.name.as_str()),
+            Some("Old")
+        );
+    }
 }
