@@ -330,3 +330,80 @@ fn acceptance_import_reports_progress_cancel_and_opens_the_finished_database() {
         super::ImportTabPhase::Failed(ImportPuzzlesError::InvalidTarget)
     ));
 }
+
+#[test]
+fn invalid_lines_keep_the_first_hundred_count_all_and_share_snapshot_arcs() {
+    let mut flow = tab_flow();
+    flow.apply(super::ImportAction::Start(request()), Duration::ZERO);
+    let first = flow.snapshot();
+    let second = flow.snapshot();
+    assert!(Arc::ptr_eq(&first.invalid_lines, &second.invalid_lines));
+    for line in 1..=150 {
+        flow.apply(
+            super::ImportAction::Update {
+                job: 1,
+                update: ImportUpdate::InvalidLine(InvalidLine {
+                    line,
+                    reason: InvalidLineReason::BadLine,
+                }),
+            },
+            Duration::from_millis(line),
+        );
+    }
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::Progress(ImportProgress {
+                bytes_read: 10,
+                puzzles: 1,
+                invalid_lines: 150,
+            }),
+        },
+        Duration::from_millis(151),
+    );
+    let snap = flow.snapshot();
+    assert_eq!(snap.invalid_lines.len(), super::INVALID_LINE_LIMIT);
+    assert_eq!(snap.invalid_lines.first().unwrap().line, 1);
+    assert_eq!(snap.invalid_lines.last().unwrap().line, 100);
+    assert_eq!(snap.progress.invalid_lines, 150);
+    let again = flow.snapshot();
+    assert!(Arc::ptr_eq(&snap.invalid_lines, &again.invalid_lines));
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::Progress(ImportProgress {
+                bytes_read: 10,
+                puzzles: 1,
+                invalid_lines: 120,
+            }),
+        },
+        Duration::from_millis(152),
+    );
+    assert_eq!(flow.snapshot().progress.invalid_lines, 150);
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::InvalidLine(InvalidLine {
+                line: 151,
+                reason: InvalidLineReason::BadLine,
+            }),
+        },
+        Duration::from_millis(153),
+    );
+    let capped = flow.snapshot();
+    assert_eq!(capped.invalid_lines.len(), 100);
+    assert_eq!(capped.progress.invalid_lines, 150);
+    assert!(Arc::ptr_eq(&again.invalid_lines, &capped.invalid_lines));
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::Progress(ImportProgress {
+                bytes_read: 10,
+                puzzles: 1,
+                invalid_lines: 151,
+            }),
+        },
+        Duration::from_millis(154),
+    );
+    assert_eq!(flow.snapshot().progress.invalid_lines, 151);
+}

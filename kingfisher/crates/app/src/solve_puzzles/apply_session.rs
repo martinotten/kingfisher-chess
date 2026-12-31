@@ -1,13 +1,16 @@
-//! Tab actions for settings, filter, analysis, save retries and closing.
+//! Tab actions for filter, analysis, save retries, closing and deadlines.
 
 use std::time::Duration;
+
+use crate::remember_choice::Next;
 
 use super::apply_action::WRONG_MOVE_MS;
 use super::describe_filter::PuzzleFilter;
 use super::error::SolvePuzzlesError;
 use super::store_settings::PuzzleSettings;
 use super::write_puzzle_pgn::build_puzzle_pgn;
-use super::{PuzzleEffect, SolvePuzzles};
+use super::write_settings::{SettingsSaveRequest, SettingsSaveResult};
+use super::{OPPONENT_MOVE_MS, PuzzleEffect, SolvePuzzles};
 
 const SAVE_RETRY_MS: Duration = Duration::from_millis(300);
 
@@ -22,13 +25,12 @@ impl SolvePuzzles {
             self.tab_error = Some(error);
             return Vec::new();
         }
-        self.persist_settings();
+        let mut effects = self.queue_settings_save();
         self.tab_error = None;
         if changed && self.open.is_some() {
-            self.start_next_effect()
-        } else {
-            Vec::new()
+            effects.extend(self.start_next_effect());
         }
+        effects
     }
 
     pub(super) fn apply_set_settings(
@@ -42,21 +44,61 @@ impl SolvePuzzles {
             self.tab_error = Some(error);
             return Vec::new();
         }
-        self.persist_settings();
+        let mut effects = self.queue_settings_save();
         self.tab_error = None;
         if old_filter != new_filter && self.open.is_some() {
-            self.start_next_effect()
-        } else {
-            Vec::new()
+            effects.extend(self.start_next_effect());
         }
+        effects
     }
 
-    pub(super) fn persist_settings(&mut self) {
+    fn queue_settings_save(&mut self) -> Vec<PuzzleEffect> {
         let Some(store) = self.store.clone() else {
-            return;
+            return Vec::new();
         };
-        if let Err(error) = self.settings.save(store.as_ref()) {
-            self.tab_error = Some(SolvePuzzlesError::SettingsStorage(error.to_string()));
+        let Some(write) = self.settings_saves.save(self.settings.clone()) else {
+            return Vec::new();
+        };
+        self.settings_job = self.settings_job.wrapping_add(1);
+        vec![PuzzleEffect::SaveSettings(SettingsSaveRequest::new(
+            self.settings_job,
+            write.into_value(),
+            store,
+        ))]
+    }
+
+    pub(super) fn apply_settings_save_result(
+        &mut self,
+        result: SettingsSaveResult,
+    ) -> Vec<PuzzleEffect> {
+        if result.job != self.settings_job {
+            return Vec::new();
+        }
+        let succeeded = result.outcome.is_ok();
+        if let Err(error) = result.outcome {
+            self.tab_error = Some(error);
+        }
+        match self.settings_saves.finished(succeeded) {
+            Next::Write(write) => {
+                let Some(store) = self.store.clone() else {
+                    return Vec::new();
+                };
+                self.settings_job = self.settings_job.wrapping_add(1);
+                vec![PuzzleEffect::SaveSettings(SettingsSaveRequest::new(
+                    self.settings_job,
+                    write.into_value(),
+                    store,
+                ))]
+            }
+            Next::Done => {
+                if succeeded
+                    && matches!(self.tab_error, Some(SolvePuzzlesError::SettingsStorage(_)))
+                {
+                    self.tab_error = None;
+                }
+                Vec::new()
+            }
+            Next::Failed(_) => Vec::new(),
         }
     }
 
@@ -84,6 +126,7 @@ impl SolvePuzzles {
                 self.tab_error = None;
                 self.last_attempt = None;
                 self.opponent_moving = false;
+                self.opponent_move_at = None;
                 self.queued_move = None;
                 self.solution_cursor = None;
                 vec![PuzzleEffect::Delete(request)]
@@ -135,6 +178,13 @@ impl SolvePuzzles {
 
     pub(super) fn apply_timer(&mut self, now: Duration) -> Vec<PuzzleEffect> {
         let mut effects = Vec::new();
+        if self.opponent_moving
+            && self
+                .opponent_move_at
+                .is_some_and(|at| now >= at + OPPONENT_MOVE_MS)
+        {
+            effects.extend(self.apply_finish_opponent(now));
+        }
         if let Some(at) = self.wrong_move_at
             && now >= at + WRONG_MOVE_MS
         {
@@ -157,12 +207,18 @@ impl SolvePuzzles {
     }
 
     pub(super) fn replay_after_wrong(&mut self, now: Duration) -> Result<(), SolvePuzzlesError> {
-        self.replay()?;
+        let open = self.open.as_mut().ok_or(SolvePuzzlesError::NoDatabase)?;
+        open.session.take_back_wrong_move()?;
+        self.last_attempt = open.session.state().attempt().cloned();
         self.wrong_move_at = None;
         self.solution_cursor = None;
         self.opponent_moving = false;
+        self.opponent_move_at = None;
         self.queued_move = None;
+        self.elapsed_base = Duration::ZERO;
         self.started_at = Some(now);
+        self.last_elapsed_ms = 0;
+        self.writer.changed(None);
         Ok(())
     }
 
@@ -172,10 +228,12 @@ impl SolvePuzzles {
         self.loading_next = false;
         self.last_attempt = None;
         self.opponent_moving = false;
+        self.opponent_move_at = None;
         self.queued_move = None;
         self.wrong_move_at = None;
         self.solution_cursor = None;
         self.started_at = None;
+        self.elapsed_base = Duration::ZERO;
         match self.take_flush_request() {
             Ok(Some(request)) => vec![PuzzleEffect::Write(request)],
             Ok(None) => Vec::new(),
@@ -212,5 +270,38 @@ impl SolvePuzzles {
         self.save_error = Some(error);
         self.save_retry_at = first.then(|| now + SAVE_RETRY_MS);
         Vec::new()
+    }
+
+    /// The single next deadline the owner must serve, even while hidden.
+    pub fn next_deadline(&self) -> Option<Duration> {
+        let mut due: Option<Duration> = None;
+        let mut consider = |at: Duration| {
+            due = Some(due.map_or(at, |current| current.min(at)));
+        };
+        if self.opponent_moving
+            && let Some(at) = self.opponent_move_at
+        {
+            consider(at.saturating_add(OPPONENT_MOVE_MS));
+        }
+        if let Some(at) = self.wrong_move_at {
+            consider(at.saturating_add(WRONG_MOVE_MS));
+        }
+        if let Some(at) = self.session_save_deadline() {
+            consider(at);
+        }
+        if self.save_error.is_some()
+            && let Some(at) = self.save_retry_at
+        {
+            consider(at);
+        }
+        for closed in &self.closed_sessions {
+            if closed.bytes.is_some()
+                && !closed.writer.is_writing()
+                && let Some(at) = closed.retry_at
+            {
+                consider(at);
+            }
+        }
+        due
     }
 }

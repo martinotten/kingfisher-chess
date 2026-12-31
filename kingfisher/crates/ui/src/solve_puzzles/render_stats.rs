@@ -25,7 +25,8 @@ impl SolvePuzzlesView {
             .gap(px(theme.spacing.xs))
             .w_full()
             .min_w_0();
-        for cell in stat_cells(language, snapshot) {
+        let elapsed = self.current_elapsed_ms(snapshot, cx);
+        for cell in stat_cells(language, snapshot, elapsed) {
             grid = grid.child(stat_cell(cell, theme));
         }
         let meta = self.render_metadata(snapshot, language, theme);
@@ -152,7 +153,7 @@ struct StatCell {
     id: &'static str,
 }
 
-fn stat_cells(language: Language, snapshot: &PuzzleSnapshot) -> Vec<StatCell> {
+fn stat_cells(language: Language, snapshot: &PuzzleSnapshot, elapsed_ms: u64) -> Vec<StatCell> {
     let progress = snapshot.progress;
     vec![
         StatCell {
@@ -177,7 +178,7 @@ fn stat_cells(language: Language, snapshot: &PuzzleSnapshot) -> Vec<StatCell> {
         },
         StatCell {
             label: tr!(language, "solve.stats.current").to_owned(),
-            value: format_elapsed(snapshot.elapsed_ms),
+            value: format_elapsed(elapsed_ms),
             id: "solve-stat-current",
         },
     ]

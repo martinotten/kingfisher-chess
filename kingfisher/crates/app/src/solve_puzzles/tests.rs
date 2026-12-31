@@ -2094,6 +2094,10 @@ fn drive_effects(
                 let result = request.run();
                 queue.extend(flow.apply(PuzzleAction::WriteResult(result), now));
             }
+            PuzzleEffect::SaveSettings(request) => {
+                let result = request.run();
+                queue.extend(flow.apply(PuzzleAction::SettingsSaveResult(result), now));
+            }
             PuzzleEffect::OpenGame { .. } => left.push(effect),
         }
     }
@@ -2192,7 +2196,7 @@ fn acceptance_solve_animation_queue_wrong_takeback_and_underpromotion() {
     assert!(effects.is_empty());
     assert_eq!(
         flow.snapshot().board.as_ref().unwrap().outcome,
-        Some(PuzzleOutcome::Solved)
+        Some(PuzzleOutcome::Failed)
     );
 
     // Take a fresh wrong move to check show, automatic take-back and single count.
@@ -2223,7 +2227,10 @@ fn acceptance_solve_animation_queue_wrong_takeback_and_underpromotion() {
     assert_eq!(taken_back.progress.wrong, 1);
     assert_eq!(taken_back.history.len(), 1);
     assert!(matches!(flow2.state(), Some(PuzzleState::Waiting(_))));
-    assert!(taken_back.board.as_ref().unwrap().outcome.is_none());
+    assert_eq!(
+        taken_back.board.as_ref().unwrap().outcome,
+        Some(PuzzleOutcome::Failed)
+    );
 }
 
 #[test]
@@ -2393,7 +2400,8 @@ fn acceptance_rating_and_themes_stay_hidden_until_result_and_choice_is_stored() 
     let mut flow = SolvePuzzles::new(db, sessions).with_store(store.clone());
     let mut settings = PuzzleSettings::default();
     settings.hide_rating = true;
-    flow.apply(PuzzleAction::SetSettings(settings), Duration::ZERO);
+    let effects = flow.apply(PuzzleAction::SetSettings(settings), Duration::ZERO);
+    drive_effects(&mut flow, effects, Duration::ZERO);
     assert!(
         store
             .read(SETTINGS_KEY)
@@ -2498,7 +2506,8 @@ fn acceptance_restart_preserves_puzzle_filter_numbers_and_failed_save_recovers()
         min: Rating::new(1100),
         max: Rating::new(1400),
     });
-    flow.apply(PuzzleAction::SetFilter(filter.clone()), Duration::ZERO);
+    let effects = flow.apply(PuzzleAction::SetFilter(filter.clone()), Duration::ZERO);
+    drive_effects(&mut flow, effects, Duration::ZERO);
     start_tab(&mut flow, "/tmp/accept-restart.duckdb", Duration::ZERO);
     flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
     flow.apply(
@@ -2625,4 +2634,262 @@ fn acceptance_analyse_hands_a_puzzle_pgn_to_an_open_game_effect() {
     let parsed = kingfisher_domain::parse_pgn::parse_pgn(&pgn);
     assert_eq!(parsed.len(), 1);
     assert!(parsed[0].notes.is_empty());
+}
+
+#[test]
+fn a_wrong_move_takes_back_only_the_wrong_move_and_keeps_result_metadata() {
+    let items = vec![(
+        parallel_three_solver_move_puzzle().tap(|puzzle| puzzle.themes = vec!["fork".into()]),
+        vec!["fork".into()],
+    )];
+    let (mut flow, _db, _sessions) = setup(items);
+    let mut settings = PuzzleSettings::default();
+    settings.hide_rating = true;
+    flow.apply(PuzzleAction::SetSettings(settings), Duration::ZERO);
+    start_tab(&mut flow, "/tmp/takeback.duckdb", Duration::ZERO);
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+    flow.apply(
+        PuzzleAction::SubmitMove("e7e5".into()),
+        Duration::from_millis(10),
+    );
+    flow.apply(
+        PuzzleAction::SubmitMove("b8c6".into()),
+        Duration::from_millis(20),
+    );
+    let before_wrong = flow.snapshot().board.as_ref().unwrap().clone();
+    assert_eq!(before_wrong.rating, None);
+    assert!(before_wrong.themes.is_empty());
+    assert_eq!(before_wrong.played.len(), 5);
+    flow.apply(
+        PuzzleAction::SubmitMove("a7a5".into()),
+        Duration::from_millis(30),
+    );
+    let wrong = flow.snapshot();
+    assert_eq!(wrong.progress.wrong, 1);
+    assert!(wrong.wrong_move_pending);
+    assert_eq!(
+        wrong.board.as_ref().and_then(|board| board.outcome),
+        Some(PuzzleOutcome::Failed)
+    );
+    assert_eq!(
+        wrong.board.as_ref().and_then(|board| board.rating),
+        Some(Rating::new(1200))
+    );
+    flow.apply(PuzzleAction::Timer, Duration::from_millis(700));
+    let back = flow.snapshot();
+    let board = back.board.as_ref().unwrap();
+    assert!(!back.wrong_move_pending);
+    assert_eq!(back.progress.wrong, 1);
+    assert_eq!(back.history.len(), 1);
+    assert_eq!(board.played.len(), 5);
+    assert_eq!(board.played.last().unwrap().uci, "f1b5");
+    assert_eq!(board.position, before_wrong.position);
+    assert_eq!(board.outcome, Some(PuzzleOutcome::Failed));
+    assert_eq!(board.rating, Some(Rating::new(1200)));
+    assert_eq!(board.themes, vec!["fork".to_owned()]);
+    assert!(back.can_move);
+    assert!(back.can_hint);
+    assert!(back.can_reveal);
+    assert!(!back.can_replay_solution);
+}
+
+fn parallel_three_solver_move_puzzle() -> Puzzle {
+    standard("three", "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6", 1200)
+}
+
+#[test]
+fn solved_with_help_allows_solution_steps_and_never_offers_a_failing_reveal() {
+    let items = vec![(standard("help", "e2e4 e7e5 g1f3 b8c6", 1200), vec![])];
+    let (mut flow, _db, _sessions) = setup(items);
+    start_tab(&mut flow, "/tmp/help-capabilities.duckdb", Duration::ZERO);
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+    flow.apply(PuzzleAction::Hint, Duration::from_millis(10));
+    flow.apply(PuzzleAction::Hint, Duration::from_millis(20));
+    flow.apply(
+        PuzzleAction::SubmitMove("e7e5".into()),
+        Duration::from_millis(30),
+    );
+    flow.apply(
+        PuzzleAction::SubmitMove("b8c6".into()),
+        Duration::from_millis(40),
+    );
+    let solved = flow.snapshot();
+    assert_eq!(
+        solved.board.as_ref().and_then(|board| board.outcome),
+        Some(PuzzleOutcome::SolvedWithHelp)
+    );
+    assert!(solved.can_replay_solution);
+    assert!(solved.can_step_back);
+    assert!(!solved.can_step_forward);
+    assert!(solved.can_step_start);
+    assert!(!solved.can_step_end);
+    assert!(!solved.can_reveal);
+    assert!(!solved.can_hint);
+    assert!(solved.can_next);
+    flow.apply(PuzzleAction::ReplayBack, Duration::from_millis(50));
+    let back = flow.snapshot();
+    assert_eq!(
+        back.board.as_ref().and_then(|board| board.replaying),
+        Some(3)
+    );
+    assert!(back.can_step_back);
+    assert!(back.can_step_forward);
+    assert!(back.can_step_start);
+    assert!(back.can_step_end);
+    flow.apply(PuzzleAction::ReplayForward, Duration::from_millis(60));
+    let end = flow.snapshot();
+    assert_eq!(
+        end.board.as_ref().and_then(|board| board.replaying),
+        Some(4)
+    );
+    assert!(!end.can_step_forward);
+    flow.apply(PuzzleAction::ReplayStart, Duration::from_millis(70));
+    let start = flow.snapshot();
+    assert_eq!(
+        start.board.as_ref().and_then(|board| board.replaying),
+        Some(0)
+    );
+    assert!(!start.can_step_back);
+    assert!(!start.can_step_start);
+    flow.apply(PuzzleAction::ReplayEnd, Duration::from_millis(80));
+    assert_eq!(
+        flow.snapshot()
+            .board
+            .as_ref()
+            .and_then(|board| board.replaying),
+        Some(4)
+    );
+}
+
+#[test]
+fn dismissing_a_save_error_keeps_an_unrelated_action_error_visible() {
+    let items = vec![(standard("dismiss", "e2e4 e7e5", 1200), vec![])];
+    let (mut flow, _db, sessions) = setup(items);
+    let path = "/tmp/dismiss-error.duckdb";
+    start_tab(&mut flow, path, Duration::ZERO);
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::from_millis(5));
+    flow.apply(
+        PuzzleAction::SubmitMove("not-a-move".into()),
+        Duration::from_millis(10),
+    );
+    assert_eq!(flow.snapshot().error, Some(SolvePuzzlesError::IllegalMove));
+    *sessions.fail_write.lock().unwrap() = true;
+    let effects = flow.apply(PuzzleAction::Timer, Duration::from_millis(300));
+    let write = effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            PuzzleEffect::Write(request) => Some(request),
+            _ => None,
+        })
+        .expect("debounced write");
+    let result = write.run();
+    let effects = flow.apply(
+        PuzzleAction::WriteResult(result),
+        Duration::from_millis(300),
+    );
+    assert!(effects.is_empty());
+    let both = flow.snapshot();
+    assert!(both.save_error.is_some());
+    assert_eq!(both.error, Some(SolvePuzzlesError::IllegalMove));
+    assert!(both.can_dismiss_save_error);
+    flow.apply(PuzzleAction::DismissSaveError, Duration::from_millis(310));
+    let dismissed = flow.snapshot();
+    assert!(dismissed.save_error.is_none());
+    assert_eq!(dismissed.error, Some(SolvePuzzlesError::IllegalMove));
+    flow.apply(PuzzleAction::DismissError, Duration::from_millis(320));
+    assert!(flow.snapshot().error.is_none());
+}
+
+#[test]
+fn pause_resume_and_hidden_deadlines_keep_the_owner_clock_authoritative() {
+    let items = vec![(standard("clock", "e2e4 e7e5", 1200), vec![])];
+    let (mut flow, _db, _sessions) = setup(items);
+    start_tab(&mut flow, "/tmp/clock.duckdb", Duration::ZERO);
+    assert_eq!(flow.next_deadline(), Some(Duration::from_millis(220)));
+    flow.apply(PuzzleAction::Timer, Duration::from_millis(220));
+    assert!(!flow.snapshot().opponent_moving);
+    assert_eq!(flow.next_deadline(), Some(Duration::from_millis(300)));
+    let effects = flow.apply(PuzzleAction::Timer, Duration::from_millis(300));
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, PuzzleEffect::Write(_)))
+    );
+    drive_effects(&mut flow, effects, Duration::from_millis(300));
+    assert_eq!(flow.next_deadline(), None);
+
+    flow.apply(PuzzleAction::Pause, Duration::from_millis(5_000));
+    let paused = flow.snapshot();
+    assert_eq!(paused.elapsed_ms, 5_000);
+    assert!(!paused.clock_running);
+    flow.apply(PuzzleAction::Resume, Duration::from_millis(20_000));
+    assert!(flow.snapshot().clock_running);
+    assert_eq!(flow.snapshot().elapsed_ms, 5_000);
+    flow.apply(
+        PuzzleAction::SubmitMove("e7e5".into()),
+        Duration::from_millis(25_000),
+    );
+    let finished = flow.snapshot();
+    assert_eq!(finished.progress.solved, 1);
+    assert_eq!(finished.progress.total_time_ms, 10_000);
+    assert_eq!(finished.history[0].elapsed_ms, 10_000);
+    assert!(!finished.clock_running);
+}
+
+#[test]
+fn settings_saves_return_an_effect_and_keep_only_the_newest_value_in_order() {
+    let store = Arc::new(MemoryStore::new());
+    let items = vec![(standard("save", "e2e4 e7e5", 1200), vec![])];
+    let db = FakeDatabase::new(items);
+    let sessions = Arc::new(FakeSessions::default());
+    let mut flow = SolvePuzzles::new(db, sessions).with_store(store.clone());
+    let first = PuzzleSettings {
+        progressive: true,
+        ..PuzzleSettings::default()
+    };
+    let mut effects = flow.apply(PuzzleAction::SetSettings(first), Duration::ZERO);
+    let request = match effects.pop() {
+        Some(PuzzleEffect::SaveSettings(request)) => request,
+        _ => panic!("expected one SaveSettings effect"),
+    };
+    assert!(effects.is_empty());
+    assert!(store.read(SETTINGS_KEY).is_none());
+    let second = PuzzleSettings {
+        progressive: true,
+        auto_next: true,
+        ..PuzzleSettings::default()
+    };
+    let effects = flow.apply(
+        PuzzleAction::SetSettings(second.clone()),
+        Duration::from_millis(1),
+    );
+    assert!(effects.is_empty());
+    let result = request.run();
+    let mut effects = flow.apply(
+        PuzzleAction::SettingsSaveResult(result),
+        Duration::from_millis(2),
+    );
+    let next = match effects.pop() {
+        Some(PuzzleEffect::SaveSettings(request)) => request,
+        _ => panic!("expected the waiting SaveSettings effect"),
+    };
+    assert_eq!(next.settings, second);
+    assert!(effects.is_empty());
+    let result = next.run();
+    flow.apply(
+        PuzzleAction::SettingsSaveResult(result),
+        Duration::from_millis(3),
+    );
+    let stored = store.read(SETTINGS_KEY).unwrap();
+    assert!(stored.contains("\"auto_next\":true"));
+    let before = flow.settings().clone();
+    flow.apply(
+        PuzzleAction::SettingsSaveResult(SettingsSaveResult {
+            job: 0,
+            outcome: Err(SolvePuzzlesError::SettingsStorage("stale".into())),
+        }),
+        Duration::from_millis(4),
+    );
+    assert_eq!(flow.settings(), &before);
+    assert!(flow.snapshot().error.is_none());
 }

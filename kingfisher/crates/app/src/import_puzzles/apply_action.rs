@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use super::describe_request::ImportProgress;
-use super::describe_tab::{ImportAction, ImportEffect, ImportTabPhase};
+use std::sync::Arc;
+
+use super::describe_tab::{INVALID_LINE_LIMIT, ImportAction, ImportEffect, ImportTabPhase};
 use super::error::ImportPuzzlesError;
 use super::report_update::ImportUpdate;
 use super::{ImportPuzzlesFlow, validate_request};
@@ -41,12 +43,16 @@ impl ImportPuzzlesFlow {
             return Vec::new();
         }
         match update {
-            ImportUpdate::Progress(progress) => {
+            ImportUpdate::Progress(mut progress) => {
+                self.invalid_line_total = self.invalid_line_total.max(progress.invalid_lines);
+                progress.invalid_lines = self.invalid_line_total;
                 self.progress = progress;
                 Vec::new()
             }
             ImportUpdate::InvalidLine(line) => {
-                self.invalid_lines.push(line);
+                if self.invalid_lines.len() < INVALID_LINE_LIMIT {
+                    Arc::make_mut(&mut self.invalid_lines).push(line);
+                }
                 Vec::new()
             }
             ImportUpdate::Finished(result) => self.apply_finished(result),
@@ -60,10 +66,11 @@ impl ImportPuzzlesFlow {
         self.active_job = None;
         match result {
             Ok(summary) => {
+                self.invalid_line_total = self.invalid_line_total.max(summary.invalid_lines);
                 self.progress = ImportProgress {
                     bytes_read: summary.bytes_read,
                     puzzles: summary.puzzles,
-                    invalid_lines: summary.invalid_lines,
+                    invalid_lines: self.invalid_line_total,
                 };
                 self.phase = ImportTabPhase::Succeeded(summary);
                 self.target

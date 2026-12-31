@@ -13,6 +13,7 @@ struct AlertSpec {
     dismiss_id: &'static str,
     problem: PuzzleProblem,
     extra: Option<Stateful<Div>>,
+    dismiss_save: bool,
 }
 
 impl SolvePuzzlesView {
@@ -37,6 +38,7 @@ impl SolvePuzzlesView {
                     dismiss_id: "solve-error-dismiss",
                     problem: solve_problem(language, error),
                     extra: None,
+                    dismiss_save: false,
                 },
                 cx,
             ));
@@ -57,6 +59,7 @@ impl SolvePuzzlesView {
                     dismiss_id: "solve-save-dismiss",
                     problem: solve_problem(language, error),
                     extra: Some(retry),
+                    dismiss_save: true,
                 },
                 cx,
             ));
@@ -109,16 +112,19 @@ impl SolvePuzzlesView {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let aria = format!("{} {}", spec.problem.message, spec.problem.action);
+        let dismiss_save = spec.dismiss_save;
         let dismiss = Button::new(
             spec.dismiss_id,
             tr!(language, "common.dismiss"),
             ButtonKind::Quiet,
         )
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.dispatch(
-                kingfisher_app::solve_puzzles::PuzzleAction::DismissError,
-                cx,
-            );
+        .on_click(cx.listener(move |view, _, _, cx| {
+            let action = if dismiss_save {
+                kingfisher_app::solve_puzzles::PuzzleAction::DismissSaveError
+            } else {
+                kingfisher_app::solve_puzzles::PuzzleAction::DismissError
+            };
+            view.dispatch(action, cx);
         }))
         .render(cx);
         let mut controls = div()

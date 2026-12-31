@@ -99,9 +99,9 @@ impl SolvePuzzlesView {
                     .into_any_element(),
             );
         }
-        if board.outcome.is_some() {
+        if snapshot.can_replay_solution {
             children.push(
-                self.render_solution_controls(language, cx)
+                self.render_solution_controls(snapshot, language, cx)
                     .into_any_element(),
             );
         }
@@ -117,6 +117,7 @@ impl SolvePuzzlesView {
 
     fn render_solution_controls(
         &self,
+        snapshot: &PuzzleSnapshot,
         language: Language,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -126,10 +127,7 @@ impl SolvePuzzlesView {
             tr!(language, "solve.replay.back"),
             ButtonKind::Quiet,
         )
-        .disabled(!super::build_commands::command_enabled(
-            super::CommandId::ReplayBack,
-            self.snapshot.as_deref(),
-        ))
+        .disabled(!snapshot.can_step_back)
         .on_click(cx.listener(|view, _, _, cx| {
             view.dispatch(kingfisher_app::solve_puzzles::PuzzleAction::ReplayBack, cx);
         }))
@@ -139,10 +137,7 @@ impl SolvePuzzlesView {
             tr!(language, "solve.replay.forward"),
             ButtonKind::Quiet,
         )
-        .disabled(!super::build_commands::command_enabled(
-            super::CommandId::ReplayForward,
-            self.snapshot.as_deref(),
-        ))
+        .disabled(!snapshot.can_step_forward)
         .on_click(cx.listener(|view, _, _, cx| {
             view.dispatch(
                 kingfisher_app::solve_puzzles::PuzzleAction::ReplayForward,

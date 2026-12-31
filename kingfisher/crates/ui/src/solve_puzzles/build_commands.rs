@@ -181,48 +181,22 @@ pub(crate) fn command_enabled(id: CommandId, snapshot: Option<&PuzzleSnapshot>) 
     let Some(snapshot) = snapshot else {
         return matches!(id, CommandId::ImportList | CommandId::OpenDatabase);
     };
-    use kingfisher_app::solve_puzzles::{HintStep, PuzzleOutcome, PuzzleTabPhase};
-    let solving = matches!(snapshot.phase, PuzzleTabPhase::Solving);
-    let board = snapshot.board.as_ref();
-    let solution_allowed = board.is_some_and(|board| {
-        matches!(board.outcome, Some(PuzzleOutcome::Solved))
-            || (matches!(board.outcome, Some(PuzzleOutcome::Failed))
-                && board.hint == HintStep::Solution)
-    });
     match id {
-        CommandId::Next => solving && !snapshot.loading_next,
-        CommandId::Hint => solving && board.is_some_and(|board| board.outcome.is_none()),
-        CommandId::ShowSolution => {
-            solving
-                && board.is_some_and(|board| {
-                    !matches!(board.outcome, Some(PuzzleOutcome::Solved))
-                        && board.hint != HintStep::Solution
-                })
-        }
-        CommandId::Replay | CommandId::Analyse => solving && board.is_some(),
-        CommandId::StartOver | CommandId::ChangeFilter | CommandId::ToggleFilter => {
-            snapshot.database.is_some()
-        }
-        CommandId::ReplayBack | CommandId::ReplayStart => solution_allowed,
-        CommandId::ReplayForward => {
-            solution_allowed
-                && board.is_some_and(|board| {
-                    board
-                        .replaying
-                        .is_some_and(|cursor| board.solution.len() > cursor)
-                })
-        }
-        CommandId::ReplayEnd => {
-            solution_allowed
-                && board.is_some_and(|board| {
-                    board
-                        .replaying
-                        .is_some_and(|cursor| cursor < board.solution.len())
-                })
-        }
-        CommandId::ImportList => matches!(snapshot.phase, PuzzleTabPhase::NoDatabase),
-        CommandId::OpenDatabase => matches!(snapshot.phase, PuzzleTabPhase::NoDatabase),
-        CommandId::DismissError => snapshot.error.is_some(),
+        CommandId::Next => snapshot.can_next,
+        CommandId::Hint => snapshot.can_hint,
+        CommandId::ShowSolution => snapshot.can_reveal,
+        CommandId::Replay => snapshot.can_replay,
+        CommandId::Analyse => snapshot.can_analyse,
+        CommandId::StartOver => snapshot.can_start_over,
+        CommandId::ChangeFilter => snapshot.can_change_filter,
+        CommandId::ToggleFilter => snapshot.can_toggle_filter,
+        CommandId::ReplayBack => snapshot.can_step_back,
+        CommandId::ReplayForward => snapshot.can_step_forward,
+        CommandId::ReplayStart => snapshot.can_step_start,
+        CommandId::ReplayEnd => snapshot.can_step_end,
+        CommandId::ImportList => snapshot.can_import_list,
+        CommandId::OpenDatabase => snapshot.can_open_database,
+        CommandId::DismissError => snapshot.can_dismiss_error,
         CommandId::RetrySave => snapshot.can_retry_save,
     }
 }

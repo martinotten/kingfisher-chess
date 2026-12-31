@@ -107,20 +107,9 @@ impl SolvePuzzlesView {
                 window.focus(&handle, cx);
                 cx.notify();
             }
-            CommandId::Analyse => self.emit_analyse(cx),
+            CommandId::Analyse => self.dispatch(PuzzleAction::Analyse, cx),
             CommandId::ImportList => self.emit_event(SolvePuzzlesEvent::ImportList, cx),
             CommandId::OpenDatabase => self.emit_event(SolvePuzzlesEvent::ChooseDatabase, cx),
         }
-    }
-
-    fn emit_analyse(&self, cx: &mut App) {
-        let Some(pgn) = self
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.analysis_pgn.clone())
-        else {
-            return;
-        };
-        self.emit_event(SolvePuzzlesEvent::OpenGame { pgn }, cx);
     }
 }

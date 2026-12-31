@@ -38,11 +38,7 @@ fn build_board_state(
         premove_allowed: false,
         circles,
         arrows,
-        read_only: board.outcome.is_some()
-            || !matches!(
-                snapshot.phase,
-                kingfisher_app::solve_puzzles::PuzzleTabPhase::Solving
-            ),
+        read_only: !snapshot.can_move,
     }
 }
 

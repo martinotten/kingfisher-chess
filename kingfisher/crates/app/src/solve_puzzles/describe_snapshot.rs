@@ -5,14 +5,37 @@ use std::sync::Arc;
 use shakmaty::{Color, Move, Position, Square};
 
 use super::SolvePuzzles;
-use super::apply_action::WRONG_MOVE_MS;
-use super::describe_session::{Attempt, EndReason, HintStep, PlayedMove, PuzzleState};
+use super::describe_session::{
+    Attempt, EndReason, HintStep, PlayedMove, PuzzleOutcome, PuzzleState,
+};
 
 struct ShownPosition {
     position: shakmaty::Chess,
     played: Vec<PlayedMove>,
     last_move: Option<(Square, Square)>,
     replaying: Option<usize>,
+}
+
+struct PuzzleCapabilities {
+    can_move: bool,
+    can_hint: bool,
+    can_reveal: bool,
+    can_next: bool,
+    can_replay: bool,
+    can_analyse: bool,
+    can_step_back: bool,
+    can_step_forward: bool,
+    can_step_start: bool,
+    can_step_end: bool,
+    can_replay_solution: bool,
+    can_start_over: bool,
+    can_change_filter: bool,
+    can_toggle_filter: bool,
+    can_import_list: bool,
+    can_open_database: bool,
+    can_dismiss_error: bool,
+    can_dismiss_save_error: bool,
+    clock_running: bool,
 }
 use super::describe_tab::{PuzzleBoardSnapshot, PuzzleSnapshot, PuzzleTabPhase, duration_ms};
 
@@ -21,24 +44,10 @@ impl SolvePuzzles {
     pub fn snapshot(&self) -> Arc<PuzzleSnapshot> {
         let phase = self.tab_phase();
         let board = self.board_snapshot(phase);
-        let progress = self
-            .open
-            .as_ref()
-            .map(|open| open.session.progress())
-            .unwrap_or_default();
-        let history = self
-            .open
-            .as_ref()
-            .map(|open| open.session.history().to_vec())
-            .unwrap_or_default();
-        let filter = self
-            .open
-            .as_ref()
-            .map(|open| open.session.filter().clone())
-            .unwrap_or_else(|| self.settings.filter());
-        let analysis_pgn = self
-            .current()
-            .and_then(|puzzle| super::write_puzzle_pgn::build_puzzle_pgn(puzzle).ok());
+        let progress = self.session_progress();
+        let history = self.session_history();
+        let filter = self.session_filter();
+        let caps = self.capabilities(phase);
         Arc::new(PuzzleSnapshot {
             database: self.open.as_ref().map(|open| open.database.clone()),
             info: self.open.as_ref().map(|open| open.info.clone()),
@@ -47,7 +56,7 @@ impl SolvePuzzles {
             phase,
             board,
             progress,
-            history: Arc::new(history),
+            history,
             error: self.tab_error.clone(),
             save_error: self.save_error.clone(),
             notice: self.open.as_ref().and_then(|open| open.notice.clone()),
@@ -57,15 +66,95 @@ impl SolvePuzzles {
             opponent_moving: self.opponent_moving,
             queued_move: self.queued_move.clone(),
             wrong_move_pending: self.wrong_move_at.is_some(),
-            takeback_at_ms: self.wrong_move_at.map(|at| duration_ms(at + WRONG_MOVE_MS)),
+            can_move: caps.can_move,
+            can_hint: caps.can_hint,
+            can_reveal: caps.can_reveal,
+            can_next: caps.can_next,
+            can_replay: caps.can_replay,
+            can_analyse: caps.can_analyse,
+            can_step_back: caps.can_step_back,
+            can_step_forward: caps.can_step_forward,
+            can_step_start: caps.can_step_start,
+            can_step_end: caps.can_step_end,
+            can_replay_solution: caps.can_replay_solution,
+            can_start_over: caps.can_start_over,
+            can_change_filter: caps.can_change_filter,
+            can_toggle_filter: caps.can_toggle_filter,
+            can_import_list: caps.can_import_list,
+            can_open_database: caps.can_open_database,
+            can_dismiss_error: caps.can_dismiss_error,
+            can_dismiss_save_error: caps.can_dismiss_save_error,
             save_pending: self.is_session_pending(),
             can_retry_save: self.save_error.is_some(),
             elapsed_ms: self.snapshot_elapsed_ms(),
             now_ms: duration_ms(self.last_now),
-            save_deadline_ms: self.session_save_deadline().map(duration_ms),
-            save_retry_at_ms: self.save_retry_at.map(duration_ms),
-            analysis_pgn,
+            clock_running: caps.clock_running,
+            next_deadline_ms: self.next_deadline().map(duration_ms),
         })
+    }
+
+    fn session_progress(&self) -> super::describe_progress::PuzzleProgress {
+        self.open
+            .as_ref()
+            .map(|open| open.session.progress())
+            .unwrap_or_default()
+    }
+
+    fn session_history(&self) -> Arc<Vec<super::describe_progress::PuzzleResultRecord>> {
+        Arc::new(
+            self.open
+                .as_ref()
+                .map(|open| open.session.history().to_vec())
+                .unwrap_or_default(),
+        )
+    }
+
+    fn session_filter(&self) -> super::describe_filter::PuzzleFilter {
+        self.open
+            .as_ref()
+            .map(|open| open.session.filter().clone())
+            .unwrap_or_else(|| self.settings.filter())
+    }
+
+    fn capabilities(&self, phase: PuzzleTabPhase) -> PuzzleCapabilities {
+        let state = self.open.as_ref().map(|open| open.session.state());
+        let loading_block = self.loading_open || self.loading_delete || self.loading_next;
+        let waiting = matches!(state, Some(PuzzleState::Waiting(_)));
+        let attempt_exists = state.is_some_and(|state| state.attempt().is_some());
+        let solution_len = self.solution_len();
+        let cursor = self
+            .solution_cursor
+            .unwrap_or_else(|| solution_len.unwrap_or(0));
+        let no_database = matches!(phase, PuzzleTabPhase::NoDatabase);
+        let can_step = solution_len.filter(|_| !loading_block);
+        let can_reveal = !loading_block
+            && match state {
+                Some(PuzzleState::Waiting(_)) => true,
+                Some(PuzzleState::Failed(attempt)) => attempt.hint() != HintStep::Solution,
+                _ => false,
+            };
+        PuzzleCapabilities {
+            can_move: waiting && !self.loading_next,
+            can_hint: waiting && !self.loading_next,
+            can_reveal,
+            can_next: matches!(phase, PuzzleTabPhase::Solving) && !self.loading_next,
+            can_replay: attempt_exists && !loading_block,
+            can_analyse: attempt_exists && !self.loading_next,
+            can_step_back: can_step.is_some_and(|len| cursor > 0 && len > 0),
+            can_step_forward: can_step
+                .is_some_and(|len| self.solution_cursor.is_some_and(|at| at < len)),
+            can_step_start: can_step.is_some_and(|_| cursor > 0),
+            can_step_end: can_step.is_some_and(|len| cursor < len),
+            can_replay_solution: can_step.is_some(),
+            can_start_over: self.open.is_some(),
+            can_change_filter: self.open.is_some(),
+            can_toggle_filter: self.open.is_some(),
+            can_import_list: no_database,
+            can_open_database: no_database,
+            can_dismiss_error: self.tab_error.is_some(),
+            can_dismiss_save_error: self.save_error.is_some(),
+            clock_running: waiting && self.started_at.is_some(),
+        }
     }
 
     fn tab_phase(&self) -> PuzzleTabPhase {
@@ -142,13 +231,11 @@ impl SolvePuzzles {
         }
     }
 
-    fn attempt_outcome(&self, attempt: &Attempt) -> Option<super::PuzzleOutcome> {
+    fn attempt_outcome(&self, attempt: &Attempt) -> Option<PuzzleOutcome> {
         let open = self.open.as_ref()?;
-        match open.session.state() {
-            PuzzleState::Waiting(_) => None,
-            PuzzleState::Solved(_) | PuzzleState::Failed(_) => open.session.state().outcome(),
-            PuzzleState::Ended(_) => open.session.outcome_for(&attempt.puzzle().id),
-        }
+        open.session
+            .outcome_for(&attempt.puzzle().id)
+            .or_else(|| open.session.state().outcome())
     }
 
     fn solver_side(&self, attempt: &Attempt) -> Color {

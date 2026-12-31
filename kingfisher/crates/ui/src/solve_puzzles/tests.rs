@@ -11,7 +11,7 @@
     reason = "view tests drive complete solving journeys through real key and click events"
 )]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,10 +28,12 @@ use kingfisher_app::solve_puzzles::{
 };
 use shakmaty::Square;
 
+use super::connect_puzzles::PuzzleUpdate;
 use super::{OPPONENT_ANIMATION_MS, PuzzleAccess, SolvePuzzlesEvent, SolvePuzzlesView};
 use crate::apply_theme::{ThemeMode, ThemeSettings, apply_theme};
 use crate::draw_board::{BoardGeometry, Orientation};
 use crate::translate_text::Language;
+use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore};
 
 struct FakeDatabase {
     puzzles: Arc<Mutex<Vec<Puzzle>>>,
@@ -226,6 +228,10 @@ fn pump_effects(flow: &mut SolvePuzzles, effects: Vec<PuzzleEffect>, now: Durati
                 let result = request.run();
                 queue.extend(flow.apply(PuzzleAction::WriteResult(result), now));
             }
+            PuzzleEffect::SaveSettings(request) => {
+                let result = request.run();
+                queue.extend(flow.apply(PuzzleAction::SettingsSaveResult(result), now));
+            }
             PuzzleEffect::OpenGame { pgn } => pgns.push(pgn),
         }
     }
@@ -235,6 +241,8 @@ fn pump_effects(flow: &mut SolvePuzzles, effects: Vec<PuzzleEffect>, now: Durati
 struct Harness {
     flow: Rc<RefCell<SolvePuzzles>>,
     sessions: Arc<FakeSessions>,
+    store: Arc<MemoryStore>,
+    clock: Rc<Cell<Duration>>,
     events: Rc<RefCell<Vec<SolvePuzzlesEvent>>>,
     pgns: Rc<RefCell<Vec<String>>>,
     open_path: std::path::PathBuf,
@@ -244,7 +252,11 @@ impl Harness {
     fn new(_cx: &mut TestAppContext, puzzles: Vec<Puzzle>, preopen: bool) -> Self {
         let database = FakeDatabase::new(puzzles);
         let sessions = Arc::new(FakeSessions::default());
-        let flow = Rc::new(RefCell::new(SolvePuzzles::new(database, sessions.clone())));
+        let store = Arc::new(MemoryStore::default());
+        let flow = Rc::new(RefCell::new(
+            SolvePuzzles::new(database, sessions.clone()).with_store(store.clone()),
+        ));
+        let clock = Rc::new(Cell::new(Duration::ZERO));
         let open_path = std::path::PathBuf::from("/tmp/ui-puzzles.duckdb");
         if preopen {
             let mut guard = flow.borrow_mut();
@@ -257,6 +269,8 @@ impl Harness {
         Self {
             flow,
             sessions,
+            store,
+            clock,
             events: Rc::new(RefCell::new(Vec::new())),
             pgns: Rc::new(RefCell::new(Vec::new())),
             open_path,
@@ -266,13 +280,18 @@ impl Harness {
     fn access(&self) -> PuzzleAccess {
         let flow_reader = Rc::clone(&self.flow);
         let flow_writer = Rc::clone(&self.flow);
+        let clock = Rc::clone(&self.clock);
         PuzzleAccess::new(
             move |_| Some(flow_reader.borrow().snapshot()),
+            move |_| clock.get(),
             move |_, action, now| {
                 let mut guard = flow_writer.borrow_mut();
                 let effects = guard.apply(action, now);
-                let _ = pump_effects(&mut guard, effects, now);
-                Some(guard.snapshot())
+                let pgns = pump_effects(&mut guard, effects, now);
+                Some(PuzzleUpdate {
+                    snapshot: Some(guard.snapshot()),
+                    open_game: pgns.into_iter().next(),
+                })
             },
         )
     }
@@ -290,6 +309,7 @@ fn open_view<'a>(
     let events = Rc::clone(&harness.events);
     let pgns = Rc::clone(&harness.pgns);
     let flow = Rc::clone(&harness.flow);
+    let clock = Rc::clone(&harness.clock);
     let open_path = harness.open_path.clone();
     let (view, visual) = cx.add_window_view(move |_, cx| {
         let mut view = SolvePuzzlesView::new(access, cx);
@@ -297,12 +317,10 @@ fn open_view<'a>(
             events.borrow_mut().push(event.clone());
             match event {
                 SolvePuzzlesEvent::ChooseDatabase => {
+                    let now = clock.get();
                     let mut guard = flow.borrow_mut();
-                    let effects = guard.apply(
-                        PuzzleAction::OpenDatabase(open_path.clone()),
-                        Duration::ZERO,
-                    );
-                    let _ = pump_effects(&mut guard, effects, Duration::ZERO);
+                    let effects = guard.apply(PuzzleAction::OpenDatabase(open_path.clone()), now);
+                    let _ = pump_effects(&mut guard, effects, now);
                 }
                 SolvePuzzlesEvent::OpenGame { pgn } => pgns.borrow_mut().push(pgn),
                 _ => {}
@@ -354,10 +372,15 @@ fn click_square(visual: &mut VisualTestContext, orientation: Orientation, square
     );
 }
 
-fn advance(view: &Entity<SolvePuzzlesView>, visual: &mut VisualTestContext, millis: u64) {
-    visual
-        .executor()
-        .advance_clock(Duration::from_millis(millis));
+fn advance(
+    view: &Entity<SolvePuzzlesView>,
+    visual: &mut VisualTestContext,
+    clock: &Rc<Cell<Duration>>,
+    millis: u64,
+) {
+    let step = Duration::from_millis(millis);
+    clock.set(clock.get() + step);
+    visual.executor().advance_clock(step);
     visual.run_until_parked();
     visual.update(|window, _| window.refresh());
     let _ = view;
@@ -408,6 +431,7 @@ fn keyboard_only_journey_opens_solves_hints_replays_analyses_and_continues(
     let events = Rc::clone(&harness.events);
     let pgns = Rc::clone(&harness.pgns);
     let flow = Rc::clone(&harness.flow);
+    let clock = Rc::clone(&harness.clock);
     let (view, visual) = open_view(cx, &harness);
     let handle = focus_handle(&view, visual);
     visual.update(|window, cx| window.focus(&handle, cx));
@@ -429,7 +453,7 @@ fn keyboard_only_journey_opens_solves_hints_replays_analyses_and_continues(
         Some(&PuzzleId::new("p1"))
     );
     if flow.borrow().snapshot().opponent_moving {
-        advance(&view, visual, OPPONENT_ANIMATION_MS);
+        advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
     }
     let board_handle = view.read_with(visual, |view, cx| view.board.read(cx).focus_handle(cx));
     visual.update(|window, cx| window.focus(&board_handle, cx));
@@ -449,7 +473,7 @@ fn keyboard_only_journey_opens_solves_hints_replays_analyses_and_continues(
         Some(&PuzzleId::new("p2"))
     );
     if flow.borrow().snapshot().opponent_moving {
-        advance(&view, visual, OPPONENT_ANIMATION_MS);
+        advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
     }
     visual.update(|window, cx| window.focus(&board_handle, cx));
     visual.simulate_keystrokes("h");
@@ -571,6 +595,7 @@ fn theme_input(view: &SolvePuzzlesView) -> Entity<crate::enter_text::TextInputVi
 fn clicking_moves_queues_during_animation_and_takes_back_wrong_once(cx: &mut TestAppContext) {
     let harness = Harness::new(cx, vec![standard("p1", "e2e4 e7e5")], true);
     let flow = Rc::clone(&harness.flow);
+    let clock = Rc::clone(&harness.clock);
     let (view, visual) = open_view(cx, &harness);
     assert!(flow.borrow().snapshot().opponent_moving);
     click_square(visual, Orientation::BlackBottom, "e7");
@@ -581,14 +606,15 @@ fn clicking_moves_queues_during_animation_and_takes_back_wrong_once(cx: &mut Tes
         Some("e7e5")
     );
     assert_eq!(flow.borrow().snapshot().progress.solved, 0);
-    advance(&view, visual, OPPONENT_ANIMATION_MS);
+    advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
     settle(&view, visual);
     assert_eq!(flow.borrow().snapshot().progress.solved, 1);
 
     let wrong_harness = Harness::new(cx, vec![standard("w1", "e2e4 e7e5")], true);
     let wrong_flow = Rc::clone(&wrong_harness.flow);
+    let wrong_clock = Rc::clone(&wrong_harness.clock);
     let (wrong_view, visual) = open_view(cx, &wrong_harness);
-    advance(&wrong_view, visual, OPPONENT_ANIMATION_MS);
+    advance(&wrong_view, visual, &wrong_clock, OPPONENT_ANIMATION_MS);
     settle(&wrong_view, visual);
     click_square(visual, Orientation::BlackBottom, "e7");
     click_square(visual, Orientation::BlackBottom, "e6");
@@ -603,13 +629,16 @@ fn clicking_moves_queues_during_animation_and_takes_back_wrong_once(cx: &mut Tes
     );
     let tree = a11y(visual);
     assert!(tree.contains("Wrong move"));
-    advance(&wrong_view, visual, 700);
+    advance(&wrong_view, visual, &wrong_clock, 700);
     settle(&wrong_view, visual);
     let back = wrong_flow.borrow().snapshot();
     assert!(!back.wrong_move_pending);
     assert_eq!(back.progress.wrong, 1);
     assert_eq!(back.history.len(), 1);
-    assert!(back.board.as_ref().and_then(|b| b.outcome).is_none());
+    assert_eq!(
+        back.board.as_ref().and_then(|b| b.outcome),
+        Some(kingfisher_app::solve_puzzles::PuzzleOutcome::Failed)
+    );
 }
 
 #[gpui::test]
@@ -626,8 +655,9 @@ fn underpromotion_picker_moves_with_the_chosen_piece(cx: &mut TestAppContext) {
         true,
     );
     let flow = Rc::clone(&harness.flow);
+    let clock = Rc::clone(&harness.clock);
     let (view, visual) = open_view(cx, &harness);
-    advance(&view, visual, OPPONENT_ANIMATION_MS);
+    advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
     settle(&view, visual);
     click_square(visual, Orientation::BlackBottom, "a2");
     click_square(visual, Orientation::BlackBottom, "a1");
@@ -740,11 +770,20 @@ fn filter_fields_own_their_draft_and_themes_search_and_apply_together(cx: &mut T
 fn hidden_metadata_toggle_history_click_and_save_retry_are_visible(cx: &mut TestAppContext) {
     let harness = Harness::new(cx, vec![standard("p1", "e2e4 e7e5")], true);
     let flow = Rc::clone(&harness.flow);
+    let clock = Rc::clone(&harness.clock);
     let (view, visual) = open_view(cx, &harness);
     resize(&view, visual, 1100.0, 1400.0);
     click(visual, "solve-setting-hide");
     settle(&view, visual);
     assert!(flow.borrow().snapshot().settings.hide_rating);
+    assert!(
+        harness
+            .store
+            .read(kingfisher_app::solve_puzzles::SETTINGS_KEY)
+            .unwrap()
+            .contains("\"hide_rating\":true")
+    );
+    assert!(visual.debug_bounds("solve-database-path").is_some());
     assert_eq!(
         flow.borrow().snapshot().board.as_ref().unwrap().rating,
         None
@@ -759,7 +798,7 @@ fn hidden_metadata_toggle_history_click_and_save_retry_are_visible(cx: &mut Test
     click(visual, "solve-setting-auto-next");
     settle(&view, visual);
     assert!(!flow.borrow().snapshot().settings.auto_next);
-    advance(&view, visual, OPPONENT_ANIMATION_MS);
+    advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
     settle(&view, visual);
     let board_handle = view.read_with(visual, |view, cx| view.board.read(cx).focus_handle(cx));
     visual.update(|window, cx| window.focus(&board_handle, cx));
@@ -787,11 +826,12 @@ fn hidden_metadata_toggle_history_click_and_save_retry_are_visible(cx: &mut Test
     // A failed save shows a notice and retry writes the pending session.
     let retry_harness = Harness::new(cx, vec![standard("s1", "e2e4 e7e5")], true);
     let retry_flow = Rc::clone(&retry_harness.flow);
+    let retry_clock = Rc::clone(&retry_harness.clock);
     let retry_sessions = Arc::clone(&retry_harness.sessions);
     let (retry_view, visual) = open_view(cx, &retry_harness);
-    advance(&retry_view, visual, OPPONENT_ANIMATION_MS);
+    advance(&retry_view, visual, &retry_clock, OPPONENT_ANIMATION_MS);
     retry_sessions.fail_write.store(true, Ordering::SeqCst);
-    advance(&retry_view, visual, 300);
+    advance(&retry_view, visual, &retry_clock, 300);
     settle(&retry_view, visual);
     let failed = retry_flow.borrow().snapshot();
     assert!(failed.save_error.is_some());
@@ -808,8 +848,9 @@ fn hidden_metadata_toggle_history_click_and_save_retry_are_visible(cx: &mut Test
 fn exhausted_start_over_and_german_dark_light_narrow_layouts_render(cx: &mut TestAppContext) {
     let harness = Harness::new(cx, vec![standard("p1", "e2e4 e7e5")], true);
     let flow = Rc::clone(&harness.flow);
+    let clock = Rc::clone(&harness.clock);
     let (view, visual) = open_view(cx, &harness);
-    advance(&view, visual, OPPONENT_ANIMATION_MS);
+    advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
     settle(&view, visual);
     let board_handle = view.read_with(visual, |view, cx| view.board.read(cx).focus_handle(cx));
     visual.update(|window, cx| window.focus(&board_handle, cx));
@@ -888,4 +929,245 @@ fn exhausted_start_over_and_german_dark_light_narrow_layouts_render(cx: &mut Tes
     view.update(visual, |_, cx| cx.notify());
     settle(&view, visual);
     assert!(visual.debug_bounds("solve-side-panel").is_some());
+}
+
+#[gpui::test]
+fn solved_with_help_keeps_solution_arrows_alive_and_disables_reveal(cx: &mut TestAppContext) {
+    let harness = Harness::new(cx, vec![standard("help", "e2e4 e7e5 g1f3 b8c6")], true);
+    let flow = Rc::clone(&harness.flow);
+    let clock = Rc::clone(&harness.clock);
+    let (view, visual) = open_view(cx, &harness);
+    advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
+    settle(&view, visual);
+    let root = focus_handle(&view, visual);
+    visual.update(|window, cx| window.focus(&root, cx));
+    visual.simulate_keystrokes("h");
+    visual.simulate_keystrokes("h");
+    settle(&view, visual);
+    assert_eq!(
+        flow.borrow().snapshot().board.as_ref().map(|b| b.hint),
+        Some(kingfisher_app::solve_puzzles::HintStep::Target)
+    );
+    view.update(visual, |view, cx| {
+        view.dispatch(PuzzleAction::SubmitMove("e7e5".into()), cx);
+        view.dispatch(PuzzleAction::SubmitMove("b8c6".into()), cx);
+    });
+    settle(&view, visual);
+    let solved = flow.borrow().snapshot();
+    assert_eq!(
+        solved.board.as_ref().and_then(|board| board.outcome),
+        Some(kingfisher_app::solve_puzzles::PuzzleOutcome::SolvedWithHelp)
+    );
+    assert!(solved.can_replay_solution);
+    assert!(solved.can_step_back);
+    assert!(!solved.can_reveal);
+    let commands = view.read_with(visual, |view, cx| view.commands(Language::English, cx));
+    let reveal = commands
+        .iter()
+        .find(|command| command.id == super::CommandId::ShowSolution)
+        .expect("show solution command");
+    assert!(!reveal.enabled);
+    visual.update(|window, cx| window.focus(&root, cx));
+    visual.simulate_keystrokes("left");
+    settle(&view, visual);
+    assert_eq!(
+        flow.borrow()
+            .snapshot()
+            .board
+            .as_ref()
+            .and_then(|board| board.replaying),
+        Some(3)
+    );
+    assert!(flow.borrow().snapshot().can_step_forward);
+    assert_eq!(flow.borrow().snapshot().error, None);
+    visual.simulate_keystrokes("right");
+    settle(&view, visual);
+    assert_eq!(
+        flow.borrow()
+            .snapshot()
+            .board
+            .as_ref()
+            .and_then(|board| board.replaying),
+        Some(4)
+    );
+}
+
+#[gpui::test]
+fn save_error_dismiss_button_clears_only_the_save_error(cx: &mut TestAppContext) {
+    let harness = Harness::new(cx, vec![standard("both-errors", "e2e4 e7e5")], true);
+    let flow = Rc::clone(&harness.flow);
+    let clock = Rc::clone(&harness.clock);
+    let sessions = Arc::clone(&harness.sessions);
+    let (view, visual) = open_view(cx, &harness);
+    resize(&view, visual, 1100.0, 1400.0);
+    advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
+    sessions.fail_write.store(true, Ordering::SeqCst);
+    advance(&view, visual, &clock, 300);
+    settle(&view, visual);
+    view.update(visual, |view, cx| {
+        view.dispatch(PuzzleAction::SubmitMove("not-a-move".into()), cx);
+    });
+    settle(&view, visual);
+    let both = flow.borrow().snapshot();
+    assert!(both.save_error.is_some());
+    assert_eq!(
+        both.error,
+        Some(kingfisher_app::solve_puzzles::SolvePuzzlesError::IllegalMove)
+    );
+    let tree = a11y(visual);
+    assert!(tree.contains("session file could not be accessed"));
+    assert!(tree.contains("not legal here"));
+    click(visual, "solve-save-dismiss");
+    settle(&view, visual);
+    let dismissed = flow.borrow().snapshot();
+    assert!(dismissed.save_error.is_none());
+    assert_eq!(
+        dismissed.error,
+        Some(kingfisher_app::solve_puzzles::SolvePuzzlesError::IllegalMove)
+    );
+    let remaining = a11y(visual);
+    assert!(remaining.contains("not legal here"));
+    click(visual, "solve-error-dismiss");
+    settle(&view, visual);
+    assert!(flow.borrow().snapshot().error.is_none());
+}
+
+#[gpui::test]
+fn owner_clock_keeps_elapsed_time_across_rebuild_and_pause_resume(cx: &mut TestAppContext) {
+    let harness = Harness::new(cx, vec![standard("clock", "e2e4 e7e5")], true);
+    harness.clock.set(Duration::from_secs(5));
+    let flow = Rc::clone(&harness.flow);
+    let clock = Rc::clone(&harness.clock);
+    let (view, visual) = open_view(cx, &harness);
+    let elapsed = view.read_with(visual, |view, cx| {
+        let snapshot = view.snapshot().unwrap().clone();
+        view.current_elapsed_ms(&snapshot, cx)
+    });
+    assert_eq!(elapsed, 5_000);
+    view.update(visual, |view, cx| {
+        view.dispatch(PuzzleAction::FinishOpponentMove, cx);
+        view.dispatch(PuzzleAction::Pause, cx);
+    });
+    let paused = flow.borrow().snapshot();
+    assert_eq!(paused.elapsed_ms, 5_000);
+    assert!(!paused.clock_running);
+    clock.set(Duration::from_secs(20));
+    let still_paused = view.read_with(visual, |view, cx| {
+        let snapshot = view.snapshot().unwrap().clone();
+        view.current_elapsed_ms(&snapshot, cx)
+    });
+    assert_eq!(still_paused, 5_000);
+    view.update(visual, |view, cx| {
+        view.dispatch(PuzzleAction::Resume, cx);
+    });
+    assert!(flow.borrow().snapshot().clock_running);
+    clock.set(Duration::from_secs(25));
+    view.update(visual, |view, cx| {
+        view.dispatch(PuzzleAction::SubmitMove("e7e5".into()), cx);
+    });
+    let finished = flow.borrow().snapshot();
+    assert_eq!(finished.progress.solved, 1);
+    assert_eq!(finished.progress.total_time_ms, 10_000);
+    assert_eq!(finished.history[0].elapsed_ms, 10_000);
+    let _ = clock;
+}
+
+#[test]
+fn every_current_lichess_theme_name_has_english_and_german_translations() {
+    let themes = [
+        "advancedPawn",
+        "advantage",
+        "anastasiaMate",
+        "arabianMate",
+        "attackingF2F7",
+        "attraction",
+        "backRankMate",
+        "balestraMate",
+        "blindSwineMate",
+        "bishopEndgame",
+        "bodenMate",
+        "castling",
+        "capturingDefender",
+        "collinearMove",
+        "cornerMate",
+        "crushing",
+        "discoveredCheck",
+        "doubleBishopMate",
+        "dovetailMate",
+        "equality",
+        "kingsideAttack",
+        "clearance",
+        "defensiveMove",
+        "deflection",
+        "discoveredAttack",
+        "doubleCheck",
+        "endgame",
+        "enPassant",
+        "epauletteMate",
+        "exposedKing",
+        "fork",
+        "hangingPiece",
+        "hookMate",
+        "interference",
+        "intermezzo",
+        "killBoxMate",
+        "pillsburysMate",
+        "morphysMate",
+        "swallowstailMate",
+        "triangleMate",
+        "vukovicMate",
+        "knightEndgame",
+        "long",
+        "master",
+        "masterVsMaster",
+        "mate",
+        "mateIn1",
+        "mateIn2",
+        "mateIn3",
+        "mateIn4",
+        "mateIn5",
+        "middlegame",
+        "oneMove",
+        "opening",
+        "operaMate",
+        "pawnEndgame",
+        "pin",
+        "promotion",
+        "queenEndgame",
+        "queenRookEndgame",
+        "queensideAttack",
+        "quietMove",
+        "rookEndgame",
+        "sacrifice",
+        "short",
+        "skewer",
+        "smotheredMate",
+        "superGM",
+        "trappedPiece",
+        "underPromotion",
+        "veryLong",
+        "xRayAttack",
+        "zugzwang",
+        "mix",
+        "playerGames",
+    ];
+    for theme in themes {
+        for language in [Language::English, Language::German] {
+            let translated = super::translate_themes::translated_theme(language, theme)
+                .unwrap_or_else(|| panic!("missing translation for {theme}"));
+            assert!(!translated.is_empty());
+        }
+    }
+    assert_eq!(
+        super::render_filter::theme_label(Language::German, "xRayAttack"),
+        "Röntgenangriff"
+    );
+    assert_eq!(
+        super::render_filter::theme_label(Language::German, "anastasiaMate"),
+        "Anastasias Matt"
+    );
+    assert_eq!(
+        super::render_filter::theme_label(Language::English, "custom_theme"),
+        "Custom Theme"
+    );
 }

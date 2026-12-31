@@ -320,6 +320,25 @@ impl PuzzleSession {
         self.state = PuzzleState::Waiting(attempt);
         Ok(())
     }
+
+    pub(super) fn take_back_wrong_move(&mut self) -> Result<(), SolvePuzzlesError> {
+        let PuzzleState::Failed(attempt) = &self.state else {
+            return Ok(());
+        };
+        let mut restored = attempt.clone();
+        if restored.played.pop().is_none() {
+            return Err(SolvePuzzlesError::InvalidPuzzle);
+        }
+        let position = restored
+            .line
+            .position_after(restored.played.len())
+            .cloned()
+            .ok_or(SolvePuzzlesError::InvalidPuzzle)?;
+        restored.position = position;
+        restored.hint = HintStep::None;
+        self.state = PuzzleState::Waiting(restored);
+        Ok(())
+    }
 }
 
 pub(super) fn attempt_from_start(puzzle: Puzzle, line: PuzzleLine) -> Option<Attempt> {

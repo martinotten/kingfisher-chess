@@ -7,6 +7,9 @@ use super::describe_request::{ImportProgress, ImportRequest, ImportSummary, Inva
 use super::error::ImportPuzzlesError;
 use super::report_update::ImportUpdate;
 
+/// Number of invalid lines kept in the snapshot list.
+pub const INVALID_LINE_LIMIT: usize = 100;
+
 /// One user or job action applied to the import tab.
 pub enum ImportAction {
     /// Start importing one source into one target.

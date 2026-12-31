@@ -1,10 +1,10 @@
 //! The 420 px side panel of the puzzle view.
 
-use gpui::{Context, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, Context, IntoElement, Stateful, div, prelude::*, px};
 use kingfisher_app::solve_puzzles::PuzzleSnapshot;
 
 use super::SolvePuzzlesView;
-use crate::apply_theme::{Theme, panel_header};
+use crate::apply_theme::{Theme, Tooltip, panel_header};
 use crate::translate_text::{Language, tr};
 
 impl SolvePuzzlesView {
@@ -15,6 +15,7 @@ impl SolvePuzzlesView {
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
+        let database = self.render_database_label(snapshot, cx);
         let stats = self.render_stats(snapshot, cx);
         let actions = self.render_actions(snapshot, cx);
         let filter = self.render_filter(snapshot, cx);
@@ -41,21 +42,36 @@ impl SolvePuzzlesView {
                 "solve-title",
                 tr!(language, "solve.title"),
             ))
-            .child(
-                div()
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.muted_text)
-                    .child(
-                        snapshot
-                            .database
-                            .as_ref()
-                            .map(|path| path.display().to_string())
-                            .unwrap_or_default(),
-                    ),
-            )
+            .child(database)
             .child(stats)
             .child(actions)
             .child(filter)
             .child(history)
+    }
+
+    fn render_database_label(
+        &self,
+        snapshot: &PuzzleSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(path) = snapshot.database.as_ref() else {
+            return div().into_any_element();
+        };
+        let full = path.display().to_string();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map_or_else(|| full.clone(), str::to_owned);
+        cx.new(|cx| {
+            Tooltip::new(cx, "solve-database-path", full).child(move |_window, cx| {
+                let theme = Theme::current(cx);
+                div()
+                    .text_size(px(theme.text.xs))
+                    .text_color(theme.palette.muted_text)
+                    .child(name.clone())
+                    .into_any_element()
+            })
+        })
+        .into_any_element()
     }
 }

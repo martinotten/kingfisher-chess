@@ -17,6 +17,7 @@ use super::request_delete::{DeletePuzzleRequest, DeletePuzzleResult};
 use super::request_next::{NextPuzzleRequest, NextPuzzleResult};
 use super::store_settings::PuzzleSettings;
 use super::write_session::{SessionWriteRequest, SessionWriteResult};
+use super::write_settings::{SettingsSaveRequest, SettingsSaveResult};
 
 /// One user or job action applied to a puzzle tab.
 pub enum PuzzleAction {
@@ -72,8 +73,16 @@ pub enum PuzzleAction {
     DismissError,
     /// Clear the current session notice.
     DismissNotice,
+    /// Clear the visible save error without touching other errors.
+    DismissSaveError,
     /// Retry a failed session save now.
     RetrySave,
+    /// Feed back a finished settings write.
+    SettingsSaveResult(SettingsSaveResult),
+    /// Pause solving time while the tab is hidden.
+    Pause,
+    /// Continue solving time when the tab becomes visible again.
+    Resume,
 }
 
 /// Work the owner must run outside the UI thread.
@@ -86,6 +95,8 @@ pub enum PuzzleEffect {
     Delete(DeletePuzzleRequest),
     /// Store the session bytes.
     Write(SessionWriteRequest),
+    /// Store the puzzle settings away from the UI thread.
+    SaveSettings(SettingsSaveRequest),
     /// Open a game built from the current puzzle.
     OpenGame {
         /// PGN text with the puzzle position and main line.
@@ -178,22 +189,54 @@ pub struct PuzzleSnapshot {
     pub queued_move: Option<String>,
     /// Whether a wrong move is still waiting to be taken back.
     pub wrong_move_pending: bool,
-    /// When a wrong move will be taken back, if one is waiting.
-    pub takeback_at_ms: Option<u64>,
+    /// Whether moves in the shown position are accepted.
+    pub can_move: bool,
+    /// Whether a hint can be requested.
+    pub can_hint: bool,
+    /// Whether the whole solution can be shown.
+    pub can_reveal: bool,
+    /// Whether the next puzzle can be loaded.
+    pub can_next: bool,
+    /// Whether the current puzzle can be restarted.
+    pub can_replay: bool,
+    /// Whether the current puzzle can be handed to analysis.
+    pub can_analyse: bool,
+    /// Whether a solved or revealed line can be stepped back.
+    pub can_step_back: bool,
+    /// Whether a solved or revealed line can be stepped forward.
+    pub can_step_forward: bool,
+    /// Whether the solution line can jump to its start.
+    pub can_step_start: bool,
+    /// Whether the solution line can jump to its end.
+    pub can_step_end: bool,
+    /// Whether the solution line can be replayed at all.
+    pub can_replay_solution: bool,
+    /// Whether the session can start over.
+    pub can_start_over: bool,
+    /// Whether the filter action can be focused.
+    pub can_change_filter: bool,
+    /// Whether the filter panel can be toggled.
+    pub can_toggle_filter: bool,
+    /// Whether the puzzle list import page can be opened.
+    pub can_import_list: bool,
+    /// Whether a database can be chosen.
+    pub can_open_database: bool,
+    /// Whether the action error can be dismissed.
+    pub can_dismiss_error: bool,
+    /// Whether the save error can be dismissed.
+    pub can_dismiss_save_error: bool,
     /// Whether the session has unsaved changes.
     pub save_pending: bool,
-    /// Whether a failed save can be retried now.
+    /// Whether a failed session save can be retried now.
     pub can_retry_save: bool,
     /// Time spent on the current attempt at the last apply.
     pub elapsed_ms: u64,
     /// Last applied timestamp.
     pub now_ms: u64,
-    /// Next scheduled save timer, if any.
-    pub save_deadline_ms: Option<u64>,
-    /// Next automatic save retry, when a save failed.
-    pub save_retry_at_ms: Option<u64>,
-    /// PGN position and solution of the current puzzle, when available.
-    pub analysis_pgn: Option<String>,
+    /// Whether the solving clock is currently running.
+    pub clock_running: bool,
+    /// The single next deadline the owner should serve.
+    pub next_deadline_ms: Option<u64>,
 }
 
 /// Milliseconds in a duration, saturating at `u64::MAX`.

@@ -14,6 +14,7 @@ mod render_side_panel;
 mod render_stats;
 mod schedule_timers;
 mod translate_problems;
+mod translate_themes;
 
 #[cfg(test)]
 mod tests;
@@ -21,7 +22,6 @@ mod tests;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels, Render, Task,
@@ -60,7 +60,6 @@ pub struct SolvePuzzlesView {
     pub(super) filter_error: Option<&'static str>,
     pub(super) filter_open: bool,
     pub(super) theme_query: String,
-    pub(super) clock_ms: u64,
     timer_generation: u64,
     _timer: Option<Task<()>>,
 }
@@ -103,7 +102,6 @@ impl SolvePuzzlesView {
             filter_error: None,
             filter_open: true,
             theme_query: String::new(),
-            clock_ms: 0,
             timer_generation: 0,
             _timer: None,
         };
@@ -159,7 +157,6 @@ impl SolvePuzzlesView {
     }
 
     pub(super) fn install_snapshot(&mut self, next: Arc<PuzzleSnapshot>, cx: &mut Context<Self>) {
-        self.clock_ms = self.clock_ms.max(next.now_ms);
         self.snapshot = Some(next);
         self.sync_filter_fields(cx);
         self.sync_board(cx);
@@ -172,14 +169,32 @@ impl SolvePuzzlesView {
     }
 
     pub(super) fn dispatch(&mut self, action: PuzzleAction, cx: &mut Context<Self>) {
-        let now = Duration::from_millis(self.clock_ms);
-        let next = self.access.update(cx, action, now);
-        if let Some(next) = next {
-            self.install_snapshot(next, cx);
+        let now = self.access.now(cx);
+        if let Some(update) = self.access.update(cx, action, now) {
+            if let Some(pgn) = update.open_game {
+                self.emit_event(SolvePuzzlesEvent::OpenGame { pgn }, cx);
+            }
+            if let Some(next) = update.snapshot {
+                self.install_snapshot(next, cx);
+            } else {
+                self.snapshot = None;
+                cx.notify();
+            }
         } else {
             self.snapshot = None;
             cx.notify();
         }
+    }
+
+    pub(super) fn current_elapsed_ms(&self, snapshot: &PuzzleSnapshot, cx: &App) -> u64 {
+        if !snapshot.clock_running {
+            return snapshot.elapsed_ms;
+        }
+        let elapsed = self.access.now(cx).as_millis();
+        let now = u64::try_from(elapsed).unwrap_or(u64::MAX);
+        snapshot
+            .elapsed_ms
+            .saturating_add(now.saturating_sub(snapshot.now_ms))
     }
 
     fn sync_filter_fields(&mut self, cx: &mut Context<Self>) {
@@ -357,10 +372,10 @@ impl Focusable for SolvePuzzlesView {
 }
 
 impl Render for SolvePuzzlesView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let body = self.render_body(window, cx);
+        let body = self.render_body(cx);
         div()
             .id("solve-puzzles-view")
             .debug_selector(|| "solve-puzzles-view".to_owned())

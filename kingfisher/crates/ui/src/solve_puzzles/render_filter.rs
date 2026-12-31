@@ -245,32 +245,7 @@ fn theme_checkbox(row: ThemeCheckbox, cx: &mut Context<SolvePuzzlesView>) -> Sta
 }
 
 pub(super) fn theme_label(language: Language, theme: &str) -> String {
-    let key = theme.to_ascii_lowercase();
-    let translated = match key.as_str() {
-        "mate" => Some(tr!(language, "solve.theme.mate")),
-        "matein1" => Some(tr!(language, "solve.theme.mate_in_1")),
-        "matein2" => Some(tr!(language, "solve.theme.mate_in_2")),
-        "fork" => Some(tr!(language, "solve.theme.fork")),
-        "pin" => Some(tr!(language, "solve.theme.pin")),
-        "skewer" => Some(tr!(language, "solve.theme.skewer")),
-        "discoveredattack" => Some(tr!(language, "solve.theme.discovered_attack")),
-        "doublecheck" => Some(tr!(language, "solve.theme.double_check")),
-        "sacrifice" => Some(tr!(language, "solve.theme.sacrifice")),
-        "endgame" => Some(tr!(language, "solve.theme.endgame")),
-        "middlegame" => Some(tr!(language, "solve.theme.middlegame")),
-        "opening" => Some(tr!(language, "solve.theme.opening")),
-        "promotion" => Some(tr!(language, "solve.theme.promotion")),
-        "underpromotion" => Some(tr!(language, "solve.theme.under_promotion")),
-        "enpassant" => Some(tr!(language, "solve.theme.en_passant")),
-        "castling" => Some(tr!(language, "solve.theme.castling")),
-        "zugzwang" => Some(tr!(language, "solve.theme.zugzwang")),
-        "defensivemove" => Some(tr!(language, "solve.theme.defensive_move")),
-        "quietmove" => Some(tr!(language, "solve.theme.quiet_move")),
-        "backrankmate" => Some(tr!(language, "solve.theme.back_rank_mate")),
-        "smotheredmate" => Some(tr!(language, "solve.theme.smothered_mate")),
-        _ => None,
-    };
-    translated
+    super::translate_themes::translated_theme(language, theme)
         .map(str::to_owned)
         .unwrap_or_else(|| humanize_theme(theme))
 }

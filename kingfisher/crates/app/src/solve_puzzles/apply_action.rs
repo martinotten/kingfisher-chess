@@ -46,6 +46,45 @@ impl SolvePuzzles {
                 let _ = self.take_notice();
                 Vec::new()
             }
+            PuzzleAction::DismissSaveError => {
+                self.save_error = None;
+                self.save_retry_at = None;
+                Vec::new()
+            }
+            PuzzleAction::SettingsSaveResult(result) => self.apply_settings_save_result(result),
+            PuzzleAction::Pause => {
+                self.pause_clock(now);
+                Vec::new()
+            }
+            PuzzleAction::Resume => {
+                self.resume_clock(now);
+                Vec::new()
+            }
+        }
+    }
+
+    fn pause_clock(&mut self, now: Duration) {
+        let waiting = matches!(
+            self.open.as_ref().map(|open| open.session.state()),
+            Some(PuzzleState::Waiting(_))
+        );
+        if !waiting {
+            return;
+        }
+        if let Some(started) = self.started_at.take() {
+            self.elapsed_base = self
+                .elapsed_base
+                .saturating_add(now.saturating_sub(started));
+        }
+    }
+
+    fn resume_clock(&mut self, now: Duration) {
+        let waiting = matches!(
+            self.open.as_ref().map(|open| open.session.state()),
+            Some(PuzzleState::Waiting(_))
+        );
+        if waiting && self.started_at.is_none() {
+            self.started_at = Some(now);
         }
     }
 
@@ -84,11 +123,14 @@ impl SolvePuzzles {
         self.opponent_moving = false;
         self.queued_move = None;
         self.wrong_move_at = None;
-        self.started_at = Some(now);
+        self.opponent_move_at = None;
+        self.elapsed_base = Duration::ZERO;
         self.last_elapsed_ms = 0;
         let Some(open) = &self.open else {
             return Vec::new();
         };
+        let waiting = matches!(open.session.state(), PuzzleState::Waiting(_));
+        self.started_at = waiting.then_some(now);
         self.last_attempt = open.session.state().attempt().cloned();
         self.settings.range = open.session.filter().range;
         self.settings.themes = open.session.filter().themes.clone();
@@ -142,8 +184,10 @@ impl SolvePuzzles {
                 self.tab_error = None;
                 self.solution_cursor = None;
                 self.opponent_moving = true;
+                self.opponent_move_at = Some(now);
                 self.queued_move = None;
                 self.wrong_move_at = None;
+                self.elapsed_base = Duration::ZERO;
                 self.started_at = Some(now);
                 self.last_elapsed_ms = 0;
                 Vec::new()
@@ -152,8 +196,11 @@ impl SolvePuzzles {
                 self.tab_error = None;
                 self.solution_cursor = None;
                 self.opponent_moving = false;
+                self.opponent_move_at = None;
                 self.queued_move = None;
                 self.wrong_move_at = None;
+                self.started_at = None;
+                self.elapsed_base = Duration::ZERO;
                 self.last_attempt = None;
                 Vec::new()
             }
@@ -166,11 +213,12 @@ impl SolvePuzzles {
         }
     }
 
-    fn apply_finish_opponent(&mut self, now: Duration) -> Vec<PuzzleEffect> {
+    pub(super) fn apply_finish_opponent(&mut self, now: Duration) -> Vec<PuzzleEffect> {
         if !self.opponent_moving {
             return Vec::new();
         }
         self.opponent_moving = false;
+        self.opponent_move_at = None;
         if let Some(text) = self.queued_move.take() {
             return self.apply_submit_move(text, now);
         }
@@ -246,8 +294,10 @@ impl SolvePuzzles {
                 self.tab_error = None;
                 self.solution_cursor = None;
                 self.opponent_moving = true;
+                self.opponent_move_at = Some(now);
                 self.queued_move = None;
                 self.wrong_move_at = None;
+                self.elapsed_base = Duration::ZERO;
                 self.started_at = Some(now);
                 self.last_elapsed_ms = 0;
                 Vec::new()
@@ -259,7 +309,7 @@ impl SolvePuzzles {
         }
     }
 
-    fn solution_len(&self) -> Option<usize> {
+    pub(super) fn solution_len(&self) -> Option<usize> {
         let attempt = self.open.as_ref()?.session.state().attempt()?;
         let state = self.open.as_ref()?.session.state();
         let allowed = matches!(state, PuzzleState::Solved(_))
@@ -289,7 +339,14 @@ impl SolvePuzzles {
         let seed = self.next_seed;
         self.next_seed = self.next_seed.wrapping_add(1);
         match self.start_over(seed, now) {
-            Ok(()) => self.start_next_effect(),
+            Ok(()) => {
+                self.opponent_moving = false;
+                self.opponent_move_at = None;
+                self.wrong_move_at = None;
+                self.elapsed_base = Duration::ZERO;
+                self.started_at = None;
+                self.start_next_effect()
+            }
             Err(error) => {
                 self.tab_error = Some(error);
                 Vec::new()
@@ -326,8 +383,10 @@ impl SolvePuzzles {
         self.tab_error = None;
         self.solution_cursor = None;
         self.opponent_moving = false;
+        self.opponent_move_at = None;
         self.queued_move = None;
         self.wrong_move_at = None;
+        self.elapsed_base = Duration::ZERO;
         self.started_at = Some(now);
         self.last_elapsed_ms = 0;
         self.writer.changed(Some(now));

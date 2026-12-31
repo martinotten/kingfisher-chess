@@ -21,7 +21,9 @@ use crate::run_jobs::{JobSlot, Reporter, Updates};
 pub use describe_request::{
     ImportProgress, ImportRequest, ImportSummary, InvalidLine, InvalidLineReason,
 };
-pub use describe_tab::{ImportAction, ImportEffect, ImportSnapshot, ImportTabPhase};
+pub use describe_tab::{
+    INVALID_LINE_LIMIT, ImportAction, ImportEffect, ImportSnapshot, ImportTabPhase,
+};
 pub use error::ImportPuzzlesError;
 pub use port::{ImportEvent, ImportJob, ImportPuzzlesPort};
 pub use report_update::ImportUpdate;
@@ -36,7 +38,8 @@ pub struct ImportPuzzlesFlow {
     pub(super) target: Option<PathBuf>,
     pub(super) phase: ImportTabPhase,
     pub(super) progress: ImportProgress,
-    pub(super) invalid_lines: Vec<InvalidLine>,
+    pub(super) invalid_lines: Arc<Vec<InvalidLine>>,
+    pub(super) invalid_line_total: u64,
 }
 
 impl ImportPuzzlesFlow {
@@ -51,7 +54,8 @@ impl ImportPuzzlesFlow {
             target: None,
             phase: ImportTabPhase::Idle,
             progress: ImportProgress::default(),
-            invalid_lines: Vec::new(),
+            invalid_lines: Arc::new(Vec::new()),
+            invalid_line_total: 0,
         }
     }
 
@@ -102,7 +106,8 @@ impl ImportPuzzlesFlow {
         self.source = Some(request.source);
         self.target = Some(request.target);
         self.progress = ImportProgress::default();
-        self.invalid_lines.clear();
+        self.invalid_lines = Arc::new(Vec::new());
+        self.invalid_line_total = 0;
         self.phase = ImportTabPhase::Importing;
     }
 

@@ -149,6 +149,7 @@ impl SolvePuzzles {
         self.settings.range = filter.range;
         self.writer.changed(Some(now));
         self.started_at = Some(now);
+        self.elapsed_base = Duration::ZERO;
         self.last_elapsed_ms = 0;
         self.last_attempt = self
             .open
@@ -169,6 +170,10 @@ impl SolvePuzzles {
         }
         self.settings.range = end.filter.range;
         self.writer.changed(Some(now));
+        self.started_at = None;
+        self.elapsed_base = Duration::ZERO;
+        self.opponent_moving = false;
+        self.opponent_move_at = None;
     }
 
     /// Submits one move; the state changes at once and a finished puzzle
@@ -192,6 +197,8 @@ impl SolvePuzzles {
         self.writer.changed(ends.then_some(now));
         if ends {
             self.last_elapsed_ms = super::describe_tab::duration_ms(elapsed);
+            self.started_at = None;
+            self.elapsed_base = Duration::ZERO;
         }
         self.last_attempt = open.session.state().attempt().cloned();
         Ok(result)
@@ -211,6 +218,8 @@ impl SolvePuzzles {
             .changed((step == HintStep::Solution).then_some(now));
         if step == HintStep::Solution {
             self.last_elapsed_ms = super::describe_tab::duration_ms(elapsed);
+            self.started_at = None;
+            self.elapsed_base = Duration::ZERO;
         }
         self.last_attempt = open.session.state().attempt().cloned();
         Ok(step)
@@ -227,6 +236,8 @@ impl SolvePuzzles {
         show_hint::reveal_solution(&mut open.session, elapsed)?;
         self.writer.changed(Some(now));
         self.last_elapsed_ms = super::describe_tab::duration_ms(elapsed);
+        self.started_at = None;
+        self.elapsed_base = Duration::ZERO;
         self.last_attempt = open.session.state().attempt().cloned();
         Ok(())
     }
@@ -240,14 +251,19 @@ impl SolvePuzzles {
         let open = self.open.as_mut().ok_or(SolvePuzzlesError::NoDatabase)?;
         show_hint::replay(&mut open.session)?;
         self.writer.changed(None);
+        self.started_at = None;
+        self.elapsed_base = Duration::ZERO;
+        self.last_elapsed_ms = 0;
         self.last_attempt = open.session.state().attempt().cloned();
         Ok(())
     }
 
     pub(super) fn elapsed_at(&self, now: Duration) -> Duration {
-        self.started_at
+        let running = self
+            .started_at
             .map(|started| now.saturating_sub(started))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        self.elapsed_base.saturating_add(running)
     }
 
     /// Starts the whole session over with a new seed and no recorded results.
@@ -261,9 +277,13 @@ impl SolvePuzzles {
         self.writer.changed(Some(now));
         self.last_attempt = None;
         self.started_at = None;
+        self.elapsed_base = Duration::ZERO;
         self.last_elapsed_ms = 0;
         self.solution_cursor = None;
         self.tab_error = None;
+        self.opponent_moving = false;
+        self.opponent_move_at = None;
+        self.wrong_move_at = None;
         Ok(())
     }
 }

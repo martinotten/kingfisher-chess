@@ -17,11 +17,7 @@ const STACK_BREAKPOINT: f32 = 900.0;
 const SIDE_PANEL_WIDTH: f32 = 420.0;
 
 impl SolvePuzzlesView {
-    pub(super) fn render_body(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    pub(super) fn render_body(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let Some(snapshot) = self.snapshot.clone() else {
@@ -54,7 +50,7 @@ impl SolvePuzzlesView {
                 cx,
             ),
             PuzzleTabPhase::Solving | PuzzleTabPhase::Ended(_) => {
-                self.render_workspace(&snapshot, window, cx)
+                self.render_workspace(&snapshot, cx)
             }
         };
         div()
@@ -147,7 +143,6 @@ impl SolvePuzzlesView {
     fn render_workspace(
         &mut self,
         snapshot: &PuzzleSnapshot,
-        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
