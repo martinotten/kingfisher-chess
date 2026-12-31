@@ -1,0 +1,148 @@
+//! Collecting the sections of the page from the owners of the settings.
+
+use std::path::Path;
+
+use gpui::App;
+use kingfisher_app::play_sound::SoundSettings;
+use kingfisher_app::save_game::AutoSaveSetting;
+
+use super::list_shortcuts::{Shortcut, shortcut_rows};
+use crate::apply_theme::{ThemeChange, ThemeSettings};
+use crate::browse_files::FolderChange;
+use crate::describe_settings::Section;
+use crate::draw_board::{BoardChange, BoardDisplay};
+use crate::play_sound::SoundChange;
+use crate::translate_text::{Language, LanguageSetting, tr};
+
+/// The values the page shows, each still belonging to its owner.
+pub struct SettingValues<'a> {
+    /// Colours and font size.
+    pub theme: ThemeSettings,
+    /// Language of the window.
+    pub language: LanguageSetting,
+    /// What boards show.
+    pub board: BoardDisplay,
+    /// Folder of the Files page.
+    pub folder: &'a Path,
+    /// Automatic saving.
+    pub auto_save: AutoSaveSetting,
+    /// Whether network access is allowed.
+    pub network: bool,
+    /// Sound settings.
+    pub sound: &'a SoundSettings,
+    /// Keys of the window itself.
+    pub window_keys: Vec<Shortcut>,
+}
+
+/// A change a person asked for, tagged with the owner that carries it out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SettingChange {
+    /// Colours and font size.
+    Theme(ThemeChange),
+    /// Language of the window.
+    Language(LanguageSetting),
+    /// What boards show.
+    Board(BoardChange),
+    /// Folder of the Files page.
+    Folder(FolderChange),
+    /// Automatic saving.
+    AutoSave(AutoSaveSetting),
+    /// Network access.
+    Network(bool),
+    /// Sound settings.
+    Sound(SoundChange),
+}
+
+/// Builds all sections from top to bottom.
+pub fn collect_sections(values: &SettingValues<'_>, cx: &App) -> Vec<Section<SettingChange>> {
+    let language = Language::current(cx);
+    let mut keys = Section::new(
+        "keys",
+        tr!(language, "settings.section.shortcuts"),
+        tr!(language, "settings.section.shortcuts.description"),
+    );
+    keys.rows = shortcut_rows(values.window_keys.clone(), language, cx);
+    vec![
+        appearance(values, language),
+        board(values, language),
+        files(values, language),
+        network(values, language),
+        sound(values, language),
+        keys,
+    ]
+}
+
+fn appearance(values: &SettingValues<'_>, language: Language) -> Section<SettingChange> {
+    Section::new(
+        "appearance",
+        tr!(language, "settings.section.appearance"),
+        tr!(language, "settings.section.appearance.description"),
+    )
+    .settings(
+        values.theme.rows(language),
+        ThemeChange::Reset,
+        SettingChange::Theme,
+    )
+    .settings(
+        values.language.rows(language),
+        LanguageSetting::default(),
+        SettingChange::Language,
+    )
+}
+
+fn board(values: &SettingValues<'_>, language: Language) -> Section<SettingChange> {
+    Section::new(
+        "board",
+        tr!(language, "settings.section.board"),
+        tr!(language, "settings.section.board.description"),
+    )
+    .settings(
+        values.board.rows(language),
+        BoardChange::Reset,
+        SettingChange::Board,
+    )
+}
+
+fn files(values: &SettingValues<'_>, language: Language) -> Section<SettingChange> {
+    Section::new(
+        "files",
+        tr!(language, "settings.section.files"),
+        tr!(language, "settings.section.files.description"),
+    )
+    .settings(
+        crate::browse_files::folder_rows(values.folder, language),
+        FolderChange::Reset,
+        SettingChange::Folder,
+    )
+    .settings(
+        crate::save_game::auto_save_rows(values.auto_save, language),
+        AutoSaveSetting::default(),
+        SettingChange::AutoSave,
+    )
+}
+
+fn network(values: &SettingValues<'_>, language: Language) -> Section<SettingChange> {
+    Section::new(
+        "network",
+        tr!(language, "settings.section.network"),
+        tr!(language, "settings.section.network.description"),
+    )
+    .settings(
+        crate::allow_network::rows(values.network, language),
+        true,
+        SettingChange::Network,
+    )
+}
+
+fn sound(values: &SettingValues<'_>, language: Language) -> Section<SettingChange> {
+    Section::new(
+        "sound",
+        tr!(language, "settings.section.sound"),
+        tr!(language, "settings.section.sound.description"),
+    )
+    .settings(
+        crate::play_sound::rows(values.sound, language),
+        SoundChange::Reset,
+        SettingChange::Sound,
+    )
+}

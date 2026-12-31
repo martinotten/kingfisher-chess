@@ -1,0 +1,20 @@
+//! Opening a PGN file through the blocking port.
+
+use std::path::Path;
+
+use super::error::OpenGameError;
+use crate::locate_game::{FileText, OpenedFile};
+
+use super::port::GameFileReader;
+
+/// Reads and indexes a PGN file.
+///
+/// # Errors
+///
+/// Returns a typed [`OpenGameError`] for missing, empty, oversized, UTF-16,
+/// unreadable or non-regular files.
+pub fn open_file(port: &dyn GameFileReader, path: &Path) -> Result<OpenedFile, OpenGameError> {
+    let file_bytes = port.read_file(path)?;
+    let file = FileText::decode(&file_bytes.path, file_bytes.bytes, file_bytes.stamp)?;
+    Ok(OpenedFile::from_file_text(file_bytes.path, file))
+}

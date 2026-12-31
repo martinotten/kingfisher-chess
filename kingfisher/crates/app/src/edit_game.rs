@@ -1,0 +1,332 @@
+//! The editor of one game tab, its board setup and its notation list.
+//!
+//! `EditedGame` wraps the domain editor with the game's origin, save point,
+//! orientation and a notation projection cached per content revision.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use kingfisher_domain::edit_tree::{Applied, Edit, EditError, Editor, Revision};
+use kingfisher_domain::game_tree::{GameTree, NodeId, StartPosition, Step};
+use kingfisher_domain::write_pgn::{PgnOptions, write_pgn};
+use shakmaty::{Chess, Move};
+
+mod edit_nodes;
+mod navigate_node;
+mod play_step;
+mod read_notation;
+mod read_opening;
+mod store_place;
+#[cfg(test)]
+mod tests;
+
+pub use play_step::PlayChoice;
+pub use read_notation::NotationItem;
+
+use crate::locate_game::{FilePlace, OpenedGame, TabIssue, WriteOrder};
+
+/// Which side of the board is at the bottom.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Orientation {
+    /// White at the bottom.
+    #[default]
+    White,
+    /// Black at the bottom.
+    Black,
+}
+
+/// A game opened from a database game, kept for later database flows.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DatabasePlace {
+    /// Path of the database file.
+    #[serde(
+        serialize_with = "crate::locate_game::serialize_path",
+        deserialize_with = "crate::locate_game::deserialize_path"
+    )]
+    pub path: PathBuf,
+    /// Identifier of the game inside the database.
+    pub game_id: u64,
+}
+
+/// Where a game came from.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum GameOrigin {
+    /// A new, pasted or otherwise standalone game without a file yet.
+    #[default]
+    New,
+    /// A game inside a PGN file.
+    File(FilePlace),
+    /// A game inside a database.
+    Database(DatabasePlace),
+}
+
+struct CachedNotation {
+    revision: Revision,
+    items: Arc<Vec<NotationItem>>,
+}
+
+struct CachedPgn {
+    revision: Revision,
+    text: Arc<String>,
+}
+
+/// One editable game with all state needed by the board and notation views.
+pub struct EditedGame {
+    editor: Editor,
+    origin: GameOrigin,
+    saved_revision: Option<Revision>,
+    saved_order: Option<WriteOrder>,
+    file_issue: Option<TabIssue>,
+    orientation: Orientation,
+    notation: Mutex<Option<CachedNotation>>,
+    pgn_cache: Mutex<Option<CachedPgn>>,
+    opening: Mutex<Option<read_opening::CachedOpening>>,
+}
+
+impl Default for EditedGame {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EditedGame {
+    /// An empty game at the standard starting position.
+    pub fn new() -> Self {
+        Self::from_parts(
+            Editor::new(GameTree::new(StartPosition::standard())),
+            GameOrigin::New,
+            false,
+        )
+    }
+
+    /// A clean game opened from a PGN file.
+    pub fn from_opened(opened: OpenedGame) -> Self {
+        Self::from_parts(
+            Editor::new(opened.tree),
+            GameOrigin::File(opened.place),
+            false,
+        )
+    }
+
+    /// A clean standalone game built from a tree.
+    pub fn from_tree(tree: GameTree) -> Self {
+        Self::from_parts(Editor::new(tree), GameOrigin::New, false)
+    }
+
+    /// A clean game opened from a database game.
+    pub fn from_database(tree: GameTree, place: DatabasePlace) -> Self {
+        Self::from_parts(Editor::new(tree), GameOrigin::Database(place), false)
+    }
+
+    /// A game restored from a session. `unsaved` marks the current revision
+    /// as never saved, so closing asks before discarding it.
+    pub fn from_restored(tree: GameTree, origin: GameOrigin, unsaved: bool) -> Self {
+        Self::from_parts(Editor::new(tree), origin, unsaved)
+    }
+
+    fn from_parts(editor: Editor, origin: GameOrigin, unsaved: bool) -> Self {
+        let saved_revision = if unsaved {
+            None
+        } else {
+            Some(editor.revision())
+        };
+        Self {
+            editor,
+            origin,
+            saved_revision,
+            saved_order: None,
+            file_issue: None,
+            orientation: Orientation::White,
+            notation: Mutex::new(None),
+            pgn_cache: Mutex::new(None),
+            opening: Mutex::new(None),
+        }
+    }
+
+    fn lock_notation(&self) -> MutexGuard<'_, Option<CachedNotation>> {
+        match self.notation.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn lock_pgn(&self) -> MutexGuard<'_, Option<CachedPgn>> {
+        match self.pgn_cache.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// The current tree.
+    pub const fn tree(&self) -> &GameTree {
+        self.editor.tree()
+    }
+
+    /// Board orientation.
+    pub const fn orientation(&self) -> Orientation {
+        self.orientation
+    }
+
+    /// Sets the board orientation without changing the content.
+    pub fn set_orientation(&mut self, orientation: Orientation) {
+        self.orientation = orientation;
+    }
+
+    /// Flips the board orientation without changing the content.
+    pub fn flip(&mut self) {
+        self.orientation = match self.orientation {
+            Orientation::White => Orientation::Black,
+            Orientation::Black => Orientation::White,
+        };
+    }
+
+    /// The selected node.
+    pub const fn selected(&self) -> NodeId {
+        self.editor.selected()
+    }
+
+    /// The position at the selected node.
+    pub fn position(&self) -> &Chess {
+        self.tree()
+            .node(self.selected())
+            .map(|node| node.position())
+            .unwrap_or_else(|| self.tree().start().position())
+    }
+
+    /// The step leading to the selected node, or `None` at the root.
+    pub fn last_move(&self) -> Option<Step> {
+        self.tree()
+            .node(self.selected())
+            .and_then(|node| node.step())
+    }
+
+    /// The current PGN text with all annotations, cached per revision.
+    pub fn pgn(&self) -> String {
+        self.cached_pgn().as_str().to_owned()
+    }
+
+    /// The cached PGN text for the current revision, shared cheaply.
+    pub fn cached_pgn(&self) -> Arc<String> {
+        let revision = self.revision();
+        let mut guard = self.lock_pgn();
+        if let Some(cached) = guard.as_ref()
+            && cached.revision == revision
+        {
+            return Arc::clone(&cached.text);
+        }
+        let text = Arc::new(write_pgn(self.tree(), PgnOptions::default()));
+        *guard = Some(CachedPgn {
+            revision,
+            text: Arc::clone(&text),
+        });
+        text
+    }
+
+    /// The current PGN text using export options.
+    pub fn pgn_with(&self, options: PgnOptions) -> String {
+        write_pgn(self.tree(), options)
+    }
+
+    /// The cached flat notation list for the current revision.
+    pub fn notation(&self) -> Arc<Vec<NotationItem>> {
+        let revision = self.revision();
+        let mut guard = self.lock_notation();
+        if let Some(cached) = guard.as_ref()
+            && cached.revision == revision
+        {
+            return Arc::clone(&cached.items);
+        }
+        let items = Arc::new(read_notation::build_notation(self.tree()));
+        *guard = Some(CachedNotation {
+            revision,
+            items: Arc::clone(&items),
+        });
+        items
+    }
+
+    /// Applies one domain edit directly.
+    ///
+    /// # Errors
+    ///
+    /// Returns the domain edit error when the edit is not valid.
+    pub fn apply(&mut self, edit: Edit) -> Result<Applied, EditError> {
+        self.editor.apply(edit)
+    }
+
+    /// Applies several edits all or nothing as one undo step.
+    ///
+    /// # Errors
+    ///
+    /// Returns the domain edit error when an edit is not valid; the game is unchanged.
+    pub fn apply_all(&mut self, edits: Vec<Edit>) -> Result<Applied, EditError> {
+        self.editor.apply_all(edits)
+    }
+
+    /// Plays a step below the selected node using `choice`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError`] when the step is not legal.
+    pub fn play_step(&mut self, step: Step, choice: PlayChoice) -> Result<Applied, EditError> {
+        play_step::play_step(&mut self.editor, step, choice)
+    }
+
+    /// Plays a legal move below the selected node using `choice`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError`] when the move is not legal.
+    pub fn play_move(&mut self, mv: Move, choice: PlayChoice) -> Result<Applied, EditError> {
+        self.play_step(Step::Move(mv), choice)
+    }
+
+    /// Plays several legal moves as one undo step.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError`] when a move is not legal; the game is unchanged.
+    pub fn play_line(&mut self, moves: &[Move], choice: PlayChoice) -> Result<Applied, EditError> {
+        let place = match choice {
+            PlayChoice::NewVariation => kingfisher_domain::edit_tree::PlayPlace::Variation,
+            PlayChoice::NewMainLine => kingfisher_domain::edit_tree::PlayPlace::MainLine,
+            PlayChoice::Overwrite => kingfisher_domain::edit_tree::PlayPlace::Overwrite,
+        };
+        let edits = moves
+            .iter()
+            .map(|mv| Edit::Play {
+                step: Step::Move(*mv),
+                place,
+            })
+            .collect();
+        self.apply_all(edits)
+    }
+
+    /// Whether there is a step to undo.
+    pub fn can_undo(&self) -> bool {
+        self.editor.can_undo()
+    }
+
+    /// Whether there is an undone step to redo.
+    pub fn can_redo(&self) -> bool {
+        self.editor.can_redo()
+    }
+
+    /// Undoes one undo step. Returns false when there is none.
+    pub fn undo(&mut self) -> bool {
+        self.editor.undo()
+    }
+
+    /// Redoes one undone step. Returns false when there is none.
+    pub fn redo(&mut self) -> bool {
+        self.editor.redo()
+    }
+
+    /// Replaces the start position and empties the tree, as one undoable step.
+    ///
+    /// # Errors
+    ///
+    /// Returns the tree's refusal; the game is unchanged then.
+    pub fn replace_start(&mut self, start: StartPosition) -> Result<Applied, EditError> {
+        self.apply(Edit::ReplaceStart(start))
+    }
+}

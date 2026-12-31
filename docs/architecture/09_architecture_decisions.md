@@ -23,6 +23,7 @@ tests or workflow that enforce the decision.
 | [ADR-015](#adr-015-never-lose-pgn-content-silently)                                                                       | Never lose PGN content silently: refuse null moves, ask before a save deletes unsupported text                 | Accepted (2026-12-22)           |
 | [ADR-016](#adr-016-remove-the-reacttauri-app-before-the-release-gates-pass) | Remove the React/Tauri app before the release gates pass; upstream is the behaviour reference | Accepted (2026-12-22) |
 | [ADR-017](#adr-017-rename-the-stable-channel-to-kingfisher) | Rename the stable channel from Tempozug to Kingfisher; technical name `kingfisher-chess` | Accepted (2026-12-22) |
+| [ADR-018](#adr-018-reimplement-the-app-in-kingfisher) | Reimplement the app in `kingfisher/`, cut by flows; the old code is frozen | Accepted (2026-12-29) |
 
 ## ADR-001: Native GPUI executable next to the Tauri app
 
@@ -479,3 +480,28 @@ profile start with a new profile. Those folders, `Documents/Tempozug` and
 checks. Renaming again after a stable release
 would need a profile migration. Users sign in to Lichess once more; until then a
 linked account works as a public account.
+
+## ADR-018: Reimplement the app in `kingfisher/`
+
+**Status:** Accepted (2026-12-29).
+
+**Context.** Most application logic lives in the GPUI crate: `Workspace` has 100 fields, 32 of 49
+page files call services directly, and engine processes start in six places. The database import
+drops every PGN tag it does not know. No version has been released to stable users, so a new
+start costs no migration of profiles.
+
+**Decision.**
+
+- Rebuild the app in `kingfisher/`, a Cargo workspace of its own. Rust, GPUI, DuckDB and local UCI
+  engines stay. The rules are in [`kingfisher/ARCHITECTURE.md`](../../kingfisher/ARCHITECTURE.md),
+  the plan in [`kingfisher-neuimplementierung.html`](kingfisher-neuimplementierung.html) (German).
+- Modules are named after flows such as `find_games`, not after entities or topics. Settings belong
+  to the flow whose behaviour they change.
+- `apps/ec-gpui` and `crates/ec-*` are frozen. They are the reference for behaviour and test data
+  and are removed at the end. No release and no further mutation testing of the old code.
+- Old databases can be imported; old profiles are not taken over.
+- Board image recognition, cloud engines and most themes are left out for now.
+
+**Consequences.** Until the last phase the repository holds two apps, and only the old one is
+complete. Behaviour is compared between both versions, and every difference is classified as an old
+bug, a new bug or intended. The release gates of the old app no longer apply.

@@ -1,0 +1,24 @@
+cognitive-complexity-threshold = 10
+too-many-lines-threshold = 50
+too-many-arguments-threshold = 4
+excessive-nesting-threshold = 4
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-dbg-in-tests = true
+
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "processes start only in engine" },
+  { path = "tokio::process::Command::new", reason = "processes start only in engine", allow-invalid = true },
+  { path = "tokio::runtime::Runtime::new", reason = "runtimes are created only in desktop", allow-invalid = true },
+  { path = "tokio::runtime::Builder::new_multi_thread", reason = "runtimes are created only in desktop", allow-invalid = true },
+  { path = "tokio::runtime::Builder::new_current_thread", reason = "runtimes are created only in desktop", allow-invalid = true },
+]
+
+disallowed-types = [
+  { path = "std::process::Command", reason = "processes start only in engine" },
+  { path = "tokio::process::Command", reason = "processes start only in engine", allow-invalid = true },
+  { path = "tokio::runtime::Runtime", reason = "runtimes are created only in desktop", allow-invalid = true },
+  { path = "tokio::runtime::Builder", reason = "runtimes are created only in desktop", allow-invalid = true },
+]
