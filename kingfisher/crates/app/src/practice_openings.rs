@@ -21,7 +21,7 @@ pub use self::choose_repertoire::{
     AUTO_NEXT_DELAY, PracticeTab, RepertoireRequest, RepertoireResult,
 };
 pub use self::error::PracticeError;
-pub use self::find_gaps::{CoverageGap, CoverageReport};
+pub use self::find_gaps::{CoverageGap, CoverageReport, PlayedMove};
 pub use self::locate_position::{game_with_position, node_with_position};
 pub use self::open_repertoire::OpenedRepertoire;
 pub use self::play_session::{
@@ -29,13 +29,12 @@ pub use self::play_session::{
     SessionTotals,
 };
 pub use self::port::{
-    MovePopularity, PROGRESS_VERSION, PlayedMove, PracticeNotice, PracticeStore, ProgressLoad,
-    RepertoireRef,
+    PROGRESS_VERSION, PracticeNotice, PracticeStore, ProgressLoad, RepertoireRef,
 };
 pub use self::practice_flow::{
-    PracticeAction, PracticeFeedback, PracticeFlow, PracticeOpenRequest, PracticeOpenResult,
-    PracticeResult, PracticeSaveRequest, PracticeSaveResult, PracticeSaveState, PracticeScreen,
-    PracticeTraining, PracticeViewState,
+    ComparisonRequest, GameComparison, PracticeAction, PracticeFeedback, PracticeFlow,
+    PracticeOpenRequest, PracticeOpenResult, PracticeResult, PracticeSaveRequest,
+    PracticeSaveResult, PracticeSaveState, PracticeScreen, PracticeTraining, PracticeViewState,
 };
 pub use self::read_repertoire::{Card, ExpectedMove, Repertoire};
 pub use self::remember_repertoires::{

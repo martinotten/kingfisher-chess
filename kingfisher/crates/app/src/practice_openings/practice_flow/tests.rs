@@ -13,8 +13,9 @@ use shakmaty::{Chess, Color, Move, Position, Square};
 
 use super::*;
 use crate::practice_openings::{
-    CardView, DailyNewCount, Hint, HintLevel, OpenedRepertoire, PositionKey, PracticeError,
-    PracticeNotice, PracticeStore, PracticeTime, ProgressLoad, RepertoireRef, Timestamp,
+    CardView, CoverageReport, DailyNewCount, Hint, HintLevel, OpenedRepertoire, PlayedMove,
+    PositionKey, PracticeError, PracticeNotice, PracticeStore, PracticeTime, ProgressLoad,
+    RepertoireRef, Timestamp,
 };
 
 const PGN: &str = "1. e4 e5 2. Nf3 Nc6 *";
@@ -1125,4 +1126,115 @@ fn a_notice_stays_until_another_side_is_opened() {
     store.notice.clone_from(&newer);
     flow.reload();
     assert_eq!(reopen(&mut flow, &store), newer, "something new");
+}
+
+/// Compares with games in which 1... c5 was played ten times.
+fn compared(request: &ComparisonRequest) -> CoverageReport {
+    let found = request.run(|position| {
+        let Ok(c5) = "c5".parse::<San>().expect("san").to_move(position) else {
+            return Ok::<_, PracticeError>(Vec::new());
+        };
+        Ok(vec![PlayedMove {
+            chess_move: c5,
+            san: "c5".to_owned(),
+            games: 10,
+        }])
+    });
+    found.expect("report")
+}
+
+fn reopen(flow: &mut PracticeFlow, store: &TestStore) {
+    let request = flow.take_open_request(at(1)).expect("open request");
+    flow.take_open_result(request.run(store), at(1))
+        .expect("opened");
+}
+
+fn found(report: &CoverageReport) -> (String, CoverageReport) {
+    ("Masters".to_owned(), report.clone())
+}
+
+fn done() -> GameComparison {
+    GameComparison::Done {
+        database: "Masters".to_owned(),
+    }
+}
+
+#[test]
+fn a_comparison_with_games_stays_until_the_repertoire_changes() {
+    let mut store = TestStore::new(PGN);
+    let mut flow = open_flow(&store, Color::White);
+    assert_eq!(snapshot(&mut flow).comparison, GameComparison::None);
+    let before = snapshot(&mut flow).gaps;
+    let request = flow.compare_games();
+    assert_eq!(snapshot(&mut flow).comparison, GameComparison::Running);
+    let report = compared(&request);
+    assert_ne!(report, *before);
+    assert!(flow.finish_comparison(request.order(), Some(found(&report))));
+    assert_eq!(*snapshot(&mut flow).gaps, report);
+    assert_eq!(snapshot(&mut flow).comparison, done());
+
+    // Reading the same file again keeps the result, a changed file does not.
+    flow.reload();
+    reopen(&mut flow, &store);
+    assert_eq!(*snapshot(&mut flow).gaps, report);
+    assert_eq!(snapshot(&mut flow).comparison, done());
+    store.pgn = "1. e4 e5 2. Nf3 *".to_owned();
+    flow.reload();
+    reopen(&mut flow, &store);
+    assert_ne!(*snapshot(&mut flow).gaps, report);
+    assert_eq!(snapshot(&mut flow).comparison, GameComparison::None);
+}
+
+#[test]
+fn the_other_colour_needs_its_own_comparison() {
+    let store = TestStore::new(PGN);
+    let mut flow = open_flow(&store, Color::White);
+    let request = flow.compare_games();
+    flow.apply(PracticeAction::SetColor(Color::Black), at(1))
+        .expect("colour");
+    reopen(&mut flow, &store);
+    assert_eq!(snapshot(&mut flow).comparison, GameComparison::None);
+    let gaps = snapshot(&mut flow).gaps;
+    let late = compared(&request);
+    assert!(!flow.finish_comparison(request.order(), Some(found(&late))));
+    assert_eq!(snapshot(&mut flow).gaps, gaps);
+}
+
+#[test]
+fn a_comparison_that_ends_while_a_colour_opens_is_kept_when_the_opening_fails() {
+    let store = TestStore::new(PGN);
+    let mut flow = open_flow(&store, Color::White);
+    let request = flow.compare_games();
+    flow.apply(PracticeAction::SetColor(Color::Black), at(1))
+        .expect("colour");
+    let report = compared(&request);
+    assert!(flow.finish_comparison(request.order(), Some(found(&report))));
+    flow.open_stopped();
+    let view = snapshot(&mut flow);
+    assert_eq!((&*view.gaps, view.comparison), (&report, done()));
+}
+
+#[test]
+fn a_stopped_or_failed_comparison_leaves_the_gaps_alone() {
+    let store = TestStore::new(PGN);
+    let mut flow = open_flow(&store, Color::White);
+    let gaps = snapshot(&mut flow).gaps;
+    let stopped = flow.compare_games();
+    flow.stop_comparison();
+    assert_eq!(snapshot(&mut flow).comparison, GameComparison::None);
+    assert!(!flow.finish_comparison(stopped.order(), Some(found(&compared(&stopped)))));
+    let old = flow.compare_games();
+    let failed = flow.compare_games();
+    assert!(!flow.finish_comparison(old.order(), Some(found(&compared(&old)))));
+    assert_eq!(snapshot(&mut flow).comparison, GameComparison::Running);
+    assert!(flow.finish_comparison(failed.order(), None));
+    let view = snapshot(&mut flow);
+    assert_eq!((view.gaps, view.comparison), (gaps, GameComparison::None));
+
+    // Stopping when nothing runs keeps a finished comparison.
+    let request = flow.compare_games();
+    let report = compared(&request);
+    assert!(flow.finish_comparison(request.order(), Some(found(&report))));
+    flow.stop_comparison();
+    assert_eq!(snapshot(&mut flow).comparison, done());
 }

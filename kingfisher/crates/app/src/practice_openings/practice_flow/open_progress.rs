@@ -10,7 +10,7 @@ use super::super::open_repertoire::OpenedRepertoire;
 use super::super::play_session::SessionOptions;
 use super::super::port::PracticeStore;
 use super::super::schedule_progress::PracticeTime;
-use super::{PracticeFlow, PracticeSaveState, PracticeScreen};
+use super::{GameComparison, PracticeFlow, PracticeSaveState, PracticeScreen};
 use crate::locate_game::remap_path;
 
 /// A sendable request to open the repertoire for another colour.
@@ -195,7 +195,11 @@ impl PracticeFlow {
             now,
             SessionOptions::default().daily_new_limit,
         ));
-        let gaps = Arc::new(opened.repertoire.coverage(None));
+        // A comparison with games holds as long as the moves are the same.
+        if !opened.has_same_moves(&self.opened) {
+            self.view.gaps = Arc::new(opened.repertoire.coverage());
+            self.view.comparison = GameComparison::None;
+        }
         self.opened = opened;
         self.session = None;
         self.progress_version = 0;
@@ -209,7 +213,6 @@ impl PracticeFlow {
         }
         self.view.color = color;
         self.view.stats = stats;
-        self.view.gaps = gaps;
         self.view.open_error = None;
         self.view.save = PracticeSaveState::Idle;
         self.view.screen = PracticeScreen::Overview;
@@ -228,6 +231,7 @@ impl PracticeFlow {
 
     fn restore_previous(&mut self) {
         let save = self.view.save.clone();
+        let (gaps, comparison) = (Arc::clone(&self.view.gaps), self.view.comparison.clone());
         self.desired_open = None;
         self.open_in_flight = None;
         let mut previous = self
@@ -235,6 +239,8 @@ impl PracticeFlow {
             .take()
             .unwrap_or_else(|| self.view.clone());
         previous.save = save;
+        previous.gaps = gaps;
+        previous.comparison = comparison;
         self.view = previous;
     }
 }

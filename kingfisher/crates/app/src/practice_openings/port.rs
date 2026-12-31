@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use shakmaty::{Chess, Color};
+use shakmaty::Color;
 
 use super::error::PracticeError;
 use super::schedule_progress::RepertoireProgress;
@@ -86,19 +86,4 @@ pub trait PracticeStore: Send + Sync {
         repertoire: RepertoireRef<'_>,
         progress: &RepertoireProgress,
     ) -> Result<(), PracticeError>;
-}
-
-/// Moves played from a position, with how often they were played.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlayedMove {
-    /// SAN of the move played.
-    pub san: String,
-    /// Number of games in which it was played.
-    pub games: u64,
-}
-
-/// Delivers how often moves were played from a position.
-pub trait MovePopularity: Send + Sync {
-    /// Replies played from `position`, most common first.
-    fn replies(&self, position: &Chess) -> Vec<PlayedMove>;
 }

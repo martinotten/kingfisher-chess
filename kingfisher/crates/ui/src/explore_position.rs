@@ -4,6 +4,8 @@ mod refresh_view;
 mod render_panel;
 mod translate_errors;
 
+pub(crate) use self::translate_errors::error_problem;
+
 #[cfg(test)]
 mod tests;
 

@@ -1,12 +1,29 @@
 //! Finds opponent replies that the repertoire does not answer.
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 
-use shakmaty::Position;
-use shakmaty::san::San;
+use shakmaty::{Chess, Move, Position};
 
-use super::port::{MovePopularity, PlayedMove};
 use super::read_repertoire::{Edge, PositionKey, Repertoire};
+
+/// A reply is worth preparing when it is played in one of this many games.
+const COMMON_SHARE: u64 = 20;
+
+/// Fewer games than this say nothing about a reply.
+const COMMON_GAMES: u64 = 3;
+
+/// A move played in games, with how often it was played.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayedMove {
+    /// The move.
+    pub chess_move: Move,
+    /// SAN of the move.
+    pub san: String,
+    /// Number of games in which it was played.
+    pub games: u64,
+}
 
 /// One opponent reply for which the repertoire has no answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,27 +32,40 @@ pub struct CoverageGap {
     pub line: Vec<String>,
     /// SAN of the unanswered opponent reply.
     pub opponent_move: String,
-    /// Position after the opponent reply.
+    /// Where to add moves: after the reply, or before it when the repertoire
+    /// does not know the reply.
     pub position: PositionKey,
-    /// Games in which the reply was played, when popularity is available.
+    /// Games in which the reply was played, when they were counted.
     pub games: Option<u64>,
 }
 
 /// All opponent replies without an answer in the repertoire.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CoverageReport {
-    /// Gaps in deterministic traversal order.
+    /// Gaps by how often they were met, then in the order of the repertoire.
     pub gaps: Vec<CoverageGap>,
 }
 
 impl Repertoire {
-    /// Reports opponent replies without a repertoire answer.
+    /// Reports the opponent replies in the repertoire that it does not answer.
+    pub fn coverage(&self) -> CoverageReport {
+        match self.coverage_in_games(|_| Ok::<_, Infallible>(Vec::new())) {
+            Ok(report) => report,
+        }
+    }
+
+    /// Also reports common replies that the repertoire does not know.
     ///
-    /// Without `popularity` only gaps visible in the tree are reported. With
-    /// it, replies played in games that are absent from the repertoire are
-    /// reported too, carrying their game counts.
-    pub fn coverage(&self, popularity: Option<&dyn MovePopularity>) -> CoverageReport {
-        let mut report = CoverageReport::default();
+    /// `replies` delivers what was played from a position with the opponent to move.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error of `replies`.
+    pub fn coverage_in_games<E>(
+        &self,
+        mut replies: impl FnMut(&Chess) -> Result<Vec<PlayedMove>, E>,
+    ) -> Result<CoverageReport, E> {
+        let mut gaps = Vec::new();
         let mut visited: BTreeSet<PositionKey> = BTreeSet::new();
         let mut stack: Vec<(PositionKey, Vec<String>)> = self
             .roots()
@@ -44,98 +74,63 @@ impl Repertoire {
             .map(|key| (key.clone(), Vec::new()))
             .collect();
         while let Some((key, path)) = stack.pop() {
-            if !visited.insert(key.clone()) {
-                continue;
-            }
-            let Some(position) = self.position(&key) else {
+            let Some(position) = self.position(&key).filter(|_| visited.insert(key.clone())) else {
                 continue;
             };
             let edges = self.edges_at(&key);
             if position.turn() != self.color() {
-                let played = popularity.map_or_else(Vec::new, |port| port.replies(position));
-                let mut sink = GapSink {
-                    repertoire: self,
-                    position,
-                    edges,
-                    path: &path,
-                    played,
-                    include_missing: popularity.is_some(),
-                    report: &mut report,
-                };
-                sink.collect();
+                let played = replies(position)?;
+                let unanswered = edges.iter().filter(|edge| !self.answers(edge));
+                gaps.extend(unanswered.map(|edge| known_gap(&path, edge, &played)));
+                gaps.extend(unknown_gaps(&path, &key, edges, &played));
             }
             for edge in edges.iter().rev() {
-                let mut child_path = path.clone();
-                child_path.push(edge.san.clone());
-                stack.push((edge.child.clone(), child_path));
+                stack.push((edge.child.clone(), extend_line(&path, &edge.san)));
             }
         }
-        report
+        gaps.sort_by_key(|gap| Reverse(gap.games));
+        Ok(CoverageReport { gaps })
+    }
+
+    fn answers(&self, reply: &Edge) -> bool {
+        !self.edges_at(&reply.child).is_empty()
     }
 }
 
-struct GapSink<'a> {
-    repertoire: &'a Repertoire,
-    position: &'a shakmaty::Chess,
-    edges: &'a [Edge],
-    path: &'a [String],
-    played: Vec<PlayedMove>,
-    include_missing: bool,
-    report: &'a mut CoverageReport,
-}
-
-impl GapSink<'_> {
-    fn collect(&mut self) {
-        for edge in self.edges {
-            if let Some(gap) = self.tree_gap(edge) {
-                self.report.gaps.push(gap);
-            }
-        }
-        if !self.include_missing {
-            return;
-        }
-        for played in &self.played {
-            if !self.edges.iter().any(|edge| edge.san == played.san)
-                && let Some(gap) = self.missing_gap(played)
-            {
-                self.report.gaps.push(gap);
-            }
-        }
-    }
-
-    fn tree_gap(&self, edge: &Edge) -> Option<CoverageGap> {
-        let has_answer = self
-            .repertoire
-            .position(&edge.child)
-            .is_some_and(|child| child.turn() == self.repertoire.color())
-            && !self.repertoire.edges_at(&edge.child).is_empty();
-        if has_answer {
-            return None;
-        }
-        let games = self
-            .played
+/// A reply the repertoire contains without an answer.
+fn known_gap(path: &[String], reply: &Edge, played: &[PlayedMove]) -> CoverageGap {
+    CoverageGap {
+        line: extend_line(path, &reply.san),
+        opponent_move: reply.san.clone(),
+        position: reply.child.clone(),
+        games: played
             .iter()
-            .find(|played| played.san == edge.san)
-            .map(|played| played.games);
-        Some(CoverageGap {
-            line: extend_line(self.path, &edge.san),
-            opponent_move: edge.san.clone(),
-            position: edge.child.clone(),
-            games,
-        })
+            .find(|played| played.chess_move == reply.chess_move)
+            .map(|played| played.games),
     }
+}
 
-    fn missing_gap(&self, played: &PlayedMove) -> Option<CoverageGap> {
-        let san: San = played.san.parse().ok()?;
-        let chess_move = san.to_move(self.position).ok()?;
-        let after = self.position.clone().play(chess_move).ok()?;
-        Some(CoverageGap {
-            line: extend_line(self.path, &played.san),
-            opponent_move: played.san.clone(),
-            position: PositionKey::of(&after),
-            games: Some(played.games),
-        })
-    }
+/// Common replies the repertoire does not contain.
+fn unknown_gaps(
+    path: &[String],
+    position: &PositionKey,
+    known: &[Edge],
+    played: &[PlayedMove],
+) -> impl Iterator<Item = CoverageGap> {
+    let total: u64 = played.iter().map(|played| played.games).sum();
+    let least = total.div_ceil(COMMON_SHARE).max(COMMON_GAMES);
+    let common = played.iter().filter(move |played| {
+        played.games >= least
+            && !known
+                .iter()
+                .any(|edge| edge.chess_move == played.chess_move)
+    });
+    common.map(|played| CoverageGap {
+        line: extend_line(path, &played.san),
+        opponent_move: played.san.clone(),
+        position: position.clone(),
+        games: Some(played.games),
+    })
 }
 
 fn extend_line(path: &[String], san: &str) -> Vec<String> {

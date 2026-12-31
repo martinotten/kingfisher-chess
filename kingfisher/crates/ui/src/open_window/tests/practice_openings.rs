@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::AtomicI64;
 
 use kingfisher_app::arrange_tabs::{ActivityKind, TabContent};
+use kingfisher_app::explore_position::{ExplorePositionError, MoveStats, PositionStats};
 use kingfisher_app::practice_openings::{
     AUTO_NEXT_DELAY, PositionKey, PracticeError, PracticeSettings, PracticeStore, PracticeTime,
     ProgressLoad, RepertoireProgress, RepertoireRef, Timestamp,
@@ -535,4 +536,124 @@ async fn a_gap_is_shown_in_a_file_tab_that_was_not_loaded_yet(cx: &mut TestAppCo
     click(visual, &restarted, "practice-gap-0");
     settle(visual, &restarted);
     assert_eq!(active_line(&handle, visual), 2);
+}
+
+/// The moves of the last test games from the starting position and after 1. e4.
+fn counted(position: &shakmaty::Chess, moves: &[(&str, u64)]) -> PositionStats {
+    let stats = moves.iter().map(|(san, games)| MoveStats {
+        chess_move: san
+            .parse::<shakmaty::san::San>()
+            .expect("san")
+            .to_move(position)
+            .expect("legal"),
+        san: (*san).to_owned(),
+        games: *games,
+        white_wins: 0,
+        draws: *games,
+        black_wins: 0,
+        average_rating: None,
+        last_year: None,
+    });
+    PositionStats {
+        total: moves.iter().map(|(_, games)| games).sum(),
+        moves: stats.collect(),
+    }
+}
+
+fn after_e4() -> shakmaty::Chess {
+    use shakmaty::Position as _;
+    let start = shakmaty::Chess::default();
+    let e4 = "e4".parse::<shakmaty::san::San>().expect("san");
+    let e4 = e4.to_move(&start).expect("legal");
+    start.play(e4).expect("legal")
+}
+
+fn masters(harness: &Harness) -> PathBuf {
+    let path = harness.dir.join("databases/masters.kfdb");
+    let info = super::store_databases::default_info("Masters", 9);
+    harness
+        .databases
+        .add_database(path.clone(), info, Vec::new());
+    path
+}
+
+#[gpui::test]
+async fn games_of_a_database_reveal_replies_the_repertoire_does_not_know(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = repertoire(&harness, "lines.pgn");
+    let database = masters(&harness);
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    let visual = &mut visual;
+    practice(visual, &harness, &path);
+    let games = counted(&after_e4(), &[("e6", 700), ("c5", 1200)]);
+    harness.databases.push_explore(Ok(games));
+    click(visual, &harness, "practice-gap-compare");
+    let asked = harness.databases.explore_requests();
+    assert!(!asked.is_empty() && asked.iter().all(|asked| *asked == database));
+    let tree = a11y(visual);
+    assert!(tree.contains("1. e4 c5 — 1,200 games"), "{tree}");
+    assert!(tree.contains("1. e4 e6 — 700 games"), "{tree}");
+    assert!(tree.contains("Including common replies in masters"));
+
+    // The unknown reply is added where it belongs: after 1. e4.
+    click(visual, &harness, "practice-gap-1");
+    settle(visual, &harness);
+    assert_eq!(active_line(&handle, visual), 1);
+
+    // Back in the overview the result is still there.
+    click(visual, &harness, "sidebar-practice");
+    settle(visual, &harness);
+    assert!(a11y(visual).contains("1. e4 e6 — 700 games"));
+}
+
+#[gpui::test]
+async fn a_comparison_without_a_database_or_with_a_broken_one_says_so(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = repertoire(&harness, "lines.pgn");
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    let visual = &mut visual;
+    practice(visual, &harness, &path);
+    click(visual, &harness, "practice-gap-compare");
+    assert!(a11y(visual).contains("There is no database to compare with."));
+    clear_problems(&handle, visual);
+
+    let database = masters(&harness);
+    workspace_click(&handle, visual, |ws, cx| {
+        ws.set_explorer_database(Some(database.clone()), cx);
+    });
+    settle(visual, &harness);
+    let locked = ExplorePositionError::Locked(database);
+    harness.databases.push_explore(Err(locked));
+    click(visual, &harness, "practice-gap-compare");
+    let problems = |visual: &mut VisualTestContext| {
+        workspace_click(&handle, visual, |ws, _| ws.problems.len())
+    };
+    assert_eq!(problems(visual), 1);
+    assert!(shows(visual, "practice-gap-compare"), "can be tried again");
+    clear_problems(&handle, visual);
+    harness.jobs.drop_next_job();
+    click(visual, &harness, "practice-gap-compare");
+    assert_eq!(problems(visual), 1);
+    assert!(shows(visual, "practice-gap-compare"));
+}
+
+#[gpui::test]
+async fn a_running_comparison_can_be_stopped(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = repertoire(&harness, "lines.pgn");
+    masters(&harness);
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    let visual = &mut visual;
+    practice(visual, &harness, &path);
+    draw(visual);
+    click_debug(visual, "practice-gap-compare");
+    draw(visual);
+    assert!(a11y(visual).contains("Counting games…"));
+    click_debug(visual, "practice-gap-stop");
+    settle(visual, &harness);
+    assert!(harness.databases.explore_requests().is_empty());
+    assert!(shows(visual, "practice-gap-compare"));
+    assert!(!a11y(visual).contains("Including common replies"));
+    let problems = workspace_click(&handle, visual, |ws, _| ws.problems.len());
+    assert_eq!(problems, 0);
 }

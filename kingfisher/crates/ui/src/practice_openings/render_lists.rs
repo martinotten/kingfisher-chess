@@ -1,11 +1,11 @@
 //! Virtualised difficult-line and gap lists of the overview.
 
 use gpui::{AnyElement, Context, Div, Role, Stateful, div, list, prelude::*, px};
-use kingfisher_app::practice_openings::{CoverageGap, DifficultLine};
+use kingfisher_app::practice_openings::{CoverageGap, DifficultLine, GameComparison};
 
 use super::render_feedback::line_text;
 use super::{DIFFICULT_ROW_HEIGHT, GAP_ROW_HEIGHT, PracticeOpeningsEvent, PracticeOpeningsView};
-use crate::apply_theme::{ListRow, Theme};
+use crate::apply_theme::{Button, ButtonKind, ListRow, Theme};
 use crate::translate_text::{Language, format_integer, format_number, tr, tr_args};
 use crate::write_moves::PieceNames;
 
@@ -99,6 +99,58 @@ impl PracticeOpeningsView {
             .into_any_element()
     }
 
+    /// The title of the gaps, with the comparison that finds more of them.
+    fn render_gap_heading(&self, cx: &mut Context<Self>) -> Div {
+        let theme = Theme::current(cx);
+        let language = Language::current(cx);
+        let (id, label, event) = if self.comparison() == Some(&GameComparison::Running) {
+            let label = tr!(language, "practice.gap.stop");
+            (
+                "practice-gap-stop",
+                label,
+                PracticeOpeningsEvent::StopComparing,
+            )
+        } else {
+            let label = tr!(language, "practice.gap.compare");
+            (
+                "practice-gap-compare",
+                label,
+                PracticeOpeningsEvent::CompareGames,
+            )
+        };
+        let button = Button::new(id, label, ButtonKind::Secondary)
+            .tip(tr!(language, "practice.gap.compare_tip"))
+            .on_click(cx.listener(move |view, _, _, cx| view.emit_event(event.clone(), cx)));
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(theme.spacing.sm))
+            .child(section_heading(
+                theme,
+                "practice-gap-title",
+                tr!(language, "practice.gap.title"),
+            ))
+            .child(button.render(cx))
+    }
+
+    fn comparison(&self) -> Option<&GameComparison> {
+        self.state.as_ref().map(|state| &state.comparison)
+    }
+
+    fn gap_source(&self, language: Language) -> Option<String> {
+        match self.comparison()? {
+            GameComparison::None => None,
+            GameComparison::Running => Some(tr!(language, "practice.gap.comparing").to_owned()),
+            GameComparison::Done { database } => Some(tr_args!(
+                language,
+                "practice.gap.compared",
+                "name" => database
+            )),
+        }
+    }
+
     fn render_gap_section(&self, max_rows: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
@@ -112,11 +164,11 @@ impl PracticeOpeningsView {
             .min_h_0()
             .min_w_0()
             .gap(px(theme.spacing.xs))
-            .child(section_heading(
-                theme,
-                "practice-gap-title",
-                tr!(language, "practice.gap.title"),
-            ));
+            .child(self.render_gap_heading(cx))
+            .children(
+                self.gap_source(language)
+                    .map(|text| muted_status("practice-gap-source", theme, text)),
+            );
         if count == 0 {
             return section.child(empty_text(
                 "practice-gap-empty",
@@ -199,10 +251,14 @@ fn section_heading(theme: Theme, id: &'static str, text: &'static str) -> Statef
 }
 
 fn empty_text(id: &'static str, theme: Theme, text: &'static str) -> Stateful<Div> {
+    muted_status(id, theme, text.to_owned())
+}
+
+fn muted_status(id: &'static str, theme: Theme, text: String) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Status)
-        .aria_label(text.to_owned())
+        .aria_label(text.clone())
         .text_size(px(theme.text.sm))
         .text_color(theme.palette.muted_text)
         .child(text)

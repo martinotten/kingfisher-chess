@@ -5,7 +5,7 @@ use kingfisher_app::explore_position::ExplorePositionError;
 use crate::report_problem::Problem;
 use crate::translate_text::{Language, tr};
 
-pub(super) fn error_problem(language: Language, error: &ExplorePositionError) -> Problem {
+pub(crate) fn error_problem(language: Language, error: &ExplorePositionError) -> Problem {
     match error {
         ExplorePositionError::InvalidTarget => Problem::new(
             tr!(language, "explore.error.invalid_target"),

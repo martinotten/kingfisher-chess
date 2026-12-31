@@ -67,6 +67,10 @@ pub enum PracticeOpeningsEvent {
     OpenPosition(PositionKey),
     /// Choose another repertoire for this tab.
     ChooseRepertoire,
+    /// Find common replies in the games of a database.
+    CompareGames,
+    /// Give up the running comparison.
+    StopComparing,
     /// A correct answer move was played on the practice board.
     MovePlayed {
         /// Standard algebraic notation of the played move.

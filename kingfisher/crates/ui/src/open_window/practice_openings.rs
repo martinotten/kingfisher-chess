@@ -1,5 +1,6 @@
 //! Connecting the opening practice flow to one window activity tab.
 
+mod compare_games;
 mod open_position;
 mod run_practice;
 mod write_progress;
@@ -16,6 +17,7 @@ use kingfisher_app::practice_openings::{
 };
 use kingfisher_app::remember_choice::ChoiceStore;
 use kingfisher_app::restore_session::ActivityGame;
+use kingfisher_app::run_jobs::Cancel;
 
 use super::describe_activity::{ActivityFlushError, Closing, TabActivity};
 use super::start_environment::SpawnJobs;
@@ -48,6 +50,8 @@ impl PracticeShared {
 #[derive(Default)]
 struct PracticeState {
     tab: PracticeTab,
+    /// Stops the comparison with games that was started last.
+    comparing: Cancel,
     visible: bool,
     closed: bool,
 }
@@ -289,7 +293,11 @@ impl TabActivity for PracticeActivity {
     fn engines_changed(&mut self, _engines: &[EngineListing], _cx: &mut App) {}
 
     fn close(self: Box<Self>, cx: &mut App) -> BoxFuture<'static, ()> {
-        self.link.lock().closed = true;
+        {
+            let mut state = self.link.lock();
+            state.closed = true;
+            state.comparing.cancel();
+        }
         self.link.finish_progress(cx)
     }
 }

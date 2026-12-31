@@ -15,10 +15,12 @@ use super::play_session::{
 use super::port::PracticeNotice;
 use super::schedule_progress::{PracticeStats, PracticeTime, RepertoireProgress};
 
+mod compare_games;
 pub(super) mod open_progress;
 mod run_session;
 mod save_progress;
 
+pub use self::compare_games::{ComparisonRequest, GameComparison};
 use self::open_progress::{InFlightOpen, OpenTarget};
 pub use self::open_progress::{PracticeOpenRequest, PracticeOpenResult};
 use self::save_progress::InFlightSave;
@@ -41,6 +43,8 @@ pub struct PracticeViewState {
     pub next_due_in: Option<Duration>,
     /// Opponent replies without a repertoire answer.
     pub gaps: Arc<CoverageReport>,
+    /// Whether the gaps also come from the games of a database.
+    pub comparison: GameComparison,
     /// Notice about an unreadable or newer progress file.
     pub notice: Option<PracticeNotice>,
     /// Current progress file status.
@@ -165,6 +169,7 @@ pub struct PracticeFlow {
     desired_open: Option<OpenTarget>,
     open_in_flight: Option<InFlightOpen>,
     previous_view: Option<PracticeViewState>,
+    last_comparison: u64,
 }
 
 impl PracticeFlow {
@@ -180,7 +185,7 @@ impl PracticeFlow {
             now,
             options.daily_new_limit,
         ));
-        let gaps = Arc::new(opened.repertoire.coverage(None));
+        let gaps = Arc::new(opened.repertoire.coverage());
         let color = opened.repertoire.color();
         let notice = opened.notice.clone();
         Self {
@@ -193,6 +198,7 @@ impl PracticeFlow {
                 stats,
                 next_due_in: None,
                 gaps,
+                comparison: GameComparison::None,
                 notice,
                 save: PracticeSaveState::Idle,
                 open_error: None,
@@ -209,6 +215,7 @@ impl PracticeFlow {
             desired_open: None,
             open_in_flight: None,
             previous_view: None,
+            last_comparison: 0,
         }
     }
 

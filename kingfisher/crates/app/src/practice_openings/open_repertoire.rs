@@ -74,6 +74,11 @@ impl OpenedRepertoire {
         })
     }
 
+    /// Whether both train the same side of the same text.
+    pub(super) fn has_same_moves(&self, other: &Self) -> bool {
+        self.pgn == other.pgn && self.repertoire.color() == other.repertoire.color()
+    }
+
     /// The path the repertoire was opened from.
     pub fn path(&self) -> &Path {
         &self.path

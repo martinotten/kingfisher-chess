@@ -84,7 +84,7 @@ fn cycles_terminate_when_building_cards_and_coverage() {
     let card = rep.card(&root).unwrap();
     assert_eq!(card.expected.len(), 1);
     assert_eq!(card.expected[0].san, "Nf3");
-    let report = rep.coverage(None);
+    let report = rep.coverage();
     assert!(report.gaps.iter().all(|gap| !gap.line.is_empty()));
 }
 
@@ -531,7 +531,7 @@ fn whole_line_mode_stops_at_a_cycle_instead_of_looping_forever() {
 #[test]
 fn coverage_reports_opponent_replies_without_an_answer_in_the_tree() {
     let rep = repertoire("1. e4 e5", Color::White);
-    let report = rep.coverage(None);
+    let report = rep.coverage();
     assert_eq!(report.gaps.len(), 1);
     let gap = &report.gaps[0];
     assert_eq!(gap.opponent_move, "e5");
@@ -542,71 +542,88 @@ fn coverage_reports_opponent_replies_without_an_answer_in_the_tree() {
     );
     assert_eq!(gap.games, None);
     let answered = repertoire("1. e4 e5 2. Nf3", Color::White);
-    assert!(answered.coverage(None).gaps.is_empty());
+    assert!(answered.coverage().gaps.is_empty());
+}
+
+/// The replies played after 1. e4, nothing anywhere else.
+fn after_e4(games: &[(&str, u64)]) -> impl Fn(&Chess) -> Result<Vec<PlayedMove>, PracticeError> {
+    let at = key_after("1. e4", Color::White, &["e4"]);
+    move |position| {
+        if PositionKey::of(position) != at {
+            return Ok(Vec::new());
+        }
+        let played = games.iter().map(|(san, games)| PlayedMove {
+            chess_move: san.parse::<San>().unwrap().to_move(position).unwrap(),
+            san: (*san).to_owned(),
+            games: *games,
+        });
+        Ok(played.collect())
+    }
+}
+
+fn gaps_after_e4(pgn: &str, games: &[(&str, u64)]) -> Vec<(String, Option<u64>)> {
+    let report = repertoire(pgn, Color::White).coverage_in_games(after_e4(games));
+    let gaps = report.unwrap().gaps;
+    gaps.into_iter()
+        .map(|gap| (gap.line.join(" "), gap.games))
+        .collect()
+}
+
+fn gap(line: &str, games: u64) -> (String, Option<u64>) {
+    (line.to_owned(), Some(games))
 }
 
 #[test]
-fn coverage_uses_popularity_for_missing_and_unanswered_replies() {
-    let provider = MapPopularity::new(
-        key_after("1. e4", Color::White, &["e4"]),
-        &[("e5", 100), ("c5", 50), ("bad san", 7)],
-    );
-    let answered = repertoire("1. e4 e5 2. Nf3", Color::White);
-    let with_stats = answered.coverage(Some(&provider));
-    assert_eq!(with_stats.gaps.len(), 1);
-    assert_eq!(with_stats.gaps[0].opponent_move, "c5");
-    assert_eq!(with_stats.gaps[0].games, Some(50));
+fn games_reveal_unknown_replies_and_order_the_gaps_by_how_often_they_come() {
+    let games = [("c5", 50), ("e5", 100), ("e6", 60)];
+    let answered = "1. e4 e5 2. Nf3";
     assert_eq!(
-        with_stats.gaps[0].line,
-        vec!["e4", "e5"]
-            .into_iter()
-            .take(1)
-            .chain(std::iter::once("c5"))
-            .collect::<Vec<_>>()
+        gaps_after_e4(answered, &games),
+        [gap("e4 e6", 60), gap("e4 c5", 50)]
     );
-    let tree_gap = repertoire("1. e4 e5", Color::White).coverage(Some(&provider));
-    assert!(
-        tree_gap
-            .gaps
-            .iter()
-            .any(|gap| gap.opponent_move == "c5" && gap.games == Some(50))
-    );
-    assert!(
-        tree_gap
-            .gaps
-            .iter()
-            .any(|gap| gap.opponent_move == "e5" && gap.games == Some(100))
+    let known = "1. e4 e5 (1... c5) (1... a6)";
+    assert_eq!(
+        gaps_after_e4(known, &games),
+        [
+            gap("e4 e5", 100),
+            gap("e4 e6", 60),
+            gap("e4 c5", 50),
+            ("e4 a6".to_owned(), None)
+        ]
     );
 }
 
-struct MapPopularity {
-    at: PositionKey,
-    replies: Vec<PlayedMove>,
+#[test]
+fn a_gap_leads_to_where_the_missing_moves_belong() {
+    let rep = repertoire("1. e4 e5", Color::White);
+    let report = rep.coverage_in_games(after_e4(&[("e5", 9), ("c5", 8)]));
+    let gaps = report.unwrap().gaps;
+    let after = |line: &[&str]| key_after("1. e4 e5", Color::White, line);
+    assert_eq!(gaps[0].position, after(&["e4", "e5"]));
+    assert_eq!(gaps[1].position, after(&["e4"]));
+    assert_eq!(gaps[1].opponent_move, "c5");
 }
 
-impl MapPopularity {
-    fn new(at: PositionKey, entries: &[(&str, u64)]) -> Self {
-        Self {
-            at,
-            replies: entries
-                .iter()
-                .map(|(san, games)| PlayedMove {
-                    san: (*san).to_owned(),
-                    games: *games,
-                })
-                .collect(),
-        }
-    }
+#[test]
+fn rare_replies_are_no_gaps() {
+    let answered = "1. e4 e5 2. Nf3";
+    // One in twenty games is common enough, one game less is not.
+    assert_eq!(
+        gaps_after_e4(answered, &[("e5", 95), ("c5", 5)]),
+        [gap("e4 c5", 5)]
+    );
+    assert_eq!(gaps_after_e4(answered, &[("e5", 96), ("c5", 5)]), []);
+    assert_eq!(
+        gaps_after_e4(answered, &[("c5", 3), ("e6", 2)]),
+        [gap("e4 c5", 3)]
+    );
 }
 
-impl MovePopularity for MapPopularity {
-    fn replies(&self, position: &Chess) -> Vec<PlayedMove> {
-        if PositionKey::of(position) == self.at {
-            self.replies.clone()
-        } else {
-            Vec::new()
-        }
-    }
+#[test]
+fn an_error_while_counting_games_ends_the_search() {
+    let rep = repertoire("1. e4 e5", Color::White);
+    let result = rep.coverage_in_games(|_| Err(PracticeError::Stopped));
+    assert!(matches!(result, Err(PracticeError::Stopped)));
 }
 
 struct MemoryPracticeStore {
@@ -722,7 +739,7 @@ fn null_moves_in_a_repertoire_pgn_are_ignored_safely() {
     let rep = repertoire("1. e4 -- 2. d4 *", Color::White);
     assert_eq!(rep.color(), Color::White);
     assert!(rep.position(&PositionKey::of(&Chess::default())).is_some());
-    let _ = rep.coverage(None);
+    let _ = rep.coverage();
 }
 
 #[test]

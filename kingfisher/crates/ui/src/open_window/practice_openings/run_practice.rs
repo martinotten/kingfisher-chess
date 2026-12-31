@@ -84,7 +84,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn reload_practice_later(&self, link: &PracticeLink, cx: &mut Context<Self>) {
+    pub(super) fn reload_practice_later(&self, link: &PracticeLink, cx: &mut Context<Self>) {
         if !link.lock().visible {
             return;
         }
@@ -143,9 +143,15 @@ impl Workspace {
                 self.play_sound(SoundChoice::for_move(&san));
             }
             PracticeOpeningsEvent::ChooseRepertoire => {
-                link.lock().tab.choose_another();
+                {
+                    let mut state = link.lock();
+                    state.comparing.cancel();
+                    state.tab.choose_another();
+                }
                 self.show_practice(link, cx);
             }
+            PracticeOpeningsEvent::CompareGames => self.compare_repertoire(link, cx),
+            PracticeOpeningsEvent::StopComparing => self.stop_comparing(link, cx),
             PracticeOpeningsEvent::OpenPosition(position) => {
                 self.open_repertoire_position(link, position, cx);
             }

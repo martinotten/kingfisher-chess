@@ -13,8 +13,8 @@ use gpui::{
     Bounds, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size,
 };
 use kingfisher_app::practice_openings::{
-    CardView, CoverageGap, CoverageReport, DifficultLine, Hint, HintLevel, PositionKey,
-    PracticeAction, PracticeError, PracticeFeedback, PracticeNotice, PracticeResult,
+    CardView, CoverageGap, CoverageReport, DifficultLine, GameComparison, Hint, HintLevel,
+    PositionKey, PracticeAction, PracticeError, PracticeFeedback, PracticeNotice, PracticeResult,
     PracticeSaveState, PracticeScreen, PracticeStats, PracticeTraining, PracticeViewState,
     SessionMode, SessionTotals,
 };
@@ -195,6 +195,7 @@ fn overview_with_lists() -> PracticeViewState {
                 games: Some(1_234),
             }],
         }),
+        comparison: GameComparison::None,
         next_due_in: None,
         auto_next: true,
         notice: None,
