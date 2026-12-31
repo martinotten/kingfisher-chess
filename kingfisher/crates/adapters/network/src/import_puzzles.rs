@@ -16,7 +16,7 @@ mod tests;
 const LIST_URL: &str = "https://database.lichess.org/lichess_db_puzzle.csv.zst";
 
 /// Far above the 300 MB of 2026, but no server can fill the disk.
-const MAX_LIST_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_LIST_BYTES: u64 = 4_000_000_000;
 
 /// Puzzle list transport backed by the shared HTTP client.
 pub struct PuzzleListClient {

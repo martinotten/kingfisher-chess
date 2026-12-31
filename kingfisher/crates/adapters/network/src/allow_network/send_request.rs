@@ -186,14 +186,7 @@ where
 }
 
 pub(super) async fn wait_disabled(mut watch: PermissionWatch) {
-    loop {
-        if !watch.enabled() {
-            return;
-        }
-        if !watch.changed().await {
-            return;
-        }
-    }
+    while watch.enabled() && watch.changed().await {}
 }
 
 pub(super) fn map_reqwest_error(error: &reqwest::Error) -> RequestError {

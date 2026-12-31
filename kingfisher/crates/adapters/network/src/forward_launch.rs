@@ -26,7 +26,7 @@ const LOCK_FILE: &str = "running.lock";
 /// Tells later starts where the first one listens.
 const PLACE_FILE: &str = "running.json";
 /// Longest list of arguments the first program reads.
-const MAX_BYTES: u64 = 1024 * 1024;
+const MAX_BYTES: u64 = 1_000_000;
 /// Time for one step of a conversation on the same computer.
 const ANSWER_TIME: Duration = Duration::from_secs(2);
 /// Pause before the profile is looked at again.
@@ -190,10 +190,8 @@ fn random_token() -> String {
 
 /// Replaces `path` by a file that other users of the computer cannot read.
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
+    // Usually there is none; a file that cannot be removed stops the creation below.
+    drop(fs::remove_file(path));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

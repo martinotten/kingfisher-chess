@@ -649,6 +649,27 @@ async fn non_get_requests_are_never_retried() {
 }
 
 #[tokio::test]
+async fn a_retry_waits_as_long_as_asked_even_when_access_is_allowed_again() {
+    let server = TestServer::start(|_, index| match index {
+        0 => Reply::status(429).header("Retry-After", "1"),
+        _ => Reply::ok("done"),
+    })
+    .await;
+    let permission = NetworkPermission::default();
+    let client = server.client(permission.clone());
+    let begin = std::time::Instant::now();
+    let task = tokio::spawn(async move {
+        let asked = request("https://example.test/a");
+        client.send(asked, &Cancel::new()).await
+    });
+    server.wait_for_requests(1).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    permission.set(true);
+    assert_eq!(await_task(task).await.unwrap().body(), b"done");
+    assert!(begin.elapsed() >= Duration::from_secs(1));
+}
+
+#[tokio::test]
 async fn retry_wait_is_cancelled_and_permission_checked() {
     let server = TestServer::start(|_, _| Reply::status(429).header("Retry-After", "5")).await;
     let permission = NetworkPermission::default();
@@ -739,6 +760,25 @@ async fn redirects_follow_relative_locations_and_change_post_to_get() {
     assert!(requests[1].body.is_empty());
     assert_eq!(requests[3].method, "GET");
     assert!(requests[3].body.is_empty());
+}
+
+#[tokio::test]
+async fn a_moved_address_turns_only_a_post_into_a_get() {
+    let server = TestServer::start(|request, _| match request.path.as_str() {
+        "/moved" => Reply::status(301).header("Location", "/next"),
+        _ => Reply::ok("ok"),
+    })
+    .await;
+    let client = server.client(NetworkPermission::default());
+    let address = "https://example.test/moved";
+    for (sent, followed) in [
+        (Request::post(address), "GET"),
+        (Request::delete(address), "DELETE"),
+    ] {
+        client.send(sent, &Cancel::new()).await.unwrap();
+        let requests = server.requests();
+        assert_eq!(requests.last().unwrap().method, followed);
+    }
 }
 
 #[tokio::test]
