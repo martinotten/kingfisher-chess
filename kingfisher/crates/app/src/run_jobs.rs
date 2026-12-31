@@ -218,11 +218,6 @@ impl<T> JobSlot<T> {
         self.invalidate();
     }
 
-    /// Returns whether a run is currently executing.
-    pub fn is_running(&self) -> bool {
-        matches!(self.shared.lock().status, Status::Running)
-    }
-
     fn invalidate(&self) {
         let mut state = self.shared.lock();
         let cancel = state.cancel.clone();
@@ -453,6 +448,10 @@ mod tests {
         tx.send(reporter).unwrap();
     }
 
+    fn runs<T>(slot: &JobSlot<T>) -> bool {
+        matches!(slot.shared.lock().status, Status::Running)
+    }
+
     #[tokio::test]
     async fn results_arrive_in_order_and_normal_end_is_completed() {
         let runtime = Handle::current();
@@ -464,7 +463,7 @@ mod tests {
         }
         assert_eq!(values, vec![1, 3, 4]);
         assert_eq!(updates.end(), Some(JobEnd::Completed));
-        assert!(!slot.is_running());
+        assert!(!runs(&slot));
     }
 
     #[tokio::test]
@@ -506,7 +505,7 @@ mod tests {
         });
         wait(ready_rx.recv()).await.unwrap();
         let old_cancel = seen.lock().unwrap().clone().unwrap();
-        assert!(slot.is_running());
+        assert!(runs(&slot));
         let mut second = slot.start(&runtime, |_, reporter| async move {
             reporter.report(20);
         });
@@ -528,7 +527,7 @@ mod tests {
         });
         wait(ready_rx.recv()).await.unwrap();
         slot.cancel();
-        assert!(!slot.is_running());
+        assert!(!runs(&slot));
         assert_eq!(updates.next().now_or_never(), Some(None));
         assert_eq!(wait(updates.next()).await, None);
         assert_eq!(updates.end(), None);
@@ -581,7 +580,7 @@ mod tests {
         let mut updates = slot.start(&runtime, |_, _| async { panic!("boom") });
         assert_eq!(wait(updates.next()).await, None);
         assert_eq!(updates.end(), Some(JobEnd::Failed));
-        assert!(!slot.is_running());
+        assert!(!runs(&slot));
     }
 
     #[tokio::test]
@@ -649,7 +648,7 @@ mod tests {
             result_tx.send((same_thread, observed)).unwrap();
         });
         receive(&started_rx);
-        assert!(slot.is_running());
+        assert!(runs(&slot));
         slot.cancel();
         let (same_thread, observed) = receive(&result_rx);
         assert!(!same_thread);
@@ -703,12 +702,12 @@ mod tests {
     #[tokio::test]
     async fn cancelling_an_idle_or_default_slot_is_harmless() {
         let mut slot = JobSlot::<u32>::default();
-        assert!(!slot.is_running());
+        assert!(!runs(&slot));
         slot.cancel();
-        assert!(!slot.is_running());
+        assert!(!runs(&slot));
         let mut other = JobSlot::<u32>::new();
         other.cancel();
-        assert!(!other.is_running());
+        assert!(!runs(&other));
         let default = Cancel::default();
         assert!(!default.is_cancelled());
     }
@@ -929,7 +928,7 @@ mod tests {
                 assert_eq!(updates.next().now_or_never(), Some(None));
                 assert_eq!(updates.end(), None);
             }
-            assert!(!self.slot.is_running());
+            assert!(!runs(&self.slot));
         }
 
         async fn step(&mut self, rng: &mut Rng) {

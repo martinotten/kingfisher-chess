@@ -196,9 +196,7 @@ async fn games_are_written_committed_and_summarised() {
     assert_eq!(&*target.bytes.lock().unwrap(), b"1. e4 *\n\n1. d4 *\n\n");
     assert!(*target.committed.lock().unwrap());
     assert!(!*target.aborted.lock().unwrap());
-    assert!(!flow.is_running());
     flow.cancel();
-    assert!(!flow.is_running());
 }
 
 #[tokio::test]
@@ -321,7 +319,6 @@ async fn invalid_requests_never_start_a_job() {
         flow.start(&runtime, bad_target).err(),
         Some(ExportGamesError::InvalidTarget)
     );
-    assert!(!flow.is_running());
 }
 
 #[tokio::test]
@@ -432,9 +429,7 @@ async fn cancelling_a_running_export_job_ends_without_a_finished_update() {
         .start(&tokio::runtime::Handle::current(), request())
         .expect("valid request");
     entered_rx.recv().unwrap();
-    assert!(flow.is_running());
     flow.cancel();
-    assert!(!flow.is_running());
     done_rx.recv().unwrap();
     assert_eq!(next(&mut updates).await, None);
 }

@@ -252,9 +252,10 @@ impl Workspace {
         };
         open.follow = cx.spawn(async move |weak, cx| {
             let next = |workspace: &mut Self, cx: &mut Context<Self>| {
-                workspace.publish_review(tab_id, cx);
+                // What was shown decides, not the job: its last result may still be on the way.
+                let shown = workspace.publish_review(tab_id, cx)?;
                 let review = workspace.reviews.started(tab_id)?;
-                review.is_running().then(|| review.changed())
+                shown.snapshot.is_running().then(|| review.changed())
             };
             while let Ok(Some(changed)) = weak.update(cx, next) {
                 changed.await;

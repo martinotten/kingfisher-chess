@@ -89,11 +89,6 @@ impl ExportGamesFlow {
     pub fn cancel(&mut self) {
         self.slot.cancel();
     }
-
-    /// Whether an export job is running.
-    pub fn is_running(&self) -> bool {
-        self.slot.is_running()
-    }
 }
 
 fn validate_request(request: &ExportRequest) -> Result<(), ExportGamesError> {

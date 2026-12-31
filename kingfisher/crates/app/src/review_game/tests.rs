@@ -752,7 +752,6 @@ async fn engine_cancel_at_once_closes_the_process() {
         (guard.closed, guard.created)
     };
     assert_eq!(closed, created);
-    assert!(!review.is_running());
 }
 
 #[tokio::test]

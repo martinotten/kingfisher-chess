@@ -83,11 +83,6 @@ impl ImportGamesFlow {
     pub fn cancel(&mut self) {
         self.slot.cancel();
     }
-
-    /// Whether an import job is running.
-    pub fn is_running(&self) -> bool {
-        self.slot.is_running()
-    }
 }
 
 fn report_event(event: ImportEvent, reporter: &crate::run_jobs::Reporter<ImportUpdate>) {

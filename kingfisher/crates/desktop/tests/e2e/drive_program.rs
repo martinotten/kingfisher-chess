@@ -119,7 +119,9 @@ impl<'a> Program<'a> {
     pub(crate) fn wait_until(&mut self, what: &str, mut check: impl FnMut(&mut Self) -> bool) {
         let start = Instant::now();
         while !check(self) {
-            assert!(start.elapsed() < PATIENCE, "waited in vain for: {what}");
+            if start.elapsed() >= PATIENCE {
+                panic!("waited in vain for: {what}\n{}", self.accessibility());
+            }
             self.go_on();
         }
     }

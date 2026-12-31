@@ -137,11 +137,6 @@ impl GameReview {
         Box::pin(async move { self.jobs.wait().await })
     }
 
-    /// Whether a review job is currently running.
-    pub fn is_running(&self) -> bool {
-        self.slot.is_running()
-    }
-
     /// The current status, progress and partial or final result.
     pub fn snapshot(&self) -> ReviewSnapshot {
         self.shared.snapshot()

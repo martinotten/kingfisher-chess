@@ -102,7 +102,6 @@ async fn progress_damage_and_summary_arrive_in_order() {
     );
     assert_eq!(next(&mut updates).await, None);
     assert_eq!(*seen.lock().unwrap(), vec![request()]);
-    assert!(!flow.is_running());
 }
 
 #[tokio::test]
@@ -144,7 +143,6 @@ async fn invalid_requests_never_start_a_job() {
         flow.start(&runtime, no_database).err(),
         Some(ImportGamesError::InvalidTarget)
     );
-    assert!(!flow.is_running());
 }
 
 #[tokio::test]
@@ -171,9 +169,7 @@ async fn cancelling_an_import_job_ends_without_a_finished_update() {
         .start(&tokio::runtime::Handle::current(), request())
         .expect("valid request");
     entered_rx.recv().unwrap();
-    assert!(flow.is_running());
     flow.cancel();
-    assert!(!flow.is_running());
     done_rx.recv().unwrap();
     assert_eq!(next(&mut updates).await, None);
 }

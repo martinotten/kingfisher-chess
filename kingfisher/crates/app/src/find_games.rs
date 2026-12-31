@@ -115,11 +115,6 @@ impl FindGamesFlow {
         self.slot.cancel();
     }
 
-    /// Whether a search job is running.
-    pub fn is_running(&self) -> bool {
-        self.slot.is_running()
-    }
-
     /// Lists players matching a text filter.
     ///
     /// # Errors

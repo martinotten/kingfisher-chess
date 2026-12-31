@@ -80,7 +80,6 @@ async fn a_valid_request_reports_the_created_database() {
     assert_eq!(next(&mut updates).await, None);
     assert_eq!(updates.end(), Some(crate::run_jobs::JobEnd::Completed));
     assert!(!seen.load(Ordering::SeqCst));
-    assert!(!flow.is_running());
 }
 
 #[tokio::test]
@@ -116,7 +115,6 @@ async fn an_invalid_target_never_starts_a_job() {
             .err(),
         Some(CreateDatabaseError::InvalidTarget)
     );
-    assert!(!flow.is_running());
 }
 
 #[tokio::test]
@@ -138,7 +136,6 @@ async fn reserved_and_invalid_file_names_are_refused_before_work() {
                 .err(),
             Some(CreateDatabaseError::InvalidTarget)
         );
-        assert!(!flow.is_running());
     }
 }
 
@@ -170,9 +167,7 @@ async fn cancelling_a_create_job_ends_without_a_result() {
         .start(&tokio::runtime::Handle::current(), request())
         .expect("request valid");
     entered_rx.recv().unwrap();
-    assert!(flow.is_running());
     flow.cancel();
-    assert!(!flow.is_running());
     done_rx.recv().unwrap();
     assert_eq!(next(&mut updates).await, None);
 }

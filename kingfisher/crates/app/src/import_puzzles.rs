@@ -126,11 +126,6 @@ impl ImportPuzzlesFlow {
     pub fn is_idle(&self) -> bool {
         self.phase == ImportTabPhase::Idle
     }
-
-    /// Whether an import job is running.
-    pub fn is_running(&self) -> bool {
-        self.slot.is_running()
-    }
 }
 
 pub(super) fn validate_request(request: &ImportRequest) -> Result<(), ImportPuzzlesError> {

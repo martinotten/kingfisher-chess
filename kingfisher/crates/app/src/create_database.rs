@@ -68,11 +68,6 @@ impl CreateDatabaseFlow {
     pub fn cancel(&mut self) {
         self.slot.cancel();
     }
-
-    /// Whether a creation job is running.
-    pub fn is_running(&self) -> bool {
-        self.slot.is_running()
-    }
 }
 
 fn validate_request(request: &CreateDatabaseRequest) -> Result<(), CreateDatabaseError> {

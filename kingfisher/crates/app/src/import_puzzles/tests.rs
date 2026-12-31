@@ -152,7 +152,6 @@ async fn events_and_final_summary_arrive_in_order() {
             PathBuf::from("/tmp/puzzles.duckdb")
         )]
     );
-    assert!(!flow.is_running());
 }
 
 #[tokio::test]
@@ -187,7 +186,6 @@ async fn invalid_requests_never_start_a_job() {
     no_source.source = PuzzleSource::File(PathBuf::from("/"));
     assert!(start(&mut flow, no_source).is_err());
     assert_eq!(flow.snapshot().phase, refused);
-    assert!(!flow.is_running());
 }
 
 #[tokio::test]
@@ -214,9 +212,7 @@ async fn cancelling_ends_without_a_finished_update() {
     });
     let mut updates = start(&mut flow, request()).unwrap();
     entered_rx.recv().unwrap();
-    assert!(flow.is_running());
     flow.cancel();
-    assert!(!flow.is_running());
     done_rx.recv().unwrap();
     assert_eq!(next(&mut updates).await, None);
 }
