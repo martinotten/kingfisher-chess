@@ -9,6 +9,9 @@ use super::super::{InstallEngineEvent, InstallEngineView};
 use crate::apply_theme::{Button, ButtonKind, Checkbox};
 use crate::translate_text::{Language, tr, tr_args};
 
+/// Room for the memory of the largest computers.
+const NUMBER_WIDTH: f32 = 112.0;
+
 #[derive(Clone, Copy)]
 pub(super) struct OptionCtx<'a> {
     pub(super) engine: &'a InstalledEngine,
@@ -28,7 +31,7 @@ pub(super) fn slug(name: &str) -> String {
     text.trim_matches('-').to_owned()
 }
 
-pub(super) fn option_label(language: Language, name: &str) -> String {
+pub(in crate::install_engine) fn option_label(language: Language, name: &str) -> String {
     match name.to_ascii_lowercase().as_str() {
         "multipv" => tr!(language, "engines.option.lines").to_owned(),
         _ => name.to_owned(),
@@ -153,46 +156,31 @@ fn spin_button(
 ) -> Stateful<gpui::Div> {
     let (value, min, max) = spin_value(ctx);
     let name = ctx.option.name().to_owned();
-    let slugged = slug(&name);
-    let id = if step < 0 {
-        format!("engine-option-spin-dec-{slugged}")
+    let (direction, label, disabled) = if step < 0 {
+        ("dec", "−", value <= min)
     } else {
-        format!("engine-option-spin-inc-{slugged}")
+        ("inc", "+", value >= max)
     };
-    let label = if step < 0 { "−" } else { "+" };
-    let disabled = if step < 0 { value <= min } else { value >= max };
-    let engine_id = ctx.engine.id().clone();
-    Button::new(id, label, ButtonKind::Secondary)
-        .disabled(disabled)
-        .on_click(cx.listener(move |view, _, _, cx| {
-            let next = (value + step).clamp(min, max);
-            view.emit(
-                InstallEngineEvent::SetOption {
-                    id: engine_id.clone(),
-                    value: OptionValue::Spin {
-                        name: name.clone(),
-                        value: next,
-                    },
-                },
-                cx,
-            );
-        }))
-        .render(cx)
+    Button::new(
+        format!("engine-option-spin-{direction}-{}", slug(&name)),
+        label,
+        ButtonKind::Secondary,
+    )
+    .disabled(disabled)
+    .on_click(cx.listener(move |view, _, _, cx| view.step_number(&name, step, cx)))
+    .render(cx)
 }
 
-pub(super) fn render_spin(ctx: OptionCtx<'_>, cx: &mut Context<InstallEngineView>) -> gpui::Div {
-    let (value, min, max) = spin_value(ctx);
+pub(super) fn render_spin(
+    view: &InstallEngineView,
+    ctx: OptionCtx<'_>,
+    cx: &mut Context<InstallEngineView>,
+) -> gpui::Div {
+    let (_, min, max) = spin_value(ctx);
     let theme = ctx.paint.theme;
     let name = ctx.option.name();
-    let slugged = slug(name);
-    let label = tr_args!(
-        ctx.paint.language,
-        "engines.option.spin_value",
-        "name" => option_label(ctx.paint.language, name),
-        "value" => value.to_string(),
-        "min" => min.to_string(),
-        "max" => max.to_string()
-    );
+    let debug_id = format!("engine-option-spin-value-{}", slug(name));
+    let input = view.number_field(name).map(|field| field.input.clone());
     div()
         .flex()
         .items_center()
@@ -200,14 +188,17 @@ pub(super) fn render_spin(ctx: OptionCtx<'_>, cx: &mut Context<InstallEngineView
         .child(spin_button(ctx, -1, cx))
         .child(
             div()
-                .id(format!("engine-option-spin-value-{slugged}"))
-                .debug_selector(move || format!("engine-option-spin-value-{slugged}"))
-                .role(gpui::Role::Status)
-                .aria_label(label)
-                .min_w(px(48.0))
-                .text_size(px(theme.text.sm))
-                .child(value.to_string()),
+                .debug_selector(move || debug_id)
+                .w(px(NUMBER_WIDTH))
+                .on_key_down(cx.listener(InstallEngineView::handle_number_key))
+                .children(input),
         )
         .child(spin_button(ctx, 1, cx))
+        .child(
+            div()
+                .text_size(px(theme.text.xs))
+                .text_color(theme.palette.muted_text)
+                .child(format!("{min} – {max}")),
+        )
         .child(reset_button(ctx, cx))
 }

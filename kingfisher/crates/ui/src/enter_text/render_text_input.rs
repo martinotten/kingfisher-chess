@@ -30,6 +30,7 @@ pub struct TextInputView {
     pub(super) on_change: Option<ChangeHandler>,
     pub(super) on_submit: Option<SubmitHandler>,
     pub(super) is_selecting: bool,
+    replaces_on_click: bool,
 }
 
 impl TextInputView {
@@ -58,6 +59,7 @@ impl TextInputView {
             validation: None,
             on_change: None,
             on_submit: None,
+            replaces_on_click: false,
             is_selecting: false,
         }
     }
@@ -102,6 +104,13 @@ impl TextInputView {
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.editor.set_text(text);
         cx.notify();
+    }
+
+    /// Lets the first click into the field select everything, as short values are mostly
+    /// replaced. A second click places the cursor.
+    pub fn replaced_on_click(mut self) -> Self {
+        self.replaces_on_click = true;
+        self
     }
 
     /// Selects the whole text, so typing replaces it.
@@ -226,9 +235,15 @@ impl TextInputView {
         if self.editor.is_disabled() {
             return;
         }
+        let entered = !self.focus_handle.is_focused(window);
         self.focus(window, cx);
-        self.is_selecting = true;
         window.request_virtual_keyboard();
+        if self.replaces_on_click && entered {
+            self.editor.select_all();
+            self.after_selection(window, cx);
+            return;
+        }
+        self.is_selecting = true;
         let index = self.index_for_point(event.position);
         self.editor.select_to(index, event.modifiers.shift);
         self.after_selection(window, cx);

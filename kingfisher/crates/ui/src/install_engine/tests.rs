@@ -661,3 +661,87 @@ async fn reset_all_is_right_aligned_natural_width_and_hidden_without_options(
     assert!(visual.debug_bounds("engine-options-empty").is_some());
     assert!(visual.debug_bounds("engine-reset").is_none());
 }
+
+/// The number events since the last call.
+fn numbers(events: &Mutex<Vec<InstallEngineEvent>>) -> Vec<(String, i64)> {
+    let taken = std::mem::take(&mut *events.lock().expect("events"));
+    let number = |event| match event {
+        InstallEngineEvent::SetOption {
+            value: OptionValue::Spin { name, value },
+            ..
+        } => Some((name, value)),
+        _ => None,
+    };
+    taken.into_iter().filter_map(number).collect()
+}
+
+fn shown_number(
+    view: &Entity<InstallEngineView>,
+    visual: &mut VisualTestContext,
+    name: &str,
+) -> String {
+    draw(visual);
+    view.read_with(visual, |view, cx| {
+        let field = view.number_field(name).expect("field");
+        field.input.read(cx).text()
+    })
+}
+
+#[gpui::test]
+async fn numbers_are_typed_and_stay_within_their_limits(cx: &mut TestAppContext) {
+    let (view, visual, events) = open_view(cx, state(configured(), false));
+    visual.update(|window, _| window.activate_window());
+    assert_eq!(shown_number(&view, visual, "Hash"), "64");
+    let hash = |value| vec![("Hash".to_owned(), value)];
+
+    // Typing replaces the old number, and Enter confirms it.
+    click(visual, "engine-option-spin-value-hash");
+    draw(visual);
+    visual.simulate_input("128");
+    assert!(numbers(&events).is_empty(), "nothing is sent while typing");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert_eq!(numbers(&events), hash(128));
+
+    // Leaving the field confirms too, once, and the limit holds.
+    visual.simulate_keystrokes("ctrl-a");
+    visual.simulate_input("99999");
+    click(visual, "engine-option-spin-value-threads");
+    draw(visual);
+    assert_eq!(numbers(&events), hash(256));
+    draw(visual);
+    assert!(numbers(&events).is_empty());
+
+    // What is no number changes nothing.
+    visual.simulate_input("many");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert!(numbers(&events).is_empty());
+    assert_eq!(shown_number(&view, visual, "Threads"), "1");
+}
+
+#[gpui::test]
+async fn numbers_step_from_what_was_typed_and_escape_gives_it_up(cx: &mut TestAppContext) {
+    let (view, visual, events) = open_view(cx, state(configured(), false));
+    visual.update(|window, _| window.activate_window());
+    let hash = |value| ("Hash".to_owned(), value);
+    click(visual, "engine-option-spin-value-hash");
+    draw(visual);
+    visual.simulate_input("100");
+    visual.simulate_keystrokes("up");
+    assert_eq!(numbers(&events), [hash(101)]);
+    // The engine kept its 64, so the next step starts there.
+    visual.simulate_keystrokes("down");
+    assert_eq!(numbers(&events), [hash(63)]);
+    visual.simulate_keystrokes("ctrl-a");
+    visual.simulate_input("7");
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    assert!(numbers(&events).is_empty());
+
+    // The engine says how much it really uses, and the field follows.
+    view.update(visual, |view, cx| {
+        view.set_state(state(configured(), false), cx);
+    });
+    assert_eq!(shown_number(&view, visual, "Hash"), "64");
+}

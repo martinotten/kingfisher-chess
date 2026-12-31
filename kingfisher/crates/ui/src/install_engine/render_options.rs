@@ -10,9 +10,8 @@ use super::view_state::EnginePaint;
 use super::{EngineRow, InstallEngineEvent, InstallEngineView};
 use crate::apply_theme::{Button, ButtonKind};
 use crate::translate_text::{tr, tr_args};
-use draw_widgets::{
-    OptionCtx, default_text, option_label, render_check, render_spin, reset_button, slug,
-};
+pub(super) use draw_widgets::option_label;
+use draw_widgets::{OptionCtx, default_text, render_check, render_spin, reset_button, slug};
 
 const FEATURED: [&str; 3] = ["MultiPV", "Hash", "Threads"];
 
@@ -172,10 +171,14 @@ fn render_button_option(
     .render(cx)
 }
 
-fn render_control(ctx: OptionCtx<'_>, cx: &mut Context<InstallEngineView>) -> gpui::AnyElement {
+fn render_control(
+    view: &InstallEngineView,
+    ctx: OptionCtx<'_>,
+    cx: &mut Context<InstallEngineView>,
+) -> gpui::AnyElement {
     match ctx.option {
         EngineOption::Check { .. } => render_check(ctx, cx).into_any_element(),
-        EngineOption::Spin { .. } => render_spin(ctx, cx).into_any_element(),
+        EngineOption::Spin { .. } => render_spin(view, ctx, cx).into_any_element(),
         EngineOption::Combo { .. } => render_combo(ctx, cx).into_any_element(),
         EngineOption::String { .. } => render_string(ctx, cx).into_any_element(),
         EngineOption::Button { .. } => render_button_option(ctx, cx).into_any_element(),
@@ -203,15 +206,13 @@ fn option_head(ctx: OptionCtx<'_>) -> gpui::Div {
 }
 
 fn render_option(
-    engine: &InstalledEngine,
-    option: &EngineOption,
-    paint: EnginePaint,
+    view: &InstallEngineView,
+    ctx: OptionCtx<'_>,
     cx: &mut Context<InstallEngineView>,
 ) -> Stateful<gpui::Div> {
-    let ctx = context(engine, option, paint);
-    let theme = paint.theme;
-    let slugged = slug(option.name());
-    let control = render_control(ctx, cx);
+    let theme = ctx.paint.theme;
+    let slugged = slug(ctx.option.name());
+    let control = render_control(view, ctx, cx);
     let mut row = div()
         .id(format!("engine-option-{slugged}"))
         .flex()
@@ -224,7 +225,7 @@ fn render_option(
         .border_1()
         .border_color(theme.palette.border)
         .bg(theme.palette.panel);
-    if !matches!(option, EngineOption::Check { .. }) {
+    if !matches!(ctx.option, EngineOption::Check { .. }) {
         row = row.child(option_head(ctx));
     }
     row.child(control)
@@ -285,7 +286,7 @@ impl InstallEngineView {
                 tr!(paint.language, "engines.option.featured"),
             ));
         for option in options {
-            section = section.child(render_option(engine, option, paint, cx));
+            section = section.child(render_option(self, context(engine, option, paint), cx));
         }
         Some(section)
     }
@@ -316,7 +317,7 @@ impl InstallEngineView {
             .gap(px(paint.theme.spacing.xs))
             .child(heading(paint, tr!(paint.language, "engines.options.title")));
         for option in options {
-            section = section.child(render_option(engine, option, paint, cx));
+            section = section.child(render_option(self, context(engine, option, paint), cx));
         }
         section
     }

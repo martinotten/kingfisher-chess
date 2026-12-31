@@ -1,5 +1,6 @@
 //! The Engines page: installed engines, UCI options and catalogue downloads.
 
+mod enter_numbers;
 mod render;
 mod render_catalogue;
 mod render_detail;
@@ -36,6 +37,7 @@ pub struct InstallEngineView {
     pub(super) edit_input: Entity<TextInputView>,
     pub(super) edit_target: Option<EditTarget>,
     pub(super) remove_target: Option<EngineId>,
+    numbers: Vec<enter_numbers::NumberField>,
     pub(super) last_name_shown: String,
     pub(super) focus_handle: FocusHandle,
     pub(super) dialog_focus: FocusHandle,
@@ -76,6 +78,7 @@ impl InstallEngineView {
             edit_input,
             edit_target: None,
             remove_target: None,
+            numbers: Vec::new(),
             last_name_shown: String::new(),
             focus_handle: cx.focus_handle().tab_stop(true),
             dialog_focus: cx.focus_handle(),
@@ -276,7 +279,8 @@ impl Focusable for InstallEngineView {
 }
 
 impl Render for InstallEngineView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_numbers(window, cx);
         let paint = view_state::EnginePaint::new(cx);
         let page = self
             .render_page(paint, cx)
