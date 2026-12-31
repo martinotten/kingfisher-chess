@@ -41,32 +41,32 @@ fn channels() -> NonZeroU16 {
 }
 
 #[test]
-fn clips_cover_every_collection_and_its_bundled_kinds() {
+fn every_collection_has_the_clips_that_are_bundled_for_it() {
+    let every = [Sound::Move, Sound::Capture, Sound::Check, Sound::Castling];
     for collection in SoundCollection::ALL {
-        assert!(clip(collection, Sound::Move).is_some(), "{collection:?}");
-        assert!(clip(collection, Sound::Capture).is_some(), "{collection:?}");
+        let bundled = every.map(|sound| clip(collection, sound).is_some());
+        let expected = match collection {
+            SoundCollection::Lisp => [true, true, true, true],
+            SoundCollection::Standard => [true, true, false, false],
+            _ => [true, true, true, false],
+        };
+        assert_eq!(bundled, expected, "{collection:?}");
     }
-    for collection in [
-        SoundCollection::Futuristic,
-        SoundCollection::Lisp,
-        SoundCollection::Nes,
-        SoundCollection::Piano,
-        SoundCollection::Robot,
-        SoundCollection::Sfx,
-        SoundCollection::Woodland,
-    ] {
-        assert!(clip(collection, Sound::Check).is_some(), "{collection:?}");
-    }
-    assert!(clip(SoundCollection::Standard, Sound::Check).is_none());
-    assert!(clip(SoundCollection::Lisp, Sound::Castling).is_some());
-    assert!(clip(SoundCollection::Piano, Sound::Castling).is_none());
+}
+
+#[test]
+fn special_events_have_no_clip_of_their_own() {
     for sound in [
         Sound::Promotion,
         Sound::GameStart,
         Sound::GameEnd,
         Sound::LowClock,
     ] {
-        assert!(clip(SoundCollection::Standard, sound).is_none(), "{sound:?}");
+        assert!(
+            SoundCollection::ALL
+                .iter()
+                .all(|collection| clip(*collection, sound).is_none())
+        );
     }
 }
 
@@ -114,12 +114,7 @@ fn playable_falls_back_to_available_clip() {
 #[test]
 fn bundled_mp3_files_decode_to_samples() {
     for collection in SoundCollection::ALL {
-        for sound in [
-            Sound::Move,
-            Sound::Capture,
-            Sound::Check,
-            Sound::Castling,
-        ] {
+        for sound in [Sound::Move, Sound::Capture, Sound::Check, Sound::Castling] {
             let Some(bytes) = clip(collection, sound) else {
                 continue;
             };

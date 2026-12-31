@@ -8,8 +8,8 @@ mod tests;
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
-use kingfisher_app::play_sound::{Sound, SoundCollection};
 use kingfisher_app::play_sound::port::{PlayRequest, SoundPlayer};
+use kingfisher_app::play_sound::{Sound, SoundCollection};
 
 use play_samples::{AudioSink, MixerOutput};
 use rodio::DeviceSinkBuilder;

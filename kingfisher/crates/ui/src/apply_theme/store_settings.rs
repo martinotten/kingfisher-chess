@@ -1,38 +1,39 @@
-//! Appearance settings storage and the section supplied by this module.
+//! Remembering the appearance and describing it for the settings page.
 
-use gpui::App;
-use kingfisher_app::remember_choice::{Choice, ChoiceStore, StoreError};
+use kingfisher_app::remember_choice::{Choice as Stored, ChoiceStore, StoreError};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Accent, BoardColours, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, Theme, ThemeMode,
-    ThemeSettings,
+    Accent, BoardColours, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, ThemeMode, ThemeSettings,
 };
-use crate::describe_settings::{Choice as OptionChoice, Control, Row, Section};
+use crate::describe_settings::{Choice, Control, Row};
 use crate::translate_text::{Language, tr};
 
-/// Key of the stored appearance mode.
+/// Key of the stored light or dark mode.
 pub const MODE_KEY: &str = "apply_theme.mode";
 /// Key of the stored accent colour.
 pub const ACCENT_KEY: &str = "apply_theme.accent";
 /// Key of the stored base font size.
 pub const FONT_SIZE_KEY: &str = "apply_theme.font_size";
-/// Key of the stored board colour scheme.
+/// Key of the stored board colours.
 pub const BOARD_COLOURS_KEY: &str = "apply_theme.board_colours";
 
-fn mode_choice() -> Choice<ThemeMode> {
-    Choice::new(MODE_KEY, |_: &ThemeMode| true)
+/// One change of the appearance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ThemeChange {
+    /// Light, dark or like the system.
+    Mode(ThemeMode),
+    /// Colour of buttons and highlights.
+    Accent(Accent),
+    /// Base font size in pixels.
+    FontSize(f32),
+    /// Colours of the board squares.
+    BoardColours(BoardColours),
+    /// Back to the defaults.
+    Reset,
 }
 
-fn accent_choice() -> Choice<Accent> {
-    Choice::new(ACCENT_KEY, |_: &Accent| true)
-}
-
-fn board_colours_choice() -> Choice<BoardColours> {
-    Choice::new(BOARD_COLOURS_KEY, |_: &BoardColours| true)
-}
-
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 struct FontSize(f32);
 
@@ -42,25 +43,25 @@ impl Default for FontSize {
     }
 }
 
-impl PartialEq for FontSize {
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-    }
+fn font_size() -> Stored<FontSize> {
+    Stored::new(FONT_SIZE_KEY, |size: &FontSize| {
+        (MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(&size.0)
+    })
 }
 
-fn font_size_valid(value: &FontSize) -> bool {
-    value.0.is_finite() && (MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(&value.0)
+fn any<T>(key: &str) -> Stored<T> {
+    Stored::new(key, |_: &T| true)
 }
 
 impl ThemeSettings {
     /// Reads every appearance setting from its own key.
     ///
-    /// The flag reports whether any stored value was replaced by its default.
+    /// The flag reports whether an invalid stored value was replaced.
     pub fn load(store: &dyn ChoiceStore) -> (Self, bool) {
-        let (mode, mode_replaced) = mode_choice().read(store);
-        let (accent, accent_replaced) = accent_choice().read(store);
-        let (font_size, font_replaced) = Choice::new(FONT_SIZE_KEY, font_size_valid).read(store);
-        let (board_colours, board_replaced) = board_colours_choice().read(store);
+        let (mode, mode_replaced) = any(MODE_KEY).read(store);
+        let (accent, accent_replaced) = any(ACCENT_KEY).read(store);
+        let (font_size, font_replaced) = font_size().read(store);
+        let (board_colours, board_replaced) = any(BOARD_COLOURS_KEY).read(store);
         (
             Self {
                 mode,
@@ -78,123 +79,143 @@ impl ThemeSettings {
     ///
     /// Returns the first store or validation error.
     pub fn save(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        mode_choice().write(store, &self.mode)?;
-        accent_choice().write(store, &self.accent)?;
-        let font_size = FontSize(self.base_font_size);
-        if !font_size_valid(&font_size) {
-            return Err(StoreError::Invalid);
+        any(MODE_KEY).write(store, &self.mode)?;
+        any(ACCENT_KEY).write(store, &self.accent)?;
+        font_size().write(store, &FontSize(self.base_font_size))?;
+        any(BOARD_COLOURS_KEY).write(store, &self.board_colours)
+    }
+
+    /// The settings after one change.
+    #[must_use]
+    pub fn changed(mut self, change: ThemeChange) -> Self {
+        match change {
+            ThemeChange::Mode(mode) => self.mode = mode,
+            ThemeChange::Accent(accent) => self.accent = accent,
+            ThemeChange::FontSize(size) => {
+                self.base_font_size = size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+            }
+            ThemeChange::BoardColours(colours) => self.board_colours = colours,
+            ThemeChange::Reset => self = Self::default(),
         }
-        Choice::new(FONT_SIZE_KEY, font_size_valid).write(store, &font_size)?;
-        board_colours_choice().write(store, &self.board_colours)
+        self
     }
 
-    /// Whether every appearance key is present in `store`.
-    pub fn is_stored(store: &dyn ChoiceStore) -> bool {
-        [MODE_KEY, ACCENT_KEY, FONT_SIZE_KEY, BOARD_COLOURS_KEY]
-            .into_iter()
-            .all(|key| store.read(key).is_some())
+    /// The rows of the settings page that change the appearance.
+    pub fn rows(&self, language: Language) -> Vec<Row<ThemeChange>> {
+        vec![
+            Row::new(
+                "theme",
+                tr!(language, "settings.theme"),
+                tr!(language, "settings.theme.description"),
+                self.mode_choices(language),
+            ),
+            Row::new(
+                "accent",
+                tr!(language, "settings.accent"),
+                tr!(language, "settings.accent.description"),
+                self.accent_choices(language),
+            ),
+            Row::new(
+                "font-size",
+                tr!(language, "settings.font_size"),
+                tr!(language, "settings.font_size.description"),
+                self.font_size_stepper(),
+            ),
+            Row::new(
+                "board-colours",
+                tr!(language, "settings.board_colours"),
+                tr!(language, "settings.board_colours.description"),
+                self.board_choices(language),
+            ),
+        ]
     }
-}
 
-fn mode_id(mode: ThemeMode) -> String {
-    match mode {
-        ThemeMode::System => "system",
-        ThemeMode::Light => "light",
-        ThemeMode::Dark => "dark",
+    fn mode_choices(&self, language: Language) -> Control<ThemeChange> {
+        let choices = [
+            (
+                "system",
+                tr!(language, "settings.theme.system"),
+                ThemeMode::System,
+            ),
+            (
+                "light",
+                tr!(language, "settings.theme.light"),
+                ThemeMode::Light,
+            ),
+            (
+                "dark",
+                tr!(language, "settings.theme.dark"),
+                ThemeMode::Dark,
+            ),
+        ];
+        Control::Choices(Vec::from(choices.map(|(id, label, mode)| Choice {
+            id,
+            label,
+            selected: self.mode == mode,
+            change: ThemeChange::Mode(mode),
+        })))
     }
-    .to_owned()
-}
 
-fn accent_id(accent: Accent) -> String {
-    match accent {
-        Accent::Blue => "blue",
-        Accent::Teal => "teal",
-        Accent::Violet => "violet",
+    fn accent_choices(&self, language: Language) -> Control<ThemeChange> {
+        let choices = [
+            ("blue", tr!(language, "settings.accent.blue"), Accent::Blue),
+            ("teal", tr!(language, "settings.accent.teal"), Accent::Teal),
+            (
+                "violet",
+                tr!(language, "settings.accent.violet"),
+                Accent::Violet,
+            ),
+        ];
+        Control::Choices(Vec::from(choices.map(|(id, label, accent)| Choice {
+            id,
+            label,
+            selected: self.accent == accent,
+            change: ThemeChange::Accent(accent),
+        })))
     }
-    .to_owned()
-}
 
-/// Builds the Appearance section rows owned by the theme module.
-pub fn settings_section(cx: &App) -> Section {
-    let language = Language::current(cx);
-    let theme = Theme::current(cx);
-    let theme_options = vec![
-        OptionChoice::new("system", tr!(language, "settings.theme.system")),
-        OptionChoice::new("light", tr!(language, "settings.theme.light")),
-        OptionChoice::new("dark", tr!(language, "settings.theme.dark")),
-    ];
-    let accent_options = vec![
-        OptionChoice::new("blue", tr!(language, "settings.accent.blue")),
-        OptionChoice::new("teal", tr!(language, "settings.accent.teal")),
-        OptionChoice::new("violet", tr!(language, "settings.accent.violet")),
-    ];
-    let board_options = vec![
-        OptionChoice::new("gray", tr!(language, "settings.board_colours.gray")),
-        OptionChoice::new("sage", tr!(language, "settings.board_colours.sage")),
-        OptionChoice::new("walnut", tr!(language, "settings.board_colours.walnut")),
-        OptionChoice::new("blue", tr!(language, "settings.board_colours.blue")),
-    ];
-    let selected_board = theme.board_colours.id().to_owned();
-    Section::new(
-        "appearance",
-        tr!(language, "settings.section.appearance"),
-        tr!(language, "settings.section.appearance.description"),
-    )
-    .words(&[
-        "appearance", "theme", "mode", "dark", "light", "system", "accent", "colour", "color",
-        "font", "size", "board", "erscheinungsbild", "dunkel", "hell", "akzent", "schrift",
-        "groesse", "größe", "brett", "farben",
-    ])
-    .row(
-        Row::new(
-            "app-theme",
-            tr!(language, "settings.theme"),
-            tr!(language, "settings.theme.description"),
-            Control::Choices {
-                options: theme_options,
-                selected: Some(mode_id(theme.mode)),
-                action: "theme.mode",
-            },
-        )
-        .words(&["dark", "light", "system", "dunkel", "hell"]),
-    )
-    .row(
-        Row::new(
-            "accent",
-            tr!(language, "settings.accent"),
-            tr!(language, "settings.accent.description"),
-            Control::Choices {
-                options: accent_options,
-                selected: Some(accent_id(theme.accent)),
-                action: "theme.accent",
-            },
-        )
-        .words(&["colour", "farbe", "blau", "teal", "violett"]),
-    )
-    .row(
-        Row::new(
-            "font-size",
-            tr!(language, "settings.font_size"),
-            tr!(language, "settings.font_size.description"),
-            Control::Stepper {
-                value: format!("{} px", theme.base_font_size.round() as i32),
-                decrease: "theme.font_size.decrease",
-                increase: "theme.font_size.increase",
-            },
-        )
-        .words(&["font", "text", "size", "schrift", "groesse", "größe"]),
-    )
-    .row(
-        Row::new(
-            "board-colours",
-            tr!(language, "settings.board_colours"),
-            tr!(language, "settings.board_colours.description"),
-            Control::Choices {
-                options: board_options,
-                selected: Some(selected_board),
-                action: "theme.board_colours",
-            },
-        )
-        .words(&["board", "colours", "colors", "brett", "farben"]),
-    )
+    fn board_choices(&self, language: Language) -> Control<ThemeChange> {
+        let choices = [
+            (
+                "gray",
+                tr!(language, "settings.board_colours.gray"),
+                BoardColours::Gray,
+            ),
+            (
+                "sage",
+                tr!(language, "settings.board_colours.sage"),
+                BoardColours::Sage,
+            ),
+            (
+                "walnut",
+                tr!(language, "settings.board_colours.walnut"),
+                BoardColours::Walnut,
+            ),
+            (
+                "blue",
+                tr!(language, "settings.board_colours.blue"),
+                BoardColours::Blue,
+            ),
+        ];
+        Control::Choices(Vec::from(choices.map(|(id, label, colours)| Choice {
+            id,
+            label,
+            selected: self.board_colours == colours,
+            change: ThemeChange::BoardColours(colours),
+        })))
+    }
+
+    fn font_size_stepper(&self) -> Control<ThemeChange> {
+        let size = self.base_font_size;
+        let step = |next: f32| {
+            (MIN_FONT_SIZE..=MAX_FONT_SIZE)
+                .contains(&next)
+                .then_some(ThemeChange::FontSize(next))
+        };
+        Control::Stepper {
+            value: format!("{size:.0} px"),
+            decrease: step(size - 1.0),
+            increase: step(size + 1.0),
+        }
+    }
 }

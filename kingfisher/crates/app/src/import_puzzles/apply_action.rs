@@ -20,7 +20,20 @@ impl ImportPuzzlesFlow {
                 self.cancel();
                 Vec::new()
             }
+            ImportAction::Reset => self.apply_reset(),
         }
+    }
+
+    fn apply_reset(&mut self) -> Vec<ImportEffect> {
+        self.slot.cancel();
+        self.active_job = None;
+        self.source = None;
+        self.target = None;
+        self.phase = ImportTabPhase::Idle;
+        self.progress = ImportProgress::default();
+        self.invalid_lines = Arc::new(Vec::new());
+        self.invalid_line_total = 0;
+        Vec::new()
     }
 
     fn apply_start(&mut self, request: super::ImportRequest) -> Vec<ImportEffect> {

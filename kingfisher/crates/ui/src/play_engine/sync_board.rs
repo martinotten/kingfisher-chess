@@ -6,7 +6,7 @@ use shakmaty::Color;
 use shakmaty::uci::UciMove;
 
 use super::PlayEngineView;
-use crate::draw_board::{Arrow, BoardDisplay, Circle, Orientation, ShapeColor};
+use crate::draw_board::{Arrow, Circle, Orientation, ShapeColor};
 use crate::enter_move::BoardState;
 
 impl PlayEngineView {
@@ -17,7 +17,7 @@ impl PlayEngineView {
         let PlayScreen::Game(game) = &snapshot.screen else {
             return;
         };
-        let state = board_state(game, self.board_side, BoardDisplay::current(cx).coordinates);
+        let state = board_state(game, self.board_side);
         if self.board_state.as_ref() == Some(&state) {
             return;
         }
@@ -42,11 +42,7 @@ impl PlayEngineView {
     }
 }
 
-fn board_state(
-    game: &GameSnapshot,
-    side: f32,
-    coordinates: crate::draw_board::Coordinates,
-) -> BoardState {
+fn board_state(game: &GameSnapshot, side: f32) -> BoardState {
     let read_only = match &game.state {
         GameState::SettingUp | GameState::Over(_) => true,
         GameState::EngineThinking {
@@ -74,7 +70,6 @@ fn board_state(
         last_move: game.last_move,
         orientation,
         side,
-        coordinates,
         premove_allowed: game.premove_allowed,
         circles,
         arrows,

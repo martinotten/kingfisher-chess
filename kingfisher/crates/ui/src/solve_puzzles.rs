@@ -46,6 +46,7 @@ pub(crate) fn shortcut_commands(language: Language, cx: &App) -> Vec<Command> {
 }
 pub use self::connect_puzzles::{PuzzleAccess, PuzzleUpdate, SolvePuzzlesEvent};
 pub use self::schedule_timers::OPPONENT_ANIMATION_MS;
+pub(crate) use self::translate_problems::solve_problem;
 
 type EventHandler = Rc<dyn Fn(SolvePuzzlesEvent, &mut App)>;
 
@@ -208,8 +209,8 @@ impl SolvePuzzlesView {
 
     #[cfg(test)]
     pub(super) fn clock_text(&self, cx: &App) -> String {
-        let _ = cx;
-        self.clock.read(cx).text()
+        let language = Language::current(cx);
+        self.clock.read(cx).text(language)
     }
 
     fn sync_filter_fields(&mut self, cx: &mut Context<Self>) {
@@ -245,11 +246,7 @@ impl SolvePuzzlesView {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
-        let state = describe_board_state::board_state(
-            snapshot,
-            self.board_side,
-            crate::draw_board::BoardDisplay::current(cx).coordinates,
-        );
+        let state = describe_board_state::board_state(snapshot, self.board_side);
         self.board
             .update(cx, |board, cx| board.set_state(state, cx));
     }

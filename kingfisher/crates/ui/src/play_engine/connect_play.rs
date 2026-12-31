@@ -10,8 +10,6 @@ pub use kingfisher_app::play_engine::PlayAction;
 /// Events the play view reports to its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlayEvent {
-    /// Open the finished game for analysis.
-    OpenAnalysis,
     /// The user asked to install an engine.
     InstallEngine,
     /// A move appeared in the move list.

@@ -41,6 +41,7 @@ mod describe_tab_actions;
 mod edit_move_tree;
 mod edit_setup;
 mod error;
+mod format_date;
 mod locate_failure_field;
 mod play_draw;
 mod play_game;
@@ -79,8 +80,11 @@ pub use describe_snapshot::{
     EngineChoice, GameSnapshot, MoveSnapshot, PlayScreen, PlaySessionId, PlaySnapshot,
     PlayerSnapshot, SetupView, StartFailure, StartFailureReason, StartFailureReason as StartReason,
 };
-pub use describe_tab_actions::{PlayAction, PlayEffects, PlayFinished, PlayStart, StartedGame};
+pub use describe_tab_actions::{
+    PlayAction, PlayClosing, PlayEffects, PlayFinished, PlayStart, StartedGame,
+};
 pub use error::{BookEntryProblem, BookError, PlayError, SetupError, SetupField, SetupProblem};
+pub use format_date::format_date;
 pub use play_game::{PlayDeps, PlayGame};
 pub use port::OpeningBookFiles;
 pub use remember_settings::{

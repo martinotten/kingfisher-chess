@@ -115,9 +115,14 @@ impl Workspace {
 
     pub(super) fn on_drop(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
         let filtered = filter_dropped(paths.0.iter().cloned());
-        if !filtered.is_empty() {
-            self.open_paths(filtered, cx);
+        if filtered.is_empty() {
+            return;
         }
+        if self.pages.page() == super::Page::Databases {
+            self.import_dropped(filtered, cx);
+            return;
+        }
+        self.open_paths(filtered, cx);
     }
 
     pub(super) fn open_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {

@@ -2,7 +2,7 @@
 
 use super::SoundChoice;
 use super::port::{PlayRequest, SoundPlayer};
-use super::store_settings::{SoundCollection, SoundSettings};
+use super::store_settings::{SoundCollection, SoundSettings, Volume};
 use crate::remember_choice::{ChoiceStore, StoreError};
 
 /// Owns sound settings and plays decided sounds when sound is enabled.
@@ -39,7 +39,7 @@ impl PlaySound {
     }
 
     /// Sets and clamps the volume.
-    pub fn set_volume(&mut self, volume: f32) {
+    pub fn set_volume(&mut self, volume: Volume) {
         self.settings.set_volume(volume);
     }
 

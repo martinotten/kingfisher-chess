@@ -9,6 +9,7 @@ pub(super) enum ActiveKind {
     Start,
     Game(TabId),
     Pending(TabId),
+    Activity(TabId),
     Missing,
 }
 
@@ -20,6 +21,7 @@ pub(super) fn active_kind(tabs: &Tabs) -> ActiveKind {
         TabContent::Start => ActiveKind::Start,
         TabContent::Game(_) => ActiveKind::Game(tab.id()),
         TabContent::Pending(_) => ActiveKind::Pending(tab.id()),
+        TabContent::Activity(_) => ActiveKind::Activity(tab.id()),
     }
 }
 
@@ -27,6 +29,6 @@ pub(super) fn tab_issue(tab: &Tab) -> Option<TabIssue> {
     match tab.content() {
         TabContent::Game(game) => game.file_issue().cloned(),
         TabContent::Pending(PendingGame { issue, .. }) => issue.clone(),
-        TabContent::Start => None,
+        TabContent::Start | TabContent::Activity(_) => None,
     }
 }

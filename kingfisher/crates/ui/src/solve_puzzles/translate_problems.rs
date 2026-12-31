@@ -2,14 +2,10 @@
 
 use kingfisher_app::solve_puzzles::SolvePuzzlesError;
 
+use crate::report_problem::Problem;
 use crate::translate_text::{Language, tr, tr_args};
 
-pub(crate) struct PuzzleProblem {
-    pub(crate) message: String,
-    pub(crate) action: &'static str,
-}
-
-pub(crate) fn solve_problem(language: Language, error: &SolvePuzzlesError) -> PuzzleProblem {
+pub(crate) fn solve_problem(language: Language, error: &SolvePuzzlesError) -> Problem {
     if let Some(problem) = path_problem(language, error) {
         return problem;
     }
@@ -19,7 +15,7 @@ pub(crate) fn solve_problem(language: Language, error: &SolvePuzzlesError) -> Pu
     move_problem(language, error)
 }
 
-fn path_problem(language: Language, error: &SolvePuzzlesError) -> Option<PuzzleProblem> {
+fn path_problem(language: Language, error: &SolvePuzzlesError) -> Option<Problem> {
     let (message, action) = match error {
         SolvePuzzlesError::DatabaseNotFound(path) => (
             tr_args!(language, "solve.error.database_missing", "path" => path.display().to_string()),
@@ -51,10 +47,10 @@ fn path_problem(language: Language, error: &SolvePuzzlesError) -> Option<PuzzleP
         ),
         _ => return None,
     };
-    Some(PuzzleProblem { message, action })
+    Some(Problem { message, action })
 }
 
-fn state_problem(language: Language, error: &SolvePuzzlesError) -> Option<PuzzleProblem> {
+fn state_problem(language: Language, error: &SolvePuzzlesError) -> Option<Problem> {
     let (message, action) = match error {
         SolvePuzzlesError::NoDatabase => (
             tr!(language, "solve.error.no_database").to_owned(),
@@ -82,10 +78,10 @@ fn state_problem(language: Language, error: &SolvePuzzlesError) -> Option<Puzzle
         ),
         _ => return None,
     };
-    Some(PuzzleProblem { message, action })
+    Some(Problem { message, action })
 }
 
-fn move_problem(language: Language, error: &SolvePuzzlesError) -> PuzzleProblem {
+fn move_problem(language: Language, error: &SolvePuzzlesError) -> Problem {
     let (message, action) = match error {
         SolvePuzzlesError::IllegalMove => (
             tr!(language, "solve.error.illegal_move").to_owned(),
@@ -108,5 +104,5 @@ fn move_problem(language: Language, error: &SolvePuzzlesError) -> PuzzleProblem 
             tr!(language, "solve.action.retry"),
         ),
     };
-    PuzzleProblem { message, action }
+    Problem { message, action }
 }

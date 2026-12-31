@@ -3,6 +3,7 @@
 mod build_commands;
 mod build_inputs;
 mod build_move_rows;
+mod build_opening;
 mod compute_layout;
 mod connect_play;
 mod press_keys;
@@ -12,7 +13,6 @@ mod render_clock_view;
 mod render_field_feedback;
 mod render_game;
 mod render_moves;
-mod render_opening;
 mod render_panel;
 mod render_resign;
 mod render_setup;
@@ -21,9 +21,9 @@ mod render_setup_sections_book;
 mod render_side_form;
 mod render_side_labels;
 mod render_starting;
+mod report_sounds;
 mod resolve_actions;
 mod schedule_clock;
-mod search_opening;
 mod sync_board;
 mod translate_errors;
 mod translate_results;
@@ -39,7 +39,7 @@ use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, ListAlignment,
     ListState, Pixels, Render, Stateful, Task, Window, div, prelude::*, px,
 };
-use kingfisher_app::play_engine::{ClockFace, GameState, PlayError, PlayScreen, PlaySnapshot};
+use kingfisher_app::play_engine::{ClockFace, PlayError, PlayScreen, PlaySnapshot};
 use shakmaty::Color;
 
 use self::build_commands::{
@@ -51,6 +51,7 @@ use self::render_clock_view::PlayClockView;
 use self::resolve_actions::request_intent;
 use crate::apply_theme::EmptyState;
 use crate::enter_move::EnterMoveView;
+use crate::search_opening::OpeningSearchView;
 use crate::translate_text::{Language, tr};
 
 pub use self::build_commands::{Command as PlayCommand, CommandId as PlayCommandId};
@@ -77,9 +78,10 @@ pub struct PlayEngineView {
     board_side: f32,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     inputs: SetupInputs,
-    opening: search_opening::OpeningSearch,
+    opening: Entity<OpeningSearchView>,
     show_start_summary: bool,
     dialog: Option<ConfirmDialog>,
+    confirm_focus: FocusHandle,
     confirm_cancel_focus: FocusHandle,
     confirm_ok_focus: FocusHandle,
     view_focus: FocusHandle,
@@ -130,7 +132,7 @@ impl PlayEngineView {
         let white_clock = cx.new(|cx| PlayClockView::new(Color::White, None, cx));
         let black_clock = cx.new(|cx| PlayClockView::new(Color::Black, None, cx));
         let inputs = build_inputs(cx, &weak);
-        let opening = search_opening::OpeningSearch::new(cx, &weak);
+        let opening = build_opening::build_opening(cx);
         let mut view = Self {
             access,
             snapshot: None,
@@ -144,6 +146,7 @@ impl PlayEngineView {
             opening,
             show_start_summary: false,
             dialog: None,
+            confirm_focus: cx.focus_handle(),
             confirm_cancel_focus: cx.focus_handle().tab_stop(true).tab_index(0),
             confirm_ok_focus: cx.focus_handle().tab_stop(true).tab_index(0),
             view_focus: cx.focus_handle(),
@@ -196,7 +199,7 @@ impl PlayEngineView {
 
     pub(super) fn install_snapshot(&mut self, next: &PlaySnapshot, cx: &mut Context<Self>) {
         let entering = self.is_new_game(next);
-        let sound_events = sound_events(self.snapshot.as_ref(), next);
+        let sound_events = report_sounds::sound_events(self.snapshot.as_ref(), next);
         self.snapshot = Some(next.clone());
         match &next.screen {
             PlayScreen::Setup(setup) => self.install_setup(&setup.form, cx),
@@ -279,7 +282,7 @@ impl PlayEngineView {
         }
         self.list_len = row_count;
         if let Some(last) = row_count.checked_sub(1) {
-            self.list_state.scroll_to_reveal_item(last);
+            crate::navigate_rows::reveal_row(&self.list_state, last, px(28.0));
         }
     }
 
@@ -341,44 +344,6 @@ impl PlayEngineView {
                 .render(cx),
             )
     }
-}
-
-fn game_of(snapshot: &PlaySnapshot) -> Option<&kingfisher_app::play_engine::GameSnapshot> {
-    match &snapshot.screen {
-        PlayScreen::Game(game) => Some(game),
-        PlayScreen::Setup(_) | PlayScreen::Starting => None,
-    }
-}
-
-fn sound_events(previous: Option<&PlaySnapshot>, next: &PlaySnapshot) -> Vec<PlayEvent> {
-    let mut events = Vec::new();
-    let Some(next_game) = game_of(next) else {
-        return events;
-    };
-    let Some(previous) = previous else {
-        return events;
-    };
-    let previous_game = game_of(previous);
-    if !matches!(previous.screen, PlayScreen::Game(_)) || previous.session != next.session {
-        events.push(PlayEvent::GameStarted);
-        return events;
-    }
-    let Some(previous_game) = previous_game else {
-        return events;
-    };
-    if previous_game.moves.len() < next_game.moves.len() {
-        for added in next_game.moves.iter().skip(previous_game.moves.len()) {
-            events.push(PlayEvent::MovePlayed {
-                san: added.san.clone(),
-            });
-        }
-    }
-    if matches!(next_game.state, GameState::Over(_))
-        && !matches!(previous_game.state, GameState::Over(_))
-    {
-        events.push(PlayEvent::GameEnded);
-    }
-    events
 }
 
 impl Focusable for PlayEngineView {

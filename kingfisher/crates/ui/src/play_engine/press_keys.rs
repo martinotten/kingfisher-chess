@@ -30,7 +30,10 @@ impl PlayEngineView {
             }
             return;
         }
-        if self.handle_opening_key(event, window, cx) {
+        if self
+            .opening
+            .update(cx, |opening, cx| opening.handle_key(event, window, cx))
+        {
             return;
         }
         let in_game = self

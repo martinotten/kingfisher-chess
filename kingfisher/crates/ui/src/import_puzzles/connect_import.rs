@@ -14,6 +14,8 @@ pub enum ImportPuzzlesEvent {
     ChooseSource,
     /// Choose the database file to create.
     ChooseTarget,
+    /// Open the newly imported database in the puzzle solving flow.
+    SolvePuzzles,
 }
 
 /// Closure that reads the import tab snapshot.

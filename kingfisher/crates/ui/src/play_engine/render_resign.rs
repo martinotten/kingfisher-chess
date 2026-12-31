@@ -5,7 +5,7 @@ use kingfisher_app::play_engine::PlayAction;
 
 use super::ConfirmDialog;
 use super::PlayEngineView;
-use crate::apply_theme::{Button, ButtonKind, Theme};
+use crate::apply_theme::{Button, ButtonKind, Theme, move_focus_inside};
 use crate::translate_text::{Language, tr};
 
 #[derive(Clone, Copy)]
@@ -112,6 +112,10 @@ impl PlayEngineView {
             .debug_selector(move || dialog_id)
             .role(Role::Dialog)
             .aria_label(texts.title)
+            .track_focus(&self.confirm_focus)
+            .on_key_down(cx.listener(|view, event, window, cx| {
+                move_focus_inside(&view.confirm_focus, event, window, cx);
+            }))
             .flex()
             .flex_col()
             .gap(px(theme.spacing.md))

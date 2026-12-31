@@ -109,6 +109,12 @@ impl TextInputView {
         window.focus(&self.focus_handle, cx);
     }
 
+    /// Replaces the accessible label and uses it as the placeholder too.
+    pub fn set_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.aria_label = label.into();
+        self.set_placeholder(self.aria_label.clone(), cx);
+    }
+
     /// Replaces the placeholder text.
     pub fn set_placeholder(
         &mut self,

@@ -1,13 +1,13 @@
 //! Confirmation and option-edit dialogs of the Engines page.
 
-use gpui::{Context, Role, Stateful, div, prelude::*, px};
+use gpui::{Context, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px};
 
 use super::view_state::EnginePaint;
 use super::{EditTarget, InstallEngineView};
-use crate::apply_theme::{Button, ButtonKind};
+use crate::apply_theme::{Button, ButtonKind, move_focus_inside};
 use crate::translate_text::{tr, tr_args};
 
-fn panel(title: String, paint: EnginePaint) -> Stateful<gpui::Div> {
+fn title_panel(title: String, paint: EnginePaint) -> Stateful<gpui::Div> {
     let theme = paint.theme;
     div()
         .id("engines-dialog")
@@ -53,6 +53,28 @@ fn overlay(panel: Stateful<gpui::Div>, paint: EnginePaint) -> Stateful<gpui::Div
 }
 
 impl InstallEngineView {
+    fn panel(
+        &self,
+        title: String,
+        paint: EnginePaint,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        title_panel(title, paint)
+            .track_focus(&self.dialog_focus)
+            .on_key_down(cx.listener(Self::on_dialog_key))
+    }
+
+    fn on_dialog_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "escape" {
+            window.prevent_default();
+            cx.stop_propagation();
+            self.close_remove(cx);
+            self.close_edit(cx);
+        } else {
+            move_focus_inside(&self.dialog_focus, event, window, cx);
+        }
+    }
+
     fn remove_row(&self) -> Option<&super::EngineRow> {
         let id = self.remove_target.as_ref()?;
         self.state.engines.iter().find(|row| row.engine.id() == id)
@@ -69,14 +91,9 @@ impl InstallEngineView {
             .is_some_and(|row| row.engine.managed_folder().is_some())
     }
 
-    fn render_remove_dialog(
-        &self,
-        paint: EnginePaint,
-        cx: &mut Context<Self>,
-    ) -> Stateful<gpui::Div> {
-        let title = tr!(paint.language, "engines.remove.title").to_owned();
+    fn remove_question(&self, paint: EnginePaint) -> String {
         let name = self.remove_name();
-        let question = if self.remove_managed() {
+        if self.remove_managed() {
             tr_args!(
                 paint.language,
                 "engines.remove.question.managed",
@@ -88,12 +105,22 @@ impl InstallEngineView {
                 "engines.remove.question.external",
                 "name" => name
             )
-        };
+        }
+    }
+
+    fn render_remove_dialog(
+        &self,
+        paint: EnginePaint,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let title = tr!(paint.language, "engines.remove.title").to_owned();
+        let question = self.remove_question(paint);
         let cancel = Button::new(
             "engine-remove-cancel",
             tr!(paint.language, "common.cancel"),
             ButtonKind::Secondary,
         )
+        .track_focus(self.keep_focus.clone())
         .on_click(cx.listener(|view, _, _, cx| view.close_remove(cx)))
         .render(cx);
         let confirm = Button::new(
@@ -103,7 +130,8 @@ impl InstallEngineView {
         )
         .on_click(cx.listener(|view, _, _, cx| view.confirm_remove(cx)))
         .render(cx);
-        let body = panel(title, paint)
+        let body = self
+            .panel(title, paint, cx)
             .child(
                 div()
                     .id("engine-remove-question")
@@ -157,7 +185,8 @@ impl InstallEngineView {
         )
         .on_click(cx.listener(|view, _, _, cx| view.submit_edit(cx)))
         .render(cx);
-        let body = panel(title, paint)
+        let body = self
+            .panel(title, paint, cx)
             .child(
                 div()
                     .id("engine-edit-field")

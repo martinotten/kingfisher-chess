@@ -1,11 +1,20 @@
 //! Ports and runtime handles the workspace needs from the desktop layer.
 
 use kingfisher_app::allow_network::NetworkPermission;
+use kingfisher_app::browse_databases::DatabaseCatalogPort;
 use kingfisher_app::browse_files::{BrowseError, FileShelf};
+use kingfisher_app::create_database::CreateDatabasePort;
+use kingfisher_app::explore_position::ExplorePositionPort;
+use kingfisher_app::export_games::{ExportGamesPort, ExportTargetPort};
+use kingfisher_app::find_games::FindGamesPort;
+use kingfisher_app::import_games::ImportGamesPort;
+use kingfisher_app::import_puzzles::{
+    ImportPuzzlesError, ImportPuzzlesFlow, ImportPuzzlesPort, ImportRequest, ImportUpdate,
+};
 use kingfisher_app::install_engine::{
     DownloadedEngine, EngineEntry, EngineError as CatalogueError, EngineTarget,
 };
-use kingfisher_app::run_engine::EngineId;
+use kingfisher_app::solve_puzzles::{PuzzleDatabasePort, PuzzleSessionPort};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,10 +25,11 @@ use kingfisher_app::analyse_position::{
     AnalyseError, Analysis, AnalysisSnapshot, EngineConfig, PositionPath,
 };
 use kingfisher_app::open_game::{GameFileReader, OpenGameError};
+use kingfisher_app::play_engine::{GameSetup, PlayError, PlayGame, PlayTab, StartedGame};
 use kingfisher_app::play_sound::port::SoundPlayer;
 use kingfisher_app::remember_choice::ChoiceStore;
 use kingfisher_app::restore_session::SessionFilePort;
-use kingfisher_app::run_engine::{EngineBinary, EngineDescription, EngineError};
+use kingfisher_app::run_engine::{EngineBinary, EngineDescription, EngineError, EngineId};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::{SaveFilePort, SaveService};
 
@@ -243,6 +253,67 @@ pub struct AnalysisPorts {
     pub start: Arc<dyn StartAnalysis>,
 }
 
+/// One request to start a play game on the runtime the desktop layer owns.
+pub struct PlayRequest {
+    /// Validated setup of the new game.
+    pub setup: GameSetup,
+    /// Cancellation for the start job.
+    pub cancel: Cancel,
+}
+
+/// Starts, closes and drains play games without exposing Tokio to the UI.
+pub trait PlayRuntime: Send + Sync {
+    /// Starts a game and returns its background event stream.
+    fn start(&self, request: PlayRequest) -> BoxFuture<'static, Result<StartedGame, PlayError>>;
+
+    /// Stops the start job and engine processes of a play tab.
+    fn close(&self, tab: PlayTab) -> BoxFuture<'static, ()>;
+
+    /// Stops the engine processes of a started game.
+    fn close_game(&self, game: PlayGame) -> BoxFuture<'static, ()>;
+}
+
+/// Ports used by the play engine activity.
+pub struct PlayPorts {
+    /// Runs play games on the desktop runtime.
+    pub runtime: Arc<dyn PlayRuntime>,
+    /// Returns today's date for PGN tags as `YYYY.MM.DD`.
+    pub today: Arc<dyn Fn() -> String + Send + Sync>,
+}
+
+/// A stream of updates from one running puzzle import job.
+pub trait ImportUpdates: Send {
+    /// Waits for the next update, or returns `None` when the job ended.
+    fn next(&mut self) -> BoxFuture<'_, Option<ImportUpdate>>;
+}
+
+/// Starts puzzle imports on the runtime the desktop layer owns.
+pub trait PuzzleRuntime: Send + Sync {
+    /// Starts the import job announced by an effect and returns its updates.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the job number is stale or the request is invalid.
+    fn begin_import(
+        &self,
+        flow: &mut ImportPuzzlesFlow,
+        job: u64,
+        request: ImportRequest,
+    ) -> Result<Box<dyn ImportUpdates>, ImportPuzzlesError>;
+}
+
+/// Ports used by the puzzle solving and import activity.
+pub struct PuzzlePorts {
+    /// Opens and deletes puzzle databases.
+    pub databases: Arc<dyn PuzzleDatabasePort>,
+    /// Reads and writes one session file per database.
+    pub sessions: Arc<dyn PuzzleSessionPort>,
+    /// Imports puzzle CSV lists into new databases.
+    pub importer: Arc<dyn ImportPuzzlesPort>,
+    /// Runs puzzle imports on the desktop runtime.
+    pub runtime: Arc<dyn PuzzleRuntime>,
+}
+
 /// Ports used by the Engines page and catalogue downloads.
 pub struct EnginePorts {
     /// Checks candidate engine binaries and reports their options.
@@ -265,10 +336,24 @@ pub struct FilePorts {
     pub root: PathBuf,
 }
 
-/// Ports used by sound playback.
-pub struct SoundPorts {
-    /// Plays decided sounds off the UI thread.
-    pub player: Arc<dyn SoundPlayer>,
+/// Ports used by the databases pages and explorer.
+pub struct DatabasePorts {
+    /// Lists, inspects, renames and trashes database files.
+    pub catalog: Arc<dyn DatabaseCatalogPort>,
+    /// Creates empty database files.
+    pub create: Arc<dyn CreateDatabasePort>,
+    /// Imports PGN sources into a database.
+    pub import: Arc<dyn ImportGamesPort>,
+    /// Streams database games as PGN.
+    pub export: Arc<dyn ExportGamesPort>,
+    /// Atomically writes exported PGN files.
+    pub export_target: Arc<dyn ExportTargetPort>,
+    /// Searches, lists and loads games from databases.
+    pub find: Arc<dyn FindGamesPort>,
+    /// Explores moves after a position in a database.
+    pub explore: Arc<dyn ExplorePositionPort>,
+    /// Folder that contains the managed database files.
+    pub folder: PathBuf,
 }
 
 /// Ports and startup data shared by all routes.
@@ -293,12 +378,18 @@ pub struct Services {
     pub analysis: AnalysisPorts,
     /// Engine list and catalogue ports.
     pub engines: EnginePorts,
+    /// Play engine ports.
+    pub play: PlayPorts,
+    /// Puzzle solving and import ports.
+    pub puzzles: PuzzlePorts,
     /// Files page ports.
     pub files: FilePorts,
+    /// Database pages and explorer ports.
+    pub databases: DatabasePorts,
     /// Shared workspace runtime and startup data.
     pub workspace: WorkspacePorts,
-    /// Sound playback port.
-    pub sound: SoundPorts,
+    /// Plays sounds off the UI thread.
+    pub sound: Arc<dyn SoundPlayer>,
 }
 
 impl Services {

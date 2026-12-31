@@ -5,6 +5,7 @@
 
 mod build_palette;
 mod compute_contrast;
+mod move_focus;
 mod render_button;
 mod render_control;
 mod render_dialog;
@@ -16,11 +17,12 @@ mod render_progress_bar;
 mod render_select;
 mod render_tab_strip_item;
 mod render_toggle;
-mod store_settings;
 mod render_tooltip;
+mod store_settings;
 
 pub use build_palette::{Palette, palette_for, palette_with_board};
 pub use compute_contrast::{contrast_ratio, relative_luminance};
+pub use move_focus::{move_focus, move_focus_inside};
 pub use render_button::{Button, ButtonKind, button, icon_button};
 pub use render_control::MIN_HIT_SIZE;
 pub use render_dialog::Dialog;
@@ -32,13 +34,10 @@ pub use render_progress_bar::progress_bar;
 pub use render_select::{Select, SelectOption};
 pub use render_tab_strip_item::{TabStripItem, tab_strip_item};
 pub use render_toggle::{Checkbox, checkbox};
-pub use store_settings::{
-    ACCENT_KEY, BOARD_COLOURS_KEY, FONT_SIZE_KEY, MODE_KEY, settings_section,
-};
 pub(crate) use render_tooltip::TextTooltip;
-pub use render_tooltip::Tooltip;
+pub use store_settings::{ACCENT_KEY, BOARD_COLOURS_KEY, FONT_SIZE_KEY, MODE_KEY, ThemeChange};
 
-use gpui::{App, Global, StyleRefinement, Styled};
+use gpui::{App, BoxShadow, Global, StyleRefinement, Styled, px};
 use serde::{Deserialize, Serialize};
 
 /// The appearance mode chosen by the user.
@@ -92,19 +91,6 @@ pub enum BoardColours {
 }
 
 impl BoardColours {
-    /// All schemes in display order.
-    pub const ALL: [Self; 4] = [Self::Gray, Self::Sage, Self::Walnut, Self::Blue];
-
-    /// Stable identifier stored in settings.
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Gray => "gray",
-            Self::Sage => "sage",
-            Self::Walnut => "walnut",
-            Self::Blue => "blue",
-        }
-    }
-
     /// Colour pair for each scheme.
     pub(crate) fn colors(self) -> (u32, u32) {
         match self {
@@ -122,14 +108,6 @@ pub const MIN_FONT_SIZE: f32 = 10.0;
 pub const MAX_FONT_SIZE: f32 = 24.0;
 /// The default base font size in pixels.
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
-
-/// An invalid appearance setting.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum ThemeError {
-    /// The base font size is outside [`MIN_FONT_SIZE`]..=[`MAX_FONT_SIZE`].
-    #[error("font size out of range")]
-    FontSizeOutOfRange,
-}
 
 /// The appearance settings chosen by the user.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -154,30 +132,6 @@ impl Default for ThemeSettings {
             board_colours: BoardColours::Walnut,
         }
     }
-}
-
-impl ThemeSettings {
-    /// Creates validated settings.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ThemeError::FontSizeOutOfRange`] when the size is outside the allowed range.
-    pub fn try_new(
-        mode: ThemeMode,
-        accent: Accent,
-        base_font_size: f32,
-    ) -> Result<Self, ThemeError> {
-        if (MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(&base_font_size) {
-            return Ok(Self {
-                mode,
-                accent,
-                base_font_size,
-                ..Self::default()
-            });
-        }
-        Err(ThemeError::FontSizeOutOfRange)
-    }
-
 }
 
 /// Spacing scale in pixels.
@@ -321,11 +275,19 @@ pub fn apply_theme(cx: &mut App, settings: ThemeSettings, system_dark: bool) {
     cx.set_global(Theme::from_settings(settings, system_dark));
 }
 
-/// Applies the shared focus ring to a style as a border that never fills.
+/// Width of the focus ring in pixels.
+const FOCUS_RING_WIDTH: f32 = 2.0;
+
+/// Draws the shared focus ring inside the element.
+///
+/// The ring takes no room. A wider border would move the neighbours while the
+/// mouse button is down, and the click would then miss its target.
 pub(crate) fn apply_focus(style: StyleRefinement, theme: &Theme) -> StyleRefinement {
-    let mut styled = style.border_2();
-    styled.border_color = Some(theme.palette.focus_ring.into());
-    styled
+    let ring = theme.palette.focus_ring;
+    let shadow = BoxShadow::new(px(0.0), px(0.0), ring.into())
+        .spread_radius(px(FOCUS_RING_WIDTH))
+        .inset();
+    style.border_color(ring).shadow(vec![shadow])
 }
 
 #[cfg(test)]

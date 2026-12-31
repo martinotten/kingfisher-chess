@@ -19,8 +19,8 @@ pub(crate) mod lock_database;
 mod tests;
 
 pub use error::OpenError;
-pub(crate) use open_connections::open_read_only_for_search;
 pub use open_connections::{
     Database, NewerFormat, OpenOutcome, open_database, position_index_boundary,
 };
+pub(crate) use open_connections::{ReadOnlyLease, is_database_in_use, open_read_only_for_search};
 pub use store_schema::CURRENT_FORMAT_VERSION;

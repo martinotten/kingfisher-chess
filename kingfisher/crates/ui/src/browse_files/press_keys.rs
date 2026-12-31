@@ -1,6 +1,6 @@
 //! Keyboard navigation and dialog shortcuts of the Files page.
 
-use gpui::{Context, Focusable, KeyDownEvent, Window};
+use gpui::{Context, KeyDownEvent, Window};
 
 use super::{BrowseFilesView, FilesDialog};
 
@@ -17,22 +17,10 @@ impl BrowseFilesView {
                 window.prevent_default();
                 cx.stop_propagation();
                 self.close_dialog(cx);
-            } else if key == "enter" && matches!(self.dialog, Some(FilesDialog::Remove { .. })) {
-                window.prevent_default();
-                cx.stop_propagation();
-                self.confirm_dialog(cx);
             }
             return;
         }
-        if self
-            .search
-            .read(cx)
-            .focus_handle(cx)
-            .contains_focused(window, cx)
-        {
-            return;
-        }
-        if self.handle_tree_key(event, window, cx) {
+        if self.focus_handle.is_focused(window) && self.handle_tree_key(event, window, cx) {
             window.prevent_default();
             cx.stop_propagation();
         }
@@ -104,7 +92,7 @@ impl BrowseFilesView {
             return;
         };
         let path = row.path.clone();
-        self.list_state.scroll_to_reveal_item(position);
+        crate::navigate_rows::reveal_row(&self.list_state, position, gpui::px(super::ROW_HEIGHT));
         self.browser.select(&path);
         self.rebuild_visible(cx);
     }

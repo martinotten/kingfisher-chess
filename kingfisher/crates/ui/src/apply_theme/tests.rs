@@ -1,3 +1,4 @@
+use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore, StoreError};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -9,7 +10,6 @@ use gpui::{
 use super::render_button::Button;
 use super::render_select::SelectOption;
 use super::*;
-use kingfisher_app::remember_choice::ChoiceStore;
 
 fn assert_contrast(fg: gpui::Rgba, bg: gpui::Rgba, minimum: f32, label: &str) {
     let ratio = contrast_ratio(fg, bg);
@@ -17,36 +17,6 @@ fn assert_contrast(fg: gpui::Rgba, bg: gpui::Rgba, minimum: f32, label: &str) {
         ratio >= minimum,
         "{label}: contrast {ratio:.2} below {minimum}"
     );
-}
-
-#[test]
-fn settings_validate_the_base_font_size() {
-    assert_eq!(
-        ThemeSettings::try_new(ThemeMode::Light, Accent::Teal, MIN_FONT_SIZE),
-        Ok(ThemeSettings {
-            mode: ThemeMode::Light,
-            accent: Accent::Teal,
-            base_font_size: MIN_FONT_SIZE,
-            board_colours: BoardColours::Walnut,
-        })
-    );
-    assert!(ThemeSettings::try_new(ThemeMode::Dark, Accent::Blue, MAX_FONT_SIZE).is_ok());
-    assert_eq!(
-        ThemeSettings::try_new(ThemeMode::Dark, Accent::Blue, MIN_FONT_SIZE - 0.1),
-        Err(ThemeError::FontSizeOutOfRange)
-    );
-    assert_eq!(
-        ThemeSettings::try_new(ThemeMode::Dark, Accent::Blue, MAX_FONT_SIZE + 0.1),
-        Err(ThemeError::FontSizeOutOfRange)
-    );
-    assert_eq!(
-        ThemeError::FontSizeOutOfRange.to_string(),
-        "font size out of range"
-    );
-    let defaults = ThemeSettings::default();
-    assert_eq!(defaults.mode, ThemeMode::System);
-    assert_eq!(defaults.accent, Accent::Blue);
-    assert_eq!(defaults.base_font_size, DEFAULT_FONT_SIZE);
 }
 
 fn resolve(mode: ThemeMode, system_dark: bool) -> Theme {
@@ -995,51 +965,6 @@ async fn dialog_has_role_closes_on_escape_and_close_button(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-async fn tooltip_reveals_its_text_on_hover(cx: &mut TestAppContext) {
-    install_theme(cx);
-    struct TipView {
-        tooltip: Entity<Tooltip>,
-    }
-    impl Render for TipView {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div().id("tip-root").size_full().child(self.tooltip.clone())
-        }
-    }
-    let (view, visual) = cx.add_window_view(|_, cx| {
-        let tooltip = cx.new(|cx| {
-            Tooltip::new(cx, "tip", "Helpful hint").child(|_, cx| {
-                Button::new("tip-button", "Hover me", ButtonKind::Secondary)
-                    .render(cx)
-                    .into_any_element()
-            })
-        });
-        TipView { tooltip }
-    });
-    visual.update(|window, cx| {
-        window.simulate_mouse_move(gpui::point(gpui::px(1000.0), gpui::px(1000.0)), cx)
-    });
-    draw(visual);
-    assert!(!visual.read(|cx| view.read(cx).tooltip.read(cx).is_shown()));
-    let bounds = visual.debug_bounds("tip").expect("tooltip bounds");
-    assert!(f32::from(bounds.size.width) > 0.0 && f32::from(bounds.size.height) > 0.0);
-    visual.update(|window, cx| window.simulate_mouse_move(bounds.center(), cx));
-    draw(visual);
-    assert!(visual.read(|cx| view.read(cx).tooltip.read(cx).is_shown()));
-    visual.simulate_accessibility_activation();
-    visual.update(|window, _| window.refresh());
-    let tree = visual
-        .update(|window, _| window.debug_a11y_tree_json())
-        .expect("tree");
-    assert!(tree.contains("\"role\": \"Tooltip\""), "{tree}");
-    assert!(tree.contains("\"label\": \"Helpful hint\""), "{tree}");
-    visual.update(|window, cx| {
-        window.simulate_mouse_move(gpui::point(gpui::px(1000.0), gpui::px(1000.0)), cx)
-    });
-    draw(visual);
-    assert!(!visual.read(|cx| view.read(cx).tooltip.read(cx).is_shown()));
-}
-
-#[gpui::test]
 async fn error_notice_dismisses_and_progress_and_empty_state_render(cx: &mut TestAppContext) {
     install_theme(cx);
     let dismissed = Rc::new(RefCell::new(false));
@@ -1338,37 +1263,6 @@ async fn select_without_callback_chooses_and_exposes_focus(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-async fn tooltip_stays_shown_when_hover_repeats(cx: &mut TestAppContext) {
-    install_theme(cx);
-    struct RepeatTipView {
-        tooltip: Entity<Tooltip>,
-    }
-    impl Render for RepeatTipView {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .id("repeat-tip-root")
-                .size_full()
-                .child(self.tooltip.clone())
-        }
-    }
-    let (view, visual) = cx.add_window_view(|_, cx| RepeatTipView {
-        tooltip: cx.new(|cx| {
-            Tooltip::new(cx, "repeat-tip", "Hint").child(|_, cx| {
-                Button::new("repeat-tip-button", "Hover", ButtonKind::Secondary)
-                    .render(cx)
-                    .into_any_element()
-            })
-        }),
-    });
-    let bounds = visual.debug_bounds("repeat-tip").expect("bounds");
-    visual.update(|window, cx| window.simulate_mouse_move(bounds.center(), cx));
-    draw(visual);
-    visual.update(|window, cx| window.simulate_mouse_move(bounds.center(), cx));
-    draw(visual);
-    assert!(view.read_with(visual, |view, cx| view.tooltip.read(cx).is_shown()));
-}
-
-#[gpui::test]
 async fn progress_bar_handles_non_finite_fraction(cx: &mut TestAppContext) {
     install_theme(cx);
     struct ProgressView;
@@ -1579,13 +1473,16 @@ async fn dialog_body_scrolls_when_content_exceeds_the_window(cx: &mut TestAppCon
     assert!(f32::from(body.size.height) > 100.0);
 }
 
-
 #[test]
 fn board_colour_schemes_keep_coordinates_readable_and_change_board() {
     for resolved in [ResolvedTheme::Light, ResolvedTheme::Dark] {
         let walnut = palette_with_board(resolved, Accent::Blue, BoardColours::Walnut);
-        for scheme in BoardColours::ALL {
-            assert_eq!(scheme.id().len(), scheme.id().trim().len());
+        for scheme in [
+            BoardColours::Gray,
+            BoardColours::Sage,
+            BoardColours::Walnut,
+            BoardColours::Blue,
+        ] {
             let palette = palette_with_board(resolved, Accent::Blue, scheme);
             assert_contrast(
                 palette.board_coordinate_on_light,
@@ -1617,66 +1514,99 @@ fn board_colour_schemes_keep_coordinates_readable_and_change_board() {
 }
 
 #[test]
-fn theme_settings_load_and_save_each_key_with_defaults_on_invalid_values() {
-    use kingfisher_app::remember_choice::{MemoryStore, StoreError};
-
+fn the_appearance_is_remembered_with_one_key_for_each_setting() {
     let store = MemoryStore::new();
-    let (loaded, replaced) = ThemeSettings::load(&store);
-    assert!(!replaced);
-    assert_eq!(loaded, ThemeSettings::default());
-    assert!(!ThemeSettings::is_stored(&store));
-
+    assert_eq!(
+        ThemeSettings::load(&store),
+        (ThemeSettings::default(), false)
+    );
     let custom = ThemeSettings {
         mode: ThemeMode::Dark,
         accent: Accent::Teal,
         base_font_size: 18.0,
         board_colours: BoardColours::Blue,
     };
-    custom.save(&store).unwrap();
-    assert!(ThemeSettings::is_stored(&store));
-    assert_eq!(store.read(MODE_KEY).as_deref(), Some("\"dark\""));
-    assert_eq!(store.read(ACCENT_KEY).as_deref(), Some("\"teal\""));
-    assert_eq!(store.read(FONT_SIZE_KEY).as_deref(), Some("18.0"));
-    assert_eq!(
-        store.read(BOARD_COLOURS_KEY).as_deref(),
-        Some("\"blue\"")
-    );
-    let (loaded, replaced) = ThemeSettings::load(&store);
-    assert!(!replaced);
-    assert_eq!(loaded, custom);
-    assert_eq!(ThemeSettings::load(&store).0, custom);
+    custom.save(&store).expect("save");
+    let stored = [MODE_KEY, ACCENT_KEY, FONT_SIZE_KEY, BOARD_COLOURS_KEY];
+    let stored = stored.map(|key| store.read(key).unwrap_or_default());
+    assert_eq!(stored, ["\"dark\"", "\"teal\"", "18.0", "\"blue\""]);
+    assert_eq!(ThemeSettings::load(&store), (custom, false));
+}
 
-    store.write(FONT_SIZE_KEY, "99.0").unwrap();
-    let (loaded, replaced) = ThemeSettings::load(&store);
-    assert!(replaced);
-    assert_eq!(loaded.base_font_size, DEFAULT_FONT_SIZE);
-    assert_eq!(loaded.mode, ThemeMode::Dark);
-    store.write(BOARD_COLOURS_KEY, "\"unknown\"").unwrap();
-    let (_, replaced) = ThemeSettings::load(&store);
-    assert!(replaced);
-    assert_eq!(
-        ThemeSettings::try_new(ThemeMode::Dark, Accent::Blue, 4.0)
-            .err()
-            .map(|error| error.to_string()),
-        Some("font size out of range".to_owned())
-    );
-
-    struct Failing;
-    impl kingfisher_app::remember_choice::ChoiceStore for Failing {
-        fn read(&self, _: &str) -> Option<String> {
-            None
-        }
-        fn write(&self, _: &str, _: &str) -> Result<(), StoreError> {
-            Err(StoreError::ReadOnly)
-        }
+#[test]
+fn one_unreadable_setting_does_not_touch_the_others() {
+    let store = MemoryStore::new();
+    let custom = ThemeSettings::default().changed(ThemeChange::Mode(ThemeMode::Dark));
+    custom.save(&store).expect("save");
+    for (key, bad, good) in [
+        (FONT_SIZE_KEY, "99.0", "14.0"),
+        (BOARD_COLOURS_KEY, "\"unknown\"", "\"walnut\""),
+        (ACCENT_KEY, "7", "\"blue\""),
+    ] {
+        store.write(key, bad).expect("write");
+        assert_eq!(ThemeSettings::load(&store), (custom, true), "{key}");
+        store.write(key, good).expect("write");
     }
-    assert!(matches!(
-        custom.save(&Failing),
-        Err(StoreError::ReadOnly)
-    ));
+    store.write(MODE_KEY, "[]").expect("write");
+    assert_eq!(
+        ThemeSettings::load(&store),
+        (ThemeSettings::default(), true)
+    );
+}
+
+#[test]
+fn an_impossible_font_size_is_never_stored() {
     let invalid = ThemeSettings {
         base_font_size: 99.0,
         ..Default::default()
     };
-    assert!(matches!(invalid.save(&store), Err(StoreError::Invalid)));
+    let saved = invalid.save(&MemoryStore::new());
+    assert!(matches!(saved, Err(StoreError::Invalid)));
+    for (asked, given) in [(99.0, MAX_FONT_SIZE), (1.0, MIN_FONT_SIZE), (16.0, 16.0)] {
+        let changed = invalid.changed(ThemeChange::FontSize(asked));
+        assert_eq!(changed.base_font_size, given);
+    }
+}
+
+#[test]
+fn each_change_touches_only_its_own_setting() {
+    let start = ThemeSettings::default();
+    let changed = start
+        .changed(ThemeChange::Mode(ThemeMode::Light))
+        .changed(ThemeChange::Accent(Accent::Violet))
+        .changed(ThemeChange::BoardColours(BoardColours::Gray));
+    let expected = ThemeSettings {
+        mode: ThemeMode::Light,
+        accent: Accent::Violet,
+        board_colours: BoardColours::Gray,
+        ..start
+    };
+    assert_eq!(changed, expected);
+    assert_eq!(changed.changed(ThemeChange::Reset), start);
+}
+
+#[gpui::test]
+async fn the_focus_ring_never_moves_the_neighbours(cx: &mut TestAppContext) {
+    install_theme(cx);
+    struct Neighbours;
+    impl Render for Neighbours {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("neighbours")
+                .size_full()
+                .flex()
+                .child(Button::new("first", "First", ButtonKind::Quiet).render(cx))
+                .child(Button::new("second", "Second", ButtonKind::Quiet).render(cx))
+        }
+    }
+    let (_view, visual) = cx.add_window_view(|_, _| Neighbours);
+    draw(visual);
+    let places = |visual: &mut gpui::VisualTestContext| {
+        ["first", "second"].map(|id| visual.debug_bounds(id).expect(id))
+    };
+    let before = places(visual);
+    visual.update(|window, cx| window.focus_next(cx));
+    draw(visual);
+    assert!(visual.update(|window, cx| window.focused(cx).is_some()));
+    assert_eq!(places(visual), before);
 }

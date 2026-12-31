@@ -1,225 +1,295 @@
-//! Shared small shape of a settings section and its rows.
+//! The shape of a settings section and its rows.
 //!
-//! Setting-owning modules build these values; `ui::show_settings` only renders
-//! and searches them, so adding a row to an owner needs no page change.
+//! The owner of a setting describes its rows and the change each control asks
+//! for. The settings page only draws them and hands the change back.
 
-/// One settings section as supplied by the module that owns its settings.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Section {
-    /// Stable identifier used in element ids and search.
+/// One group of settings shown together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Section<C> {
+    /// Stable identifier, part of the element ids.
     pub id: &'static str,
-    /// Visible section heading.
-    pub title: String,
+    /// Visible heading.
+    pub title: &'static str,
     /// Short explanation under the heading.
-    pub description: String,
-    /// Extra words the section matches in search.
-    pub search_words: Vec<String>,
-    /// Rows shown inside the section.
-    pub rows: Vec<Row>,
-    /// Whether the section offers a reset action.
-    pub resettable: bool,
+    pub description: &'static str,
+    /// The settings from top to bottom.
+    pub rows: Vec<Row<C>>,
+    /// Changes that together restore the defaults; empty when there are none.
+    pub defaults: Vec<C>,
 }
 
-impl Section {
+impl<C> Section<C> {
     /// Creates an empty section.
-    pub fn new(
-        id: &'static str,
-        title: impl Into<String>,
-        description: impl Into<String>,
-    ) -> Self {
+    pub fn new(id: &'static str, title: &'static str, description: &'static str) -> Self {
         Self {
             id,
-            title: title.into(),
-            description: description.into(),
-            search_words: Vec::new(),
+            title,
+            description,
             rows: Vec::new(),
-            resettable: true,
+            defaults: Vec::new(),
         }
     }
 
-    /// Adds search words.
-    pub fn words(mut self, words: &[&str]) -> Self {
-        self.search_words
-            .extend(words.iter().map(|word| (*word).to_owned()));
+    /// Adds the settings of one owner and the change restoring their defaults.
+    pub fn settings<D>(mut self, rows: Vec<Row<D>>, default: D, wrap: fn(D) -> C) -> Self {
+        self.rows.extend(rows.into_iter().map(|row| row.map(wrap)));
+        self.defaults.push(wrap(default));
         self
     }
 
-    /// Adds one row.
-    pub fn row(mut self, row: Row) -> Self {
-        self.rows.push(row);
-        self
-    }
-
-    /// Whether the section offers reset.
-    pub fn with_resettable(mut self, resettable: bool) -> Self {
-        self.resettable = resettable;
-        self
-    }
-
-    /// Adds rows and search words of a fragment with the same section id.
-    pub fn merge(&mut self, other: Self) {
-        if self.title.is_empty() {
-            self.title = other.title;
-            self.description = other.description;
-        }
-        self.search_words.extend(other.search_words);
-        self.rows.extend(other.rows);
-        self.resettable = self.resettable || other.resettable;
-    }
-
-    /// Merges sections with the same id, preserving first-seen order.
-    pub fn merge_all(sections: impl IntoIterator<Item = Self>) -> Vec<Self> {
-        let mut merged: Vec<Self> = Vec::new();
-        for section in sections {
-            if let Some(existing) = merged.iter_mut().find(|item| item.id == section.id) {
-                existing.merge(section);
-            } else {
-                merged.push(section);
-            }
-        }
-        merged
-    }
-
-    /// Whether any row matches the lower-case `query`.
-    pub fn matches(&self, query: &str) -> bool {
-        if query.is_empty() {
-            return true;
-        }
-        text_matches(&self.title, query)
-            || self
-                .search_words
-                .iter()
-                .any(|word| text_matches(word, query))
-            || self.rows.iter().any(|row| row.matches(query))
+    /// The rows a lower-case search text finds. The heading finds all of them.
+    pub fn find(&self, query: &str) -> Vec<&Row<C>> {
+        let whole = contains(self.title, query);
+        self.rows
+            .iter()
+            .filter(|row| whole || row.matches(query))
+            .collect()
     }
 }
 
-/// One setting row inside a section.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Row {
-    /// Stable row identifier, also part of its controls' element ids.
+/// One setting inside a section.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row<C> {
+    /// Stable identifier, part of the element ids.
     pub id: String,
     /// Visible label.
-    pub title: String,
-    /// Explanatory secondary line.
-    pub description: String,
-    /// Extra words matched by search.
-    pub search_words: Vec<String>,
-    /// The control shown at the end of the row.
-    pub control: Control,
+    pub title: &'static str,
+    /// Explanation under the label.
+    pub description: &'static str,
+    /// The control at the end of the row.
+    pub control: Control<C>,
 }
 
-impl Row {
+impl<C> Row<C> {
     /// Creates a row with its control.
     pub fn new(
         id: impl Into<String>,
-        title: impl Into<String>,
-        description: impl Into<String>,
-        control: Control,
+        title: &'static str,
+        description: &'static str,
+        control: Control<C>,
     ) -> Self {
         Self {
             id: id.into(),
-            title: title.into(),
-            description: description.into(),
-            search_words: Vec::new(),
+            title,
+            description,
             control,
         }
     }
 
-    /// Adds search words.
-    pub fn words(mut self, words: &[&str]) -> Self {
-        self.search_words
-            .extend(words.iter().map(|word| (*word).to_owned()));
-        self
-    }
-
-    /// Whether title, description or search words match `query`.
-    pub fn matches(&self, query: &str) -> bool {
-        if query.is_empty() {
-            return true;
+    fn map<D>(self, wrap: fn(C) -> D) -> Row<D> {
+        Row {
+            id: self.id,
+            title: self.title,
+            description: self.description,
+            control: self.control.map(wrap),
         }
-        text_matches(&self.title, query)
-            || text_matches(&self.description, query)
-            || self
-                .search_words
-                .iter()
-                .any(|word| text_matches(word, query))
+    }
+
+    fn matches(&self, query: &str) -> bool {
+        contains(self.title, query)
+            || contains(self.description, query)
+            || self.control.matches(query)
     }
 }
 
-fn text_matches(text: &str, query: &str) -> bool {
-    text.to_lowercase().contains(query)
-        || text
-            .split_whitespace()
-            .any(|word| word.to_lowercase().starts_with(query))
-}
-
-/// One option of a choice control.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Choice {
-    /// Stable value sent with the action.
-    pub value: String,
+/// One option of a choice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice<C> {
+    /// Stable identifier, part of the element id.
+    pub id: &'static str,
     /// Visible label.
-    pub label: String,
+    pub label: &'static str,
+    /// Whether this option is in use.
+    pub selected: bool,
+    /// The change that selects it.
+    pub change: C,
 }
 
-impl Choice {
-    /// Creates a choice option.
-    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
-        Self {
-            value: value.into(),
-            label: label.into(),
-        }
-    }
-}
-
-/// The control shown for one row.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Control {
-    /// A set of mutually exclusive buttons.
-    Choices {
-        /// All options in display order.
-        options: Vec<Choice>,
-        /// Currently selected option value.
-        selected: Option<String>,
-        /// Action id sent when an option is chosen; the value is the option.
-        action: &'static str,
-    },
-    /// An on/off checkbox.
+/// The control of one row.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Control<C> {
+    /// Exactly one of several options.
+    Choices(Vec<Choice<C>>),
+    /// On or off.
     Toggle {
         /// Current state.
-        checked: bool,
-        /// Action id sent when toggled.
-        action: &'static str,
+        on: bool,
+        /// The change to the other state.
+        change: C,
     },
-    /// A numeric value with decrease and increase buttons.
+    /// A number with one button for each direction.
     Stepper {
         /// Formatted current value.
         value: String,
-        /// Action id sent to decrease.
-        decrease: &'static str,
-        /// Action id sent to increase.
-        increase: &'static str,
+        /// The next lower value, or `None` at the lower limit.
+        decrease: Option<C>,
+        /// The next higher value, or `None` at the upper limit.
+        increase: Option<C>,
     },
-    /// A simple action button.
+    /// An action button after an optional value such as a folder.
     Button {
+        /// Current value, empty when there is none to show.
+        value: String,
         /// Button label.
-        label: String,
-        /// Action id sent when pressed.
-        action: &'static str,
+        label: &'static str,
+        /// The change the button asks for.
+        change: C,
     },
-    /// Read-only text, such as a folder path.
-    Text {
-        /// Displayed text.
-        text: String,
-    },
-    /// A path or value followed by an action button.
-    TextButton {
-        /// Displayed text.
-        text: String,
-        /// Button label.
-        label: String,
-        /// Action id sent when pressed.
-        action: &'static str,
-    },
+    /// Text without a control, such as a key.
+    Text(String),
+}
+
+impl<C> Control<C> {
+    fn map<D>(self, wrap: fn(C) -> D) -> Control<D> {
+        match self {
+            Self::Choices(choices) => Control::Choices(
+                choices
+                    .into_iter()
+                    .map(|choice| Choice {
+                        id: choice.id,
+                        label: choice.label,
+                        selected: choice.selected,
+                        change: wrap(choice.change),
+                    })
+                    .collect(),
+            ),
+            Self::Toggle { on, change } => Control::Toggle {
+                on,
+                change: wrap(change),
+            },
+            Self::Stepper {
+                value,
+                decrease,
+                increase,
+            } => Control::Stepper {
+                value,
+                decrease: decrease.map(wrap),
+                increase: increase.map(wrap),
+            },
+            Self::Button {
+                value,
+                label,
+                change,
+            } => Control::Button {
+                value,
+                label,
+                change: wrap(change),
+            },
+            Self::Text(text) => Control::Text(text),
+        }
+    }
+
+    fn matches(&self, query: &str) -> bool {
+        match self {
+            Self::Choices(choices) => choices.iter().any(|choice| contains(choice.label, query)),
+            Self::Button { value, label, .. } => contains(value, query) || contains(label, query),
+            Self::Text(text) => contains(text, query),
+            Self::Toggle { .. } | Self::Stepper { .. } => false,
+        }
+    }
+}
+
+fn contains(text: &str, query: &str) -> bool {
+    text.to_lowercase().contains(query)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn choice(id: &'static str, label: &'static str, change: i32) -> Choice<i32> {
+        Choice {
+            id,
+            label,
+            selected: change == 1,
+            change,
+        }
+    }
+
+    fn section() -> Section<String> {
+        let choices = vec![choice("dark", "Dark", 1), choice("light", "Light", 2)];
+        let toggle = Control::Toggle {
+            on: true,
+            change: 3,
+        };
+        let stepper = Control::Stepper {
+            value: "14".to_owned(),
+            decrease: None,
+            increase: Some(4),
+        };
+        let button = Control::Button {
+            value: "/games".to_owned(),
+            label: "Change",
+            change: 5,
+        };
+        let rows = vec![
+            Row::new("mode", "Theme", "Colour scheme", Control::Choices(choices)),
+            Row::new("sound", "Sound", "", toggle),
+            Row::new("size", "Font size", "", stepper),
+            Row::new("folder", "Folder", "", button),
+            Row::new("key", "Undo", "", Control::Text("Ctrl+Z".to_owned())),
+        ];
+        Section::new("all", "Everything", "Every kind of row")
+            .settings(rows, 0, |number: i32| number.to_string())
+    }
+
+    #[test]
+    fn owners_changes_are_wrapped_for_the_page() {
+        let section = section();
+        assert_eq!(section.defaults, ["0"]);
+        let changes: Vec<Vec<String>> = section
+            .rows
+            .into_iter()
+            .map(|row| match row.control {
+                Control::Choices(choices) => {
+                    assert_eq!(choices.iter().filter(|choice| choice.selected).count(), 1);
+                    choices.into_iter().map(|choice| choice.change).collect()
+                }
+                Control::Toggle { on, change } => {
+                    assert!(on);
+                    vec![change]
+                }
+                Control::Stepper {
+                    value,
+                    decrease,
+                    increase,
+                } => {
+                    assert_eq!(value, "14");
+                    decrease.into_iter().chain(increase).collect()
+                }
+                Control::Button { change, .. } => vec![change],
+                Control::Text(text) => vec![text],
+            })
+            .collect();
+        assert_eq!(
+            changes,
+            [
+                vec!["1", "2"],
+                vec!["3"],
+                vec!["4"],
+                vec!["5"],
+                vec!["Ctrl+Z"]
+            ]
+        );
+    }
+
+    #[test]
+    fn search_reads_everything_a_person_can_see() {
+        let section = section();
+        let found = |query: &str| -> Vec<&str> {
+            section
+                .find(query)
+                .into_iter()
+                .map(|row| row.id.as_str())
+                .collect()
+        };
+        assert_eq!(found("scheme"), ["mode"]);
+        assert_eq!(found("light"), ["mode"]);
+        assert_eq!(found("sound"), ["sound"]);
+        assert_eq!(found("/games"), ["folder"]);
+        assert_eq!(found("change"), ["folder"]);
+        assert_eq!(found("ctrl+z"), ["key"]);
+        assert_eq!(found("everything").len(), 5);
+        assert!(found("missing").is_empty());
+    }
 }

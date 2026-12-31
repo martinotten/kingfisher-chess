@@ -1,8 +1,9 @@
 //! The command table of the game editor and its enabled states.
 
-use kingfisher_domain::game_tree::{GameTree, Glyph, NodeId};
+use kingfisher_domain::game_tree::Glyph;
 
 use super::capture_game::GameSnapshot;
+use super::check_commands::command_enabled;
 use crate::translate_text::{Language, shortcut_text, tr};
 
 /// Identity of one command of the game editor.
@@ -58,6 +59,8 @@ pub enum CommandId {
     OpenMenu,
     /// Show the Moves side panel.
     ShowMoves,
+    /// Show the Explorer side panel.
+    ShowExplorer,
 }
 
 /// One command with its translated name, default key and enabled state.
@@ -82,7 +85,7 @@ struct CommandSpec {
 }
 
 /// The one table of editor commands: name, default key, slug and glyph.
-const COMMAND_TABLE: [CommandSpec; 25] = [
+const COMMAND_TABLE: [CommandSpec; 26] = [
     CommandSpec {
         id: CommandId::Previous,
         slug: "previous",
@@ -254,9 +257,16 @@ const COMMAND_TABLE: [CommandSpec; 25] = [
     CommandSpec {
         id: CommandId::ShowMoves,
         slug: "show-moves",
-        key: "a",
+        key: "A",
         glyph: None,
         name: |language| tr!(language, "edit.command.show_moves"),
+    },
+    CommandSpec {
+        id: CommandId::ShowExplorer,
+        slug: "show-explorer",
+        key: "B",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.show_explorer"),
     },
 ];
 
@@ -297,87 +307,6 @@ pub fn command_key(id: CommandId, language: Language, is_mac: bool) -> String {
 /// The stable slug used in element ids.
 pub(super) fn command_slug(id: CommandId) -> &'static str {
     command_spec(id).map_or("other", |spec| spec.slug)
-}
-
-fn selected_node(tree: &GameTree, snapshot: &GameSnapshot) -> Option<NodeId> {
-    (!snapshot.at_root())
-        .then_some(snapshot.selected)
-        .filter(|id| tree.node(*id).is_some())
-}
-
-fn has_sibling_variation(tree: &GameTree, snapshot: &GameSnapshot) -> bool {
-    let Some(node) = tree.node(snapshot.selected) else {
-        return false;
-    };
-    node.parent()
-        .and_then(|parent| tree.children(parent))
-        .is_some_and(|children| children.len() > 1)
-}
-
-fn on_main_line(tree: &GameTree, mut node: NodeId) -> bool {
-    loop {
-        let Some(parent_id) = tree.node(node).and_then(|item| item.parent()) else {
-            return true;
-        };
-        let first = tree
-            .children(parent_id)
-            .and_then(|children| children.first().copied());
-        if first != Some(node) {
-            return false;
-        }
-        node = parent_id;
-    }
-}
-
-fn can_promote(tree: &GameTree, snapshot: &GameSnapshot) -> bool {
-    selected_node(tree, snapshot).is_some()
-        && !on_main_line(tree, snapshot.selected)
-        && tree
-            .node(snapshot.selected)
-            .and_then(|node| node.parent())
-            .is_some()
-}
-
-fn can_make_main(tree: &GameTree, snapshot: &GameSnapshot) -> bool {
-    selected_node(tree, snapshot).is_some() && !on_main_line(tree, snapshot.selected)
-}
-
-/// Whether a command applies to the current snapshot.
-pub(crate) fn command_enabled(id: CommandId, snapshot: Option<&GameSnapshot>) -> bool {
-    let Some(snapshot) = snapshot else {
-        return false;
-    };
-    let tree = &snapshot.tree;
-    let selected = snapshot.selected;
-    let has_children = tree
-        .children(selected)
-        .is_some_and(|children| !children.is_empty());
-    let has_previous = tree.node(selected).and_then(|node| node.parent()).is_some();
-    match id {
-        CommandId::Previous => has_previous,
-        CommandId::Next => has_children,
-        CommandId::PreviousVariation | CommandId::NextVariation => {
-            has_sibling_variation(tree, snapshot)
-        }
-        CommandId::Start | CommandId::VariationStart => has_previous,
-        CommandId::End | CommandId::VariationEnd => has_children,
-        CommandId::PreviousBranchingPoint => has_previous,
-        CommandId::NextBranchingPoint => has_children,
-        CommandId::Flip => true,
-        CommandId::Undo => snapshot.can_undo,
-        CommandId::Redo => snapshot.can_redo,
-        CommandId::Delete
-        | CommandId::Comment
-        | CommandId::Glyph1
-        | CommandId::Glyph2
-        | CommandId::Glyph3
-        | CommandId::Glyph4
-        | CommandId::Glyph5
-        | CommandId::Glyph6 => selected_node(tree, snapshot).is_some(),
-        CommandId::Promote => can_promote(tree, snapshot),
-        CommandId::MakeMain => can_make_main(tree, snapshot),
-        CommandId::OpenMenu | CommandId::ShowMoves => true,
-    }
 }
 
 /// Builds the command table for the current snapshot.

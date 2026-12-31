@@ -1,11 +1,10 @@
-//! Stored board display preferences, one key per setting.
+//! What a board shows besides the pieces, remembered with one key per setting.
 
 use gpui::{App, Global};
-use kingfisher_app::remember_choice::{Choice, ChoiceStore, StoreError};
-use serde::{Deserialize, Serialize};
+use kingfisher_app::remember_choice::{Choice as Stored, ChoiceStore, StoreError};
 
 use super::Coordinates;
-use crate::describe_settings::{Choice as OptionChoice, Control, Row, Section};
+use crate::describe_settings::{Choice, Control, Row};
 use crate::translate_text::{Language, tr};
 
 /// Key of the coordinate label mode.
@@ -18,8 +17,7 @@ pub const LAST_MOVE_KEY: &str = "draw_board.last_move";
 pub const ARROWS_KEY: &str = "draw_board.arrows";
 
 /// How much of a board's move guidance is drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoardDisplay {
     /// Coordinate label mode.
     pub coordinates: Coordinates,
@@ -44,31 +42,41 @@ impl Default for BoardDisplay {
 
 impl Global for BoardDisplay {}
 
-fn coordinates_choice() -> Choice<Coordinates> {
-    Choice::new(COORDINATES_KEY, |_: &Coordinates| true)
+/// One change of what a board shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardChange {
+    /// Where files and ranks are labelled.
+    Coordinates(Coordinates),
+    /// Dots on the squares a selected piece can reach.
+    LegalMoves(bool),
+    /// Highlight of the last move.
+    LastMove(bool),
+    /// Arrows.
+    Arrows(bool),
+    /// Back to the defaults.
+    Reset,
 }
 
-fn legal_moves_choice() -> Choice<bool> {
-    Choice::new(LEGAL_MOVES_KEY, |_: &bool| true)
+/// A switch that is on until it is turned off.
+fn shown(key: &str, store: &dyn ChoiceStore) -> (bool, bool) {
+    let (chosen, replaced) = Stored::new(key, |_: &Option<bool>| true).read(store);
+    (chosen.unwrap_or(true), replaced)
 }
 
-fn last_move_choice() -> Choice<bool> {
-    Choice::new(LAST_MOVE_KEY, |_: &bool| true)
-}
-
-fn arrows_choice() -> Choice<bool> {
-    Choice::new(ARROWS_KEY, |_: &bool| true)
+fn save_shown(key: &str, store: &dyn ChoiceStore, on: bool) -> Result<(), StoreError> {
+    Stored::new(key, |_: &Option<bool>| true).write(store, &Some(on))
 }
 
 impl BoardDisplay {
     /// Reads every board display setting from its own key.
     ///
-    /// The flag reports whether any invalid stored value was replaced.
+    /// The flag reports whether an invalid stored value was replaced.
     pub fn load(store: &dyn ChoiceStore) -> (Self, bool) {
-        let (coordinates, coordinates_replaced) = coordinates_choice().read(store);
-        let (legal_moves, legal_replaced) = legal_moves_choice().read(store);
-        let (last_move, last_replaced) = last_move_choice().read(store);
-        let (arrows, arrows_replaced) = arrows_choice().read(store);
+        let (coordinates, coordinates_replaced) =
+            Stored::new(COORDINATES_KEY, |_: &Coordinates| true).read(store);
+        let (legal_moves, legal_replaced) = shown(LEGAL_MOVES_KEY, store);
+        let (last_move, last_replaced) = shown(LAST_MOVE_KEY, store);
+        let (arrows, arrows_replaced) = shown(ARROWS_KEY, store);
         (
             Self {
                 coordinates,
@@ -86,103 +94,94 @@ impl BoardDisplay {
     ///
     /// Returns the first store error.
     pub fn save(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        coordinates_choice().write(store, &self.coordinates)?;
-        legal_moves_choice().write(store, &self.legal_moves)?;
-        last_move_choice().write(store, &self.last_move)?;
-        arrows_choice().write(store, &self.arrows)
+        Stored::new(COORDINATES_KEY, |_: &Coordinates| true).write(store, &self.coordinates)?;
+        save_shown(LEGAL_MOVES_KEY, store, self.legal_moves)?;
+        save_shown(LAST_MOVE_KEY, store, self.last_move)?;
+        save_shown(ARROWS_KEY, store, self.arrows)
     }
 
-    /// The installed display preferences.
+    /// Makes all boards use these settings.
+    pub fn apply(self, cx: &mut App) {
+        cx.set_global(self);
+    }
+
+    /// The settings all boards use.
     pub fn current(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or_default()
     }
-}
 
-/// Installs the board display preferences globally.
-pub fn apply_display(cx: &mut App, display: BoardDisplay) {
-    cx.set_global(display);
-}
-
-/// Returns the installed board display preferences.
-pub fn current_display(cx: &App) -> BoardDisplay {
-    BoardDisplay::current(cx)
-}
-
-fn coordinates_id(coordinates: Coordinates) -> &'static str {
-    match coordinates {
-        Coordinates::Off => "off",
-        Coordinates::Inside => "inside",
-        Coordinates::Outside => "outside",
+    /// The settings after one change.
+    #[must_use]
+    pub fn changed(mut self, change: BoardChange) -> Self {
+        match change {
+            BoardChange::Coordinates(coordinates) => self.coordinates = coordinates,
+            BoardChange::LegalMoves(on) => self.legal_moves = on,
+            BoardChange::LastMove(on) => self.last_move = on,
+            BoardChange::Arrows(on) => self.arrows = on,
+            BoardChange::Reset => self = Self::default(),
+        }
+        self
     }
-}
 
-/// Builds the board display rows owned by the board module.
-pub fn settings_section(cx: &App) -> Section {
-    let language = Language::current(cx);
-    let display = BoardDisplay::current(cx);
-    let options = vec![
-        OptionChoice::new("off", tr!(language, "settings.coordinates.off")),
-        OptionChoice::new("inside", tr!(language, "settings.coordinates.inside")),
-        OptionChoice::new("outside", tr!(language, "settings.coordinates.outside")),
-    ];
-    Section::new(
-        "appearance",
-        tr!(language, "settings.section.appearance"),
-        tr!(language, "settings.section.appearance.description"),
-    )
-    .words(&[
-        "board", "coordinates", "legal", "moves", "dots", "last", "highlight", "arrows",
-        "brett", "koordinaten", "zuege", "züge", "punkte", "letzter", "pfeile",
-    ])
-    .row(
-        Row::new(
-            "coordinates",
-            tr!(language, "settings.coordinates"),
-            tr!(language, "settings.coordinates.description"),
-            Control::Choices {
-                options,
-                selected: Some(coordinates_id(display.coordinates).to_owned()),
-                action: "board.coordinates",
-            },
-        )
-        .words(&["coordinates", "edge", "all", "koordinaten", "rand"]),
-    )
-    .row(
-        Row::new(
-            "legal-move-dots",
-            tr!(language, "settings.legal_moves"),
-            tr!(language, "settings.legal_moves.description"),
-            Control::Toggle {
-                checked: display.legal_moves,
-                action: "board.legal_moves",
-            },
-        )
-        .words(&["legal", "moves", "dots", "destinations", "zuege", "züge", "punkte"]),
-    )
-    .row(
-        Row::new(
-            "last-move",
-            tr!(language, "settings.last_move"),
-            tr!(language, "settings.last_move.description"),
-            Control::Toggle {
-                checked: display.last_move,
-                action: "board.last_move",
-            },
-        )
-        .words(&["last", "move", "highlight", "letzter", "zug"]),
-    )
-    .row(
-        Row::new(
-            "arrows",
-            tr!(language, "settings.arrows"),
-            tr!(language, "settings.arrows.description"),
-            Control::Toggle {
-                checked: display.arrows,
-                action: "board.arrows",
-            },
-        )
-        .words(&["arrows", "pfeile"]),
-    )
+    /// The rows of the settings page that change the boards.
+    pub fn rows(&self, language: Language) -> Vec<Row<BoardChange>> {
+        let toggle = |on: bool, change: fn(bool) -> BoardChange| Control::Toggle {
+            on,
+            change: change(!on),
+        };
+        vec![
+            Row::new(
+                "coordinates",
+                tr!(language, "settings.coordinates"),
+                tr!(language, "settings.coordinates.description"),
+                self.coordinate_choices(language),
+            ),
+            Row::new(
+                "legal-moves",
+                tr!(language, "settings.legal_moves"),
+                tr!(language, "settings.legal_moves.description"),
+                toggle(self.legal_moves, BoardChange::LegalMoves),
+            ),
+            Row::new(
+                "last-move",
+                tr!(language, "settings.last_move"),
+                tr!(language, "settings.last_move.description"),
+                toggle(self.last_move, BoardChange::LastMove),
+            ),
+            Row::new(
+                "arrows",
+                tr!(language, "settings.arrows"),
+                tr!(language, "settings.arrows.description"),
+                toggle(self.arrows, BoardChange::Arrows),
+            ),
+        ]
+    }
+
+    fn coordinate_choices(&self, language: Language) -> Control<BoardChange> {
+        let choices = [
+            (
+                "off",
+                tr!(language, "settings.coordinates.off"),
+                Coordinates::Off,
+            ),
+            (
+                "inside",
+                tr!(language, "settings.coordinates.inside"),
+                Coordinates::Inside,
+            ),
+            (
+                "outside",
+                tr!(language, "settings.coordinates.outside"),
+                Coordinates::Outside,
+            ),
+        ];
+        Control::Choices(Vec::from(choices.map(|(id, label, coordinates)| Choice {
+            id,
+            label,
+            selected: self.coordinates == coordinates,
+            change: BoardChange::Coordinates(coordinates),
+        })))
+    }
 }
 
 #[cfg(test)]
@@ -230,15 +229,15 @@ mod tests {
     #[gpui::test]
     fn board_display_global_defaults_and_applies(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
-            assert_eq!(current_display(cx), BoardDisplay::default());
+            assert_eq!(BoardDisplay::current(cx), BoardDisplay::default());
             let custom = BoardDisplay {
                 coordinates: Coordinates::Off,
                 legal_moves: false,
                 last_move: false,
                 arrows: false,
             };
-            apply_display(cx, custom);
-            assert_eq!(current_display(cx), custom);
+            custom.apply(cx);
+            assert_eq!(BoardDisplay::current(cx), custom);
         });
     }
 }

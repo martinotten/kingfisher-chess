@@ -32,6 +32,20 @@ pub fn format_integer(language: Language, value: i64) -> String {
     }
 }
 
+/// Formats an identifier, year or rating without thousands separators.
+pub fn format_plain_integer(value: i64) -> String {
+    value.to_string()
+}
+
+/// Rounds a rating to a whole number without thousands separators.
+pub fn format_plain_rating(value: f64) -> String {
+    if value.is_finite() {
+        format!("{value:.0}")
+    } else {
+        format!("{value}")
+    }
+}
+
 /// Formats a number with a fixed number of decimal places.
 ///
 /// Non-finite values keep their usual textual form.

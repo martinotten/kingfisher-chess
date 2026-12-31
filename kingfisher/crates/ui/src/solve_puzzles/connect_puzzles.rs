@@ -83,13 +83,11 @@ impl PuzzleAccess {
     }
 }
 
-
 /// Reports moves that appeared when a new puzzle snapshot was installed.
 pub(super) fn sound_events(
     previous: Option<&PuzzleSnapshot>,
     next: &PuzzleSnapshot,
 ) -> Vec<SolvePuzzlesEvent> {
-    use shakmaty::Position;
     use shakmaty::san::SanPlus;
     use shakmaty::uci::UciMove;
 
@@ -99,28 +97,20 @@ pub(super) fn sound_events(
     let Some(previous_board) = previous.and_then(|snapshot| snapshot.board.as_ref()) else {
         return Vec::new();
     };
-    if previous_board.id != next_board.id
-        || previous_board.played.len() >= next_board.played.len()
+    if previous_board.id != next_board.id || previous_board.played.len() >= next_board.played.len()
     {
         return Vec::new();
     }
     let mut position = previous_board.position.clone();
     let mut events = Vec::new();
-    for played in next_board
-        .played
-        .iter()
-        .skip(previous_board.played.len())
-    {
+    for played in next_board.played.iter().skip(previous_board.played.len()) {
         let Ok(uci) = UciMove::from_ascii(played.uci.as_bytes()) else {
             break;
         };
         let Ok(mv) = uci.to_move(&position) else {
             break;
         };
-        let san = SanPlus::from_move(position.clone(), mv).to_string();
-        if position = position.play(mv).is_err() {
-            break;
-        }
+        let san = SanPlus::from_move_and_play_unchecked(&mut position, mv).to_string();
         events.push(SolvePuzzlesEvent::MovePlayed { san });
     }
     events

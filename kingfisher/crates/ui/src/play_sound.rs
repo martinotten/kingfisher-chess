@@ -1,27 +1,74 @@
-//! Sound rows supplied by the sound flow for the settings page.
+//! Describing the sound settings for the settings page.
 
-use gpui::{App, Global};
-use kingfisher_app::play_sound::{SoundCollection, SoundSettings};
+use kingfisher_app::play_sound::{SoundCollection, SoundSettings, Volume};
 
-use crate::describe_settings::{Choice, Control, Row, Section};
+use crate::describe_settings::{Choice, Control, Row};
 use crate::translate_text::{Language, tr};
 
-/// Current sound settings, kept for the settings page.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SoundView(SoundSettings);
-
-impl Global for SoundView {}
-
-/// Installs the current sound settings for the settings page.
-pub fn apply_sound_view(cx: &mut App, settings: SoundSettings) {
-    cx.set_global(SoundView(settings));
+/// One change of the sound settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SoundChange {
+    /// Sound on or off.
+    Enabled(bool),
+    /// Loudness.
+    Volume(Volume),
+    /// Which clips are played.
+    Collection(SoundCollection),
+    /// Play one move now; nothing is remembered.
+    Test,
+    /// Back to the defaults.
+    Reset,
 }
 
-/// The installed sound settings, or defaults before one is installed.
-pub fn current_sound(cx: &App) -> SoundSettings {
-    cx.try_global::<SoundView>()
-        .map(|view| view.0.clone())
-        .unwrap_or_default()
+/// The rows that change sound.
+pub fn rows(settings: &SoundSettings, language: Language) -> Vec<Row<SoundChange>> {
+    vec![
+        Row::new(
+            "sound",
+            tr!(language, "settings.sound_enabled"),
+            tr!(language, "settings.sound_enabled.description"),
+            Control::Toggle {
+                on: settings.enabled(),
+                change: SoundChange::Enabled(!settings.enabled()),
+            },
+        ),
+        Row::new(
+            "volume",
+            tr!(language, "settings.sound_volume"),
+            tr!(language, "settings.sound_volume.description"),
+            Control::Stepper {
+                value: format!("{} %", settings.volume().percent()),
+                decrease: settings.volume().quieter().map(SoundChange::Volume),
+                increase: settings.volume().louder().map(SoundChange::Volume),
+            },
+        ),
+        Row::new(
+            "sound-collection",
+            tr!(language, "settings.sound_collection"),
+            tr!(language, "settings.sound_collection.description"),
+            collection_choices(settings.collection(), language),
+        ),
+        Row::new(
+            "sound-test",
+            tr!(language, "settings.sound_test"),
+            tr!(language, "settings.sound_test.description"),
+            Control::Button {
+                value: String::new(),
+                label: tr!(language, "settings.test"),
+                change: SoundChange::Test,
+            },
+        ),
+    ]
+}
+
+fn collection_choices(current: SoundCollection, language: Language) -> Control<SoundChange> {
+    let choices = SoundCollection::ALL.map(|collection| Choice {
+        id: collection.id(),
+        label: collection_label(language, collection),
+        selected: collection == current,
+        change: SoundChange::Collection(collection),
+    });
+    Control::Choices(Vec::from(choices))
 }
 
 fn collection_label(language: Language, collection: SoundCollection) -> &'static str {
@@ -35,75 +82,4 @@ fn collection_label(language: Language, collection: SoundCollection) -> &'static
         SoundCollection::Standard => tr!(language, "settings.sound.collection.standard"),
         SoundCollection::Woodland => tr!(language, "settings.sound.collection.woodland"),
     }
-}
-
-/// Builds the Sound section owned by the sound flow.
-pub fn settings_section(cx: &App) -> Section {
-    let language = Language::current(cx);
-    let settings = current_sound(cx);
-    let options = SoundCollection::ALL
-        .into_iter()
-        .map(|collection| Choice::new(collection.id(), collection_label(language, collection)))
-        .collect();
-    Section::new(
-        "sound",
-        tr!(language, "settings.section.sound"),
-        tr!(language, "settings.section.sound.description"),
-    )
-    .words(&[
-        "sound", "audio", "volume", "collection", "mute", "test", "ton", "lautstärke", "laut",
-        "stumm", "klang",
-    ])
-    .row(
-        Row::new(
-            "sound-enabled",
-            tr!(language, "settings.sound_enabled"),
-            tr!(language, "settings.sound_enabled.description"),
-            Control::Toggle {
-                checked: settings.enabled(),
-                action: "sound.enabled",
-            },
-        )
-        .words(&["sound", "audio", "mute", "ton", "stumm"]),
-    )
-    .row(
-        Row::new(
-            "sound-volume",
-            tr!(language, "settings.sound_volume"),
-            tr!(language, "settings.sound_volume.description"),
-            Control::Stepper {
-                value: format!("{}%", (settings.volume() * 100.0).round() as i32),
-                decrease: "sound.volume.decrease",
-                increase: "sound.volume.increase",
-            },
-        )
-        .words(&["volume", "loud", "lautstärke", "laut"]),
-    )
-    .row(
-        Row::new(
-            "sound-collection",
-            tr!(language, "settings.sound_collection"),
-            tr!(language, "settings.sound_collection.description"),
-            Control::Choices {
-                options,
-                selected: Some(settings.collection_id().to_owned()),
-                action: "sound.collection",
-            },
-        )
-        .words(&[
-            "collection", "sound", "sammlung", "klang", "piano", "standard",
-        ]),
-    )
-    .row(
-        Row::new(
-            "sound-test",
-            tr!(language, "settings.sound_test"),
-            tr!(language, "settings.sound_test.description"),
-            Control::Button {
-                label: tr!(language, "settings.test").to_owned(),
-                action: "sound.test",
-            },
-        )
-        .words(&["test", "preview", "vorschau"]),
-    )
 }

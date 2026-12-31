@@ -7,6 +7,8 @@ pub enum Page {
     Board,
     /// The Files page.
     Files,
+    /// The databases page with catalogue and game search.
+    Databases,
     /// The Engines page.
     Engines,
     /// The Settings page.
@@ -15,7 +17,13 @@ pub enum Page {
 
 impl Page {
     /// All places shown in the left bar in display order.
-    pub const ALL: [Self; 4] = [Self::Board, Self::Files, Self::Engines, Self::Settings];
+    pub const ALL: [Self; 5] = [
+        Self::Board,
+        Self::Files,
+        Self::Databases,
+        Self::Engines,
+        Self::Settings,
+    ];
 }
 
 /// Which page is shown and whether the left bar is visible.
@@ -81,18 +89,19 @@ mod tests {
         assert!(!pages.show(Page::Board));
         assert!(pages.show(Page::Files));
         assert_eq!(pages.page(), Page::Files);
-        assert_eq!(
-            Page::ALL,
-            [
-                Page::Board,
-                Page::Files,
-                Page::Engines,
-                Page::Settings
-            ]
-        );
         pages.toggle_sidebar();
         assert!(!pages.sidebar_visible());
         pages.set_sidebar_visible(true);
         assert!(pages.sidebar_visible());
+    }
+
+    #[test]
+    fn every_page_can_be_shown() {
+        let mut pages = Pages::new();
+        for page in Page::ALL.into_iter().rev() {
+            assert!(pages.show(page), "{page:?}");
+            assert_eq!(pages.page(), page);
+        }
+        assert_eq!(Page::ALL.len(), 5);
     }
 }

@@ -6,6 +6,19 @@
 )]
 
 mod arrange_questions;
+mod change_settings;
+mod close_activities;
+mod move_focus;
+mod play_games;
+mod set_up_position;
+mod show_databases;
+mod show_sections;
+mod solve_puzzles;
+mod start_restoring;
+mod store_databases;
+
+use play_games::FakePlay;
+use solve_puzzles::FakePuzzles;
 
 use kingfisher_app::run_engine::EngineId;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -51,9 +64,9 @@ use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Move, Position};
 
 use super::start_environment::{
-    AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, NewPathPrompt,
-    OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SoundPorts, SpawnJobs,
-    StartAnalysis, WorkspacePorts,
+    AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
+    NewPathPrompt, OpenFileShelf, PlayPorts, PlayRuntime, ProbeEngine, PromptError, PromptPaths,
+    PuzzlePorts, Services, SpawnJobs, StartAnalysis, WorkspacePorts,
 };
 use super::{AnalysisControl, Workspace, open_window};
 use crate::apply_theme::{ThemeSettings, apply_theme};
@@ -1062,9 +1075,12 @@ struct Harness {
     shelf: Arc<FakeShelf>,
     opener: Arc<FakeOpener>,
     downloads: Arc<FakeDownloads>,
+    play: Arc<FakePlay>,
+    puzzles: Arc<FakePuzzles>,
     permission: Arc<NetworkPermission>,
     sound: Arc<RecordingSound>,
     choices: Arc<MemoryStore>,
+    databases: Arc<store_databases::FakeDatabases>,
     clock: Clock,
     dir: PathBuf,
 }
@@ -1090,9 +1106,12 @@ impl Harness {
                 error: Mutex::new(None),
             }),
             downloads: FakeDownloads::new(),
+            play: FakePlay::new(),
+            puzzles: Arc::new(FakePuzzles::default()),
             permission: Arc::new(NetworkPermission::new(true)),
             sound: Arc::new(RecordingSound::default()),
             choices: Arc::new(MemoryStore::new()),
+            databases: Arc::new(store_databases::FakeDatabases::default()),
             clock: Clock::new(),
             dir,
         }
@@ -1117,9 +1136,12 @@ impl Harness {
                 error: Mutex::new(None),
             }),
             downloads: FakeDownloads::new(),
+            play: FakePlay::new(),
+            puzzles: Arc::clone(&self.puzzles),
             permission: Arc::new(NetworkPermission::new(true)),
             sound: Arc::new(RecordingSound::default()),
             choices: Arc::clone(&self.choices),
+            databases: Arc::clone(&self.databases),
             clock: Clock::new(),
             dir: self.dir.clone(),
         }
@@ -1151,10 +1173,41 @@ impl Harness {
                 permission: Arc::clone(&self.permission),
                 target: EngineTarget::new("linux", false).expect("target"),
             },
+            play: PlayPorts {
+                runtime: Arc::clone(&self.play) as Arc<dyn PlayRuntime>,
+                today: Arc::new(|| "2026.12.30".to_owned()),
+            },
+            puzzles: PuzzlePorts {
+                databases: Arc::clone(&self.puzzles)
+                    as Arc<dyn kingfisher_app::solve_puzzles::PuzzleDatabasePort>,
+                sessions: Arc::clone(&self.puzzles)
+                    as Arc<dyn kingfisher_app::solve_puzzles::PuzzleSessionPort>,
+                importer: Arc::clone(&self.puzzles)
+                    as Arc<dyn kingfisher_app::import_puzzles::ImportPuzzlesPort>,
+                runtime: Arc::clone(&self.puzzles)
+                    as Arc<dyn super::start_environment::PuzzleRuntime>,
+            },
             files: FilePorts {
                 shelf: Arc::clone(&self.shelf) as Arc<dyn FileShelf>,
                 opener: Arc::clone(&self.opener) as Arc<dyn OpenFileShelf>,
                 root: self.dir.join("games"),
+            },
+            databases: DatabasePorts {
+                catalog: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::browse_databases::DatabaseCatalogPort>,
+                create: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::create_database::CreateDatabasePort>,
+                import: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::import_games::ImportGamesPort>,
+                export: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::export_games::ExportGamesPort>,
+                export_target: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::export_games::ExportTargetPort>,
+                find: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::find_games::FindGamesPort>,
+                explore: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::explore_position::ExplorePositionPort>,
+                folder: self.dir.join("databases"),
             },
             workspace: WorkspacePorts {
                 choices,
@@ -1163,9 +1216,7 @@ impl Harness {
                 launch,
                 startup_problems: Vec::new(),
             },
-            sound: SoundPorts {
-                player: Arc::clone(&self.sound) as Arc<dyn SoundPlayer>,
-            },
+            sound: Arc::clone(&self.sound) as Arc<dyn SoundPlayer>,
         }
     }
 }
@@ -4534,6 +4585,7 @@ async fn reload_prompt_choice_and_close_flush_failures_are_reported(cx: &mut Tes
                     orientation: Default::default(),
                     selected: Vec::new(),
                     unsaved: true,
+                    select_end: false,
                     issue: None,
                 },
             ));
@@ -6096,7 +6148,7 @@ async fn sidebar_entries_hide_shortcut_text_and_show_it_in_tooltip_and_descripti
         board_node
             .get("description")
             .and_then(serde_json::Value::as_str),
-        Some("Ctrl+Shift+B")
+        Some("Ctrl+Shift+G")
     );
     visual.simulate_mouse_move(board.center(), None, Modifiers::none());
     visual.executor().advance_clock(Duration::from_millis(600));
@@ -6107,7 +6159,7 @@ async fn sidebar_entries_hide_shortcut_text_and_show_it_in_tooltip_and_descripti
         "sidebar entry shows shortcut in its tooltip"
     );
     let hovered = a11y(&mut visual);
-    assert!(hovered.contains("Ctrl+Shift+B"), "{hovered}");
+    assert!(hovered.contains("Ctrl+Shift+G"), "{hovered}");
     // German titles fit without clipping inside the sidebar entries.
     cx.update(|cx| Language::German.apply(cx));
     draw(&mut visual);
@@ -6146,16 +6198,36 @@ async fn sidebar_accessor_keyboard_and_same_page_switching_are_safe(cx: &mut Tes
     assert!(visual.debug_bounds("start-page").is_some());
     // Keyboard activation switches pages and ignores modified or other keys.
     workspace_click(&handle, &mut visual, |ws, cx| {
-        ws.sidebar_key(super::Page::Board, &key_event("enter", false), cx);
-        ws.sidebar_key(super::Page::Files, &key_event("space", false), cx);
-        ws.sidebar_key(super::Page::Engines, &key_event("enter", true), cx);
-        ws.sidebar_key(super::Page::Board, &key_event("x", false), cx);
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Board),
+            &key_event("enter", false),
+            cx,
+        );
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Files),
+            &key_event("space", false),
+            cx,
+        );
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Engines),
+            &key_event("enter", true),
+            cx,
+        );
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Board),
+            &key_event("x", false),
+            cx,
+        );
     });
     settle(&mut visual, &harness);
     draw(&mut visual);
     assert!(visual.debug_bounds("files-page").is_some());
     workspace_click(&handle, &mut visual, |ws, cx| {
-        ws.sidebar_key(super::Page::Board, &key_event("space", false), cx);
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Board),
+            &key_event("space", false),
+            cx,
+        );
     });
     settle(&mut visual, &harness);
     draw(&mut visual);

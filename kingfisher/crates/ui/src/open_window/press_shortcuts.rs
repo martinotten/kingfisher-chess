@@ -3,7 +3,47 @@
 use gpui::{Context, KeyDownEvent, Modifiers, Window};
 
 use super::Workspace;
+use super::show_page::{section_for_key, section_shortcuts};
 use crate::open_game::ChooserEvent;
+use crate::show_settings::Shortcut;
+use crate::translate_text::{Language, shortcut_text, tr};
+
+/// The keys of the window itself, for the list on the settings page.
+pub(super) fn window_shortcuts(language: Language, is_mac: bool) -> Vec<Shortcut> {
+    let named = [
+        (tr!(language, "settings.keys.new_game"), "N"),
+        (tr!(language, "settings.keys.new_tab"), "T"),
+        (tr!(language, "settings.keys.open"), "O"),
+        (tr!(language, "settings.keys.save"), "S"),
+        (tr!(language, "settings.keys.save_as"), "Shift+S"),
+        (tr!(language, "settings.keys.close_tab"), "W"),
+        (tr!(language, "settings.keys.reopen_tab"), "Shift+T"),
+        (tr!(language, "settings.keys.tab_number"), "1 … 9"),
+        (
+            tr!(language, "settings.keys.move_tab"),
+            "Shift+Left, Shift+Right",
+        ),
+        (tr!(language, "settings.keys.sidebar"), "Shift+B"),
+        (tr!(language, "settings.keys.quit"), "Q"),
+    ];
+    let cycling = [
+        (tr!(language, "settings.keys.next_tab"), "Tab"),
+        (tr!(language, "settings.keys.previous_tab"), "Shift+Tab"),
+    ];
+    let named = named.map(|(name, key)| Shortcut {
+        name,
+        key: shortcut_text(language, is_mac, key),
+    });
+    // Tabs are cycled with Ctrl on every system.
+    let cycling = cycling.map(|(name, key)| Shortcut {
+        name,
+        key: shortcut_text(language, false, key),
+    });
+    section_shortcuts(language, is_mac)
+        .chain(named)
+        .chain(cycling)
+        .collect()
+}
 
 impl Workspace {
     pub(super) fn on_key_capture(
@@ -12,6 +52,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.init_done {
+            return;
+        }
         let key = event.keystroke.key.as_str();
         if self.dialogs.dialog.is_some() {
             if key == "escape" {
@@ -46,6 +89,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         if cycles_tabs(key, modifiers) {
+            self.show_tabs(cx);
             self.cycle_tab(modifiers.shift, cx);
             return true;
         }
@@ -53,6 +97,7 @@ impl Workspace {
         if let Some(digit) = digit_number(key) {
             let alt_digit = modifiers.alt && !modifiers.control && !modifiers.platform;
             if (primary || alt_digit) && !modifiers.shift {
+                self.show_tabs(cx);
                 self.activate_digit(digit, cx);
                 return true;
             }
@@ -83,15 +128,31 @@ impl Workspace {
             return true;
         }
         match key.as_str() {
-            "n" if !modifiers.shift => self.new_game(cx),
+            "n" if !modifiers.shift => {
+                self.show_tabs(cx);
+                self.new_game(cx);
+            }
+            "t" if !modifiers.shift => {
+                self.show_tabs(cx);
+                self.new_tab(cx);
+            }
             "o" if !modifiers.shift => self.prompt_open_files(cx),
+            "q" if !modifiers.shift => self.begin_quit(cx),
+            // The tab behind another page must not change unseen.
+            "s" | "w" if !self.tabs_shown() => {}
             "s" => self.save_active(modifiers.shift, cx),
             "w" if !modifiers.shift => self.close_active_tab(cx),
-            "q" if !modifiers.shift => self.begin_quit(cx),
-            "t" if !modifiers.shift => self.new_tab(cx),
-            "," if !modifiers.shift => self.show_page(super::Page::Settings, cx),
-            _ => return false,
+            _ if modifiers.shift => return false,
+            _ => return self.handle_section_key(&key, false, cx),
         }
+        true
+    }
+
+    fn handle_section_key(&mut self, key: &str, shift: bool, cx: &mut Context<Self>) -> bool {
+        let Some(section) = section_for_key(key, shift) else {
+            return false;
+        };
+        self.show_section(section, cx);
         true
     }
 
@@ -100,13 +161,15 @@ impl Workspace {
             return false;
         }
         match key {
-            "t" => self.reopen_closed_tab(cx),
+            "t" => {
+                self.show_tabs(cx);
+                self.reopen_closed_tab(cx);
+            }
             "b" => self.toggle_sidebar(cx),
-            "f" => self.show_page(super::Page::Files, cx),
-            "e" => self.show_page(super::Page::Engines, cx),
+            "left" | "right" if !self.tabs_shown() => {}
             "left" => self.nudge_active_tab(-1, cx),
             "right" => self.nudge_active_tab(1, cx),
-            _ => return false,
+            _ => return self.handle_section_key(key, true, cx),
         }
         true
     }

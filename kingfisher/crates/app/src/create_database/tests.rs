@@ -120,6 +120,29 @@ async fn an_invalid_target_never_starts_a_job() {
 }
 
 #[tokio::test]
+async fn reserved_and_invalid_file_names_are_refused_before_work() {
+    let mut flow = CreateDatabaseFlow::new(Arc::new(FakeCreator {
+        result: Ok(created()),
+        cancelled_seen: Arc::new(AtomicBool::new(false)),
+    }));
+    for target in [
+        std::path::PathBuf::from("/tmp/CON.duckdb"),
+        std::path::PathBuf::from("/tmp/CON.txt"),
+        std::path::PathBuf::from("/tmp/a?b.duckdb"),
+        std::path::PathBuf::from(format!("/tmp/{}.duckdb", "x".repeat(250))),
+    ] {
+        let mut invalid = request();
+        invalid.target = target;
+        assert_eq!(
+            flow.start(&tokio::runtime::Handle::current(), invalid)
+                .err(),
+            Some(CreateDatabaseError::InvalidTarget)
+        );
+        assert!(!flow.is_running());
+    }
+}
+
+#[tokio::test]
 async fn cancelling_a_create_job_ends_without_a_result() {
     let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
     let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);

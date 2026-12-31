@@ -82,6 +82,19 @@ pub struct FindGamesRequest {
     pub limit: usize,
 }
 
+impl Default for FindGamesRequest {
+    fn default() -> Self {
+        Self {
+            database: PathBuf::new(),
+            filter: GameFilter::default(),
+            condition: None,
+            order: GameOrder::default(),
+            after: None,
+            limit: MAX_PAGE_SIZE,
+        }
+    }
+}
+
 /// One row of a game page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameRow {

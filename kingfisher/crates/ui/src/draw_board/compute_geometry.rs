@@ -66,13 +66,15 @@ impl BoardGeometry {
         }
     }
 
-    /// Builds geometry for a board with the given coordinate mode.
+    /// Fits a board with the given coordinate mode into a square of `side` pixels.
+    ///
+    /// Labels around the board shrink the squares, never the room next to the board.
     pub fn for_board(side: f32, orientation: Orientation, coordinates: Coordinates) -> Self {
         let padding = match coordinates {
             Coordinates::Outside => (side * 0.04).max(12.0),
             Coordinates::Inside | Coordinates::Off => 0.0,
         };
-        Self::new(side, orientation).with_padding(padding)
+        Self::new(side - 2.0 * padding, orientation).with_padding(padding)
     }
 
     /// Adds a gutter of `padding` pixels around the board for outside coordinates.

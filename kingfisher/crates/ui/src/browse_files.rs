@@ -1,17 +1,17 @@
 //! The Files page: folder tree, search, kind filter and file operations.
 
 mod arrange_state;
+mod describe_folder;
 mod press_keys;
 mod render;
 mod render_rows;
-mod settings_section;
 mod show_dialogs;
 #[cfg(test)]
 mod tests;
 
 pub use arrange_state::BrowseFilesEvent;
-pub use settings_section::{FilesRootView, apply_files_root, settings_section};
 pub(crate) use arrange_state::{FilesDialog, VisibleRow};
+pub use describe_folder::{FolderChange, rows as folder_rows};
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -61,6 +61,8 @@ pub struct BrowseFilesView {
     pub(super) failure: Option<Problem>,
     pub(super) query: String,
     pub(super) focus_handle: FocusHandle,
+    pub(super) dialog_focus: FocusHandle,
+    pub(super) remove_focus: FocusHandle,
     handler: Option<EventHandler>,
 }
 
@@ -107,6 +109,8 @@ impl BrowseFilesView {
             failure: None,
             query: String::new(),
             focus_handle: cx.focus_handle().tab_stop(true),
+            dialog_focus: cx.focus_handle(),
+            remove_focus: cx.focus_handle().tab_stop(true),
             handler: None,
         }
     }
@@ -294,10 +298,11 @@ impl BrowseFilesView {
             input.set_placeholder(placeholder, cx);
             input.set_text(&initial, cx);
         });
-        if !matches!(self.dialog, Some(FilesDialog::Remove { .. })) {
-            let handle = self.dialog_input.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
-        }
+        let first = match self.dialog {
+            Some(FilesDialog::Remove { .. }) => self.remove_focus.clone(),
+            _ => self.dialog_input.read(cx).focus_handle(cx),
+        };
+        window.focus(&first, cx);
         cx.notify();
     }
 

@@ -1,200 +1,131 @@
-//! Controls rendered for one Settings row.
+//! Drawing the control of one setting.
 
-use gpui::{Context, Div, div, prelude::*, px};
+use gpui::{Context, Div, SharedString, Stateful, div, prelude::*, px};
 
-use super::{SettingsEvent, ShowSettingsView};
+use super::{SettingChange, ShowSettingsView};
 use crate::apply_theme::{Button, ButtonKind, Checkbox, Theme};
-use crate::describe_settings::{Choice, Control};
+use crate::describe_settings::{Choice, Control, Row};
 use crate::translate_text::{Language, tr_args};
 
+/// Room for the controls, so that all rows end at the same edge.
+const CONTROL_WIDTH: f32 = 400.0;
+
 pub(super) fn render_control(
-    cx: &mut Context<ShowSettingsView>,
-    row_id: &str,
-    title: &str,
-    control: Control,
+    row: &Row<SettingChange>,
     theme: Theme,
+    cx: &mut Context<ShowSettingsView>,
 ) -> Div {
-    match control {
-        Control::Choices {
-            options,
-            selected,
-            action,
-        } => render_choices(cx, row_id, options, selected.as_deref(), action, theme),
-        Control::Toggle { checked, action } => render_toggle(cx, row_id, title, checked, action),
+    let area = div()
+        .flex()
+        .flex_wrap()
+        .flex_none()
+        .items_center()
+        .justify_end()
+        .gap(px(theme.spacing.sm))
+        .max_w(px(CONTROL_WIDTH));
+    match &row.control {
+        Control::Choices(choices) => area.children(
+            choices
+                .iter()
+                .map(|choice| render_choice(&row.id, choice, cx)),
+        ),
+        Control::Toggle { on, change } => area.child(render_toggle(row, *on, *change, cx)),
         Control::Stepper {
             value,
             decrease,
             increase,
-        } => render_stepper(cx, row_id, title, &value, decrease, increase, theme),
-        Control::Button { label, action } => render_button(cx, row_id, label, action),
-        Control::Text { text } => render_text(row_id, text, theme),
-        Control::TextButton {
-            text,
+        } => area
+            .child(render_step(row, Step::Decrease, *decrease, cx))
+            .child(render_value(row, value).min_w(px(52.0)).text_center())
+            .child(render_step(row, Step::Increase, *increase, cx)),
+        Control::Button {
+            value,
             label,
-            action,
-        } => render_text_button(cx, row_id, text, label, action, theme),
+            change,
+        } => {
+            let change = *change;
+            let button = Button::new(
+                format!("settings-{}-change", row.id),
+                *label,
+                ButtonKind::Secondary,
+            )
+            .on_click(cx.listener(move |view, _, _, cx| view.change(change, cx)));
+            area.when(!value.is_empty(), |area| {
+                area.child(render_value(row, value).max_w(px(CONTROL_WIDTH)).truncate())
+            })
+            .child(button.render(cx))
+        }
+        Control::Text(text) => area.child(render_value(row, text)),
     }
 }
 
-fn render_button(
+fn render_choice(
+    row: &str,
+    choice: &Choice<SettingChange>,
     cx: &mut Context<ShowSettingsView>,
-    row_id: &str,
-    label: String,
-    action: &'static str,
-) -> Div {
-    let button = Button::new(
-        format!("settings-{row_id}"),
-        label,
-        ButtonKind::Secondary,
-    )
-    .on_click(cx.listener(move |view, _, _, cx| {
-        view.emit(SettingsEvent::action(action), cx);
-    }))
-    .render(cx);
-    div().flex_none().child(button)
-}
-
-fn render_choices(
-    cx: &mut Context<ShowSettingsView>,
-    row_id: &str,
-    options: Vec<Choice>,
-    selected: Option<&str>,
-    action: &'static str,
-    theme: Theme,
-) -> Div {
-    let mut group = div()
-        .flex()
-        .flex_wrap()
-        .justify_end()
-        .gap(px(theme.spacing.xs))
-        .max_w(px(360.0));
-    for option in options {
-        let chosen = selected == Some(option.value.as_str());
-        let kind = if chosen {
-            ButtonKind::Primary
-        } else {
-            ButtonKind::Secondary
-        };
-        let id = format!("settings-{row_id}-{}", option.value);
-        let value = option.value.clone();
-        let button = Button::new(id, option.label, kind)
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.emit(SettingsEvent::value(action, value.clone()), cx);
-            }))
-            .render(cx);
-        group = group.child(button);
-    }
-    group
+) -> Stateful<Div> {
+    let change = choice.change;
+    let kind = if choice.selected {
+        ButtonKind::Primary
+    } else {
+        ButtonKind::Secondary
+    };
+    Button::new(format!("settings-{row}-{}", choice.id), choice.label, kind)
+        .on_click(cx.listener(move |view, _, _, cx| view.change(change, cx)))
+        .render(cx)
+        .aria_selected(choice.selected)
 }
 
 fn render_toggle(
+    row: &Row<SettingChange>,
+    on: bool,
+    change: SettingChange,
     cx: &mut Context<ShowSettingsView>,
-    row_id: &str,
-    title: &str,
-    checked: bool,
-    action: &'static str,
-) -> Div {
+) -> Stateful<Div> {
     let weak = cx.weak_entity();
-    let checkbox = Checkbox::new(format!("settings-{row_id}"), "", checked)
-        .aria_label(title.to_owned())
-        .on_toggle(move |_, _, cx| {
-            drop(weak.update(cx, |view, cx| {
-                view.emit(SettingsEvent::action(action), cx);
-            }));
-        })
-        .render(cx);
-    div().flex_none().child(checkbox)
+    Checkbox::new(format!("settings-{}", row.id), "", on)
+        .aria_label(row.title)
+        .on_toggle(move |_, _, cx| drop(weak.update(cx, |view, cx| view.change(change, cx))))
+        .render(cx)
 }
 
-fn render_stepper(
+#[derive(Clone, Copy)]
+enum Step {
+    Decrease,
+    Increase,
+}
+
+fn render_step(
+    row: &Row<SettingChange>,
+    step: Step,
+    change: Option<SettingChange>,
     cx: &mut Context<ShowSettingsView>,
-    row_id: &str,
-    title: &str,
-    value: &str,
-    decrease: &'static str,
-    increase: &'static str,
-    theme: Theme,
-) -> Div {
+) -> Stateful<Div> {
     let language = Language::current(cx);
-    let dec_label = tr_args!(language, "settings.decrease", "name" => title.to_owned());
-    let inc_label = tr_args!(language, "settings.increase", "name" => title.to_owned());
-    let dec = Button::icon(format!("settings-{row_id}-decrease"), "−", dec_label)
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.emit(SettingsEvent::action(decrease), cx);
-        }))
-        .render(cx);
-    let inc = Button::icon(format!("settings-{row_id}-increase"), "+", inc_label)
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.emit(SettingsEvent::action(increase), cx);
-        }))
-        .render(cx);
-    let selector = format!("settings-{row_id}-value");
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(theme.spacing.xs))
-        .child(dec)
-        .child(
-            div()
-                .id(selector.clone())
-                .debug_selector(move || selector)
-                .min_w(px(52.0))
-                .text_center()
-                .text_size(px(theme.text.sm))
-                .child(value.to_owned()),
-        )
-        .child(inc)
+    let (slug, symbol, label) = match step {
+        Step::Decrease => (
+            "decrease",
+            "−",
+            tr_args!(language, "settings.decrease", "name" => row.title),
+        ),
+        Step::Increase => (
+            "increase",
+            "+",
+            tr_args!(language, "settings.increase", "name" => row.title),
+        ),
+    };
+    let button = Button::icon(format!("settings-{}-{slug}", row.id), symbol, label);
+    match change {
+        Some(change) => button.on_click(cx.listener(move |view, _, _, cx| view.change(change, cx))),
+        None => button.disabled(true),
+    }
+    .render(cx)
 }
 
-fn render_text(row_id: &str, text: String, theme: Theme) -> Div {
-    let selector = format!("settings-{row_id}");
-    div().flex_none().max_w(px(360.0)).child(
-        div()
-            .id(selector.clone())
-            .debug_selector(move || selector)
-            .truncate()
-            .text_size(px(theme.text.sm))
-            .text_color(theme.palette.muted_text)
-            .child(text),
-    )
-}
-
-fn render_text_button(
-    cx: &mut Context<ShowSettingsView>,
-    row_id: &str,
-    text: String,
-    label: String,
-    action: &'static str,
-    theme: Theme,
-) -> Div {
-    let button = Button::new(
-        format!("settings-{row_id}-action"),
-        label,
-        ButtonKind::Secondary,
-    )
-    .on_click(cx.listener(move |view, _, _, cx| {
-        view.emit(SettingsEvent::action(action), cx);
-    }))
-    .render(cx);
-    let selector = format!("settings-{row_id}");
+fn render_value(row: &Row<SettingChange>, value: &str) -> Stateful<Div> {
+    let id = format!("settings-{}-value", row.id);
     div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(theme.spacing.sm))
-        .max_w(px(390.0))
-        .min_w_0()
-        .child(
-            div()
-                .id(selector.clone())
-                .debug_selector(move || selector)
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(theme.text.xs))
-                .text_color(theme.palette.muted_text)
-                .child(text),
-        )
-        .child(button)
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id)
+        .child(value.to_owned())
 }

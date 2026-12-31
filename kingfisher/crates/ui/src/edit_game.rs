@@ -5,8 +5,9 @@ mod apply_shapes;
 mod build_commands;
 mod build_notation_rows;
 mod capture_game;
+mod check_commands;
 mod enter_comment;
-mod events;
+
 mod press_keys;
 mod render_board_panel;
 mod render_context_menu;
@@ -15,6 +16,7 @@ mod render_notation_row;
 mod render_opening;
 mod render_panels;
 mod render_players;
+mod report_moves;
 mod sync_scroll;
 mod translate_errors;
 
@@ -29,7 +31,8 @@ use gpui::{
     AnyView, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
     ListAlignment, ListState, Pixels, Render, Subscription, Window, div, prelude::*, px,
 };
-use kingfisher_app::edit_game::{EditGameError, EditedGame};
+use kingfisher_app::edit_game::EditedGame;
+use kingfisher_domain::edit_tree::EditError;
 use kingfisher_domain::game_tree::NodeId;
 
 use self::apply_intents::request_intent;
@@ -46,9 +49,9 @@ pub(crate) fn shortcut_commands(language: Language, cx: &App) -> Vec<Command> {
     build_commands::build_commands(None, language, cx.platform_info().is_mac())
 }
 pub use self::capture_game::{GameAccess, GameSnapshot};
-pub use self::events::EditGameEvent;
 pub(crate) use self::render_board_panel::board_orientation;
 pub use self::render_panels::GamePanel;
+pub use self::report_moves::EditGameEvent;
 
 #[derive(Clone, Copy)]
 struct ContextMenu {
@@ -102,12 +105,13 @@ pub struct EditGameView {
     row_index: HashMap<NodeId, usize>,
     context_menu: Option<ContextMenu>,
     comment: Option<CommentEdit>,
-    edit_error: Option<EditGameError>,
+    edit_error: Option<EditError>,
     opening_hovered: bool,
     event_handler: Option<EditEventHandler>,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     scroll_fix: Rc<Cell<PendingScroll>>,
     analysis_panel: Option<AnyView>,
+    explorer_panel: Option<AnyView>,
     eval_bar: Option<AnyView>,
     analysis_arrows: Vec<crate::draw_board::Arrow>,
     panel: GamePanel,
@@ -149,6 +153,7 @@ impl EditGameView {
             bounds: Rc::new(RefCell::new(None)),
             scroll_fix: Rc::new(Cell::new(PendingScroll::None)),
             analysis_panel: None,
+            explorer_panel: None,
             eval_bar: None,
             analysis_arrows: Vec::new(),
             panel: GamePanel::Moves,
@@ -193,7 +198,7 @@ impl EditGameView {
             id,
             name: command_name(id, language),
             key: command_key(id, language, cx.platform_info().is_mac()),
-            enabled: build_commands::command_enabled(id, self.snapshot.as_ref()),
+            enabled: check_commands::command_enabled(id, self.snapshot.as_ref()),
         }
     }
 
@@ -225,7 +230,7 @@ impl EditGameView {
         let selected_changed = previous.is_none_or(|old| old.selected != next.selected);
         let position_changed =
             selected_changed || previous.is_none_or(|old| old.position() != next.position());
-        let played_event = previous.and_then(|old| events::played_event(old, &next));
+        let played_event = previous.and_then(|old| report_moves::played_event(old, &next));
         let keep = previous
             .filter(|old| old.selected == next.selected)
             .and_then(|old| self.visible_selected_offset(old.selected));
@@ -243,6 +248,8 @@ impl EditGameView {
             // Rebuilding rows already schedules reveal or keeps the old offset.
         } else if selected_changed {
             self.scroll_selected_if_needed();
+            // Rows with comments are taller than expected; look again once drawn.
+            self.scroll_fix.set(PendingScroll::Reveal);
         }
         self.sync_board(cx);
         cx.notify();
@@ -271,7 +278,7 @@ impl EditGameView {
 
     pub(crate) fn update_result<F>(&mut self, cx: &mut Context<Self>, mut change: F)
     where
-        F: FnMut(&mut EditedGame) -> Result<(), EditGameError>,
+        F: FnMut(&mut EditedGame) -> Result<(), EditError>,
     {
         let previous = self.snapshot.clone();
         let mut failure = None;
@@ -326,12 +333,6 @@ impl EditGameView {
         cx.notify();
     }
 
-    /// Re-applies board display preferences to the current snapshot.
-    pub(crate) fn board_display_changed(&mut self, cx: &mut Context<Self>) {
-        self.sync_board(cx);
-        cx.notify();
-    }
-
     fn sync_board(&mut self, cx: &mut Context<Self>) {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
@@ -346,7 +347,6 @@ impl EditGameView {
             last_move: snapshot.last_move(),
             orientation: board_orientation(snapshot.orientation),
             side: self.board_side,
-            coordinates: crate::draw_board::BoardDisplay::current(cx).coordinates,
             premove_allowed: false,
             circles,
             arrows,

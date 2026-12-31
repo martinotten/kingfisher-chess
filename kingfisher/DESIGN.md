@@ -35,6 +35,7 @@ Which modules exist, what each one owns, and the contracts between them. The rul
 | `name_opening` | ECO code and opening name for a position. |
 | `practice_openings` | FSRS schedule of a training card (`schedule_review`). |
 | `build_repertoire` | Cards, coverage and gaps of a repertoire tree. |
+| `set_up_position` | An editable, not necessarily legal position: pieces, turn, castling incl. Chess960, en passant, clocks, FEN and precise validation. |
 
 ### `game_tree`
 
@@ -96,6 +97,7 @@ impl Editor {
 | `allow_network` | shared | Without permission no request leaves the computer. |
 | `open_game` | flow | Read a PGN file, choose a game, recent files. |
 | `edit_game` | flow | The editor of one tab, navigation, board setup. |
+| `set_up_position` | flow | Editing a starting position for a new game or for the shown position of a game, validation and loss confirmation. |
 | `save_game` | flow | Save, save as, auto-save, detect foreign changes. |
 | `browse_files` | flow | Folder tree of PGN files, create, rename, delete. |
 | `arrange_tabs` | composer | `TabContent`, order, active tab, closing. |
@@ -113,13 +115,14 @@ impl Editor {
 | `probe_tablebase` | flow | Endgame tablebase. |
 | `check_update` | flow | Newer release available. |
 
-`show_settings` is not a settings store: it is a composer that collects the small section values
-(title, rows, search words) supplied by the module that owns each setting. Theme, language and board
-display belong to `ui::apply_theme`, `ui::translate_text` and `ui::draw_board`; sound belongs to
-`app::play_sound`; files, auto-save and network access stay with their flows. Each setting has its own
-key in the choice store; there is no central settings struct. A section can be reset, search filters
-its rows, and changes apply immediately and are written through the ordered writer. The keyboard
-shortcuts section lists the command tables of the views; editing keys is a later package.
+`show_settings` is not a settings store. It is a composer that draws sections and hands changes back.
+The module that owns a setting describes its rows (`rows(language)`) and the change each control asks
+for (`ThemeChange`, `BoardChange`, `SoundChange`, …); `ui::describe_settings` holds the shared shape.
+`collect_sections` tags the changes with their owner (`SettingChange`), so a new setting needs one row
+at its owner and no text identifiers. The window applies a change at once and writes it through the
+ordered writer, one key per value; there is no central settings struct. Resetting a section sends the
+default of every owner in it. Search covers everything visible in a row. The key list reads the command
+tables of the views; editing keys is a later package.
 
 ### `run_jobs`
 
@@ -167,6 +170,12 @@ pub struct Choice<T>;  // key + validation: Choice::new("save_game.auto_save", |
   comes up meanwhile waits for its turn.
 - `arrange_tabs` owns `TabContent` and never looks into it. `restore_session` stores for every tab what
   is needed to continue, including unsaved changes as PGN, and writes atomically.
+
+### `set_up_position`
+
+- `SetupPosition` is the pure position state: a board that may be illegal, side to move, castling rights limited to kings and rooks on their backranks (Chess960 included), en passant only on possible squares, halfmove clock and fullmove number. It formats and parses FEN; parse failures and illegal positions are distinct typed reasons.
+- `SetupPositionFlow` owns one editing session in `NewGame` or `EditGame { has_moves }` mode. Its snapshot carries the position, field drafts and errors, palette brush, orientation, castling and en passant choices, issues and whether Apply is enabled.
+- Actions edit the position, load an opening, flip, apply, confirm, dismiss or cancel. A valid apply yields a `StartPosition`; in `EditGame` mode with moves the first Apply only asks once, and ConfirmApply yields the result. Invalid positions never apply. The composer applies the result with `edit_game`'s `ReplaceStart` edit as one undo step, or starts a new unsaved game with it; Cancel yields nothing.
 
 ### `run_engine`
 
@@ -272,6 +281,7 @@ content hash) detects foreign changes before the rename.
 | `draw_board` | shared | A position with pieces, highlights, arrows and coordinates. |
 | `enter_move` | shared | Click, drag, keyboard entry, promotion, premove. |
 | `enter_text` | shared | Text input with IME, selection, clipboard. |
+| `search_opening` | shared | Opening-name field with suggestions, keyboard navigation and choice. |
 | `open_window` | composer | The window and what it shows. |
 | one view module per app flow | flow | – |
 
@@ -302,7 +312,7 @@ content hash) detects foreign changes before the rename.
   `PlayEvent::MovePlayed`, `SolvePuzzlesEvent::MovePlayed`, `PracticeOpeningsEvent::MovePlayed`, and
   game start/end where a game has them). It never plays a sound and never knows the sound port.
 - `ui::open_window` is the only composer that knows the sound port: it turns reported events into a
-  `playsound::SoundChoice`, applies the remembered `PlaySound` settings and hands the request to the
+  `play_sound::SoundChoice`, applies the remembered `PlaySound` settings and hands the request to the
   `SoundPlayer` port. Playback runs off the UI thread; the adapter keeps only the newest pending
   request so fast navigation cannot pile up sounds, and a missing audio device stays silent without
   an error.
@@ -360,6 +370,7 @@ The window has three places for a flow, and each flow has exactly one of them:
 | View module | Shows | Events that leave the flow |
 | --- | --- | --- |
 | `play_engine` | setup form; board, clocks, moves, takeback, resign, draw reason, engine failure choice | open the finished game for analysis |
+| `set_up_position` | position editor: drawing board, palette, side, castling, en passant, clocks, FEN and opening search, validation and loss question | apply the position; cancel |
 | `review_game` | start form; progress; accuracy, average loss, phases, chart, list of mistakes, opening exit | show a node; apply the edits to the game |
 | `practice_openings` | repertoire overview with due cards, gaps and difficult lines; training board with hints | open a line as a game |
 | `find_games` | game, player and tournament lists with filters, sorting and endless scrolling | open a game |

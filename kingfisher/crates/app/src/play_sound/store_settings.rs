@@ -35,6 +35,9 @@ fn enabled_valid(_: &SoundEnabled) -> bool {
     true
 }
 
+/// Steps between silence and full volume.
+const VOLUME_STEPS: f32 = 20.0;
+
 /// Playback volume clamped to the range zero through one.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -59,6 +62,23 @@ impl Volume {
     /// The volume as a plain number between zero and one.
     pub fn value(self) -> f32 {
         self.0
+    }
+
+    /// The volume in whole percent.
+    pub fn percent(self) -> u8 {
+        (self.0 * 100.0).round() as u8
+    }
+
+    /// The next lower five percent step, or `None` when silent.
+    pub fn quieter(self) -> Option<Self> {
+        let step = (self.0 * VOLUME_STEPS).ceil() - 1.0;
+        (step >= 0.0).then(|| Self(step / VOLUME_STEPS))
+    }
+
+    /// The next higher five percent step, or `None` at full volume.
+    pub fn louder(self) -> Option<Self> {
+        let step = (self.0 * VOLUME_STEPS).floor() + 1.0;
+        (step <= VOLUME_STEPS).then(|| Self(step / VOLUME_STEPS))
     }
 
     fn is_valid(self) -> bool {
@@ -118,11 +138,6 @@ impl SoundCollection {
             Self::Standard => "standard",
             Self::Woodland => "woodland",
         }
-    }
-
-    /// Returns the collection for a stored identifier.
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|collection| collection.id() == id)
     }
 }
 
@@ -185,18 +200,13 @@ impl SoundSettings {
     }
 
     /// Current volume between zero and one.
-    pub fn volume(&self) -> f32 {
-        self.volume.value()
+    pub fn volume(&self) -> Volume {
+        self.volume
     }
 
     /// Sets and clamps the volume.
-    pub fn set_volume(&mut self, volume: f32) {
-        self.volume = Volume::new(volume);
-    }
-
-    /// Identifier of the selected collection.
-    pub fn collection_id(&self) -> &'static str {
-        self.collection.id()
+    pub fn set_volume(&mut self, volume: Volume) {
+        self.volume = volume;
     }
 
     /// Selected collection.

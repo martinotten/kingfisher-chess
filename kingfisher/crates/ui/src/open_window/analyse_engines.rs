@@ -113,10 +113,10 @@ impl Workspace {
             }
         }
         if added {
-            self.persist_engines(cx);
-            self.restart_analysis_with_engines(cx);
+            self.engines_changed(cx);
+        } else {
+            self.sync_install_engine(cx);
         }
-        self.sync_install_engine(cx);
         cx.notify();
     }
 
@@ -124,7 +124,7 @@ impl Workspace {
         if let Some(active) = self.active.analysis.take() {
             let stopped = active.control.shutdown();
             drop(active);
-            self.active.remember_analysis_stop(stopped);
+            self.active.remember_closing(stopped);
         }
     }
 
@@ -132,7 +132,7 @@ impl Workspace {
         if let Some(active) = self.active.clear() {
             let stopped = active.control.shutdown();
             drop(active);
-            self.active.remember_analysis_stop(stopped);
+            self.active.remember_closing(stopped);
         }
     }
 
@@ -140,7 +140,7 @@ impl Workspace {
         if let Some(active) = self.active.clear_for(tab_id) {
             let stopped = active.control.shutdown();
             drop(active);
-            self.active.remember_analysis_stop(stopped);
+            self.active.remember_closing(stopped);
         }
     }
 
@@ -168,10 +168,11 @@ impl Workspace {
         }
         self.persist_engines(cx);
         self.stop_current_analysis();
-        let stopped = self.active.take_analysis_stops();
+        let stopped = self.active.take_closing();
         if let Some(tab_id) = self.active.view_id() {
             self.start_active_analysis(tab_id, cx);
         }
+        self.notify_activities_engines(cx);
         self.sync_install_engine(cx);
         if let Some(folder) = managed_folder {
             self.trash_engine_after_analysis(folder, stopped, cx);

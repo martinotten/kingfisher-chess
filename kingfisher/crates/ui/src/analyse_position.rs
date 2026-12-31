@@ -67,24 +67,6 @@ pub struct Command {
     pub enabled: bool,
 }
 
-/// The analysis command table without a view, used by the shortcut overview.
-pub(crate) fn shortcut_commands(language: Language) -> Vec<Command> {
-    vec![
-        Command {
-            id: CommandId::InstallEngine,
-            name: tr!(language, "analysis.empty.install"),
-            key: "",
-            enabled: true,
-        },
-        Command {
-            id: CommandId::DismissError,
-            name: tr!(language, "common.dismiss"),
-            key: "",
-            enabled: true,
-        },
-    ]
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct LineKey {
     engine: EngineId,
@@ -167,14 +149,20 @@ impl AnalysisView {
             .displayed
             .as_ref()
             .is_none_or(|snapshot| snapshot.engines.is_empty());
-        let mut commands = shortcut_commands(language);
-        for command in &mut commands {
-            command.enabled = match command.id {
-                CommandId::InstallEngine => empty,
-                CommandId::DismissError => self.action_error.is_some(),
-            };
-        }
-        commands
+        vec![
+            Command {
+                id: CommandId::InstallEngine,
+                name: tr!(language, "analysis.empty.install"),
+                key: "",
+                enabled: empty,
+            },
+            Command {
+                id: CommandId::DismissError,
+                name: tr!(language, "common.dismiss"),
+                key: "",
+                enabled: self.action_error.is_some(),
+            },
+        ]
     }
 
     pub(crate) fn emit_event(&self, event: AnalysisEvent, cx: &mut App) {

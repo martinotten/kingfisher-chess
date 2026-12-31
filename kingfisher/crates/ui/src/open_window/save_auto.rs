@@ -16,9 +16,7 @@ impl Workspace {
         let setting = AutoSaveSetting { enabled };
         self.saving.set_auto_enabled(enabled);
         self.sync_start_page(cx);
-        crate::save_game::apply_auto_save_view(cx, setting);
         self.save_auto_save_in_order(setting, cx);
-        self.refresh_settings(cx);
         self.arm_timer(cx);
         cx.notify();
     }

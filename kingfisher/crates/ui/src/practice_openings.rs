@@ -25,7 +25,8 @@ use gpui::{
     ListAlignment, ListState, Pixels, Render, WeakEntity, Window, div, prelude::*, px,
 };
 use kingfisher_app::practice_openings::{
-    PracticeAction, PracticeError, PracticeScreen, PracticeViewState, SessionTotals,
+    PracticeAction, PracticeError, PracticeFeedback, PracticeScreen, PracticeViewState,
+    SessionTotals,
 };
 use shakmaty::{Chess, Color};
 
@@ -35,10 +36,6 @@ use crate::translate_text::{Language, format_integer, tr};
 
 pub use self::build_commands::{Command, CommandId};
 
-/// The practice command table without a tab, used by the shortcut overview.
-pub(crate) fn shortcut_commands(language: Language) -> Vec<Command> {
-    build_commands::build_commands(None, language)
-}
 pub use self::read_state::PracticeAccess;
 
 const DIFFICULT_ROW_HEIGHT: f32 = 48.0;

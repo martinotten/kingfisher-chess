@@ -212,10 +212,8 @@ impl Workspace {
     pub(in crate::open_window) fn files_folder_opened(&mut self, cx: &mut Context<Self>) {
         self.browse_view
             .update(cx, |view, cx| view.close_dialog(cx));
-        let root = self.files.root().to_path_buf();
-        crate::browse_files::apply_files_root(cx, root);
         self.refresh_files(cx);
-        self.refresh_settings(cx);
+        self.sync_settings_page(cx);
         if let Some(write) = self.files.request_root_save() {
             self.start_root_write(write, cx);
         }

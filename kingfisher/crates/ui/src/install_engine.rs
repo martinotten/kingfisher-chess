@@ -38,42 +38,9 @@ pub struct InstallEngineView {
     pub(super) remove_target: Option<EngineId>,
     pub(super) last_name_shown: String,
     pub(super) focus_handle: FocusHandle,
+    pub(super) dialog_focus: FocusHandle,
+    pub(super) keep_focus: FocusHandle,
     handler: Option<EventHandler>,
-}
-
-/// The engine page command table without a view, used by the shortcut overview.
-pub(crate) fn shortcut_commands(language: Language, loaded: bool) -> Vec<InstallEngineCommand> {
-    let load_name = if loaded {
-        tr!(language, "engines.catalogue.reload")
-    } else {
-        tr!(language, "engines.catalogue.load")
-    };
-    vec![
-        InstallEngineCommand {
-            id: InstallEngineCommandId::AddFromFile,
-            name: tr!(language, "engines.add"),
-            key: "",
-            enabled: true,
-        },
-        InstallEngineCommand {
-            id: InstallEngineCommandId::Refresh,
-            name: tr!(language, "engines.refresh"),
-            key: "",
-            enabled: true,
-        },
-        InstallEngineCommand {
-            id: InstallEngineCommandId::LoadCatalogue,
-            name: load_name,
-            key: "",
-            enabled: true,
-        },
-        InstallEngineCommand {
-            id: InstallEngineCommandId::CancelDownload,
-            name: tr!(language, "engines.download.cancel"),
-            key: "",
-            enabled: true,
-        },
-    ]
 }
 
 impl InstallEngineView {
@@ -111,6 +78,8 @@ impl InstallEngineView {
             remove_target: None,
             last_name_shown: String::new(),
             focus_handle: cx.focus_handle().tab_stop(true),
+            dialog_focus: cx.focus_handle(),
+            keep_focus: cx.focus_handle().tab_stop(true),
             handler: None,
         }
     }
@@ -145,21 +114,41 @@ impl InstallEngineView {
 
     /// Commands of the Engines page with names, keys and enabled state.
     pub fn commands(&self, language: Language) -> Vec<InstallEngineCommand> {
-        let mut commands = shortcut_commands(language, self.state.catalogue.loaded);
-        for command in &mut commands {
-            command.enabled = match command.id {
-                InstallEngineCommandId::AddFromFile | InstallEngineCommandId::Refresh => true,
-                InstallEngineCommandId::LoadCatalogue => {
-                    self.state.network_allowed && !self.state.catalogue.loading
-                }
-                InstallEngineCommandId::CancelDownload => self
+        let load_name = if self.state.catalogue.loaded {
+            tr!(language, "engines.catalogue.reload")
+        } else {
+            tr!(language, "engines.catalogue.load")
+        };
+        vec![
+            InstallEngineCommand {
+                id: InstallEngineCommandId::AddFromFile,
+                name: tr!(language, "engines.add"),
+                key: "",
+                enabled: true,
+            },
+            InstallEngineCommand {
+                id: InstallEngineCommandId::Refresh,
+                name: tr!(language, "engines.refresh"),
+                key: "",
+                enabled: true,
+            },
+            InstallEngineCommand {
+                id: InstallEngineCommandId::LoadCatalogue,
+                name: load_name,
+                key: "",
+                enabled: self.state.network_allowed && !self.state.catalogue.loading,
+            },
+            InstallEngineCommand {
+                id: InstallEngineCommandId::CancelDownload,
+                name: tr!(language, "engines.download.cancel"),
+                key: "",
+                enabled: self
                     .state
                     .download
                     .as_ref()
                     .is_some_and(|download| download.active),
-            };
-        }
-        commands
+            },
+        ]
     }
 
     fn sync_selection(&mut self, cx: &mut Context<Self>) {
@@ -213,8 +202,14 @@ impl InstallEngineView {
         self.emit(InstallEngineEvent::Rename { id, name }, cx);
     }
 
-    pub(super) fn open_remove(&mut self, id: EngineId, cx: &mut Context<Self>) {
+    pub(super) fn open_remove(
+        &mut self,
+        id: EngineId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.remove_target = Some(id);
+        window.focus(&self.keep_focus, cx);
         cx.notify();
     }
 

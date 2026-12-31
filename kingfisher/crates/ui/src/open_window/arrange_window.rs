@@ -8,7 +8,9 @@ use kingfisher_app::analyse_position::PositionPath;
 use kingfisher_app::arrange_tabs::{TabContent, TabId};
 use kingfisher_app::edit_game::{EditedGame, GameOrigin};
 use kingfisher_app::locate_game::OpenedGame;
+use kingfisher_app::play_sound::SoundChoice;
 use kingfisher_app::restore_session::{apply_activation, apply_check, take_activation, take_check};
+use shakmaty::{EnPassantMode, fen::Fen};
 
 use super::describe_tab::{ActiveKind, active_kind};
 use super::navigate_window::{defer_edit_event, position_path_of};
@@ -77,18 +79,45 @@ impl Workspace {
             ActiveKind::Start => self.sync_start_page(cx),
             ActiveKind::Game(id) => self.ensure_game_content(id, cx),
             ActiveKind::Pending(id) => self.request_activation(id, cx),
+            ActiveKind::Activity(id) => {
+                self.ensure_activity(id, cx);
+            }
             ActiveKind::Missing => {
                 self.stop_current_analysis();
             }
         }
+        self.sync_activity_visibility(cx);
+        self.refresh_explorer(cx);
         cx.notify();
+    }
+
+    fn sync_activity_visibility(&mut self, cx: &mut Context<Self>) {
+        let visible = (self.pages.page() == super::Page::Board)
+            .then_some(self.tabs.active())
+            .flatten();
+        for (id, activity) in &mut self.activities {
+            if Some(*id) == visible {
+                activity.shown(cx);
+            } else {
+                activity.hidden(cx);
+            }
+        }
+    }
+
+    pub(super) fn hide_activities(&mut self, cx: &mut Context<Self>) {
+        for activity in self.activities.values_mut() {
+            activity.hidden(cx);
+        }
     }
 
     fn ensure_game_content(&mut self, id: TabId, cx: &mut Context<Self>) {
         if self.active.view.is_none() {
             self.create_game_view(id, cx);
         }
-        if self.active.analysis.is_none() && self.pages.page() == super::Page::Board {
+        if self.active.analysis.is_none()
+            && self.pages.page() == super::Page::Board
+            && !self.setups.contains_key(&id)
+        {
             self.start_active_analysis(id, cx);
         }
     }
@@ -121,6 +150,10 @@ impl Workspace {
                 defer_edit_event(event_weak.clone(), tab_id, event, cx);
             });
             view
+        });
+        let explorer = self.ensure_explorer_runtime(tab_id, cx);
+        view.update(cx, |view, cx| {
+            view.set_explorer_panel(explorer.into(), cx);
         });
         self.active.view = Some((tab_id, view));
     }
@@ -173,13 +206,30 @@ impl Workspace {
     ) {
         match event {
             EditGameEvent::PositionChanged => self.on_position_changed(tab_id, cx),
+            EditGameEvent::PanelChanged(panel) => {
+                self.on_game_panel_changed(tab_id, panel, cx);
+            }
             EditGameEvent::ContentChanged => {
                 if self.tabs.active() == Some(tab_id) {
                     self.refresh_analysis_at_active(cx);
                 }
             }
-            EditGameEvent::MovePlayed { san } => self.play_move_sound(&san),
+            EditGameEvent::MovePlayed { san } => self.play_sound(SoundChoice::for_move(&san)),
+            EditGameEvent::PlayFromHere => self.play_from_game(tab_id, cx),
+            EditGameEvent::SetUpPosition => self.set_up_in_game(tab_id, cx),
         }
+    }
+
+    fn play_from_game(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
+        let Some(game) = self
+            .tabs
+            .tab(tab_id)
+            .and_then(|tab| tab.content().as_game())
+        else {
+            return;
+        };
+        let fen = Fen::from_position(game.position(), EnPassantMode::Legal).to_string();
+        self.play_from_here(fen, cx);
     }
 
     pub(super) fn active_position_path(&self) -> Option<PositionPath> {
@@ -214,10 +264,16 @@ impl Workspace {
             chooser.view.read(cx).focus_handle(cx)
         } else if self.pages.page() == super::Page::Files {
             self.browse_view.read(cx).focus_handle(cx)
+        } else if self.pages.page() == super::Page::Databases {
+            self.databases.focus(cx)
         } else if self.pages.page() == super::Page::Engines {
             self.install_view.read(cx).focus_handle(cx)
         } else if self.pages.page() == super::Page::Settings {
-            self.settings_view.read(cx).focus_handle(cx)
+            self.settings.view.read(cx).focus_handle(cx)
+        } else if let Some(setup) = self.active_setup() {
+            setup.read(cx).focus_handle(cx)
+        } else if let Some(activity) = self.tabs.active().and_then(|id| self.activities.get(&id)) {
+            activity.focus_handle(cx)
         } else if let Some((_, view)) = &self.active.view {
             view.read(cx).focus_handle(cx)
         } else {
@@ -242,6 +298,7 @@ impl Workspace {
         let id = self
             .tabs
             .open(TabContent::game(EditedGame::from_opened(opened)));
+        self.show_tabs(cx);
         self.show_loaded_game(id, cx);
         self.start_check_tab(id, cx);
         id

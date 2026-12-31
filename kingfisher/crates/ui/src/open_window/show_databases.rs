@@ -1,0 +1,228 @@
+//! One owner for the database pages, their flows and the explorer panel.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use futures_util::StreamExt;
+use gpui::{AnyView, Context, FocusHandle, Focusable, WeakEntity};
+
+use kingfisher_app::browse_databases::ManageDatabasesState;
+use kingfisher_app::create_database::CreateDatabaseState;
+use kingfisher_app::export_games::ExportGamesState;
+use kingfisher_app::import_games::ImportGamesState;
+use kingfisher_app::remember_choice::ChoiceStore;
+
+use super::browse_databases::BrowseDatabasesPage;
+use super::create_database::CreateDatabasePage;
+use super::explore_position::ExplorerPage;
+use super::export_games::ExportGamesPage;
+use super::find_games::FindGamesPage;
+use super::import_games::ImportGamesPage;
+use super::report_problems::job_failure_problem;
+use super::start_environment::DatabasePorts;
+use super::{DialogState, JobFailure, Workspace};
+use crate::browse_databases::BrowseDatabasesState;
+use crate::save_game::database_running_spec;
+use crate::translate_text::Language;
+
+/// Which databases screen is shown inside the Databases page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum DatabaseRoute {
+    /// The database catalogue with create, import and export.
+    Catalogue,
+    /// Game search for one database.
+    Find(PathBuf),
+}
+
+/// State and views owned by the Databases page.
+pub(super) struct DatabasePage {
+    pub(super) browse: BrowseDatabasesPage,
+    pub(super) find: FindGamesPage,
+    pub(super) explorer: ExplorerPage,
+    pub(super) create: CreateDatabasePage,
+    pub(super) import: ImportGamesPage,
+    pub(super) export: ExportGamesPage,
+    pub(super) route: DatabaseRoute,
+    pub(super) started: bool,
+    /// The user chose to stop the running jobs and quit.
+    stopping: bool,
+}
+
+impl DatabasePage {
+    pub(super) fn new(
+        ports: &DatabasePorts,
+        choices: &dyn ChoiceStore,
+        weak: &WeakEntity<Workspace>,
+        cx: &mut Context<Workspace>,
+    ) -> Self {
+        let initial = BrowseDatabasesState {
+            catalog: ManageDatabasesState::new(ports.folder.clone()),
+            create: CreateDatabaseState::default(),
+            import: ImportGamesState::default(),
+            export: ExportGamesState::default(),
+        };
+        let browse =
+            BrowseDatabasesPage::new(Arc::clone(&ports.catalog), initial, weak.clone(), cx);
+        let find = FindGamesPage::new(Arc::clone(&ports.find), weak.clone(), cx);
+        let explorer = ExplorerPage::new(Arc::clone(&ports.explore), choices);
+        let create = CreateDatabasePage::new(Arc::clone(&ports.create));
+        let import = ImportGamesPage::new(Arc::clone(&ports.import));
+        let export =
+            ExportGamesPage::new(Arc::clone(&ports.export), Arc::clone(&ports.export_target));
+        Self {
+            browse,
+            find,
+            explorer,
+            create,
+            import,
+            export,
+            route: DatabaseRoute::Catalogue,
+            started: false,
+            stopping: false,
+        }
+    }
+
+    /// Whether cancelled jobs still have to put their files in order.
+    pub(super) fn is_stopping(&self) -> bool {
+        self.stopping && self.busy()
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.browse.state.create.is_running()
+            || self.browse.state.import.is_running()
+            || self.browse.state.export.is_running()
+    }
+
+    pub(super) fn focus(&self, cx: &Context<Workspace>) -> FocusHandle {
+        match self.route {
+            DatabaseRoute::Catalogue => self.browse.view.read(cx).focus_handle(cx),
+            DatabaseRoute::Find(_) => self.find.view.read(cx).focus_handle(cx),
+        }
+    }
+
+    /// The view of the current place inside the page.
+    pub(super) fn view(&self) -> AnyView {
+        match self.route {
+            DatabaseRoute::Catalogue => self.browse.view.clone().into(),
+            DatabaseRoute::Find(_) => self.find.view.clone().into(),
+        }
+    }
+}
+
+impl Workspace {
+    pub(super) fn show_databases_page(&mut self, cx: &mut Context<Self>) {
+        if !self.databases.started {
+            self.databases.started = true;
+            self.refresh_catalogue(cx);
+        }
+        self.focus_active(cx);
+        cx.notify();
+    }
+
+    pub(super) fn publish_databases(&mut self, cx: &mut Context<Self>) {
+        let snapshot = Arc::new(self.databases.browse.state.clone());
+        *self.databases.browse.slot.borrow_mut() = Some(snapshot);
+        let view = self.databases.browse.view.clone();
+        view.update(cx, |view, cx| view.refresh(cx));
+        cx.notify();
+    }
+
+    pub(super) fn show_database_catalogue(&mut self, cx: &mut Context<Self>) {
+        self.databases.route = DatabaseRoute::Catalogue;
+        self.publish_databases(cx);
+        self.focus_active(cx);
+        cx.notify();
+    }
+
+    pub(super) fn show_database_find(&mut self, database: PathBuf, cx: &mut Context<Self>) {
+        self.databases.route = DatabaseRoute::Find(database.clone());
+        self.open_find_games_database(database, cx);
+        self.focus_active(cx);
+        cx.notify();
+    }
+
+    pub(super) fn show_database_quit_dialog(&mut self, cx: &mut Context<Self>) {
+        let language = Language::current(cx);
+        let spec = database_running_spec(language);
+        self.decision_dialog
+            .update(cx, |view, cx| view.show(spec, cx));
+        self.dialogs.dialog = Some(DialogState::DatabaseRunning);
+        self.focus_active(cx);
+        cx.notify();
+    }
+
+    pub(super) fn handle_database_quit_choice(&mut self, choice: &str, cx: &mut Context<Self>) {
+        self.hide_decision_dialog(cx);
+        if choice == "quit_database" {
+            self.databases.stopping = true;
+            self.cancel_database_create();
+            self.cancel_database_import();
+            self.cancel_database_export();
+            // Asks about unsaved games once the jobs have ended.
+            self.begin_quit(cx);
+        } else {
+            self.focus_active(cx);
+        }
+        cx.notify();
+    }
+
+    /// Continues a waiting quit when the last database job is over.
+    pub(super) fn database_job_ended(&mut self, cx: &mut Context<Self>) {
+        if !self.databases.busy() {
+            self.databases.stopping = false;
+            self.drain_pending_closes(cx);
+        }
+    }
+
+    /// Lists and statistics of `database` are out of date.
+    pub(super) fn database_changed(&mut self, database: &Path, cx: &mut Context<Self>) {
+        self.renew_find_games(database, cx);
+        if self.databases.explorer.database.as_deref() == Some(database) {
+            self.renew_explorer(cx);
+        }
+    }
+
+    /// `database` was removed, or renamed to `renamed`.
+    pub(super) fn forget_database(
+        &mut self,
+        database: &Path,
+        renamed: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_find_games(database);
+        if self.databases.explorer.database.as_deref() == Some(database) {
+            self.set_explorer_database(renamed.map(Path::to_path_buf), cx);
+        }
+    }
+
+    /// Reports a job that never came to an end and returns `lost` for it.
+    pub(super) fn finished_job<T, E>(
+        &mut self,
+        result: Result<Result<T, E>, JobFailure>,
+        lost: E,
+        cx: &mut Context<Self>,
+    ) -> Result<T, E> {
+        result.unwrap_or_else(|failure| {
+            let language = Language::current(cx);
+            self.emit_problem(job_failure_problem(language, failure), cx);
+            Err(lost)
+        })
+    }
+}
+
+pub(super) fn forward_updates<T: Send + 'static>(
+    cx: &mut Context<Workspace>,
+    mut receiver: futures_channel::mpsc::UnboundedReceiver<T>,
+    apply: impl Fn(&mut Workspace, T, &mut Context<Workspace>) + 'static,
+) {
+    let weak = cx.weak_entity();
+    cx.spawn(async move |_, cx| {
+        while let Some(update) = receiver.next().await {
+            let updated = weak.update(cx, |workspace, cx| apply(workspace, update, cx));
+            if updated.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}

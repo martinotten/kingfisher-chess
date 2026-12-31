@@ -52,6 +52,8 @@ fn letter_command(key: &str, shift: bool) -> Option<CommandId> {
         Some(CommandId::Comment)
     } else if key.eq_ignore_ascii_case("a") {
         Some(CommandId::ShowMoves)
+    } else if key.eq_ignore_ascii_case("b") {
+        Some(CommandId::ShowExplorer)
     } else {
         None
     }
@@ -90,11 +92,15 @@ fn plain_key(event: &KeyDownEvent) -> bool {
     !modifiers.control && !modifiers.platform && !modifiers.alt && !modifiers.function
 }
 
-fn analysis_line_focused(window: &Window) -> bool {
+/// Whether the focused list inside the side panel uses `key` itself.
+fn list_uses_key(window: &Window, key: &str) -> bool {
     window.context_stack().iter().any(|context| {
-        context
-            .primary()
-            .is_some_and(|entry| entry.key.as_ref() == "analysis_line")
+        let name = context.primary().map(|entry| entry.key.as_ref());
+        match name {
+            Some("analysis_line") => matches!(key, "left" | "right"),
+            Some("explorer_moves") => matches!(key, "up" | "down" | "home" | "end"),
+            _ => false,
+        }
     })
 }
 
@@ -125,8 +131,7 @@ impl EditGameView {
         if self.handle_menu_key(event, window, cx) {
             return;
         }
-        if analysis_line_focused(window) && matches!(event.keystroke.key.as_str(), "left" | "right")
-        {
+        if list_uses_key(window, event.keystroke.key.as_str()) {
             return;
         }
         if self.board.read(cx).is_entering() && plain_key(event) {
@@ -184,7 +189,9 @@ impl EditGameView {
         match id {
             CommandId::Comment => self.start_comment(window, cx),
             CommandId::ShowMoves => self.show_panel(super::GamePanel::Moves, cx),
+            CommandId::ShowExplorer => self.show_panel(super::GamePanel::Explorer, cx),
             CommandId::OpenMenu => {
+                self.show_panel(super::GamePanel::Moves, cx);
                 if let Some(request) = self.selected_row_menu_request() {
                     self.open_context_menu(request, window, cx);
                 }

@@ -44,8 +44,8 @@ impl SolveClockView {
         cx.notify();
     }
 
-    pub(super) fn text(&self) -> String {
-        format_elapsed(self.shown_elapsed_ms)
+    pub(super) fn text(&self, language: Language) -> String {
+        format_elapsed(language, self.shown_elapsed_ms)
     }
 
     fn reschedule(&mut self, cx: &mut Context<Self>) {
@@ -92,7 +92,7 @@ impl Render for SolveClockView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        stat_time_cell(language, self.text(), theme)
+        stat_time_cell(language, self.text(language), theme)
     }
 }
 
