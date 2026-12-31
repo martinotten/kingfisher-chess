@@ -430,9 +430,9 @@ async fn closing_a_running_game_asks_then_hands_it_to_the_save_question(cx: &mut
     app.click_square("e4");
     app.wait_for("play-move-0");
     app.press("ctrl-w");
-    app.wait_for("dialog-choice-keep_playing");
+    app.wait_for("dialog-choice-cancel");
     assert!(app.a11y().contains("Game is still running"));
-    app.click("dialog-choice-keep_playing");
+    app.click("dialog-choice-cancel");
     app.wait_until("the dialog closes", |app| {
         app.visual.debug_bounds(name("decision-dialog")).is_none()
     });

@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use super::Workspace;
-use crate::apply_theme::{Button, ButtonKind, Checkbox, EmptyState, Theme};
+use crate::apply_theme::{Button, ButtonKind, Checkbox, EmptyState, Theme, move_focus};
 use crate::report_problem::{Notice, render_notice};
 use crate::translate_text::{Language, tr};
 
@@ -75,6 +75,7 @@ impl Workspace {
             .text_color(theme.palette.text)
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::on_key_capture))
+            .on_key_down(move_focus)
     }
 
     fn attach_overlays(&self, root: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {

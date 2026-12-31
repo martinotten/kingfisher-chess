@@ -279,7 +279,7 @@ pub fn running_game_spec(language: Language) -> DialogSpec {
     let title = tr!(language, "play.close.title").to_owned();
     let message = tr!(language, "play.close.message").to_owned();
     let keep = choice(
-        "keep_playing",
+        "cancel",
         tr!(language, "play.close.keep").to_owned(),
         ButtonKind::Primary,
     );
@@ -288,8 +288,7 @@ pub fn running_game_spec(language: Language) -> DialogSpec {
         tr!(language, "play.close.end").to_owned(),
         ButtonKind::Danger,
     );
-    DialogSpec::new(title, message, vec![keep, end, cancel_choice(language)])
-        .preferred("keep_playing")
+    DialogSpec::new(title, message, vec![end, keep]).preferred("cancel")
 }
 
 /// Builds the one save-all/discard-all/cancel dialog for quitting.

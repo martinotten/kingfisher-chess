@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use crate::apply_theme::{Button, Theme};
+use crate::apply_theme::{Button, Theme, move_focus_inside};
 use gpui::{
     App, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, Role, SharedString,
     Stateful, Window, div, prelude::*, px,
@@ -81,6 +81,8 @@ impl DecisionDialogView {
             window.prevent_default();
             cx.stop_propagation();
             self.choose("cancel", cx);
+        } else {
+            move_focus_inside(&self.focus_handle, event, window, cx);
         }
     }
 
@@ -112,7 +114,7 @@ impl DecisionDialogView {
                 .flex_col()
                 .gap(px(theme.spacing.xs))
                 .when(stacked, |column| column.w_full().items_start())
-                .when(!stacked, |column| column.items_end().max_w(px(150.0)))
+                .when(!stacked, |column| column.flex_none())
                 .child(button.render(cx));
             let column = if item.description.is_empty() {
                 column
@@ -335,6 +337,7 @@ mod tests {
                 .y
         });
         let mut previous_y = None;
+        let mut previous_right = None;
         for choice in &spec.choices {
             let id = format!("dialog-choice-{}", choice.id);
             let button = visual.debug_bounds(leak(&id)).expect("button bounds");
@@ -346,6 +349,11 @@ mod tests {
                 previous_y = Some(button.origin.y);
             } else {
                 assert_eq!(Some(button.origin.y), first_y, "{id} should be in one row");
+                assert!(
+                    previous_right.is_none_or(|right| button.origin.x > right),
+                    "{id} overlaps the button before it"
+                );
+                previous_right = Some(button.origin.x + button.size.width);
             }
         }
     }
@@ -393,6 +401,8 @@ mod tests {
                 &kingfisher_app::save_game::SaveGameError::AlreadyExists(path),
             ),
             quit_spec(Language::English, 1, false),
+            running_game_spec(Language::English),
+            running_game_spec(Language::German),
         ] {
             show_dialog(&dialog, visual, spec.clone());
             assert_choices_layout(visual, &spec, false);

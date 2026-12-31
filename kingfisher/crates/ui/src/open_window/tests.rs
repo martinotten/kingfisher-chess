@@ -7,6 +7,7 @@
 
 mod arrange_questions;
 mod close_activities;
+mod move_focus;
 mod play_games;
 mod show_sections;
 mod start_restoring;

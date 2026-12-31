@@ -5,6 +5,7 @@
 
 mod build_palette;
 mod compute_contrast;
+mod move_focus;
 mod render_button;
 mod render_control;
 mod render_dialog;
@@ -20,6 +21,7 @@ mod render_tooltip;
 
 pub use build_palette::{Palette, palette_for};
 pub use compute_contrast::{contrast_ratio, relative_luminance};
+pub use move_focus::{move_focus, move_focus_inside};
 pub use render_button::{Button, ButtonKind, button, icon_button};
 pub use render_control::MIN_HIT_SIZE;
 pub use render_dialog::Dialog;

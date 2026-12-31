@@ -236,7 +236,7 @@ async fn running_activity_question_keeps_game_or_hands_it_to_the_save_question(
     draw(&mut visual);
     let tree_text = a11y(&mut visual);
     assert!(tree_text.contains("Game is still running"), "{tree_text}");
-    click_debug(&mut visual, "dialog-choice-keep_playing");
+    click_debug(&mut visual, "dialog-choice-cancel");
     settle(&mut visual, &harness);
     draw(&mut visual);
     assert!(visual.debug_bounds("decision-dialog").is_none());
@@ -286,7 +286,7 @@ async fn quitting_keeps_playing_or_waits_for_the_activity_close_before_closing(
     draw(&mut visual);
     let tree_text = a11y(&mut visual);
     assert!(tree_text.contains("Game is still running"), "{tree_text}");
-    click_debug(&mut visual, "dialog-choice-keep_playing");
+    click_debug(&mut visual, "dialog-choice-cancel");
     settle(&mut visual, &harness);
     assert!(!cx.windows().is_empty());
     assert!(workspace_click(&handle, &mut visual, |ws, _| ws

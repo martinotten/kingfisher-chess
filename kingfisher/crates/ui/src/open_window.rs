@@ -159,6 +159,7 @@ pub struct Workspace {
     window_placement: Option<WindowPlacement>,
     _window_bounds_subscription: Option<Subscription>,
     _window_activation_subscription: Option<Subscription>,
+    _focus_lost_subscription: Option<Subscription>,
     problems: VecDeque<Problem>,
     timer_task: Task<()>,
 }
