@@ -2734,6 +2734,10 @@ async fn opening_search_suggests_caps_results_and_sets_fen_start_proposal(cx: &m
     });
     let tree = a11y(visual);
     assert_contains(&tree, &["Bongcloud Attack"]);
+    type_into(visual, "play-opening-wrap", "");
+    draw(visual);
+    assert!(visual.debug_bounds("play-opening-options").is_none());
+    type_into(visual, "play-opening-wrap", "bongcloud");
     visual.simulate_keystrokes("down");
     draw(visual);
     assert_eq!(
@@ -2792,8 +2796,14 @@ async fn opening_search_suggests_caps_results_and_sets_fen_start_proposal(cx: &m
 async fn opening_search_escape_closes_and_click_sets_position(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
     type_into(visual, "play-opening-wrap", "bongcloud");
-    visual.simulate_keystrokes("down");
+    visual.simulate_keystrokes("up");
     draw(visual);
+    assert_eq!(
+        fixture
+            .view
+            .read_with(visual, |view, _| view.opening.selected),
+        Some(0)
+    );
     visual.simulate_keystrokes("escape");
     draw(visual);
     assert!(visual.debug_bounds("play-opening-options").is_none());
@@ -2836,4 +2846,20 @@ async fn opening_search_labels_are_translated(cx: &mut TestAppContext) {
     draw(visual);
     let tree = a11y(visual);
     assert_contains(&tree, &["Eröffnung"]);
+}
+
+#[gpui::test]
+async fn opening_option_falls_back_to_the_suggestion_name(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    fixture.view.update(visual, |view, cx| {
+        view.opening.results = vec![kingfisher_domain::name_opening::OpeningSuggestion {
+            name: "Custom Opening",
+            position: shakmaty::Setup::default(),
+        }];
+        view.opening.open = true;
+        view.opening.selected = None;
+        cx.notify();
+    });
+    draw(visual);
+    assert_contains(&a11y(visual), &["Custom Opening"]);
 }

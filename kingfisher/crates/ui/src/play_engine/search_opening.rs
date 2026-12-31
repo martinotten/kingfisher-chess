@@ -65,11 +65,7 @@ impl OpeningSearch {
     }
 
     fn selected_index(&self) -> Option<usize> {
-        if !self.open {
-            return None;
-        }
-        let index = self.selected?;
-        (index < self.results.len()).then_some(index)
+        self.selected.filter(|_| self.open)
     }
 
     fn close(&mut self) {
@@ -122,9 +118,7 @@ impl PlayEngineView {
         if handled {
             window.prevent_default();
             cx.stop_propagation();
-            if key != "enter" {
-                cx.notify();
-            }
+            cx.notify();
         }
         handled
     }
