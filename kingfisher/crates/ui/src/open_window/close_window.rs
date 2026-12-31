@@ -52,6 +52,8 @@ impl Workspace {
         self.saving.clear_tab(tab_id);
         self.activating.remove(&tab_id);
         self.forget_explorer_tab(tab_id);
+        self.end_review(tab_id);
+        self.panels.remove(&tab_id);
         self.clear_panel_for(tab_id);
         self.sync_tabs(cx);
         self.schedule_session(cx);

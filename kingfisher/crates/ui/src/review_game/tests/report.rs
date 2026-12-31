@@ -3,7 +3,6 @@ use super::*;
 #[gpui::test]
 async fn finished_review_shows_ratings_phases_chart_mistakes_and_actions(cx: &mut TestAppContext) {
     let snapshot = small_report();
-    let original_snapshot = snapshot.clone();
     let (first_move, counts) = {
         let report = snapshot.report.as_ref().expect("report");
         assert!(!report.moves.is_empty());
@@ -45,9 +44,10 @@ async fn finished_review_shows_ratings_phases_chart_mistakes_and_actions(cx: &mu
             limit: ReviewLimit::default(),
             options: ReviewOptions::default(),
         },
-        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        engines: vec![ReviewEngineChoice::new(EngineId::new("sf"), "Stockfish 17")],
         selected_node: first_move,
-        can_start: true,
+        game_revision: Revision::from(0),
+        has_moves: true,
     };
     let (fixture, visual) = open(cx, Some(initial));
     draw(visual);
@@ -104,7 +104,7 @@ async fn finished_review_shows_ratings_phases_chart_mistakes_and_actions(cx: &mu
         .read_with(visual, |view, _| view.commands(Language::English));
     assert!(command(&commands, CommandId::ApplyEdits).enabled);
     assert!(command(&commands, CommandId::Start).enabled);
-    assert_eq!(command(&commands, CommandId::Start).name, "New report");
+    assert_eq!(command(&commands, CommandId::NewReport).name, "New report");
 
     fixture.events.borrow_mut().clear();
     click_debug(visual, "review-mistake-0");
@@ -113,44 +113,63 @@ async fn finished_review_shows_ratings_phases_chart_mistakes_and_actions(cx: &mu
         &[ReviewGameEvent::ShowNode(first_move)]
     );
     click_debug(visual, "review-button-ApplyEdits");
-    assert!(
-        fixture
-            .events
-            .borrow()
-            .contains(&ReviewGameEvent::ApplyEdits)
+    assert_eq!(
+        fixture.actions.borrow().last(),
+        Some(&ReviewAction::ApplyReport)
     );
     draw(visual);
     assert!(visual.debug_bounds("review-result-applied").is_some());
     assert!(a11y(visual).contains("Report applied."));
-    let commands = fixture
-        .view
-        .read_with(visual, |view, _| view.commands(Language::English));
-    assert!(!command(&commands, CommandId::ApplyEdits).enabled);
-    fixture.view.update(visual, |view, cx| view.refresh(cx));
-    draw(visual);
-    assert!(visual.debug_bounds("review-result-applied").is_some());
-    let mut changed = fixture.state.borrow().clone().expect("state");
-    if let Some(report) = changed.snapshot.report.as_mut() {
-        report.moves[0].san.push('?');
+    let can_apply = |visual: &mut VisualTestContext| {
+        let commands = fixture
+            .view
+            .read_with(visual, |view, _| view.commands(Language::English));
+        command(&commands, CommandId::ApplyEdits).enabled
+    };
+    assert!(!can_apply(visual));
+    for (revision, outdated) in [(2, true), (0, false)] {
+        if let Some(state) = fixture.state.borrow_mut().as_mut() {
+            state.game_revision = Revision::from(revision);
+        }
+        fixture.view.update(visual, |view, cx| view.refresh(cx));
+        draw(visual);
+        assert!(visual.debug_bounds("review-result-applied").is_none());
+        assert_eq!(
+            visual.debug_bounds("review-result-outdated").is_some(),
+            outdated
+        );
+        assert_eq!(can_apply(visual), !outdated);
     }
-    fixture.view.update(visual, |view, cx| {
-        *fixture.state.borrow_mut() = Some(changed);
-        view.refresh(cx);
-    });
+}
+
+#[gpui::test]
+async fn a_new_report_starts_from_the_form_and_the_old_one_stays_until_then(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, visual) = open(cx, Some(state(false)));
+    click_debug(visual, "review-button-NewReport");
     draw(visual);
-    assert!(visual.debug_bounds("review-result-applied").is_none());
-    let commands = fixture
-        .view
-        .read_with(visual, |view, _| view.commands(Language::English));
-    assert!(command(&commands, CommandId::ApplyEdits).enabled);
-    let mut restored = fixture.state.borrow().clone().expect("state");
-    restored.snapshot = original_snapshot;
-    fixture.view.update(visual, |view, cx| {
-        *fixture.state.borrow_mut() = Some(restored);
-        view.refresh(cx);
-    });
+    assert!(visual.debug_bounds("review-form").is_some());
+    assert!(visual.debug_bounds("review-result").is_none());
+    click_debug(visual, "review-button-BackToReport");
     draw(visual);
-    assert!(visual.debug_bounds("review-result-applied").is_none());
+    assert!(visual.debug_bounds("review-result").is_some());
+    click_debug(visual, "review-button-NewReport");
+    focus_view(&fixture, visual);
+    visual.simulate_keystrokes("ctrl-escape");
+    draw(visual);
+    assert!(visual.debug_bounds("review-form").is_some());
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    assert!(visual.debug_bounds("review-result").is_some());
+    click_debug(visual, "review-button-NewReport");
+    click_debug(visual, "review-button-Start");
+    draw(visual);
+    assert!(visual.debug_bounds("review-running").is_some());
+    click_debug(visual, "review-button-Cancel");
+    draw(visual);
+    assert!(visual.debug_bounds("review-stopped").is_some());
+    assert!(visual.debug_bounds("review-form").is_none());
 }
 
 #[gpui::test]
@@ -187,9 +206,10 @@ async fn long_review_chart_shows_whole_game_and_mistake_list_only_builds_visible
             limit: ReviewLimit::default(),
             options: ReviewOptions::default(),
         },
-        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        engines: vec![ReviewEngineChoice::new(EngineId::new("sf"), "Stockfish 17")],
         selected_node: first_node,
-        can_start: true,
+        game_revision: Revision::from(0),
+        has_moves: true,
     };
     let (fixture, visual) = open(cx, Some(initial));
     draw(visual);
@@ -286,9 +306,10 @@ async fn inaccuracy_is_listed_and_counted(cx: &mut TestAppContext) {
             limit: ReviewLimit::default(),
             options: ReviewOptions::default(),
         },
-        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        engines: vec![ReviewEngineChoice::new(EngineId::new("sf"), "Stockfish 17")],
         selected_node: node,
-        can_start: true,
+        game_revision: Revision::from(0),
+        has_moves: true,
     };
     let (fixture, visual) = open(cx, Some(initial));
     draw(visual);
@@ -343,9 +364,10 @@ async fn report_with_moves_but_no_mistakes_shows_empty_mistakes_message(cx: &mut
             limit: ReviewLimit::default(),
             options: ReviewOptions::default(),
         },
-        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        engines: vec![ReviewEngineChoice::new(EngineId::new("sf"), "Stockfish 17")],
         selected_node: NodeId::root(),
-        can_start: true,
+        game_revision: Revision::from(0),
+        has_moves: true,
     };
     let (_fixture, visual) = open(cx, Some(initial));
     draw(visual);

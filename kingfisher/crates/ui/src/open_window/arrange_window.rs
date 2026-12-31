@@ -1,9 +1,6 @@
 //! Tabs, active views and editor updates inside the workspace.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use gpui::{App, AppContext as _, Context, Focusable};
+use gpui::{Context, Focusable};
 use kingfisher_app::analyse_position::PositionPath;
 use kingfisher_app::arrange_tabs::{TabContent, TabId};
 use kingfisher_app::edit_game::{EditedGame, GameOrigin};
@@ -13,11 +10,11 @@ use kingfisher_app::restore_session::{apply_activation, apply_check, take_activa
 use shakmaty::{EnPassantMode, fen::Fen};
 
 use super::describe_tab::{ActiveKind, active_kind};
-use super::navigate_window::{defer_edit_event, position_path_of};
+use super::navigate_window::position_path_of;
 use super::report_problems::issue_problem;
 use super::report_problems::job_failure_problem;
 use super::{JobFailure, Workspace};
-use crate::edit_game::{EditGameEvent, EditGameView, GameAccess, GameSnapshot};
+use crate::edit_game::{EditGameEvent, GameSnapshot};
 use crate::translate_text::Language;
 
 impl Workspace {
@@ -122,50 +119,6 @@ impl Workspace {
         }
     }
 
-    pub(super) fn create_game_view(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
-        let weak = cx.weak_entity();
-        let slot = Rc::new(RefCell::new(self.game_snapshot(tab_id)));
-        self.active.slot = Some(Rc::clone(&slot));
-        let read_slot = Rc::clone(&slot);
-        let read = move |_: &App| read_slot.borrow().clone();
-        let update_slot = Rc::clone(&slot);
-        let update_weak = weak.clone();
-        let update = move |cx: &mut App, change: &mut dyn FnMut(&mut EditedGame)| {
-            let result = update_weak
-                .update(cx, |workspace, cx| {
-                    workspace.apply_game_update(tab_id, change, cx)
-                })
-                .ok()
-                .flatten();
-            if let Some(snapshot) = &result {
-                *update_slot.borrow_mut() = Some(snapshot.clone());
-            }
-            result
-        };
-        let access = GameAccess::new(read, update);
-        let event_weak = weak;
-        let view = cx.new(|cx| {
-            let mut view = EditGameView::new(access, cx);
-            view.set_event_handler(move |event, cx| {
-                defer_edit_event(event_weak.clone(), tab_id, event, cx);
-            });
-            view
-        });
-        let explorer = self.ensure_explorer_runtime(tab_id, cx);
-        view.update(cx, |view, cx| {
-            view.set_explorer_panel(explorer.into(), cx);
-        });
-        self.active.view = Some((tab_id, view));
-    }
-
-    fn game_snapshot(&self, tab_id: TabId) -> Option<GameSnapshot> {
-        self.tabs
-            .tab(tab_id)?
-            .content()
-            .as_game()
-            .map(GameSnapshot::capture)
-    }
-
     pub(super) fn apply_game_update(
         &mut self,
         tab_id: TabId,
@@ -190,6 +143,7 @@ impl Workspace {
         {
             *slot.borrow_mut() = Some(snapshot.clone());
         }
+        self.publish_review(tab_id, cx);
         self.sync_tabs(cx);
         self.schedule_session(cx);
         if content_changed && is_file {
@@ -207,6 +161,7 @@ impl Workspace {
         match event {
             EditGameEvent::PositionChanged => self.on_position_changed(tab_id, cx),
             EditGameEvent::PanelChanged(panel) => {
+                self.panels.insert(tab_id, panel);
                 self.on_game_panel_changed(tab_id, panel, cx);
             }
             EditGameEvent::ContentChanged => {
@@ -215,6 +170,7 @@ impl Workspace {
                 }
             }
             EditGameEvent::MovePlayed { san } => self.play_sound(SoundChoice::for_move(&san)),
+            EditGameEvent::ReviewGame => self.start_review(tab_id, cx),
             EditGameEvent::PlayFromHere => self.play_from_game(tab_id, cx),
             EditGameEvent::SetUpPosition => self.set_up_in_game(tab_id, cx),
         }

@@ -34,6 +34,7 @@ fn plain_command(key: &str, shift: bool) -> Option<CommandId> {
         ("4", false) => Some(CommandId::Glyph4),
         ("5", false) => Some(CommandId::Glyph5),
         ("6", false) => Some(CommandId::Glyph6),
+        ("f12", false) => Some(CommandId::ReviewGame),
         _ => None,
     }
 }
@@ -54,6 +55,8 @@ fn letter_command(key: &str, shift: bool) -> Option<CommandId> {
         Some(CommandId::ShowMoves)
     } else if key.eq_ignore_ascii_case("b") {
         Some(CommandId::ShowExplorer)
+    } else if key.eq_ignore_ascii_case("r") {
+        Some(CommandId::ShowReport)
     } else {
         None
     }
@@ -92,13 +95,18 @@ fn plain_key(event: &KeyDownEvent) -> bool {
     !modifiers.control && !modifiers.platform && !modifiers.alt && !modifiers.function
 }
 
-/// Whether the focused list inside the side panel uses `key` itself.
-fn list_uses_key(window: &Window, key: &str) -> bool {
+/// Whether the focused control inside the side panel uses `key` itself.
+fn control_uses_key(window: &Window, key: &str) -> bool {
     window.context_stack().iter().any(|context| {
         let name = context.primary().map(|entry| entry.key.as_ref());
         match name {
             Some("analysis_line") => matches!(key, "left" | "right"),
             Some("explorer_moves") => matches!(key, "up" | "down" | "home" | "end"),
+            Some("review_chart") => matches!(key, "left" | "right" | "home" | "end"),
+            Some("review_mistakes") => {
+                matches!(key, "up" | "down" | "home" | "end" | "pageup" | "pagedown")
+            }
+            Some("text_input") => key != "f12",
             _ => false,
         }
     })
@@ -131,7 +139,7 @@ impl EditGameView {
         if self.handle_menu_key(event, window, cx) {
             return;
         }
-        if list_uses_key(window, event.keystroke.key.as_str()) {
+        if control_uses_key(window, event.keystroke.key.as_str()) {
             return;
         }
         if self.board.read(cx).is_entering() && plain_key(event) {
@@ -190,6 +198,11 @@ impl EditGameView {
             CommandId::Comment => self.start_comment(window, cx),
             CommandId::ShowMoves => self.show_panel(super::GamePanel::Moves, cx),
             CommandId::ShowExplorer => self.show_panel(super::GamePanel::Explorer, cx),
+            CommandId::ShowReport => self.show_panel(super::GamePanel::Report, cx),
+            CommandId::ReviewGame => {
+                self.show_panel(super::GamePanel::Report, cx);
+                self.emit_event(super::EditGameEvent::ReviewGame, cx);
+            }
             CommandId::OpenMenu => {
                 self.show_panel(super::GamePanel::Moves, cx);
                 if let Some(request) = self.selected_row_menu_request() {

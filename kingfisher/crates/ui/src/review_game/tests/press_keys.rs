@@ -27,9 +27,10 @@ async fn chart_supports_hover_click_drag_keyboard_and_one_tab_stop(cx: &mut Test
             limit: ReviewLimit::default(),
             options: ReviewOptions::default(),
         },
-        engines: vec![ReviewEngineChoice::new("sf", "Stockfish 17", true)],
+        engines: vec![ReviewEngineChoice::new(EngineId::new("sf"), "Stockfish 17")],
         selected_node: selected,
-        can_start: true,
+        game_revision: Revision::from(0),
+        has_moves: true,
     };
     let (fixture, visual) = open(cx, Some(initial));
     draw(visual);
@@ -133,7 +134,70 @@ async fn chart_supports_hover_click_drag_keyboard_and_one_tab_stop(cx: &mut Test
     visual.run_until_parked();
     assert!(fixture.events.borrow().is_empty());
     visual.update(|window, cx| window.focus_next(cx));
-    assert!(focused_element(visual).contains("review-mistake-0"));
+    assert!(focused_element(visual).contains("review-mistakes-list-box"));
+}
+
+/// Shows `node` as the selected one, like the window does after `ShowNode`.
+fn select(fixture: &Fixture, node: NodeId, visual: &mut VisualTestContext) {
+    if let Some(state) = fixture.state.borrow_mut().as_mut() {
+        state.selected_node = node;
+    }
+    fixture.view.update(visual, |view, cx| view.refresh(cx));
+}
+
+#[gpui::test]
+async fn the_keys_of_the_mistake_list_choose_and_reveal_far_mistakes(cx: &mut TestAppContext) {
+    let mut initial = state(false);
+    initial.snapshot = long_report(60);
+    let (fixture, visual) = open(cx, Some(initial));
+    draw(visual);
+    let nodes = fixture.view.read_with(visual, |view, _| {
+        let report = view
+            .state
+            .as_ref()
+            .and_then(|state| state.snapshot.report.as_ref());
+        let moves = &report.expect("report").moves;
+        let node = |index: &usize| moves[*index].node;
+        view.mistakes.iter().map(node).collect::<Vec<_>>()
+    });
+    let last = nodes.len() - 1;
+    assert!(last > 12);
+    let focus = fixture
+        .view
+        .read_with(visual, |view, _| view.mistakes_focus.clone());
+    visual.update(|window, cx| window.focus(&focus, cx));
+    for (key, row) in [
+        ("down", 0),
+        ("down", 1),
+        ("pagedown", 11),
+        ("up", 10),
+        ("end", last),
+        ("pageup", last - 10),
+        ("home", 0),
+    ] {
+        fixture.events.borrow_mut().clear();
+        visual.simulate_keystrokes(key);
+        assert_eq!(
+            fixture.events.borrow().as_slice(),
+            &[ReviewGameEvent::ShowNode(nodes[row])],
+            "{key}"
+        );
+        select(&fixture, nodes[row], visual);
+        draw(visual);
+        let id: &'static str = format!("review-mistake-{row}").leak();
+        let drawn = visual.debug_bounds(id).expect("the chosen row is drawn");
+        let area = visual
+            .debug_bounds("review-mistakes-list-box")
+            .expect("list");
+        assert!(
+            drawn.top() >= area.top() && drawn.bottom() <= area.bottom(),
+            "{key}"
+        );
+    }
+    fixture.events.borrow_mut().clear();
+    visual.simulate_keystrokes("shift-down");
+    visual.simulate_keystrokes("x");
+    assert!(fixture.events.borrow().is_empty());
 }
 
 #[gpui::test]

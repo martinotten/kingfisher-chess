@@ -3,6 +3,7 @@
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use kingfisher_app::run_engine::EngineBinary;
 use shakmaty::fen::Fen;
@@ -44,11 +45,18 @@ fn acts_as_engine() {
             Some("position") => position = read_position(&line),
             Some("go") => {
                 think(&position);
+                if let Some((_, time)) = line.split_once("movetime ") {
+                    let time = time
+                        .split_whitespace()
+                        .next()
+                        .and_then(|text| text.parse().ok());
+                    std::thread::sleep(Duration::from_millis(time.unwrap_or(0)));
+                }
                 if !line.contains("infinite") {
-                    say(&format!("bestmove {}", first_move(&position)));
+                    say(&format!("bestmove {}", best_move(&position).0));
                 }
             }
-            Some("stop") => say(&format!("bestmove {}", first_move(&position))),
+            Some("stop") => say(&format!("bestmove {}", best_move(&position).0)),
             Some("quit") => return,
             _ => {}
         }
@@ -56,17 +64,36 @@ fn acts_as_engine() {
 }
 
 fn think(position: &Chess) {
-    let best = first_move(position);
+    let (best, lead) = best_move(position);
+    let score = (100 * lead + 42) * if position.turn().is_white() { 1 } else { -1 };
     say(&format!(
-        "info depth 9 multipv 1 score cp 42 nodes 1000 nps 1000 time 10 pv {best}"
+        "info depth 9 multipv 1 score cp {score} nodes 1000 nps 1000 time 10 pv {best}"
     ));
 }
 
-fn first_move(position: &Chess) -> String {
-    position.legal_moves().first().map_or_else(
-        || "0000".to_owned(),
-        |mv| mv.to_uci(CastlingMode::Standard).to_string(),
-    )
+/// The move that wins most at once, and White's lead in pawns after it.
+fn best_move(position: &Chess) -> (String, i32) {
+    let mut best = ("0000".to_owned(), white_lead(position));
+    let sign = if position.turn().is_white() { 1 } else { -1 };
+    for mv in position.legal_moves() {
+        let lead = position
+            .clone()
+            .play(mv)
+            .map_or(0, |next| white_lead(&next));
+        if best.0 == "0000" || sign * lead > sign * best.1 {
+            best = (mv.to_uci(CastlingMode::Standard).to_string(), lead);
+        }
+    }
+    best
+}
+
+fn white_lead(position: &Chess) -> i32 {
+    let value = |color| {
+        let pieces = position.board().material_side(color);
+        let minor = 3 * i32::from(pieces.knight + pieces.bishop);
+        i32::from(pieces.pawn) + minor + 5 * i32::from(pieces.rook) + 9 * i32::from(pieces.queen)
+    };
+    value(shakmaty::Color::White) - value(shakmaty::Color::Black)
 }
 
 fn read_position(line: &str) -> Chess {

@@ -102,7 +102,7 @@ fn every_review_error_and_failure_has_a_message_and_next_step() {
         ),
         (
             ReviewError::GameChanged,
-            "The game changed while the review was running.",
+            "The game changed after the review started.",
         ),
         (
             ReviewError::NothingToContinue,

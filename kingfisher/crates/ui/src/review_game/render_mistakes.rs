@@ -8,7 +8,7 @@ use super::{ReviewGameEvent, ReviewGameView};
 use crate::apply_theme::{ListRow, Theme};
 use crate::translate_text::{Language, tr, tr_args};
 
-const ROW_HEIGHT: f32 = 64.0;
+pub(super) const ROW_HEIGHT: f32 = 64.0;
 const MAX_VISIBLE_ROWS: usize = 4;
 
 pub(super) fn quality_label(language: Language, quality: MoveQuality) -> &'static str {
@@ -77,6 +77,14 @@ impl ReviewGameView {
             div()
                 .id("review-mistakes-list-box")
                 .debug_selector(|| "review-mistakes-list-box".to_owned())
+                .role(Role::List)
+                .aria_label(tr!(language, "review.mistakes.title"))
+                .key_context("review_mistakes")
+                .track_focus(&self.mistakes_focus)
+                .tab_index(0)
+                .rounded(px(theme.radius.sm))
+                .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+                .on_key_down(cx.listener(Self::on_mistakes_key))
                 .relative()
                 .w_full()
                 .min_w_0()
@@ -105,6 +113,7 @@ impl ReviewGameView {
                 view.emit_event(ReviewGameEvent::ShowNode(node), cx);
             }))
             .render(cx)
+            .tab_stop(false)
             .into_any_element()
     }
 }

@@ -61,6 +61,10 @@ pub enum CommandId {
     ShowMoves,
     /// Show the Explorer side panel.
     ShowExplorer,
+    /// Show the Report side panel.
+    ShowReport,
+    /// Review the whole game with an engine.
+    ReviewGame,
 }
 
 /// One command with its translated name, default key and enabled state.
@@ -85,7 +89,7 @@ struct CommandSpec {
 }
 
 /// The one table of editor commands: name, default key, slug and glyph.
-const COMMAND_TABLE: [CommandSpec; 26] = [
+const COMMAND_TABLE: [CommandSpec; 28] = [
     CommandSpec {
         id: CommandId::Previous,
         slug: "previous",
@@ -267,6 +271,20 @@ const COMMAND_TABLE: [CommandSpec; 26] = [
         key: "B",
         glyph: None,
         name: |language| tr!(language, "edit.command.show_explorer"),
+    },
+    CommandSpec {
+        id: CommandId::ShowReport,
+        slug: "show-report",
+        key: "R",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.show_report"),
+    },
+    CommandSpec {
+        id: CommandId::ReviewGame,
+        slug: "review-game",
+        key: "F12",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.review_game"),
     },
 ];
 

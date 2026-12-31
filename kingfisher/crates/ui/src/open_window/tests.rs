@@ -10,6 +10,7 @@ mod change_settings;
 mod close_activities;
 mod move_focus;
 mod play_games;
+mod review_games;
 mod set_up_position;
 mod show_databases;
 mod show_sections;
@@ -66,7 +67,7 @@ use shakmaty::{Chess, Move, Position};
 use super::start_environment::{
     AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
     NewPathPrompt, OpenFileShelf, PlayPorts, PlayRuntime, ProbeEngine, PromptError, PromptPaths,
-    PuzzlePorts, Services, SpawnJobs, StartAnalysis, WorkspacePorts,
+    PuzzlePorts, ReviewPorts, Services, SpawnJobs, StartAnalysis, WorkspacePorts,
 };
 use super::{AnalysisControl, Workspace, open_window};
 use crate::apply_theme::{ThemeSettings, apply_theme};
@@ -1172,6 +1173,9 @@ impl Harness {
                 downloads: Arc::clone(&self.downloads) as Arc<dyn DownloadEngines>,
                 permission: Arc::clone(&self.permission),
                 target: EngineTarget::new("linux", false).expect("target"),
+            },
+            reviews: ReviewPorts {
+                create: Arc::new(|| panic!("window tests have no runtime for reviews")),
             },
             play: PlayPorts {
                 runtime: Arc::clone(&self.play) as Arc<dyn PlayRuntime>,

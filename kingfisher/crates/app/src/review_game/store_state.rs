@@ -7,13 +7,15 @@ use std::sync::{Mutex, MutexGuard};
 use tokio::sync::watch;
 
 use crate::run_jobs::JobEnd;
+use kingfisher_domain::edit_tree::{Applied, Revision};
 
 use super::build_report::{GameReport, PartialReview, PartialTracker, build_report};
 use super::describe_review::ReviewRequest;
-use super::error::ReviewFailure;
+use super::error::{ReviewError, ReviewFailure};
 use super::read_engine_lines::PositionEvaluation;
 use super::read_mainline::MainlineData;
 use super::run_searches::ReviewEvent;
+use crate::edit_game::EditedGame;
 
 /// Lifecycle state of a game review.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,9 +59,45 @@ pub struct ReviewSnapshot {
     pub partial: PartialReview,
     /// Complete report, present only when the status is [`ReviewStatus::Finished`].
     pub report: Option<GameReport>,
+    /// Revision of the game right after the report was applied to it.
+    pub applied: Option<Revision>,
+}
+
+/// Whether a report still belongs to the game as it is now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportFit {
+    /// The game is the one that was reviewed.
+    Current,
+    /// The report has been written into the game.
+    Applied,
+    /// The game was changed in another way since the review.
+    Outdated,
 }
 
 impl ReviewSnapshot {
+    /// What is shown before the first review.
+    pub fn idle() -> Self {
+        Self {
+            status: ReviewStatus::Idle,
+            progress: ReviewProgress::default(),
+            partial: PartialReview::default(),
+            report: None,
+            applied: None,
+        }
+    }
+
+    /// How the report relates to a game with `revision`, or `None` without a report.
+    pub fn report_fit(&self, revision: Revision) -> Option<ReportFit> {
+        let report = self.report.as_ref()?;
+        Some(if self.applied == Some(revision) {
+            ReportFit::Applied
+        } else if report.revision == revision {
+            ReportFit::Current
+        } else {
+            ReportFit::Outdated
+        })
+    }
+
     /// The failure that stopped the review, if it failed.
     pub fn failure(&self) -> Option<&ReviewFailure> {
         match &self.status {
@@ -97,6 +135,7 @@ struct State {
     partial: PartialReview,
     tracker: Option<PartialTracker>,
     report: Option<GameReport>,
+    applied: Option<Revision>,
 }
 
 impl State {
@@ -111,6 +150,7 @@ impl State {
             partial: PartialReview::default(),
             tracker: None,
             report: None,
+            applied: None,
         }
     }
 }
@@ -164,6 +204,7 @@ impl SharedState {
         state.partial = tracker.snapshot();
         state.tracker = Some(tracker);
         state.report = None;
+        state.applied = None;
         self.touch(&mut state);
         (state.generation, targets)
     }
@@ -265,7 +306,21 @@ impl SharedState {
             },
             partial: state.partial.clone(),
             report: state.report.clone(),
+            applied: state.applied,
         }
+    }
+
+    /// Writes the report into `game` and remembers the revision this made.
+    pub(super) fn apply_report(&self, game: &mut EditedGame) -> Result<Applied, ReviewError> {
+        let mut state = self.lock();
+        let applied = state
+            .report
+            .as_ref()
+            .ok_or(ReviewError::NoReport)?
+            .apply(game)?;
+        state.applied = Some(game.revision());
+        self.touch(&mut state);
+        Ok(applied)
     }
 
     /// Waits until the state changed since the last snapshot or call.

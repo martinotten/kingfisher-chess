@@ -42,6 +42,19 @@ impl ReviewSettings {
         }
     }
 
+    /// Chooses the first of the `installed` engines when the remembered one is not among them.
+    pub fn for_installed<'a>(mut self, installed: impl Iterator<Item = &'a EngineId>) -> Self {
+        let mut first = None;
+        for engine in installed {
+            if self.engine.as_ref() == Some(engine) {
+                return self;
+            }
+            first = first.or(Some(engine));
+        }
+        self.engine = first.cloned();
+        self
+    }
+
     /// Stores every setting under its own key.
     ///
     /// # Errors

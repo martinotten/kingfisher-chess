@@ -8,7 +8,7 @@ use super::render_rating::rating_cards;
 use super::translate_errors::failure_problem;
 use super::{CommandId, ReviewGameView, render_problem::problem_box};
 use crate::apply_theme::{ButtonKind, Theme, panel_header, progress_bar};
-use crate::translate_text::{Language, format_integer, tr, tr_args};
+use crate::translate_text::{Language, format_integer, tr, tr_args, tr_plural};
 
 impl ReviewGameView {
     pub(super) fn render_running(
@@ -76,14 +76,17 @@ impl ReviewGameView {
                     .child(tr!(language, "review.cancelled.message")),
             );
         }
-        root = root.child(self.render_stopped_actions(cx));
-        root.child(self.render_partial(&state.snapshot.partial, language, theme))
+        let partial = &state.snapshot.partial;
+        root.child(self.render_stopped_actions(cx))
+            .when(!partial.moves.is_empty(), |root| {
+                root.child(self.render_partial(partial, language, theme))
+            })
     }
 
     fn render_stopped_actions(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let resume = self.render_action_button(CommandId::Resume, ButtonKind::Primary, cx);
-        let start = self.render_action_button(CommandId::Start, ButtonKind::Secondary, cx);
+        let start = self.render_action_button(CommandId::NewReport, ButtonKind::Secondary, cx);
         div()
             .id("review-stopped-actions")
             .flex()
@@ -131,10 +134,11 @@ impl ReviewGameView {
         }
         section = section.child(rating_cards(&partial.rating, language, theme));
         let count = partial.moves.len();
-        let moves = tr_args!(
+        let moves = tr_plural!(
             language,
-            "review.partial.moves",
-            "count" => format_integer(language, count as i64)
+            "review.partial.moves.one",
+            "review.partial.moves.other",
+            count as u64
         );
         section.child(
             div()
@@ -147,6 +151,23 @@ impl ReviewGameView {
                 .child(moves),
         )
     }
+}
+
+/// A short line read out when it appears.
+pub(super) fn status_text(
+    id: &'static str,
+    text: &'static str,
+    color: gpui::Rgba,
+    theme: Theme,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .role(Role::Status)
+        .aria_label(text)
+        .text_size(px(theme.text.sm))
+        .text_color(color)
+        .child(text)
 }
 
 fn progress_text(language: Language, progress: ReviewProgress) -> String {

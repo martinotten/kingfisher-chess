@@ -10,7 +10,7 @@ async fn start_form_exposes_accessible_controls_and_updates_settings(cx: &mut Te
         "\"label\": \"Start review\"",
         "\"label\": \"Engine\"",
         "\"label\": \"Stockfish 17\"",
-        "\"label\": \"Missing Engine (missing)\"",
+        "\"label\": \"Other Engine\"",
         "\"label\": \"Search limit\"",
         "\"label\": \"Time (ms)\"",
         "\"label\": \"Depth\"",
@@ -44,10 +44,7 @@ async fn start_form_exposes_accessible_controls_and_updates_settings(cx: &mut Te
     );
     assert!(!tree.contains("Choose an installed engine to start the review."));
     assert_eq!(aria_selected_for_label(visual, "Stockfish 17"), Some(true));
-    assert_eq!(
-        aria_selected_for_label(visual, "Missing Engine"),
-        Some(false)
-    );
+    assert_eq!(aria_selected_for_label(visual, "Other Engine"), Some(false));
     fixture.actions.borrow_mut().clear();
     fixture
         .view
@@ -57,17 +54,10 @@ async fn start_form_exposes_accessible_controls_and_updates_settings(cx: &mut Te
     click_debug(visual, "review-engine-1");
     assert_eq!(
         fixture.state.borrow().as_ref().unwrap().settings.engine,
-        Some(kingfisher_app::run_engine::EngineId::new("missing"))
+        Some(EngineId::new("other"))
     );
-    let commands = fixture
-        .view
-        .read_with(visual, |view, _| view.commands(Language::English));
-    assert!(!command(&commands, CommandId::Start).enabled);
     assert_eq!(aria_selected_for_label(visual, "Stockfish 17"), Some(false));
-    assert_eq!(
-        aria_selected_for_label(visual, "Missing Engine"),
-        Some(true)
-    );
+    assert_eq!(aria_selected_for_label(visual, "Other Engine"), Some(true));
     click_debug(visual, "review-engine-0");
     assert_eq!(
         fixture.state.borrow().as_ref().unwrap().settings.engine,
@@ -170,9 +160,8 @@ async fn start_form_exposes_accessible_controls_and_updates_settings(cx: &mut Te
     assert!(!options.add_evaluations);
     assert!(options.overwrite_earlier_marks);
     assert!(!options.compare_with_book);
-    focus_view(&fixture, visual);
     fixture.actions.borrow_mut().clear();
-    visual.simulate_keystrokes("f12");
+    fixture.view.update(visual, |view, cx| view.start(cx));
     visual.run_until_parked();
     assert!(fixture.actions.borrow().contains(&ReviewAction::Start));
     assert_eq!(
@@ -226,11 +215,14 @@ async fn table_commands_and_start_ready_cover_disabled_and_missing_cases(cx: &mu
     let none = build_commands(None, false, false, Language::English);
     assert!(none.iter().all(|command| !command.enabled));
     let mut initial = state(true);
-    initial.can_start = false;
+    initial.has_moves = false;
     let unavailable = build_commands(Some(&initial), false, true, Language::English);
     assert!(!command(&unavailable, CommandId::Start).enabled);
     assert!(command(&unavailable, CommandId::DismissError).enabled);
-    initial.can_start = true;
+    let (_, visual) = open(cx, Some(initial.clone()));
+    draw(visual);
+    assert!(visual.debug_bounds("review-no-moves").is_some());
+    initial.has_moves = true;
     initial.settings.engine = None;
     assert!(!start_ready(&initial));
     initial.settings.engine = Some(kingfisher_app::run_engine::EngineId::new("missing"));

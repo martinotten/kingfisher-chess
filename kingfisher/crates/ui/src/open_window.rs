@@ -11,6 +11,7 @@ mod choose_save;
 mod close_activity;
 mod close_window;
 mod create_database;
+mod create_game_view;
 mod describe_activity;
 mod describe_tab;
 mod explore_position;
@@ -28,6 +29,7 @@ mod render_workspace;
 mod report_problems;
 mod resolve_window;
 mod restore_session;
+mod review_game;
 mod save_auto;
 mod save_ordered;
 mod save_tab;
@@ -44,6 +46,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use crate::browse_files::BrowseFilesView;
+use crate::edit_game::GamePanel;
 use crate::install_engine::{InstallEngineEvent, InstallEngineState, InstallEngineView};
 use crate::report_problem::Problem;
 use crate::save_game::DecisionDialogView;
@@ -69,8 +72,8 @@ use self::save_ordered::OrderedSaves;
 pub use self::start_environment::{
     AnalysisControl, AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts,
     GamePorts, ImportUpdates, Launch, NewPathPrompt, OpenFileShelf, PlayPorts, PlayRequest,
-    PlayRuntime, ProbeEngine, PromptError, PromptPaths, PuzzlePorts, PuzzleRuntime, Services,
-    SpawnJobs, StartAnalysis, StartupProblem, WorkspacePorts,
+    PlayRuntime, ProbeEngine, PromptError, PromptPaths, PuzzlePorts, PuzzleRuntime, ReviewPorts,
+    Services, SpawnJobs, StartAnalysis, StartupProblem, WorkspacePorts,
 };
 use crate::arrange_tabs::TabBarView;
 use crate::open_game::{GameChooserView, StartPageView};
@@ -166,6 +169,9 @@ pub struct Workspace {
     active: ActivePanel,
     activities: HashMap<TabId, Box<dyn TabActivity>>,
     setups: HashMap<TabId, Entity<SetupPositionView>>,
+    reviews: review_game::Reviews,
+    /// The side panel each game tab shows.
+    panels: HashMap<TabId, GamePanel>,
     activating: HashSet<TabId>,
     saving: SaveState,
     saves: OrderedSaves,

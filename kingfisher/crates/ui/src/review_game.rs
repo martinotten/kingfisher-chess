@@ -5,7 +5,6 @@ mod draw_chart;
 mod format_score;
 mod press_keys;
 mod read_limit;
-mod read_report;
 mod read_state;
 mod render_chart;
 mod render_mistakes;
@@ -34,13 +33,19 @@ use kingfisher_domain::rate_moves::MoveQuality;
 use self::build_commands::command_key;
 
 use self::read_limit::{LimitKind, defer_limit_update, limit_text, parse_limit};
-use self::read_report::{ReportKey, report_key};
 
 pub use self::build_commands::{Command, CommandId};
 pub use self::read_state::{ReviewAccess, ReviewAction, ReviewEngineChoice, ReviewGameState};
 use crate::apply_theme::Theme;
 use crate::enter_text::TextInputView;
 use crate::translate_text::{Language, tr};
+
+/// The commands with keys of their own; the game editor starts a review with its own command.
+pub(crate) fn shortcut_commands(language: Language) -> Vec<Command> {
+    let commands = build_commands::build_commands(None, false, false, language);
+    let own = |command: &Command| command.id == CommandId::Cancel;
+    commands.into_iter().filter(own).collect()
+}
 
 type ReviewEventHandler = Rc<dyn Fn(ReviewGameEvent, &mut App)>;
 
@@ -49,8 +54,6 @@ type ReviewEventHandler = Rc<dyn Fn(ReviewGameEvent, &mut App)>;
 pub enum ReviewGameEvent {
     /// Show one node of the game tree.
     ShowNode(NodeId),
-    /// Apply the report edits to the game.
-    ApplyEdits,
     /// Open the engine installation flow.
     InstallEngine,
 }
@@ -64,21 +67,21 @@ pub struct ReviewGameView {
     focus_handle: FocusHandle,
     limit_input: Entity<TextInputView>,
     mistakes: Vec<usize>,
+    mistakes_focus: FocusHandle,
     mistake_list: ListState,
     chart_focus: FocusHandle,
     chart_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     chart_hover: Option<usize>,
     chart_dragging: bool,
     chart_drag_index: Option<usize>,
-    current_report: Option<ReportKey>,
-    applied_report: Option<ReportKey>,
+    /// Whether the start form covers an earlier report.
+    form_open: bool,
 }
 
 impl ReviewGameView {
     /// Creates the view from its tab access.
     pub fn new(access: ReviewAccess, cx: &mut Context<Self>) -> Self {
         let state = access.read(cx);
-        let current_report = state.as_ref().and_then(report_key);
         let initial_limit = state.as_ref().map_or_else(
             || limit_text(ReviewLimit::default()),
             |state| limit_text(state.settings.limit),
@@ -108,14 +111,14 @@ impl ReviewGameView {
             focus_handle: cx.focus_handle(),
             limit_input,
             mistakes: Vec::new(),
+            mistakes_focus: cx.focus_handle().tab_stop(true).tab_index(0),
             mistake_list: ListState::new(0, ListAlignment::Top, px(64.0)),
             chart_focus: cx.focus_handle().tab_stop(true).tab_index(0),
             chart_bounds: Rc::new(RefCell::new(None)),
             chart_hover: None,
             chart_dragging: false,
             chart_drag_index: None,
-            current_report,
-            applied_report: None,
+            form_open: false,
         };
         view.sync_mistakes();
         view
@@ -141,7 +144,7 @@ impl ReviewGameView {
     pub fn commands(&self, language: Language) -> Vec<Command> {
         build_commands::build_commands(
             self.state.as_ref(),
-            self.report_applied(),
+            self.form_open,
             self.action_error.is_some(),
             language,
         )
@@ -165,11 +168,12 @@ impl ReviewGameView {
     }
 
     fn install_state(&mut self, next: Option<ReviewGameState>, cx: &mut Context<Self>) {
-        let next_key = next.as_ref().and_then(report_key);
-        if self.current_report != next_key {
-            self.applied_report = None;
+        if next
+            .as_ref()
+            .is_some_and(|state| state.snapshot.is_running())
+        {
+            self.form_open = false;
         }
-        self.current_report = next_key;
         self.state = next;
         self.sync_mistakes();
         self.sync_limit_text(cx);
@@ -278,8 +282,16 @@ impl ReviewGameView {
         self.update_settings(settings, cx);
     }
 
-    fn report_applied(&self) -> bool {
-        self.current_report.is_some() && self.current_report == self.applied_report
+    /// Starts a review with the remembered settings when that is possible.
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        if self.command_enabled(CommandId::Start, cx) {
+            self.execute_command(CommandId::Start, cx);
+        }
+    }
+
+    fn show_form(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.form_open = open;
+        cx.notify();
     }
 
     fn execute_command(&mut self, id: CommandId, cx: &mut Context<Self>) {
@@ -287,11 +299,9 @@ impl ReviewGameView {
             CommandId::Start => self.dispatch_action(&ReviewAction::Start, cx),
             CommandId::Cancel => self.dispatch_action(&ReviewAction::Cancel, cx),
             CommandId::Resume => self.dispatch_action(&ReviewAction::Resume, cx),
-            CommandId::ApplyEdits => {
-                self.applied_report = self.current_report.clone();
-                self.emit_event(ReviewGameEvent::ApplyEdits, cx);
-                cx.notify();
-            }
+            CommandId::ApplyEdits => self.dispatch_action(&ReviewAction::ApplyReport, cx),
+            CommandId::NewReport => self.show_form(true, cx),
+            CommandId::BackToReport => self.show_form(false, cx),
             CommandId::InstallEngine => self.emit_event(ReviewGameEvent::InstallEngine, cx),
             CommandId::DismissError => {
                 self.action_error = None;
@@ -311,7 +321,6 @@ impl Render for ReviewGameView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = Language::current(cx);
         let theme = Theme::current(cx);
-        let header = self.render_panel_header(language, cx);
         let notices = self.render_notices(cx);
         let body = self.render_body(window, cx);
         div()
@@ -328,19 +337,9 @@ impl Render for ReviewGameView {
             .capture_key_down(cx.listener(Self::on_key_capture))
             .bg(theme.palette.panel)
             .text_color(theme.palette.text)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(theme.spacing.sm))
-                    .w_full()
-                    .min_w_0()
-                    .p(px(theme.spacing.md))
-                    .border_b_1()
-                    .border_color(theme.palette.border)
-                    .child(header)
-                    .children(notices),
-            )
+            .when(!notices.is_empty(), |view| {
+                view.child(div().w_full().p(px(theme.spacing.md)).children(notices))
+            })
             .child(body)
     }
 }

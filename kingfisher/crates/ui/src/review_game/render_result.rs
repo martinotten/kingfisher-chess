@@ -1,14 +1,16 @@
 //! Finished review result: ratings, phases, chart, mistakes and opening exit.
 
 use gpui::{Context, Div, Role, Stateful, div, prelude::*, px};
-use kingfisher_app::review_game::{GameReport, PhaseReport};
+use kingfisher_app::review_game::{GameReport, PhaseReport, ReportFit};
 
+use super::build_commands::report_fit;
 use super::format_score::phase_name;
 use super::read_state::ReviewGameState;
 use super::render_rating::{accuracy_text, loss_text, rating_cards};
+use super::render_status::status_text;
 use super::{CommandId, ReviewGameView};
 use crate::apply_theme::{ButtonKind, Theme, panel_header};
-use crate::translate_text::{Language, format_integer, tr, tr_args};
+use crate::translate_text::{Language, format_integer, tr, tr_args, tr_plural};
 
 impl ReviewGameView {
     pub(super) fn render_result(
@@ -42,11 +44,11 @@ impl ReviewGameView {
                 tr!(language, "review.result.title"),
             ))
             .child(self.render_result_actions(cx))
-            .child(rating_cards(&report.rating, language, theme))
-            .child(self.render_phases(report, language, theme))
-            .child(opening_exit(state, report, language, theme))
             .child(self.render_chart(state, report, cx))
-            .child(self.render_mistakes(cx));
+            .child(rating_cards(&report.rating, language, theme))
+            .child(self.render_mistakes(cx))
+            .child(self.render_phases(report, language, theme))
+            .child(opening_exit(state, report, language, theme));
         if report.moves.is_empty() {
             root = root.child(
                 div()
@@ -65,7 +67,7 @@ impl ReviewGameView {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let apply = self.render_action_button(CommandId::ApplyEdits, ButtonKind::Primary, cx);
-        let restart = self.render_action_button(CommandId::Start, ButtonKind::Secondary, cx);
+        let restart = self.render_action_button(CommandId::NewReport, ButtonKind::Secondary, cx);
         let mut actions = div()
             .id("review-result-actions")
             .flex()
@@ -75,17 +77,21 @@ impl ReviewGameView {
             .gap(px(theme.spacing.sm))
             .child(apply)
             .child(restart);
-        if self.report_applied() {
-            actions = actions.child(
-                div()
-                    .id("review-result-applied")
-                    .debug_selector(|| "review-result-applied".to_owned())
-                    .role(Role::Status)
-                    .aria_label(tr!(language, "review.result.applied"))
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.success)
-                    .child(tr!(language, "review.result.applied")),
-            );
+        let note = match self.state.as_ref().and_then(report_fit) {
+            Some(ReportFit::Applied) => Some((
+                "review-result-applied",
+                tr!(language, "review.result.applied"),
+                theme.palette.success,
+            )),
+            Some(ReportFit::Outdated) => Some((
+                "review-result-outdated",
+                tr!(language, "review.result.outdated"),
+                theme.palette.muted_text,
+            )),
+            Some(ReportFit::Current) | None => None,
+        };
+        if let Some((id, text, color)) = note {
+            actions = actions.child(status_text(id, text, color, theme));
         }
         actions
     }
@@ -179,10 +185,11 @@ struct PlayerLine {
 
 fn phase_card(phase: &PhaseReport, language: Language, theme: Theme) -> Stateful<Div> {
     let name = phase_name(language, phase.phase);
-    let plies = tr_args!(
+    let plies = tr_plural!(
         language,
-        "review.phase.plies",
-        "count" => format_integer(language, phase.plies as i64)
+        "review.phase.plies.one",
+        "review.phase.plies.other",
+        phase.plies as u64
     );
     let white = PlayerLine {
         player: tr!(language, "review.side.white"),

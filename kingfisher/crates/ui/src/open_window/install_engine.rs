@@ -186,6 +186,7 @@ impl Workspace {
     }
 
     pub(super) fn notify_activities_engines(&mut self, cx: &mut Context<Self>) {
+        self.publish_reviews(cx);
         let engines: Vec<EngineListing> = self
             .install_flow
             .engines()

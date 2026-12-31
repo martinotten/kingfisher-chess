@@ -43,6 +43,10 @@ pub(super) fn error_problem(language: Language, error: &ReviewError) -> Problem 
             tr!(language, "review.error.invalid_tree").to_owned(),
             tr!(language, "review.action.check_game"),
         ),
+        ReviewError::NoReport => Problem::new(
+            tr!(language, "review.result.missing").to_owned(),
+            tr!(language, "review.action.start_review"),
+        ),
         ReviewError::GameChanged => Problem::new(
             tr!(language, "review.error.game_changed").to_owned(),
             tr!(language, "review.action.start_again"),

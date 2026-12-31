@@ -1,5 +1,7 @@
 //! Ports and runtime handles the workspace needs from the desktop layer.
 
+mod choose_paths;
+
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_databases::DatabaseCatalogPort;
 use kingfisher_app::browse_files::{BrowseError, FileShelf};
@@ -20,7 +22,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use gpui::App;
 use kingfisher_app::analyse_position::{
     AnalyseError, Analysis, AnalysisSnapshot, EngineConfig, PositionPath,
 };
@@ -29,9 +30,12 @@ use kingfisher_app::play_engine::{GameSetup, PlayError, PlayGame, PlayTab, Start
 use kingfisher_app::play_sound::port::SoundPlayer;
 use kingfisher_app::remember_choice::ChoiceStore;
 use kingfisher_app::restore_session::SessionFilePort;
+use kingfisher_app::review_game::GameReview;
 use kingfisher_app::run_engine::{EngineBinary, EngineDescription, EngineError, EngineId};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::{SaveFilePort, SaveService};
+
+pub use self::choose_paths::{NewPathPrompt, PromptError, PromptPaths};
 
 /// The files and arguments passed when the window starts.
 #[derive(Debug, Default)]
@@ -40,62 +44,6 @@ pub struct Launch {
     pub paths: Vec<PathBuf>,
     /// Arguments that could not be used as paths.
     pub errors: Vec<OpenGameError>,
-}
-
-/// A failure while asking the operating system for a path.
-#[derive(Debug, thiserror::Error)]
-#[error("{message}")]
-pub struct PromptError {
-    message: String,
-}
-
-impl PromptError {
-    /// Creates a prompt failure from the platform message.
-    pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-        }
-    }
-}
-
-/// One prompt asking where a new file should be saved.
-#[derive(Clone, Copy, Debug)]
-pub struct NewPathPrompt<'a> {
-    /// Dialog title.
-    pub title: &'a str,
-    /// Starting directory.
-    pub directory: &'a Path,
-    /// Suggested file name.
-    pub suggested_name: Option<&'a str>,
-}
-
-/// The two file dialogs behind one injected interface.
-pub trait PromptPaths: Send + Sync {
-    /// Asks for one or more existing files.
-    fn prompt_for_paths(
-        &self,
-        cx: &App,
-        title: &str,
-        directory: &Path,
-    ) -> BoxFuture<'static, Result<Option<Vec<PathBuf>>, PromptError>>;
-
-    /// Asks where a new file should be saved.
-    fn prompt_for_new_path(
-        &self,
-        cx: &App,
-        prompt: NewPathPrompt<'_>,
-    ) -> BoxFuture<'static, Result<Option<PathBuf>, PromptError>>;
-
-    /// Asks for one folder, optionally starting at `directory`.
-    fn prompt_for_folder(
-        &self,
-        cx: &App,
-        title: &str,
-        directory: &Path,
-    ) -> BoxFuture<'static, Result<Option<PathBuf>, PromptError>> {
-        let _ = (cx, title, directory);
-        Box::pin(async { Ok(None) })
-    }
 }
 
 /// Runs blocking jobs off the UI thread.
@@ -253,6 +201,12 @@ pub struct AnalysisPorts {
     pub start: Arc<dyn StartAnalysis>,
 }
 
+/// Ports used by whole-game reviews.
+pub struct ReviewPorts {
+    /// Creates an idle review that runs on the desktop runtime.
+    pub create: Arc<dyn Fn() -> GameReview + Send + Sync>,
+}
+
 /// One request to start a play game on the runtime the desktop layer owns.
 pub struct PlayRequest {
     /// Validated setup of the new game.
@@ -378,6 +332,8 @@ pub struct Services {
     pub analysis: AnalysisPorts,
     /// Engine list and catalogue ports.
     pub engines: EnginePorts,
+    /// Whole-game review ports.
+    pub reviews: ReviewPorts,
     /// Play engine ports.
     pub play: PlayPorts,
     /// Puzzle solving and import ports.

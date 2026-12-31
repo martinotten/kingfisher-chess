@@ -3,10 +3,11 @@
 use gpui::{Context, Div, Role, Stateful, Window, div, prelude::*, px};
 use kingfisher_app::review_game::{ReviewLimit, ReviewOptions};
 
-use super::read_state::ReviewGameState;
+use super::read_state::{ReviewGameState, needs_engine};
+use super::render_status::status_text;
 use super::{CommandId, LimitKind, ReviewGameView};
 use crate::apply_theme::{Button, ButtonKind, Checkbox, EmptyState, ListRow, Theme, panel_header};
-use crate::translate_text::{Language, tr, tr_args};
+use crate::translate_text::{Language, tr};
 
 const OPTION_COUNT: usize = 5;
 
@@ -65,7 +66,7 @@ impl ReviewGameView {
             .child(panel_header(
                 cx,
                 "review-start-title",
-                tr!(language, "review.start.title"),
+                tr!(language, "review.view.label"),
             ))
             .child(body)
     }
@@ -100,10 +101,10 @@ impl ReviewGameView {
             .gap(px(theme.spacing.lg))
             .w_full()
             .min_w_0();
+        form = form.child(self.render_start_actions(cx));
         form = form.child(self.render_engines(state, cx));
         form = form.child(self.render_limit(state, cx));
         form = form.child(self.render_options(state, cx));
-        form = form.child(self.render_start_actions(cx));
         form
     }
 
@@ -263,6 +264,10 @@ impl ReviewGameView {
     fn render_start_actions(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let start = self.render_action_button(CommandId::Start, ButtonKind::Primary, cx);
+        let back = self
+            .command_enabled(CommandId::BackToReport, cx)
+            .then(|| self.render_action_button(CommandId::BackToReport, ButtonKind::Quiet, cx));
+        let no_moves = self.state.as_ref().is_some_and(|state| !state.has_moves);
         div()
             .id("review-start-actions")
             .flex()
@@ -272,6 +277,15 @@ impl ReviewGameView {
             .gap(px(theme.spacing.md))
             .w_full()
             .child(start)
+            .children(back)
+            .when(no_moves, |actions| {
+                actions.child(status_text(
+                    "review-no-moves",
+                    tr!(Language::current(cx), "review.result.empty_game"),
+                    theme.palette.muted_text,
+                    theme,
+                ))
+            })
     }
 
     pub(super) fn toggle_option(&mut self, index: usize, next: bool, cx: &mut Context<Self>) {
@@ -284,38 +298,23 @@ impl ReviewGameView {
     }
 }
 
-pub(super) fn needs_engine(state: &ReviewGameState) -> bool {
-    state.settings.engine.as_ref().is_none_or(|selected| {
-        !state
-            .engines
-            .iter()
-            .any(|choice| &choice.id == selected && choice.available)
-    })
-}
-
 fn engine_row(
     index: usize,
     choice: &super::read_state::ReviewEngineChoice,
     state: &ReviewGameState,
     cx: &mut Context<ReviewGameView>,
 ) -> Stateful<Div> {
-    let language = Language::current(cx);
     let selected = state.settings.engine.as_ref() == Some(&choice.id);
-    let label = if choice.available {
-        choice.name.clone()
-    } else {
-        tr_args!(
-            language,
-            "review.engine.missing",
-            "name" => choice.name.clone()
-        )
-    };
     let id = choice.id.clone();
-    ListRow::new(format!("review-engine-{index}"), label, selected)
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.select_engine(&id, cx);
-        }))
-        .render(cx)
+    ListRow::new(
+        format!("review-engine-{index}"),
+        choice.name.clone(),
+        selected,
+    )
+    .on_click(cx.listener(move |view, _, _, cx| {
+        view.select_engine(&id, cx);
+    }))
+    .render(cx)
 }
 
 fn section_label(

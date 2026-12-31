@@ -16,8 +16,12 @@ mod tests;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use futures_util::future::BoxFuture;
+use kingfisher_domain::edit_tree::Applied;
 use tokio::runtime::Handle;
+use tokio_util::task::TaskTracker;
 
+use crate::edit_game::EditedGame;
 use crate::run_engine::EngineLauncher;
 use crate::run_jobs::JobSlot;
 
@@ -36,7 +40,7 @@ pub use self::remember_settings::{
     ADD_EVALUATIONS_KEY, ADD_VARIATION_KEY, COMPARE_WITH_BOOK_KEY, ENGINE_KEY, LIMIT_KEY,
     ONLY_MISTAKES_KEY, OVERWRITE_MARKS_KEY,
 };
-pub use self::store_state::{ReviewProgress, ReviewSnapshot, ReviewStatus};
+pub use self::store_state::{ReportFit, ReviewProgress, ReviewSnapshot, ReviewStatus};
 
 /// State and background job of one whole-game review.
 pub struct GameReview {
@@ -45,6 +49,8 @@ pub struct GameReview {
     runtime: Handle,
     launcher: Arc<dyn EngineLauncher>,
     generation: u64,
+    /// Runs that may still be closing their engine.
+    jobs: TaskTracker,
 }
 
 impl GameReview {
@@ -56,6 +62,7 @@ impl GameReview {
             runtime: runtime.clone(),
             launcher,
             generation: 0,
+            jobs: TaskTracker::new(),
         }
     }
 
@@ -123,6 +130,13 @@ impl GameReview {
         self.slot.cancel();
     }
 
+    /// Stops the review and resolves when its engine process has ended.
+    pub fn shutdown(mut self) -> BoxFuture<'static, ()> {
+        self.cancel();
+        self.jobs.close();
+        Box::pin(async move { self.jobs.wait().await })
+    }
+
     /// Whether a review job is currently running.
     pub fn is_running(&self) -> bool {
         self.slot.is_running()
@@ -133,15 +147,33 @@ impl GameReview {
         self.shared.snapshot()
     }
 
-    /// Waits until the state changes since the last snapshot or call.
-    pub async fn changed(&self) {
-        self.shared.changed().await;
+    /// Writes the finished report into `game` as one undo step.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReviewError::NoReport`] without a finished report,
+    /// [`ReviewError::GameChanged`] when the game is no longer the reviewed one, and
+    /// [`ReviewError::Edit`] when the domain refuses an edit.
+    pub fn apply_report(&self, game: &mut EditedGame) -> Result<Applied, ReviewError> {
+        self.shared.apply_report(game)
+    }
+
+    /// Resolves when the state changes after the last snapshot.
+    ///
+    /// The returned future does not keep the review running.
+    pub fn changed(&self) -> impl Future<Output = ()> + Send + use<> {
+        let shared = Arc::clone(&self.shared);
+        async move { shared.changed().await }
     }
 
     fn spawn(&mut self, generation: u64, job: ReviewJob) {
-        let mut updates = self.slot.start(&self.runtime, move |cancel, reporter| {
-            run_review_job(job, cancel, reporter)
-        });
+        let token = self.jobs.token();
+        let mut updates = self
+            .slot
+            .start(&self.runtime, move |cancel, reporter| async move {
+                let _running = token;
+                run_review_job(job, cancel, reporter).await;
+            });
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
             while let Some(event) = updates.next().await {
