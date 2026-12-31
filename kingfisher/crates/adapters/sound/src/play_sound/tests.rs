@@ -15,8 +15,17 @@ use super::{DecodedAudio, decode_mp3};
 use super::{Mailbox, SoundOutput, cached_audio, handle_request};
 
 fn request(sound: Sound, fallback: Sound, volume: f32) -> PlayRequest {
+    request_in(SoundCollection::Standard, sound, fallback, volume)
+}
+
+fn request_in(
+    collection: SoundCollection,
+    sound: Sound,
+    fallback: Sound,
+    volume: f32,
+) -> PlayRequest {
     PlayRequest {
-        collection: SoundCollection::Standard,
+        collection,
         sound,
         fallback,
         volume: Volume::new(volume),
@@ -32,18 +41,32 @@ fn channels() -> NonZeroU16 {
 }
 
 #[test]
-fn clips_cover_move_and_capture_only() {
-    assert!(clip(Sound::Move).is_some());
-    assert!(clip(Sound::Capture).is_some());
+fn clips_cover_every_collection_and_its_bundled_kinds() {
+    for collection in SoundCollection::ALL {
+        assert!(clip(collection, Sound::Move).is_some(), "{collection:?}");
+        assert!(clip(collection, Sound::Capture).is_some(), "{collection:?}");
+    }
+    for collection in [
+        SoundCollection::Futuristic,
+        SoundCollection::Lisp,
+        SoundCollection::Nes,
+        SoundCollection::Piano,
+        SoundCollection::Robot,
+        SoundCollection::Sfx,
+        SoundCollection::Woodland,
+    ] {
+        assert!(clip(collection, Sound::Check).is_some(), "{collection:?}");
+    }
+    assert!(clip(SoundCollection::Standard, Sound::Check).is_none());
+    assert!(clip(SoundCollection::Lisp, Sound::Castling).is_some());
+    assert!(clip(SoundCollection::Piano, Sound::Castling).is_none());
     for sound in [
-        Sound::Check,
-        Sound::Castling,
         Sound::Promotion,
         Sound::GameStart,
         Sound::GameEnd,
         Sound::LowClock,
     ] {
-        assert!(clip(sound).is_none(), "{sound:?}");
+        assert!(clip(SoundCollection::Standard, sound).is_none(), "{sound:?}");
     }
 }
 
@@ -52,11 +75,14 @@ fn playable_uses_preferred_clip_when_available() {
     let move_request = request(Sound::Move, Sound::Capture, 0.5);
     let (sound, bytes) = playable(&move_request).unwrap();
     assert_eq!(sound, Sound::Move);
-    assert_eq!(bytes, clip(Sound::Move).unwrap());
+    assert_eq!(bytes, clip(SoundCollection::Standard, Sound::Move).unwrap());
     let capture_request = request(Sound::Capture, Sound::Move, 0.5);
     let (sound, bytes) = playable(&capture_request).unwrap();
     assert_eq!(sound, Sound::Capture);
-    assert_eq!(bytes, clip(Sound::Capture).unwrap());
+    assert_eq!(
+        bytes,
+        clip(SoundCollection::Standard, Sound::Capture).unwrap()
+    );
 }
 
 #[test]
@@ -71,18 +97,37 @@ fn playable_falls_back_to_available_clip() {
         playable(&check_capture).map(|(sound, _)| sound),
         Some(Sound::Capture)
     );
-    let unavailable = request(Sound::GameEnd, Sound::LowClock, 0.5);
+    let standard_check = request_in(SoundCollection::Piano, Sound::Check, Sound::Move, 0.5);
+    assert_eq!(
+        playable(&standard_check).map(|(sound, _)| sound),
+        Some(Sound::Check)
+    );
+    let unavailable = request_in(
+        SoundCollection::Standard,
+        Sound::GameEnd,
+        Sound::LowClock,
+        0.5,
+    );
     assert!(playable(&unavailable).is_none());
 }
 
 #[test]
 fn bundled_mp3_files_decode_to_samples() {
-    for sound in [Sound::Move, Sound::Capture] {
-        let bytes = clip(sound).unwrap();
-        let audio = decode_mp3(bytes).unwrap();
-        assert!(!audio.samples.is_empty(), "{sound:?}");
-        assert!(audio.channels.get() > 0);
-        assert!(audio.sample_rate.get() > 0);
+    for collection in SoundCollection::ALL {
+        for sound in [
+            Sound::Move,
+            Sound::Capture,
+            Sound::Check,
+            Sound::Castling,
+        ] {
+            let Some(bytes) = clip(collection, sound) else {
+                continue;
+            };
+            let audio = decode_mp3(bytes).unwrap();
+            assert!(!audio.samples.is_empty(), "{collection:?} {sound:?}");
+            assert!(audio.channels.get() > 0);
+            assert!(audio.sample_rate.get() > 0);
+        }
     }
 }
 
@@ -90,7 +135,15 @@ fn bundled_mp3_files_decode_to_samples() {
 fn invalid_mp3_bytes_do_not_decode() {
     assert!(decode_mp3(b"not an mp3").is_none());
     let mut cache = std::collections::HashMap::new();
-    assert!(cached_audio(&mut cache, Sound::Move, b"not an mp3").is_none());
+    assert!(
+        cached_audio(
+            &mut cache,
+            SoundCollection::Standard,
+            Sound::Move,
+            b"not an mp3"
+        )
+        .is_none()
+    );
     assert!(cache.is_empty());
 }
 
@@ -213,6 +266,47 @@ fn worker_caches_decoded_clips_and_skips_missing_ones() {
     output.play(request(Sound::Move, Sound::Move, 0.8));
     let last = seen_rx.recv_timeout(Duration::from_secs(1)).unwrap();
     assert_eq!(last.1, 0.8);
+    drop(output);
+}
+
+#[test]
+fn worker_keeps_collection_clips_apart() {
+    let (gate_tx, gate_rx) = mpsc::channel::<()>();
+    let (seen_tx, seen_rx) = mpsc::channel();
+    let output = SoundOutput::spawn(move || {
+        gate_rx.recv().unwrap();
+        Ok(Box::new(FakeSink { seen: seen_tx }) as Box<dyn AudioSink>)
+    });
+    output.play(request_in(
+        SoundCollection::Standard,
+        Sound::Move,
+        Sound::Move,
+        0.5,
+    ));
+    gate_tx.send(()).unwrap();
+    let first = seen_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    output.play(request_in(
+        SoundCollection::Piano,
+        Sound::Move,
+        Sound::Move,
+        0.5,
+    ));
+    let second = seen_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert_ne!(first.2, second.2);
+    output.play(request_in(
+        SoundCollection::Piano,
+        Sound::Capture,
+        Sound::Capture,
+        0.5,
+    ));
+    output.play(request_in(
+        SoundCollection::Piano,
+        Sound::Check,
+        Sound::Move,
+        0.5,
+    ));
+    let check = seen_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert_eq!(check.0, Sound::Check);
     drop(output);
 }
 

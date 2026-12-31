@@ -28,6 +28,22 @@ pub enum Sound {
     LowClock,
 }
 
+impl Sound {
+    /// Stable name used for test assertions and translation keys.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Move => "move",
+            Self::Capture => "capture",
+            Self::Check => "check",
+            Self::Castling => "castling",
+            Self::Promotion => "promotion",
+            Self::GameStart => "game_start",
+            Self::GameEnd => "game_end",
+            Self::LowClock => "low_clock",
+        }
+    }
+}
+
 /// The preferred sound and the fallback for one event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SoundChoice {

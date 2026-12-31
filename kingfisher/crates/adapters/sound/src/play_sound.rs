@@ -8,7 +8,7 @@ mod tests;
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
-use kingfisher_app::play_sound::Sound;
+use kingfisher_app::play_sound::{Sound, SoundCollection};
 use kingfisher_app::play_sound::port::{PlayRequest, SoundPlayer};
 
 use play_samples::{AudioSink, MixerOutput};
@@ -155,7 +155,7 @@ fn run_worker(
     let Ok(mut sink) = opener() else {
         return;
     };
-    let mut cache: HashMap<Sound, Arc<DecodedAudio>> = HashMap::new();
+    let mut cache: HashMap<(SoundCollection, Sound), Arc<DecodedAudio>> = HashMap::new();
     while let Some(request) = mailbox.wait() {
         handle_request(sink.as_mut(), &mut cache, &request);
     }
@@ -163,7 +163,7 @@ fn run_worker(
 
 fn handle_request(
     sink: &mut dyn AudioSink,
-    cache: &mut HashMap<Sound, Arc<DecodedAudio>>,
+    cache: &mut HashMap<(SoundCollection, Sound), Arc<DecodedAudio>>,
     request: &PlayRequest,
 ) {
     if let Some((sound, audio)) = resolve_audio(cache, request) {
@@ -172,22 +172,26 @@ fn handle_request(
 }
 
 fn resolve_audio(
-    cache: &mut HashMap<Sound, Arc<DecodedAudio>>,
+    cache: &mut HashMap<(SoundCollection, Sound), Arc<DecodedAudio>>,
     request: &PlayRequest,
 ) -> Option<(Sound, Arc<DecodedAudio>)> {
     let (sound, bytes) = playable(request)?;
-    Some((sound, cached_audio(cache, sound, bytes)?))
+    Some((
+        sound,
+        cached_audio(cache, request.collection, sound, bytes)?,
+    ))
 }
 
 fn cached_audio(
-    cache: &mut HashMap<Sound, Arc<DecodedAudio>>,
+    cache: &mut HashMap<(SoundCollection, Sound), Arc<DecodedAudio>>,
+    collection: SoundCollection,
     sound: Sound,
     bytes: &'static [u8],
 ) -> Option<Arc<DecodedAudio>> {
-    if let Some(audio) = cache.get(&sound) {
+    if let Some(audio) = cache.get(&(collection, sound)) {
         return Some(Arc::clone(audio));
     }
     let audio = Arc::new(decode_mp3(bytes)?);
-    cache.insert(sound, Arc::clone(&audio));
+    cache.insert((collection, sound), Arc::clone(&audio));
     Some(audio)
 }

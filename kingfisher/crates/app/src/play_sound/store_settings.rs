@@ -70,24 +70,59 @@ fn volume_valid(value: &Volume) -> bool {
     value.is_valid()
 }
 
-/// Bundled sound collections.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Bundled sound collections, in the old app's order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SoundCollection {
+    /// Electronic futuristic sounds.
+    Futuristic,
+    /// Short cartoon-like sounds.
+    Lisp,
+    /// Eight-bit sounds.
+    Nes,
+    /// Piano-like sounds.
+    Piano,
+    /// Robotic sounds.
+    Robot,
+    /// Generic sound effects.
+    Sfx,
     /// The bundled standard collection.
     #[default]
     Standard,
+    /// Soft woodland sounds.
+    Woodland,
 }
 
 impl SoundCollection {
     /// All collections that can be selected.
-    pub const ALL: [Self; 1] = [Self::Standard];
+    pub const ALL: [Self; 8] = [
+        Self::Futuristic,
+        Self::Lisp,
+        Self::Nes,
+        Self::Piano,
+        Self::Robot,
+        Self::Sfx,
+        Self::Standard,
+        Self::Woodland,
+    ];
 
     /// Stable identifier stored in settings.
     pub fn id(self) -> &'static str {
         match self {
+            Self::Futuristic => "futuristic",
+            Self::Lisp => "lisp",
+            Self::Nes => "nes",
+            Self::Piano => "piano",
+            Self::Robot => "robot",
+            Self::Sfx => "sfx",
             Self::Standard => "standard",
+            Self::Woodland => "woodland",
         }
+    }
+
+    /// Returns the collection for a stored identifier.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|collection| collection.id() == id)
     }
 }
 
@@ -162,5 +197,15 @@ impl SoundSettings {
     /// Identifier of the selected collection.
     pub fn collection_id(&self) -> &'static str {
         self.collection.id()
+    }
+
+    /// Selected collection.
+    pub fn collection(&self) -> SoundCollection {
+        self.collection
+    }
+
+    /// Selects one of the bundled collections.
+    pub fn set_collection(&mut self, collection: SoundCollection) {
+        self.collection = collection;
     }
 }

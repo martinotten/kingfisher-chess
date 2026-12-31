@@ -135,8 +135,22 @@ fn default_settings_enable_standard_sound_at_eighty_percent() {
     assert!(settings.enabled());
     assert_eq!(settings.volume(), 0.8);
     assert_eq!(settings.collection_id(), "standard");
-    assert_eq!(SoundCollection::ALL, [SoundCollection::Standard]);
+    assert_eq!(
+        SoundCollection::ALL
+            .iter()
+            .map(|collection| collection.id())
+            .collect::<Vec<_>>(),
+        [
+            "futuristic", "lisp", "nes", "piano", "robot", "sfx", "standard", "woodland"
+        ]
+    );
     assert_eq!(SoundCollection::Standard.id(), "standard");
+    for collection in SoundCollection::ALL {
+        assert_eq!(SoundCollection::from_id(collection.id()), Some(collection));
+    }
+    assert_eq!(SoundCollection::from_id("unknown"), None);
+    assert_eq!(Sound::Move.name(), "move");
+    assert_eq!(Sound::LowClock.name(), "low_clock");
 }
 
 #[test]
@@ -208,7 +222,11 @@ fn invalid_enabled_and_collection_values_are_replaced() {
     let (settings, replaced) = SoundSettings::load(&bad_enabled);
     assert!(replaced);
     assert_eq!(settings, SoundSettings::default());
-    let bad_collection = stored(&[(COLLECTION_KEY, "\"piano\"")]);
+    let good_collection = stored(&[(COLLECTION_KEY, "\"piano\"")]);
+    let (settings, replaced) = SoundSettings::load(&good_collection);
+    assert!(!replaced);
+    assert_eq!(settings.collection_id(), "piano");
+    let bad_collection = stored(&[(COLLECTION_KEY, "\"unknown\"")]);
     let (settings, replaced) = SoundSettings::load(&bad_collection);
     assert!(replaced);
     assert_eq!(settings.collection_id(), "standard");
@@ -307,4 +325,21 @@ fn controller_plays_at_zero_volume_as_a_request() {
     assert!(controller.play(&player, SoundChoice::for_move("e4")));
     let requests = player.requests();
     assert_eq!(requests[0].volume.value(), 0.0);
+}
+
+#[test]
+fn collection_setter_and_test_preview_use_current_settings() {
+    let store = stored(&[(COLLECTION_KEY, "\"piano\"")]);
+    let (mut controller, _) = PlaySound::load(&store);
+    assert_eq!(controller.settings().collection(), SoundCollection::Piano);
+    controller.set_collection(SoundCollection::Woodland);
+    controller.set_volume(0.25);
+    controller.set_enabled(false);
+    let player = RecordingPlayer::new();
+    controller.play_test(&player);
+    let requests = player.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].collection, SoundCollection::Woodland);
+    assert_eq!(requests[0].sound, Sound::Move);
+    assert_eq!(requests[0].volume.value(), 0.25);
 }
