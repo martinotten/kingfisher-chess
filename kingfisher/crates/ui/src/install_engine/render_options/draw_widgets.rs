@@ -6,7 +6,7 @@ use kingfisher_app::run_engine::{EngineOption, OptionValue};
 
 use super::super::view_state::EnginePaint;
 use super::super::{InstallEngineEvent, InstallEngineView};
-use crate::apply_theme::{Button, ButtonKind, Checkbox};
+use crate::apply_theme::{Button, ButtonKind, Checkbox, Icon};
 use crate::translate_text::{Language, tr, tr_args};
 
 /// Room for the memory of the largest computers.
@@ -162,19 +162,20 @@ fn spin_button(
 ) -> Stateful<gpui::Div> {
     let (value, min, max) = spin_value(ctx);
     let name = ctx.option.name().to_owned();
-    let (direction, label, disabled) = if step < 0 {
-        ("dec", "−", value <= min)
+    let language = ctx.paint.language;
+    let shown = option_label(language, &name);
+    let (direction, icon, label, disabled) = if step < 0 {
+        let label = tr_args!(language, "common.decrease", "name" => shown);
+        ("dec", Icon::Less, label, value <= min)
     } else {
-        ("inc", "+", value >= max)
+        let label = tr_args!(language, "common.increase", "name" => shown);
+        ("inc", Icon::More, label, value >= max)
     };
-    Button::new(
-        format!("engine-option-spin-{direction}-{}", slug(&name)),
-        label,
-        ButtonKind::Secondary,
-    )
-    .disabled(disabled)
-    .on_click(cx.listener(move |view, _, _, cx| view.step_number(&name, step, cx)))
-    .render(cx)
+    let id = format!("engine-option-spin-{direction}-{}", slug(&name));
+    Button::icon(id, icon, label)
+        .disabled(disabled)
+        .on_click(cx.listener(move |view, _, _, cx| view.step_number(&name, step, cx)))
+        .render(cx)
 }
 
 pub(super) fn render_spin(

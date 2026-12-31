@@ -11,7 +11,7 @@ use super::SetupPositionView;
 use super::translate_setup::{
     PALETTE, castle_label, en_passant_label, palette_label, piece_letter, side_label,
 };
-use crate::apply_theme::{Button, ButtonKind, Theme};
+use crate::apply_theme::{Button, ButtonKind, Icon, Theme};
 use crate::draw_board::{BoardDisplay, PieceSet, piece_picture};
 use crate::translate_text::{Language, tr};
 
@@ -336,7 +336,11 @@ fn palette_symbol(option: Option<Piece>, set: PieceSet, theme: Theme) -> gpui::A
         None => div()
             .text_size(px(theme.text.lg))
             .text_color(theme.palette.text)
-            .child("×")
+            .child(
+                Icon::Close
+                    .draw(theme.text.xl)
+                    .text_color(theme.palette.text),
+            )
             .into_any_element(),
     }
 }

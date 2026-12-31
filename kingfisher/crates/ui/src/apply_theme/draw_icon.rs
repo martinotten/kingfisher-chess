@@ -4,22 +4,57 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, SharedString, Svg, prelude::*, px, svg};
 
-/// A symbol for a part of the app.
+/// A symbol for a part of the app or for an action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Icon {
+pub enum Icon {
+    /// The board page.
     Board,
+    /// Playing a game.
     Play,
+    /// Solving puzzles.
     Puzzles,
+    /// Practising openings.
     Openings,
+    /// Files and folders.
     Files,
+    /// Game databases.
     Databases,
+    /// Online accounts.
     Accounts,
+    /// Chess engines.
     Engines,
+    /// The settings.
     Settings,
+    /// Close or remove.
+    Close,
+    /// To the first move.
+    First,
+    /// One move back.
+    Previous,
+    /// One move on.
+    Next,
+    /// To the last move.
+    Last,
+    /// Take the last change back.
+    Undo,
+    /// Make the change again.
+    Redo,
+    /// Turn the board.
+    Flip,
+    /// Write about a move.
+    Comment,
+    /// Delete for good.
+    Delete,
+    /// Change something.
+    Edit,
+    /// Lower a number.
+    Less,
+    /// Raise a number.
+    More,
 }
 
 impl Icon {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 22] = [
         Self::Board,
         Self::Play,
         Self::Puzzles,
@@ -29,6 +64,19 @@ impl Icon {
         Self::Accounts,
         Self::Engines,
         Self::Settings,
+        Self::Close,
+        Self::First,
+        Self::Previous,
+        Self::Next,
+        Self::Last,
+        Self::Undo,
+        Self::Redo,
+        Self::Flip,
+        Self::Comment,
+        Self::Delete,
+        Self::Edit,
+        Self::Less,
+        Self::More,
     ];
 
     fn path(self) -> &'static str {
@@ -42,6 +90,19 @@ impl Icon {
             Self::Accounts => "icons/accounts.svg",
             Self::Engines => "icons/engines.svg",
             Self::Settings => "icons/settings.svg",
+            Self::Close => "icons/close.svg",
+            Self::First => "icons/first.svg",
+            Self::Previous => "icons/previous.svg",
+            Self::Next => "icons/next.svg",
+            Self::Last => "icons/last.svg",
+            Self::Undo => "icons/undo.svg",
+            Self::Redo => "icons/redo.svg",
+            Self::Flip => "icons/flip.svg",
+            Self::Comment => "icons/comment.svg",
+            Self::Delete => "icons/delete.svg",
+            Self::Edit => "icons/edit.svg",
+            Self::Less => "icons/less.svg",
+            Self::More => "icons/more.svg",
         }
     }
 
@@ -56,6 +117,19 @@ impl Icon {
             Self::Accounts => include_bytes!("../../assets/icons/accounts.svg"),
             Self::Engines => include_bytes!("../../assets/icons/engines.svg"),
             Self::Settings => include_bytes!("../../assets/icons/settings.svg"),
+            Self::Close => include_bytes!("../../assets/icons/close.svg"),
+            Self::First => include_bytes!("../../assets/icons/first.svg"),
+            Self::Previous => include_bytes!("../../assets/icons/previous.svg"),
+            Self::Next => include_bytes!("../../assets/icons/next.svg"),
+            Self::Last => include_bytes!("../../assets/icons/last.svg"),
+            Self::Undo => include_bytes!("../../assets/icons/undo.svg"),
+            Self::Redo => include_bytes!("../../assets/icons/redo.svg"),
+            Self::Flip => include_bytes!("../../assets/icons/flip.svg"),
+            Self::Comment => include_bytes!("../../assets/icons/comment.svg"),
+            Self::Delete => include_bytes!("../../assets/icons/delete.svg"),
+            Self::Edit => include_bytes!("../../assets/icons/edit.svg"),
+            Self::Less => include_bytes!("../../assets/icons/less.svg"),
+            Self::More => include_bytes!("../../assets/icons/more.svg"),
         }
     }
 

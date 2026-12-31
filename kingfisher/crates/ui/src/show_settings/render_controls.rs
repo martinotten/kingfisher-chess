@@ -3,7 +3,7 @@
 use gpui::{Context, Div, Role, SharedString, Stateful, div, prelude::*, px};
 
 use super::{SettingChange, ShowSettingsView};
-use crate::apply_theme::{Button, ButtonKind, Checkbox, Theme};
+use crate::apply_theme::{Button, ButtonKind, Checkbox, Icon, Theme};
 use crate::describe_settings::{Action, Choice, Control, Row};
 use crate::translate_text::{Language, tr_args};
 
@@ -102,19 +102,19 @@ fn render_step(
     cx: &mut Context<ShowSettingsView>,
 ) -> Stateful<Div> {
     let language = Language::current(cx);
-    let (slug, symbol, label) = match step {
+    let (slug, icon, label) = match step {
         Step::Decrease => (
             "decrease",
-            "−",
-            tr_args!(language, "settings.decrease", "name" => row.title),
+            Icon::Less,
+            tr_args!(language, "common.decrease", "name" => row.title),
         ),
         Step::Increase => (
             "increase",
-            "+",
-            tr_args!(language, "settings.increase", "name" => row.title),
+            Icon::More,
+            tr_args!(language, "common.increase", "name" => row.title),
         ),
     };
-    let button = Button::icon(format!("settings-{}-{slug}", row.id), symbol, label);
+    let button = Button::icon(format!("settings-{}-{slug}", row.id), icon, label);
     match change {
         Some(change) => button.on_click(cx.listener(move |view, _, _, cx| view.change(change, cx))),
         None => button.disabled(true),

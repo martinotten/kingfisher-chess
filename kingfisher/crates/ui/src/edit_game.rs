@@ -19,6 +19,7 @@ mod render_opening;
 mod render_panels;
 mod render_players;
 mod render_tags;
+mod render_toolbar;
 mod report_moves;
 mod sync_scroll;
 mod translate_errors;

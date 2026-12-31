@@ -29,6 +29,21 @@ struct ContentParts {
     stacked: bool,
 }
 
+/// Below the board the panels need the width of the window, beside it its height. A
+/// narrow window shows them where the board stays larger.
+fn is_stacked(width: f32, height: f32, eval_space: f32, theme: &Theme) -> bool {
+    let side = |stacked| {
+        let layout = BoardLayout {
+            width,
+            height,
+            stacked,
+            eval_space,
+        };
+        board_side_for(&layout, theme)
+    };
+    width < STACK_BREAKPOINT && side(true) >= side(false)
+}
+
 fn board_side_for(layout: &BoardLayout, theme: &Theme) -> f32 {
     let outer = theme.spacing.lg * 2.0;
     if layout.stacked {
@@ -117,12 +132,12 @@ impl EditGameView {
 
     fn stage_layout(&mut self, width: f32, height: f32, cx: &mut Context<Self>) -> BoardLayout {
         let theme = Theme::current(cx);
-        let stacked = width < STACK_BREAKPOINT;
         let eval_space = if self.shown_eval_bar().is_some() {
             48.0
         } else {
             0.0
         };
+        let stacked = is_stacked(width, height, eval_space, &theme);
         let layout = BoardLayout {
             width,
             height,
@@ -405,8 +420,12 @@ mod tests {
             .add_window_view(|_, cx| EditGameView::new(GameAccess::new(|_| None, |_, _| None), cx));
         visual.simulate_accessibility_activation();
         view.update(visual, |view, cx| {
-            assert!(view.stage_layout(839.0, 800.0, cx).stacked);
-            assert!(!view.stage_layout(840.0, 800.0, cx).stacked);
+            // A tall window has more room for the board above the panels.
+            assert!(view.stage_layout(839.0, 1400.0, cx).stacked);
+            assert!(!view.stage_layout(840.0, 1400.0, cx).stacked);
+            // A low one has it beside them, until both would be equally small.
+            assert!(!view.stage_layout(700.0, 560.0, cx).stacked);
+            assert!(view.stage_layout(560.0, 440.0, cx).stacked);
             view.stage_layout(1000.0, 1000.0, cx);
             let side = view.board_side;
             view.board_side = side + 0.5;

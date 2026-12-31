@@ -140,6 +140,7 @@ impl Workspace {
             .id("workspace-toolbar")
             .debug_selector(|| "workspace-toolbar".to_owned())
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(theme.spacing.sm))
             .w_full()

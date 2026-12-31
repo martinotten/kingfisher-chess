@@ -21,7 +21,7 @@ use self::open_tab_menu::TabMenu;
 pub use self::open_tab_menu::{CLOSE_TAB, RENAME_TAB};
 pub use self::rename_tab::{RenameEvent, RenameTabView};
 use self::render_tab_mark::tab_mark;
-use crate::apply_theme::{Button, ButtonKind, Theme};
+use crate::apply_theme::{Button, ButtonKind, Icon, Theme};
 use crate::translate_text::{Language, tr};
 
 const TAB_WIDTH: f32 = 176.0;
@@ -112,8 +112,18 @@ impl TabBarView {
 
     /// Replaces the shown tabs.
     pub fn set_state(&mut self, state: TabBarState, cx: &mut Context<Self>) {
+        let shown = |view: &Self| {
+            view.items
+                .iter()
+                .position(|item| Some(item.id) == view.active)
+        };
+        let before = shown(self);
         self.items = state.items;
         self.active = state.active;
+        // The user may have scrolled on; only another tab comes into sight on its own.
+        if let Some(index) = shown(self).filter(|index| Some(*index) != before) {
+            self.scroll.scroll_to_item(index);
+        }
         self.closed_count = state.closed_count;
         if self
             .drag
@@ -273,12 +283,16 @@ impl TabBarView {
 
     fn tab_close(&self, id: TabId, cx: &mut Context<Self>) -> Stateful<Div> {
         let language = Language::current(cx);
-        Button::icon(format!("tab-close-{id}"), "×", tr!(language, "tabs.close"))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                cx.stop_propagation();
-                view.emit(TabEvent::Close(id), cx);
-            }))
-            .render(cx)
+        Button::icon(
+            format!("tab-close-{id}"),
+            Icon::Close,
+            tr!(language, "tabs.close"),
+        )
+        .on_click(cx.listener(move |view, _, _, cx| {
+            cx.stop_propagation();
+            view.emit(TabEvent::Close(id), cx);
+        }))
+        .render(cx)
     }
 }
 
@@ -344,8 +358,8 @@ impl TabBarView {
             .track_scroll(&self.scroll)
             .on_mouse_move(cx.listener(Self::move_drag))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_drag))
+            .children(tabs)
             .child(probe)
-            .child(div().flex().items_center().children(tabs))
     }
 }
 

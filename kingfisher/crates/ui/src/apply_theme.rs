@@ -28,8 +28,7 @@ mod read_selection;
 pub use build_palette::{Palette, palette_with_board};
 #[cfg(test)]
 pub(crate) use compute_contrast::contrast_ratio;
-pub(crate) use draw_icon::Icon;
-pub use draw_icon::IconAssets;
+pub use draw_icon::{Icon, IconAssets};
 pub use move_focus::{move_focus, move_focus_inside};
 #[cfg(test)]
 pub(crate) use read_selection::selected_labels;

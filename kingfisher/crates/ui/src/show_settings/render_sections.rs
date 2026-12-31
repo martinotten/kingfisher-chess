@@ -28,6 +28,7 @@ impl ShowSettingsView {
             let top = div()
                 .flex()
                 .flex_none()
+                .flex_wrap()
                 .justify_between()
                 .items_start()
                 .gap(px(theme.spacing.lg))

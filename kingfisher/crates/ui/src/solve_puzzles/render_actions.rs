@@ -86,20 +86,14 @@ impl SolvePuzzlesView {
 
     fn render_button_rows(&self, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
-        let primary = [(CommandId::Next, ButtonKind::Primary)];
-        let help = [
+        let solving = [
+            (CommandId::Next, ButtonKind::Primary),
             (CommandId::Hint, ButtonKind::Secondary),
             (CommandId::ShowSolution, ButtonKind::Secondary),
         ];
-        let quiet = [
+        let afterwards = [
             (CommandId::Replay, ButtonKind::Quiet),
             (CommandId::Analyse, ButtonKind::Quiet),
-            (CommandId::StartOver, ButtonKind::Quiet),
-            (CommandId::ToggleFilter, ButtonKind::Quiet),
-        ];
-        let database = [
-            (CommandId::OpenDatabase, ButtonKind::Quiet),
-            (CommandId::ImportList, ButtonKind::Quiet),
         ];
         div()
             .id("solve-action-rows")
@@ -108,10 +102,19 @@ impl SolvePuzzlesView {
             .gap(px(theme.spacing.xs))
             .w_full()
             .min_w_0()
-            .child(self.button_row("solve-actions-primary", &primary, cx))
-            .child(self.button_row("solve-actions-help", &help, cx))
-            .child(self.button_row("solve-actions-quiet", &quiet, cx))
-            .child(self.button_row("solve-actions-database", &database, cx))
+            .child(self.button_row("solve-actions-solving", &solving, cx))
+            .child(self.button_row("solve-actions-afterwards", &afterwards, cx))
+    }
+
+    /// Which puzzles come next: beside the name of their database, away from solving.
+    pub(super) fn render_source_actions(&self, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        let source = [
+            (CommandId::ToggleFilter, ButtonKind::Quiet),
+            (CommandId::StartOver, ButtonKind::Quiet),
+            (CommandId::OpenDatabase, ButtonKind::Quiet),
+            (CommandId::ImportList, ButtonKind::Quiet),
+        ];
+        self.button_row("solve-actions-source", &source, cx)
     }
 
     fn button_row(

@@ -1990,6 +1990,20 @@ async fn undo_redo_commands_and_disabled_toolbar_buttons_follow_history(cx: &mut
 }
 
 #[gpui::test]
+async fn the_buttons_below_the_moves_step_through_the_game(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. e4 e5 2. Nf3 *");
+    for (button, path) in [
+        ("edit-toolbar-next", vec![0]),
+        ("edit-toolbar-end", vec![0, 0, 0]),
+        ("edit-toolbar-previous", vec![0, 0]),
+        ("edit-toolbar-start", vec![]),
+    ] {
+        click_toolbar(visual, button);
+        assert_eq!(select_path(&fixture), path, "{button}");
+    }
+}
+
+#[gpui::test]
 async fn disabled_commands_and_missing_tab_are_handled(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, "");
     let commands = fixture

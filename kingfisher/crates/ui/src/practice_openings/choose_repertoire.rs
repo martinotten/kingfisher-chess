@@ -9,7 +9,7 @@ use gpui::{
 };
 use shakmaty::Color;
 
-use crate::apply_theme::{Button, ButtonKind, ListRow, Theme};
+use crate::apply_theme::{Button, ButtonKind, Icon, ListRow, Theme};
 use crate::report_problem::Problem;
 use crate::report_problem::problem_box;
 use crate::translate_text::{Language, tr, tr_args};
@@ -124,11 +124,15 @@ impl ChooseRepertoireView {
             }))
             .render(cx);
         let forget_label = tr_args!(language, "practice.choose.forget", "name" => name);
-        let button = Button::icon(format!("practice-forget-{index}"), "×", forget_label)
-            .on_click(cx.listener(move |view, _, _, cx| {
-                (view.handler)(ChooseRepertoireEvent::Forget(forget.clone()), cx);
-            }))
-            .render(cx);
+        let button = Button::icon(
+            format!("practice-forget-{index}"),
+            Icon::Close,
+            forget_label,
+        )
+        .on_click(cx.listener(move |view, _, _, cx| {
+            (view.handler)(ChooseRepertoireEvent::Forget(forget.clone()), cx);
+        }))
+        .render(cx);
         div()
             .flex()
             .items_center()

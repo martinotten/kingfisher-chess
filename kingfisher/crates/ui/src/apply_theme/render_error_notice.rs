@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::{App, Div, Role, SharedString, Stateful, Window, div, prelude::*, px};
 
-use super::Theme;
 use super::render_button::Button;
+use super::{Icon, Theme};
 use crate::translate_text::Language;
 
 /// The callback run when the notice is dismissed.
@@ -57,7 +57,7 @@ pub fn error_notice(
     if let Some(handler) = on_dismiss {
         let dismiss = crate::translate_text::tr!(language, "common.dismiss");
         root = root.child(
-            Button::icon(format!("{}-dismiss", id), "×", dismiss)
+            Button::icon(format!("{}-dismiss", id), Icon::Close, dismiss)
                 .on_click(move |_, window, cx| handler(window, cx))
                 .render(cx),
         );

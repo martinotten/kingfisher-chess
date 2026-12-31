@@ -7,10 +7,10 @@ use gpui::{
     KeyDownEvent, Render, Role, SharedString, Stateful, Window, div, prelude::*, px, relative,
 };
 
-use super::Theme;
 use super::move_focus::move_focus_inside;
 use super::render_button::Button;
 use super::render_control::focus_ring;
+use super::{Icon, Theme};
 use crate::translate_text::Language;
 
 type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -112,7 +112,7 @@ impl Dialog {
     fn render_close(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let language = Language::current(cx);
         let label = crate::translate_text::tr!(language, "dialog.close");
-        Button::icon(format!("{}-close", self.id), "×", label)
+        Button::icon(format!("{}-close", self.id), Icon::Close, label)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx)))
             .render(cx)
     }

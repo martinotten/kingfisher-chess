@@ -401,7 +401,7 @@ impl DemoView {
             record(&toggle_log, if value { "checked" } else { "unchecked" });
         })
         .render(cx);
-        let icon = Button::icon("btn-icon", "×", "Close panel")
+        let icon = Button::icon("btn-icon", Icon::Close, "Close panel")
             .on_click(move |_, _, _| {
                 record(&icon_log, "icon");
             })
@@ -596,7 +596,7 @@ async fn icon_button_shows_symbol_but_announces_its_label(cx: &mut TestAppContex
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let log = Rc::clone(&self.log);
             div().id("icon-root").size_full().child(
-                Button::icon("icon", "×", "Remove item")
+                Button::icon("icon", Icon::Close, "Remove item")
                     .on_click(move |_, _, _| record(&log, "icon"))
                     .render(cx),
             )

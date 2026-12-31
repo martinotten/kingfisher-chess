@@ -19,6 +19,7 @@ impl SolvePuzzlesView {
         let stats = self.render_stats(snapshot, cx);
         let status = self.render_status(snapshot, cx);
         let actions = self.render_actions(cx);
+        let source = self.render_source_actions(cx);
         let filter = self.render_filter(snapshot, cx);
         let history = self.render_history(snapshot, cx);
         div()
@@ -40,8 +41,9 @@ impl SolvePuzzlesView {
             .p(px(theme.spacing.sm))
             .child(status)
             .child(actions)
-            .child(database)
             .child(stats)
+            .child(database)
+            .child(source)
             .child(filter)
             .child(history)
     }

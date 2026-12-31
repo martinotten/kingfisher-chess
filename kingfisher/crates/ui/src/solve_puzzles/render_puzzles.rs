@@ -149,7 +149,7 @@ impl SolvePuzzlesView {
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let size = self.own_size();
-        let stacked = size.0 < STACK_BREAKPOINT;
+        let stacked = is_stacked(size, &theme);
         let board_side = board_side_for(size, stacked, &theme);
         self.sync_board_side(board_side, cx);
         let board_area = if matches!(snapshot.phase, PuzzleTabPhase::Ended(_)) {
@@ -191,7 +191,6 @@ impl SolvePuzzlesView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .max_w(px(SIDE_PANEL_WIDTH))
                     .min_w_0()
                     .child(side_panel),
             )
@@ -247,6 +246,12 @@ impl SolvePuzzlesView {
     }
 }
 
+/// A narrow window shows the panel where the board stays larger.
+fn is_stacked(size: (f32, f32), theme: &Theme) -> bool {
+    size.0 < STACK_BREAKPOINT
+        && board_side_for(size, true, theme) >= board_side_for(size, false, theme)
+}
+
 /// Largest board that fits beside or above the side panel.
 fn board_side_for((width, height): (f32, f32), stacked: bool, theme: &Theme) -> f32 {
     let outer_width = theme.spacing.sm * 4.0;
@@ -280,4 +285,19 @@ fn schedule_bounds_refresh(weak: WeakEntity<SolvePuzzlesView>, window: &mut Wind
     window.defer(cx, move |_window, cx| {
         drop(weak.update(cx, |view, cx| view.refresh_after_bounds(cx)));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_narrow_window_puts_the_panel_where_the_board_stays_larger() {
+        let theme = Theme::default();
+        assert!(!is_stacked((850.0, 500.0), &theme));
+        assert!(is_stacked((850.0, 900.0), &theme));
+        assert!(!is_stacked((900.0, 1400.0), &theme));
+        // Both boards would have the smallest size.
+        assert!(is_stacked((300.0, 200.0), &theme));
+    }
 }

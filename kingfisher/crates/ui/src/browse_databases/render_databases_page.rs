@@ -126,6 +126,7 @@ impl ManageDatabasesView {
             .child(
                 div()
                     .id("manage-title")
+                    .flex_none()
                     .role(Role::Heading)
                     .aria_level(2)
                     .text_size(px(theme.text.lg))
@@ -134,6 +135,8 @@ impl ManageDatabasesView {
             )
             .child(
                 div()
+                    .min_w_0()
+                    .truncate()
                     .text_size(px(theme.text.xs))
                     .text_color(theme.palette.muted_text)
                     .child(state.folder().to_string_lossy().to_string()),

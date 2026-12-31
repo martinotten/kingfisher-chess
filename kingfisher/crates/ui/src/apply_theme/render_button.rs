@@ -10,7 +10,7 @@ use gpui::{
 use crate::translate_text::{Language, tr};
 
 use super::render_control::{MIN_HIT_SIZE, focus_ring, is_activation};
-use super::{Icon, Theme};
+use super::{Icon, TextTooltip, Theme};
 
 /// The visual weight of a button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,8 +37,9 @@ pub struct Button {
     id: SharedString,
     label: SharedString,
     kind: ButtonKind,
-    icon: Option<SharedString>,
     picture: Option<Icon>,
+    is_icon: bool,
+    tip: Option<SharedString>,
     on_click: Option<ClickHandler>,
     disabled: bool,
     hint: Option<SharedString>,
@@ -55,7 +56,6 @@ struct ButtonColors {
 struct ButtonShape {
     id: SharedString,
     label: SharedString,
-    body: SharedString,
     picture: Option<Icon>,
     is_icon: bool,
     disabled: bool,
@@ -123,6 +123,8 @@ fn button_frame(shape: ButtonShape) -> Stateful<Div> {
         .gap(px(theme.spacing.sm))
         .h(px(32.0_f32.max(MIN_HIT_SIZE)))
         .min_w(px(width))
+        .flex_none()
+        .whitespace_nowrap()
         .px(px(padding))
         .rounded(px(theme.radius.sm))
         .border_1()
@@ -147,7 +149,7 @@ fn style_button(
         shape.colors.text
     };
     let picture = shape.picture;
-    let body = shape.body.clone();
+    let body = (!shape.is_icon).then(|| shape.label.clone());
     let button = button_frame(shape).text_color(text);
     let button = if disabled {
         button
@@ -161,7 +163,7 @@ fn style_button(
             .active(|style| style.opacity(PRESSED))
     };
     let picture = picture.map(|icon| icon.draw(theme.text.lg).text_color(text));
-    button.children(picture).child(body)
+    button.children(picture).children(body)
 }
 
 fn attach_handler(element: Stateful<Div>, handler: Option<ClickHandler>) -> Stateful<Div> {
@@ -195,8 +197,9 @@ impl Button {
             id: id.into(),
             label: label.into(),
             kind,
-            icon: None,
             picture: None,
+            is_icon: false,
+            tip: None,
             on_click: None,
             disabled: false,
             hint: None,
@@ -204,18 +207,15 @@ impl Button {
         }
     }
 
-    /// Creates an icon-only button whose symbol is separate from its accessible label.
-    pub fn icon(
-        id: impl Into<SharedString>,
-        symbol: impl Into<SharedString>,
-        label: impl Into<SharedString>,
-    ) -> Self {
+    /// Creates an icon-only button whose label is spoken and shown as a hint.
+    pub fn icon(id: impl Into<SharedString>, icon: Icon, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
             kind: ButtonKind::Quiet,
-            icon: Some(symbol.into()),
-            picture: None,
+            picture: Some(icon),
+            is_icon: true,
+            tip: None,
             on_click: None,
             disabled: false,
             hint: None,
@@ -226,6 +226,12 @@ impl Button {
     /// Shows a picture before the text.
     pub(crate) fn picture(mut self, picture: Icon) -> Self {
         self.picture = Some(picture);
+        self
+    }
+
+    /// Shows this text while the pointer rests on the button.
+    pub(crate) fn tip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tip = Some(tip.into());
         self
     }
 
@@ -261,14 +267,17 @@ impl Button {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let colors = colours(&theme, self.kind);
-        let is_icon = self.icon.is_some();
-        let body = self.icon.unwrap_or_else(|| self.label.clone());
+        let is_icon = self.is_icon;
+        let tip = if is_icon {
+            Some(self.tip.unwrap_or_else(|| self.label.clone()))
+        } else {
+            self.tip
+        };
         let disabled = self.disabled;
         let focus = self.focus;
         let shape = ButtonShape {
             id: self.id,
             label: self.label,
-            body,
             picture: self.picture,
             is_icon,
             disabled,
@@ -276,6 +285,10 @@ impl Button {
             theme,
         };
         let mut element = style_button(shape, tr!(language, "common.disabled"), self.hint);
+        if let Some(tip) = tip {
+            element =
+                element.tooltip(move |_, cx| cx.new(|_| TextTooltip::new(tip.clone())).into());
+        }
         if let Some(handle) = focus {
             element = element.track_focus(&handle);
         }

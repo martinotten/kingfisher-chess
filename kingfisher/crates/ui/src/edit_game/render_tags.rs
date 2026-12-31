@@ -6,7 +6,7 @@ use kingfisher_domain::game_tree::Outcome;
 
 use super::enter_tags::{COMMON_TAGS, TagField, tag_label};
 use super::{CommandId, EditGameView};
-use crate::apply_theme::{Button, ButtonKind, Theme};
+use crate::apply_theme::{Button, ButtonKind, Icon, Theme};
 use crate::translate_text::{Language, tr, tr_args};
 
 const OUTCOMES: [(Outcome, &str); 4] = [
@@ -165,7 +165,7 @@ impl EditGameView {
         let rows = further.map(|field| {
             let name = field.name.clone();
             let label = tr_args!(language, "edit.tag.remove", "name" => name.as_str());
-            let remove = Button::icon(format!("edit-tag-remove-{name}"), "×", label)
+            let remove = Button::icon(format!("edit-tag-remove-{name}"), Icon::Close, label)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     let name = name.clone();
                     view.update_result(cx, |game| game.remove_tag(&name).map(|_| ()));
