@@ -348,6 +348,7 @@ fn settings_round_trip_validate_and_use_the_choice_store() {
         progressive: true,
         hide_rating: true,
         auto_next: false,
+        last_database: None,
     };
     custom.save(&store).unwrap();
     let loaded = PuzzleSettings::load(&store);
@@ -386,6 +387,35 @@ fn settings_round_trip_validate_and_use_the_choice_store() {
     assert!(loaded.replaced);
     assert_eq!(flow.settings(), &PuzzleSettings::default());
     flow.save_settings(&store).unwrap();
+}
+
+#[test]
+fn opening_a_database_remembers_it_and_a_restart_restores_that_path() {
+    let store = Arc::new(MemoryStore::new());
+    let db = FakeDatabase::new(vec![(standard("p1", "e2e4 e7e5", 1200), vec![])]);
+    let sessions = Arc::new(FakeSessions::default());
+    let mut flow = SolvePuzzles::new(db.clone(), sessions.clone()).with_store(store.clone());
+    let effects = flow.apply(
+        PuzzleAction::OpenDatabase(PathBuf::from("/tmp/last.duckdb")),
+        Duration::ZERO,
+    );
+    drive_effects(&mut flow, effects, Duration::ZERO);
+    assert_eq!(
+        flow.settings().last_database.as_deref(),
+        Some(Path::new("/tmp/last.duckdb"))
+    );
+    assert!(
+        store
+            .read(SETTINGS_KEY)
+            .is_some_and(|text| text.contains("/tmp/last.duckdb"))
+    );
+    let mut reopened = SolvePuzzles::new(db, sessions).with_store(store.clone());
+    let loaded = reopened.load_settings(store.as_ref());
+    assert!(!loaded.replaced);
+    assert_eq!(
+        loaded.settings.last_database.as_deref(),
+        Some(Path::new("/tmp/last.duckdb"))
+    );
 }
 
 #[test]
@@ -986,6 +1016,7 @@ fn settings_and_filter_validation_leave_state_unchanged() {
         progressive: true,
         hide_rating: true,
         auto_next: false,
+        last_database: None,
     };
     flow.set_settings(changed.clone(), Duration::from_millis(1))
         .unwrap();

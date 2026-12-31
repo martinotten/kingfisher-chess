@@ -52,7 +52,7 @@ impl SolvePuzzles {
         effects
     }
 
-    fn queue_settings_save(&mut self) -> Vec<PuzzleEffect> {
+    pub(super) fn queue_settings_save(&mut self) -> Vec<PuzzleEffect> {
         let Some(store) = self.store.clone() else {
             return Vec::new();
         };

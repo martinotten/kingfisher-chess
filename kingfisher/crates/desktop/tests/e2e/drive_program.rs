@@ -224,15 +224,19 @@ impl<'a> Program<'a> {
         self.go_on();
     }
 
-    /// Clicks one square of the play or game board.
+    /// Clicks one square of a board with White at the bottom.
     pub(crate) fn click_board_square(&mut self, square: &str) {
+        self.click_square_seen_from(BoardOrientation::WhiteBottom, square);
+    }
+
+    /// Clicks one square of a board shown with `orientation`.
+    pub(crate) fn click_square_seen_from(&mut self, orientation: BoardOrientation, square: &str) {
         self.wait_for("enter-move-hit");
         let board = self
             .visual
             .debug_bounds(name("enter-move-hit"))
             .expect("just seen");
-        let geometry =
-            BoardGeometry::new(f32::from(board.size.width), BoardOrientation::WhiteBottom);
+        let geometry = BoardGeometry::new(f32::from(board.size.width), orientation);
         let square: Square = square.parse().expect("square");
         let (x, y) = geometry.square_center(square).expect("square centre");
         let point = gpui::point(board.origin.x + gpui::px(x), board.origin.y + gpui::px(y));

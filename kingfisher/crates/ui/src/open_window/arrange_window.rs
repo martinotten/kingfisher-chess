@@ -80,16 +80,33 @@ impl Workspace {
             ActiveKind::Pending(id) => self.request_activation(id, cx),
             ActiveKind::Activity(id) => {
                 self.ensure_activity(id, cx);
-                if let Some(activity) = self.activities.get_mut(&id) {
-                    activity.shown(cx);
-                }
             }
             ActiveKind::Missing => {
                 self.stop_current_analysis();
             }
         }
+        self.sync_activity_visibility(cx);
         self.refresh_explorer(cx);
         cx.notify();
+    }
+
+    fn sync_activity_visibility(&mut self, cx: &mut Context<Self>) {
+        let visible = (self.pages.page() == super::Page::Board)
+            .then_some(self.tabs.active())
+            .flatten();
+        for (id, activity) in &mut self.activities {
+            if Some(*id) == visible {
+                activity.shown(cx);
+            } else {
+                activity.hidden(cx);
+            }
+        }
+    }
+
+    pub(super) fn hide_activities(&mut self, cx: &mut Context<Self>) {
+        for activity in self.activities.values_mut() {
+            activity.hidden(cx);
+        }
     }
 
     fn ensure_game_content(&mut self, id: TabId, cx: &mut Context<Self>) {

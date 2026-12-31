@@ -19,6 +19,8 @@ use kingfisher_duckdb::explore_position::DuckDbExplorer;
 use kingfisher_duckdb::export_games::DuckDbExporter;
 use kingfisher_duckdb::find_games::DuckDbFinder;
 use kingfisher_duckdb::import_games::DuckDbImporter;
+use kingfisher_duckdb::import_puzzles::DuckDbPuzzleImporter;
+use kingfisher_duckdb::solve_puzzles::DuckDbPuzzleDatabase;
 use kingfisher_engine::run_engine::UciEngineLauncher;
 use kingfisher_files::browse_files::DiskShelf;
 use kingfisher_files::create_profile_dir::create_profile_dir;
@@ -28,11 +30,12 @@ use kingfisher_files::play_engine::FileOpeningBook;
 use kingfisher_files::remember_choice::{self, StoreNotice};
 use kingfisher_files::restore_session::FileSessionPort;
 use kingfisher_files::save_game::FileSavePort;
+use kingfisher_files::solve_puzzles::PuzzleSessionFiles;
 use kingfisher_network::allow_network::HttpClient;
 use kingfisher_network::install_engine::EngineClient;
 use kingfisher_ui::open_window::{
     AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
-    PlayPorts, Services, StartupProblem, WorkspacePorts,
+    PlayPorts, PuzzlePorts, Services, StartupProblem, WorkspacePorts,
 };
 use tokio::runtime::Handle;
 
@@ -41,6 +44,7 @@ use crate::choose_paths::GpuiPrompts;
 use crate::spawn_jobs::BlockingJobs;
 use crate::start_analysis::{LocalAnalysis, LocalDownloads, LocalEngineProbe};
 use crate::start_games::LocalPlay;
+use crate::start_puzzles::LocalPuzzleRuntime;
 
 /// Creates services with the real adapters for `data_dir`.
 pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Services {
@@ -77,6 +81,7 @@ fn build_services_with_downloads(
     let (file_root, shelf) = open_files_root(&default_root, choices.as_ref(), &mut problems);
     let downloads = downloads_port(&data_dir, &runtime, &permission, engine_http);
     Services {
+        puzzles: puzzle_ports(&runtime, &data_dir),
         game: GamePorts {
             reader: Arc::new(FileGameReader),
             save_port: Arc::new(FileSavePort),
@@ -111,6 +116,15 @@ fn build_services_with_downloads(
             launch,
             startup_problems: problems,
         },
+    }
+}
+
+fn puzzle_ports(runtime: &Handle, data_dir: &Path) -> PuzzlePorts {
+    PuzzlePorts {
+        databases: Arc::new(DuckDbPuzzleDatabase::new()),
+        sessions: Arc::new(PuzzleSessionFiles::new(data_dir)),
+        importer: Arc::new(DuckDbPuzzleImporter::new()),
+        runtime: Arc::new(LocalPuzzleRuntime::new(runtime.clone())),
     }
 }
 

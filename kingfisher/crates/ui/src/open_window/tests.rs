@@ -11,10 +11,12 @@ mod move_focus;
 mod play_games;
 mod show_databases;
 mod show_sections;
+mod solve_puzzles;
 mod start_restoring;
 mod store_databases;
 
 use play_games::FakePlay;
+use solve_puzzles::FakePuzzles;
 
 use kingfisher_app::run_engine::EngineId;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -61,7 +63,7 @@ use shakmaty::{Chess, Move, Position};
 use super::start_environment::{
     AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
     NewPathPrompt, OpenFileShelf, PlayPorts, PlayRuntime, ProbeEngine, PromptError, PromptPaths,
-    Services, SpawnJobs, StartAnalysis, WorkspacePorts,
+    PuzzlePorts, Services, SpawnJobs, StartAnalysis, WorkspacePorts,
 };
 use super::{AnalysisControl, Workspace, open_window};
 use crate::apply_theme::{ThemeSettings, apply_theme};
@@ -1060,6 +1062,7 @@ struct Harness {
     opener: Arc<FakeOpener>,
     downloads: Arc<FakeDownloads>,
     play: Arc<FakePlay>,
+    puzzles: Arc<FakePuzzles>,
     permission: Arc<NetworkPermission>,
     choices: Arc<MemoryStore>,
     databases: Arc<store_databases::FakeDatabases>,
@@ -1089,6 +1092,7 @@ impl Harness {
             }),
             downloads: FakeDownloads::new(),
             play: FakePlay::new(),
+            puzzles: Arc::new(FakePuzzles::default()),
             permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::new(MemoryStore::new()),
             databases: Arc::new(store_databases::FakeDatabases::default()),
@@ -1117,6 +1121,7 @@ impl Harness {
             }),
             downloads: FakeDownloads::new(),
             play: FakePlay::new(),
+            puzzles: Arc::clone(&self.puzzles),
             permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::clone(&self.choices),
             databases: Arc::clone(&self.databases),
@@ -1154,6 +1159,16 @@ impl Harness {
             play: PlayPorts {
                 runtime: Arc::clone(&self.play) as Arc<dyn PlayRuntime>,
                 today: Arc::new(|| "2026.12.30".to_owned()),
+            },
+            puzzles: PuzzlePorts {
+                databases: Arc::clone(&self.puzzles)
+                    as Arc<dyn kingfisher_app::solve_puzzles::PuzzleDatabasePort>,
+                sessions: Arc::clone(&self.puzzles)
+                    as Arc<dyn kingfisher_app::solve_puzzles::PuzzleSessionPort>,
+                importer: Arc::clone(&self.puzzles)
+                    as Arc<dyn kingfisher_app::import_puzzles::ImportPuzzlesPort>,
+                runtime: Arc::clone(&self.puzzles)
+                    as Arc<dyn super::start_environment::PuzzleRuntime>,
             },
             files: FilePorts {
                 shelf: Arc::clone(&self.shelf) as Arc<dyn FileShelf>,

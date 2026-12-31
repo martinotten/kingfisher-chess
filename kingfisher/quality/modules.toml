@@ -232,6 +232,7 @@ users = [
     "app::solve_puzzles",
     "desktop::build_window",
     "desktop::start_analysis",
+    "desktop::start_puzzles",
     "duckdb::browse_databases",
     "duckdb::create_database",
     "duckdb::explore_position",
@@ -337,6 +338,7 @@ users = [
     "duckdb::import_games",
     "duckdb::store_game",
     "files::practice_openings",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -475,6 +477,7 @@ users = [
     "ui::play_engine",
     "ui::practice_openings",
     "ui::review_game",
+    "ui::solve_puzzles",
 ]
 
 [[shared]]

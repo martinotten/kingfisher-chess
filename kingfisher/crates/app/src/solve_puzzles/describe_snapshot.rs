@@ -126,7 +126,7 @@ impl SolvePuzzles {
         let cursor = self
             .solution_cursor
             .unwrap_or_else(|| solution_len.unwrap_or(0));
-        let no_database = matches!(phase, PuzzleTabPhase::NoDatabase);
+        let can_change_database = !self.loading_open && !self.loading_delete;
         let can_step = solution_len.filter(|_| !loading_block);
         let can_reveal = !loading_block
             && match state {
@@ -150,8 +150,8 @@ impl SolvePuzzles {
             can_start_over: self.open.is_some(),
             can_change_filter: self.open.is_some(),
             can_toggle_filter: self.open.is_some(),
-            can_import_list: no_database,
-            can_open_database: no_database,
+            can_import_list: can_change_database,
+            can_open_database: can_change_database,
             can_dismiss_error: self.tab_error.is_some(),
             can_dismiss_save_error: self.save_error.is_some(),
             clock_running: waiting && self.started_at.is_some(),

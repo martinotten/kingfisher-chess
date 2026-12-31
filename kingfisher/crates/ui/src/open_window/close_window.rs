@@ -7,7 +7,9 @@ use kingfisher_app::locate_game::TabIssue;
 use super::navigate_window::tab_display_name;
 use super::report_problems::job_failure_problem;
 use super::save_tab::SaveStart;
-use super::{DialogState, JobFailure, PendingClose, SaveContinuation, Workspace};
+use super::{
+    ActivityFlushError, DialogState, JobFailure, PendingClose, SaveContinuation, Workspace,
+};
 use crate::save_game::{close_tab_spec, quit_spec, session_write_failed_spec};
 use crate::translate_text::Language;
 
@@ -253,6 +255,12 @@ impl Workspace {
     }
 
     fn begin_quit_flush(&mut self, cx: &mut Context<Self>) {
+        if self.activity_flushing {
+            return;
+        }
+        if self.flush_activities(cx) {
+            return;
+        }
         let games = self.activity_games(cx);
         let request = match self.session.take_flush_request(&self.tabs, &games) {
             Ok(request) => request,
@@ -274,6 +282,18 @@ impl Workspace {
                 }
             },
         );
+    }
+
+    pub(super) fn activity_flush_finished(
+        &mut self,
+        failure: Option<ActivityFlushError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.activity_flushing = false;
+        match failure {
+            Some(error) => self.show_session_write_failed(&error.to_string(), cx),
+            None => self.begin_quit_flush(cx),
+        }
     }
 
     fn show_session_write_failed(&mut self, detail: &str, cx: &mut Context<Self>) {

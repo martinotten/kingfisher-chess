@@ -381,6 +381,34 @@ async fn begin_job_rejects_stale_and_invalid_requests_and_runs_the_active_job() 
 }
 
 #[test]
+fn resetting_a_finished_import_returns_to_an_empty_idle_form() {
+    let mut flow = tab_flow();
+    flow.apply(super::ImportAction::Start(request()), Duration::ZERO);
+    flow.apply(
+        super::ImportAction::Update {
+            job: 1,
+            update: ImportUpdate::Finished(Ok(ImportSummary {
+                bytes_read: 20,
+                puzzles: 2,
+                invalid_lines: 1,
+            })),
+        },
+        Duration::ZERO,
+    );
+    assert!(matches!(
+        flow.snapshot().phase,
+        super::ImportTabPhase::Succeeded(_)
+    ));
+    flow.apply(super::ImportAction::Reset, Duration::ZERO);
+    let snapshot = flow.snapshot();
+    assert_eq!(snapshot.phase, super::ImportTabPhase::Idle);
+    assert!(snapshot.source.is_none());
+    assert!(snapshot.target.is_none());
+    assert_eq!(snapshot.progress, ImportProgress::default());
+    assert!(snapshot.invalid_lines.is_empty());
+}
+
+#[test]
 fn invalid_lines_keep_the_first_hundred_count_all_and_share_snapshot_arcs() {
     let mut flow = tab_flow();
     flow.apply(super::ImportAction::Start(request()), Duration::ZERO);

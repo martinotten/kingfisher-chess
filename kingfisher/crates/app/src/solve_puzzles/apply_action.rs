@@ -63,31 +63,6 @@ impl SolvePuzzles {
         }
     }
 
-    fn pause_clock(&mut self, now: Duration) {
-        let waiting = matches!(
-            self.open.as_ref().map(|open| open.session.state()),
-            Some(PuzzleState::Waiting(_))
-        );
-        if !waiting {
-            return;
-        }
-        if let Some(started) = self.started_at.take() {
-            self.elapsed_base = self
-                .elapsed_base
-                .saturating_add(now.saturating_sub(started));
-        }
-    }
-
-    fn resume_clock(&mut self, now: Duration) {
-        let waiting = matches!(
-            self.open.as_ref().map(|open| open.session.state()),
-            Some(PuzzleState::Waiting(_))
-        );
-        if waiting && self.started_at.is_none() {
-            self.started_at = Some(now);
-        }
-    }
-
     fn apply_open_database(&mut self, path: &std::path::Path) -> Vec<PuzzleEffect> {
         let seed = self.next_seed;
         self.next_seed = self.next_seed.wrapping_add(1);
@@ -103,18 +78,31 @@ impl SolvePuzzles {
         now: Duration,
     ) -> Vec<PuzzleEffect> {
         let current = result.job == self.open_job;
+        let database = result.database.clone();
         let outcome = self.apply_open_result(result);
         if current {
             self.loading_open = false;
         }
         match outcome {
-            Ok(()) if current => self.after_open_success(now),
+            Ok(()) if current => {
+                let mut effects = self.remember_open_database(database);
+                effects.extend(self.after_open_success(now));
+                effects
+            }
             Ok(()) => Vec::new(),
             Err(error) => {
                 self.tab_error = Some(error);
                 Vec::new()
             }
         }
+    }
+
+    fn remember_open_database(&mut self, database: std::path::PathBuf) -> Vec<PuzzleEffect> {
+        if self.settings.last_database.as_ref() == Some(&database) {
+            return Vec::new();
+        }
+        self.settings.last_database = Some(database);
+        self.queue_settings_save()
     }
 
     fn after_open_success(&mut self, now: Duration) -> Vec<PuzzleEffect> {

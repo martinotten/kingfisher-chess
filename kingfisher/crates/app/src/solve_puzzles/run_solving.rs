@@ -8,7 +8,7 @@ use super::SolvePuzzles;
 use super::calculate_range;
 use super::describe_filter::PuzzleFilter;
 use super::describe_puzzle::Puzzle;
-use super::describe_session::{HintStep, MoveResult};
+use super::describe_session::{HintStep, MoveResult, PuzzleState};
 use super::error::SolvePuzzlesError;
 use super::request_next::{
     NextPuzzleApplication, NextPuzzleOutcome, NextPuzzleRequest, NextPuzzleResult,
@@ -264,6 +264,30 @@ impl SolvePuzzles {
             .map(|started| now.saturating_sub(started))
             .unwrap_or_default();
         self.elapsed_base.saturating_add(running)
+    }
+
+    /// Stops counting solving time until [`Self::resume_clock`].
+    pub(super) fn pause_clock(&mut self, now: Duration) {
+        if self.is_waiting()
+            && let Some(started) = self.started_at.take()
+        {
+            self.elapsed_base = self
+                .elapsed_base
+                .saturating_add(now.saturating_sub(started));
+        }
+    }
+
+    pub(super) fn resume_clock(&mut self, now: Duration) {
+        if self.is_waiting() && self.started_at.is_none() {
+            self.started_at = Some(now);
+        }
+    }
+
+    fn is_waiting(&self) -> bool {
+        matches!(
+            self.open.as_ref().map(|open| open.session.state()),
+            Some(PuzzleState::Waiting(_))
+        )
     }
 
     /// Starts the whole session over with a new seed and no recorded results.

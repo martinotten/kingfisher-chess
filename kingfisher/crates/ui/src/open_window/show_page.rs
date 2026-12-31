@@ -25,7 +25,7 @@ struct SidebarEntry {
 }
 
 /// All entries from top to bottom. The keys are dispatched from here too.
-const SIDEBAR: [SidebarEntry; 5] = [
+const SIDEBAR: [SidebarEntry; 6] = [
     SidebarEntry {
         section: Section::Page(Page::Board),
         slug: "board",
@@ -39,6 +39,13 @@ const SIDEBAR: [SidebarEntry; 5] = [
         icon: "♟",
         letter: "p",
         title: |language| tr!(language, "page.play"),
+    },
+    SidebarEntry {
+        section: Section::Activity(ActivityKind::SolvePuzzles),
+        slug: "puzzles",
+        icon: "♞",
+        letter: "u",
+        title: |language| tr!(language, "page.puzzles"),
     },
     SidebarEntry {
         section: Section::Page(Page::Files),
@@ -124,6 +131,7 @@ impl Workspace {
         }
         if self.pages.page() == Page::Board {
             self.finish_active_comment(cx);
+            self.hide_activities(cx);
             self.stop_current_analysis();
             self.hide_explorer();
             if let Some((_, view)) = self.active.view.clone() {

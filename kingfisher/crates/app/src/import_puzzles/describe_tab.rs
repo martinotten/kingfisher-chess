@@ -23,6 +23,8 @@ pub enum ImportAction {
     },
     /// Cancel the running import.
     Cancel,
+    /// Clear the finished import and return to an empty form.
+    Reset,
 }
 
 /// Work the owner must run outside the UI thread.

@@ -4,14 +4,15 @@ use gpui::{Context, Div, Role, Stateful, div, prelude::*, px};
 use kingfisher_app::solve_puzzles::{PuzzleSnapshot, SessionNotice};
 
 use super::SolvePuzzlesView;
-use super::translate_problems::{PuzzleProblem, solve_problem};
+use super::translate_problems::solve_problem;
 use crate::apply_theme::{Button, ButtonKind, Theme};
+use crate::report_problem::Problem;
 use crate::translate_text::{Language, tr, tr_args, tr_plural};
 
 struct AlertSpec {
     id: &'static str,
     dismiss_id: &'static str,
-    problem: PuzzleProblem,
+    problem: Problem,
     extra: Option<Stateful<Div>>,
     dismiss_save: bool,
 }
@@ -154,7 +155,7 @@ impl SolvePuzzlesView {
     }
 }
 
-fn alert_body(problem: &PuzzleProblem, theme: Theme) -> Div {
+fn alert_body(problem: &Problem, theme: Theme) -> Div {
     div()
         .flex()
         .flex_col()

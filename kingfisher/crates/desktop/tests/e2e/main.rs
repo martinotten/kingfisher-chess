@@ -20,3 +20,4 @@ mod play_uci_engine;
 mod keep_changes_from_outside;
 mod keep_work_when_saving_fails;
 mod resume_after_restart;
+mod solve_puzzles;

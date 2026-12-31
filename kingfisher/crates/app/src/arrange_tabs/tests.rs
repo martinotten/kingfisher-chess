@@ -977,6 +977,11 @@ fn activity_kinds_have_stable_keys_and_language_free_titles() {
         ActivityKind::from_key("play_engine"),
         Some(ActivityKind::PlayEngine)
     );
+    assert_eq!(
+        ActivityKind::from_key("solve_puzzles"),
+        Some(ActivityKind::SolvePuzzles)
+    );
+    assert_eq!(ActivityKind::SolvePuzzles.key(), "solve_puzzles");
     assert_eq!(ActivityKind::from_key("future_kind"), None);
     assert!(tab.content().as_game().is_none());
     assert!(tab.content().as_pending().is_none());

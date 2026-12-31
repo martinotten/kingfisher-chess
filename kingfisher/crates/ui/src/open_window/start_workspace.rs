@@ -75,7 +75,6 @@ impl Workspace {
         );
         let launch_paths = services.workspace.launch.paths.clone();
         let launch_errors = launch_error_texts(&services);
-        let startup_problems = services.workspace.startup_problems.clone();
         let files = files_session(&services);
         let mut workspace = Self {
             services,
@@ -97,6 +96,7 @@ impl Workspace {
             activating: HashSet::new(),
             saving: SaveState::new(),
             saves: super::save_ordered::OrderedSaves::new(),
+            activity_flushing: false,
             recent: RecentState::new(),
             init_done: false,
             launch_paths,
@@ -109,18 +109,14 @@ impl Workspace {
             problems: std::collections::VecDeque::new(),
             timer_task: Task::ready(()),
         };
-        workspace.finish_new(cx, &launch_errors, &startup_problems);
+        workspace.finish_new(cx, &launch_errors);
         workspace
     }
 
-    fn finish_new(
-        &mut self,
-        cx: &mut Context<Self>,
-        launch_errors: &[String],
-        startup_problems: &[super::StartupProblem],
-    ) {
+    fn finish_new(&mut self, cx: &mut Context<Self>, launch_errors: &[String]) {
+        let startup_problems = self.services.workspace.startup_problems.clone();
         self.wire_views(cx);
-        self.report_launch_messages(launch_errors, startup_problems, cx);
+        self.report_launch_messages(launch_errors, &startup_problems, cx);
         self.sync_tabs(cx);
         self.sync_start_page(cx);
         self.start_restore(cx);
@@ -223,21 +219,25 @@ impl Workspace {
         self.save_placement_in_order(placement, cx);
     }
 
-    fn next_deadline(&self) -> Option<Duration> {
+    fn next_deadline(&self, cx: &App) -> Option<Duration> {
         // An open question holds back auto-save, so its deadline must not wake the window.
         let asking = self.dialogs.dialog.is_some();
-        self.saving
+        let auto = self
+            .saving
             .auto_savers
             .values()
             .filter(|_| !asking)
-            .filter_map(kingfisher_app::save_game::AutoSave::deadline)
-            .chain(self.session.deadline())
-            .min()
+            .filter_map(kingfisher_app::save_game::AutoSave::deadline);
+        let activities = self
+            .activities
+            .values()
+            .filter_map(|activity| activity.next_deadline(cx));
+        auto.chain(self.session.deadline()).chain(activities).min()
     }
 
     pub(super) fn arm_timer(&mut self, cx: &mut Context<Self>) {
         self.timer_task = Task::ready(());
-        let Some(deadline) = self.next_deadline() else {
+        let Some(deadline) = self.next_deadline(cx) else {
             return;
         };
         let now = self.services.now();
@@ -251,7 +251,18 @@ impl Workspace {
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
         self.tick_auto_save(cx);
         self.tick_session(cx);
+        self.tick_activities(cx);
         self.arm_timer(cx);
+    }
+
+    fn tick_activities(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<kingfisher_app::arrange_tabs::TabId> =
+            self.activities.keys().copied().collect();
+        for id in ids {
+            if let Some(activity) = self.activities.get_mut(&id) {
+                activity.tick(cx);
+            }
+        }
     }
 
     pub(super) fn spawn_job<T, F, G>(&mut self, cx: &mut Context<Self>, work: F, done: G)
@@ -314,6 +325,7 @@ impl Workspace {
     fn on_start_event(&mut self, event: StartEvent, cx: &mut Context<Self>) {
         match event {
             StartEvent::PlayEngine => self.open_play_engine(cx),
+            StartEvent::SolvePuzzles => self.open_solve_puzzles(cx),
             StartEvent::NewGame => self.new_game(cx),
             StartEvent::OpenFile => self.prompt_open_files(cx),
             StartEvent::OpenRecent(path) => self.open_paths(vec![path], cx),

@@ -114,7 +114,7 @@ impl TabActivity for FakeActivity {
         })
     }
 
-    fn is_idle(&self, _cx: &App) -> bool {
+    fn is_reusable(&self, _cx: &App) -> bool {
         !self.ask_running && self.handover.is_none()
     }
 

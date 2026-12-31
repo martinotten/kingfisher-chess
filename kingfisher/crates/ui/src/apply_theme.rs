@@ -34,7 +34,6 @@ pub use render_select::{Select, SelectOption};
 pub use render_tab_strip_item::{TabStripItem, tab_strip_item};
 pub use render_toggle::{Checkbox, checkbox};
 pub(crate) use render_tooltip::TextTooltip;
-pub use render_tooltip::Tooltip;
 
 use gpui::{App, Global, StyleRefinement, Styled};
 use serde::{Deserialize, Serialize};

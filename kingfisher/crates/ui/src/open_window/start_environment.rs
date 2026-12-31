@@ -8,10 +8,14 @@ use kingfisher_app::explore_position::ExplorePositionPort;
 use kingfisher_app::export_games::{ExportGamesPort, ExportTargetPort};
 use kingfisher_app::find_games::FindGamesPort;
 use kingfisher_app::import_games::ImportGamesPort;
+use kingfisher_app::import_puzzles::{
+    ImportPuzzlesError, ImportPuzzlesFlow, ImportPuzzlesPort, ImportRequest, ImportUpdate,
+};
 use kingfisher_app::install_engine::{
     DownloadedEngine, EngineEntry, EngineError as CatalogueError, EngineTarget,
 };
 use kingfisher_app::run_engine::EngineId;
+use kingfisher_app::solve_puzzles::{PuzzleDatabasePort, PuzzleSessionPort};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -277,6 +281,39 @@ pub struct PlayPorts {
     pub today: Arc<dyn Fn() -> String + Send + Sync>,
 }
 
+/// A stream of updates from one running puzzle import job.
+pub trait ImportUpdates: Send {
+    /// Waits for the next update, or returns `None` when the job ended.
+    fn next(&mut self) -> BoxFuture<'_, Option<ImportUpdate>>;
+}
+
+/// Starts puzzle imports on the runtime the desktop layer owns.
+pub trait PuzzleRuntime: Send + Sync {
+    /// Starts the import job announced by an effect and returns its updates.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the job number is stale or the request is invalid.
+    fn begin_import(
+        &self,
+        flow: &mut ImportPuzzlesFlow,
+        job: u64,
+        request: ImportRequest,
+    ) -> Result<Box<dyn ImportUpdates>, ImportPuzzlesError>;
+}
+
+/// Ports used by the puzzle solving and import activity.
+pub struct PuzzlePorts {
+    /// Opens and deletes puzzle databases.
+    pub databases: Arc<dyn PuzzleDatabasePort>,
+    /// Reads and writes one session file per database.
+    pub sessions: Arc<dyn PuzzleSessionPort>,
+    /// Imports puzzle CSV lists into new databases.
+    pub importer: Arc<dyn ImportPuzzlesPort>,
+    /// Runs puzzle imports on the desktop runtime.
+    pub runtime: Arc<dyn PuzzleRuntime>,
+}
+
 /// Ports used by the Engines page and catalogue downloads.
 pub struct EnginePorts {
     /// Checks candidate engine binaries and reports their options.
@@ -343,6 +380,8 @@ pub struct Services {
     pub engines: EnginePorts,
     /// Play engine ports.
     pub play: PlayPorts,
+    /// Puzzle solving and import ports.
+    pub puzzles: PuzzlePorts,
     /// Files page ports.
     pub files: FilePorts,
     /// Database pages and explorer ports.

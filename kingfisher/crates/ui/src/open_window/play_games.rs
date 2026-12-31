@@ -163,7 +163,7 @@ impl TabActivity for PlayActivity {
             .map(|tree| ActivityGame::from_tree(tree, orientation_of(tab)))
     }
 
-    fn is_idle(&self, _cx: &App) -> bool {
+    fn is_reusable(&self, _cx: &App) -> bool {
         let state = self.link.state.borrow();
         state.tab.as_ref().is_some_and(PlayTab::is_idle)
     }

@@ -33,6 +33,8 @@ pub struct StartState {
 pub enum StartEvent {
     /// Open the play engine setup.
     PlayEngine,
+    /// Open the puzzle solving tab.
+    SolvePuzzles,
     /// Open an empty new game.
     NewGame,
     /// Ask the file dialog for PGN files.
@@ -140,6 +142,13 @@ impl StartPageView {
         )
         .on_click(cx.listener(|view, _, _, cx| view.emit(StartEvent::PlayEngine, cx)))
         .render(cx);
+        let puzzles = Button::new(
+            "start-puzzles",
+            tr!(language, "start.puzzles"),
+            ButtonKind::Secondary,
+        )
+        .on_click(cx.listener(|view, _, _, cx| view.emit(StartEvent::SolvePuzzles, cx)))
+        .render(cx);
         let new_game = Button::new(
             "start-new-game",
             tr!(language, "start.new_game"),
@@ -160,6 +169,7 @@ impl StartPageView {
             .items_center()
             .gap(px(8.0))
             .child(play)
+            .child(puzzles)
             .child(new_game)
             .child(open_file)
     }
