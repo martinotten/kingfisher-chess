@@ -89,12 +89,12 @@ pub(super) fn board_side_for(layout: &BoardLayout, theme: &Theme) -> f32 {
         let overhead = PLAYER_ROW_HEIGHT * 2.0 + theme.spacing.xs * 2.0;
         (layout.height - outer - overhead).max(160.0)
     };
-    by_width.min(by_height).max(board_floor(layout, theme))
+    by_width.min(by_height).max(board_floor(layout))
 }
 
-fn board_floor(layout: &BoardLayout, theme: &Theme) -> f32 {
+fn board_floor(layout: &BoardLayout) -> f32 {
     let smaller = layout.width.min(layout.height);
-    (smaller * BOARD_MIN_SHARE).max(160.0_f32.max(theme.spacing.md * 2.0))
+    (smaller * BOARD_MIN_SHARE).max(160.0)
 }
 
 impl PlayEngineView {

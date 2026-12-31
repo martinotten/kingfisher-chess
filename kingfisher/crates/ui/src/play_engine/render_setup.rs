@@ -150,6 +150,7 @@ impl PlayEngineView {
         }
         let body = div()
             .id("play-setup-body")
+            .debug_selector(|| "play-setup-body".to_owned())
             .flex()
             .when(narrow, |row| row.flex_col())
             .when(!narrow, |row| row.flex_row().flex_wrap().items_start())
@@ -188,6 +189,7 @@ impl PlayEngineView {
         };
         div()
             .id("play-sides")
+            .debug_selector(|| "play-sides".to_owned())
             .flex()
             .flex_row()
             .flex_wrap()
@@ -206,7 +208,6 @@ impl PlayEngineView {
         cx: &mut Context<Self>,
     ) -> Div {
         let (start, book) = pieces;
-        let narrow = self.own_layout().width < 960.0;
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let mut column = div()
@@ -214,8 +215,7 @@ impl PlayEngineView {
             .flex_col()
             .gap(px(theme.spacing.sm))
             .flex_1()
-            .min_w(px(if narrow { 0.0 } else { 280.0 }))
-            .when(narrow, |column| column.w_full())
+            .min_w(px(0.0))
             .child(start)
             .child(book);
         if let Some(error) = &self.action_error {
