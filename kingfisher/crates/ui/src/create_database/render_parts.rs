@@ -1,11 +1,11 @@
 //! Field and status pieces of the create-database form.
 
 use gpui::{Entity, Role, Stateful, div, prelude::*, px};
-use kingfisher_app::create_database::{CreateDatabaseError, CreatedDatabase};
+use kingfisher_app::create_database::CreateDatabaseError;
 
 use crate::apply_theme::Theme;
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr, tr_args};
+use crate::translate_text::{Language, tr};
 
 pub(super) fn field_box(
     theme: Theme,
@@ -69,24 +69,6 @@ pub(super) fn file_field(
                         .child(".duckdb"),
                 ),
         )
-}
-
-pub(super) fn created_result(
-    language: Language,
-    created: &CreatedDatabase,
-    theme: Theme,
-) -> Stateful<gpui::Div> {
-    div()
-        .id("manage-create-result")
-        .debug_selector(|| "manage-create-result".to_owned())
-        .role(Role::Status)
-        .text_size(px(theme.text.xs))
-        .text_color(theme.palette.success)
-        .child(tr_args!(
-            language,
-            "manage.create.done",
-            "path" => created.path.to_string_lossy().to_string()
-        ))
 }
 
 pub(super) fn create_error(

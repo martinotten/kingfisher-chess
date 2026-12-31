@@ -150,6 +150,11 @@ impl ManageDatabasesState {
         }
     }
 
+    /// Selects a database that the next listing will show.
+    pub fn select_new(&mut self, path: PathBuf) {
+        self.selected = Some(path);
+    }
+
     /// Clears the current selection.
     pub fn clear_selection(&mut self) {
         self.selected = None;

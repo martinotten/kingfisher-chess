@@ -106,7 +106,8 @@ impl ManageDatabasesView {
         cx.notify();
     }
 
-    pub(super) fn close_create(&mut self, cx: &mut Context<Self>) {
+    /// Takes the form for a new database away.
+    pub(crate) fn close_create(&mut self, cx: &mut Context<Self>) {
         self.create_open = false;
         cx.notify();
     }

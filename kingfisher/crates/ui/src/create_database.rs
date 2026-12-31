@@ -16,7 +16,7 @@ use gpui::{
 use kingfisher_app::create_database::{CreateDatabaseRequest, CreateDatabaseState};
 use kingfisher_app::name_file;
 
-use self::render_parts::{create_error, created_result, field_box, file_field};
+use self::render_parts::{create_error, field_box, file_field};
 
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::enter_text::TextInputView;
@@ -259,9 +259,6 @@ impl CreateDatabaseView {
                     .child(tr!(language, "manage.create.working"))
                     .child(cancel),
             );
-        }
-        if let Some(created) = self.state.created() {
-            form = form.child(created_result(language, created, theme));
         }
         if let Some(error) = self.state.error() {
             form = form.child(create_error(language, error, theme));

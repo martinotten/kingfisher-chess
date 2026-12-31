@@ -368,7 +368,6 @@
   "manage.column.size": "Size",
   "manage.create.description": "Description",
   "manage.create.description_placeholder": "What is this database for?",
-  "manage.create.done": "Created {path}.",
   "manage.create.heading": "New database",
   "manage.create.path": "File",
   "manage.create.path_placeholder": "games.duckdb",

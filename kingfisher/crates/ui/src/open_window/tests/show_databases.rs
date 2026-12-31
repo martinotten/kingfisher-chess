@@ -367,6 +367,12 @@ async fn a_new_database_is_created_and_listed(cx: &mut TestAppContext) {
         Some(harness.dir.join("databases").as_path())
     );
     assert!(visual.debug_bounds("manage-row-0").is_some());
+    assert!(visual.debug_bounds("manage-create-form").is_none());
+    // The new database is chosen and has the keyboard: Enter opens it.
+    visual.simulate_keystrokes("enter");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("find-games-view").is_some());
 }
 
 #[gpui::test]

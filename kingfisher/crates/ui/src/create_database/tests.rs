@@ -115,7 +115,8 @@ async fn create_databases_form_writes_external_state_and_reports_typing(cx: &mut
     );
     view.update(visual, |view, cx| view.set_state(external.clone(), cx));
     draw(visual);
-    assert!(visual.debug_bounds("manage-create-result").is_some());
+    let emptied = view.read_with(visual, |view, cx| view.request(cx).title);
+    assert_eq!(emptied, "");
 
     let mut failed = external;
     failed.edit(CreateDatabaseRequest {

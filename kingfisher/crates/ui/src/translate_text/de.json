@@ -368,7 +368,6 @@
   "manage.column.size": "Größe",
   "manage.create.description": "Beschreibung",
   "manage.create.description_placeholder": "Wofür ist diese Datenbank?",
-  "manage.create.done": "Erstellt: {path}.",
   "manage.create.heading": "Neue Datenbank",
   "manage.create.path": "Datei",
   "manage.create.path_placeholder": "partien.duckdb",

@@ -3,11 +3,10 @@
 use super::describe_request::{CreateDatabaseRequest, CreatedDatabase};
 use super::error::CreateDatabaseError;
 
-/// Form values, running state and result of creating a database.
+/// Form values, running state and failure of creating a database.
 #[derive(Clone, Debug)]
 pub struct CreateDatabaseState {
     request: CreateDatabaseRequest,
-    created: Option<CreatedDatabase>,
     error: Option<CreateDatabaseError>,
     running: bool,
     generation: u64,
@@ -28,7 +27,6 @@ impl CreateDatabaseState {
                 title: String::new(),
                 description: String::new(),
             },
-            created: None,
             error: None,
             running: false,
             generation: 0,
@@ -46,11 +44,6 @@ impl CreateDatabaseState {
         self.error = None;
     }
 
-    /// Result of the last successful creation.
-    pub fn created(&self) -> Option<&CreatedDatabase> {
-        self.created.as_ref()
-    }
-
     /// Last error.
     pub fn error(&self) -> Option<&CreateDatabaseError> {
         self.error.as_ref()
@@ -64,13 +57,12 @@ impl CreateDatabaseState {
     /// Begins creation for the current form values.
     pub fn begin(&mut self) -> (u64, CreateDatabaseRequest) {
         self.generation = self.generation.wrapping_add(1);
-        self.created = None;
         self.error = None;
         self.running = true;
         (self.generation, self.request.clone())
     }
 
-    /// Applies a creation result.
+    /// Applies a creation result. The form is empty again once the database is there.
     pub fn finish(
         &mut self,
         generation: u64,
@@ -81,10 +73,7 @@ impl CreateDatabaseState {
         }
         self.running = false;
         match result {
-            Ok(created) => {
-                self.created = Some(created);
-                self.error = None;
-            }
+            Ok(_) => self.edit(Self::new().request),
             Err(error) => self.error = Some(error),
         }
         true
@@ -125,14 +114,14 @@ mod tests {
                 description: "D".into(),
             })
         ));
-        assert!(state.created().is_none());
         let created = CreatedDatabase {
             path: PathBuf::from("/tmp/a.duckdb"),
             title: "B".into(),
             description: "D".into(),
         };
-        assert!(state.finish(new, Ok(created.clone())));
-        assert_eq!(state.created(), Some(&created));
+        assert_eq!(state.request().title, "B");
+        assert!(state.finish(new, Ok(created)));
+        assert_eq!(state.request(), CreateDatabaseState::new().request());
         assert!(!state.is_running());
     }
 
@@ -151,7 +140,6 @@ mod tests {
     fn default_form_is_empty_and_request_can_be_read() {
         let mut state = CreateDatabaseState::default();
         assert_eq!(state.request().title, "");
-        assert!(state.created().is_none());
         assert!(state.error().is_none());
         assert!(!state.is_running());
         state.edit(request());

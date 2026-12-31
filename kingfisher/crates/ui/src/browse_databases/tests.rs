@@ -479,7 +479,7 @@ async fn create_form_edit_submit_progress_result_and_error_render(cx: &mut TestA
         }),
     );
     refresh(&fixture, visual);
-    assert!(visual.debug_bounds("manage-create-result").is_some());
+    assert!(visual.debug_bounds("manage-create-progress").is_none());
     let mut failed = fixture.state.borrow().create.clone();
     let (generation, _) = failed.begin();
     failed.finish(

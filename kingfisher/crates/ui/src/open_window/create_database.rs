@@ -1,5 +1,6 @@
 //! Connecting the create-database form to its flow and worker job.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::Context;
@@ -70,7 +71,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let result = self.finished_job(result, CreateDatabaseError::Cancelled, cx);
-        let created = result.is_ok();
+        let created = result.as_ref().ok().map(|created| created.path.clone());
         if self
             .databases
             .browse
@@ -80,10 +81,18 @@ impl Workspace {
         {
             self.databases.create.cancel = None;
             self.publish_databases(cx);
-            if created {
-                self.refresh_catalogue(cx);
+            if let Some(path) = created {
+                self.show_created_database(path, cx);
             }
             self.database_job_ended(cx);
         }
+    }
+
+    fn show_created_database(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let view = self.databases.browse.view.clone();
+        view.update(cx, |view, cx| view.close_create(cx));
+        self.databases.browse.state.catalog.select_new(path);
+        self.refresh_catalogue(cx);
+        self.focus_active(cx);
     }
 }
