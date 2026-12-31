@@ -69,8 +69,9 @@ checks report this as a warning for review; it does not fail the build.
 ## Settings
 
 "Settings" is a page, not a subject. Each value belongs to the flow whose behaviour it changes, with
-its type, default and validation. A flow receives only its own values. The settings page is a
-composer.
+its type, default and validation, and is stored under its own key. There is no central settings
+struct. A flow receives only its own values. `ui::show_settings` is a composer that collects the
+sections supplied by the modules that own each setting; it owns none of the values itself.
 
 ## Code
 

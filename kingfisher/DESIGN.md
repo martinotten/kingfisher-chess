@@ -112,7 +112,14 @@ impl Editor {
 | `explore_online` | flow | Lichess opening explorer. |
 | `probe_tablebase` | flow | Endgame tablebase. |
 | `check_update` | flow | Newer release available. |
-| `show_settings` | composer | Collects the sections of the flows. |
+
+`show_settings` is not a settings store: it is a composer that collects the small section values
+(title, rows, search words) supplied by the module that owns each setting. Theme, language and board
+display belong to `ui::apply_theme`, `ui::translate_text` and `ui::draw_board`; sound belongs to
+`app::play_sound`; files, auto-save and network access stay with their flows. Each setting has its own
+key in the choice store; there is no central settings struct. A section can be reset, search filters
+its rows, and changes apply immediately and are written through the ordered writer. The keyboard
+shortcuts section lists the command tables of the views; editing keys is a later package.
 
 ### `run_jobs`
 
@@ -288,6 +295,20 @@ content hash) detects foreign changes before the rename.
   next/previous variation, `f` flip, `1`-`6` move marks, Delete, `z` evaluation bar, `d` comment,
   Ctrl/Cmd+T/W/O/S tabs and files, Ctrl+Tab next tab, F12 report. Home/End work too.
 - While a text field has the focus or a move is being typed, plain keys belong to it alone.
+
+### Settings and sound
+
+- A view reports a sound as an event of its own flow (`EditGameEvent::MovePlayed`,
+  `PlayEvent::MovePlayed`, `SolvePuzzlesEvent::MovePlayed`, `PracticeOpeningsEvent::MovePlayed`, and
+  game start/end where a game has them). It never plays a sound and never knows the sound port.
+- `ui::open_window` is the only composer that knows the sound port: it turns reported events into a
+  `playsound::SoundChoice`, applies the remembered `PlaySound` settings and hands the request to the
+  `SoundPlayer` port. Playback runs off the UI thread; the adapter keeps only the newest pending
+  request so fast navigation cannot pile up sounds, and a missing audio device stays silent without
+  an error.
+- `app::play_sound` owns sound settings (enabled, volume, collection), one key per value. The sound
+  adapter embeds all bundled collections and picks the best matching clip with its fallback. A test
+  button requests one move through the same port and settings.
 
 ### The workspace
 
