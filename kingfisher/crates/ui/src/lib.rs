@@ -3,11 +3,13 @@
 pub mod analyse_position;
 pub mod apply_theme;
 pub mod arrange_tabs;
+pub mod browse_files;
 pub mod draw_board;
 pub mod edit_game;
 pub mod enter_move;
 pub mod enter_text;
 pub mod import_puzzles;
+pub mod install_engine;
 pub mod open_game;
 pub mod open_window;
 pub mod play_engine;

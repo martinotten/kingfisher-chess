@@ -1,5 +1,7 @@
 //! The open tabs: their content, order, active tab and closed-tab history.
 
+mod arrange_pages;
+mod arrange_paths;
 mod store_tabs;
 #[cfg(test)]
 mod tests;
@@ -7,6 +9,7 @@ mod tests;
 use std::collections::HashMap;
 
 use crate::locate_game::WriteOrder;
+pub use arrange_pages::{Page, Pages};
 use store_tabs::Tab as StoredTab;
 pub use store_tabs::{PendingGame, Tab, TabContent, TabId, TabTitle};
 
@@ -160,32 +163,6 @@ impl Tabs {
             .ok_or(ArrangeTabsError::UnknownTab(id))?;
         tab.content = content;
         Ok(())
-    }
-
-    /// Applies a finished save to every tab of that file: the saving tab gets
-    /// the new place and save point, all other open and closed tabs of the
-    /// same path only get the new file stamp so their game keeps its place.
-    pub fn apply_saved(&mut self, tab_id: TabId, saved: &crate::locate_game::SavedUpdate) {
-        let newest = self
-            .file_orders
-            .get(&saved.place.path)
-            .is_none_or(|last| saved.order > *last);
-        if newest {
-            self.file_orders
-                .insert(saved.place.path.clone(), saved.order);
-        }
-        for tab in &mut self.tabs {
-            if tab.id == tab_id {
-                tab.content.apply_saved(saved, true);
-            } else if newest {
-                tab.content.apply_saved(saved, false);
-            }
-        }
-        if newest {
-            for closed in &mut self.closed {
-                closed.content.apply_saved(saved, false);
-            }
-        }
     }
 
     /// Removes all tabs and closed history without reusing tab ids.

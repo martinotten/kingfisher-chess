@@ -1,5 +1,10 @@
 //! Ports and runtime handles the workspace needs from the desktop layer.
 
+use kingfisher_app::allow_network::NetworkPermission;
+use kingfisher_app::browse_files::{BrowseError, FileShelf};
+use kingfisher_app::install_engine::{
+    DownloadedEngine, EngineEntry, EngineError as CatalogueError, EngineTarget,
+};
 use kingfisher_app::run_engine::EngineId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,7 +18,7 @@ use kingfisher_app::analyse_position::{
 use kingfisher_app::open_game::{GameFileReader, OpenGameError};
 use kingfisher_app::remember_choice::ChoiceStore;
 use kingfisher_app::restore_session::SessionFilePort;
-use kingfisher_app::run_engine::{EngineBinary, EngineError};
+use kingfisher_app::run_engine::{EngineBinary, EngineDescription, EngineError};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::{SaveFilePort, SaveService};
 
@@ -69,6 +74,17 @@ pub trait PromptPaths: Send + Sync {
         cx: &App,
         prompt: NewPathPrompt<'_>,
     ) -> BoxFuture<'static, Result<Option<PathBuf>, PromptError>>;
+
+    /// Asks for one folder, optionally starting at `directory`.
+    fn prompt_for_folder(
+        &self,
+        cx: &App,
+        title: &str,
+        directory: &Path,
+    ) -> BoxFuture<'static, Result<Option<PathBuf>, PromptError>> {
+        let _ = (cx, title, directory);
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// Runs blocking jobs off the UI thread.
@@ -89,6 +105,8 @@ pub trait AnalysisControl {
     fn set_engine_enabled(&self, engine: &EngineId, enabled: bool) -> Result<(), AnalyseError>;
     /// Resolves when the visible state changes.
     fn changed(&self) -> BoxFuture<'_, ()>;
+    /// Stops every engine process and resolves when all have exited.
+    fn shutdown(&self) -> BoxFuture<'static, ()>;
 }
 
 impl AnalysisControl for Analysis {
@@ -111,6 +129,10 @@ impl AnalysisControl for Analysis {
     fn changed(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move { Analysis::changed(self).await })
     }
+
+    fn shutdown(&self) -> BoxFuture<'static, ()> {
+        Analysis::shutdown(self)
+    }
 }
 
 /// Creates live analyses with the runtime the desktop layer owns.
@@ -127,6 +149,60 @@ pub trait StartAnalysis: Send + Sync {
 pub trait ProbeEngine: Send + Sync {
     /// Runs the UCI handshake and returns the name from `id name`.
     fn probe(&self, binary: &EngineBinary, cancel: Cancel) -> Result<String, EngineError>;
+
+    /// Runs the UCI handshake and returns the full description with options.
+    fn describe(
+        &self,
+        binary: &EngineBinary,
+        cancel: Cancel,
+    ) -> Result<EngineDescription, EngineError> {
+        let name = self.probe(binary, cancel)?;
+        Ok(EngineDescription {
+            name,
+            ..EngineDescription::default()
+        })
+    }
+
+    /// Presses one button option on a short-lived engine session.
+    fn press_option(
+        &self,
+        binary: &EngineBinary,
+        option: &str,
+        cancel: Cancel,
+    ) -> Result<(), EngineError> {
+        let _ = (binary, option, cancel);
+        Ok(())
+    }
+}
+
+/// Lists the engine catalogue and downloads archives through the catalogue port.
+pub trait DownloadEngines: Send + Sync {
+    /// Fetches the catalogue entries for `target`.
+    fn list_catalogue(
+        &self,
+        target: &EngineTarget,
+        cancel: Cancel,
+    ) -> Result<Vec<EngineEntry>, CatalogueError>;
+
+    /// Downloads and unpacks one entry, reporting received bytes through `progress`.
+    fn download_engine(
+        &self,
+        entry: &EngineEntry,
+        progress: Arc<dyn Fn(u64) + Send + Sync>,
+        cancel: Cancel,
+    ) -> Result<DownloadedEngine, CatalogueError>;
+
+    /// Removes an installed engine after a failed probe or a discarded download.
+    fn discard_download(&self, download: &DownloadedEngine) -> Result<(), CatalogueError>;
+
+    /// Moves a Kingfisher-installed engine folder to the system trash.
+    fn trash_engine_folder(&self, folder: &Path) -> Result<(), CatalogueError>;
+}
+
+/// Opens another root folder for the Files page.
+pub trait OpenFileShelf: Send + Sync {
+    /// Creates a shelf rooted at `root`.
+    fn open(&self, root: &Path) -> Result<Arc<dyn FileShelf>, BrowseError>;
 }
 
 /// A problem found while preparing stored files before the window opened.
@@ -140,41 +216,85 @@ pub enum StartupProblem {
     ChoiceNewerFormat(u64),
     /// The profile folder could not be created.
     DataFolderUnavailable(PathBuf),
+    /// A remembered Files folder disappeared or cannot be read.
+    ChosenFolderUnavailable(PathBuf),
 }
 
-/// Everything the workspace needs from its environment.
-pub struct Services {
+/// Ports used by opening, editing, saving and restoring games.
+pub struct GamePorts {
     /// Reads PGN files.
     pub reader: Arc<dyn GameFileReader>,
     /// Writes PGN saves.
     pub save_port: Arc<dyn SaveFilePort>,
     /// Restores and writes the session file.
     pub session_port: Arc<dyn SessionFilePort>,
+    /// Shared per-file save queue.
+    pub save_service: Arc<SaveService>,
+    /// Shows file dialogs.
+    pub prompts: Arc<dyn PromptPaths>,
+    /// Profile folder used as dialog starting point.
+    pub data_dir: PathBuf,
+}
+
+/// Ports used by live engine analysis.
+pub struct AnalysisPorts {
+    /// Starts live engine analysis.
+    pub start: Arc<dyn StartAnalysis>,
+}
+
+/// Ports used by the Engines page and catalogue downloads.
+pub struct EnginePorts {
+    /// Checks candidate engine binaries and reports their options.
+    pub probe: Arc<dyn ProbeEngine>,
+    /// Lists the catalogue and downloads archives.
+    pub downloads: Arc<dyn DownloadEngines>,
+    /// Shared network permission checked before every request.
+    pub permission: Arc<NetworkPermission>,
+    /// Platform target sent to the engine catalogue.
+    pub target: EngineTarget,
+}
+
+/// Ports used by the Files page.
+pub struct FilePorts {
+    /// Storage of the current shelf root.
+    pub shelf: Arc<dyn FileShelf>,
+    /// Opens another shelf root when the user chooses a folder.
+    pub opener: Arc<dyn OpenFileShelf>,
+    /// Display path of the current shelf root.
+    pub root: PathBuf,
+}
+
+/// Ports and startup data shared by all routes.
+pub struct WorkspacePorts {
     /// Stores remembered choices.
     pub choices: Arc<dyn ChoiceStore>,
     /// Runs blocking jobs.
     pub jobs: Arc<dyn SpawnJobs>,
-    /// Shows file dialogs.
-    pub prompts: Arc<dyn PromptPaths>,
-    /// Starts live engine analysis.
-    pub analysis: Arc<dyn StartAnalysis>,
-    /// Checks candidate engine binaries before adding them to the list.
-    pub engine_probe: Arc<dyn ProbeEngine>,
     /// Monotonic elapsed time for debounces.
     pub clock: Arc<dyn Fn() -> Duration + Send + Sync>,
-    /// Shared per-file save queue.
-    pub save_service: Arc<SaveService>,
-    /// Profile folder used as dialog starting point.
-    pub data_dir: PathBuf,
     /// Command line paths and parsing failures.
     pub launch: Launch,
     /// Problems from opening the profile before the window.
     pub startup_problems: Vec<StartupProblem>,
 }
 
+/// Everything the workspace needs from its environment, grouped per flow.
+pub struct Services {
+    /// Game tabs and session persistence.
+    pub game: GamePorts,
+    /// Live analysis ports.
+    pub analysis: AnalysisPorts,
+    /// Engine list and catalogue ports.
+    pub engines: EnginePorts,
+    /// Files page ports.
+    pub files: FilePorts,
+    /// Shared workspace runtime and startup data.
+    pub workspace: WorkspacePorts,
+}
+
 impl Services {
     /// The current elapsed time.
     pub fn now(&self) -> Duration {
-        (self.clock)()
+        (self.workspace.clock)()
     }
 }

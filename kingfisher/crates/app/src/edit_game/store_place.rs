@@ -2,7 +2,9 @@
 
 use kingfisher_domain::edit_tree::Revision;
 
-use crate::locate_game::{FilePlace, TabIssue, WriteOrder};
+use std::path::Path;
+
+use crate::locate_game::{FilePlace, TabIssue, WriteOrder, remap_path};
 
 use super::{EditedGame, GameOrigin};
 
@@ -77,5 +79,31 @@ impl EditedGame {
         {
             place.stamp = saved.stamp;
         }
+    }
+
+    /// Rewrites the game's file path after a file or folder rename.
+    pub fn rename_file_path(&mut self, from: &Path, to: &Path) -> bool {
+        let mut changed = false;
+        if let GameOrigin::File(place) = &mut self.origin
+            && let Some(path) = remap_path(&place.path, from, to)
+        {
+            place.path = path;
+            changed = true;
+        }
+        if let Some(issue) = &mut self.file_issue {
+            let old = match issue {
+                TabIssue::FileChanged { path }
+                | TabIssue::FileMissing { path }
+                | TabIssue::FileUnreadable { path } => path.clone(),
+            };
+            if let Some(new_path) = remap_path(&old, from, to) {
+                match issue {
+                    TabIssue::FileChanged { path }
+                    | TabIssue::FileMissing { path }
+                    | TabIssue::FileUnreadable { path } => *path = new_path,
+                }
+            }
+        }
+        changed
     }
 }

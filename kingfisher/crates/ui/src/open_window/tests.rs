@@ -1,6 +1,7 @@
 #![allow(
     clippy::cognitive_complexity,
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     reason = "workspace routes exercise several focus contexts in one window"
 )]
 
@@ -17,18 +18,29 @@ use futures_util::future::BoxFuture;
 use gpui::{
     App, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle,
 };
+use kingfisher_app::allow_network::{NetworkPermission, RequestError};
 use kingfisher_app::analyse_position::{
     AnalyseError, AnalysisSnapshot, EngineAnalysis, EngineConfig, EngineStatus, PositionPath,
     ShownLines,
 };
-use kingfisher_app::install_engine::{INSTALLED_ENGINES_KEY, InstalledEngines, stable_engine_id};
+use kingfisher_app::browse_files::{
+    BrowseError, EntryPath, EntryStatus, FileEntry, FileKind, FileShelf, GameCounter, MoveEntry,
+    NewFile, NewFolder, RenameEntry,
+};
+use kingfisher_app::install_engine::{
+    DownloadedEngine, EngineEntry, EngineError as CatalogueError, EngineTarget,
+    INSTALLED_ENGINES_KEY, InstalledEngines, stable_engine_id,
+};
 use kingfisher_app::locate_game::FileStamp;
 use kingfisher_app::open_game::{FileBytes, GameFileReader, OpenGameError};
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore, StoreError};
 use kingfisher_app::restore_session::{
     FileMeta, QuarantineReason, RestoreSessionError, SessionFilePort,
 };
-use kingfisher_app::run_engine::{EngineBinary, EngineError, MultiPv, ScoreBound, SearchLine};
+use kingfisher_app::run_engine::{
+    EngineBinary, EngineDescription, EngineError, EngineOption, MultiPv, OptionValue, ScoreBound,
+    SearchLine,
+};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::{
     PlanExpectation, ReadFile, SaveFilePort, SaveGameError, SavePlan, WrittenFile,
@@ -38,8 +50,9 @@ use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Move, Position};
 
 use super::start_environment::{
-    Launch, NewPathPrompt, ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs,
-    StartAnalysis,
+    AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, NewPathPrompt,
+    OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs, StartAnalysis,
+    WorkspacePorts,
 };
 use super::{AnalysisControl, Workspace, open_window};
 use crate::apply_theme::{ThemeSettings, apply_theme};
@@ -374,12 +387,32 @@ impl SpawnJobs for QueueJobs {
 #[derive(Default)]
 struct FakeProbe {
     results: Mutex<HashMap<PathBuf, Result<String, EngineError>>>,
+    descriptions: Mutex<HashMap<PathBuf, EngineDescription>>,
     calls: Mutex<Vec<PathBuf>>,
+    buttons: Mutex<Vec<(PathBuf, String)>>,
+    button_error: Mutex<Option<EngineError>>,
+    panic_describe: AtomicBool,
 }
 
 impl FakeProbe {
     fn set(&self, path: &Path, result: Result<&str, EngineError>) {
         lock(&self.results).insert(path.to_path_buf(), result.map(str::to_owned));
+    }
+
+    fn set_description(&self, path: &Path, description: EngineDescription) {
+        lock(&self.descriptions).insert(path.to_path_buf(), description);
+    }
+
+    fn button_calls(&self) -> Vec<(PathBuf, String)> {
+        lock(&self.buttons).clone()
+    }
+
+    fn set_button_error(&self, error: Option<EngineError>) {
+        *lock(&self.button_error) = error;
+    }
+
+    fn panic_next_describe(&self) {
+        self.panic_describe.store(true, Ordering::SeqCst);
     }
 }
 
@@ -389,6 +422,9 @@ impl ProbeEngine for FakeProbe {
         if let Some(result) = lock(&self.results).get(&binary.path) {
             return result.clone();
         }
+        if let Some(description) = lock(&self.descriptions).get(&binary.path) {
+            return Ok(description.name.clone());
+        }
         let name = binary
             .path
             .file_stem()
@@ -396,13 +432,340 @@ impl ProbeEngine for FakeProbe {
             .unwrap_or("Engine");
         Ok(name.to_owned())
     }
+
+    fn describe(
+        &self,
+        binary: &EngineBinary,
+        cancel: Cancel,
+    ) -> Result<EngineDescription, EngineError> {
+        if self.panic_describe.swap(false, Ordering::SeqCst) {
+            panic!("probe job failed");
+        }
+        lock(&self.calls).push(binary.path.clone());
+        if let Some(description) = lock(&self.descriptions).get(&binary.path) {
+            return Ok(description.clone());
+        }
+        self.probe(binary, cancel).map(|name| EngineDescription {
+            name,
+            ..EngineDescription::default()
+        })
+    }
+
+    fn press_option(
+        &self,
+        binary: &EngineBinary,
+        option: &str,
+        _cancel: Cancel,
+    ) -> Result<(), EngineError> {
+        if let Some(error) = lock(&self.button_error).clone() {
+            return Err(error);
+        }
+        lock(&self.buttons).push((binary.path.clone(), option.to_owned()));
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct FakeShelf {
+    entries: Mutex<Vec<FileEntry>>,
+    list_error: Mutex<Option<BrowseError>>,
+}
+
+impl FakeShelf {
+    fn set_entries(&self, entries: Vec<FileEntry>) {
+        *lock(&self.entries) = entries;
+    }
+
+    fn set_list_error(&self, error: Option<BrowseError>) {
+        *lock(&self.list_error) = error;
+    }
+}
+
+fn find_entry_mut<'a>(entries: &'a mut [FileEntry], path: &EntryPath) -> Option<&'a mut FileEntry> {
+    for entry in entries {
+        if &entry.path == path {
+            return Some(entry);
+        }
+        if let Some(found) = find_entry_mut(&mut entry.children, path) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn remove_entry_at(entries: &mut Vec<FileEntry>, path: &EntryPath) -> bool {
+    if let Some(index) = entries.iter().position(|entry| &entry.path == path) {
+        entries.remove(index);
+        return true;
+    }
+    entries
+        .iter_mut()
+        .any(|entry| remove_entry_at(&mut entry.children, path))
+}
+
+fn test_entry(path: &str, name: &str, kind: FileKind, children: Vec<FileEntry>) -> FileEntry {
+    FileEntry {
+        path: EntryPath::from_path(PathBuf::from(path)).expect("path"),
+        name: name.to_owned(),
+        kind,
+        tags: Vec::new(),
+        game_count: None,
+        status: EntryStatus::Readable,
+        modified: None,
+        children,
+    }
+}
+
+impl FileShelf for FakeShelf {
+    fn list(&self) -> Result<Vec<FileEntry>, BrowseError> {
+        if let Some(error) = lock(&self.list_error).clone() {
+            return Err(error);
+        }
+        Ok(lock(&self.entries).clone())
+    }
+
+    fn count_games(&self, path: &EntryPath, _count: GameCounter) -> Result<u64, BrowseError> {
+        let mut entries = lock(&self.entries);
+        let entry = find_entry_mut(&mut entries, path).ok_or(BrowseError::NotFound)?;
+        entry.game_count = Some(3);
+        Ok(3)
+    }
+
+    fn create_file(&self, request: &NewFile) -> Result<EntryPath, BrowseError> {
+        let name = format!("{}.pgn", request.name().as_str());
+        let path = EntryPath::from_path(request.parent().as_path().join(&name))?;
+        let mut entries = lock(&self.entries);
+        if find_entry_mut(&mut entries, &path).is_some() {
+            return Err(BrowseError::AlreadyExists);
+        }
+        let entry = test_entry(
+            path.as_path().to_string_lossy().as_ref(),
+            request.name().as_str(),
+            request.kind(),
+            Vec::new(),
+        );
+        if request.parent().is_root() {
+            entries.push(entry);
+        } else {
+            let parent =
+                find_entry_mut(&mut entries, request.parent()).ok_or(BrowseError::NotFound)?;
+            parent.children.push(entry);
+        }
+        Ok(path)
+    }
+
+    fn create_folder(&self, request: &NewFolder) -> Result<EntryPath, BrowseError> {
+        let path = EntryPath::from_path(request.parent().as_path().join(request.name().as_str()))?;
+        let mut entries = lock(&self.entries);
+        if find_entry_mut(&mut entries, &path).is_some() {
+            return Err(BrowseError::AlreadyExists);
+        }
+        let entry = test_entry(
+            path.as_path().to_string_lossy().as_ref(),
+            request.name().as_str(),
+            FileKind::Folder,
+            Vec::new(),
+        );
+        if request.parent().is_root() {
+            entries.push(entry);
+        } else {
+            let parent =
+                find_entry_mut(&mut entries, request.parent()).ok_or(BrowseError::NotFound)?;
+            parent.children.push(entry);
+        }
+        Ok(path)
+    }
+
+    fn rename(&self, request: &RenameEntry) -> Result<EntryPath, BrowseError> {
+        let mut entries = lock(&self.entries);
+        let Some(entry) = find_entry_mut(&mut entries, request.path()).cloned() else {
+            return Err(BrowseError::NotFound);
+        };
+        remove_entry_at(&mut entries, request.path());
+        let new_name = if entry.kind == FileKind::Folder {
+            request.new_name().as_str().to_owned()
+        } else {
+            format!("{}.pgn", request.new_name().as_str())
+        };
+        let parent = request.path().as_path().parent().unwrap_or(Path::new(""));
+        let path = EntryPath::from_path(parent.join(&new_name))?;
+        let mut moved = entry;
+        moved.path = path.clone();
+        moved.name = request.new_name().as_str().to_owned();
+        entries.push(moved);
+        Ok(path)
+    }
+
+    fn move_entry(&self, request: &MoveEntry) -> Result<EntryPath, BrowseError> {
+        Ok(request.path().clone())
+    }
+
+    fn duplicate(&self, path: &EntryPath) -> Result<EntryPath, BrowseError> {
+        Ok(path.clone())
+    }
+
+    fn delete(&self, path: &EntryPath) -> Result<(), BrowseError> {
+        if remove_entry_at(&mut lock(&self.entries), path) {
+            Ok(())
+        } else {
+            Err(BrowseError::NotFound)
+        }
+    }
+
+    fn set_kind(&self, _path: &EntryPath, _kind: FileKind) -> Result<(), BrowseError> {
+        Ok(())
+    }
+}
+
+struct FakeOpener {
+    shelf: Arc<FakeShelf>,
+    roots: Mutex<Vec<PathBuf>>,
+    error: Mutex<Option<BrowseError>>,
+}
+
+impl FakeOpener {
+    fn set_error(&self, error: Option<BrowseError>) {
+        *lock(&self.error) = error;
+    }
+}
+
+impl OpenFileShelf for FakeOpener {
+    fn open(&self, root: &Path) -> Result<Arc<dyn FileShelf>, BrowseError> {
+        if let Some(error) = lock(&self.error).clone() {
+            return Err(error);
+        }
+        lock(&self.roots).push(root.to_path_buf());
+        Ok(Arc::clone(&self.shelf) as Arc<dyn FileShelf>)
+    }
+}
+
+struct FakeDownloads {
+    catalogues: Mutex<VecDeque<Result<Vec<EngineEntry>, CatalogueError>>>,
+    downloads: Mutex<VecDeque<Result<DownloadedEngine, CatalogueError>>>,
+    catalogue_calls: Mutex<usize>,
+    download_calls: Mutex<usize>,
+    discard_calls: Mutex<usize>,
+    discard_error: Mutex<Option<CatalogueError>>,
+    trash_calls: Mutex<Vec<PathBuf>>,
+    trash_error: Mutex<Option<CatalogueError>>,
+    ignore_cancel: AtomicBool,
+    last_cancel: Mutex<Option<Cancel>>,
+}
+
+impl FakeDownloads {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            catalogues: Mutex::new(VecDeque::new()),
+            downloads: Mutex::new(VecDeque::new()),
+            catalogue_calls: Mutex::new(0),
+            download_calls: Mutex::new(0),
+            discard_calls: Mutex::new(0),
+            discard_error: Mutex::new(None),
+            trash_calls: Mutex::new(Vec::new()),
+            trash_error: Mutex::new(None),
+            ignore_cancel: AtomicBool::new(false),
+            last_cancel: Mutex::new(None),
+        })
+    }
+
+    fn push_catalogue(&self, result: Result<Vec<EngineEntry>, CatalogueError>) {
+        lock(&self.catalogues).push_back(result);
+    }
+
+    fn push_download(&self, result: Result<DownloadedEngine, CatalogueError>) {
+        lock(&self.downloads).push_back(result);
+    }
+
+    fn catalogue_calls(&self) -> usize {
+        *lock(&self.catalogue_calls)
+    }
+
+    fn download_calls(&self) -> usize {
+        *lock(&self.download_calls)
+    }
+
+    fn discard_calls(&self) -> usize {
+        *lock(&self.discard_calls)
+    }
+
+    fn fail_discard(&self, error: CatalogueError) {
+        *lock(&self.discard_error) = Some(error);
+    }
+
+    fn ignore_cancel(&self) {
+        self.ignore_cancel.store(true, Ordering::SeqCst);
+    }
+
+    fn allow_discard(&self) {
+        *lock(&self.discard_error) = None;
+    }
+
+    fn last_cancel_cancelled(&self) -> bool {
+        lock(&self.last_cancel)
+            .as_ref()
+            .is_some_and(|cancel| cancel.is_cancelled())
+    }
+
+    fn trash_calls(&self) -> Vec<PathBuf> {
+        lock(&self.trash_calls).clone()
+    }
+
+    fn fail_trash(&self, error: CatalogueError) {
+        *lock(&self.trash_error) = Some(error);
+    }
+}
+
+impl DownloadEngines for FakeDownloads {
+    fn list_catalogue(
+        &self,
+        _target: &EngineTarget,
+        _cancel: Cancel,
+    ) -> Result<Vec<EngineEntry>, CatalogueError> {
+        *lock(&self.catalogue_calls) += 1;
+        lock(&self.catalogues)
+            .pop_front()
+            .unwrap_or_else(|| Ok(Vec::new()))
+    }
+
+    fn download_engine(
+        &self,
+        _entry: &EngineEntry,
+        progress: Arc<dyn Fn(u64) + Send + Sync>,
+        cancel: Cancel,
+    ) -> Result<DownloadedEngine, CatalogueError> {
+        *lock(&self.download_calls) += 1;
+        *lock(&self.last_cancel) = Some(cancel.clone());
+        if cancel.is_cancelled() && !self.ignore_cancel.load(Ordering::SeqCst) {
+            return Err(CatalogueError::Request(RequestError::Cancelled));
+        }
+        progress(2);
+        progress(5);
+        lock(&self.downloads)
+            .pop_front()
+            .unwrap_or(Ok(DownloadedEngine::new(
+                PathBuf::from("/downloaded/engine"),
+                5,
+            )))
+    }
+
+    fn discard_download(&self, _download: &DownloadedEngine) -> Result<(), CatalogueError> {
+        *lock(&self.discard_calls) += 1;
+        lock(&self.discard_error).clone().map_or(Ok(()), Err)
+    }
+
+    fn trash_engine_folder(&self, folder: &Path) -> Result<(), CatalogueError> {
+        lock(&self.trash_calls).push(folder.to_path_buf());
+        lock(&self.trash_error).clone().map_or(Ok(()), Err)
+    }
 }
 
 struct FakePrompts {
     paths: Mutex<VecDeque<Result<Option<Vec<PathBuf>>, String>>>,
     new_paths: Mutex<VecDeque<Result<Option<PathBuf>, String>>>,
+    folders: Mutex<VecDeque<Result<Option<PathBuf>, String>>>,
     path_calls: Mutex<Vec<String>>,
     new_calls: Mutex<Vec<(String, Option<String>)>>,
+    folder_calls: Mutex<Vec<String>>,
 }
 
 impl FakePrompts {
@@ -410,8 +773,10 @@ impl FakePrompts {
         Self {
             paths: Mutex::new(VecDeque::new()),
             new_paths: Mutex::new(VecDeque::new()),
+            folders: Mutex::new(VecDeque::new()),
             path_calls: Mutex::new(Vec::new()),
             new_calls: Mutex::new(Vec::new()),
+            folder_calls: Mutex::new(Vec::new()),
         }
     }
 
@@ -421,6 +786,10 @@ impl FakePrompts {
 
     fn push_new_path(&self, result: Result<Option<PathBuf>, String>) {
         lock(&self.new_paths).push_back(result);
+    }
+
+    fn push_folder(&self, result: Result<Option<PathBuf>, String>) {
+        lock(&self.folders).push_back(result);
     }
 
     fn path_call_count(&self) -> usize {
@@ -462,12 +831,27 @@ impl PromptPaths for FakePrompts {
             .map_err(PromptError::new);
         Box::pin(async move { result })
     }
+
+    fn prompt_for_folder(
+        &self,
+        _cx: &App,
+        title: &str,
+        _directory: &Path,
+    ) -> BoxFuture<'static, Result<Option<PathBuf>, PromptError>> {
+        lock(&self.folder_calls).push(title.to_owned());
+        let result = lock(&self.folders)
+            .pop_front()
+            .unwrap_or(Ok(None))
+            .map_err(PromptError::new);
+        Box::pin(async move { result })
+    }
 }
 
 struct FakeControl {
     snapshot: Arc<Mutex<AnalysisSnapshot>>,
     configs: Vec<EngineConfig>,
     drops: Arc<std::sync::atomic::AtomicUsize>,
+    shutdown: Mutex<Option<futures_channel::oneshot::Receiver<()>>>,
 }
 
 impl Drop for FakeControl {
@@ -513,6 +897,15 @@ impl AnalysisControl for FakeControl {
     fn changed(&self) -> BoxFuture<'_, ()> {
         Box::pin(async { std::future::pending::<()>().await })
     }
+
+    fn shutdown(&self) -> BoxFuture<'static, ()> {
+        let receiver = lock(&self.shutdown).take();
+        Box::pin(async move {
+            if let Some(receiver) = receiver {
+                receiver.await.unwrap_or(());
+            }
+        })
+    }
 }
 
 struct FakeAnalysis {
@@ -520,6 +913,8 @@ struct FakeAnalysis {
     snapshots: Mutex<Vec<Arc<Mutex<AnalysisSnapshot>>>>,
     drops: Arc<std::sync::atomic::AtomicUsize>,
     fail: AtomicBool,
+    shutdown_senders: Mutex<Vec<futures_channel::oneshot::Sender<()>>>,
+    hold_shutdown: AtomicBool,
 }
 
 impl Default for FakeAnalysis {
@@ -529,6 +924,8 @@ impl Default for FakeAnalysis {
             snapshots: Mutex::new(Vec::new()),
             drops: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             fail: AtomicBool::new(false),
+            shutdown_senders: Mutex::new(Vec::new()),
+            hold_shutdown: AtomicBool::new(false),
         }
     }
 }
@@ -555,6 +952,16 @@ impl FakeAnalysis {
 
     fn set_fail(&self, value: bool) {
         self.fail.store(value, Ordering::SeqCst);
+    }
+
+    fn hold_shutdown(&self) {
+        self.hold_shutdown.store(true, Ordering::SeqCst);
+    }
+
+    fn release_shutdowns(&self) {
+        for sender in lock(&self.shutdown_senders).drain(..) {
+            sender.send(()).unwrap_or(());
+        }
     }
 }
 
@@ -588,10 +995,17 @@ impl StartAnalysis for FakeAnalysis {
         }));
         lock(&self.starts).push((position, engines.clone()));
         lock(&self.snapshots).push(Arc::clone(&snapshot));
+        let (sender, receiver) = futures_channel::oneshot::channel();
+        if self.hold_shutdown.load(Ordering::SeqCst) {
+            lock(&self.shutdown_senders).push(sender);
+        } else {
+            sender.send(()).unwrap_or(());
+        }
         Ok(Box::new(FakeControl {
             snapshot,
             configs: engines,
             drops: Arc::clone(&self.drops),
+            shutdown: Mutex::new(Some(receiver)),
         }))
     }
 }
@@ -633,6 +1047,10 @@ struct Harness {
     prompts: Arc<FakePrompts>,
     analysis: Arc<FakeAnalysis>,
     probe: Arc<FakeProbe>,
+    shelf: Arc<FakeShelf>,
+    opener: Arc<FakeOpener>,
+    downloads: Arc<FakeDownloads>,
+    permission: Arc<NetworkPermission>,
     choices: Arc<MemoryStore>,
     clock: Clock,
     dir: PathBuf,
@@ -645,12 +1063,21 @@ impl Harness {
             std::process::id(),
             unique_number()
         ));
+        let shelf = Arc::new(FakeShelf::default());
         Self {
             fs: Arc::new(MemoryFs::default()),
             jobs: Arc::new(QueueJobs::default()),
             prompts: Arc::new(FakePrompts::new()),
             analysis: Arc::new(FakeAnalysis::default()),
             probe: Arc::new(FakeProbe::default()),
+            shelf: Arc::clone(&shelf),
+            opener: Arc::new(FakeOpener {
+                shelf,
+                roots: Mutex::new(Vec::new()),
+                error: Mutex::new(None),
+            }),
+            downloads: FakeDownloads::new(),
+            permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::new(MemoryStore::new()),
             clock: Clock::new(),
             dir,
@@ -662,12 +1089,21 @@ impl Harness {
     }
 
     fn restarted(&self) -> Self {
+        let shelf = Arc::new(FakeShelf::default());
         Self {
             fs: Arc::clone(&self.fs),
             jobs: Arc::new(QueueJobs::default()),
             prompts: Arc::new(FakePrompts::new()),
             analysis: Arc::new(FakeAnalysis::default()),
             probe: Arc::new(FakeProbe::default()),
+            shelf: Arc::clone(&shelf),
+            opener: Arc::new(FakeOpener {
+                shelf,
+                roots: Mutex::new(Vec::new()),
+                error: Mutex::new(None),
+            }),
+            downloads: FakeDownloads::new(),
+            permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::clone(&self.choices),
             clock: Clock::new(),
             dir: self.dir.clone(),
@@ -683,19 +1119,35 @@ impl Harness {
 
     fn services_with(&self, choices: Arc<dyn ChoiceStore>, launch: Launch) -> Services {
         Services {
-            reader: Arc::clone(&self.fs) as Arc<dyn GameFileReader>,
-            save_port: Arc::clone(&self.fs) as Arc<dyn SaveFilePort>,
-            session_port: Arc::clone(&self.fs) as Arc<dyn SessionFilePort>,
-            choices,
-            jobs: Arc::clone(&self.jobs) as Arc<dyn SpawnJobs>,
-            prompts: Arc::clone(&self.prompts) as Arc<dyn PromptPaths>,
-            analysis: Arc::clone(&self.analysis) as Arc<dyn StartAnalysis>,
-            engine_probe: Arc::clone(&self.probe) as Arc<dyn ProbeEngine>,
-            clock: self.clock.closure(),
-            save_service: Arc::new(kingfisher_app::save_game::SaveService::new()),
-            data_dir: self.dir.clone(),
-            launch,
-            startup_problems: Vec::new(),
+            game: GamePorts {
+                reader: Arc::clone(&self.fs) as Arc<dyn GameFileReader>,
+                save_port: Arc::clone(&self.fs) as Arc<dyn SaveFilePort>,
+                session_port: Arc::clone(&self.fs) as Arc<dyn SessionFilePort>,
+                save_service: Arc::new(kingfisher_app::save_game::SaveService::new()),
+                prompts: Arc::clone(&self.prompts) as Arc<dyn PromptPaths>,
+                data_dir: self.dir.clone(),
+            },
+            analysis: AnalysisPorts {
+                start: Arc::clone(&self.analysis) as Arc<dyn StartAnalysis>,
+            },
+            engines: EnginePorts {
+                probe: Arc::clone(&self.probe) as Arc<dyn ProbeEngine>,
+                downloads: Arc::clone(&self.downloads) as Arc<dyn DownloadEngines>,
+                permission: Arc::clone(&self.permission),
+                target: EngineTarget::new("linux", false).expect("target"),
+            },
+            files: FilePorts {
+                shelf: Arc::clone(&self.shelf) as Arc<dyn FileShelf>,
+                opener: Arc::clone(&self.opener) as Arc<dyn OpenFileShelf>,
+                root: self.dir.join("games"),
+            },
+            workspace: WorkspacePorts {
+                choices,
+                jobs: Arc::clone(&self.jobs) as Arc<dyn SpawnJobs>,
+                clock: self.clock.closure(),
+                launch,
+                startup_problems: Vec::new(),
+            },
         }
     }
 }
@@ -761,11 +1213,12 @@ fn draw(visual: &mut VisualTestContext) {
     });
 }
 
-fn click_debug(visual: &mut VisualTestContext, id: &'static str) {
+fn click_debug(visual: &mut VisualTestContext, id: &str) {
     visual.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.refresh();
     });
+    let id: &'static str = Box::leak(id.to_owned().into_boxed_str());
     let bounds = visual
         .debug_bounds(id)
         .unwrap_or_else(|| panic!("missing bounds {id}"));
@@ -2017,16 +2470,7 @@ async fn restore_reports_file_problems_and_missing_files_for_pending_tabs(cx: &m
     settle(&mut visual, &harness);
     session_bytes(&harness, &handle, &mut visual);
     harness.fs.remove(&path);
-    let restarted = Harness {
-        fs: Arc::clone(&harness.fs),
-        jobs: Arc::new(QueueJobs::default()),
-        prompts: Arc::new(FakePrompts::new()),
-        analysis: Arc::new(FakeAnalysis::default()),
-        probe: Arc::new(FakeProbe::default()),
-        choices: Arc::clone(&harness.choices),
-        clock: Clock::new(),
-        dir: harness.dir.clone(),
-    };
+    let restarted = harness.restarted();
     let (handle2, mut visual2) = open_workspace(cx, restarted.services()).await;
     settle(&mut visual2, &restarted);
     draw(&mut visual2);
@@ -2067,7 +2511,7 @@ async fn launch_messages_and_startup_problems_fill_the_notice_queue(cx: &mut Tes
             )],
         },
     );
-    services.startup_problems = vec![
+    services.workspace.startup_problems = vec![
         super::StartupProblem::ChoiceStoreUnavailable,
         super::StartupProblem::ChoiceFileMoved(PathBuf::from("choices.json.unreadable-1")),
         super::StartupProblem::ChoiceNewerFormat(7),
@@ -2228,7 +2672,7 @@ async fn stored_engines_are_loaded_and_an_invalid_list_is_reset_with_a_report(
     draw(&mut visual2);
     assert!(visual2.debug_bounds("workspace-problem").is_some());
     let root2 = handle2.root(cx).expect("root2");
-    assert!(root2.read_with(cx, |ws, _| ws.engines.is_empty()));
+    assert!(root2.read_with(cx, |ws, _| ws.install_flow.engines().is_empty()));
     assert!(root2.read_with(cx, |ws, _| {
         ws.problems
             .iter()
@@ -2569,6 +3013,17 @@ impl FailWritesStore {
         }
     }
 
+    fn allowing() -> Self {
+        Self {
+            inner: MemoryStore::new(),
+            fail: AtomicBool::new(false),
+        }
+    }
+
+    fn fail(&self) {
+        self.fail.store(true, Ordering::SeqCst);
+    }
+
     fn allow(&self) {
         self.fail.store(false, Ordering::SeqCst);
     }
@@ -2622,6 +3077,26 @@ async fn store_write_failures_are_reported_for_recent_autosave_and_engines(
         .prompts
         .push_paths(Ok(Some(vec![PathBuf::from("/x/e")])));
     press_install(&handle, &mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| !ws.problems.is_empty()));
+    clear_problems(&handle, &mut visual);
+    // Saving the network permission reports store failures and dropped jobs.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::SetNetworkAllowed(false),
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| !ws.problems.is_empty()));
+    clear_problems(&handle, &mut visual);
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::SetNetworkAllowed(true),
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
     assert!(root.read_with(cx, |ws, _| !ws.problems.is_empty()));
     store.allow();
 }
@@ -2793,11 +3268,18 @@ async fn invalid_stored_choices_are_reset_and_reported(cx: &mut TestAppContext) 
         .choices
         .write(kingfisher_app::save_game::AUTO_SAVE_KEY, "\"broken\"")
         .expect("autosave");
+    harness
+        .choices
+        .write(
+            kingfisher_app::remember_window::SIDEBAR_VISIBLE_KEY,
+            "\"broken\"",
+        )
+        .expect("sidebar");
     let (handle, mut visual) = open_workspace(cx, harness.services()).await;
     settle(&mut visual, &harness);
     draw(&mut visual);
     let root = handle.root(cx).expect("root");
-    assert!(root.read_with(cx, |ws, _| ws.problems.len()) >= 2);
+    assert!(root.read_with(cx, |ws, _| ws.problems.len()) >= 3);
     assert!(visual.debug_bounds("workspace-problem").is_some());
 }
 
@@ -3235,7 +3717,7 @@ async fn choosing_an_engine_rejects_non_uci_files_and_keeps_the_uci_name(cx: &mu
         handle
             .root(cx)
             .expect("root")
-            .read_with(cx, |ws, _| ws.engines.is_empty())
+            .read_with(cx, |ws, _| ws.install_flow.engines().is_empty())
     );
     let tree = a11y(&mut visual);
     assert!(tree.contains("not a UCI") || tree.contains("not be an engine"));
@@ -4149,6 +4631,7 @@ async fn session_serialization_failure_is_reported_on_tick_and_quit(cx: &mut Tes
             .any(|problem| problem.message.contains("could not be saved"))
     }));
     assert!(!visual.simulate_close());
+    settle(&mut visual, &harness);
     pump_ui(&mut visual);
     draw(&mut visual);
     assert!(visual.debug_bounds("decision-dialog").is_some());
@@ -4358,7 +4841,7 @@ async fn engine_probe_and_persist_job_failures_are_reported(cx: &mut TestAppCont
     harness.jobs.drop_next_job();
     press_install(&handle, &mut visual, &harness);
     let root = handle.root(cx).expect("root");
-    assert!(root.read_with(cx, |ws, _| ws.engines.is_empty()));
+    assert!(root.read_with(cx, |ws, _| ws.install_flow.engines().is_empty()));
     assert!(root.read_with(cx, |ws, _| {
         ws.problems
             .iter()
@@ -4441,7 +4924,7 @@ async fn open_prompt_open_job_and_recent_write_failures_are_reported(cx: &mut Te
     let recent_path = harness.path("recent-fail.pgn");
     harness.jobs.drop_next_job();
     workspace_click(&handle, &mut visual, move |ws, cx| {
-        ws.record_recent(recent_path, cx)
+        ws.record_recent(&recent_path, cx)
     });
     pump_ui(&mut visual);
     settle(&mut visual, &harness);
@@ -4554,7 +5037,7 @@ async fn analysis_guards_position_and_event_failures_are_handled(cx: &mut TestAp
                 kingfisher_app::arrange_tabs::TabContent::game(game),
             )
             .expect("replace");
-        ws.active.clear();
+        let _ = ws.active.clear();
         ws.refresh_active_view(cx);
         ws.active.analysis = None;
         ws.start_active_analysis(file_id, cx);
@@ -4824,6 +5307,7 @@ fn startup_prompt_analysis_and_storage_problems_are_readable() {
         StartupProblem::ChoiceFileMoved(PathBuf::from("b")),
         StartupProblem::ChoiceNewerFormat(2),
         StartupProblem::DataFolderUnavailable(PathBuf::from("/x")),
+        StartupProblem::ChosenFolderUnavailable(PathBuf::from("/y")),
     ];
     for problem in startup {
         assert_problem(&choice_problem(language, &problem));
@@ -4842,4 +5326,2360 @@ fn startup_prompt_analysis_and_storage_problems_are_readable() {
     assert_problem(&store_reset_problem(language, "name"));
     assert_problem(&job_failure_problem(language, super::JobFailure::Panicked));
     assert_problem(&job_failure_problem(language, super::JobFailure::Cancelled));
+}
+
+#[gpui::test]
+async fn pages_bar_switches_hides_tabs_stops_and_restarts_analysis(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let path = prepare_single(&harness, "pages.pgn");
+    let (handle, mut visual) = open_file_workspace(cx, &harness, path).await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    for id in ["sidebar-board", "sidebar-files", "sidebar-engines"] {
+        assert!(visual.debug_bounds(id).is_some(), "missing {id}");
+    }
+    assert!(visual.debug_bounds("tab-bar").is_some());
+    let starts = harness.analysis.starts();
+    assert_eq!(starts, 1);
+    // Leaving Board finishes the typed comment and stops analysis.
+    visual.simulate_keystrokes("right d");
+    visual.run_until_parked();
+    draw(&mut visual);
+    assert!(visual.debug_bounds("edit-comment-editor").is_some());
+    visual.simulate_input("hello");
+    visual.run_until_parked();
+    click_debug(&mut visual, "sidebar-files");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("files-page").is_some());
+    assert!(visual.debug_bounds("tab-bar").is_none());
+    assert!(visual.debug_bounds("workspace-toolbar").is_none());
+    assert!(visual.debug_bounds("edit-comment-editor").is_none());
+    assert_eq!(harness.analysis.drop_count(), 1);
+    let root = handle.root(cx).expect("root");
+    let comment_saved = root.read_with(cx, |ws, _| {
+        let tab = ws.tabs.active_tab().expect("active tab");
+        let game = tab.content().as_game().expect("game");
+        game.tree().node(game.selected()).is_some_and(|node| {
+            node.comments()
+                .iter()
+                .any(|comment| comment.contains("hello"))
+        }) || game.tree().node(game.tree().root()).is_some_and(|node| {
+            node.comments()
+                .iter()
+                .any(|comment| comment.contains("hello"))
+        })
+    });
+    assert!(comment_saved);
+    // Switching to Engines keeps Board hidden; returning to Board restarts analysis.
+    click_debug(&mut visual, "sidebar-engines");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("engines-page").is_some());
+    assert!(visual.debug_bounds("files-page").is_none());
+    assert_eq!(harness.analysis.starts(), starts);
+    click_debug(&mut visual, "sidebar-board");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("edit-game-view").is_some());
+    assert!(visual.debug_bounds("game-panel-tabs").is_some());
+    assert!(visual.debug_bounds("game-panel-tab-moves").is_some());
+    assert_eq!(harness.analysis.starts(), starts + 1);
+    // Ctrl/Cmd+Shift+B toggles the left bar; other sidebar keys switch pages.
+    visual.simulate_keystrokes("ctrl-shift-b");
+    draw(&mut visual);
+    assert!(visual.debug_bounds("sidebar").is_none());
+    visual.simulate_keystrokes("ctrl-shift-b");
+    draw(&mut visual);
+    assert!(visual.debug_bounds("sidebar").is_some());
+    visual.simulate_keystrokes("ctrl-shift-f");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("files-page").is_some());
+    visual.simulate_keystrokes("ctrl-shift-e");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("engines-page").is_some());
+    // The side panel tab can be activated by key and click.
+    click_debug(&mut visual, "sidebar-board");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    visual.simulate_keystrokes("a");
+    draw(&mut visual);
+    assert!(visual.debug_bounds("game-panel-tab-moves").is_some());
+    click_debug(&mut visual, "game-panel-tab-moves");
+}
+
+#[gpui::test]
+async fn files_page_creates_renames_removes_chooses_folder_and_opens_files(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    harness.shelf.set_entries(vec![
+        test_entry("alpha.pgn", "alpha", FileKind::Game, Vec::new()),
+        test_entry("beta.pgn", "beta", FileKind::Game, Vec::new()),
+        test_entry("openings", "openings", FileKind::Folder, Vec::new()),
+    ]);
+    let beta_path = harness.dir.join("games").join("beta.pgn");
+    harness.fs.put(&beta_path, PGN_ONE);
+    harness
+        .fs
+        .put(&harness.dir.join("other").join("beta.pgn"), PGN_ONE);
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-files");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("files-page").is_some());
+    assert!(visual.debug_bounds("file-row-0").is_some());
+    assert!(visual.debug_bounds("file-row-2").is_some());
+    // Create a file with the dialog and real clicks.
+    click_debug(&mut visual, "files-create-file");
+    draw(&mut visual);
+    click_debug(&mut visual, "files-dialog-field");
+    visual.simulate_input("study");
+    visual.run_until_parked();
+    click_debug(&mut visual, "files-dialog-confirm");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("files-dialog").is_none());
+    assert!(
+        harness
+            .shelf
+            .list()
+            .expect("entries")
+            .iter()
+            .any(|entry| entry.name == "study")
+    );
+    // Invalid names and failed jobs surface as problems without changing the tree.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::CreateFile {
+                parent: EntryPath::root(),
+                name: String::new(),
+                kind: FileKind::Game,
+            },
+            cx,
+        );
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| { ws.problems.is_empty() })
+    );
+    clear_problems(&handle, &mut visual);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+                name: String::new(),
+                folder: false,
+            },
+            cx,
+        );
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| { ws.problems.is_empty() })
+    );
+    clear_problems(&handle, &mut visual);
+    harness.jobs.drop_next_job();
+    click_debug(&mut visual, "files-refresh");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("files-failure").is_some());
+    clear_problems(&handle, &mut visual);
+    click_debug(&mut visual, "files-retry");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    // Rename alpha (sorted rows place the folder first, then alpha).
+    click_debug(&mut visual, "file-row-1");
+    click_debug(&mut visual, "files-rename");
+    draw(&mut visual);
+    click_debug(&mut visual, "files-dialog-field");
+    visual.simulate_keystrokes("ctrl-a");
+    visual.simulate_input("renamed");
+    visual.run_until_parked();
+    click_debug(&mut visual, "files-dialog-confirm");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let names: Vec<String> = harness
+        .shelf
+        .list()
+        .expect("entries")
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert!(names.contains(&"renamed".to_owned()), "{names:?}");
+    // Remove renamed after confirming the question.
+    let sorted = |name: &str| {
+        let mut entries = harness.shelf.list().expect("entries");
+        entries.sort_by(|left, right| {
+            let left_folder = left.kind == FileKind::Folder;
+            let right_folder = right.kind == FileKind::Folder;
+            right_folder
+                .cmp(&left_folder)
+                .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+                .then_with(|| left.name.cmp(&right.name))
+        });
+        entries
+            .iter()
+            .position(|entry| entry.name == name)
+            .expect("sorted entry")
+    };
+    let target_index = sorted("renamed");
+    click_debug(&mut visual, &format!("file-row-{target_index}"));
+    click_debug(&mut visual, "files-delete");
+    draw(&mut visual);
+    assert!(visual.debug_bounds("files-dialog-question").is_some());
+    click_debug(&mut visual, "files-dialog-confirm");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !harness
+            .shelf
+            .list()
+            .expect("entries")
+            .iter()
+            .any(|entry| entry.name == "renamed")
+    );
+    // Choose another folder; a rejected folder reports a problem first.
+    harness
+        .opener
+        .set_error(Some(BrowseError::PermissionDenied));
+    harness
+        .prompts
+        .push_folder(Ok(Some(harness.dir.join("other"))));
+    click_debug(&mut visual, "files-change-dir");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| { ws.problems.is_empty() })
+    );
+    clear_problems(&handle, &mut visual);
+    harness.opener.set_error(None);
+    harness
+        .prompts
+        .push_folder(Ok(Some(harness.dir.join("other"))));
+    click_debug(&mut visual, "files-change-dir");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(
+        harness.opener.roots.lock().expect("roots").last(),
+        Some(&harness.dir.join("other"))
+    );
+    assert_eq!(
+        kingfisher_app::browse_files::load_root(harness.choices.as_ref()).0,
+        Some(harness.dir.join("other"))
+    );
+    // A list failure shows the failure notice; retry recovers.
+    harness.shelf.set_list_error(Some(BrowseError::NotFound));
+    click_debug(&mut visual, "files-refresh");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("files-failure").is_some());
+    harness.shelf.set_list_error(None);
+    click_debug(&mut visual, "files-retry");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("files-failure").is_none());
+    // Prompt errors and cancelled dialogs are reported safely.
+    clear_problems(&handle, &mut visual);
+    harness.prompts.push_folder(Err("no chooser".to_owned()));
+    click_debug(&mut visual, "files-change-dir");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("workspace-problem").is_some());
+    clear_problems(&handle, &mut visual);
+    // External changes are listed again when the window becomes active.
+    harness.shelf.set_entries(vec![
+        test_entry("alpha.pgn", "alpha", FileKind::Game, Vec::new()),
+        test_entry("beta.pgn", "beta", FileKind::Game, Vec::new()),
+        test_entry("external.pgn", "external", FileKind::Game, Vec::new()),
+    ]);
+    handle
+        .update(&mut visual, |ws, window, cx| {
+            window.activate_window();
+            ws.window_activation_changed(window, cx);
+        })
+        .expect("activation");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    let visible_rows = handle
+        .root(cx)
+        .expect("root")
+        .read_with(cx, |ws, cx| ws.browse_view.read(cx).row_count());
+    assert_eq!(visible_rows, 3);
+    assert!(a11y(&mut visual).contains("external"));
+    harness.shelf.set_entries(vec![
+        test_entry("alpha.pgn", "alpha", FileKind::Game, Vec::new()),
+        test_entry("beta.pgn", "beta", FileKind::Game, Vec::new()),
+    ]);
+    click_debug(&mut visual, "files-refresh");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    // Open beta by Enter: it switches to Board and loads a game tab.
+    let beta_index = sorted("beta");
+    click_debug(&mut visual, &format!("file-row-{beta_index}"));
+    visual.run_until_parked();
+    draw(&mut visual);
+    // Open the selected beta file through its row shortcut route.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::OpenFile {
+                path: kingfisher_app::browse_files::EntryPath::from_path(PathBuf::from("beta.pgn"))
+                    .expect("path"),
+            },
+            cx,
+        );
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("edit-game-view").is_some());
+    let root = handle.root(cx).expect("root");
+    assert!(root.read_with(cx, |ws, _| ws.page() == super::Page::Board));
+}
+
+#[gpui::test]
+async fn engines_page_adds_options_removes_reports_missing_and_catalogues(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let engine_path = harness.path("stockfish");
+    harness.probe.set_description(
+        &engine_path,
+        EngineDescription {
+            name: "Stockfish".to_owned(),
+            author: "Author".to_owned(),
+            options: vec![
+                EngineOption::Spin {
+                    name: "Hash".to_owned(),
+                    default: 16,
+                    min: 1,
+                    max: 128,
+                },
+                EngineOption::Check {
+                    name: "UCI_ShowWDL".to_owned(),
+                    default: true,
+                },
+                EngineOption::Button {
+                    name: "Clear Hash".to_owned(),
+                },
+            ],
+        },
+    );
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-engines");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("engines-page").is_some());
+    assert!(visual.debug_bounds("engines-empty").is_some());
+    harness
+        .prompts
+        .push_paths(Ok(Some(vec![engine_path.clone()])));
+    click_debug(&mut visual, "engine-add");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("engine-detail").is_some());
+    assert_eq!(harness.probe.button_calls().len(), 0);
+    click_debug(&mut visual, "engine-option-spin-inc-hash");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "engine-option-check-uci-showwdl");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "engine-button-clear-hash");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(
+        harness.probe.button_calls(),
+        vec![(engine_path.clone(), "Clear Hash".to_owned())]
+    );
+    // Rename through the name field.
+    click_debug(&mut visual, "engine-name-field");
+    visual.simulate_keystrokes("ctrl-a");
+    visual.simulate_input("Renamed");
+    visual.simulate_keystrokes("enter");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    let stored = InstalledEngines::load(harness.choices.as_ref()).0;
+    assert_eq!(stored.entries()[0].name(), "Renamed");
+    assert!(stored.entries()[0].value("Hash").is_some());
+    assert!(stored.entries()[0].value("UCI_ShowWDL").is_some());
+    // Reset one option and all options.
+    click_debug(&mut visual, "engine-option-reset-hash");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        InstalledEngines::load(harness.choices.as_ref()).0.entries()[0]
+            .value("Hash")
+            .is_none()
+    );
+    click_debug(&mut visual, "engine-reset");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        InstalledEngines::load(harness.choices.as_ref()).0.entries()[0]
+            .values()
+            .is_empty()
+    );
+    let stored_id = InstalledEngines::load(harness.choices.as_ref()).0.entries()[0]
+        .id()
+        .clone();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::SetOption {
+                id: stored_id.clone(),
+                value: OptionValue::Spin {
+                    name: "Missing".to_owned(),
+                    value: 1,
+                },
+            },
+            cx,
+        );
+    });
+    assert!(
+        handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| { !ws.problems.is_empty() })
+    );
+    clear_problems(&handle, &mut visual);
+    // Catalogue requires permission.
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("engine-network-disabled").is_some());
+    click_debug(&mut visual, "engine-catalogue-load");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(harness.downloads.catalogue_calls(), 0);
+    clear_problems(&handle, &mut visual);
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    let catalogue_entry = EngineEntry {
+        name: "Engine Zero".to_owned(),
+        version: "1".to_owned(),
+        os: "linux".to_owned(),
+        bmi2: false,
+        image: None,
+        download_url: "https://example.test/e".to_owned(),
+        path: "engine".to_owned(),
+        elo: Some(3500),
+        download_size: Some(10),
+        checksum: None,
+    };
+    harness.downloads.push_catalogue(Ok(vec![catalogue_entry]));
+    click_debug(&mut visual, "engine-catalogue-load");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert_eq!(harness.downloads.catalogue_calls(), 1);
+    assert!(visual.debug_bounds("engine-catalogue-entry-0").is_some());
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("engine-download-result").is_some());
+    assert_eq!(harness.downloads.download_calls(), 1);
+    // Cancelling a running download reaches the port and shows the result.
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("engine-download-cancel").is_some());
+    click_debug(&mut visual, "engine-download-cancel");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let cancelled = handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view
+            .read(cx)
+            .state()
+            .download
+            .as_ref()
+            .and_then(|download| download.message.clone())
+            .unwrap_or_default()
+    });
+    assert!(cancelled.contains("cancelled"), "{cancelled}");
+    // Catalogue failure and download failure are displayed.
+    harness
+        .downloads
+        .push_catalogue(Err(CatalogueError::InvalidTarget));
+    click_debug(&mut visual, "engine-catalogue-load");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("engine-catalogue-failure").is_some());
+    harness
+        .downloads
+        .push_catalogue(Err(CatalogueError::Request(RequestError::Cancelled)));
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::LoadCatalogue, cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    let catalogue_cleared = handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view.read(cx).state().catalogue.failure.is_none()
+    });
+    assert!(catalogue_cleared);
+    harness
+        .downloads
+        .push_download(Err(CatalogueError::Storage));
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Download(0), cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let failed_download = handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view
+            .read(cx)
+            .state()
+            .download
+            .as_ref()
+            .and_then(|download| download.failure.as_ref())
+            .is_some()
+    });
+    assert!(failed_download);
+    // Remove asks and removes engines until none remain.
+    loop {
+        let count = handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, cx| ws.install_view.read(cx).state().engines.len());
+        if count == 0 {
+            break;
+        }
+        draw(&mut visual);
+        click_debug(&mut visual, "engine-remove");
+        draw(&mut visual);
+        assert!(visual.debug_bounds("engine-remove-question").is_some());
+        click_debug(&mut visual, "engine-remove-confirm");
+        pump_ui(&mut visual);
+        settle(&mut visual, &harness);
+    }
+    assert!(
+        InstalledEngines::load(harness.choices.as_ref())
+            .0
+            .is_empty()
+    );
+    // A missing engine path is reported when the page opens.
+    let missing = PathBuf::from("/missing/engine");
+    let harness2 = Harness::new();
+    seed_installed_engines(
+        &harness2,
+        &[(missing.to_string_lossy().as_ref(), "Missing")],
+    );
+    let (handle2, mut visual2) = open_workspace(cx, harness2.services()).await;
+    settle(&mut visual2, &harness2);
+    click_debug(&mut visual2, "sidebar-engines");
+    settle(&mut visual2, &harness2);
+    draw(&mut visual2);
+    assert!(visual2.debug_bounds("engine-missing").is_some());
+    let _ = handle2;
+}
+
+#[test]
+fn installed_engine_errors_map_to_translated_problems() {
+    use kingfisher_app::install_engine::InstalledEngineError;
+    use kingfisher_app::run_engine::OptionRejection;
+    let errors = [
+        InstalledEngineError::EmptyPath,
+        InstalledEngineError::MissingName,
+        InstalledEngineError::DuplicatePath,
+        InstalledEngineError::UnknownEngine,
+        InstalledEngineError::UnknownOption {
+            name: "Hash".to_owned(),
+        },
+        InstalledEngineError::InvalidOptionValue {
+            name: "Hash".to_owned(),
+            reason: OptionRejection::OutOfRange,
+        },
+    ];
+    let mut messages = std::collections::BTreeSet::new();
+    for error in &errors {
+        let problem = super::install_engine::installed_error_problem(Language::English, error);
+        assert!(!problem.message.is_empty());
+        assert!(!problem.action.is_empty());
+        messages.insert(problem.message);
+    }
+    assert_eq!(messages.len(), errors.len());
+}
+
+#[test]
+fn engine_settings_take_lines_from_multipv_and_keep_other_options() {
+    let values = vec![
+        OptionValue::Spin {
+            name: "MultiPV".to_owned(),
+            value: 4,
+        },
+        OptionValue::Spin {
+            name: "Hash".to_owned(),
+            value: 128,
+        },
+        OptionValue::Check {
+            name: "UCI_ShowWDL".to_owned(),
+            value: true,
+        },
+    ];
+    let settings = super::analyse_engines::settings_of(&values);
+    assert_eq!(settings.lines.get(), 4);
+    assert_eq!(settings.options.len(), 2);
+    assert!(
+        settings
+            .options
+            .iter()
+            .all(|value| value.name() != "MultiPV")
+    );
+    let zero = super::analyse_engines::settings_of(&[OptionValue::Spin {
+        name: "MultiPV".to_owned(),
+        value: 0,
+    }]);
+    assert_eq!(zero.lines.get(), 1);
+    let huge = super::analyse_engines::settings_of(&[OptionValue::Spin {
+        name: "MultiPV".to_owned(),
+        value: 100_000,
+    }]);
+    assert_eq!(huge.lines.get(), 1);
+}
+
+struct OnlyPrompts;
+
+impl PromptPaths for OnlyPrompts {
+    fn prompt_for_paths(
+        &self,
+        _cx: &App,
+        _title: &str,
+        _directory: &Path,
+    ) -> BoxFuture<'static, Result<Option<Vec<PathBuf>>, PromptError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn prompt_for_new_path(
+        &self,
+        _cx: &App,
+        _prompt: NewPathPrompt<'_>,
+    ) -> BoxFuture<'static, Result<Option<PathBuf>, PromptError>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+struct OnlyProbe;
+
+impl ProbeEngine for OnlyProbe {
+    fn probe(&self, binary: &EngineBinary, _cancel: Cancel) -> Result<String, EngineError> {
+        if binary.path == Path::new("/bad") {
+            Err(EngineError::NotAnEngine)
+        } else {
+            Ok("Probe Name".to_owned())
+        }
+    }
+}
+
+#[gpui::test]
+async fn default_prompt_folder_and_probe_describe_press_are_safe(_cx: &mut TestAppContext) {
+    let cx = _cx;
+    let prompts = OnlyPrompts;
+    let future = cx.update(|cx| prompts.prompt_for_folder(cx, "Choose", Path::new("/tmp")));
+    assert_eq!(future.await.expect("folder"), None);
+    let probe = OnlyProbe;
+    let description = probe
+        .describe(&EngineBinary::new("/good"), Cancel::new())
+        .expect("description");
+    assert_eq!(description.name, "Probe Name");
+    assert!(description.options.is_empty());
+    assert!(matches!(
+        probe.describe(&EngineBinary::new("/bad"), Cancel::new()),
+        Err(EngineError::NotAnEngine)
+    ));
+    probe
+        .press_option(&EngineBinary::new("/good"), "Clear", Cancel::new())
+        .expect("press");
+}
+
+fn key_event(key: &str, shift: bool) -> gpui::KeyDownEvent {
+    gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke {
+            modifiers: Modifiers {
+                shift,
+                ..Modifiers::none()
+            },
+            key: key.to_owned(),
+            key_char: None,
+        },
+        is_held: false,
+        prefer_character_input: false,
+    }
+}
+
+#[gpui::test]
+async fn sidebar_accessor_keyboard_and_same_page_switching_are_safe(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let root = handle.root(cx).expect("root");
+    assert!(root.read_with(cx, |ws, _| ws.sidebar_visible()));
+    // Clicking the active Board item keeps the page and focuses it again.
+    click_debug(&mut visual, "sidebar-board");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("start-page").is_some());
+    // Keyboard activation switches pages and ignores modified or other keys.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.sidebar_key(super::Page::Board, &key_event("enter", false), cx);
+        ws.sidebar_key(super::Page::Files, &key_event("space", false), cx);
+        ws.sidebar_key(super::Page::Engines, &key_event("enter", true), cx);
+        ws.sidebar_key(super::Page::Board, &key_event("x", false), cx);
+    });
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("files-page").is_some());
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.sidebar_key(super::Page::Board, &key_event("space", false), cx);
+    });
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("start-page").is_some());
+}
+
+#[gpui::test]
+async fn files_page_covers_folder_creation_cancel_and_job_failures(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    harness.shelf.set_entries(vec![
+        test_entry("alpha.pgn", "alpha", FileKind::Game, Vec::new()),
+        test_entry("openings", "openings", FileKind::Folder, Vec::new()),
+    ]);
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-files");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    // Create a folder through the dialog.
+    click_debug(&mut visual, "files-create-dir");
+    draw(&mut visual);
+    click_debug(&mut visual, "files-dialog-field");
+    visual.simulate_input("archive");
+    visual.run_until_parked();
+    click_debug(&mut visual, "files-dialog-confirm");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(
+        harness
+            .shelf
+            .list()
+            .expect("entries")
+            .iter()
+            .any(|entry| entry.name == "archive")
+    );
+    // Cancelled folder prompt leaves the root unchanged.
+    let roots_before = harness.opener.roots.lock().expect("roots").len();
+    harness.prompts.push_folder(Ok(None));
+    click_debug(&mut visual, "files-change-dir");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(
+        harness.opener.roots.lock().expect("roots").len(),
+        roots_before
+    );
+    // A dropped opener job reports a problem.
+    clear_problems(&handle, &mut visual);
+    harness
+        .prompts
+        .push_folder(Ok(Some(harness.dir.join("other"))));
+    harness.jobs.drop_next_job();
+    click_debug(&mut visual, "files-change-dir");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    clear_problems(&handle, &mut visual);
+    // A dropped create job reports a problem and keeps the dialog open.
+    draw(&mut visual);
+    click_debug(&mut visual, "files-create-file");
+    draw(&mut visual);
+    click_debug(&mut visual, "files-dialog-field");
+    visual.simulate_input("dropped");
+    visual.run_until_parked();
+    harness.jobs.drop_next_job();
+    click_debug(&mut visual, "files-dialog-confirm");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    clear_problems(&handle, &mut visual);
+    // A dropped rename job reports a problem.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+                name: "renamed".to_owned(),
+                folder: false,
+            },
+            cx,
+        );
+    });
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+                name: "renamed".to_owned(),
+                folder: false,
+            },
+            cx,
+        );
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+}
+
+fn test_catalogue_entry(name: &str, version: &str) -> EngineEntry {
+    EngineEntry {
+        name: name.to_owned(),
+        version: version.to_owned(),
+        os: "linux".to_owned(),
+        bmi2: false,
+        image: None,
+        download_url: "https://example.test/engine".to_owned(),
+        path: "engine".to_owned(),
+        elo: Some(3500),
+        download_size: Some(10),
+        checksum: None,
+    }
+}
+
+#[gpui::test]
+async fn engines_page_covers_job_failures_guards_and_empty_versions(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let engine_path = harness.path("stockfish");
+    harness.probe.set_description(
+        &engine_path,
+        EngineDescription {
+            name: "Stockfish".to_owned(),
+            author: "Author".to_owned(),
+            options: vec![EngineOption::Button {
+                name: "Clear Hash".to_owned(),
+            }],
+        },
+    );
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-engines");
+    settle(&mut visual, &harness);
+    // Refresh, unknown engine events, missing catalogue entries and no cancellation.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Refresh, cx);
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::Remove(EngineId::new("ghost")),
+            cx,
+        );
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::PressButton {
+                id: EngineId::new("ghost"),
+                name: "Clear".to_owned(),
+            },
+            cx,
+        );
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::CancelDownload,
+            cx,
+        );
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Download(0), cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    // Add a button option engine, then report probe errors and dropped jobs.
+    harness
+        .prompts
+        .push_paths(Ok(Some(vec![engine_path.clone()])));
+    click_debug(&mut visual, "engine-add");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    harness
+        .probe
+        .set_button_error(Some(EngineError::NotAnEngine));
+    click_debug(&mut visual, "engine-button-clear-hash");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    clear_problems(&handle, &mut visual);
+    harness.probe.set_button_error(None);
+    harness.jobs.drop_next_job();
+    click_debug(&mut visual, "engine-button-clear-hash");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    clear_problems(&handle, &mut visual);
+    // With network disabled both catalogue load and download report the denial.
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::LoadCatalogue, cx);
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Download(0), cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(
+        handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.len() >= 2)
+    );
+    clear_problems(&handle, &mut visual);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    // A dropped catalogue job reports a catalogue failure.
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::LoadCatalogue, cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view.read(cx).state().catalogue.failure.is_some()
+    }));
+    clear_problems(&handle, &mut visual);
+    // A second load while loading is ignored, and an empty version keeps the name.
+    harness
+        .downloads
+        .push_catalogue(Ok(vec![test_catalogue_entry("Empty Version", "")]));
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-catalogue-load");
+    pump_ui(&mut visual);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::LoadCatalogue, cx);
+    });
+    settle(&mut visual, &harness);
+    assert_eq!(harness.downloads.catalogue_calls(), 1);
+    draw(&mut visual);
+    harness.jobs.drop_next_job();
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view
+            .read(cx)
+            .state()
+            .download
+            .as_ref()
+            .is_some_and(|download| download.failure.is_some())
+    }));
+    // A successful download of an entry without version uses its bare name.
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    let titled = handle
+        .root(cx)
+        .expect("root")
+        .read_with(cx, |ws, cx| {
+            ws.install_view
+                .read(cx)
+                .state()
+                .download
+                .as_ref()
+                .map(|download| download.name.clone())
+        })
+        .unwrap_or_default();
+    assert_eq!(titled, "Empty Version");
+}
+
+#[gpui::test]
+async fn engines_page_installs_downloads_guards_restarts_and_cancels_on_permission_off(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-engines");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    harness
+        .downloads
+        .push_catalogue(Ok(vec![test_catalogue_entry("Poller", "1")]));
+    click_debug(&mut visual, "engine-catalogue-load");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    // A queued download is active and a second download request is ignored.
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Download(0), cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(harness.downloads.download_calls(), 1);
+    draw(&mut visual);
+    let installed = handle
+        .root(cx)
+        .expect("root")
+        .read_with(cx, |ws, cx| ws.install_view.read(cx).state().engines.len());
+    assert_eq!(installed, 1);
+    assert!(handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view
+            .read(cx)
+            .state()
+            .download
+            .as_ref()
+            .and_then(|download| download.message.clone())
+            .is_some()
+    }));
+    // Cancelling and restarting the catalogue makes the older result stale.
+    harness
+        .downloads
+        .push_catalogue(Ok(vec![test_catalogue_entry("First", "1")]));
+    harness
+        .downloads
+        .push_catalogue(Ok(vec![test_catalogue_entry("Second", "2")]));
+    click_debug(&mut visual, "engine-catalogue-load");
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-catalogue-load");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    let entries = handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view.read(cx).state().catalogue.entries.clone()
+    });
+    assert_eq!(entries[0].name, "Second");
+    // Turning network off cancels a queued download and shows it as cancelled.
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    let message = handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view
+            .read(cx)
+            .state()
+            .download
+            .as_ref()
+            .and_then(|download| download.message.clone())
+    });
+    assert!(
+        message
+            .as_deref()
+            .is_some_and(|text| text.contains("cancelled")),
+        "{message:?}"
+    );
+    assert!(harness.downloads.last_cancel_cancelled());
+}
+
+#[gpui::test]
+async fn folder_rename_updates_open_tab_recent_and_in_flight_auto_save(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let games = harness.dir.join("games");
+    let beta = games.join("books").join("beta.pgn");
+    harness.fs.put(&beta, PGN_GAME);
+    harness.shelf.set_entries(vec![test_entry(
+        "books",
+        "books",
+        FileKind::Folder,
+        vec![test_entry(
+            "books/beta.pgn",
+            "beta",
+            FileKind::Game,
+            Vec::new(),
+        )],
+    )]);
+    let launch = Launch {
+        paths: vec![beta.clone()],
+        errors: Vec::new(),
+    };
+    let (handle, mut visual) = open_workspace(
+        cx,
+        harness.services_with(Arc::clone(&harness.choices) as Arc<dyn ChoiceStore>, launch),
+    )
+    .await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    // Start a folder rename, then queue an auto-save request that still captures
+    // the old path while the rename job runs first.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("books")).expect("path"),
+                name: "library".to_owned(),
+                folder: true,
+            },
+            cx,
+        );
+    });
+    harness.clock.advance(Duration::from_millis(1200));
+    workspace_click(&handle, &mut visual, |ws, cx| ws.tick(cx));
+    assert!(harness.jobs.pending() >= 2);
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    let root = handle.root(cx).expect("root");
+    let renamed = root.read_with(cx, |ws, _| {
+        let tab = ws
+            .tabs
+            .tabs()
+            .iter()
+            .find(|tab| tab.content().as_game().is_some())
+            .expect("game tab");
+        tab.title()
+    });
+    assert_eq!(
+        renamed,
+        kingfisher_app::arrange_tabs::TabTitle::File {
+            path: games.join("library/beta.pgn"),
+            index: 0
+        }
+    );
+    assert!(root.read_with(cx, |ws, _| {
+        ws.tabs
+            .tabs()
+            .iter()
+            .filter_map(|tab| tab.content().as_game())
+            .any(|game| game.is_unsaved())
+    }));
+    let old_path = games.join("books/beta.pgn");
+    let new_path = games.join("library/beta.pgn");
+    let bytes = harness.fs.bytes(&old_path).expect("old file");
+    harness.fs.remove(&old_path);
+    harness.fs.put_bytes(&new_path, &bytes);
+    while harness.jobs.pending() > 0 {
+        harness.jobs.run_one();
+        pump_ui(&mut visual);
+    }
+    settle(&mut visual, &harness);
+    let (still_connected, unsaved) = root.read_with(cx, |ws, _| {
+        let game = ws
+            .tabs
+            .tabs()
+            .iter()
+            .find_map(|tab| tab.content().as_game())
+            .expect("game");
+        let connected = matches!(
+            game.origin(),
+            kingfisher_app::edit_game::GameOrigin::File(place)
+                if place.path == games.join("library/beta.pgn")
+        );
+        (connected, game.is_unsaved())
+    });
+    assert!(still_connected);
+    assert!(!unsaved);
+    let recent = root.read_with(cx, |ws, _| {
+        ws.recent
+            .entries
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(recent, vec![games.join("library/beta.pgn")]);
+    assert_eq!(
+        kingfisher_app::browse_files::load_root(harness.choices.as_ref()).0,
+        None
+    );
+    let stored = harness
+        .choices
+        .read(kingfisher_app::open_game::RECENT_KEY)
+        .unwrap_or_default();
+    assert!(stored.contains("library"), "{stored}");
+}
+
+#[gpui::test]
+async fn removing_a_file_marks_the_tab_immediately_and_drops_late_auto_save(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    let games = harness.dir.join("games");
+    let alpha = games.join("alpha.pgn");
+    harness.fs.put(&alpha, PGN_GAME);
+    harness.shelf.set_entries(vec![test_entry(
+        "alpha.pgn",
+        "alpha",
+        FileKind::Game,
+        Vec::new(),
+    )]);
+    let launch = Launch {
+        paths: vec![alpha.clone()],
+        errors: Vec::new(),
+    };
+    let (handle, mut visual) = open_workspace(
+        cx,
+        harness.services_with(Arc::clone(&harness.choices) as Arc<dyn ChoiceStore>, launch),
+    )
+    .await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Remove {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+            },
+            cx,
+        );
+    });
+    harness.clock.advance(Duration::from_millis(1200));
+    workspace_click(&handle, &mut visual, |ws, cx| ws.tick(cx));
+    assert!(harness.jobs.pending() >= 2);
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    let root = handle.root(cx).expect("root");
+    let (issue, unsaved) = root.read_with(cx, |ws, _| {
+        let game = ws
+            .tabs
+            .tabs()
+            .iter()
+            .find_map(|tab| tab.content().as_game())
+            .expect("game");
+        (game.file_issue().is_some(), game.is_unsaved())
+    });
+    assert!(issue);
+    assert!(unsaved);
+    harness.fs.remove(&alpha);
+    while harness.jobs.pending() > 0 {
+        harness.jobs.run_one();
+        pump_ui(&mut visual);
+    }
+    settle(&mut visual, &harness);
+    let (issue, unsaved, recent_unavailable) = root.read_with(cx, |ws, _| {
+        let game = ws
+            .tabs
+            .tabs()
+            .iter()
+            .find_map(|tab| tab.content().as_game())
+            .expect("game");
+        let recent_unavailable = ws
+            .recent
+            .entries
+            .iter()
+            .find(|entry| entry.path == alpha)
+            .is_some_and(|entry| !entry.available);
+        (
+            game.file_issue().is_some(),
+            game.is_unsaved(),
+            recent_unavailable,
+        )
+    });
+    assert!(issue);
+    assert!(unsaved);
+    assert!(recent_unavailable);
+}
+
+#[gpui::test]
+async fn sidebar_visibility_is_remembered_across_a_restart(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    visual.simulate_keystrokes("ctrl-shift-b");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("sidebar").is_none());
+    let _ = handle;
+    let restarted = harness.restarted();
+    let (handle2, mut visual2) = open_workspace(cx, restarted.services()).await;
+    settle(&mut visual2, &restarted);
+    draw(&mut visual2);
+    let root = handle2.root(cx).expect("root");
+    assert!(!root.read_with(cx, |ws, _| ws.sidebar_visible()));
+    assert!(visual2.debug_bounds("sidebar").is_none());
+}
+
+#[gpui::test]
+async fn rename_waits_for_an_in_flight_save_and_then_follows_the_new_path(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let games = harness.dir.join("games");
+    let alpha = games.join("alpha.pgn");
+    harness.fs.put(&alpha, PGN_GAME);
+    harness.shelf.set_entries(vec![test_entry(
+        "alpha.pgn",
+        "alpha",
+        FileKind::Game,
+        Vec::new(),
+    )]);
+    let launch = Launch {
+        paths: vec![alpha.clone()],
+        errors: Vec::new(),
+    };
+    let (handle, mut visual) = open_workspace(
+        cx,
+        harness.services_with(Arc::clone(&harness.choices) as Arc<dyn ChoiceStore>, launch),
+    )
+    .await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    harness.clock.advance(Duration::from_millis(1200));
+    workspace_click(&handle, &mut visual, |ws, cx| ws.tick(cx));
+    let pending = harness.jobs.pending();
+    assert!(pending >= 1);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+                name: "renamed".to_owned(),
+                folder: false,
+            },
+            cx,
+        );
+    });
+    let root = handle.root(cx).expect("root");
+    assert_eq!(harness.jobs.pending(), pending);
+    assert!(root.read_with(cx, |ws, _| ws.files.next_change().is_some()));
+    settle(&mut visual, &harness);
+    let (path, unsaved) = root.read_with(cx, |ws, _| {
+        let game = ws
+            .tabs
+            .tabs()
+            .iter()
+            .find_map(|tab| tab.content().as_game())
+            .expect("game");
+        let path = match game.origin() {
+            kingfisher_app::edit_game::GameOrigin::File(place) => Some(place.path.clone()),
+            _ => None,
+        };
+        (path, game.is_unsaved())
+    });
+    assert_eq!(path, Some(games.join("renamed.pgn")));
+    assert!(!unsaved);
+}
+
+#[gpui::test]
+async fn failed_probe_discards_installed_files_and_reports_cleanup_failures(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-engines");
+    settle(&mut visual, &harness);
+    harness.probe.set(
+        Path::new("/downloaded/engine"),
+        Err(EngineError::NotAnEngine),
+    );
+    harness
+        .downloads
+        .push_catalogue(Ok(vec![test_catalogue_entry("Broken", "1")]));
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-catalogue-load");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert_eq!(harness.downloads.discard_calls(), 1);
+    let failure = handle.root(cx).expect("root").read_with(cx, |ws, cx| {
+        ws.install_view
+            .read(cx)
+            .state()
+            .download
+            .as_ref()
+            .is_some_and(|download| download.failure.is_some())
+    });
+    assert!(failure);
+    clear_problems(&handle, &mut visual);
+    harness.downloads.fail_discard(CatalogueError::Storage);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(harness.downloads.discard_calls(), 2);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    clear_problems(&handle, &mut visual);
+    harness.downloads.allow_discard();
+    harness.downloads.push_download(Ok(DownloadedEngine::new(
+        PathBuf::from("/dropped/engine"),
+        4,
+    )));
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    harness.jobs.run_one();
+    harness.jobs.drop_next_job();
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(harness.downloads.discard_calls(), 3);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+}
+
+#[gpui::test]
+async fn folder_choice_save_failures_are_reported_and_retried(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let store = Arc::new(FailWritesStore::new());
+    let other = harness.dir.join("other");
+    let (handle, mut visual) =
+        open_workspace(cx, harness.services_with(store.clone(), Launch::default())).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-files");
+    settle(&mut visual, &harness);
+    harness.prompts.push_folder(Ok(Some(other.clone())));
+    click_debug(&mut visual, "files-change-dir");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    let root = handle.root(cx).expect("root");
+    assert!(!root.read_with(cx, |ws, _| ws.problems.is_empty()));
+    assert_eq!(
+        root.read_with(cx, |ws, _| ws.files.root().to_path_buf()),
+        other
+    );
+    store.allow();
+    harness.prompts.push_folder(Ok(Some(other.clone())));
+    click_debug(&mut visual, "files-change-dir");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(
+        kingfisher_app::browse_files::load_root(store.as_ref()).0,
+        Some(other)
+    );
+}
+
+#[gpui::test]
+async fn late_cancelled_download_result_is_discarded(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-engines");
+    settle(&mut visual, &harness);
+    harness
+        .downloads
+        .push_catalogue(Ok(vec![test_catalogue_entry("Late", "1")]));
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-catalogue-load");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    harness.downloads.ignore_cancel();
+    harness
+        .downloads
+        .push_download(Ok(DownloadedEngine::new(PathBuf::from("/late/engine"), 3)));
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    click_debug(&mut visual, "engine-network-allowed");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(harness.downloads.discard_calls(), 1);
+    let root = handle.root(cx).expect("root");
+    assert!(root.read_with(cx, |ws, _| ws.problems.is_empty()));
+}
+
+#[gpui::test]
+async fn ordered_setting_saves_keep_the_newest_waiting_value(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.save_auto_save_in_order(
+            kingfisher_app::save_game::AutoSaveSetting { enabled: false },
+            cx,
+        );
+        ws.save_auto_save_in_order(
+            kingfisher_app::save_game::AutoSaveSetting { enabled: true },
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
+    assert_eq!(
+        harness
+            .choices
+            .read(kingfisher_app::save_game::AUTO_SAVE_KEY)
+            .as_deref(),
+        Some("true")
+    );
+    let first = kingfisher_app::remember_window::WindowPlacement {
+        x: 10.0,
+        y: 20.0,
+        width: 800.0,
+        height: 600.0,
+        maximized: false,
+    };
+    let second = kingfisher_app::remember_window::WindowPlacement {
+        x: 30.0,
+        y: 40.0,
+        width: 1000.0,
+        height: 700.0,
+        maximized: true,
+    };
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.save_placement_in_order(first, cx);
+        ws.save_placement_in_order(second, cx);
+    });
+    settle(&mut visual, &harness);
+    assert_eq!(
+        kingfisher_app::remember_window::load(harness.choices.as_ref()).0,
+        Some(second)
+    );
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.toggle_sidebar(cx);
+        ws.toggle_sidebar(cx);
+    });
+    settle(&mut visual, &harness);
+    assert_eq!(
+        harness
+            .choices
+            .read(kingfisher_app::remember_window::SIDEBAR_VISIBLE_KEY)
+            .as_deref(),
+        Some("true")
+    );
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.install_flow
+            .engines_mut()
+            .add(EngineBinary::new("/engines/a"), "A")
+            .expect("first engine");
+        ws.persist_engines(cx);
+        ws.install_flow
+            .engines_mut()
+            .add(EngineBinary::new("/engines/b"), "B")
+            .expect("second engine");
+        ws.persist_engines(cx);
+    });
+    settle(&mut visual, &harness);
+    assert_eq!(
+        InstalledEngines::load(harness.choices.as_ref())
+            .0
+            .entries()
+            .len(),
+        2
+    );
+}
+
+#[gpui::test]
+async fn cancelling_during_probe_and_dropped_download_jobs_end_visibly(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-engines");
+    settle(&mut visual, &harness);
+    harness
+        .downloads
+        .push_catalogue(Ok(vec![test_catalogue_entry("Probe", "1")]));
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-catalogue-load");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    harness.downloads.push_download(Ok(DownloadedEngine::new(
+        PathBuf::from("/probing/engine"),
+        5,
+    )));
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::CancelDownload,
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
+    assert_eq!(harness.downloads.discard_calls(), 1);
+    let root = handle.root(cx).expect("root");
+    assert!(root.read_with(cx, |ws, cx| {
+        ws.install_view.read(cx).state().engines.is_empty()
+    }));
+    clear_problems(&handle, &mut visual);
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(crate::install_engine::InstallEngineEvent::Download(0), cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(!root.read_with(cx, |ws, _| ws.problems.is_empty()));
+    assert!(root.read_with(cx, |ws, _| ws.install_flow.download().is_none()));
+    clear_problems(&handle, &mut visual);
+    harness.downloads.push_download(Ok(DownloadedEngine::new(
+        PathBuf::from("/probing/panic"),
+        5,
+    )));
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    harness.probe.panic_next_describe();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::CancelDownload,
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| ws.problems.is_empty()));
+    assert_eq!(harness.downloads.discard_calls(), 2);
+}
+
+#[gpui::test]
+async fn dropped_discard_job_reports_a_problem(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-engines");
+    settle(&mut visual, &harness);
+    harness
+        .downloads
+        .push_catalogue(Ok(vec![test_catalogue_entry("Discard", "1")]));
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-catalogue-load");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    harness.downloads.push_download(Ok(DownloadedEngine::new(
+        PathBuf::from("/discard/engine"),
+        5,
+    )));
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_install_engine_event(
+            crate::install_engine::InstallEngineEvent::CancelDownload,
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+}
+
+#[gpui::test]
+async fn files_refresh_and_folder_choices_drop_stale_results(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let other = harness.dir.join("other");
+    harness.shelf.set_entries(vec![test_entry(
+        "alpha.pgn",
+        "alpha",
+        FileKind::Game,
+        Vec::new(),
+    )]);
+    harness
+        .prompts
+        .push_folder(Ok(Some(harness.dir.join("first"))));
+    harness.prompts.push_folder(Ok(Some(other.clone())));
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-files");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(crate::browse_files::BrowseFilesEvent::Refresh, cx);
+        ws.on_browse_files_event(crate::browse_files::BrowseFilesEvent::Refresh, cx);
+    });
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("file-row-0").is_some());
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(crate::browse_files::BrowseFilesEvent::ChooseFolder, cx);
+        ws.on_browse_files_event(crate::browse_files::BrowseFilesEvent::ChooseFolder, cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    let root = handle.root(cx).expect("root");
+    assert_eq!(
+        root.read_with(cx, |ws, _| ws.files.root().to_path_buf()),
+        other
+    );
+    harness
+        .prompts
+        .push_folder(Ok(Some(harness.dir.join("stale"))));
+    harness
+        .prompts
+        .push_folder(Ok(Some(harness.dir.join("final"))));
+    click_debug(&mut visual, "files-change-dir");
+    pump_ui(&mut visual);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(crate::browse_files::BrowseFilesEvent::ChooseFolder, cx);
+    });
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(
+        root.read_with(cx, |ws, _| ws.files.root().to_path_buf()),
+        harness.dir.join("final")
+    );
+}
+
+#[gpui::test]
+async fn dropped_file_operations_and_recent_writes_report_problems(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    harness.shelf.set_entries(vec![test_entry(
+        "alpha.pgn",
+        "alpha",
+        FileKind::Game,
+        Vec::new(),
+    )]);
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    click_debug(&mut visual, "sidebar-files");
+    settle(&mut visual, &harness);
+    clear_problems(&handle, &mut visual);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Remove {
+                path: EntryPath::from_path(PathBuf::from("missing.pgn")).expect("path"),
+            },
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    clear_problems(&handle, &mut visual);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("missing.pgn")).expect("path"),
+                name: "renamed".to_owned(),
+                folder: false,
+            },
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    clear_problems(&handle, &mut visual);
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+                name: "renamed".to_owned(),
+                folder: false,
+            },
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    clear_problems(&handle, &mut visual);
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Remove {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+            },
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+    clear_problems(&handle, &mut visual);
+    harness.jobs.drop_next_job();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.persist_recent_snapshot(cx);
+    });
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+}
+
+#[gpui::test]
+async fn recent_save_store_failure_is_reported(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let store = Arc::new(FailWritesStore::new());
+    let (handle, mut visual) =
+        open_workspace(cx, harness.services_with(store, Launch::default())).await;
+    settle(&mut visual, &harness);
+    clear_problems(&handle, &mut visual);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.persist_recent_snapshot(cx);
+    });
+    settle(&mut visual, &harness);
+    assert!(
+        !handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| ws.problems.is_empty())
+    );
+}
+
+#[gpui::test]
+async fn root_save_job_failure_reports_and_retries_the_waiting_root(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.files.request_root_save().expect("first root write");
+        let job = ws.files.begin_folder();
+        ws.files
+            .finish_folder::<()>(job, Ok(Ok((PathBuf::from("/newroot"), ws.files.shelf()))))
+            .expect("current")
+            .expect("opened")
+            .expect("root");
+        assert!(ws.files.request_root_save().is_none());
+        ws.files_folder_opened(cx);
+        ws.finish_root_write(Err(super::JobFailure::Cancelled), cx);
+    });
+    settle(&mut visual, &harness);
+    let root = handle.root(cx).expect("root");
+    assert!(!root.read_with(cx, |ws, _| ws.problems.is_empty()));
+    assert_eq!(
+        kingfisher_app::browse_files::load_root(harness.choices.as_ref()).0,
+        Some(PathBuf::from("/newroot"))
+    );
+}
+
+#[gpui::test]
+async fn manual_save_during_a_file_rename_waits_and_writes_the_new_path(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let games = harness.dir.join("games");
+    let alpha = games.join("alpha.pgn");
+    harness.fs.put(&alpha, PGN_GAME);
+    harness.shelf.set_entries(vec![test_entry(
+        "alpha.pgn",
+        "alpha",
+        FileKind::Game,
+        Vec::new(),
+    )]);
+    let launch = Launch {
+        paths: vec![alpha.clone()],
+        errors: Vec::new(),
+    };
+    let (handle, mut visual) = open_workspace(
+        cx,
+        harness.services_with(Arc::clone(&harness.choices) as Arc<dyn ChoiceStore>, launch),
+    )
+    .await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+                name: "renamed".to_owned(),
+                folder: false,
+            },
+            cx,
+        );
+    });
+    assert_eq!(harness.jobs.pending(), 1);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.save_active(false, cx);
+    });
+    assert_eq!(harness.jobs.pending(), 1);
+    let root = handle.root(cx).expect("root");
+    assert!(root.read_with(cx, |ws, _| ws.saving.any_saving()));
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    let renamed = games.join("renamed.pgn");
+    let original = harness.fs.bytes(&alpha).expect("original bytes");
+    harness.fs.remove(&alpha);
+    harness.fs.put_bytes(&renamed, &original);
+    while harness.jobs.pending() > 0 {
+        harness.jobs.run_one();
+        pump_ui(&mut visual);
+    }
+    settle(&mut visual, &harness);
+    assert_ne!(
+        harness.fs.bytes(&renamed).expect("saved"),
+        PGN_GAME.as_bytes()
+    );
+    assert!(harness.fs.bytes(&alpha).is_none());
+    let (path, unsaved) = root.read_with(cx, |ws, _| {
+        let game = ws
+            .tabs
+            .tabs()
+            .iter()
+            .find_map(|tab| tab.content().as_game())
+            .expect("game");
+        let path = match game.origin() {
+            kingfisher_app::edit_game::GameOrigin::File(place) => Some(place.path.clone()),
+            _ => None,
+        };
+        (path, game.is_unsaved())
+    });
+    assert_eq!(path, Some(renamed));
+    assert!(!unsaved);
+}
+
+#[gpui::test]
+async fn failed_rename_releases_a_waiting_save_on_the_old_path(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let games = harness.dir.join("games");
+    let alpha = games.join("alpha.pgn");
+    harness.fs.put(&alpha, PGN_GAME);
+    let launch = Launch {
+        paths: vec![alpha.clone()],
+        errors: Vec::new(),
+    };
+    let (handle, mut visual) = open_workspace(
+        cx,
+        harness.services_with(Arc::clone(&harness.choices) as Arc<dyn ChoiceStore>, launch),
+    )
+    .await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+                name: "renamed".to_owned(),
+                folder: false,
+            },
+            cx,
+        );
+        ws.save_active(false, cx);
+    });
+    assert_eq!(harness.jobs.pending(), 1);
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    while harness.jobs.pending() > 0 {
+        harness.jobs.run_one();
+        pump_ui(&mut visual);
+    }
+    settle(&mut visual, &harness);
+    assert!(
+        handle
+            .root(cx)
+            .expect("root")
+            .read_with(cx, |ws, _| !ws.problems.is_empty())
+    );
+    assert_ne!(
+        harness.fs.bytes(&alpha).expect("saved old path"),
+        PGN_GAME.as_bytes()
+    );
+    assert!(harness.fs.bytes(&games.join("renamed.pgn")).is_none());
+    let (path, unsaved) = handle.root(cx).expect("root").read_with(cx, |ws, _| {
+        let game = ws
+            .tabs
+            .tabs()
+            .iter()
+            .find_map(|tab| tab.content().as_game())
+            .expect("game");
+        let path = match game.origin() {
+            kingfisher_app::edit_game::GameOrigin::File(place) => Some(place.path.clone()),
+            _ => None,
+        };
+        (path, game.is_unsaved())
+    });
+    assert_eq!(path, Some(alpha));
+    assert!(!unsaved);
+}
+
+#[gpui::test]
+async fn quitting_between_rename_and_save_waits_and_uses_the_new_path(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let games = harness.dir.join("games");
+    let alpha = games.join("alpha.pgn");
+    harness.fs.put(&alpha, PGN_GAME);
+    harness.shelf.set_entries(vec![test_entry(
+        "alpha.pgn",
+        "alpha",
+        FileKind::Game,
+        Vec::new(),
+    )]);
+    let launch = Launch {
+        paths: vec![alpha.clone()],
+        errors: Vec::new(),
+    };
+    let (handle, mut visual) = open_workspace(
+        cx,
+        harness.services_with(Arc::clone(&harness.choices) as Arc<dyn ChoiceStore>, launch),
+    )
+    .await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+                name: "renamed".to_owned(),
+                folder: false,
+            },
+            cx,
+        );
+        ws.begin_quit(cx);
+    });
+    assert_eq!(harness.jobs.pending(), 1);
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("decision-dialog").is_some());
+    let renamed = games.join("renamed.pgn");
+    let root = handle.root(cx).expect("root");
+    assert!(root.read_with(cx, |ws, _| {
+        ws.tabs
+            .tabs()
+            .iter()
+            .find_map(|tab| tab.content().as_game())
+            .is_some_and(|game| {
+                matches!(
+                    game.origin(),
+                    kingfisher_app::edit_game::GameOrigin::File(place)
+                        if place.path == games.join("renamed.pgn")
+                )
+            })
+    }));
+    let original = harness.fs.bytes(&alpha).expect("original bytes");
+    harness.fs.remove(&alpha);
+    harness.fs.put_bytes(&renamed, &original);
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.handle_dialog_choice("save_all", cx);
+    });
+    assert!(harness.jobs.pending() >= 1);
+    while harness.jobs.pending() > 0 {
+        harness.jobs.run_one();
+        visual.run_until_parked();
+    }
+    settle(&mut visual, &harness);
+    assert_ne!(
+        harness.fs.bytes(&renamed).expect("saved new path"),
+        PGN_GAME.as_bytes()
+    );
+    assert!(harness.fs.bytes(&alpha).is_none());
+    assert_eq!(cx.windows().len(), 0);
+}
+
+#[gpui::test]
+async fn closing_waits_for_the_ordered_recent_snapshot(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    let path = harness.path("closing-recent.pgn");
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.recent.remember(&path);
+        ws.persist_recent_snapshot(cx);
+        ws.begin_quit(cx);
+    });
+    pump_ui(&mut visual);
+    assert!(harness.jobs.pending() >= 1);
+    assert!(
+        harness
+            .choices
+            .read(kingfisher_app::open_game::RECENT_KEY)
+            .is_none()
+    );
+    assert_eq!(cx.windows().len(), 1);
+    settle(&mut visual, &harness);
+    let stored = harness
+        .choices
+        .read(kingfisher_app::open_game::RECENT_KEY)
+        .expect("recent written");
+    assert!(stored.contains("closing-recent.pgn"), "{stored}");
+    while harness.jobs.pending() > 0 {
+        harness.jobs.run_one();
+        pump_ui(&mut visual);
+    }
+    settle(&mut visual, &harness);
+    assert_eq!(cx.windows().len(), 0);
+}
+
+#[gpui::test]
+async fn failed_setting_is_reported_and_retried_once_on_close(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let store = Arc::new(FailWritesStore::allowing());
+    let (handle, mut visual) = open_workspace(
+        cx,
+        harness.services_with(
+            Arc::clone(&store) as Arc<dyn ChoiceStore>,
+            Launch::default(),
+        ),
+    )
+    .await;
+    settle(&mut visual, &harness);
+    store.fail();
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.save_auto_save_in_order(
+            kingfisher_app::save_game::AutoSaveSetting { enabled: false },
+            cx,
+        );
+    });
+    settle(&mut visual, &harness);
+    let root = handle.root(cx).expect("root");
+    assert!(root.read_with(cx, |ws, _| !ws.problems.is_empty()));
+    clear_problems(&handle, &mut visual);
+    store.allow();
+    workspace_click(&handle, &mut visual, |ws, cx| ws.begin_quit(cx));
+    pump_ui(&mut visual);
+    assert!(harness.jobs.pending() >= 1);
+    settle(&mut visual, &harness);
+    while harness.jobs.pending() > 0 {
+        harness.jobs.run_one();
+        pump_ui(&mut visual);
+    }
+    settle(&mut visual, &harness);
+    assert_eq!(cx.windows().len(), 0);
+    assert_eq!(
+        store
+            .read(kingfisher_app::save_game::AUTO_SAVE_KEY)
+            .as_deref(),
+        Some("false")
+    );
+}
+
+#[gpui::test]
+async fn removing_a_managed_engine_waits_for_its_processes_and_trashes_its_folder(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    harness.analysis.hold_shutdown();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    open_empty_game(&mut visual, &harness, &handle);
+    harness
+        .downloads
+        .push_catalogue(Ok(vec![test_catalogue_entry("Managed", "1")]));
+    draw(&mut visual);
+    click_debug(&mut visual, "sidebar-engines");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-catalogue-load");
+    settle(&mut visual, &harness);
+    let folder = harness.dir.join("engines/Managed-1");
+    let binary = folder.join("engine");
+    harness
+        .downloads
+        .push_download(Ok(DownloadedEngine::with_cleanup(
+            binary,
+            5,
+            folder.clone(),
+            true,
+        )));
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-remove");
+    draw(&mut visual);
+    assert!(a11y(&mut visual).contains("trash"), "{}", a11y(&mut visual));
+    click_debug(&mut visual, "engine-remove-confirm");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(harness.downloads.trash_calls().is_empty());
+    let root = handle.root(cx).expect("root");
+    assert!(root.read_with(cx, |ws, _| ws.install_flow.engines().is_empty()));
+    harness.analysis.release_shutdowns();
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert_eq!(harness.downloads.trash_calls(), vec![folder.clone()]);
+
+    let user_engine = harness.path("chosen-engine");
+    harness.fs.put(&user_engine, "binary");
+    harness.probe.set(&user_engine, Ok("Chosen"));
+    harness
+        .prompts
+        .push_paths(Ok(Some(vec![user_engine.clone()])));
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-add");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-remove");
+    draw(&mut visual);
+    assert!(a11y(&mut visual).contains("stays"), "{}", a11y(&mut visual));
+    click_debug(&mut visual, "engine-remove-confirm");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| ws.install_flow.engines().is_empty()));
+    assert_eq!(harness.downloads.trash_calls(), vec![folder]);
+    assert!(harness.fs.bytes(&user_engine).is_some());
+    assert!(visual.debug_bounds("engines-page").is_some());
+
+    let second_folder = harness.dir.join("engines/Managed-1-2");
+    let second_binary = second_folder.join("engine");
+    harness
+        .downloads
+        .push_download(Ok(DownloadedEngine::with_cleanup(
+            second_binary,
+            5,
+            second_folder,
+            true,
+        )));
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-download-0");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    harness.downloads.fail_trash(CatalogueError::Trash);
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-remove");
+    draw(&mut visual);
+    click_debug(&mut visual, "engine-remove-confirm");
+    pump_ui(&mut visual);
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| {
+        ws.problems
+            .iter()
+            .any(|problem| problem.message.contains("trash"))
+    }));
+    assert_eq!(harness.downloads.trash_calls().len(), 2);
+}
+
+#[gpui::test]
+async fn closing_a_tab_waits_behind_a_rename_when_a_manual_save_is_also_queued(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    let games = harness.dir.join("games");
+    let alpha = games.join("alpha.pgn");
+    harness.fs.put(&alpha, PGN_GAME);
+    harness.shelf.set_entries(vec![test_entry(
+        "alpha.pgn",
+        "alpha",
+        FileKind::Game,
+        Vec::new(),
+    )]);
+    let launch = Launch {
+        paths: vec![alpha.clone()],
+        errors: Vec::new(),
+    };
+    let (handle, mut visual) = open_workspace(
+        cx,
+        harness.services_with(Arc::clone(&harness.choices) as Arc<dyn ChoiceStore>, launch),
+    )
+    .await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    edit_glyph_with_keys(&mut visual);
+    settle(&mut visual, &harness);
+    let root = handle.root(cx).expect("root");
+    let tab_id = root.read_with(cx, |ws, _| ws.tabs.active().expect("file tab"));
+    workspace_click(&handle, &mut visual, move |ws, cx| {
+        ws.on_browse_files_event(
+            crate::browse_files::BrowseFilesEvent::Rename {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+                name: "renamed".to_owned(),
+                folder: false,
+            },
+            cx,
+        );
+        ws.request_close_tab(tab_id, Some(tab_id), cx);
+    });
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.handle_dialog_choice("save", cx);
+    });
+    workspace_click(&handle, &mut visual, |ws, cx| ws.save_active(false, cx));
+    assert!(root.read_with(cx, |ws, _| {
+        ws.saving
+            .waiting_saves
+            .iter()
+            .any(|save| save.continuation == super::SaveContinuation::CloseTab)
+    }));
+    harness.jobs.run_one();
+    pump_ui(&mut visual);
+    let renamed = games.join("renamed.pgn");
+    let original = harness.fs.bytes(&alpha).expect("original bytes");
+    harness.fs.remove(&alpha);
+    harness.fs.put_bytes(&renamed, &original);
+    while harness.jobs.pending() > 0 {
+        harness.jobs.run_one();
+        visual.run_until_parked();
+    }
+    settle(&mut visual, &harness);
+    assert!(root.read_with(cx, |ws, _| ws.tabs.tab(tab_id).is_none()));
+    assert_ne!(
+        harness.fs.bytes(&renamed).expect("saved new path"),
+        PGN_GAME.as_bytes()
+    );
+    assert!(harness.fs.bytes(&alpha).is_none());
 }

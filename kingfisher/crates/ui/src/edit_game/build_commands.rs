@@ -56,6 +56,8 @@ pub enum CommandId {
     MakeMain,
     /// Open the move context menu.
     OpenMenu,
+    /// Show the Moves side panel.
+    ShowMoves,
 }
 
 /// One command with its translated name, default key and enabled state.
@@ -80,7 +82,7 @@ struct CommandSpec {
 }
 
 /// The one table of editor commands: name, default key, slug and glyph.
-const COMMAND_TABLE: [CommandSpec; 24] = [
+const COMMAND_TABLE: [CommandSpec; 25] = [
     CommandSpec {
         id: CommandId::Previous,
         slug: "previous",
@@ -249,6 +251,13 @@ const COMMAND_TABLE: [CommandSpec; 24] = [
         glyph: None,
         name: |language| tr!(language, "edit.command.open_menu"),
     },
+    CommandSpec {
+        id: CommandId::ShowMoves,
+        slug: "show-moves",
+        key: "a",
+        glyph: None,
+        name: |language| tr!(language, "edit.command.show_moves"),
+    },
 ];
 
 /// The six glyph commands in key order.
@@ -367,7 +376,7 @@ pub(crate) fn command_enabled(id: CommandId, snapshot: Option<&GameSnapshot>) ->
         | CommandId::Glyph6 => selected_node(tree, snapshot).is_some(),
         CommandId::Promote => can_promote(tree, snapshot),
         CommandId::MakeMain => can_make_main(tree, snapshot),
-        CommandId::OpenMenu => true,
+        CommandId::OpenMenu | CommandId::ShowMoves => true,
     }
 }
 

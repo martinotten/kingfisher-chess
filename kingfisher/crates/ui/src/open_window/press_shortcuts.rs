@@ -78,16 +78,33 @@ impl Workspace {
         modifiers: Modifiers,
         cx: &mut Context<Self>,
     ) -> bool {
-        match key.to_ascii_lowercase().as_str() {
+        let key = key.to_ascii_lowercase();
+        if self.handle_shift_shortcut(&key, modifiers.shift, cx) {
+            return true;
+        }
+        match key.as_str() {
             "n" if !modifiers.shift => self.new_game(cx),
             "o" if !modifiers.shift => self.prompt_open_files(cx),
             "s" => self.save_active(modifiers.shift, cx),
             "w" if !modifiers.shift => self.close_active_tab(cx),
             "q" if !modifiers.shift => self.begin_quit(cx),
-            "t" if modifiers.shift => self.reopen_closed_tab(cx),
-            "t" => self.new_tab(cx),
-            "left" if modifiers.shift => self.nudge_active_tab(-1, cx),
-            "right" if modifiers.shift => self.nudge_active_tab(1, cx),
+            "t" if !modifiers.shift => self.new_tab(cx),
+            _ => return false,
+        }
+        true
+    }
+
+    fn handle_shift_shortcut(&mut self, key: &str, shift: bool, cx: &mut Context<Self>) -> bool {
+        if !shift {
+            return false;
+        }
+        match key {
+            "t" => self.reopen_closed_tab(cx),
+            "b" => self.toggle_sidebar(cx),
+            "f" => self.show_page(super::Page::Files, cx),
+            "e" => self.show_page(super::Page::Engines, cx),
+            "left" => self.nudge_active_tab(-1, cx),
+            "right" => self.nudge_active_tab(1, cx),
             _ => return false,
         }
         true

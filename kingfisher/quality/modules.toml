@@ -227,6 +227,7 @@ users = [
     "app::review_game",
     "app::run_engine",
     "app::solve_puzzles",
+    "desktop::build_window",
     "desktop::start_analysis",
     "duckdb::create_database",
     "duckdb::explore_position",
@@ -237,6 +238,7 @@ users = [
     "duckdb::import_puzzles",
     "duckdb::solve_puzzles",
     "engine::run_engine",
+    "files::install_engine",
     "network::allow_network",
     "network::check_update",
     "network::connect_account",
@@ -252,10 +254,12 @@ rule = "The same meaning looks the same everywhere and stays readable in every t
 users = [
     "ui::analyse_position",
     "ui::arrange_tabs",
+    "ui::browse_files",
     "ui::draw_board",
     "ui::edit_game",
     "ui::enter_move",
     "ui::enter_text",
+    "ui::install_engine",
     "ui::open_game",
     "ui::open_window",
     "ui::play_engine",
@@ -272,9 +276,11 @@ users = [
     "ui::analyse_position",
     "ui::apply_theme",
     "ui::arrange_tabs",
+    "ui::browse_files",
     "ui::draw_board",
     "ui::edit_game",
     "ui::enter_move",
+    "ui::install_engine",
     "ui::open_game",
     "ui::open_window",
     "ui::play_engine",
@@ -317,6 +323,7 @@ module = "app::remember_choice"
 rule = "A stored choice is validated when read and falls back to its default."
 users = [
     "app::allow_network",
+    "app::browse_files",
     "app::install_engine",
     "app::open_game",
     "app::play_engine",
@@ -339,9 +346,12 @@ users = [
     "app::explore_online",
     "app::install_engine",
     "app::probe_tablebase",
+    "desktop::build_window",
+    "files::install_engine",
     "network::allow_network",
     "network::connect_account",
     "network::install_engine",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -352,9 +362,11 @@ users = [
     "app::install_engine",
     "app::play_engine",
     "app::review_game",
+    "desktop::build_window",
     "desktop::start_analysis",
     "engine::run_engine",
     "ui::analyse_position",
+    "ui::install_engine",
     "ui::open_window",
     "ui::play_engine",
     "ui::review_game",
@@ -400,6 +412,7 @@ users = [
 module = "network::allow_network"
 rule = "Every request passes the permission check, limits and redirect rules."
 users = [
+    "desktop::build_window",
     "network::check_update",
     "network::connect_account",
     "network::explore_online",
@@ -426,7 +439,9 @@ module = "ui::report_problem"
 rule = "Every failure says what happened and what to do next."
 users = [
     "ui::analyse_position",
+    "ui::browse_files",
     "ui::edit_game",
+    "ui::install_engine",
     "ui::open_window",
     "ui::play_engine",
     "ui::practice_openings",
@@ -497,7 +512,11 @@ users = [
 module = "domain::name_opening"
 rule = "An opening position has one ECO code and name."
 users = [
+    "app::edit_game",
+    "app::play_engine",
     "app::review_game",
+    "ui::edit_game",
+    "ui::play_engine",
 ]
 
 [[shared]]
@@ -533,7 +552,9 @@ users = [
 module = "ui::enter_text"
 rule = "Text entry keeps editing input, selection and requests in one place."
 users = [
+    "ui::browse_files",
     "ui::edit_game",
+    "ui::install_engine",
     "ui::open_game",
     "ui::play_engine",
     "ui::review_game",

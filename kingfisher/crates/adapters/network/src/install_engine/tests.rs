@@ -226,3 +226,45 @@ async fn engine_http_errors_map_through_the_shared_vocabulary() {
     );
     assert_eq!(server.requests().len(), before);
 }
+
+#[test]
+fn archive_file_sink_writes_chunks_creates_parents_and_reports_failures() {
+    use super::ArchiveFileSink;
+    let base = std::env::temp_dir().join(format!(
+        "kf-network-sink-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0)
+    ));
+    let file = base.join("nested").join("engine.archive");
+    let sink = ArchiveFileSink::create(&file).expect("sink");
+    sink.write(b"first").expect("first");
+    sink.write(b"-second").expect("second");
+    assert_eq!(
+        std::fs::read(&file).expect("read"),
+        b"first-second".to_vec()
+    );
+    // A directory in place of a file cannot be created as a sink.
+    let dir = base.join("dir");
+    std::fs::create_dir_all(&dir).expect("dir");
+    assert!(matches!(
+        ArchiveFileSink::create(&dir),
+        Err(EngineError::Storage)
+    ));
+    // A write failure is reported as a storage error.
+    #[cfg(target_os = "linux")]
+    {
+        let sink = ArchiveFileSink::create(std::path::Path::new("/dev/full")).expect("full sink");
+        assert_eq!(sink.write(b"data"), Err(EngineError::Storage));
+    }
+    // A parent path that is a file cannot be created as a directory.
+    let blocker = base.join("blocker");
+    std::fs::write(&blocker, b"x").expect("blocker");
+    assert!(matches!(
+        ArchiveFileSink::create(&blocker.join("archive")),
+        Err(EngineError::Storage)
+    ));
+    std::fs::remove_dir_all(&base).expect("cleanup");
+}

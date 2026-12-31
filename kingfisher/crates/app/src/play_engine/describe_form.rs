@@ -3,6 +3,7 @@
 use super::describe_setup::ColourChoice;
 use super::edit_setup::default_timed_form;
 use crate::run_engine::{EngineBinary, OptionValue};
+use kingfisher_domain::name_opening::OpeningSuggestion;
 
 /// Which of the two configured sides an edit means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,6 +250,8 @@ pub enum SetupEdit {
     SetStartKind(StartKind),
     /// Change the FEN text.
     SetFen(String),
+    /// Use an opening position as the starting position.
+    UseOpening(OpeningSuggestion),
     /// Switch the opening book on or off.
     SetBookEnabled(bool),
     /// Change the opening book path.

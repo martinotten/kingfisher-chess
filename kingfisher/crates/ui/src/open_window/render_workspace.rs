@@ -20,25 +20,23 @@ impl Workspace {
     ) -> impl IntoElement {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let toolbar = self.render_toolbar(language, theme, cx);
+        let board_page = self.pages.page() == super::Page::Board;
+        let toolbar = board_page.then(|| self.render_toolbar(language, theme, cx));
         let notice = self.render_problem(theme, cx);
         let content = self.render_content(language, cx);
-        let mut root = div()
-            .id("kingfisher")
-            .debug_selector(|| "workspace".to_owned())
-            .role(Role::Application)
-            .aria_label(WINDOW_TITLE)
-            .size_full()
+        let sidebar = self
+            .pages
+            .sidebar_visible()
+            .then(|| self.render_sidebar(theme, cx));
+        let main = div()
+            .id("workspace-main")
             .flex()
             .flex_col()
-            .relative()
-            .bg(theme.palette.background)
-            .text_color(theme.palette.text)
-            .track_focus(&self.focus_handle)
-            .capture_key_down(cx.listener(Self::on_key_capture))
-            .on_drop(cx.listener(Self::handle_drop))
-            .child(self.tab_bar.clone())
-            .child(toolbar)
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .when(board_page, |main| main.child(self.tab_bar.clone()))
+            .when_some(toolbar, |main, toolbar| main.child(toolbar))
             .children(notice)
             .child(
                 div()
@@ -49,6 +47,27 @@ impl Workspace {
                     .relative()
                     .child(content),
             );
+        let root = div()
+            .id("kingfisher")
+            .debug_selector(|| "workspace".to_owned())
+            .role(Role::Application)
+            .aria_label(WINDOW_TITLE)
+            .size_full()
+            .flex()
+            .flex_row()
+            .relative()
+            .bg(theme.palette.background)
+            .text_color(theme.palette.text)
+            .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(Self::on_key_capture))
+            .on_drop(cx.listener(Self::handle_drop))
+            .children(sidebar)
+            .child(main);
+        self.attach_overlays(root, cx)
+    }
+
+    fn attach_overlays(&self, root: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+        let mut root = root;
         if let Some(chooser) = &self.chooser {
             root = root.child(div().absolute().inset_0().child(chooser.view.clone()));
         }
@@ -153,20 +172,31 @@ impl Workspace {
     }
 
     fn render_content(&mut self, language: Language, cx: &mut Context<Self>) -> AnyElement {
+        match self.pages.page() {
+            super::Page::Files => {
+                return div()
+                    .size_full()
+                    .child(self.browse_view.clone())
+                    .into_any_element();
+            }
+            super::Page::Engines => {
+                return div()
+                    .size_full()
+                    .child(self.install_view.clone())
+                    .into_any_element();
+            }
+            super::Page::Board => {}
+        }
         if let Some((_, view)) = &self.active.view {
             let view = view.clone();
             return div().size_full().child(view).into_any_element();
         }
-        if self.tabs.active_tab().is_some_and(|tab| {
-            matches!(
-                tab.content(),
-                kingfisher_app::arrange_tabs::TabContent::Start
-            )
-        }) {
+        let active_kind = super::describe_tab::active_kind(&self.tabs);
+        if matches!(active_kind, super::describe_tab::ActiveKind::Start) {
             let page = self.start_page.clone();
             return div().size_full().child(page).into_any_element();
         }
-        let loading = self.tabs.active_tab().is_some_and(|tab| tab.is_pending());
+        let loading = matches!(active_kind, super::describe_tab::ActiveKind::Pending(_));
         let (title, description) = if loading {
             (
                 tr!(language, "tabs.loading"),

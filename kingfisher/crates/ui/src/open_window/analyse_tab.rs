@@ -42,7 +42,7 @@ pub(super) struct ActiveAnalysis {
 
 impl Workspace {
     pub(super) fn start_active_analysis(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
-        if self.active.analysis.is_some() {
+        if self.active.analysis.is_some() || self.pages.page() != super::Page::Board {
             return;
         }
         let Some((view_id, game_view)) = self.active.view.clone() else {
@@ -55,11 +55,11 @@ impl Workspace {
             self.report_analysis_error(&AnalyseError::IllegalMove, cx);
             return;
         };
-        let control: Rc<dyn crate::open_window::AnalysisControl> = match self
-            .services
-            .analysis
-            .start(position, self.engine_configs())
-        {
+        let control: Rc<dyn crate::open_window::AnalysisControl> = match super::StartAnalysis::start(
+            self.services.analysis.start.as_ref(),
+            position,
+            self.engine_configs(),
+        ) {
             Ok(control) => Rc::from(control),
             Err(error) => {
                 self.report_analysis_error(&error, cx);

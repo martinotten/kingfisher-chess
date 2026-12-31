@@ -1,7 +1,9 @@
 //! Turning a start choice or Chess960 number into a playable start position.
 
 use kingfisher_domain::game_tree::StartPosition;
+use kingfisher_domain::name_opening::OpeningSuggestion;
 use shakmaty::CastlingMode;
+use shakmaty::fen::Fen;
 
 use super::describe_setup::StartChoice;
 use super::error::{SetupError, SetupField, SetupProblem};
@@ -116,4 +118,10 @@ pub(super) fn build_start(choice: &StartChoice) -> Result<StartContent, SetupErr
         start,
         moves: Vec::new(),
     })
+}
+
+/// Formats the position of an opening suggestion as a FEN start.
+pub(super) fn opening_start_fen(opening: OpeningSuggestion) -> String {
+    let fen = Fen::try_from_setup(opening.position).unwrap_or_else(|error| error.ignore());
+    fen.to_string()
 }

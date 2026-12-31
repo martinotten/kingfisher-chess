@@ -250,6 +250,28 @@ fn assert_command_table(fixture: &Fixture, visual: &mut VisualTestContext) {
 }
 
 #[gpui::test]
+async fn editor_board_file_labels_keep_bottom_margin(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let prefix = fixture.view.read_with(visual, |view, cx| {
+        view.board.read(cx).board_prefix().to_string()
+    });
+    let board_id = format!("{prefix}-board");
+    let board_bounds = visual
+        .debug_bounds(leak_id(board_id.clone()))
+        .expect("editor board bounds");
+    let board_bottom = f32::from(board_bounds.origin.y + board_bounds.size.height);
+    for column in 0..8 {
+        let selector = leak_id(format!("{board_id}-file-{column}"));
+        let label = visual.debug_bounds(selector).expect("editor file label");
+        let bottom = f32::from(label.origin.y + label.size.height);
+        assert!(
+            bottom <= board_bottom - 1.0,
+            "file {column}: bottom {bottom} vs board {board_bottom}"
+        );
+    }
+}
+
+#[gpui::test]
 async fn opening_a_game_shows_board_players_moves_comments_and_unread_text(
     cx: &mut TestAppContext,
 ) {
@@ -2313,6 +2335,51 @@ async fn content_change_above_keeps_the_selected_row_on_screen(cx: &mut TestAppC
 }
 
 #[gpui::test]
+async fn side_panel_keys_and_accessors_are_safe(cx: &mut TestAppContext) {
+    use super::GamePanel;
+    use gpui::{KeyDownEvent, Keystroke};
+    fn key_event(key: &str) -> KeyDownEvent {
+        KeyDownEvent {
+            keystroke: Keystroke {
+                modifiers: Modifiers::none(),
+                key: key.to_owned(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        }
+    }
+    assert_eq!(GamePanel::from_key("a"), Some(GamePanel::Moves));
+    assert_eq!(GamePanel::from_key("A"), Some(GamePanel::Moves));
+    assert_eq!(GamePanel::from_key("z"), None);
+    let (fixture, visual) = open(cx, GAME);
+    fixture.view.update(visual, |view, cx| {
+        assert_eq!(view.panel(), GamePanel::Moves);
+        view.show_panel(GamePanel::Moves, cx);
+        view.panel_tab_key(GamePanel::Moves, &key_event("enter"), cx);
+        view.panel_tab_key(GamePanel::Moves, &key_event("space"), cx);
+        view.panel_tab_key(GamePanel::Moves, &key_event("x"), cx);
+        view.panel_tab_key(
+            GamePanel::Moves,
+            &KeyDownEvent {
+                keystroke: Keystroke {
+                    modifiers: Modifiers {
+                        shift: true,
+                        ..Modifiers::none()
+                    },
+                    key: "enter".to_owned(),
+                    key_char: None,
+                },
+                is_held: false,
+                prefer_character_input: false,
+            },
+            cx,
+        );
+    });
+    draw(visual);
+}
+
+#[gpui::test]
 async fn new_child_move_reveals_the_next_row_instead_of_keeping_the_old_offset(
     cx: &mut TestAppContext,
 ) {
@@ -2341,4 +2408,86 @@ async fn new_child_move_reveals_the_next_row_instead_of_keeping_the_old_offset(
         new_bounds.origin.y > old_bounds.origin.y,
         "new row {new_bounds:?} should stay below old row {old_bounds:?}"
     );
+}
+
+#[gpui::test]
+async fn opening_appears_at_the_head_of_the_move_list_and_follows_the_selection(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, visual) = open(cx, "1. e4 e5 2. Nf3 Nc6 3. Bc4 *");
+    reload_path(&fixture, visual, &[0, 0, 0, 0, 0]);
+    draw(visual);
+    let tree = serde_json::to_string(&a11y_tree(visual)).unwrap_or_default();
+    assert!(tree.contains("C50 Italian Game"), "{tree}");
+    let opening = visual
+        .debug_bounds("edit-opening-text")
+        .expect("opening text");
+    let list = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("move list");
+    assert!(opening.origin.y < list.origin.y);
+    reload_path(&fixture, visual, &[0]);
+    draw(visual);
+    let tree = serde_json::to_string(&a11y_tree(visual)).unwrap_or_default();
+    assert!(tree.contains("B00 King's Pawn Game"), "{tree}");
+    assert!(!tree.contains("Italian Game"), "{tree}");
+}
+
+#[gpui::test]
+async fn opening_truncates_in_a_narrow_panel_with_a_tooltip(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. b4 Nf6 2. Bb2 g6 3. e4 *");
+    reload_path(&fixture, visual, &[0; 6]);
+    visual.simulate_resize(size(px(340.0), px(700.0)));
+    visual.run_until_parked();
+    draw(visual);
+    let slot = visual
+        .debug_bounds("edit-notation-opening")
+        .expect("opening slot");
+    let text = visual
+        .debug_bounds("edit-opening-text")
+        .expect("opening text");
+    assert!(text.size.width <= slot.size.width);
+    let expected = "A00 Polish Opening: King's Indian Variation, Schiffler Attack";
+    let tree = serde_json::to_string(&a11y_tree(visual)).unwrap_or_default();
+    assert!(tree.contains(expected), "{tree}");
+    visual.simulate_mouse_move(text.center(), None, Modifiers::none());
+    draw(visual);
+    assert!(visual.debug_bounds("edit-opening-tooltip").is_some());
+    let hovered = serde_json::to_string(&a11y_tree(visual)).unwrap_or_default();
+    assert!(hovered.contains(expected), "{hovered}");
+    visual.simulate_mouse_move(point(px(1.0), px(1.0)), None, Modifiers::none());
+    draw(visual);
+    assert!(visual.debug_bounds("edit-opening-tooltip").is_none());
+    visual.simulate_mouse_move(text.center(), None, Modifiers::none());
+    draw(visual);
+    assert!(visual.debug_bounds("edit-opening-tooltip").is_some());
+}
+
+#[gpui::test]
+async fn missing_opening_keeps_the_move_list_in_the_same_place(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. e4 e5 2. Nf3 Nc6 3. Bc4 *");
+    reload_path(&fixture, visual, &[0, 0, 0, 0, 0]);
+    draw(visual);
+    let list_with_opening = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("list with opening");
+    let slot_with_opening = visual
+        .debug_bounds("edit-notation-opening")
+        .expect("opening slot");
+    fixture.view.update(visual, |view, cx| {
+        view.update_game(cx, |game| {
+            game.replace_start_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
+                .expect("custom start");
+        });
+    });
+    draw(visual);
+    assert!(visual.debug_bounds("edit-opening-text").is_none());
+    let list_without_opening = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("list without opening");
+    let slot_without_opening = visual
+        .debug_bounds("edit-notation-opening")
+        .expect("empty opening slot");
+    assert_eq!(list_with_opening, list_without_opening);
+    assert_eq!(slot_with_opening, slot_without_opening);
 }

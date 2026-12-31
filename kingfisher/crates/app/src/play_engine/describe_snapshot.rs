@@ -207,8 +207,7 @@ impl PlayGame {
         let abort_asks = matches!(
             state,
             GameState::WhoseTurn(_) | GameState::EngineThinking { .. }
-        ) && content.moves.iter().any(|item| item.side == Color::White)
-            && content.moves.iter().any(|item| item.side == Color::Black);
+        ) && content.moves.len() >= 2;
         GameSnapshot {
             state: state.clone(),
             white: content.white.clone(),
@@ -369,10 +368,10 @@ fn resign_side(state: &GameState, setup: &super::resolve_setup::ResolvedSetup) -
 fn bottom_color(setup: &super::resolve_setup::ResolvedSetup, flipped: bool) -> Color {
     let white_engine = matches!(setup.white.player, SidePlayer::Engine(_));
     let black_engine = matches!(setup.black.player, SidePlayer::Engine(_));
-    let base = match (white_engine, black_engine) {
-        (false, true) => Color::White,
-        (true, false) => Color::Black,
-        _ => Color::White,
+    let base = if white_engine && !black_engine {
+        Color::Black
+    } else {
+        Color::White
     };
     if flipped { !base } else { base }
 }

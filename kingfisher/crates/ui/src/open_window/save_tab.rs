@@ -1,12 +1,15 @@
 //! Manual saves, auto-save, reloads and decision dialogs.
 
+mod reload;
+
 use std::sync::Arc;
 
 use gpui::Context;
-use kingfisher_app::arrange_tabs::{TabContent, TabId};
-use kingfisher_app::edit_game::{EditedGame, GameOrigin};
+use kingfisher_app::arrange_tabs::TabId;
+use kingfisher_app::edit_game::GameOrigin;
 use kingfisher_app::save_game::{SaveGameError, SaveOutcome, SaveRequest};
 
+use super::arrange_workspace::{WaitingSave, WaitingSaveKind};
 use super::report_problems::{job_failure_problem, prompt_problem, save_io_problem};
 use super::{JobFailure, SaveContinuation, SaveQuestion, SaveTask, Workspace};
 use crate::translate_text::Language;
@@ -29,15 +32,10 @@ struct FinishedSave {
     done: SaveDone,
 }
 
-struct ReloadDone {
-    tab_id: TabId,
-    continuation: SaveContinuation,
-    result: Result<kingfisher_app::locate_game::OpenedGame, SaveGameError>,
-}
-
 struct SaveFailure {
     tab_id: TabId,
     continuation: SaveContinuation,
+    path: std::path::PathBuf,
 }
 
 impl Workspace {
@@ -83,9 +81,11 @@ impl Workspace {
             request,
             continuation,
         } = task;
+        let path = request.path().to_path_buf();
         self.saving.begin_saving(tab_id);
-        let service = Arc::clone(&self.services.save_service);
-        let port = Arc::clone(&self.services.save_port);
+        self.files.begin_save(&path);
+        let service = Arc::clone(&self.services.game.save_service);
+        let port = Arc::clone(&self.services.game.save_port);
         let returned = request.clone();
         self.spawn_job(
             cx,
@@ -106,11 +106,25 @@ impl Workspace {
                     let failed = SaveFailure {
                         tab_id,
                         continuation,
+                        path,
                     };
                     workspace.save_job_failed(&failed, failure, cx);
                 }
             },
         );
+    }
+
+    pub(super) fn submit_request_save(&mut self, task: SaveTask, cx: &mut Context<Self>) {
+        if self.files.save_blocked(task.request.path()) {
+            self.saving.queue_waiting(WaitingSave {
+                tab_id: task.tab_id,
+                continuation: task.continuation,
+                kind: WaitingSaveKind::Request(task.request),
+            });
+            self.arm_timer(cx);
+            return;
+        }
+        self.start_manual_save(task, cx);
     }
 
     fn save_job_failed(
@@ -120,9 +134,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.saving.finish_saving(failed.tab_id);
+        self.files.finish_save_path(&failed.path);
         let language = Language::current(cx);
         self.emit_problem(job_failure_problem(language, failure), cx);
         self.abort_continuation(failed.continuation, cx);
+        self.continue_file_changes(cx);
         self.drain_pending_closes(cx);
     }
 
@@ -133,6 +149,8 @@ impl Workspace {
             done,
         } = finished;
         self.saving.finish_saving(tab_id);
+        let path = done.request.path().to_path_buf();
+        self.files.finish_save_path(&path);
         match done.outcome {
             Ok(SaveOutcome::Saved(saved)) => {
                 self.apply_saved(tab_id, &saved, cx);
@@ -153,9 +171,10 @@ impl Workspace {
                 let language = Language::current(cx);
                 self.emit_problem(save_io_problem(language, &error), cx);
                 self.abort_continuation(continuation, cx);
-                self.drain_pending_closes(cx);
             }
         }
+        self.continue_file_changes(cx);
+        self.drain_pending_closes(cx);
     }
 
     pub(super) fn apply_saved(
@@ -183,6 +202,15 @@ impl Workspace {
             continuation,
         } = start;
         if !force_save_as && let Some(request) = self.build_in_place_request(tab_id) {
+            if self.files.save_blocked(request.path()) {
+                self.saving.queue_waiting(WaitingSave {
+                    tab_id,
+                    continuation,
+                    kind: WaitingSaveKind::InPlace,
+                });
+                self.arm_timer(cx);
+                return;
+            }
             self.start_manual_save(
                 SaveTask {
                     tab_id,
@@ -193,6 +221,15 @@ impl Workspace {
             );
             return;
         }
+        self.prompt_save_as(tab_id, continuation, cx);
+    }
+
+    fn prompt_save_as(
+        &mut self,
+        tab_id: TabId,
+        continuation: SaveContinuation,
+        cx: &mut Context<Self>,
+    ) {
         let Some(game) = self
             .tabs
             .tab(tab_id)
@@ -209,7 +246,7 @@ impl Workspace {
             move |workspace, result, cx| match result {
                 Ok(Some(path)) => {
                     let request = SaveRequest::save_as(path, pgn, revision);
-                    workspace.start_manual_save(
+                    workspace.submit_request_save(
                         SaveTask {
                             tab_id,
                             request,
@@ -228,90 +265,35 @@ impl Workspace {
         );
     }
 
-    pub(super) fn reload_from_disk(
-        &mut self,
-        tab_id: TabId,
-        continuation: SaveContinuation,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(game) = self
-            .tabs
-            .tab(tab_id)
-            .and_then(|tab| tab.content().as_game())
-        else {
-            self.abort_continuation(continuation, cx);
+    pub(super) fn resume_waiting_saves(&mut self, cx: &mut Context<Self>) {
+        if self.saving.waiting_saves.is_empty() {
             return;
-        };
-        let GameOrigin::File(place) = game.origin() else {
-            self.abort_continuation(continuation, cx);
-            return;
-        };
-        let place = place.clone();
-        let port = Arc::clone(&self.services.save_port);
-        self.spawn_job(
-            cx,
-            move || {
-                let result = kingfisher_app::save_game::reload_game(port.as_ref(), &place);
-                ReloadDone {
-                    tab_id,
-                    continuation,
-                    result,
-                }
-            },
-            move |workspace, done, cx| match done {
-                Ok(done) => workspace.reload_finished(done, cx),
-                Err(failure) => {
-                    workspace.reload_job_failed(continuation, failure, cx);
-                }
-            },
-        );
-    }
-
-    fn reload_job_failed(
-        &mut self,
-        continuation: SaveContinuation,
-        failure: JobFailure,
-        cx: &mut Context<Self>,
-    ) {
-        let language = Language::current(cx);
-        self.emit_problem(job_failure_problem(language, failure), cx);
-        self.abort_continuation(continuation, cx);
-        self.focus_active(cx);
-    }
-
-    fn reload_finished(&mut self, done: ReloadDone, cx: &mut Context<Self>) {
-        let ReloadDone {
-            tab_id,
-            continuation,
-            result,
-        } = done;
-        match result {
-            Ok(opened) => {
-                let replaced = self
-                    .tabs
-                    .replace_content(tab_id, TabContent::game(EditedGame::from_opened(opened)));
-                if replaced.is_err() {
-                    self.abort_continuation(continuation, cx);
-                } else {
-                    self.reset_active_for(tab_id);
-                    self.sync_tabs(cx);
-                    self.schedule_session(cx);
-                    self.refresh_active_view(cx);
-                    self.continue_after_save(tab_id, continuation, cx);
-                }
-            }
-            Err(error) => {
-                let language = Language::current(cx);
-                self.emit_problem(save_io_problem(language, &error), cx);
-                self.abort_continuation(continuation, cx);
-            }
         }
-        self.focus_active(cx);
-    }
-
-    fn reset_active_for(&mut self, tab_id: TabId) {
-        if self.tabs.active() == Some(tab_id) {
-            self.active.clear();
+        let waiting = self.saving.take_waiting_saves();
+        for save in waiting {
+            if self.tabs.tab(save.tab_id).is_none() {
+                continue;
+            }
+            let request = match &save.kind {
+                WaitingSaveKind::InPlace => self.build_in_place_request(save.tab_id),
+                WaitingSaveKind::Request(request) => Some(request.clone()),
+            };
+            let Some(request) = request else {
+                self.abort_continuation(save.continuation, cx);
+                continue;
+            };
+            if self.files.save_blocked(request.path()) {
+                self.saving.queue_waiting(save);
+                continue;
+            }
+            self.start_manual_save(
+                SaveTask {
+                    tab_id: save.tab_id,
+                    request,
+                    continuation: save.continuation,
+                },
+                cx,
+            );
         }
     }
 

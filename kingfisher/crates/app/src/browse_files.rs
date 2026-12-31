@@ -1,5 +1,7 @@
 //! Folder tree of PGN files and the decisions and state around it.
 
+mod apply_operations;
+mod browse_state;
 mod edit_browser;
 mod error;
 mod filter_entries;
@@ -7,9 +9,81 @@ mod port;
 mod sort_entries;
 mod validate_name;
 
+use crate::remember_choice::{Choice, ChoiceStore, StoreError};
+
 use std::path::{Component, Path, PathBuf};
 
+pub use apply_operations::{create_file, create_folder, list_entries, remove_entry, rename_entry};
+
+/// Key under which the chosen Files page root folder is remembered.
+pub const ROOT_KEY: &str = "browse_files.root";
+
+/// Reads the remembered root folder; invalid or missing values yield `None`.
+pub fn load_root(store: &dyn ChoiceStore) -> (Option<PathBuf>, bool) {
+    Choice::new(ROOT_KEY, |root: &Option<PathBuf>| {
+        root.as_ref()
+            .is_none_or(|path| !path.as_os_str().is_empty())
+    })
+    .read(store)
+}
+
+/// Stores the chosen root folder so it survives a restart.
+///
+/// # Errors
+///
+/// Returns a [`StoreError`] when the folder is empty or cannot be stored.
+pub fn save_root(store: &dyn ChoiceStore, root: &Path) -> Result<(), StoreError> {
+    if root.as_os_str().is_empty() {
+        return Err(StoreError::Invalid);
+    }
+    Choice::new(ROOT_KEY, |root: &Option<PathBuf>| {
+        root.as_ref()
+            .is_none_or(|path| !path.as_os_str().is_empty())
+    })
+    .write(store, &Some(root.to_path_buf()))
+}
 pub use edit_browser::{FileBrowser, FileRow};
+
+/// Calendar date of a file change, in UTC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ModifiedTime {
+    year: i32,
+    month: u8,
+    day: u8,
+}
+
+impl ModifiedTime {
+    /// Derives the UTC date from filesystem time.
+    pub fn from_system_time(time: std::time::SystemTime) -> Option<Self> {
+        let nanos =
+            i128::try_from(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos()).ok()?;
+        let timestamp = jiff::Timestamp::from_nanosecond(nanos).ok()?;
+        let date = timestamp.to_zoned(jiff::tz::TimeZone::UTC).date();
+        let month = u8::try_from(date.month()).ok()?;
+        let day = u8::try_from(date.day()).ok()?;
+        Some(Self {
+            year: i32::from(date.year()),
+            month,
+            day,
+        })
+    }
+
+    /// Calendar year.
+    pub const fn year(self) -> i32 {
+        self.year
+    }
+
+    /// Calendar month from 1 to 12.
+    pub const fn month(self) -> u8 {
+        self.month
+    }
+
+    /// Calendar day from 1 to 31.
+    pub const fn day(self) -> u8 {
+        self.day
+    }
+}
+pub use browse_state::{FileChange, FilesSession};
 pub use error::BrowseError;
 pub use port::{FileShelf, GameCounter, MoveEntry, NewFile, NewFolder, RenameEntry};
 
@@ -174,6 +248,8 @@ pub struct FileEntry {
     pub game_count: Option<u64>,
     /// Whether the folder could be read.
     pub status: EntryStatus,
+    /// Last modification date when the filesystem reported one.
+    pub modified: Option<ModifiedTime>,
     /// Nested entries of a folder; empty for files.
     pub children: Vec<FileEntry>,
 }

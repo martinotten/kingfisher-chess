@@ -137,6 +137,38 @@ impl TabContent {
         }
     }
 
+    /// The game origin of an editable or pending game, if this is a game tab.
+    pub fn origin(&self) -> Option<&GameOrigin> {
+        match self {
+            Self::Start => None,
+            Self::Game(game) => Some(game.origin()),
+            Self::Pending(pending) => Some(&pending.origin),
+        }
+    }
+
+    /// The stored PGN of a pending restored game.
+    pub fn pending_pgn(&self) -> Option<&str> {
+        match self {
+            Self::Pending(pending) => Some(&pending.pgn),
+            Self::Start | Self::Game(_) => None,
+        }
+    }
+
+    /// Sets or clears the file issue, returning whether the tab was a game.
+    pub(crate) fn set_file_issue(&mut self, value: Option<TabIssue>) -> bool {
+        match self {
+            Self::Game(game) => {
+                game.set_file_issue(value);
+                true
+            }
+            Self::Pending(pending) => {
+                pending.issue = value;
+                true
+            }
+            Self::Start => false,
+        }
+    }
+
     /// Whether this tab has unsaved edits that need a decision before closing.
     pub fn is_unsaved(&self) -> bool {
         match self {
@@ -165,16 +197,44 @@ impl TabContent {
         }
     }
 
-    pub(super) fn file_place(&self) -> Option<&FilePlace> {
-        let origin = match self {
-            Self::Start => return None,
-            Self::Game(game) => game.origin(),
-            Self::Pending(pending) => &pending.origin,
-        };
-        match origin {
+    pub(crate) fn file_place(&self) -> Option<&FilePlace> {
+        match self.origin()? {
             GameOrigin::File(place) => Some(place),
             _ => None,
         }
+    }
+
+    /// Rewrites the tab's file path after a file or folder rename.
+    pub(crate) fn rename_path(&mut self, from: &std::path::Path, to: &std::path::Path) -> bool {
+        match self {
+            Self::Game(game) => game.rename_file_path(from, to),
+            Self::Pending(pending) => {
+                let changed = rename_origin(&mut pending.origin, from, to);
+                let issue_changed = pending
+                    .issue
+                    .as_mut()
+                    .is_some_and(|issue| rename_issue_path(issue, from, to));
+                changed || issue_changed
+            }
+            Self::Start => false,
+        }
+    }
+
+    /// Marks this tab as missing when its file was removed.
+    pub(crate) fn mark_missing(&mut self, removed: &std::path::Path) -> bool {
+        let Some(origin) = self.origin() else {
+            return false;
+        };
+        let GameOrigin::File(place) = origin else {
+            return false;
+        };
+        if !place.path.starts_with(removed) {
+            return false;
+        }
+        let issue = TabIssue::FileMissing {
+            path: place.path.clone(),
+        };
+        self.set_file_issue(Some(issue))
     }
 
     /// Language-free title derived from what the tab shows.
@@ -203,6 +263,36 @@ fn update_stamp(origin: &mut GameOrigin, saved: &FilePlace) {
         && place.path == saved.path
     {
         place.stamp = saved.stamp;
+    }
+}
+
+fn rename_origin(origin: &mut GameOrigin, from: &std::path::Path, to: &std::path::Path) -> bool {
+    let GameOrigin::File(place) = origin else {
+        return false;
+    };
+    if let Some(path) = crate::locate_game::remap_path(&place.path, from, to) {
+        place.path = path;
+        true
+    } else {
+        false
+    }
+}
+
+fn rename_issue_path(issue: &mut TabIssue, from: &std::path::Path, to: &std::path::Path) -> bool {
+    let old = match issue {
+        TabIssue::FileChanged { path }
+        | TabIssue::FileMissing { path }
+        | TabIssue::FileUnreadable { path } => path.clone(),
+    };
+    if let Some(new_path) = crate::locate_game::remap_path(&old, from, to) {
+        match issue {
+            TabIssue::FileChanged { path }
+            | TabIssue::FileMissing { path }
+            | TabIssue::FileUnreadable { path } => *path = new_path,
+        }
+        true
+    } else {
+        false
     }
 }
 
