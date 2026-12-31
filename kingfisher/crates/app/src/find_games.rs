@@ -30,7 +30,9 @@ pub use describe_lists::{
 };
 pub use error::FindGamesError;
 pub use find_state::{FILTER_DELAY, FindGamesState, FindGamesTab, MAX_LOADED_ROWS};
-pub use port::{FindGamesJob, FindGamesPort, ListPlayersJob, ListTournamentsJob, LoadGameJob};
+pub use port::{
+    CollectGamesJob, FindGamesJob, FindGamesPort, ListPlayersJob, ListTournamentsJob, LoadGameJob,
+};
 pub use report_update::FindGamesUpdate;
 
 use kingfisher_domain::game_tree::GameTree;
@@ -92,6 +94,20 @@ impl FindGamesFlow {
             cancel,
             on_event,
         })
+    }
+
+    /// Collects the numbers of all games that `request` finds, in ascending order.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation or database error.
+    pub fn collect(
+        &self,
+        request: &FindGamesRequest,
+        cancel: &crate::run_jobs::Cancel,
+    ) -> Result<Vec<GameId>, FindGamesError> {
+        validate_request::validate_find(request)?;
+        self.port.collect_games(CollectGamesJob { request, cancel })
     }
 
     /// Cancels the running job, if any.

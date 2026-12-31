@@ -538,13 +538,13 @@ async fn gpui_text_input_supports_selection_clipboard_and_undo(cx: &mut TestAppC
         11
     );
     visual.simulate_keystrokes("ctrl-c");
-    visual.simulate_keystrokes("right");
-    visual.simulate_keystrokes("backspace");
-    assert_eq!(visual.read(|cx| view.read(cx).text()), "hello worl");
+    visual.simulate_keystrokes("home");
+    visual.simulate_keystrokes("delete");
+    assert_eq!(visual.read(|cx| view.read(cx).text()), "ello world");
     visual.simulate_keystrokes("ctrl-z");
     assert_eq!(visual.read(|cx| view.read(cx).text()), "hello world");
     visual.simulate_keystrokes("ctrl-shift-z");
-    assert_eq!(visual.read(|cx| view.read(cx).text()), "hello worl");
+    assert_eq!(visual.read(|cx| view.read(cx).text()), "ello world");
     visual.simulate_keystrokes("ctrl-a");
     visual.simulate_keystrokes("ctrl-v");
     assert_eq!(visual.read(|cx| view.read(cx).text()), "hello world");

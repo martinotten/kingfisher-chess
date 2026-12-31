@@ -669,3 +669,82 @@ async fn title_and_description_are_edited_with_the_keyboard(cx: &mut TestAppCont
     draw(&mut visual);
     assert!(visual.debug_bounds("find-games-view").is_some());
 }
+
+/// Shows the games of the seeded database that name `player`.
+async fn open_search(cx: &mut TestAppContext, player: &str) -> (Harness, VisualTestContext) {
+    let (harness, _database) = seeded_harness();
+    let (_handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    for id in ["sidebar-databases", "manage-row-0", "manage-open"] {
+        click_debug(&mut visual, id);
+        settle(&mut visual, &harness);
+        draw(&mut visual);
+    }
+    if !player.is_empty() {
+        click_debug(&mut visual, "find-field-player");
+        visual.simulate_input(player);
+        visual.simulate_keystrokes("enter");
+        settle(&mut visual, &harness);
+        draw(&mut visual);
+    }
+    (harness, visual)
+}
+
+#[gpui::test]
+async fn the_found_games_are_exported(cx: &mut TestAppContext) {
+    let (harness, mut visual) = open_search(cx, "Magnus").await;
+    let target = harness.dir.join("magnus.pgn");
+    harness.prompts.push_new_path(Ok(Some(target.clone())));
+    click_debug(&mut visual, "find-export");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert_eq!(
+        harness
+            .prompts
+            .new_path_calls()
+            .last()
+            .and_then(|call| call.1.clone()),
+        Some("games.pgn".to_owned())
+    );
+    let exported = kingfisher_app::export_games::GameId(7);
+    assert_eq!(harness.databases.exported(), [Some(vec![exported])]);
+    assert!(harness.databases.export_files().contains_key(&target));
+    assert!(visual.debug_bounds("manage-export-done").is_some());
+}
+
+#[gpui::test]
+async fn the_found_games_are_deleted_after_a_question_that_counts_them(cx: &mut TestAppContext) {
+    let (harness, mut visual) = open_search(cx, "Magnus").await;
+    click_debug(&mut visual, "find-delete-found");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let tree = a11y(&mut visual);
+    assert!(tree.contains("Delete 1 found game?"), "{tree}");
+    assert!(tree.contains("from “games” for good"), "{tree}");
+    click_debug(&mut visual, "dialog-choice-cancel");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("find-game-row-0").is_some());
+    click_debug(&mut visual, "find-delete-found");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    click_debug(&mut visual, "dialog-choice-delete_game");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("find-game-row-0").is_none());
+}
+
+#[gpui::test]
+async fn all_games_of_a_database_are_not_deleted_from_its_list(cx: &mut TestAppContext) {
+    let (harness, mut visual) = open_search(cx, "").await;
+    assert!(visual.debug_bounds("find-export").is_some());
+    assert!(visual.debug_bounds("find-delete-found").is_none());
+    // The question counts what the fields say, even before the list has followed.
+    click_debug(&mut visual, "find-field-player");
+    visual.simulate_input("Magnus");
+    draw(&mut visual);
+    click_debug(&mut visual, "find-delete-found");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(a11y(&mut visual).contains("Delete 1 found game?"));
+}

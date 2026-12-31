@@ -14,7 +14,7 @@ pub struct GameId(
 pub enum ExportSelection {
     /// Every game in the database, in id order.
     All,
-    /// The named games, in the given order.
+    /// The named games, in id order. Games that are gone meanwhile are left out.
     Games(Vec<GameId>),
 }
 

@@ -78,6 +78,11 @@ impl ManageDatabasesView {
         self.state.as_deref().map(|snapshot| &snapshot.catalog)
     }
 
+    /// How the running export is doing. The found games show it too.
+    pub(crate) fn export_progress(&self) -> Entity<ExportGamesView> {
+        self.export.clone()
+    }
+
     /// Focuses the database list for keyboard use.
     pub fn focus_list(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus_handle, cx);

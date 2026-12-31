@@ -97,35 +97,18 @@ fn exporting_everything_keeps_every_tree_and_tag() {
 }
 
 #[test]
-fn a_selection_exports_in_order_and_missing_ids_fail() {
+fn a_selection_exports_in_id_order_and_leaves_out_missing_games() {
     let dir = tempdir().unwrap();
     let pgn = "[White \"A\"]\n\n1. e4 *\n\n[White \"B\"]\n\n1. d4 *\n\n[White \"C\"]\n\n1. c4 *\n";
     let database = imported(dir.path(), "selection.duckdb", pgn);
-    let text = export_to_string(
-        &database,
-        ExportSelection::Games(vec![GameId(3), GameId(1)]),
-    )
-    .unwrap();
+    let games = [3, 1, 99, u64::from(u32::MAX) + 3].map(GameId);
+    let text = export_to_string(&database, ExportSelection::Games(games.to_vec())).unwrap();
     let exported = parse_pgn(&text);
-    assert_eq!(exported.len(), 2);
-    assert_eq!(exported[0].tree.tags()[0].value, "C");
-    assert_eq!(exported[1].tree.tags()[0].value, "A");
-    assert_eq!(
-        export_to_string(
-            &database,
-            ExportSelection::Games(vec![GameId(1), GameId(99)])
-        ),
-        Err(ExportGamesError::GameNotFound(GameId(99)))
-    );
-    assert_eq!(
-        export_to_string(
-            &database,
-            ExportSelection::Games(vec![GameId(u64::from(u32::MAX) + 1)])
-        ),
-        Err(ExportGamesError::GameNotFound(GameId(
-            u64::from(u32::MAX) + 1
-        )))
-    );
+    let white: Vec<_> = exported
+        .iter()
+        .map(|game| game.tree.tags()[0].value.as_str())
+        .collect();
+    assert_eq!(white, ["A", "C"]);
 }
 
 #[test]
@@ -443,7 +426,6 @@ fn export_errors_name_the_failure() {
         ExportGamesError::ReadOnlyFolder(path.into()).to_string(),
         ExportGamesError::TargetReadOnly(path.into()).to_string(),
         ExportGamesError::DiskFull(path.into()).to_string(),
-        ExportGamesError::GameNotFound(GameId(9)).to_string(),
         ExportGamesError::Cancelled.to_string(),
         ExportGamesError::Failed("why".into()).to_string(),
     ];
@@ -457,7 +439,6 @@ fn export_errors_name_the_failure() {
         "/tmp/d",
         "/tmp/d",
         "/tmp/d",
-        "GameId(9)",
         "cancelled",
         "why",
     ];

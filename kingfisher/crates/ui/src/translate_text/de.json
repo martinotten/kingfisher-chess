@@ -1237,8 +1237,6 @@
   "export.action.choose_target": "Wähle einen anderen Dateinamen und versuche es erneut.",
   "export.error.target_read_only": "Die Zieldatei ist schreibgeschützt.",
   "export.action.check_target": "Prüfe Zielordner und Dateiberechtigungen und versuche es erneut.",
-  "export.error.game_not_found": "Eine ausgewählte Partie wurde nicht gefunden.",
-  "export.action.retry": "Starte den Export erneut.",
   "export.error.failed": "Der Export konnte nicht abgeschlossen werden.",
   "create.error.invalid_target": "Der Datenbankpfad ist ungültig.",
   "create.action.check_target": "Wähle einen Ordner und einen gültigen Dateinamen und versuche es erneut.",
@@ -1711,5 +1709,10 @@
   "insert.games.other": "{count} Partien",
   "insert.error.game_missing": "Diese Partie ist nicht mehr in ihrer Datenbank.",
   "insert.error.not_saved": "Die Partie wurde nicht gespeichert. Die Datenbank ist unverändert.",
-  "insert.action.other_database": "Mit „In Datenbank speichern…“ bleibt die Partie erhalten."
+  "insert.action.other_database": "Mit „In Datenbank speichern…“ bleibt die Partie erhalten.",
+  "find.export": "Exportieren…",
+  "clean.found.button": "Alle gefundenen löschen",
+  "clean.found.title.one": "{count} gefundene Partie löschen?",
+  "clean.found.title.other": "{count} gefundene Partien löschen?",
+  "clean.found.message": "Sie werden endgültig aus „{title}“ gelöscht. Tabs, die sie zeigen, bleiben offen."
 }

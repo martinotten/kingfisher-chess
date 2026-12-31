@@ -13,12 +13,12 @@ use kingfisher_app::create_database::{
 };
 use kingfisher_app::explore_position::{ExplorePositionError, ExplorePositionPort, PositionStats};
 use kingfisher_app::export_games::{
-    ExportGamesError, ExportGamesPort, ExportJob, ExportTargetPort, PgnWriter,
+    ExportGamesError, ExportGamesPort, ExportJob, ExportSelection, ExportTargetPort, PgnWriter,
 };
 use kingfisher_app::find_games::{
-    FindGamesError, FindGamesJob, FindGamesPort, FindGamesResult, GameCursor, GameRow,
-    ListPlayersJob, ListTournamentsJob, LoadGameJob, PlayerCursor, PlayerPage, TournamentCursor,
-    TournamentPage,
+    CollectGamesJob, FindGamesError, FindGamesJob, FindGamesPort, FindGamesResult, GameCursor,
+    GameId, GameRow, ListPlayersJob, ListTournamentsJob, LoadGameJob, PlayerCursor, PlayerPage,
+    TournamentCursor, TournamentPage,
 };
 use kingfisher_app::import_games::{
     ImportEvent, ImportGamesError, ImportGamesPort, ImportJob, ImportPhase, ImportProgress,
@@ -43,7 +43,8 @@ struct DatabaseState {
     explore_requests: Vec<(PathBuf, shakmaty::Chess)>,
     create_calls: Vec<CreateDatabaseRequest>,
     import_calls: Vec<(PathBuf, Vec<PathBuf>)>,
-    export_calls: Vec<(PathBuf, PathBuf)>,
+    /// The chosen games of every export; none for whole databases.
+    exported: Vec<Option<Vec<kingfisher_app::export_games::GameId>>>,
     export_files: HashMap<PathBuf, Vec<u8>>,
     removed: Vec<PathBuf>,
     renamed: Vec<DatabaseRename>,
@@ -76,7 +77,7 @@ impl Default for FakeDatabases {
                 explore_requests: Vec::new(),
                 create_calls: Vec::new(),
                 import_calls: Vec::new(),
-                export_calls: Vec::new(),
+                exported: Vec::new(),
                 export_files: HashMap::new(),
                 removed: Vec::new(),
                 renamed: Vec::new(),
@@ -129,6 +130,10 @@ impl FakeDatabases {
     /// The next change of a database fails.
     pub(super) fn fail_change(&self, error: CleanDatabaseError) {
         lock(&self.state).clean_error = Some(error);
+    }
+
+    pub(super) fn exported(&self) -> Vec<Option<Vec<kingfisher_app::export_games::GameId>>> {
+        lock(&self.state).exported.clone()
     }
 
     /// The next game written into a database fails.
@@ -325,9 +330,10 @@ impl ExportGamesPort for FakeDatabases {
         if job.cancel.is_cancelled() {
             return Err(ExportGamesError::Cancelled);
         }
-        lock(&self.state)
-            .export_calls
-            .push((job.query.database.clone(), job.query.database.clone()));
+        lock(&self.state).exported.push(match &job.query.selection {
+            ExportSelection::All => None,
+            ExportSelection::Games(games) => Some(games.clone()),
+        });
         (job.write_game)("[Event \"Fake\"]\n\n1. e4 *\n\n")
     }
 }
@@ -365,6 +371,13 @@ impl PgnWriter for FakeWriter {
 }
 
 impl FindGamesPort for FakeDatabases {
+    fn collect_games(&self, job: CollectGamesJob<'_>) -> Result<Vec<GameId>, FindGamesError> {
+        let state = lock(&self.state);
+        let rows = state.rows.get(&job.request.database).into_iter().flatten();
+        let found = rows.filter(|row| matches_filter(row, &job.request.filter));
+        Ok(found.map(|row| row.id).collect())
+    }
+
     fn find_games(&self, job: FindGamesJob<'_>) -> Result<FindGamesResult, FindGamesError> {
         if job.cancel.is_cancelled() {
             return Err(FindGamesError::Cancelled);

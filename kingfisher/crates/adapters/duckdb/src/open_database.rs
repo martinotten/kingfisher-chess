@@ -8,6 +8,7 @@
 //! database instance without opening the file twice.
 
 pub(crate) mod check_source;
+mod choose_games;
 mod error;
 mod open_connections;
 pub(crate) mod store_schema;
@@ -18,6 +19,7 @@ pub(crate) mod lock_database;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use choose_games::choose_games;
 pub use error::OpenError;
 pub use open_connections::{
     Database, NewerFormat, OpenOutcome, open_database, position_index_boundary,

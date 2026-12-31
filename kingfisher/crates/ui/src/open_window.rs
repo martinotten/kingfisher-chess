@@ -130,10 +130,10 @@ pub(super) struct ActivityClose {
     pub(super) quit: bool,
 }
 
-/// A game the user was asked to delete.
-pub(super) struct DeleteGame {
+/// The games the user was asked to delete.
+pub(super) struct DeleteGames {
     pub(super) database: PathBuf,
-    pub(super) id: GameId,
+    pub(super) games: Vec<GameId>,
 }
 
 pub(super) enum DialogState {
@@ -143,7 +143,7 @@ pub(super) enum DialogState {
     Quit { changed: Vec<TabId> },
     DatabaseRunning,
     CleanDatabase(PathBuf),
-    DeleteGame(DeleteGame),
+    DeleteGames(DeleteGames),
     SessionWriteFailed,
 }
 

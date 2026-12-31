@@ -1237,8 +1237,6 @@
   "export.action.choose_target": "Choose another file name and try again.",
   "export.error.target_read_only": "The target file is read-only.",
   "export.action.check_target": "Check the target folder and file permissions, then try again.",
-  "export.error.game_not_found": "A selected game was not found.",
-  "export.action.retry": "Start the export again.",
   "export.error.failed": "The export could not be completed.",
   "create.error.invalid_target": "The database path is not valid.",
   "create.action.check_target": "Choose a folder and a valid file name, then try again.",
@@ -1711,5 +1709,10 @@
   "insert.games.other": "{count} games",
   "insert.error.game_missing": "This game is no longer in its database.",
   "insert.error.not_saved": "The game was not saved. The database is unchanged.",
-  "insert.action.other_database": "Use “Save into database…” to keep the game."
+  "insert.action.other_database": "Use “Save into database…” to keep the game.",
+  "find.export": "Export…",
+  "clean.found.button": "Delete all found",
+  "clean.found.title.one": "Delete {count} found game?",
+  "clean.found.title.other": "Delete {count} found games?",
+  "clean.found.message": "They are deleted from “{title}” for good. Tabs showing them stay open."
 }

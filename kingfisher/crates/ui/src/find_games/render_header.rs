@@ -143,25 +143,45 @@ fn count_label(count: String, theme: Theme) -> Stateful<gpui::Div> {
         .child(count)
 }
 
-/// Deletes the selected game, so it is only there while the games are shown.
-fn delete_button(
+/// Changes to the found games, so they are only there while the games are shown.
+fn game_buttons(
     language: Language,
     state: &FindGamesState,
     cx: &mut Context<FindGamesView>,
-) -> Option<Stateful<gpui::Div>> {
+) -> Vec<Stateful<gpui::Div>> {
     if state.tab() != FindGamesTab::Games {
-        return None;
+        return Vec::new();
     }
     let selected = state.selected_game();
+    let none_found = state.total().unwrap_or(0) == 0;
+    let export = Button::new(
+        "find-export",
+        tr!(language, "find.export"),
+        ButtonKind::Quiet,
+    )
+    .disabled(none_found)
+    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+        view.emit(FindGamesEvent::ExportFound, cx);
+    }));
     let label = tr!(language, "clean.game.button");
-    let button = Button::new("find-delete", label, ButtonKind::DangerQuiet)
+    let delete = Button::new("find-delete", label, ButtonKind::DangerQuiet)
         .disabled(selected.is_none())
         .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
             if let Some(id) = selected {
                 view.emit(FindGamesEvent::AskDelete(id), cx);
             }
         }));
-    Some(button.render(cx))
+    // Without a filter it would empty the database; removing that is on the other page.
+    let delete_found = state.is_filtered().then(|| {
+        let label = tr!(language, "clean.found.button");
+        Button::new("find-delete-found", label, ButtonKind::DangerQuiet)
+            .disabled(none_found)
+            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                view.emit(FindGamesEvent::AskDeleteFound, cx);
+            }))
+    });
+    let buttons = [Some(export), Some(delete), delete_found].into_iter();
+    buttons.flatten().map(|button| button.render(cx)).collect()
 }
 
 fn header_line(
@@ -180,7 +200,7 @@ fn header_line(
             .items_center()
             .gap(px(theme.spacing.sm))
             .children(tab_count(language, state).map(|count| count_label(count, theme)))
-            .children(delete_button(language, state, cx))
+            .children(game_buttons(language, state, cx))
             .into_any_element()
     };
     div()

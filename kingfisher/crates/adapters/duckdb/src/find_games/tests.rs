@@ -2057,3 +2057,71 @@ fn exact_start_merges_standard_and_nonstandard_games_and_skips_corrupt_candidate
     assert_eq!(rows[0].id, GameId(1));
     assert_eq!(rows[0].matched_ply, Some(2));
 }
+
+#[test]
+fn all_found_games_are_collected_in_the_order_of_their_numbers() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("collect.duckdb");
+    let pgns = [
+        "[White \"A\"]\n\n1. e4 *",
+        "[White \"B\"]\n\n1. d4 *",
+        "[White \"A\"]\n\n1. e4 e5 *",
+        "[White \"A\"]\n\n1. e4 c5 *",
+    ];
+    create_games(&path, &pgns, true);
+    let collect = |request: &FindGamesRequest| {
+        let cancel = Cancel::new();
+        let job = kingfisher_app::find_games::CollectGamesJob {
+            request,
+            cancel: &cancel,
+        };
+        let found = DuckDbFinder::new().collect_games(job).unwrap();
+        found.iter().map(|game| game.0).collect::<Vec<_>>()
+    };
+    // Order, page and cursor of the shown list do not matter.
+    let mut shown = request(&path);
+    shown.limit = 1;
+    shown.after = Some(GameCursor {
+        sort_key: 3,
+        id: GameId(3),
+    });
+    assert_eq!(collect(&shown), [1, 2, 3, 4]);
+    shown.filter.players = vec![PlayerFilter {
+        name: Some("A".into()),
+        ..PlayerFilter::default()
+    }];
+    assert_eq!(collect(&shown), [1, 3, 4]);
+    shown.condition = Some(BoardCondition::Exact(position_after("1. e4 *")));
+    assert_eq!(collect(&shown), [1, 3, 4]);
+
+    let search = super::search_database::open_search(&path).unwrap();
+    let cancel = Cancel::new();
+    let job = kingfisher_app::find_games::CollectGamesJob {
+        request: &shown,
+        cancel: &cancel,
+    };
+    let page = FindGamesRequest {
+        limit: 2,
+        after: None,
+        order: GameOrder {
+            sort: GameSort::Id,
+            direction: SortDirection::Ascending,
+        },
+        ..shown.clone()
+    };
+    let games = super::collect_games::collect_pages(&search, page, &job).unwrap();
+    assert_eq!(games, [1, 3, 4].map(GameId));
+    cancel.cancel();
+    for condition in [None, shown.condition.clone()] {
+        let request = FindGamesRequest {
+            condition,
+            ..shown.clone()
+        };
+        let job = kingfisher_app::find_games::CollectGamesJob {
+            request: &request,
+            cancel: &cancel,
+        };
+        let stopped = DuckDbFinder::new().collect_games(job);
+        assert_eq!(stopped, Err(FindGamesError::Cancelled));
+    }
+}

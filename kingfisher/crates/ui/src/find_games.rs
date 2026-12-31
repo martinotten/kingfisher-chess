@@ -82,6 +82,10 @@ pub enum FindGamesEvent {
     OpenGame(GameId),
     /// Ask before deleting a game from the database.
     AskDelete(GameId),
+    /// Ask for a file and export every found game.
+    ExportFound,
+    /// Ask before deleting every found game.
+    AskDeleteFound,
     /// Sort the game table.
     Sort(GameSort, SortDirection),
     /// Change the player-list search text.

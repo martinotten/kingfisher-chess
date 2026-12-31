@@ -1,5 +1,6 @@
 //! DuckDB-backed game search, list and load operations.
 
+mod collect_games;
 mod fetch_game_ids;
 mod list_players;
 mod list_tournaments;
@@ -17,8 +18,8 @@ mod tests;
 
 use kingfisher_app::filter_games::BoardCondition;
 use kingfisher_app::find_games::{
-    FindGamesError, FindGamesJob, FindGamesPort, FindGamesResult, ListPlayersJob,
-    ListTournamentsJob, LoadGameJob, PlayerPage, TournamentPage,
+    CollectGamesJob, FindGamesError, FindGamesJob, FindGamesPort, FindGamesResult, GameId,
+    ListPlayersJob, ListTournamentsJob, LoadGameJob, PlayerPage, TournamentPage,
 };
 use kingfisher_domain::game_tree::GameTree;
 
@@ -54,6 +55,11 @@ impl FindGamesPort for DuckDbFinder {
     fn find_games(&self, job: FindGamesJob<'_>) -> Result<FindGamesResult, FindGamesError> {
         let search = search_database::open_search(&job.request.database)?;
         find_games_with_search(&search, job)
+    }
+
+    fn collect_games(&self, job: CollectGamesJob<'_>) -> Result<Vec<GameId>, FindGamesError> {
+        let search = search_database::open_search(&job.request.database)?;
+        collect_games::collect_games(&search, &job)
     }
 
     fn list_players(&self, job: ListPlayersJob<'_>) -> Result<PlayerPage, FindGamesError> {

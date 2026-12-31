@@ -15,10 +15,6 @@ pub(super) fn error_problem(language: Language, error: &ExportGamesError) -> Pro
             tr!(language, "export.error.target_read_only"),
             tr!(language, "export.action.check_target"),
         ),
-        ExportGamesError::GameNotFound(_) => Problem::new(
-            tr!(language, "export.error.game_not_found"),
-            tr!(language, "export.action.retry"),
-        ),
         ExportGamesError::Failed(_) => Problem::new(
             tr!(language, "export.error.failed"),
             tr!(language, "export.action.check_target"),
@@ -88,7 +84,6 @@ mod tests {
             ExportGamesError::ReadOnlyFolder(PathBuf::from("/tmp/a.duckdb")),
             ExportGamesError::TargetReadOnly(PathBuf::from("/tmp/a.pgn")),
             ExportGamesError::DiskFull(PathBuf::from("/tmp/a.pgn")),
-            ExportGamesError::GameNotFound(kingfisher_app::export_games::GameId(4)),
             ExportGamesError::Cancelled,
             ExportGamesError::Failed("technical detail".into()),
         ]

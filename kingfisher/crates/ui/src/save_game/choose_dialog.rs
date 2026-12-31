@@ -4,7 +4,7 @@ use kingfisher_app::locate_game::TabIssue;
 use kingfisher_app::save_game::SaveGameError;
 
 use crate::apply_theme::ButtonKind;
-use crate::translate_text::{Language, tr, tr_args};
+use crate::translate_text::{Language, tr, tr_args, tr_plural};
 
 /// One button in a decision dialog.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -302,6 +302,20 @@ pub fn delete_game_spec(language: Language, white: &str, black: &str) -> DialogS
     let confirm = tr!(language, "clean.game.confirm").to_owned();
     let delete = choice("delete_game", confirm, ButtonKind::Danger);
     DialogSpec::new(title, message, vec![delete, cancel_choice(language)]).preferred("cancel")
+}
+
+/// Asks before all games a search found are deleted from the database `title`.
+pub fn delete_games_spec(language: Language, count: u64, title: &str) -> DialogSpec {
+    let heading = tr_plural!(
+        language,
+        "clean.found.title.one",
+        "clean.found.title.other",
+        count
+    );
+    let message = tr_args!(language, "clean.found.message", "title" => title);
+    let confirm = tr!(language, "clean.game.confirm").to_owned();
+    let delete = choice("delete_game", confirm, ButtonKind::Danger);
+    DialogSpec::new(heading, message, vec![delete, cancel_choice(language)]).preferred("cancel")
 }
 
 /// Builds the question for closing or quitting while a game is still running.

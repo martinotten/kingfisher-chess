@@ -87,6 +87,12 @@ impl FindGamesState {
         &self.request().filter
     }
 
+    /// Whether the search leaves out some games, as far as its words say.
+    pub fn is_filtered(&self) -> bool {
+        let request = self.request();
+        request.condition.is_some() || request.filter != GameFilter::default()
+    }
+
     /// Current sort order.
     pub fn order(&self) -> GameOrder {
         self.request().order

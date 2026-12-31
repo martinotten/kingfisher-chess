@@ -137,6 +137,8 @@ impl Workspace {
             FindGamesEvent::Select(id) => self.select_find_game(id, cx),
             FindGamesEvent::OpenGame(id) => self.open_find_game(id, cx),
             FindGamesEvent::AskDelete(id) => self.ask_delete_game(id, cx),
+            FindGamesEvent::ExportFound => self.export_found_games(cx),
+            FindGamesEvent::AskDeleteFound => self.ask_delete_found(cx),
             FindGamesEvent::Sort(sort, direction) => self.sort_find_games(sort, direction, cx),
             FindGamesEvent::PlayerSearch(text) => self.search_find_players(text, cx),
             FindGamesEvent::TournamentSearch(text) => self.search_find_tournaments(text, cx),

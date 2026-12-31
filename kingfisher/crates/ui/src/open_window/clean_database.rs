@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use gpui::Context;
 use kingfisher_app::clean_database::CleanDatabaseError;
-use kingfisher_app::find_games::GameId;
+use kingfisher_app::find_games::{FindGamesError, GameId};
+use kingfisher_app::run_jobs::Cancel;
 
-use super::{DeleteGame, DialogState, Workspace};
+use super::{DeleteGames, DialogState, Workspace};
 use crate::clean_database::error_problem;
-use crate::save_game::{DialogSpec, clean_database_spec, delete_game_spec};
+use crate::save_game::{DialogSpec, clean_database_spec, delete_game_spec, delete_games_spec};
 use crate::translate_text::Language;
 
 impl Workspace {
@@ -32,9 +33,52 @@ impl Workspace {
         let database = state.database().to_path_buf();
         self.ask_about_database(
             spec,
-            DialogState::DeleteGame(DeleteGame { database, id }),
+            DialogState::DeleteGames(DeleteGames {
+                database,
+                games: vec![id],
+            }),
             cx,
         );
+    }
+
+    /// Counts what the shown search finds and asks before all of it is deleted.
+    pub(super) fn ask_delete_found(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.find_state() else {
+            return;
+        };
+        if !state.is_filtered() {
+            return;
+        }
+        let search = state.request().clone();
+        let database = search.database.clone();
+        let flow = Arc::clone(&self.databases.find.flow);
+        self.spawn_job(
+            cx,
+            move || flow.collect(&search, &Cancel::new()),
+            move |workspace, result, cx| match workspace.finished_job(
+                result,
+                FindGamesError::Cancelled,
+                cx,
+            ) {
+                Ok(games) => workspace.ask_delete_games(DeleteGames { database, games }, cx),
+                Err(FindGamesError::Cancelled) => {}
+                Err(error) => {
+                    let language = Language::current(cx);
+                    let problem = crate::find_games::error_problem(language, &error);
+                    workspace.emit_problem(problem, cx);
+                }
+            },
+        );
+    }
+
+    fn ask_delete_games(&mut self, chosen: DeleteGames, cx: &mut Context<Self>) {
+        if chosen.games.is_empty() || self.dialogs.dialog.is_some() {
+            return;
+        }
+        let title = chosen.database.file_stem().unwrap_or_default();
+        let count = chosen.games.len() as u64;
+        let spec = delete_games_spec(Language::current(cx), count, &title.to_string_lossy());
+        self.ask_about_database(spec, DialogState::DeleteGames(chosen), cx);
     }
 
     fn ask_about_database(
@@ -97,31 +141,32 @@ impl Workspace {
 
     pub(super) fn handle_delete_choice(
         &mut self,
-        game: DeleteGame,
+        chosen: DeleteGames,
         choice: &str,
         cx: &mut Context<Self>,
     ) {
         self.hide_decision_dialog(cx);
         if choice == "delete_game" {
-            self.delete_game(game, cx);
+            self.delete_games(chosen, cx);
         }
         self.focus_active(cx);
         cx.notify();
     }
 
-    fn delete_game(&mut self, game: DeleteGame, cx: &mut Context<Self>) {
+    fn delete_games(&mut self, chosen: DeleteGames, cx: &mut Context<Self>) {
         let port = Arc::clone(&self.databases.clean);
-        let DeleteGame { database, id } = game;
+        let DeleteGames { database, games } = chosen;
         let path = database.clone();
+        let numbers: Vec<_> = games.iter().map(|game| game.0).collect();
         self.spawn_job(
             cx,
-            move || port.delete_games(&path, &[id.0]),
+            move || port.delete_games(&path, &numbers),
             move |workspace, result, cx| match workspace.finished_job(
                 result,
                 CleanDatabaseError::Cancelled,
                 cx,
             ) {
-                Ok(_) => workspace.game_deleted(&database, id, cx),
+                Ok(_) => workspace.games_deleted(&database, &games, cx),
                 Err(CleanDatabaseError::Cancelled) => {}
                 Err(error) => {
                     let problem = error_problem(Language::current(cx), &error);
@@ -131,15 +176,23 @@ impl Workspace {
         );
     }
 
+    fn games_deleted(&mut self, database: &Path, games: &[GameId], cx: &mut Context<Self>) {
+        if let [id] = games {
+            self.take_from_list(database, *id, cx);
+        } else {
+            self.renew_find_games(database, cx);
+        }
+        self.explored_database_changed(database, cx);
+        self.refresh_catalogue(cx);
+    }
+
     /// Takes the game out of the list, which keeps its place and selection.
-    fn game_deleted(&mut self, database: &Path, id: GameId, cx: &mut Context<Self>) {
+    fn take_from_list(&mut self, database: &Path, id: GameId, cx: &mut Context<Self>) {
         if let Some(mut state) = self.find_state()
             && state.database() == database
             && state.remove_game(id)
         {
             self.replace_find_state(state, cx);
         }
-        self.explored_database_changed(database, cx);
-        self.refresh_catalogue(cx);
     }
 }

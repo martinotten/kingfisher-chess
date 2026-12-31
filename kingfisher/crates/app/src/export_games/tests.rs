@@ -362,7 +362,6 @@ fn error_messages_name_the_failure() {
         ExportGamesError::ReadOnlyFolder(path.into()).to_string(),
         ExportGamesError::TargetReadOnly(path.into()).to_string(),
         ExportGamesError::DiskFull(path.into()).to_string(),
-        ExportGamesError::GameNotFound(GameId(9)).to_string(),
         ExportGamesError::Cancelled.to_string(),
         ExportGamesError::Failed("detail".into()).to_string(),
     ];
@@ -376,7 +375,6 @@ fn error_messages_name_the_failure() {
         "/tmp/d",
         "/tmp/d",
         "/tmp/d",
-        "GameId(9)",
         "cancelled",
         "failed",
     ];

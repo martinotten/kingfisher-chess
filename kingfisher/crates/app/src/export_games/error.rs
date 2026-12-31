@@ -2,8 +2,6 @@
 
 use std::path::PathBuf;
 
-use super::describe_request::GameId;
-
 /// Why an export did not complete.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ExportGamesError {
@@ -34,9 +32,6 @@ pub enum ExportGamesError {
     /// There was no space left for the target file.
     #[error("the disk is full while writing {}", .0.display())]
     DiskFull(PathBuf),
-    /// A selected game does not exist.
-    #[error("game {0:?} was not found")]
-    GameNotFound(GameId),
     /// The operation was cancelled.
     #[error("the operation was cancelled")]
     Cancelled,

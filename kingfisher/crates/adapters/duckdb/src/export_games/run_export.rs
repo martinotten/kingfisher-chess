@@ -2,11 +2,10 @@
 
 use std::path::Path;
 
-use duckdb::{Connection, params};
-use kingfisher_app::export_games::{ExportGamesError, ExportGamesPort, ExportJob, GameId};
+use kingfisher_app::export_games::{ExportGamesError, ExportGamesPort, ExportJob, ExportSelection};
 use kingfisher_domain::game_tree::Outcome;
 
-use crate::open_database::{OpenError, open_database};
+use crate::open_database::{OpenError, choose_games, open_database};
 use crate::store_game::{StoredColumns, StoredRow};
 
 const COLUMNS: &str = "white, white_rating, white_title, black, black_rating, black_title, \
@@ -45,64 +44,21 @@ fn run_export(job: ExportJob<'_>) -> Result<(), ExportGamesError> {
         cancel,
         write_game,
     } = job;
-    match &query.selection {
-        kingfisher_app::export_games::ExportSelection::All => {
-            export_all(&connection, cancel, write_game)
+    let failed = |error: duckdb::Error| ExportGamesError::Failed(error.to_string());
+    let chosen = match &query.selection {
+        ExportSelection::All => "true",
+        ExportSelection::Games(games) => {
+            choose_games(&connection, games.iter().map(|game| game.0)).map_err(failed)?
         }
-        kingfisher_app::export_games::ExportSelection::Games(ids) => {
-            export_ids(&connection, ids, cancel, write_game)
-        }
-    }
-}
-
-fn export_all(
-    connection: &Connection,
-    cancel: &kingfisher_app::run_jobs::Cancel,
-    write_game: &mut dyn FnMut(&str) -> Result<(), ExportGamesError>,
-) -> Result<(), ExportGamesError> {
-    let sql = format!("SELECT {COLUMNS} FROM games ORDER BY id;");
-    let mut statement = connection
-        .prepare(&sql)
-        .map_err(|error| ExportGamesError::Failed(error.to_string()))?;
-    let mut rows = statement
-        .query([])
-        .map_err(|error| ExportGamesError::Failed(error.to_string()))?;
-    while let Some(row) = rows
-        .next()
-        .map_err(|error| ExportGamesError::Failed(error.to_string()))?
-    {
+    };
+    let sql = format!("SELECT {COLUMNS} FROM games WHERE {chosen} ORDER BY id;");
+    let mut statement = connection.prepare(&sql).map_err(failed)?;
+    let mut rows = statement.query([]).map_err(failed)?;
+    while let Some(row) = rows.next().map_err(failed)? {
         if cancel.is_cancelled() {
             return Err(ExportGamesError::Cancelled);
         }
-        let data = read_row(row).map_err(|error| ExportGamesError::Failed(error.to_string()))?;
-        emit_row(&data, write_game)?;
-    }
-    Ok(())
-}
-
-fn export_ids(
-    connection: &Connection,
-    ids: &[GameId],
-    cancel: &kingfisher_app::run_jobs::Cancel,
-    write_game: &mut dyn FnMut(&str) -> Result<(), ExportGamesError>,
-) -> Result<(), ExportGamesError> {
-    let sql = format!("SELECT {COLUMNS} FROM games WHERE id = ?;");
-    let mut statement = connection
-        .prepare(&sql)
-        .map_err(|error| ExportGamesError::Failed(error.to_string()))?;
-    for id in ids {
-        if cancel.is_cancelled() {
-            return Err(ExportGamesError::Cancelled);
-        }
-        let number = u32::try_from(id.0).map_err(|_| ExportGamesError::GameNotFound(*id))?;
-        let result = statement.query_row(params![number], read_row);
-        match result {
-            Ok(data) => emit_row(&data, write_game)?,
-            Err(duckdb::Error::QueryReturnedNoRows) => {
-                return Err(ExportGamesError::GameNotFound(*id));
-            }
-            Err(error) => return Err(ExportGamesError::Failed(error.to_string())),
-        }
+        emit_row(&read_row(row).map_err(failed)?, write_game)?;
     }
     Ok(())
 }

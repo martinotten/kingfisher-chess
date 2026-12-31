@@ -12,6 +12,7 @@ use kingfisher_app::browse_databases::{
 };
 use kingfisher_app::run_jobs::Cancel;
 
+use super::export_games::ExportSource;
 use super::start_workspace::defer_update;
 use super::{JobFailure, Workspace};
 use crate::browse_databases::{
@@ -143,7 +144,11 @@ impl Workspace {
             ManageDatabasesEvent::DropImport(paths) => self.import_dropped(paths, cx),
             ManageDatabasesEvent::Export(path) => self.prompt_database_export(path, cx),
             ManageDatabasesEvent::ExportChosen { database, target } => {
-                self.start_database_export(database, target, cx);
+                let source = ExportSource {
+                    database,
+                    search: None,
+                };
+                self.start_database_export(source, target, cx);
             }
             ManageDatabasesEvent::CancelImport => self.cancel_database_import(),
             ManageDatabasesEvent::CancelExport => self.cancel_database_export(),

@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use gpui::Context;
 use kingfisher_app::export_games::{
-    ExportGamesError, ExportGamesFlow, ExportRequest, ExportSelection, ExportUpdate,
+    ExportGamesError, ExportGamesFlow, ExportRequest, ExportSelection, ExportUpdate, GameId,
 };
+use kingfisher_app::find_games::{FindGamesError, FindGamesFlow, FindGamesRequest};
 use kingfisher_app::run_jobs::Cancel;
 
 use super::report_problems::prompt_problem;
@@ -31,9 +32,60 @@ impl ExportGamesPage {
     }
 }
 
+/// The games to export.
+pub(super) struct ExportSource {
+    pub(super) database: PathBuf,
+    /// Takes only what this search finds.
+    pub(super) search: Option<FindGamesRequest>,
+}
+
+impl ExportSource {
+    /// Completes `request` with the games to export.
+    fn name_games(
+        &self,
+        finder: &FindGamesFlow,
+        mut request: ExportRequest,
+        cancel: &Cancel,
+    ) -> Result<ExportRequest, ExportGamesError> {
+        if let Some(search) = &self.search {
+            let games = finder
+                .collect(search, cancel)
+                .map_err(|error| match error {
+                    FindGamesError::Cancelled => ExportGamesError::Cancelled,
+                    error => ExportGamesError::Failed(error.to_string()),
+                })?;
+            let games = games.into_iter().map(|game| GameId(game.0));
+            request.selection = ExportSelection::Games(games.collect());
+        }
+        Ok(request)
+    }
+}
+
 impl Workspace {
+    /// Asks for a file and exports all games of the shown search into it.
+    pub(super) fn export_found_games(&mut self, cx: &mut Context<Self>) {
+        let state = self.databases.find.state.as_ref();
+        let Some(search) = state.map(|state| state.request().clone()) else {
+            return;
+        };
+        let source = ExportSource {
+            database: search.database.clone(),
+            search: Some(search),
+        };
+        self.prompt_export(source, cx);
+    }
+
     pub(super) fn prompt_database_export(&mut self, database: PathBuf, cx: &mut Context<Self>) {
-        let suggested = database
+        let source = ExportSource {
+            database,
+            search: None,
+        };
+        self.prompt_export(source, cx);
+    }
+
+    fn prompt_export(&mut self, source: ExportSource, cx: &mut Context<Self>) {
+        let suggested = source
+            .database
             .file_stem()
             .and_then(|stem| stem.to_str())
             .map_or_else(|| "export.pgn".to_owned(), |stem| format!("{stem}.pgn"));
@@ -41,7 +93,7 @@ impl Workspace {
             let language = Language::current(cx);
             match result {
                 Ok(Some(target)) => {
-                    ws.start_database_export(database, target, cx);
+                    ws.start_database_export(source, target, cx);
                 }
                 Ok(None) => {}
                 Err(error) => ws.emit_problem(prompt_problem(language, &error), cx),
@@ -51,7 +103,7 @@ impl Workspace {
 
     pub(super) fn start_database_export(
         &mut self,
-        database: PathBuf,
+        source: ExportSource,
         target: PathBuf,
         cx: &mut Context<Self>,
     ) {
@@ -59,7 +111,7 @@ impl Workspace {
             return;
         }
         let request = ExportRequest {
-            database,
+            database: source.database.clone(),
             target,
             selection: ExportSelection::All,
         };
@@ -68,6 +120,7 @@ impl Workspace {
         self.databases.export.cancel = Some(cancel.clone());
         self.publish_databases(cx);
         let flow = Arc::clone(&self.databases.export.flow);
+        let finder = Arc::clone(&self.databases.find.flow);
         let (sender, receiver) = futures_channel::mpsc::unbounded();
         forward_updates(cx, receiver, move |workspace, update, cx| {
             workspace.apply_database_export_update(generation, update, cx);
@@ -75,9 +128,10 @@ impl Workspace {
         self.spawn_job(
             cx,
             move || {
-                let result = flow.run(&request, &cancel, &mut |update| {
-                    drop(sender.unbounded_send(update));
-                });
+                let mut report = |update| drop(sender.unbounded_send(update));
+                let result = source
+                    .name_games(&finder, request, &cancel)
+                    .and_then(|request| flow.run(&request, &cancel, &mut report));
                 drop(sender.unbounded_send(ExportUpdate::Finished(result)));
             },
             move |workspace, result, cx| {

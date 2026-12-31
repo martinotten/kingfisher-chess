@@ -33,6 +33,15 @@ impl FindGamesPort for FakeFinder {
         self.result.clone()
     }
 
+    fn collect_games(&self, job: CollectGamesJob<'_>) -> Result<Vec<GameId>, FindGamesError> {
+        let database = job.request.database.display();
+        self.seen
+            .lock()
+            .unwrap()
+            .push(format!("collect {database}"));
+        Ok(vec![GameId(3)])
+    }
+
     fn list_players(&self, _job: ListPlayersJob<'_>) -> Result<PlayerPage, FindGamesError> {
         Ok(PlayerPage {
             rows: vec![PlayerRow {
@@ -308,4 +317,40 @@ async fn cancelling_a_running_search_stops_the_slot() {
         .expect("valid request");
     flow.cancel();
     assert!(!flow.is_running());
+}
+
+#[test]
+fn collecting_checks_the_search_first() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let flow = FindGamesFlow::new(Arc::new(FakeFinder {
+        events: Vec::new(),
+        result: Err(FindGamesError::Cancelled),
+        seen: Arc::clone(&seen),
+    }));
+    let cancel = crate::run_jobs::Cancel::new();
+    assert_eq!(flow.collect(&request(), &cancel), Ok(vec![GameId(3)]));
+    let nowhere = FindGamesRequest {
+        database: PathBuf::new(),
+        ..request()
+    };
+    assert_eq!(
+        flow.collect(&nowhere, &cancel),
+        Err(FindGamesError::InvalidTarget)
+    );
+    assert_eq!(*seen.lock().unwrap(), ["collect /tmp/games.duckdb"]);
+}
+
+#[test]
+fn a_search_is_filtered_by_its_words_or_a_position() {
+    let mut state = FindGamesState::new(PathBuf::from("/tmp/games.duckdb"));
+    assert!(!state.is_filtered());
+    state.filter_mut().event = Some("Club".into());
+    assert!(state.is_filtered());
+    let by_position = FindGamesRequest {
+        condition: Some(PositionMatch::Exact.condition(&shakmaty::Chess::default())),
+        ..request()
+    };
+    let mut state = FindGamesState::new(PathBuf::from("/tmp/games.duckdb"));
+    state.submit_filter(by_position);
+    assert!(state.is_filtered());
 }

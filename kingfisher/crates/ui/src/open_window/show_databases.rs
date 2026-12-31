@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures_util::StreamExt;
-use gpui::{AnyView, App, Context, FocusHandle, Focusable, WeakEntity};
+use gpui::{
+    AnyElement, App, Context, FocusHandle, Focusable, IntoElement, WeakEntity, div, prelude::*, px,
+};
 
 use kingfisher_app::browse_databases::ManageDatabasesState;
 use kingfisher_app::clean_database::{CleanDatabasePort, CleanDatabaseState};
@@ -23,6 +25,7 @@ use super::import_games::ImportGamesPage;
 use super::report_problems::job_failure_problem;
 use super::start_environment::DatabasePorts;
 use super::{DialogState, JobFailure, Workspace};
+use crate::apply_theme::Theme;
 use crate::browse_databases::BrowseDatabasesState;
 use crate::save_game::database_running_spec;
 use crate::translate_text::Language;
@@ -106,12 +109,26 @@ impl DatabasePage {
         }
     }
 
-    /// The view of the current place inside the page.
-    pub(super) fn view(&self) -> AnyView {
-        match self.route {
-            DatabaseRoute::Catalogue => self.browse.view.clone().into(),
-            DatabaseRoute::Find(_) => self.find.view.clone().into(),
+    /// The current place inside the page.
+    pub(super) fn render(&self, cx: &App) -> AnyElement {
+        if self.route == DatabaseRoute::Catalogue {
+            return self.browse.view.clone().into_any_element();
         }
+        let theme = Theme::current(cx);
+        let export = self.browse.view.read(cx).export_progress();
+        let export = div()
+            .px(px(theme.spacing.lg))
+            .pb(px(theme.spacing.sm))
+            .child(export);
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(div().flex_1().min_h_0().child(self.find.view.clone()))
+            .when(self.browse.state.export.request().is_some(), |page| {
+                page.child(export)
+            })
+            .into_any_element()
     }
 }
 

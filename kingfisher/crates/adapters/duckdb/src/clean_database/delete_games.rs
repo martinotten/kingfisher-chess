@@ -5,6 +5,8 @@ use std::path::Path;
 use duckdb::Connection;
 use kingfisher_app::clean_database::CleanDatabaseError;
 
+use crate::open_database::choose_games;
+
 use super::{map_engine, map_open_error, open_writable};
 
 /// A game nobody put anything into: no moves, no comments and the usual start.
@@ -18,9 +20,10 @@ pub(super) fn delete_games(path: &Path, games: &[u64]) -> Result<u64, CleanDatab
     let session = database
         .write_session()
         .map_err(|error| map_open_error(&error))?;
-    let numbers: Vec<_> = games.iter().map(ToString::to_string).collect();
-    let chosen = format!("id IN ({})", numbers.join(","));
-    delete_where(session.connection(), &chosen).map_err(|error| map_engine(path, &error))
+    let connection = session.connection();
+    choose_games(connection, games.iter().copied())
+        .and_then(|chosen| delete_where(connection, chosen))
+        .map_err(|error| map_engine(path, &error))
 }
 
 /// Deletes all games without content.

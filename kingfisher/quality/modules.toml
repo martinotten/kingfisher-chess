@@ -248,7 +248,6 @@ users = [
     "duckdb::clean_database",
     "duckdb::create_database",
     "duckdb::explore_position",
-    "duckdb::export_games",
     "duckdb::filter_games",
     "duckdb::find_games",
     "duckdb::import_games",
