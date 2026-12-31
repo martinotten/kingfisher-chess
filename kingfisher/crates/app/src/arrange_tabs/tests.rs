@@ -403,7 +403,6 @@ fn default_tabs_and_missing_active_accessors_are_safe() {
     let mut empty = Tabs::new();
     empty.clear();
     assert!(empty.active_tab().is_none());
-    assert_eq!(TabTitle::for_game(&GameOrigin::New, &[]), TabTitle::NewGame);
     let mut reopened = Tabs::new();
     let new_id = reopened.open_new(TabContent::Start);
     assert!(new_id.get() > 1);
@@ -1026,4 +1025,24 @@ fn a_database_tab_is_named_after_its_players_before_and_after_parsing() {
     );
     assert_eq!(title("[White \"Judit\"]\n[Black \"?\"]\n\n1. e4 *"), None);
     assert_eq!(title("[White \"Judit\"]\n\n1. e4 *"), None);
+}
+
+#[test]
+fn a_game_without_a_file_is_named_after_both_players() {
+    let title = |tags: &str| {
+        let game = parse_game(&format!("{tags}\n*")).tree;
+        TabContent::game(EditedGame::from_tree(game)).title()
+    };
+    let carlsen = "[White \"Carlsen\"]\n";
+    assert_eq!(title(""), TabTitle::NewGame);
+    assert_eq!(title(carlsen), TabTitle::NewGame);
+    assert_eq!(
+        title(&format!("{carlsen}[Black \"?\"]\n")),
+        TabTitle::NewGame
+    );
+    let both = title(&format!("{carlsen}[Black \" Nakamura \"]\n"));
+    assert_eq!(
+        both,
+        TabTitle::Players(["Carlsen".to_owned(), "Nakamura".to_owned()])
+    );
 }

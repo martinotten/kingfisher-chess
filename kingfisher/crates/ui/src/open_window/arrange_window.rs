@@ -250,6 +250,13 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Opens a game that has no file in its own tab and shows it.
+    pub(super) fn open_game_tab(&mut self, game: EditedGame, cx: &mut Context<Self>) {
+        let id = self.tabs.open_new(TabContent::game(game));
+        self.show_tabs(cx);
+        self.show_loaded_game(id, cx);
+    }
+
     pub(super) fn open_loaded_game(&mut self, opened: OpenedGame, cx: &mut Context<Self>) -> TabId {
         let id = self
             .tabs

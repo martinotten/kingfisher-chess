@@ -8,9 +8,11 @@ use std::time::Instant;
 
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_files::{self, FileShelf};
-use kingfisher_app::install_engine::{EngineCatalogue, EngineHttp, EngineTarget};
+use kingfisher_app::explore_online::{Explorer, ExplorerHttp};
+use kingfisher_app::install_engine::{EngineCatalogue, EngineTarget};
 use kingfisher_app::play_engine::format_date;
 use kingfisher_app::practice_openings::{PracticeTime, Timestamp, UtcOffset};
+use kingfisher_app::probe_tablebase::{Tablebase, TablebaseHttp};
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore};
 use kingfisher_app::review_game::GameReview;
 use kingfisher_app::run_engine::EngineLauncher;
@@ -34,17 +36,16 @@ use kingfisher_files::remember_choice::{self, StoreNotice};
 use kingfisher_files::restore_session::FileSessionPort;
 use kingfisher_files::save_game::FileSavePort;
 use kingfisher_files::solve_puzzles::PuzzleSessionFiles;
-use kingfisher_network::allow_network::HttpClient;
-use kingfisher_network::install_engine::EngineClient;
 use kingfisher_sound::play_sound::SoundOutput;
 use kingfisher_ui::open_window::{
-    AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
+    AnalysisPorts, DatabasePorts, EnginePorts, FilePorts, GamePorts, Launch, OnlinePorts,
     PlayPorts, PracticePorts, PuzzlePorts, ReviewPorts, Services, StartupProblem, WorkspacePorts,
 };
 use tokio::runtime::Handle;
 
-use self::build_fallbacks::{DiskShelves, UnavailableDownloads, UnavailableShelf};
+use self::build_fallbacks::{DiskShelves, UnavailableShelf};
 use crate::choose_paths::GpuiPrompts;
+use crate::connect_servers::Servers;
 use crate::spawn_jobs::BlockingJobs;
 use crate::start_analysis::{LocalAnalysis, LocalDownloads, LocalEngineProbe};
 use crate::start_games::LocalPlay;
@@ -52,24 +53,15 @@ use crate::start_puzzles::LocalPuzzleRuntime;
 
 /// Creates services with the real adapters for `data_dir`.
 pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Services {
-    build_services_with_downloads(data_dir, launch, runtime, None)
+    build_services_with(data_dir, launch, runtime, Servers::connect)
 }
 
-/// Creates services whose engine catalogue reads through `http` without network access.
-pub fn build_services_with_engine_http(
+/// Creates services that reach the servers through what `connect` returns.
+pub fn build_services_with(
     data_dir: PathBuf,
     launch: Launch,
     runtime: Handle,
-    http: Arc<dyn EngineHttp>,
-) -> Services {
-    build_services_with_downloads(data_dir, launch, runtime, Some(http))
-}
-
-fn build_services_with_downloads(
-    data_dir: PathBuf,
-    launch: Launch,
-    runtime: Handle,
-    engine_http: Option<Arc<dyn EngineHttp>>,
+    connect: impl FnOnce(&NetworkPermission, &Handle) -> Servers,
 ) -> Services {
     let mut problems = Vec::new();
     if create_profile_dir(&data_dir).is_err() {
@@ -83,24 +75,19 @@ fn build_services_with_downloads(
     let start = Instant::now();
     let default_root = data_dir.join("games");
     let (file_root, shelf) = open_files_root(&default_root, choices.as_ref(), &mut problems);
-    let downloads = downloads_port(&data_dir, &runtime, &permission, engine_http);
+    let servers = connect(&permission, &runtime);
+    let catalogue = EngineCatalogue::new(servers.engines);
+    let downloads = LocalDownloads::new(runtime.clone(), catalogue, data_dir.join("engines"));
     Services {
         puzzles: puzzle_ports(&runtime, &data_dir),
         practice: practice_ports(&data_dir),
-        game: GamePorts {
-            reader: Arc::new(FileGameReader),
-            save_port: Arc::new(FileSavePort),
-            session_port: Arc::new(FileSessionPort::new(&data_dir)),
-            save_service: Arc::new(SaveService::new()),
-            prompts: Arc::new(GpuiPrompts),
-            data_dir,
-        },
+        game: game_ports(data_dir),
         analysis: AnalysisPorts {
             start: Arc::new(LocalAnalysis::new(runtime.clone(), launcher.clone())),
         },
         engines: EnginePorts {
             probe: Arc::new(LocalEngineProbe::new(runtime.clone(), launcher.clone())),
-            downloads,
+            downloads: Arc::new(downloads),
             permission,
             target: EngineTarget::current(),
         },
@@ -112,6 +99,7 @@ fn build_services_with_downloads(
             root: file_root,
         },
         databases,
+        online: online_ports(servers.explorer, servers.tablebase),
         workspace: WorkspacePorts {
             choices,
             jobs: Arc::new(BlockingJobs::new(runtime)),
@@ -120,6 +108,24 @@ fn build_services_with_downloads(
             startup_problems: problems,
         },
         sound: Arc::new(SoundOutput::new()),
+    }
+}
+
+fn online_ports(explorer: Arc<dyn ExplorerHttp>, tablebase: Arc<dyn TablebaseHttp>) -> OnlinePorts {
+    OnlinePorts {
+        explorer: Arc::new(Explorer::new(explorer)),
+        tablebase: Arc::new(Tablebase::new(tablebase)),
+    }
+}
+
+fn game_ports(data_dir: PathBuf) -> GamePorts {
+    GamePorts {
+        reader: Arc::new(FileGameReader),
+        save_port: Arc::new(FileSavePort),
+        session_port: Arc::new(FileSessionPort::new(&data_dir)),
+        save_service: Arc::new(SaveService::new()),
+        prompts: Arc::new(GpuiPrompts),
+        data_dir,
     }
 }
 
@@ -207,27 +213,6 @@ fn open_files_root(
         Err(_) => Arc::new(UnavailableShelf),
     };
     (default_root.to_path_buf(), shelf)
-}
-
-fn downloads_port(
-    data_dir: &Path,
-    runtime: &Handle,
-    permission: &NetworkPermission,
-    engine_http: Option<Arc<dyn EngineHttp>>,
-) -> Arc<dyn DownloadEngines> {
-    let source: Arc<dyn EngineHttp> = match engine_http {
-        Some(http) => http,
-        None => match HttpClient::new(permission.clone()) {
-            Ok(http) => Arc::new(EngineClient::new(http)),
-            Err(_) => return Arc::new(UnavailableDownloads),
-        },
-    };
-    let catalogue = EngineCatalogue::new(source);
-    Arc::new(LocalDownloads::new(
-        runtime.clone(),
-        catalogue,
-        data_dir.join("engines"),
-    ))
 }
 
 fn open_choices(data_dir: &Path, problems: &mut Vec<StartupProblem>) -> Arc<dyn ChoiceStore> {

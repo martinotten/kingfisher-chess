@@ -3,21 +3,21 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use super::parse_position::Position;
+use super::parse_position::OnlinePosition;
 
 /// Default number of cached explorer responses.
-pub const DEFAULT_CACHE_CAPACITY: usize = 128;
+const DEFAULT_CACHE_CAPACITY: usize = 128;
 
 /// Default time a cached explorer response stays valid.
-pub const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(10_800);
+const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(10_800);
 
 struct CacheEntry {
-    value: Position,
+    value: OnlinePosition,
     expires_at: Duration,
 }
 
 /// An LRU cache whose entries expire after a fixed time.
-pub struct ExplorerCache {
+pub(super) struct ExplorerCache {
     capacity: usize,
     ttl: Duration,
     entries: HashMap<String, CacheEntry>,
@@ -26,7 +26,7 @@ pub struct ExplorerCache {
 
 impl ExplorerCache {
     /// Creates a cache with the given capacity and lifetime.
-    pub fn new(capacity: usize, ttl: Duration) -> Self {
+    pub(super) fn new(capacity: usize, ttl: Duration) -> Self {
         Self {
             capacity,
             ttl,
@@ -36,7 +36,7 @@ impl ExplorerCache {
     }
 
     /// Returns a cached response when it exists and has not expired.
-    pub fn get(&mut self, key: &str, now: Duration) -> Option<Position> {
+    pub(super) fn get(&mut self, key: &str, now: Duration) -> Option<OnlinePosition> {
         let entry = self.entries.get(key)?;
         if now >= entry.expires_at {
             self.entries.remove(key);
@@ -50,7 +50,7 @@ impl ExplorerCache {
     }
 
     /// Stores a response and evicts the least recently used entry if needed.
-    pub fn insert(&mut self, key: String, value: Position, now: Duration) {
+    pub(super) fn insert(&mut self, key: String, value: OnlinePosition, now: Duration) {
         if self.capacity == 0 {
             return;
         }
@@ -66,32 +66,6 @@ impl ExplorerCache {
         self.entries
             .insert(key.clone(), CacheEntry { value, expires_at });
         self.order.push_back(key);
-    }
-
-    /// Returns the maximum number of entries.
-    pub fn capacity(&self) -> usize {
-        self.capacity
-    }
-
-    /// Returns how long an entry stays valid.
-    pub fn ttl(&self) -> Duration {
-        self.ttl
-    }
-
-    /// Returns how many entries are currently stored.
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// Returns whether the cache holds no entries.
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    /// Removes all entries.
-    pub fn clear(&mut self) {
-        self.entries.clear();
-        self.order.clear();
     }
 }
 

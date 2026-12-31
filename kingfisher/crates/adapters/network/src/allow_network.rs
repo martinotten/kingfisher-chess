@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::run_jobs::Cancel;
+use tokio::runtime::Handle;
 use url::Url;
 
 mod parse_retry;
@@ -225,6 +226,7 @@ pub struct HttpClient {
     inner: reqwest::Client,
     permission: NetworkPermission,
     base: Option<Url>,
+    runtime: Option<Handle>,
 }
 
 impl HttpClient {
@@ -248,6 +250,7 @@ impl HttpClient {
             inner,
             permission,
             base,
+            runtime: None,
         })
     }
 
@@ -261,8 +264,24 @@ impl HttpClient {
         Self::build(permission, Some(base))
     }
 
+    /// Runs every [`Self::send`] on `runtime`, for callers that wait outside of it.
+    pub fn on_runtime(mut self, runtime: Handle) -> Self {
+        self.runtime = Some(runtime);
+        self
+    }
+
     /// Sends a request and returns its bounded body within the total timeout.
     pub async fn send(&self, request: Request, cancel: &Cancel) -> Result<Response, RequestError> {
+        let Some(runtime) = &self.runtime else {
+            return self.send_here(request, cancel).await;
+        };
+        let (client, cancel) = (self.clone(), cancel.clone());
+        let sent = runtime.spawn(async move { client.send_here(request, &cancel).await });
+        // The task is only lost when the program ends.
+        sent.await.unwrap_or(Err(RequestError::Cancelled))
+    }
+
+    async fn send_here(&self, request: Request, cancel: &Cancel) -> Result<Response, RequestError> {
         let timeout = request.timeout;
         match tokio::time::timeout(timeout, read_response::send(self, &request, cancel)).await {
             Ok(result) => result,

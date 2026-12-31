@@ -14,10 +14,12 @@ mod practice_openings;
 mod review_games;
 mod set_up_position;
 mod show_databases;
+mod show_explorer;
 mod show_sections;
 mod solve_puzzles;
 mod start_restoring;
 mod store_databases;
+mod store_online;
 
 use play_games::FakePlay;
 use practice_openings::FakePractice;
@@ -1083,6 +1085,7 @@ struct Harness {
     puzzles: Arc<FakePuzzles>,
     practice: Arc<FakePractice>,
     permission: Arc<NetworkPermission>,
+    online: Arc<store_online::FakeOnline>,
     sound: Arc<RecordingSound>,
     choices: Arc<MemoryStore>,
     databases: Arc<store_databases::FakeDatabases>,
@@ -1116,6 +1119,7 @@ impl Harness {
             play: FakePlay::new(),
             puzzles: Arc::new(FakePuzzles::default()),
             permission: Arc::new(NetworkPermission::new(true)),
+            online: Arc::default(),
             sound: Arc::new(RecordingSound::default()),
             choices: Arc::new(MemoryStore::new()),
             databases: Arc::new(store_databases::FakeDatabases::default()),
@@ -1147,6 +1151,7 @@ impl Harness {
             puzzles: Arc::clone(&self.puzzles),
             practice: Arc::clone(&self.practice),
             permission: Arc::new(NetworkPermission::new(true)),
+            online: Arc::default(),
             sound: Arc::new(RecordingSound::default()),
             choices: Arc::clone(&self.choices),
             databases: Arc::clone(&self.databases),
@@ -1224,6 +1229,7 @@ impl Harness {
                     as Arc<dyn kingfisher_app::explore_position::ExplorePositionPort>,
                 folder: self.dir.join("databases"),
             },
+            online: self.online.ports(),
             workspace: WorkspacePorts {
                 choices,
                 jobs: Arc::clone(&self.jobs) as Arc<dyn SpawnJobs>,

@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use gpui::Context;
-use kingfisher_app::arrange_tabs::TabContent;
 use kingfisher_app::edit_game::{DatabasePlace, EditedGame};
 use kingfisher_app::find_games::{GameId, LoadGameRequest};
 use kingfisher_app::run_jobs::Cancel;
@@ -75,15 +74,7 @@ impl Workspace {
             game_id: request.id.0,
         };
         let game = EditedGame::from_database(tree, place);
-        self.tabs.open_new(TabContent::game(game));
-        self.sync_tabs(cx);
-        self.schedule_session(cx);
-        if self.pages.page() != super::super::Page::Board {
-            self.show_page(super::super::Page::Board, cx);
-        } else {
-            self.refresh_active_view(cx);
-        }
-        self.focus_active(cx);
+        self.open_game_tab(game, cx);
         self.set_explorer_database(Some(request.database), cx);
     }
 }

@@ -1,8 +1,7 @@
-use gpui::{Context, Div, Role, Stateful, div, prelude::*, px};
-use kingfisher_app::explore_position::{MoveStats, PositionStats};
+use gpui::{Context, Div, IntoElement, Render, Role, Stateful, Window, div, prelude::*, px};
 
 use super::render_share::{BarLook, Shares, share_bar};
-use super::{ExplorePositionEvent, ExplorePositionView};
+use super::{PlayedMove, PlayedMoves, PlayedMovesView};
 use crate::apply_theme::Theme;
 use crate::translate_text::{
     Language, format_integer, format_plain_integer, format_plain_rating, tr, tr_args, tr_plural,
@@ -16,7 +15,7 @@ const RATING_WIDTH: f32 = 64.0;
 #[derive(Clone, Copy)]
 struct MoveRow<'a> {
     index: usize,
-    item: &'a MoveStats,
+    item: &'a PlayedMove,
     language: Language,
     theme: Theme,
     stale: bool,
@@ -31,25 +30,17 @@ fn fixed_cell(width: f32, align_end: bool) -> Div {
     }
 }
 
-impl ExplorePositionView {
-    pub(super) fn render_moves(
-        &mut self,
-        language: Language,
-        theme: Theme,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let Some(state) = self.displayed.clone() else {
-            return div().id("explore-moves-missing");
-        };
-        let stats = state.visible_stats().cloned().unwrap_or_default();
-        let stale = state.is_stale();
-        let mut panel = div()
+impl Render for PlayedMovesView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let language = Language::current(cx);
+        let theme = Theme::current(cx);
+        let list = div()
             .id("explore-moves")
             .debug_selector(|| "explore-moves".to_owned())
             .role(Role::List)
             .aria_label(tr!(language, "explore.moves.label"))
             .key_context("explorer_moves")
-            .track_focus(&self.moves_focus)
+            .track_focus(&self.focus)
             .tab_index(0)
             .flex()
             .flex_col()
@@ -58,42 +49,54 @@ impl ExplorePositionView {
             .min_w_0()
             .rounded(px(theme.radius.sm))
             .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
-            .on_key_down(cx.listener(Self::on_panel_key));
-        if stats.moves.is_empty() {
-            panel = panel.child(
-                div()
-                    .id("explore-moves-empty")
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.muted_text)
-                    .child(if stats.total == 0 {
-                        tr!(language, "explore.moves.empty")
-                    } else {
-                        tr!(language, "explore.moves.over")
-                    }),
-            );
+            .on_key_down(cx.listener(Self::on_key));
+        let list = if self.content.moves.is_empty() {
+            list.child(no_moves(self.content.total, language, theme))
         } else {
-            panel = panel.child(move_table_header(language, theme));
-            for (index, item) in stats.moves.iter().enumerate() {
-                let spec = MoveRow {
-                    index,
-                    item,
-                    language,
-                    theme,
-                    stale,
-                };
-                panel = panel.child(self.move_row(spec, cx));
-            }
-        }
-        position_panel(theme, render_summary(&stats, language, theme, stale), panel)
+            let rows = self.content.moves.iter().enumerate();
+            let rows: Vec<_> = rows
+                .map(|(index, item)| {
+                    let spec = MoveRow {
+                        index,
+                        item,
+                        language,
+                        theme,
+                        stale: self.stale,
+                    };
+                    self.move_row(spec, cx)
+                })
+                .collect();
+            list.child(move_table_header(language, theme))
+                .children(rows)
+        };
+        let summary = render_summary(&self.content, language, theme, self.stale);
+        position_panel(theme, summary, list)
     }
+}
 
+fn no_moves(total: u64, language: Language, theme: Theme) -> Stateful<Div> {
+    let text = if total == 0 {
+        tr!(language, "explore.moves.empty")
+    } else {
+        tr!(language, "explore.moves.over")
+    };
+    div()
+        .id("explore-moves-empty")
+        .role(Role::Status)
+        .aria_label(text)
+        .text_size(px(theme.text.sm))
+        .text_color(theme.palette.muted_text)
+        .child(text)
+}
+
+impl PlayedMovesView {
     fn move_row(&self, spec: MoveRow<'_>, cx: &mut Context<Self>) -> Stateful<Div> {
         let item = spec.item;
         let theme = spec.theme;
         let language = spec.language;
-        let active = spec.index == self.active_move;
-        let mv = item.chess_move;
-        let debug_id = format!("explore-move-{}", spec.index);
+        let active = spec.index == self.active;
+        let index = spec.index;
+        let debug_id = format!("explore-move-{index}");
         let games_text = tr_args!(
             language,
             "explore.move.games",
@@ -107,7 +110,7 @@ impl ExplorePositionView {
         );
         let bar = share_bar(
             language,
-            &Shares::new(item.white_wins, item.draws, item.black_wins),
+            &Shares::new(item.white, item.draws, item.black),
             BarLook {
                 theme,
                 dimmed: spec.stale,
@@ -116,9 +119,7 @@ impl ExplorePositionView {
         );
         move_row_box(debug_id, aria, active, theme)
             .on_click(cx.listener(move |view, _, _, cx| {
-                view.active_move = spec.index;
-                view.emit(ExplorePositionEvent::PlayMove(mv), cx);
-                cx.notify();
+                view.choose(index, cx);
             }))
             .child(
                 fixed_cell(MOVE_WIDTH, false)
@@ -137,7 +138,7 @@ impl ExplorePositionView {
     }
 }
 
-fn move_rating_cell(item: &MoveStats, theme: Theme) -> Div {
+fn move_rating_cell(item: &PlayedMove, theme: Theme) -> Div {
     let cell = fixed_cell(RATING_WIDTH, true)
         .text_size(px(theme.text.xs))
         .text_color(theme.palette.muted_text);
@@ -209,7 +210,7 @@ fn move_table_header(language: Language, theme: Theme) -> Div {
 }
 
 fn render_summary(
-    stats: &PositionStats,
+    stats: &PlayedMoves,
     language: Language,
     theme: Theme,
     stale: bool,
@@ -266,7 +267,7 @@ fn render_summary(
         })
 }
 
-fn summary_meta(stats: &PositionStats, language: Language) -> Option<String> {
+fn summary_meta(stats: &PlayedMoves, language: Language) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(rating) = weighted_rating(stats) {
         parts.push(tr_args!(
@@ -275,13 +276,13 @@ fn summary_meta(stats: &PositionStats, language: Language) -> Option<String> {
             "rating" => format_plain_rating(rating)
         ));
     }
-    if let Some(year) = stats.moves.iter().filter_map(|item| item.last_year).max() {
+    if let Some(year) = stats.last_year {
         parts.push(format_plain_integer(i64::from(year)));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-fn weighted_rating(stats: &PositionStats) -> Option<f64> {
+fn weighted_rating(stats: &PlayedMoves) -> Option<f64> {
     let mut sum = 0.0;
     let mut games = 0.0;
     for item in &stats.moves {
@@ -296,48 +297,36 @@ fn weighted_rating(stats: &PositionStats) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shakmaty::{Chess, Move};
-
-    fn item(rating: Option<f64>, year: Option<u16>) -> MoveStats {
-        let chess = Chess::new();
-        let chess_move: Move = "e2e4"
-            .parse::<shakmaty::uci::UciMove>()
-            .unwrap()
-            .to_move(&chess)
-            .unwrap();
-        MoveStats {
-            chess_move,
-            san: "e4".into(),
-            games: 1,
-            white_wins: 1,
-            draws: 0,
-            black_wins: 0,
-            average_rating: rating,
-            last_year: year,
-        }
-    }
+    use shakmaty::uci::UciMove;
 
     #[test]
-    fn summary_meta_omits_missing_values() {
-        let empty = PositionStats {
-            total: 0,
-            moves: Vec::new(),
+    fn the_summary_leaves_out_what_is_unknown() {
+        let uci = UciMove::from_ascii(b"e2e4").expect("uci");
+        let item = |average_rating, games| PlayedMove {
+            chess_move: uci.to_move(&shakmaty::Chess::new()).expect("legal"),
+            san: "e4".into(),
+            games,
+            white: games,
+            draws: 0,
+            black: 0,
+            average_rating,
         };
-        assert_eq!(summary_meta(&empty, Language::English), None);
-        let rating_only = PositionStats {
-            total: 1,
-            moves: vec![item(Some(1613.4), None)],
+        let meta = |moves, last_year| {
+            let content = PlayedMoves {
+                total: 1,
+                last_year,
+                moves,
+            };
+            summary_meta(&content, Language::English)
         };
+        assert_eq!(meta(Vec::new(), None), None);
         assert_eq!(
-            summary_meta(&rating_only, Language::English).as_deref(),
-            Some("Ø 1613")
+            meta(vec![item(None, 1)], Some(2024)).as_deref(),
+            Some("2024")
         );
-        let both = PositionStats {
-            total: 1,
-            moves: vec![item(Some(1853.0), Some(2024))],
-        };
-        let meta = summary_meta(&both, Language::English).expect("meta");
-        assert_eq!(meta, "Ø 1853 · 2024");
-        assert!(!meta.contains('—'));
+        let weighted = vec![item(Some(1600.0), 3), item(Some(2000.0), 1), item(None, 9)];
+        assert_eq!(meta(weighted, None).as_deref(), Some("Ø 1700"));
+        let both = meta(vec![item(Some(1853.4), 1)], Some(2024));
+        assert_eq!(both.as_deref(), Some("Ø 1853 · 2024"));
     }
 }

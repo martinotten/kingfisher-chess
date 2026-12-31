@@ -6,6 +6,7 @@ use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_databases::DatabaseCatalogPort;
 use kingfisher_app::browse_files::{BrowseError, FileShelf};
 use kingfisher_app::create_database::CreateDatabasePort;
+use kingfisher_app::explore_online::Explorer;
 use kingfisher_app::explore_position::ExplorePositionPort;
 use kingfisher_app::export_games::{ExportGamesPort, ExportTargetPort};
 use kingfisher_app::find_games::FindGamesPort;
@@ -16,6 +17,7 @@ use kingfisher_app::import_puzzles::{
 use kingfisher_app::install_engine::{
     DownloadedEngine, EngineEntry, EngineError as CatalogueError, EngineTarget,
 };
+use kingfisher_app::probe_tablebase::Tablebase;
 use kingfisher_app::solve_puzzles::{PuzzleDatabasePort, PuzzleSessionPort};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -319,6 +321,14 @@ pub struct DatabasePorts {
     pub folder: PathBuf,
 }
 
+/// Ports used by the online part of the explorer panel.
+pub struct OnlinePorts {
+    /// Asks Lichess what was played in a position.
+    pub explorer: Arc<Explorer>,
+    /// Asks the endgame tablebase.
+    pub tablebase: Arc<Tablebase>,
+}
+
 /// Ports and startup data shared by all routes.
 pub struct WorkspacePorts {
     /// Stores remembered choices.
@@ -353,6 +363,8 @@ pub struct Services {
     pub files: FilePorts,
     /// Database pages and explorer ports.
     pub databases: DatabasePorts,
+    /// Online explorer and tablebase ports.
+    pub online: OnlinePorts,
     /// Shared workspace runtime and startup data.
     pub workspace: WorkspacePorts,
     /// Plays sounds off the UI thread.

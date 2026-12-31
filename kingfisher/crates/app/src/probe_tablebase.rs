@@ -14,29 +14,29 @@ use shakmaty::{Chess, EnPassantMode, Position};
 use url::form_urlencoded::Serializer;
 
 pub use error::TablebaseError;
-pub use parse_position::{TablebaseCategory, TablebaseData, TablebaseMove};
+pub use parse_position::{Outcome, TablebaseCategory, TablebaseData, TablebaseMove};
 pub use port::{TablebaseHttp, TablebaseRequest};
 
 use crate::allow_network::RequestError;
+use crate::query_position::PositionQuery;
 use crate::run_jobs::Cancel;
 
 /// Largest number of pieces the tablebase covers.
-pub const MAX_PIECES: usize = 7;
+const MAX_PIECES: usize = 7;
 
 /// Base URL of the standard tablebase.
-pub const TABLEBASE_BASE_URL: &str = "https://tablebase.lichess.org/standard";
+const TABLEBASE_BASE_URL: &str = "https://tablebase.lichess.org/standard";
 
-/// Checks whether a position can be probed and returns its number of pieces.
-pub fn inspect_position(position: &Chess) -> Result<usize, TablebaseError> {
-    let pieces = position.board().occupied().count();
-    if pieces > MAX_PIECES {
-        return Err(TablebaseError::NotProbeable { pieces });
-    }
-    Ok(pieces)
+/// Whether the tablebase covers the position: few pieces and nobody may castle any more.
+pub fn is_covered(position: &Chess) -> bool {
+    position.board().occupied().count() <= MAX_PIECES && !position.castles().any()
 }
 
+/// What the tablebase says about the position on the board.
+pub type TablebaseState = PositionQuery<Chess, TablebaseData, TablebaseError>;
+
 /// Builds the tablebase URL for a position.
-pub fn tablebase_url(position: &Chess) -> String {
+fn tablebase_url(position: &Chess) -> String {
     let fen = Fen::from_position(position, EnPassantMode::Legal).to_string();
     let mut serializer = Serializer::new(String::new());
     serializer.append_pair("fen", &fen);
@@ -54,13 +54,20 @@ impl Tablebase {
         Self { source }
     }
 
-    /// Probes a position when it has at most seven pieces.
+    /// Probes a position.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the position is not covered, the request fails or the answer is not
+    /// understood.
     pub async fn probe(
         &self,
         position: &Chess,
         cancel: &Cancel,
     ) -> Result<TablebaseData, TablebaseError> {
-        inspect_position(position)?;
+        if !is_covered(position) {
+            return Err(TablebaseError::NotCovered);
+        }
         if cancel.is_cancelled() {
             return Err(RequestError::Cancelled.into());
         }

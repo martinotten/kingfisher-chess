@@ -5,12 +5,9 @@ use crate::allow_network::RequestError;
 /// Why a tablebase probe failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum TablebaseError {
-    /// The position has more pieces than the tablebase covers.
-    #[error("the position has {pieces} pieces; the tablebase covers at most 7")]
-    NotProbeable {
-        /// Number of pieces on the board.
-        pieces: usize,
-    },
+    /// The position has too many pieces or castling rights.
+    #[error("the tablebase does not cover this position")]
+    NotCovered,
     /// The network request failed.
     #[error(transparent)]
     Request(#[from] RequestError),

@@ -41,7 +41,7 @@ impl Workspace {
             });
             view
         });
-        let explorer = self.ensure_explorer_runtime(tab_id, cx);
+        let explorer = self.ensure_explorer_panel(tab_id, cx);
         let report = self.ensure_review(tab_id, cx);
         let panel = self
             .panels

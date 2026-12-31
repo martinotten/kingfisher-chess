@@ -69,6 +69,8 @@ pub enum TabTitle {
     Start,
     /// A new game without a file.
     NewGame,
+    /// A game without a file that names White and Black.
+    Players([String; 2]),
     /// An activity tab of one kind.
     Activity(ActivityKind),
     /// A game at an index in a file.
@@ -93,7 +95,7 @@ impl TabTitle {
     /// Derives a language-free title from a game's origin and tags.
     pub(super) fn for_game(origin: &GameOrigin, tags: &[Tag]) -> Self {
         match origin {
-            GameOrigin::New => Self::NewGame,
+            GameOrigin::New => players(tags).map_or(Self::NewGame, Self::Players),
             GameOrigin::File(place) => Self::File {
                 path: place.path.clone(),
                 index: place.index,

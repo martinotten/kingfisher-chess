@@ -9,9 +9,9 @@ use gpui::{
 };
 use shakmaty::Color;
 
-use super::render_problem::problem_box;
 use crate::apply_theme::{Button, ButtonKind, ListRow, Theme};
 use crate::report_problem::Problem;
+use crate::report_problem::problem_box;
 use crate::translate_text::{Language, tr, tr_args};
 
 /// What the choice shows.

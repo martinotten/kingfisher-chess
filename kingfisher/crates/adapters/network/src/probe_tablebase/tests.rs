@@ -63,8 +63,7 @@ async fn tablebase_probe_uses_encoded_url_and_parses_real_fields() {
     ));
     let tablebase = Tablebase::new(client);
     let data = tablebase.probe(&position(), &Cancel::new()).await.unwrap();
-    assert_eq!(data.dtz, Some(1));
-    assert_eq!(data.precise_dtz, None);
+    assert_eq!(data.dtm, Some(2));
     assert_eq!(data.dtm, Some(2));
     assert_eq!(data.category, TablebaseCategory::Win);
     let requests = server.requests();

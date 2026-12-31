@@ -1,388 +1,151 @@
-//! Lichess opening explorer use case with a bounded response cache.
+//! Asking Lichess what was played in a position: master games and games of its own players.
 
 mod build_urls;
 mod error;
+mod filter_online;
 mod parse_position;
 mod port;
+mod remember_source;
 mod store_cache;
 
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use kingfisher_domain::game_tree::GameTree;
+use kingfisher_domain::parse_pgn::parse_game;
 use shakmaty::Chess;
 
-pub use build_urls::{EXPLORER_BASE_URL, lichess_endpoint, lichess_url, masters_url};
-pub use error::{Endpoint, ExplorerError};
-pub use parse_position::{ExplorerOpening, Position, PositionGame, PositionMove, PositionPlayer};
-pub use port::{ExplorerHttp, ExplorerRequest, ExplorerToken};
-pub use store_cache::{DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_TTL, ExplorerCache};
+pub use build_urls::EXPLORER_BASE_URL;
+pub use error::{ExplorerError, FilterField};
+pub use filter_online::{GameSpeed, OnlineFilter, PlayerColor, Rating};
+pub use parse_position::{
+    ExplorerOpening, OnlinePosition, PositionGame, PositionMove, PositionPlayer,
+};
+pub use port::{Endpoint, ExplorerHttp, ExplorerRequest, ExplorerToken};
+pub use remember_source::{OnlineSettings, SETTINGS_KEY};
 
 use crate::allow_network::RequestError;
+use crate::query_position::PositionQuery;
 use crate::run_jobs::Cancel;
+use serde::{Deserialize, Serialize};
+use store_cache::ExplorerCache;
 
-/// Chess variant filter for Lichess games.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Variant {
-    /// Standard chess.
-    Standard,
-    /// Chess960.
-    Chess960,
-    /// Crazyhouse.
-    Crazyhouse,
-    /// Antichess.
-    Antichess,
-    /// Atomic chess.
-    Atomic,
-    /// Horde.
-    Horde,
-    /// King of the Hill.
-    KingOfTheHill,
-    /// Racing Kings.
-    RacingKings,
-    /// Three-check.
-    ThreeCheck,
-    /// Position from a FEN.
-    FromPosition,
+/// Which games are asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnlineSource {
+    /// Games of strong players over the board.
+    Masters,
+    /// Games played on Lichess; the server answers only signed-in users.
+    Lichess,
 }
 
-impl Variant {
-    /// Returns the query parameter value.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Standard => "standard",
-            Self::Chess960 => "chess960",
-            Self::Crazyhouse => "crazyhouse",
-            Self::Antichess => "antichess",
-            Self::Atomic => "atomic",
-            Self::Horde => "horde",
-            Self::KingOfTheHill => "kingOfTheHill",
-            Self::RacingKings => "racingKings",
-            Self::ThreeCheck => "threeCheck",
-            Self::FromPosition => "fromPosition",
-        }
-    }
+/// One question about a position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnlineQuery {
+    /// Which games are asked for.
+    pub source: OnlineSource,
+    /// The position on the board.
+    pub position: Chess,
+    /// Which of these games count.
+    pub filter: OnlineFilter,
 }
 
-/// Time control speed filter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GameSpeed {
-    /// Ultra bullet.
-    UltraBullet,
-    /// Bullet.
-    Bullet,
-    /// Blitz.
-    Blitz,
-    /// Rapid.
-    Rapid,
-    /// Classical.
-    Classical,
-    /// Correspondence.
-    Correspondence,
-}
+/// What the online explorer knows about the position on the board.
+pub type OnlineState = PositionQuery<OnlineQuery, OnlinePosition, ExplorerError>;
 
-impl GameSpeed {
-    /// Returns the query parameter value.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::UltraBullet => "ultraBullet",
-            Self::Bullet => "bullet",
-            Self::Blitz => "blitz",
-            Self::Rapid => "rapid",
-            Self::Classical => "classical",
-            Self::Correspondence => "correspondence",
-        }
-    }
-}
-
-/// Rating bucket filter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rating {
-    /// All ratings.
-    R0,
-    /// 1000 and above.
-    R1000,
-    /// 1200 and above.
-    R1200,
-    /// 1400 and above.
-    R1400,
-    /// 1600 and above.
-    R1600,
-    /// 1800 and above.
-    R1800,
-    /// 2000 and above.
-    R2000,
-    /// 2200 and above.
-    R2200,
-    /// 2500 and above.
-    R2500,
-}
-
-impl Rating {
-    /// Returns the query parameter number.
-    pub fn value(self) -> u32 {
-        match self {
-            Self::R0 => 0,
-            Self::R1000 => 1000,
-            Self::R1200 => 1200,
-            Self::R1400 => 1400,
-            Self::R1600 => 1600,
-            Self::R1800 => 1800,
-            Self::R2000 => 2000,
-            Self::R2200 => 2200,
-            Self::R2500 => 2500,
-        }
-    }
-
-    /// Converts a query parameter number back to a bucket.
-    pub fn from_value(value: u32) -> Option<Self> {
-        let rating = match value {
-            0 => Self::R0,
-            1000 => Self::R1000,
-            1200 => Self::R1200,
-            1400 => Self::R1400,
-            1600 => Self::R1600,
-            1800 => Self::R1800,
-            2000 => Self::R2000,
-            2200 => Self::R2200,
-            2500 => Self::R2500,
-            _ => return None,
-        };
-        Some(rating)
-    }
-}
-
-/// Side the player played.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlayerColor {
-    /// White.
-    White,
-    /// Black.
-    Black,
-}
-
-impl PlayerColor {
-    /// Returns the query parameter value.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::White => "white",
-            Self::Black => "black",
-        }
-    }
-}
-
-/// A validated month used for explorer date filters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct YearMonth {
-    year: u32,
-    month: u8,
-}
-
-impl YearMonth {
-    /// Creates a month between January 1 and December 9999.
-    pub fn new(year: u32, month: u8) -> Result<Self, ExplorerError> {
-        if !(1..=9999).contains(&year) {
-            return Err(ExplorerError::InvalidOptions { field: "year" });
-        }
-        if !(1..=12).contains(&month) {
-            return Err(ExplorerError::InvalidOptions { field: "month" });
-        }
-        Ok(Self { year, month })
-    }
-
-    /// Returns the year.
-    pub fn year(self) -> u32 {
-        self.year
-    }
-
-    /// Returns the month number from 1 to 12.
-    pub fn month(self) -> u8 {
-        self.month
-    }
-
-    pub(crate) fn month_text(self) -> String {
-        format!("{:04}-{:02}", self.year, self.month)
-    }
-
-    pub(crate) fn year_text(self) -> String {
-        format!("{:04}", self.year)
-    }
-}
-
-/// Filters for Lichess games.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LichessOptions {
-    /// Variant filter.
-    pub variant: Option<Variant>,
-    /// Speed filters.
-    pub speeds: Option<Vec<GameSpeed>>,
-    /// Rating filters.
-    pub ratings: Option<Vec<Rating>>,
-    /// Start month.
-    pub since: Option<YearMonth>,
-    /// End month.
-    pub until: Option<YearMonth>,
-    /// Number of moves.
-    pub moves: Option<u64>,
-    /// Number of top games.
-    pub top_games: Option<u64>,
-    /// Number of recent games.
-    pub recent_games: Option<u64>,
-    /// Player name.
-    pub player: Option<String>,
-    /// Side the player played.
-    pub color: Option<PlayerColor>,
-}
-
-impl LichessOptions {
-    /// Returns the filters the database panel starts with: main time controls,
-    /// rating buckets and White.
-    pub fn database_panel() -> Self {
-        Self {
-            variant: None,
-            speeds: Some(vec![
-                GameSpeed::Bullet,
-                GameSpeed::Blitz,
-                GameSpeed::Rapid,
-                GameSpeed::Classical,
-                GameSpeed::Correspondence,
-            ]),
-            ratings: Some(vec![
-                Rating::R1000,
-                Rating::R1200,
-                Rating::R1400,
-                Rating::R1600,
-                Rating::R1800,
-                Rating::R2000,
-                Rating::R2200,
-                Rating::R2500,
-            ]),
-            since: None,
-            until: None,
-            moves: None,
-            top_games: None,
-            recent_games: None,
-            player: None,
-            color: Some(PlayerColor::White),
-        }
-    }
-}
-
-/// Filters for master games.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MastersOptions {
-    /// Start month; only its year is sent.
-    pub since: Option<YearMonth>,
-    /// End month; only its year is sent.
-    pub until: Option<YearMonth>,
-    /// Number of moves.
-    pub moves: Option<u64>,
-    /// Number of top games.
-    pub top_games: Option<u64>,
-}
-
-/// Inputs shared by explorer requests.
-#[derive(Clone, Copy, Debug)]
-pub struct ExplorerContext<'a> {
-    /// Position to query.
-    pub position: &'a Chess,
-    /// Optional Lichess token.
-    pub token: Option<&'a ExplorerToken>,
-    /// Monotonic time used for cache expiry.
-    pub now: Duration,
-}
-
-/// Opening explorer flow with its response cache.
+/// The opening explorer with the answers of the last hours.
 pub struct Explorer {
     source: Arc<dyn ExplorerHttp>,
-    cache: ExplorerCache,
+    cache: Mutex<ExplorerCache>,
 }
 
 impl Explorer {
-    /// Creates an explorer with the default cache.
+    /// Creates an explorer that asks `source`.
     pub fn new(source: Arc<dyn ExplorerHttp>) -> Self {
         Self {
             source,
-            cache: ExplorerCache::default(),
+            cache: Mutex::default(),
         }
     }
 
-    /// Creates an explorer with a custom cache capacity and lifetime.
-    pub fn with_cache(source: Arc<dyn ExplorerHttp>, capacity: usize, ttl: Duration) -> Self {
-        Self {
-            source,
-            cache: ExplorerCache::new(capacity, ttl),
+    fn cache(&self) -> MutexGuard<'_, ExplorerCache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The answer from the last hours, without asking the server.
+    pub fn known(&self, query: &OnlineQuery, now: Duration) -> Option<OnlinePosition> {
+        let url = build_urls::position_url(query).ok()?.url;
+        self.cache().get(&url, now)
+    }
+
+    /// Asks the server what was played.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the filter is not valid, the request fails or the answer is not
+    /// understood.
+    pub async fn explore(
+        &self,
+        query: &OnlineQuery,
+        token: Option<ExplorerToken>,
+        cancel: &Cancel,
+    ) -> Result<OnlinePosition, ExplorerError> {
+        let target = build_urls::position_url(query)?;
+        let endpoint = target.endpoint;
+        let body = self.fetch(target, token, cancel).await?;
+        parse_position::parse_position(endpoint, &body, &query.position)
+    }
+
+    /// Keeps an answer for the next hours.
+    pub fn remember(&self, query: &OnlineQuery, answer: &OnlinePosition, now: Duration) {
+        if let Ok(target) = build_urls::position_url(query) {
+            self.cache().insert(target.url, answer.clone(), now);
         }
     }
 
-    /// Returns the response cache.
-    pub fn cache_mut(&mut self) -> &mut ExplorerCache {
-        &mut self.cache
-    }
-
-    /// Fetches Lichess games for a position.
-    pub async fn lichess(
-        &mut self,
-        context: ExplorerContext<'_>,
-        options: &LichessOptions,
+    /// Fetches one listed game.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the game has no usable name, the request fails or the answer has no
+    /// moves.
+    pub async fn game(
+        &self,
+        source: OnlineSource,
+        id: &str,
         cancel: &Cancel,
-    ) -> Result<Position, ExplorerError> {
-        let call = FetchCall {
-            endpoint: build_urls::lichess_endpoint(options),
-            url: lichess_url(context.position, options),
-            token: context.token.filter(|token| !token.is_empty()).cloned(),
-            now: context.now,
-            position: context.position,
-        };
-        self.fetch(call, cancel).await
-    }
-
-    /// Fetches master games for a position.
-    pub async fn masters(
-        &mut self,
-        context: ExplorerContext<'_>,
-        options: &MastersOptions,
-        cancel: &Cancel,
-    ) -> Result<Position, ExplorerError> {
-        let call = FetchCall {
-            endpoint: Endpoint::Masters,
-            url: masters_url(context.position, options),
-            token: context.token.filter(|token| !token.is_empty()).cloned(),
-            now: context.now,
-            position: context.position,
-        };
-        self.fetch(call, cancel).await
+    ) -> Result<GameTree, ExplorerError> {
+        let target = build_urls::game_url(source, id)?;
+        let body = self.fetch(target, None, cancel).await?;
+        let tree = parse_game(&String::from_utf8_lossy(&body)).tree;
+        let has_moves = tree
+            .children(tree.root())
+            .is_some_and(|moves| !moves.is_empty());
+        has_moves
+            .then_some(tree)
+            .ok_or_else(|| ExplorerError::InvalidResponse {
+                message: "the answer has no moves".to_owned(),
+            })
     }
 
     async fn fetch(
-        &mut self,
-        call: FetchCall<'_>,
+        &self,
+        target: build_urls::Target,
+        token: Option<ExplorerToken>,
         cancel: &Cancel,
-    ) -> Result<Position, ExplorerError> {
+    ) -> Result<Vec<u8>, ExplorerError> {
         if cancel.is_cancelled() {
             return Err(RequestError::Cancelled.into());
         }
-        if let Some(cached) = self.cache.get(&call.url, call.now) {
-            return Ok(cached);
-        }
         let request = ExplorerRequest {
-            endpoint: call.endpoint,
-            url: call.url.clone(),
-            token: call.token,
+            endpoint: target.endpoint,
+            url: target.url,
+            token: token.filter(|token| !token.is_empty()),
         };
-        let body = self.source.fetch(request, cancel.clone()).await?;
-        let position = parse_position::parse_position(call.endpoint, &body, call.position)?;
-        self.cache.insert(call.url, position.clone(), call.now);
-        Ok(position)
+        self.source.fetch(request, cancel.clone()).await
     }
-}
-
-struct FetchCall<'a> {
-    endpoint: Endpoint,
-    url: String,
-    token: Option<ExplorerToken>,
-    now: Duration,
-    position: &'a Chess,
 }

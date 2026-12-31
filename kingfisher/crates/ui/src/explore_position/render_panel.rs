@@ -7,11 +7,12 @@ use gpui::{
 };
 use kingfisher_app::explore_position::ExplorePositionState;
 
+use super::translate_errors::error_problem;
 use super::{ExplorePositionEvent, ExplorePositionView};
 
 impl Focusable for ExplorePositionView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.moves_focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.moves.read(cx).focus_handle(cx)
     }
 }
 
@@ -19,12 +20,12 @@ impl Render for ExplorePositionView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = Language::current(cx);
         let theme = Theme::current(cx);
-        let panel = base_panel(language, theme);
+        let panel = base_panel(theme);
         let Some(state) = self.displayed.clone().filter(|state| {
             state.request().is_some()
                 || state.is_running()
                 || state.error().is_some()
-                || state.visible_stats().is_some()
+                || state.visible_answer().is_some()
         }) else {
             return panel.child(empty_panel(language, cx));
         };
@@ -47,16 +48,16 @@ impl ExplorePositionView {
         {
             panel = panel.child(database_name(&name.to_string_lossy(), theme));
         }
-        if let Some(problem) = Self::error_problem(language, state) {
+        if let Some(problem) = state.error().map(|error| error_problem(language, error)) {
             panel = panel.child(error_notice(&problem, cx));
         }
-        if state.visible_stats().is_none() {
+        if state.visible_answer().is_none() {
             return panel.child(working_panel(language, theme, state.is_running(), cx));
         }
         if state.is_running() {
             panel = panel.child(cancel_button(language, cx));
         }
-        panel.child(self.render_moves(language, theme, cx))
+        panel.child(self.moves.clone())
     }
 }
 
@@ -73,7 +74,7 @@ fn database_name(name: &str, theme: Theme) -> Stateful<gpui::Div> {
         .child(name.to_owned())
 }
 
-fn base_panel(language: Language, theme: Theme) -> Stateful<gpui::Div> {
+fn base_panel(theme: Theme) -> Stateful<gpui::Div> {
     div()
         .id("explore-position-view")
         .debug_selector(|| "explore-position-view".to_owned())
@@ -82,20 +83,6 @@ fn base_panel(language: Language, theme: Theme) -> Stateful<gpui::Div> {
         .gap(px(theme.spacing.sm))
         .w_full()
         .min_w_0()
-        .h_full()
-        .min_h_0()
-        .bg(theme.palette.background)
-        .p(px(theme.spacing.sm))
-        .overflow_y_scroll()
-        .child(
-            div()
-                .id("explore-position-title")
-                .role(Role::Heading)
-                .aria_level(2)
-                .text_size(px(theme.text.lg))
-                .text_color(theme.palette.text)
-                .child(tr!(language, "explore.title")),
-        )
 }
 
 fn empty_panel(language: Language, cx: &mut Context<ExplorePositionView>) -> Stateful<gpui::Div> {

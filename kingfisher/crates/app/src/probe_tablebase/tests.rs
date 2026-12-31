@@ -20,6 +20,7 @@ use crate::run_jobs::Cancel;
 use super::*;
 
 const SEVEN_PIECES: &str = "8/8/8/8/4P3/5P2/4PPP1/K6k w - - 0 1";
+const EIGHT_PIECES: &str = "8/8/8/8/3PP3/5P2/4PPP1/K6k w - - 0 1";
 const TWO_KINGS: &str = "8/8/8/8/8/8/4K3/7k w - - 0 1";
 const REAL_POSITION: &str = "4k3/6KP/8/8/8/8/7p/8 w - - 0 1";
 
@@ -28,10 +29,6 @@ fn position(fen: &str) -> Chess {
         .unwrap()
         .into_position(CastlingMode::Standard)
         .unwrap()
-}
-
-fn start() -> Chess {
-    Chess::default()
 }
 
 fn legal_move(position: &Chess, uci: &str) -> Move {
@@ -77,13 +74,12 @@ impl TablebaseHttp for FakeTablebase {
 }
 
 #[test]
-fn inspect_position_counts_pieces_and_decides_probeability() {
-    assert_eq!(inspect_position(&position(TWO_KINGS)), Ok(2));
-    assert_eq!(inspect_position(&position(SEVEN_PIECES)), Ok(7));
-    assert_eq!(
-        inspect_position(&position("8/8/8/8/3PP3/5P2/4PPP1/K6k w - - 0 1")),
-        Err(TablebaseError::NotProbeable { pieces: 8 })
-    );
+fn few_pieces_without_castling_are_covered() {
+    assert!(is_covered(&position(TWO_KINGS)));
+    assert!(is_covered(&position(SEVEN_PIECES)));
+    assert!(!is_covered(&position(EIGHT_PIECES)));
+    assert!(!is_covered(&position("k7/8/8/8/8/8/8/4K2R w K - 0 1")));
+    assert!(is_covered(&position("k7/8/8/8/8/8/8/4K2R w - - 0 1")));
 }
 
 #[test]
@@ -120,29 +116,24 @@ async fn probe_parses_a_real_answer_with_null_distances_and_move_objects() {
     let source = FakeTablebase::new(vec![Ok(body.to_vec())]);
     let tablebase = Tablebase::new(source.clone());
     let data = tablebase.probe(&chess, &Cancel::new()).await.unwrap();
-    assert_eq!(data.category, TablebaseCategory::Win);
-    assert_eq!(data.dtz, Some(1));
-    assert_eq!(data.precise_dtz, Some(1));
-    assert_eq!(data.dtm, Some(17));
-    assert_eq!(data.moves.len(), 4);
-    assert_eq!(
-        data.moves[0].chess_move,
-        legal_move(&position(REAL_POSITION), "h7h8q")
-    );
-    assert_eq!(data.moves[0].san, "h8=Q+");
-    assert!(data.moves[0].zeroing);
-    assert_eq!(data.moves[0].dtz, Some(-2));
-    assert_eq!(data.moves[0].dtm, Some(-16));
-    assert_eq!(data.moves[0].category, TablebaseCategory::Loss);
-    assert!(!data.moves[3].checkmate);
+    assert_eq!((data.outcome(), data.dtm), (Outcome::Win, Some(17)));
     assert_eq!(source.requests().len(), 1);
     assert_eq!(source.requests()[0].url, tablebase_url(&chess));
-    let sorted = data
-        .sorted_moves()
-        .into_iter()
-        .map(|entry| entry.san)
-        .collect::<Vec<_>>();
-    assert_eq!(sorted, vec!["h8=Q+", "h8=R+", "Kg8", "Kf6"]);
+    let best = &data.moves[0];
+    assert_eq!(best.chess_move, legal_move(&chess, "h7h8q"));
+    assert_eq!((best.dtz, best.dtm), (Some(-2), Some(-16)));
+    let order: Vec<_> = data
+        .moves
+        .iter()
+        .map(|entry| (entry.san.as_str(), entry.outcome()))
+        .collect();
+    let expected = [
+        ("h8=Q+", Outcome::Win),
+        ("h8=R+", Outcome::Win),
+        ("Kg8", Outcome::Draw),
+        ("Kf6", Outcome::Loss),
+    ];
+    assert_eq!(order, expected);
 }
 
 #[test]
@@ -167,27 +158,47 @@ fn every_category_spelling_and_unknown_future_values_parse() {
 }
 
 #[test]
+fn a_win_that_takes_too_long_for_the_fifty_move_rule_is_a_draw() {
+    let outcome = |category| {
+        let data = TablebaseData {
+            category,
+            ..TablebaseData::default()
+        };
+        data.outcome()
+    };
+    for win in [
+        TablebaseCategory::Win,
+        TablebaseCategory::SyzygyWin,
+        TablebaseCategory::MaybeWin,
+    ] {
+        assert_eq!(outcome(win), Outcome::Win);
+    }
+    for loss in [
+        TablebaseCategory::Loss,
+        TablebaseCategory::SyzygyLoss,
+        TablebaseCategory::MaybeLoss,
+    ] {
+        assert_eq!(outcome(loss), Outcome::Loss);
+    }
+    for draw in [
+        TablebaseCategory::Draw,
+        TablebaseCategory::CursedWin,
+        TablebaseCategory::BlessedLoss,
+    ] {
+        assert_eq!(outcome(draw), Outcome::Draw);
+    }
+    assert_eq!(outcome(TablebaseCategory::Unknown), Outcome::Unknown);
+}
+
+#[test]
 fn missing_and_null_fields_never_fail_the_whole_answer() {
     let chess = position(TWO_KINGS);
-    let body = br#"{
-        "dtz": null, "precise_dtz": null, "dtm": null, "dtc": null, "dtw": null,
-        "checkmate": null, "stalemate": null, "insufficient_material": null,
-        "category": null,
-        "moves": [{"uci":"e2f2","san":null,"category":"syzygy-loss",
-                   "dtz":null,"dtm":null,"zeroing":null}]
-    }"#;
+    let body = br#"{"dtm": null, "category": null,
+        "moves": [{"uci":"e2f2","category":"syzygy-loss","dtz":null,"dtm":null}]}"#;
     let data = parse_position::parse_tablebase(body, &chess).unwrap();
     assert_eq!(data.category, TablebaseCategory::Unknown);
-    assert_eq!(data.dtz, None);
-    assert_eq!(data.moves.len(), 1);
     assert_eq!(data.moves[0].category, TablebaseCategory::SyzygyLoss);
-    assert_eq!(data.moves[0].san, "");
-    assert_eq!(
-        parse_position::parse_tablebase(br#"{"category":"syzygy-win"}"#, &chess)
-            .unwrap()
-            .category,
-        TablebaseCategory::SyzygyWin
-    );
+    assert_eq!(data.moves[0].san, "Kf2");
     assert_eq!(
         parse_position::parse_tablebase(b"{}", &chess).unwrap(),
         TablebaseData::default()
@@ -195,49 +206,30 @@ fn missing_and_null_fields_never_fail_the_whole_answer() {
 }
 
 #[test]
-fn sorted_moves_wins_shortest_first_draws_then_losses_longest_first() {
-    let chess = start();
-    let entry = |uci: &str, category: TablebaseCategory, dtz: Option<i64>, dtm: Option<i64>| {
-        TablebaseMove {
-            chess_move: legal_move(&chess, uci),
-            san: uci.to_owned(),
-            zeroing: false,
-            checkmate: false,
-            stalemate: false,
-            insufficient_material: false,
-            dtz,
-            precise_dtz: None,
-            dtm,
-            category,
-        }
+fn the_fastest_win_and_the_longest_resistance_come_first() {
+    let entry = |uci: &str, category: &str, dtz: &str, dtm: &str| {
+        format!(r#"{{"uci":"{uci}","category":"{category}","dtz":{dtz},"dtm":{dtm}}}"#)
     };
-    let data = TablebaseData {
-        moves: vec![
-            entry("e2e4", TablebaseCategory::Win, Some(5), None),
-            entry("d2d4", TablebaseCategory::Loss, Some(-3), None),
-            entry("g1f3", TablebaseCategory::Draw, Some(0), None),
-            entry("b1c3", TablebaseCategory::Loss, Some(-1), None),
-            entry("a2a3", TablebaseCategory::Win, Some(10), None),
-            entry("h2h3", TablebaseCategory::Win, None, None),
-            entry("a2a4", TablebaseCategory::Unknown, None, None),
-            entry("g2g3", TablebaseCategory::BlessedLoss, None, Some(-2)),
-            entry("b2b3", TablebaseCategory::Loss, None, None),
-            entry("c2c3", TablebaseCategory::Loss, None, None),
-        ],
-        ..TablebaseData::default()
-    };
-    let order: Vec<String> = data
-        .sorted_moves()
-        .into_iter()
-        .map(|item| item.san)
-        .collect();
+    let moves = [
+        entry("e2e4", "win", "5", "null"),
+        entry("d2d4", "loss", "-3", "null"),
+        entry("g1f3", "draw", "0", "null"),
+        entry("b1c3", "loss", "-1", "null"),
+        entry("a2a3", "win", "10", "null"),
+        entry("h2h3", "win", "null", "null"),
+        entry("a2a4", "unknown", "null", "null"),
+        entry("g2g3", "maybe-loss", "null", "-2"),
+        entry("b2b3", "loss", "null", "null"),
+        entry("c2c3", "blessed-loss", "null", "null"),
+    ]
+    .join(",");
+    let body = format!(r#"{{"moves":[{moves}]}}"#);
+    let data = parse_position::parse_tablebase(body.as_bytes(), &Chess::default()).unwrap();
+    let order: Vec<_> = data.moves.iter().map(|item| item.san.as_str()).collect();
     assert_eq!(
         order,
-        vec![
-            "b1c3", "g2g3", "d2d4", "b2b3", "c2c3", "g1f3", "a2a3", "e2e4", "h2h3", "a2a4"
-        ]
+        ["Nc3", "g3", "d4", "b3", "Nf3", "c3", "a3", "e4", "h3", "a4"]
     );
-    assert_eq!(data.moves.len(), 10);
 }
 
 #[tokio::test]
@@ -265,19 +257,16 @@ async fn invalid_responses_and_errors_propagate_and_cancel_stays_local() {
     assert_eq!(source.requests().len(), 2);
     assert_eq!(
         Tablebase::new(source)
-            .probe(
-                &position("8/8/8/8/3PP3/5P2/4PPP1/K6k w - - 0 1"),
-                &Cancel::new()
-            )
+            .probe(&position(EIGHT_PIECES), &Cancel::new())
             .await,
-        Err(TablebaseError::NotProbeable { pieces: 8 })
+        Err(TablebaseError::NotCovered)
     );
 }
 
 #[test]
 fn error_messages_describe_each_failure() {
     let cases = [
-        (TablebaseError::NotProbeable { pieces: 8 }, "8 pieces"),
+        (TablebaseError::NotCovered, "cover"),
         (
             TablebaseError::Request(RequestError::NotAllowed),
             "disabled",

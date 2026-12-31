@@ -51,7 +51,7 @@ impl Workspace {
     pub(super) fn after_tab_closed(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
         self.saving.clear_tab(tab_id);
         self.activating.remove(&tab_id);
-        self.forget_explorer_tab(tab_id);
+        self.forget_explorer_tab(tab_id, cx);
         self.end_review(tab_id);
         self.panels.remove(&tab_id);
         self.clear_panel_for(tab_id);

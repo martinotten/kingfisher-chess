@@ -163,6 +163,7 @@ rule = "Every node is reachable from its parent and holds the position after its
 users = [
     "app::arrange_tabs",
     "app::edit_game",
+    "app::explore_online",
     "app::filter_games",
     "app::find_games",
     "app::locate_game",
@@ -234,7 +235,7 @@ users = [
     "app::review_game",
     "app::run_engine",
     "app::solve_puzzles",
-    "desktop::build_window",
+    "desktop::connect_servers",
     "desktop::start_analysis",
     "desktop::start_puzzles",
     "duckdb::browse_databases",
@@ -270,16 +271,19 @@ users = [
     "ui::edit_game",
     "ui::enter_move",
     "ui::enter_text",
+    "ui::explore_online",
     "ui::explore_position",
     "ui::export_games",
     "ui::find_games",
     "ui::import_games",
     "ui::import_puzzles",
     "ui::install_engine",
+    "ui::list_played_moves",
     "ui::open_game",
     "ui::open_window",
     "ui::play_engine",
     "ui::practice_openings",
+    "ui::probe_tablebase",
     "ui::report_problem",
     "ui::review_game",
     "ui::save_game",
@@ -303,17 +307,20 @@ users = [
     "ui::draw_board",
     "ui::edit_game",
     "ui::enter_move",
+    "ui::explore_online",
     "ui::explore_position",
     "ui::export_games",
     "ui::find_games",
     "ui::import_games",
     "ui::import_puzzles",
     "ui::install_engine",
+    "ui::list_played_moves",
     "ui::open_game",
     "ui::open_window",
     "ui::play_engine",
     "ui::play_sound",
     "ui::practice_openings",
+    "ui::probe_tablebase",
     "ui::report_problem",
     "ui::review_game",
     "ui::save_game",
@@ -341,6 +348,7 @@ module = "domain::parse_pgn"
 rule = "Reading never drops text: what is not understood is kept and reported."
 users = [
     "app::arrange_tabs",
+    "app::explore_online",
     "app::locate_game",
     "app::open_game",
     "app::play_engine",
@@ -359,6 +367,7 @@ rule = "A stored choice is validated when read and falls back to its default."
 users = [
     "app::allow_network",
     "app::browse_files",
+    "app::explore_online",
     "app::explore_position",
     "app::install_engine",
     "app::open_game",
@@ -387,11 +396,13 @@ users = [
     "app::install_engine",
     "app::probe_tablebase",
     "desktop::build_window",
+    "desktop::connect_servers",
     "files::install_engine",
     "network::allow_network",
     "network::connect_account",
     "network::install_engine",
     "ui::open_window",
+    "ui::report_problem",
 ]
 
 [[shared]]
@@ -455,7 +466,7 @@ users = [
 module = "network::allow_network"
 rule = "Every request passes the permission check, limits and redirect rules."
 users = [
-    "desktop::build_window",
+    "desktop::connect_servers",
     "network::check_update",
     "network::connect_account",
     "network::explore_online",
@@ -486,6 +497,7 @@ users = [
     "ui::browse_files",
     "ui::create_database",
     "ui::edit_game",
+    "ui::explore_online",
     "ui::explore_position",
     "ui::export_games",
     "ui::find_games",
@@ -494,6 +506,7 @@ users = [
     "ui::open_window",
     "ui::play_engine",
     "ui::practice_openings",
+    "ui::probe_tablebase",
     "ui::review_game",
     "ui::solve_puzzles",
 ]
@@ -622,6 +635,7 @@ users = [
     "ui::browse_files",
     "ui::create_database",
     "ui::edit_game",
+    "ui::explore_online",
     "ui::find_games",
     "ui::install_engine",
     "ui::open_game",
@@ -669,10 +683,31 @@ users = [
     "ui::browse_databases",
     "ui::browse_files",
     "ui::edit_game",
+    "ui::explore_online",
     "ui::find_games",
+    "ui::list_played_moves",
     "ui::open_game",
     "ui::play_engine",
+    "ui::probe_tablebase",
     "ui::review_game",
+]
+
+[[shared]]
+module = "ui::list_played_moves"
+rule = "The moves played from a position look and behave the same, whoever counted the games."
+users = [
+    "ui::explore_online",
+    "ui::explore_position",
+]
+
+[[shared]]
+module = "app::query_position"
+rule = "Only the newest question about a position is answered; the old answer stays visible until then."
+users = [
+    "app::explore_online",
+    "app::explore_position",
+    "app::probe_tablebase",
+    "ui::open_window",
 ]
 
 [[shared]]

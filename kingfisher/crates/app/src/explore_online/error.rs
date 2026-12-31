@@ -1,63 +1,36 @@
 //! Failure of an opening explorer request.
 
-use std::fmt;
-
 use crate::allow_network::RequestError;
 
-/// Which explorer endpoint produced a response or error.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Endpoint {
-    /// Public Lichess games.
-    Lichess,
-    /// Lichess games of one player.
+/// The part of the filter that cannot be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterField {
+    /// The player name has characters that no Lichess name has.
     Player,
-    /// Master games.
-    Masters,
-}
-
-impl Endpoint {
-    /// Returns the path segment of the endpoint.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Lichess => "lichess",
-            Self::Player => "player",
-            Self::Masters => "masters",
-        }
-    }
-
-    /// Returns the user-facing name of the endpoint.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Lichess | Self::Player => "Lichess games",
-            Self::Masters => "master games",
-        }
-    }
-}
-
-impl fmt::Display for Endpoint {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
+    /// A year is out of range or the first one lies after the last one.
+    Years,
 }
 
 /// Why an explorer request failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ExplorerError {
     /// A filter value was not valid.
-    #[error("the {field} filter is not valid")]
-    InvalidOptions {
-        /// Name of the rejected filter.
-        field: &'static str,
-    },
+    #[error("the {0:?} filter is not valid")]
+    InvalidFilter(FilterField),
     /// The network request failed.
     #[error(transparent)]
     Request(#[from] RequestError),
-    /// The response was not a valid explorer document.
-    #[error("failed to fetch {endpoint}: invalid response: {message}")]
+    /// The answer was not understood.
+    #[error("invalid explorer response: {message}")]
     InvalidResponse {
-        /// Endpoint that was requested.
-        endpoint: Endpoint,
         /// Description of the parse failure.
         message: String,
     },
+}
+
+impl ExplorerError {
+    /// Whether signing in to Lichess again would help.
+    pub fn needs_sign_in(&self) -> bool {
+        matches!(self, Self::Request(RequestError::Status(401)))
+    }
 }

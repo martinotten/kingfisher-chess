@@ -101,9 +101,8 @@ fn control_uses_key(window: &Window, key: &str) -> bool {
         let name = context.primary().map(|entry| entry.key.as_ref());
         match name {
             Some("analysis_line") => matches!(key, "left" | "right"),
-            Some("explorer_moves") => matches!(key, "up" | "down" | "home" | "end"),
             Some("review_chart") => matches!(key, "left" | "right" | "home" | "end"),
-            Some("review_mistakes") => {
+            Some("explorer_moves" | "review_mistakes") => {
                 matches!(key, "up" | "down" | "home" | "end" | "pageup" | "pagedown")
             }
             Some("text_input") => key != "f12",

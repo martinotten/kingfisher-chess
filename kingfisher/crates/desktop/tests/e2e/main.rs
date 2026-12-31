@@ -13,6 +13,7 @@
 
 mod change_settings;
 mod drive_program;
+mod explore_online;
 mod files_and_engines;
 mod find_games;
 mod play_games;

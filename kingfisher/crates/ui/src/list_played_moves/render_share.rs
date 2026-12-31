@@ -1,8 +1,8 @@
 //! Result share bars with percentages inside each coloured segment.
 
 use gpui::{Div, Rgba, Stateful, div, prelude::*, px, relative};
-use kingfisher_app::explore_position::MoveStats;
 
+use super::PlayedMove;
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, format_integer, tr_args};
 
@@ -25,11 +25,11 @@ impl Shares {
         }
     }
 
-    pub(super) fn from_moves(moves: &[MoveStats]) -> Self {
+    pub(super) fn from_moves(moves: &[PlayedMove]) -> Self {
         Self::new(
-            moves.iter().map(|item| item.white_wins).sum(),
+            moves.iter().map(|item| item.white).sum(),
             moves.iter().map(|item| item.draws).sum(),
-            moves.iter().map(|item| item.black_wins).sum(),
+            moves.iter().map(|item| item.black).sum(),
         )
     }
 
