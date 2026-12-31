@@ -8,7 +8,7 @@ use kingfisher_app::set_up_position::{SetupAction, SetupSnapshot};
 use shakmaty::{Piece, Square};
 
 use super::SetupPositionView;
-use crate::draw_board::{BoardGeometry, Coordinates, GhostPiece, Orientation};
+use crate::draw_board::{BoardGeometry, GhostPiece, Orientation};
 
 /// A mouse press on the setup board.
 #[derive(Clone, Copy)]
@@ -36,7 +36,7 @@ impl SetupPositionView {
 
     pub(super) fn board_geometry(&self, snapshot: &SetupSnapshot) -> BoardGeometry {
         let orientation = Self::board_orientation(snapshot.flipped);
-        BoardGeometry::for_board(self.board_side, orientation, Coordinates::Inside)
+        BoardGeometry::for_board(self.board_side, orientation, self.coordinates)
     }
 
     fn local_board_point(&self, position: Point<Pixels>) -> Option<(f32, f32)> {

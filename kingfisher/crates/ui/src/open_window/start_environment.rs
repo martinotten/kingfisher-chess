@@ -14,7 +14,6 @@ use kingfisher_app::import_puzzles::{
 use kingfisher_app::install_engine::{
     DownloadedEngine, EngineEntry, EngineError as CatalogueError, EngineTarget,
 };
-use kingfisher_app::run_engine::EngineId;
 use kingfisher_app::solve_puzzles::{PuzzleDatabasePort, PuzzleSessionPort};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,9 +26,10 @@ use kingfisher_app::analyse_position::{
 };
 use kingfisher_app::open_game::{GameFileReader, OpenGameError};
 use kingfisher_app::play_engine::{GameSetup, PlayError, PlayGame, PlayTab, StartedGame};
+use kingfisher_app::play_sound::port::SoundPlayer;
 use kingfisher_app::remember_choice::ChoiceStore;
 use kingfisher_app::restore_session::SessionFilePort;
-use kingfisher_app::run_engine::{EngineBinary, EngineDescription, EngineError};
+use kingfisher_app::run_engine::{EngineBinary, EngineDescription, EngineError, EngineId};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::{SaveFilePort, SaveService};
 
@@ -388,6 +388,8 @@ pub struct Services {
     pub databases: DatabasePorts,
     /// Shared workspace runtime and startup data.
     pub workspace: WorkspacePorts,
+    /// Plays sounds off the UI thread.
+    pub sound: Arc<dyn SoundPlayer>,
 }
 
 impl Services {

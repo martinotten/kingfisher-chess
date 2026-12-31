@@ -7,6 +7,7 @@ mod build_notation_rows;
 mod capture_game;
 mod check_commands;
 mod enter_comment;
+
 mod press_keys;
 mod render_board_panel;
 mod render_context_menu;
@@ -15,6 +16,7 @@ mod render_notation_row;
 mod render_opening;
 mod render_panels;
 mod render_players;
+mod report_moves;
 mod sync_scroll;
 mod translate_errors;
 
@@ -41,24 +43,15 @@ use crate::enter_move::{BoardState, EnterMoveView};
 use crate::translate_text::{Language, tr};
 
 pub use self::build_commands::{Command, CommandId, GLYPH_COMMANDS, command_key, command_name};
+
+/// The editor command table without a tab, used by the shortcut overview.
+pub(crate) fn shortcut_commands(language: Language, cx: &App) -> Vec<Command> {
+    build_commands::build_commands(None, language, cx.platform_info().is_mac())
+}
 pub use self::capture_game::{GameAccess, GameSnapshot};
 pub(crate) use self::render_board_panel::board_orientation;
 pub use self::render_panels::GamePanel;
-
-/// Events the game view reports to its owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EditGameEvent {
-    /// The selected node or its position changed.
-    PositionChanged,
-    /// The game content changed.
-    ContentChanged,
-    /// The visible side panel changed.
-    PanelChanged(GamePanel),
-    /// The user wants to play from the selected position.
-    PlayFromHere,
-    /// The user wants to edit the shown position.
-    SetUpPosition,
-}
+pub use self::report_moves::EditGameEvent;
 
 #[derive(Clone, Copy)]
 struct ContextMenu {
@@ -237,6 +230,7 @@ impl EditGameView {
         let selected_changed = previous.is_none_or(|old| old.selected != next.selected);
         let position_changed =
             selected_changed || previous.is_none_or(|old| old.position() != next.position());
+        let played_event = previous.and_then(|old| report_moves::played_event(old, &next));
         let keep = previous
             .filter(|old| old.selected == next.selected)
             .and_then(|old| self.visible_selected_offset(old.selected));
@@ -264,6 +258,9 @@ impl EditGameView {
         }
         if position_changed {
             self.emit_event(EditGameEvent::PositionChanged, cx);
+        }
+        if let Some(event) = played_event {
+            self.emit_event(event, cx);
         }
     }
 
@@ -350,7 +347,6 @@ impl EditGameView {
             last_move: snapshot.last_move(),
             orientation: board_orientation(snapshot.orientation),
             side: self.board_side,
-            coordinates: crate::draw_board::Coordinates::Inside,
             premove_allowed: false,
             circles,
             arrows,

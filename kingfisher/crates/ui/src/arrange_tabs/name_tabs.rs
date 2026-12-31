@@ -81,7 +81,7 @@ mod tests {
         );
         assert_eq!(
             title_label(Language::German, &TabTitle::NewGame),
-            "Neues Spiel"
+            "Neue Partie"
         );
         assert_eq!(
             title_label(

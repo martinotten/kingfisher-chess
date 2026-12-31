@@ -11,11 +11,19 @@ pub enum Page {
     Databases,
     /// The Engines page.
     Engines,
+    /// The Settings page.
+    Settings,
 }
 
 impl Page {
     /// All places shown in the left bar in display order.
-    pub const ALL: [Self; 4] = [Self::Board, Self::Files, Self::Databases, Self::Engines];
+    pub const ALL: [Self; 5] = [
+        Self::Board,
+        Self::Files,
+        Self::Databases,
+        Self::Engines,
+        Self::Settings,
+    ];
 }
 
 /// Which page is shown and whether the left bar is visible.
@@ -94,6 +102,6 @@ mod tests {
             assert!(pages.show(page), "{page:?}");
             assert_eq!(pages.page(), page);
         }
-        assert_eq!(Page::ALL.len(), 4);
+        assert_eq!(Page::ALL.len(), 5);
     }
 }

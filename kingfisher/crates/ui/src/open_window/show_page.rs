@@ -5,6 +5,7 @@ use kingfisher_app::arrange_tabs::{ActivityKind, Page, TabContent, TabId};
 
 use super::Workspace;
 use crate::apply_theme::{TextTooltip, Theme};
+use crate::show_settings::Shortcut;
 use crate::translate_text::{Language, shortcut_text, tr};
 
 /// What an entry of the left bar shows.
@@ -19,63 +20,101 @@ struct SidebarEntry {
     section: Section,
     slug: &'static str,
     icon: &'static str,
-    /// Letter pressed together with the main modifier and Shift.
-    letter: &'static str,
+    /// Key pressed together with the main modifier, and with Shift if `shift` is set.
+    key: &'static str,
+    shift: bool,
     title: fn(Language) -> &'static str,
 }
 
 /// All entries from top to bottom. The keys are dispatched from here too.
-const SIDEBAR: [SidebarEntry; 6] = [
+const SIDEBAR: [SidebarEntry; 7] = [
     SidebarEntry {
         section: Section::Page(Page::Board),
         slug: "board",
         icon: "♜",
-        letter: "g",
+        key: "g",
+        shift: true,
         title: |language| tr!(language, "page.board"),
     },
     SidebarEntry {
         section: Section::Activity(ActivityKind::PlayEngine),
         slug: "play",
         icon: "♟",
-        letter: "p",
+        key: "p",
+        shift: true,
         title: |language| tr!(language, "page.play"),
     },
     SidebarEntry {
         section: Section::Activity(ActivityKind::SolvePuzzles),
         slug: "puzzles",
         icon: "♞",
-        letter: "u",
+        key: "u",
+        shift: true,
         title: |language| tr!(language, "page.puzzles"),
     },
     SidebarEntry {
         section: Section::Page(Page::Files),
         slug: "files",
         icon: "▤",
-        letter: "f",
+        key: "f",
+        shift: true,
         title: |language| tr!(language, "page.files"),
     },
     SidebarEntry {
         section: Section::Page(Page::Databases),
         slug: "databases",
         icon: "▦",
-        letter: "d",
+        key: "d",
+        shift: true,
         title: |language| tr!(language, "page.databases"),
     },
     SidebarEntry {
         section: Section::Page(Page::Engines),
         slug: "engines",
         icon: "⚙",
-        letter: "e",
+        key: "e",
+        shift: true,
         title: |language| tr!(language, "page.engines"),
+    },
+    SidebarEntry {
+        section: Section::Page(Page::Settings),
+        slug: "settings",
+        icon: "☰",
+        key: ",",
+        shift: false,
+        title: |language| tr!(language, "page.settings"),
     },
 ];
 
 /// The section opened by the main modifier, Shift and `letter`.
-pub(super) fn section_for_letter(letter: &str) -> Option<Section> {
+impl SidebarEntry {
+    /// The key without the main modifier, as it is shown.
+    fn key_text(&self) -> String {
+        if self.shift {
+            format!("Shift+{}", self.key.to_uppercase())
+        } else {
+            self.key.to_owned()
+        }
+    }
+}
+
+/// The place a key opens when pressed together with the main modifier.
+pub(super) fn section_for_key(key: &str, shift: bool) -> Option<Section> {
     SIDEBAR
         .iter()
-        .find(|entry| entry.letter == letter)
+        .find(|entry| entry.key == key && entry.shift == shift)
         .map(|entry| entry.section)
+}
+
+/// Names and keys of all entries.
+pub(super) fn section_shortcuts(
+    language: Language,
+    is_mac: bool,
+) -> impl Iterator<Item = Shortcut> {
+    SIDEBAR.iter().map(move |entry| Shortcut {
+        name: (entry.title)(language),
+        key: shortcut_text(language, is_mac, &entry.key_text()),
+    })
 }
 
 fn sidebar_colour(theme: Theme, active: bool, border: bool) -> gpui::Rgba {
@@ -151,6 +190,9 @@ impl Workspace {
             }
             Page::Engines => {
                 self.sync_install_engine(cx);
+            }
+            Page::Settings => {
+                self.sync_settings_page(cx);
             }
         }
         self.focus_active(cx);
@@ -234,8 +276,11 @@ impl Workspace {
         let section = entry.section;
         let active = self.current_section() == section;
         let title = (entry.title)(language);
-        let keys = format!("Shift+{}", entry.letter.to_uppercase());
-        let tip = SharedString::from(shortcut_text(language, cx.platform_info().is_mac(), &keys));
+        let tip = SharedString::from(shortcut_text(
+            language,
+            cx.platform_info().is_mac(),
+            &entry.key_text(),
+        ));
         let id = format!("sidebar-{}", entry.slug);
         div()
             .id(id.clone())
@@ -299,7 +344,7 @@ impl Workspace {
             .flex_col()
             .items_center()
             .gap(px(theme.spacing.xs))
-            .w(px(84.0))
+            .w(px(104.0))
             .flex_none()
             .h_full()
             .p(px(theme.spacing.xs))
@@ -345,12 +390,12 @@ mod tests {
         }
         for (index, entry) in SIDEBAR.iter().enumerate() {
             for other in &SIDEBAR[index + 1..] {
-                assert_ne!(entry.letter, other.letter);
+                assert_ne!((entry.key, entry.shift), (other.key, other.shift));
                 assert_ne!(entry.slug, other.slug);
             }
-            assert_eq!(section_for_letter(entry.letter), Some(entry.section));
+            assert_eq!(section_for_key(entry.key, entry.shift), Some(entry.section));
         }
-        assert_eq!(section_for_letter("b"), None, "hides the bar");
-        assert_eq!(section_for_letter("t"), None, "reopens a tab");
+        assert_eq!(section_for_key("b", true), None, "hides the bar");
+        assert_eq!(section_for_key("t", true), None, "reopens a tab");
     }
 }

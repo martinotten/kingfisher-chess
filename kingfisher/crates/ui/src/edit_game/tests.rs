@@ -2066,7 +2066,12 @@ async fn content_and_position_changes_emit_only_their_events(cx: &mut TestAppCon
     });
     assert_eq!(
         fixture.events.borrow().as_slice(),
-        &[EditGameEvent::PositionChanged]
+        &[
+            EditGameEvent::PositionChanged,
+            EditGameEvent::MovePlayed {
+                san: "e4".to_owned()
+            },
+        ]
     );
 }
 

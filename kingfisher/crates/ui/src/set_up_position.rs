@@ -30,6 +30,7 @@ use self::connect_setup::build_opening;
 use self::resolve_pointer::DragState;
 use self::translate_setup::palette_index;
 use crate::apply_theme::{EmptyState, Theme};
+use crate::draw_board::{BoardDisplay, Coordinates};
 use crate::search_opening::OpeningSearchView;
 use crate::translate_text::{Language, tr};
 
@@ -56,6 +57,7 @@ pub struct SetupPositionView {
     board_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     board_side: f32,
+    coordinates: Coordinates,
 }
 
 impl SetupPositionView {
@@ -84,6 +86,7 @@ impl SetupPositionView {
             board_bounds: Rc::new(RefCell::new(None)),
             bounds: Rc::new(RefCell::new(None)),
             board_side: 480.0,
+            coordinates: BoardDisplay::current(cx).coordinates,
         };
         if let Some(snapshot) = initial {
             view.install_snapshot(snapshot, cx);
@@ -309,6 +312,7 @@ impl Render for SetupPositionView {
         let theme = Theme::current(cx);
         let layout = self.own_layout();
         self.board_side = layout.board_side;
+        self.coordinates = BoardDisplay::current(cx).coordinates;
         let header = self.render_header(&snapshot, layout, cx);
         let board = self.render_board(&snapshot, window, cx);
         let controls = self.render_controls(&snapshot, cx);

@@ -6,6 +6,7 @@ mod arrange_window;
 mod arrange_workspace;
 mod browse_databases;
 mod browse_files;
+mod change_settings;
 mod choose_save;
 mod close_activity;
 mod close_window;
@@ -48,8 +49,8 @@ use crate::report_problem::Problem;
 use crate::save_game::DecisionDialogView;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Render,
-    SharedString, Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowHandle,
-    WindowOptions, prelude::*, px, size,
+    SharedString, Subscription, Task, TitlebarOptions, Window, WindowHandle, WindowOptions,
+    prelude::*, px, size,
 };
 use kingfisher_app::arrange_tabs::{Page, Pages, TabId, Tabs};
 use kingfisher_app::browse_files::FilesSession;
@@ -60,6 +61,7 @@ use kingfisher_app::restore_session::WriteSession;
 use kingfisher_app::save_game::SaveRequest;
 
 use self::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
+use self::change_settings::SettingsState;
 pub use self::describe_activity::{
     ActivityFlushError, Closing, ClosingQuestion, EngineListing, TabActivity,
 };
@@ -70,7 +72,6 @@ pub use self::start_environment::{
     PlayRuntime, ProbeEngine, PromptError, PromptPaths, PuzzlePorts, PuzzleRuntime, Services,
     SpawnJobs, StartAnalysis, StartupProblem, WorkspacePorts,
 };
-use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::arrange_tabs::TabBarView;
 use crate::open_game::{GameChooserView, StartPageView};
 use crate::set_up_position::SetupPositionView;
@@ -156,6 +157,7 @@ pub struct Workspace {
     browse_view: Entity<BrowseFilesView>,
     databases: show_databases::DatabasePage,
     install_view: Entity<InstallEngineView>,
+    settings: SettingsState,
     pages: Pages,
     files: FilesSession,
     install_flow: InstallEngineFlow,
@@ -174,9 +176,8 @@ pub struct Workspace {
     session: WriteSession,
     window_handle: Option<AnyWindowHandle>,
     window_placement: Option<WindowPlacement>,
-    _window_bounds_subscription: Option<Subscription>,
-    _window_activation_subscription: Option<Subscription>,
-    _focus_lost_subscription: Option<Subscription>,
+    /// Keeps the window observers alive.
+    _subscriptions: Vec<Subscription>,
     problems: VecDeque<Problem>,
     timer_task: Task<()>,
 }
@@ -271,11 +272,6 @@ pub async fn open_window(
         ..Default::default()
     });
     let opening = cx.open_window(options, |window, cx| {
-        apply_theme(
-            cx,
-            ThemeSettings::default(),
-            window.appearance() == WindowAppearance::Dark,
-        );
         let workspace = cx.new(|cx| Workspace::new(cx, services));
         let window_handle = window.window_handle();
         workspace.update(cx, |workspace, cx| {

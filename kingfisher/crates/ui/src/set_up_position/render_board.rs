@@ -12,7 +12,7 @@ use super::SetupPositionView;
 use super::resolve_pointer::BoardPress;
 use super::translate_setup::describe_cursor;
 use crate::apply_theme::Theme;
-use crate::draw_board::{Board, Coordinates};
+use crate::draw_board::Board;
 use crate::translate_text::Language;
 
 impl SetupPositionView {
@@ -49,7 +49,7 @@ impl SetupPositionView {
         let mut board = Board::from_board("setup-board", snapshot.position.board())
             .side(self.board_side)
             .orientation(orientation)
-            .coordinates(Coordinates::Inside)
+            .coordinates(self.coordinates)
             .cursor(Some(self.cursor))
             .label(label);
         if let Some(drag) = self.drag.as_ref() {

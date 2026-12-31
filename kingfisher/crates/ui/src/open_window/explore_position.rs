@@ -12,11 +12,10 @@ use kingfisher_app::explore_position::{
     ExplorePositionState, load_database, save_database,
 };
 use kingfisher_app::filter_games::GameFilter;
-use kingfisher_app::remember_choice::{ChoiceStore, StoreError};
+use kingfisher_app::remember_choice::ChoiceStore;
 use kingfisher_app::run_jobs::Cancel;
 use shakmaty::{Chess, Move};
 
-use super::save_ordered::StoredChoice;
 use super::start_workspace::defer_update;
 use super::{JobFailure, Workspace};
 use crate::edit_game::GamePanel;
@@ -26,18 +25,6 @@ use crate::explore_position::{ExploreAccess, ExplorePositionEvent, ExplorePositi
 pub(super) struct ExploreKey {
     database: PathBuf,
     position: Chess,
-}
-
-struct ExplorerDatabase(Option<PathBuf>);
-
-impl StoredChoice for ExplorerDatabase {
-    fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        save_database(store, self.0.as_deref())
-    }
-
-    fn clone_stored(&self) -> Box<dyn StoredChoice> {
-        Box::new(Self(self.0.clone()))
-    }
 }
 
 pub(super) struct ExplorerPage {
@@ -137,7 +124,11 @@ impl Workspace {
             return;
         }
         self.databases.explorer.database.clone_from(&path);
-        self.save_setting_in_order(DATABASE_KEY, Box::new(ExplorerDatabase(path)), cx);
+        self.save_setting_in_order(
+            DATABASE_KEY,
+            move |store| save_database(store, path.as_deref()),
+            cx,
+        );
         self.renew_explorer(cx);
     }
 

@@ -133,9 +133,24 @@ fn game_event_choices_request_their_sounds_with_move_fallback() {
 fn default_settings_enable_standard_sound_at_eighty_percent() {
     let settings = SoundSettings::default();
     assert!(settings.enabled());
-    assert_eq!(settings.volume(), 0.8);
-    assert_eq!(settings.collection_id(), "standard");
-    assert_eq!(SoundCollection::ALL, [SoundCollection::Standard]);
+    assert_eq!(settings.volume().value(), 0.8);
+    assert_eq!(settings.collection().id(), "standard");
+    assert_eq!(
+        SoundCollection::ALL
+            .iter()
+            .map(|collection| collection.id())
+            .collect::<Vec<_>>(),
+        [
+            "futuristic",
+            "lisp",
+            "nes",
+            "piano",
+            "robot",
+            "sfx",
+            "standard",
+            "woodland"
+        ]
+    );
     assert_eq!(SoundCollection::Standard.id(), "standard");
 }
 
@@ -156,12 +171,12 @@ fn volume_and_enabled_newtypes_apply_rules() {
 fn settings_setters_update_values() {
     let mut settings = SoundSettings::default();
     settings.set_enabled(false);
-    settings.set_volume(0.35);
+    settings.set_volume(Volume::new(0.35));
     assert!(!settings.enabled());
-    assert_eq!(settings.volume(), 0.35);
-    assert_eq!(settings.collection_id(), "standard");
-    settings.set_volume(3.0);
-    assert_eq!(settings.volume(), 1.0);
+    assert_eq!(settings.volume().value(), 0.35);
+    assert_eq!(settings.collection().id(), "standard");
+    settings.set_volume(Volume::new(3.0));
+    assert_eq!(settings.volume().value(), 1.0);
 }
 
 #[test]
@@ -183,7 +198,7 @@ fn valid_stored_settings_load_unchanged_and_keep_other_keys() {
     let (settings, replaced) = SoundSettings::load(&store);
     assert!(!replaced);
     assert!(!settings.enabled());
-    assert_eq!(settings.volume(), 0.25);
+    assert_eq!(settings.volume().value(), 0.25);
     assert_eq!(store.read("other.key"), Some("kept".to_owned()));
 }
 
@@ -198,7 +213,7 @@ fn invalid_volume_is_replaced_while_other_values_survive() {
         let (settings, replaced) = SoundSettings::load(&store);
         assert!(replaced, "{value}");
         assert!(!settings.enabled());
-        assert_eq!(settings.volume(), 0.8);
+        assert_eq!(settings.volume().value(), 0.8);
     }
 }
 
@@ -208,10 +223,14 @@ fn invalid_enabled_and_collection_values_are_replaced() {
     let (settings, replaced) = SoundSettings::load(&bad_enabled);
     assert!(replaced);
     assert_eq!(settings, SoundSettings::default());
-    let bad_collection = stored(&[(COLLECTION_KEY, "\"piano\"")]);
+    let good_collection = stored(&[(COLLECTION_KEY, "\"piano\"")]);
+    let (settings, replaced) = SoundSettings::load(&good_collection);
+    assert!(!replaced);
+    assert_eq!(settings.collection().id(), "piano");
+    let bad_collection = stored(&[(COLLECTION_KEY, "\"unknown\"")]);
     let (settings, replaced) = SoundSettings::load(&bad_collection);
     assert!(replaced);
-    assert_eq!(settings.collection_id(), "standard");
+    assert_eq!(settings.collection().id(), "standard");
 }
 
 #[test]
@@ -223,7 +242,7 @@ fn saving_settings_writes_three_json_values() {
     assert_eq!(store.read(VOLUME_KEY).as_deref(), Some("0.8"));
     assert_eq!(store.read(COLLECTION_KEY).as_deref(), Some("\"standard\""));
     settings.set_enabled(false);
-    settings.set_volume(0.25);
+    settings.set_volume(Volume::new(0.25));
     settings.save(&store).unwrap();
     assert_eq!(store.read(ENABLED_KEY).as_deref(), Some("false"));
     assert_eq!(store.read(VOLUME_KEY).as_deref(), Some("0.25"));
@@ -247,9 +266,9 @@ fn controller_loads_and_saves_settings() {
     assert!(!replaced);
     assert!(!controller.settings().enabled());
     controller.set_enabled(true);
-    controller.set_volume(0.4);
+    controller.set_volume(Volume::new(0.4));
     assert!(controller.settings().enabled());
-    assert_eq!(controller.settings().volume(), 0.4);
+    assert_eq!(controller.settings().volume().value(), 0.4);
     controller.save(&store).unwrap();
     assert_eq!(store.read(ENABLED_KEY).as_deref(), Some("true"));
     assert_eq!(store.read(VOLUME_KEY).as_deref(), Some("0.4"));
@@ -259,7 +278,7 @@ fn controller_loads_and_saves_settings() {
 fn controller_plays_enabled_moves_with_settings() {
     let player = RecordingPlayer::new();
     let mut settings = SoundSettings::default();
-    settings.set_volume(0.35);
+    settings.set_volume(Volume::new(0.35));
     let controller = PlaySound::new(settings);
     assert!(controller.play_move(&player, "exd5"));
     let requests = player.requests();
@@ -303,8 +322,43 @@ fn controller_is_silent_when_disabled() {
 fn controller_plays_at_zero_volume_as_a_request() {
     let player = RecordingPlayer::new();
     let mut controller = PlaySound::new(SoundSettings::default());
-    controller.set_volume(0.0);
+    controller.set_volume(Volume::new(0.0));
     assert!(controller.play(&player, SoundChoice::for_move("e4")));
     let requests = player.requests();
     assert_eq!(requests[0].volume.value(), 0.0);
+}
+
+#[test]
+fn collection_setter_and_test_preview_use_current_settings() {
+    let store = stored(&[(COLLECTION_KEY, "\"piano\"")]);
+    let (mut controller, _) = PlaySound::load(&store);
+    assert_eq!(controller.settings().collection(), SoundCollection::Piano);
+    controller.set_collection(SoundCollection::Woodland);
+    controller.set_volume(Volume::new(0.25));
+    controller.set_enabled(false);
+    let player = RecordingPlayer::new();
+    controller.play_test(&player);
+    let requests = player.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].collection, SoundCollection::Woodland);
+    assert_eq!(requests[0].sound, Sound::Move);
+    assert_eq!(requests[0].volume.value(), 0.25);
+}
+
+#[test]
+fn volume_moves_in_even_steps_and_stops_at_both_ends() {
+    let mut volume = Volume::new(1.0);
+    assert_eq!(volume.louder(), None);
+    for percent in (0..100).step_by(5).rev() {
+        volume = volume.quieter().expect("not silent yet");
+        assert_eq!(volume.percent(), percent);
+    }
+    assert_eq!(volume.quieter(), None);
+    for percent in (5..=100).step_by(5) {
+        volume = volume.louder().expect("not full yet");
+        assert_eq!(volume.percent(), percent);
+    }
+    let between = Volume::new(0.82);
+    assert_eq!(between.quieter().map(Volume::percent), Some(80));
+    assert_eq!(between.louder().map(Volume::percent), Some(85));
 }

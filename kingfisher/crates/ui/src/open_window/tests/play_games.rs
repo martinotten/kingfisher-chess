@@ -78,7 +78,7 @@ impl PlayRuntime for FakePlay {
     }
 }
 
-fn click_square(visual: &mut VisualTestContext, square: &str) {
+pub(super) fn click_square(visual: &mut VisualTestContext, square: &str) {
     draw(visual);
     let board = visual.debug_bounds("enter-move-hit").expect("play board");
     let geometry = BoardGeometry::new(f32::from(board.size.width), BoardOrientation::WhiteBottom);

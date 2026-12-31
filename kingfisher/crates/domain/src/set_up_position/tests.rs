@@ -318,7 +318,7 @@ proptest! {
                     setup.move_piece(square, target);
                 }
                 6 => setup.set_halfmoves(u32::from(halfmove)),
-                _ => setup.set_fullmoves(fullmove % 1000),
+                _ => setup.set_fullmoves(1 + fullmove % 999),
             }
         }
         let fen = setup.fen();

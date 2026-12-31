@@ -114,7 +114,15 @@ impl Editor {
 | `explore_online` | flow | Lichess opening explorer. |
 | `probe_tablebase` | flow | Endgame tablebase. |
 | `check_update` | flow | Newer release available. |
-| `show_settings` | composer | Collects the sections of the flows. |
+
+`show_settings` is not a settings store. It is a composer that draws sections and hands changes back.
+The module that owns a setting describes its rows (`rows(language)`) and the change each control asks
+for (`ThemeChange`, `BoardChange`, `SoundChange`, …); `ui::describe_settings` holds the shared shape.
+`collect_sections` tags the changes with their owner (`SettingChange`), so a new setting needs one row
+at its owner and no text identifiers. The window applies a change at once and writes it through the
+ordered writer, one key per value; there is no central settings struct. Resetting a section sends the
+default of every owner in it. Search covers everything visible in a row. The key list reads the command
+tables of the views; editing keys is a later package.
 
 ### `run_jobs`
 
@@ -297,6 +305,20 @@ content hash) detects foreign changes before the rename.
   next/previous variation, `f` flip, `1`-`6` move marks, Delete, `z` evaluation bar, `d` comment,
   Ctrl/Cmd+T/W/O/S tabs and files, Ctrl+Tab next tab, F12 report. Home/End work too.
 - While a text field has the focus or a move is being typed, plain keys belong to it alone.
+
+### Settings and sound
+
+- A view reports a sound as an event of its own flow (`EditGameEvent::MovePlayed`,
+  `PlayEvent::MovePlayed`, `SolvePuzzlesEvent::MovePlayed`, `PracticeOpeningsEvent::MovePlayed`, and
+  game start/end where a game has them). It never plays a sound and never knows the sound port.
+- `ui::open_window` is the only composer that knows the sound port: it turns reported events into a
+  `play_sound::SoundChoice`, applies the remembered `PlaySound` settings and hands the request to the
+  `SoundPlayer` port. Playback runs off the UI thread; the adapter keeps only the newest pending
+  request so fast navigation cannot pile up sounds, and a missing audio device stays silent without
+  an error.
+- `app::play_sound` owns sound settings (enabled, volume, collection), one key per value. The sound
+  adapter embeds all bundled collections and picks the best matching clip with its fallback. A test
+  button requests one move through the same port and settings.
 
 ### The workspace
 

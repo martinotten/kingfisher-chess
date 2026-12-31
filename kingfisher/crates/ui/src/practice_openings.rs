@@ -25,7 +25,8 @@ use gpui::{
     ListAlignment, ListState, Pixels, Render, WeakEntity, Window, div, prelude::*, px,
 };
 use kingfisher_app::practice_openings::{
-    PracticeAction, PracticeError, PracticeScreen, PracticeViewState, SessionTotals,
+    PracticeAction, PracticeError, PracticeFeedback, PracticeScreen, PracticeViewState,
+    SessionTotals,
 };
 use shakmaty::{Chess, Color};
 
@@ -34,6 +35,7 @@ pub(super) use crate::enter_move::{BoardState, EnterMoveView, Intent, square_nam
 use crate::translate_text::{Language, format_integer, tr};
 
 pub use self::build_commands::{Command, CommandId};
+
 pub use self::read_state::PracticeAccess;
 
 const DIFFICULT_ROW_HEIGHT: f32 = 48.0;
@@ -50,6 +52,11 @@ pub enum PracticeOpeningsEvent {
         line: Vec<String>,
         /// Colour of the repertoire.
         color: Color,
+    },
+    /// A correct answer move was played on the practice board.
+    MovePlayed {
+        /// Standard algebraic notation of the played move.
+        san: String,
     },
 }
 
@@ -130,9 +137,13 @@ impl PracticeOpeningsView {
     }
 
     fn install_state(&mut self, next: Option<PracticeViewState>, cx: &mut Context<Self>) {
+        let played = correct_move_sound(self.state.as_ref(), next.as_ref());
         self.state = next;
         self.sync_lists();
         self.sync_board(cx);
+        if let Some(san) = played {
+            self.emit_event(PracticeOpeningsEvent::MovePlayed { san }, cx);
+        }
         cx.notify();
     }
 
@@ -210,6 +221,31 @@ impl PracticeOpeningsView {
                 .into_any_element(),
             PracticeScreen::Result(result) => self.render_result(result, cx).into_any_element(),
         }
+    }
+}
+
+fn correct_move_sound(
+    previous: Option<&PracticeViewState>,
+    next: Option<&PracticeViewState>,
+) -> Option<String> {
+    let next_feedback = match &next?.screen {
+        PracticeScreen::Training(training) => training.feedback.as_ref()?,
+        PracticeScreen::Overview | PracticeScreen::Loading(_) | PracticeScreen::Result(_) => {
+            return None;
+        }
+    };
+    let previous_feedback = previous.and_then(|state| match &state.screen {
+        PracticeScreen::Training(training) => training.feedback.as_ref(),
+        PracticeScreen::Overview | PracticeScreen::Loading(_) | PracticeScreen::Result(_) => None,
+    });
+    if previous_feedback == Some(next_feedback) {
+        return None;
+    }
+    match next_feedback {
+        PracticeFeedback::Correct {
+            played: Some(san), ..
+        } => Some(san.clone()),
+        _ => None,
     }
 }
 

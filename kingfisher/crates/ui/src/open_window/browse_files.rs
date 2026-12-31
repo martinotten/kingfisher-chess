@@ -142,7 +142,7 @@ impl Workspace {
         }
     }
 
-    fn choose_files_folder(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::open_window) fn choose_files_folder(&mut self, cx: &mut Context<Self>) {
         let job = self.files.begin_folder();
         let language = Language::current(cx);
         let title = tr!(language, "files.choose_folder");
@@ -183,7 +183,12 @@ impl Workspace {
         }
     }
 
-    fn open_file_root(&mut self, job: u64, root: PathBuf, cx: &mut Context<Self>) {
+    pub(in crate::open_window) fn open_file_root(
+        &mut self,
+        job: u64,
+        root: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
         let opener = Arc::clone(&self.services.files.opener);
         self.spawn_job(
             cx,
@@ -208,9 +213,16 @@ impl Workspace {
         self.browse_view
             .update(cx, |view, cx| view.close_dialog(cx));
         self.refresh_files(cx);
+        self.sync_settings_page(cx);
         if let Some(write) = self.files.request_root_save() {
             self.start_root_write(write, cx);
         }
+    }
+
+    pub(super) fn reset_files_folder(&mut self, cx: &mut Context<Self>) {
+        let job = self.files.begin_folder();
+        let root = self.files.default_root().to_path_buf();
+        self.open_file_root(job, root, cx);
     }
 
     pub(super) fn start_root_write(&mut self, write: Write<PathBuf>, cx: &mut Context<Self>) {

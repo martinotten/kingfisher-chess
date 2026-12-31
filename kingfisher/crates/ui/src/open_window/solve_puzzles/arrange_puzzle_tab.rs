@@ -6,6 +6,7 @@ use gpui::{Context, Entity};
 use kingfisher_app::arrange_tabs::TabContent;
 use kingfisher_app::edit_game::{EditedGame, GameOrigin, Orientation};
 use kingfisher_app::import_puzzles::{ImportPuzzlesFlow, ImportTabPhase};
+use kingfisher_app::play_sound::SoundChoice;
 use kingfisher_app::solve_puzzles::{PuzzleAction, SolvePuzzles};
 use shakmaty::Color;
 
@@ -112,6 +113,7 @@ impl Workspace {
             SolvePuzzlesEvent::ImportList => {
                 self.show_puzzle_screen(link, PuzzleScreen::Import, cx);
             }
+            SolvePuzzlesEvent::MovePlayed { san } => self.play_sound(SoundChoice::for_move(&san)),
             SolvePuzzlesEvent::ChooseDatabase => self.choose_puzzle_database(link, cx),
             SolvePuzzlesEvent::OpenGame { pgn } => self.open_puzzle_game(link, &pgn, cx),
         }

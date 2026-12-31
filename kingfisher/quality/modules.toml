@@ -16,6 +16,7 @@ verbs = [
     "arrange",
     "browse",
     "build",
+    "change",
     "calculate",
     "cancel",
     "capture",
@@ -284,6 +285,7 @@ users = [
     "ui::save_game",
     "ui::search_opening",
     "ui::set_up_position",
+    "ui::show_settings",
     "ui::solve_puzzles",
 ]
 
@@ -291,6 +293,7 @@ users = [
 module = "ui::translate_text"
 rule = "Every visible text has a translation or the English fallback."
 users = [
+    "ui::allow_network",
     "ui::analyse_position",
     "ui::apply_theme",
     "ui::arrange_tabs",
@@ -309,11 +312,13 @@ users = [
     "ui::open_game",
     "ui::open_window",
     "ui::play_engine",
+    "ui::play_sound",
     "ui::practice_openings",
     "ui::report_problem",
     "ui::review_game",
     "ui::save_game",
     "ui::set_up_position",
+    "ui::show_settings",
     "ui::solve_puzzles",
 ]
 
@@ -364,7 +369,10 @@ users = [
     "app::solve_puzzles",
     "desktop::build_window",
     "files::remember_choice",
+    "ui::apply_theme",
+    "ui::draw_board",
     "ui::open_window",
+    "ui::translate_text",
 ]
 
 [[shared]]
@@ -497,6 +505,7 @@ users = [
     "ui::play_engine",
     "ui::practice_openings",
     "ui::set_up_position",
+    "ui::show_settings",
     "ui::solve_puzzles",
 ]
 
@@ -616,6 +625,7 @@ users = [
     "ui::review_game",
     "ui::search_opening",
     "ui::set_up_position",
+    "ui::show_settings",
     "ui::solve_puzzles",
 ]
 
@@ -659,3 +669,21 @@ users = [
     "ui::open_game",
     "ui::play_engine",
 ]
+
+[[shared]]
+module = "ui::describe_settings"
+rule = "The owner of a setting says how it is shown and changed; the page only draws it."
+users = [
+    "ui::allow_network",
+    "ui::apply_theme",
+    "ui::browse_files",
+    "ui::draw_board",
+    "ui::play_sound",
+    "ui::save_game",
+    "ui::show_settings",
+    "ui::translate_text",
+]
+
+[[composer]]
+module = "ui::show_settings"
+reason = "The settings page brings the flows' own settings together."

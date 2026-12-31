@@ -11,6 +11,7 @@
     reason = "journeys seed and read real files and stop at the first broken step"
 )]
 
+mod change_settings;
 mod drive_program;
 mod files_and_engines;
 mod find_games;

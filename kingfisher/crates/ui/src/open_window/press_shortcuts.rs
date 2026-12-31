@@ -3,8 +3,47 @@
 use gpui::{Context, KeyDownEvent, Modifiers, Window};
 
 use super::Workspace;
-use super::show_page::section_for_letter;
+use super::show_page::{section_for_key, section_shortcuts};
 use crate::open_game::ChooserEvent;
+use crate::show_settings::Shortcut;
+use crate::translate_text::{Language, shortcut_text, tr};
+
+/// The keys of the window itself, for the list on the settings page.
+pub(super) fn window_shortcuts(language: Language, is_mac: bool) -> Vec<Shortcut> {
+    let named = [
+        (tr!(language, "settings.keys.new_game"), "N"),
+        (tr!(language, "settings.keys.new_tab"), "T"),
+        (tr!(language, "settings.keys.open"), "O"),
+        (tr!(language, "settings.keys.save"), "S"),
+        (tr!(language, "settings.keys.save_as"), "Shift+S"),
+        (tr!(language, "settings.keys.close_tab"), "W"),
+        (tr!(language, "settings.keys.reopen_tab"), "Shift+T"),
+        (tr!(language, "settings.keys.tab_number"), "1 … 9"),
+        (
+            tr!(language, "settings.keys.move_tab"),
+            "Shift+Left, Shift+Right",
+        ),
+        (tr!(language, "settings.keys.sidebar"), "Shift+B"),
+        (tr!(language, "settings.keys.quit"), "Q"),
+    ];
+    let cycling = [
+        (tr!(language, "settings.keys.next_tab"), "Tab"),
+        (tr!(language, "settings.keys.previous_tab"), "Shift+Tab"),
+    ];
+    let named = named.map(|(name, key)| Shortcut {
+        name,
+        key: shortcut_text(language, is_mac, key),
+    });
+    // Tabs are cycled with Ctrl on every system.
+    let cycling = cycling.map(|(name, key)| Shortcut {
+        name,
+        key: shortcut_text(language, false, key),
+    });
+    section_shortcuts(language, is_mac)
+        .chain(named)
+        .chain(cycling)
+        .collect()
+}
 
 impl Workspace {
     pub(super) fn on_key_capture(
@@ -103,8 +142,17 @@ impl Workspace {
             "s" | "w" if !self.tabs_shown() => {}
             "s" => self.save_active(modifiers.shift, cx),
             "w" if !modifiers.shift => self.close_active_tab(cx),
-            _ => return false,
+            _ if modifiers.shift => return false,
+            _ => return self.handle_section_key(&key, false, cx),
         }
+        true
+    }
+
+    fn handle_section_key(&mut self, key: &str, shift: bool, cx: &mut Context<Self>) -> bool {
+        let Some(section) = section_for_key(key, shift) else {
+            return false;
+        };
+        self.show_section(section, cx);
         true
     }
 
@@ -121,10 +169,7 @@ impl Workspace {
             "left" | "right" if !self.tabs_shown() => {}
             "left" => self.nudge_active_tab(-1, cx),
             "right" => self.nudge_active_tab(1, cx),
-            _ => match section_for_letter(key) {
-                Some(section) => self.show_section(section, cx),
-                None => return false,
-            },
+            _ => return self.handle_section_key(key, true, cx),
         }
         true
     }

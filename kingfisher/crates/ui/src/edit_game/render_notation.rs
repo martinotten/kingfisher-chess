@@ -94,7 +94,7 @@ impl EditGameView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         Button::new(id, label, ButtonKind::Quiet)
-            .on_click(cx.listener(move |view, _, _, cx| view.emit_event(event, cx)))
+            .on_click(cx.listener(move |view, _, _, cx| view.emit_event(event.clone(), cx)))
             .render(cx)
     }
 

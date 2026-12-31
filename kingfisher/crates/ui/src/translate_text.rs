@@ -5,12 +5,14 @@
 //! the key scanner test can prove that every used key exists in both languages and
 //! that no catalogue entry is unused.
 
+mod choose_language;
 mod read_catalog;
 mod render_date;
 mod render_number;
 mod render_plural;
 mod render_shortcut;
 
+pub use choose_language::{LANGUAGE_KEY, LanguageSetting};
 pub use render_date::{DateError, DateParts, format_date};
 pub use render_number::{format_integer, format_number, format_plain_integer, format_plain_rating};
 pub use render_plural::translate_plural;

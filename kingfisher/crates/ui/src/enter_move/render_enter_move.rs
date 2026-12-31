@@ -13,7 +13,7 @@ use shakmaty::Chess;
 use super::format_key_input::{key_from_event, map_modifiers};
 use super::read_board_state::BoardState;
 use super::resolve_intent::{Intent, KeyResult, MoveInput, MoveMachine, PointerButton};
-use crate::draw_board::{Arrow, Circle, Coordinates, Orientation};
+use crate::draw_board::{Arrow, BoardDisplay, Circle, Coordinates, Orientation};
 use crate::translate_text::{Language, tr};
 
 type IntentHandler = Rc<dyn Fn(&Intent, &mut Window, &mut App)>;
@@ -42,7 +42,7 @@ impl EnterMoveView {
             focus_handle: cx.focus_handle().tab_stop(true).tab_index(0),
             prefix,
             side: 480.0,
-            coordinates: Coordinates::Off,
+            coordinates: BoardDisplay::current(cx).coordinates,
             last_move: None,
             circles: Vec::new(),
             arrows: Vec::new(),
@@ -61,12 +61,6 @@ impl EnterMoveView {
     /// Sets the board side length in pixels.
     pub fn side(mut self, side: f32) -> Self {
         self.side = side;
-        self
-    }
-
-    /// Sets the coordinate label mode.
-    pub fn coordinates(mut self, coordinates: Coordinates) -> Self {
-        self.coordinates = coordinates;
         self
     }
 
@@ -95,7 +89,6 @@ impl EnterMoveView {
         self.machine.set_allow_premove(state.premove_allowed);
         self.machine.set_read_only(state.read_only);
         self.side = state.side;
-        self.coordinates = state.coordinates;
         self.last_move = state.last_move;
         self.circles = state.circles;
         self.arrows = state.arrows;
@@ -135,7 +128,6 @@ impl EnterMoveView {
             last_move: self.last_move,
             orientation: self.machine.orientation(),
             side: self.side,
-            coordinates: self.coordinates,
             premove_allowed: self.machine.premove_allowed(),
             circles: self.circles.clone(),
             arrows: self.arrows.clone(),
@@ -281,6 +273,7 @@ impl EnterMoveView {
 impl Render for EnterMoveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = Language::current(cx);
+        self.coordinates = BoardDisplay::current(cx).coordinates;
         let board = self.render_board(cx, window);
         let entry_area = self.render_entry_area(cx);
         let promotion = self.render_promotion(cx);

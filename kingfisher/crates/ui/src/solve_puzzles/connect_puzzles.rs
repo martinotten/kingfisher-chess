@@ -19,6 +19,11 @@ pub enum SolvePuzzlesEvent {
         /// Position and solution as a PGN game.
         pgn: String,
     },
+    /// A move appeared on the puzzle board.
+    MovePlayed {
+        /// Standard algebraic notation of the move.
+        san: String,
+    },
 }
 
 /// One snapshot plus any game the action asks to open.
@@ -76,4 +81,37 @@ impl PuzzleAccess {
     ) -> Option<PuzzleUpdate> {
         (self.update)(cx, action, now)
     }
+}
+
+/// Reports moves that appeared when a new puzzle snapshot was installed.
+pub(super) fn sound_events(
+    previous: Option<&PuzzleSnapshot>,
+    next: &PuzzleSnapshot,
+) -> Vec<SolvePuzzlesEvent> {
+    use shakmaty::san::SanPlus;
+    use shakmaty::uci::UciMove;
+
+    let Some(next_board) = next.board.as_ref() else {
+        return Vec::new();
+    };
+    let Some(previous_board) = previous.and_then(|snapshot| snapshot.board.as_ref()) else {
+        return Vec::new();
+    };
+    if previous_board.id != next_board.id || previous_board.played.len() >= next_board.played.len()
+    {
+        return Vec::new();
+    }
+    let mut position = previous_board.position.clone();
+    let mut events = Vec::new();
+    for played in next_board.played.iter().skip(previous_board.played.len()) {
+        let Ok(uci) = UciMove::from_ascii(played.uci.as_bytes()) else {
+            break;
+        };
+        let Ok(mv) = uci.to_move(&position) else {
+            break;
+        };
+        let san = SanPlus::from_move_and_play_unchecked(&mut position, mv).to_string();
+        events.push(SolvePuzzlesEvent::MovePlayed { san });
+    }
+    events
 }

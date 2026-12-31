@@ -189,6 +189,7 @@ impl Workspace {
             super::Page::Files => self.browse_view.clone().into(),
             super::Page::Databases => self.databases.view(),
             super::Page::Engines => self.install_view.clone().into(),
+            super::Page::Settings => self.settings.view.clone().into(),
         };
         div().size_full().child(page).into_any_element()
     }

@@ -35,6 +35,9 @@ fn enabled_valid(_: &SoundEnabled) -> bool {
     true
 }
 
+/// Steps between silence and full volume.
+const VOLUME_STEPS: f32 = 20.0;
+
 /// Playback volume clamped to the range zero through one.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -61,6 +64,23 @@ impl Volume {
         self.0
     }
 
+    /// The volume in whole percent.
+    pub fn percent(self) -> u8 {
+        (self.0 * 100.0).round() as u8
+    }
+
+    /// The next lower five percent step, or `None` when silent.
+    pub fn quieter(self) -> Option<Self> {
+        let step = (self.0 * VOLUME_STEPS).ceil() - 1.0;
+        (step >= 0.0).then(|| Self(step / VOLUME_STEPS))
+    }
+
+    /// The next higher five percent step, or `None` at full volume.
+    pub fn louder(self) -> Option<Self> {
+        let step = (self.0 * VOLUME_STEPS).floor() + 1.0;
+        (step <= VOLUME_STEPS).then(|| Self(step / VOLUME_STEPS))
+    }
+
     fn is_valid(self) -> bool {
         self.0.is_finite() && (0.0..=1.0).contains(&self.0)
     }
@@ -70,23 +90,53 @@ fn volume_valid(value: &Volume) -> bool {
     value.is_valid()
 }
 
-/// Bundled sound collections.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Bundled sound collections, in the old app's order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SoundCollection {
+    /// Electronic futuristic sounds.
+    Futuristic,
+    /// Short cartoon-like sounds.
+    Lisp,
+    /// Eight-bit sounds.
+    Nes,
+    /// Piano-like sounds.
+    Piano,
+    /// Robotic sounds.
+    Robot,
+    /// Generic sound effects.
+    Sfx,
     /// The bundled standard collection.
     #[default]
     Standard,
+    /// Soft woodland sounds.
+    Woodland,
 }
 
 impl SoundCollection {
     /// All collections that can be selected.
-    pub const ALL: [Self; 1] = [Self::Standard];
+    pub const ALL: [Self; 8] = [
+        Self::Futuristic,
+        Self::Lisp,
+        Self::Nes,
+        Self::Piano,
+        Self::Robot,
+        Self::Sfx,
+        Self::Standard,
+        Self::Woodland,
+    ];
 
     /// Stable identifier stored in settings.
     pub fn id(self) -> &'static str {
         match self {
+            Self::Futuristic => "futuristic",
+            Self::Lisp => "lisp",
+            Self::Nes => "nes",
+            Self::Piano => "piano",
+            Self::Robot => "robot",
+            Self::Sfx => "sfx",
             Self::Standard => "standard",
+            Self::Woodland => "woodland",
         }
     }
 }
@@ -150,17 +200,22 @@ impl SoundSettings {
     }
 
     /// Current volume between zero and one.
-    pub fn volume(&self) -> f32 {
-        self.volume.value()
+    pub fn volume(&self) -> Volume {
+        self.volume
     }
 
     /// Sets and clamps the volume.
-    pub fn set_volume(&mut self, volume: f32) {
-        self.volume = Volume::new(volume);
+    pub fn set_volume(&mut self, volume: Volume) {
+        self.volume = volume;
     }
 
-    /// Identifier of the selected collection.
-    pub fn collection_id(&self) -> &'static str {
-        self.collection.id()
+    /// Selected collection.
+    pub fn collection(&self) -> SoundCollection {
+        self.collection
+    }
+
+    /// Selects one of the bundled collections.
+    pub fn set_collection(&mut self, collection: SoundCollection) {
+        self.collection = collection;
     }
 }

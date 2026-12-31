@@ -252,7 +252,7 @@ impl Workspace {
         );
     }
 
-    fn set_network_allowed(&mut self, allowed: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_network_allowed(&mut self, allowed: bool, cx: &mut Context<Self>) {
         let permission = Arc::clone(&self.services.engines.permission);
         permission.set(allowed);
         let cleanup = if allowed {

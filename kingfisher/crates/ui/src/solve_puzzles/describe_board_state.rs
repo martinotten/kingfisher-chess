@@ -34,7 +34,6 @@ fn build_board_state(
         last_move: board.last_move,
         orientation,
         side,
-        coordinates: crate::draw_board::Coordinates::Inside,
         premove_allowed: false,
         circles,
         arrows,

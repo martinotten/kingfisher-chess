@@ -257,14 +257,14 @@ const COMMAND_TABLE: [CommandSpec; 26] = [
     CommandSpec {
         id: CommandId::ShowMoves,
         slug: "show-moves",
-        key: "a",
+        key: "A",
         glyph: None,
         name: |language| tr!(language, "edit.command.show_moves"),
     },
     CommandSpec {
         id: CommandId::ShowExplorer,
         slug: "show-explorer",
-        key: "b",
+        key: "B",
         glyph: None,
         name: |language| tr!(language, "edit.command.show_explorer"),
     },

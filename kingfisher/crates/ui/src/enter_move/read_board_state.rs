@@ -2,7 +2,7 @@
 
 use shakmaty::Chess;
 
-use crate::draw_board::{Arrow, Circle, Coordinates, Orientation};
+use crate::draw_board::{Arrow, Circle, Orientation};
 
 /// Every visual and behavioural input of the board view in one value.
 #[derive(Clone, Debug, PartialEq)]
@@ -15,8 +15,6 @@ pub struct BoardState {
     pub orientation: Orientation,
     /// Board side length in pixels.
     pub side: f32,
-    /// Coordinate label mode.
-    pub coordinates: Coordinates,
     /// Whether premoves may be queued.
     pub premove_allowed: bool,
     /// User and engine circles.
@@ -35,7 +33,6 @@ impl BoardState {
             last_move: None,
             orientation: Orientation::WhiteBottom,
             side: 480.0,
-            coordinates: Coordinates::Off,
             premove_allowed: false,
             circles: Vec::new(),
             arrows: Vec::new(),

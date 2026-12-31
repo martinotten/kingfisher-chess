@@ -1,3 +1,4 @@
+use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore, StoreError};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -16,35 +17,6 @@ fn assert_contrast(fg: gpui::Rgba, bg: gpui::Rgba, minimum: f32, label: &str) {
         ratio >= minimum,
         "{label}: contrast {ratio:.2} below {minimum}"
     );
-}
-
-#[test]
-fn settings_validate_the_base_font_size() {
-    assert_eq!(
-        ThemeSettings::try_new(ThemeMode::Light, Accent::Teal, MIN_FONT_SIZE),
-        Ok(ThemeSettings {
-            mode: ThemeMode::Light,
-            accent: Accent::Teal,
-            base_font_size: MIN_FONT_SIZE,
-        })
-    );
-    assert!(ThemeSettings::try_new(ThemeMode::Dark, Accent::Blue, MAX_FONT_SIZE).is_ok());
-    assert_eq!(
-        ThemeSettings::try_new(ThemeMode::Dark, Accent::Blue, MIN_FONT_SIZE - 0.1),
-        Err(ThemeError::FontSizeOutOfRange)
-    );
-    assert_eq!(
-        ThemeSettings::try_new(ThemeMode::Dark, Accent::Blue, MAX_FONT_SIZE + 0.1),
-        Err(ThemeError::FontSizeOutOfRange)
-    );
-    assert_eq!(
-        ThemeError::FontSizeOutOfRange.to_string(),
-        "font size out of range"
-    );
-    let defaults = ThemeSettings::default();
-    assert_eq!(defaults.mode, ThemeMode::System);
-    assert_eq!(defaults.accent, Accent::Blue);
-    assert_eq!(defaults.base_font_size, DEFAULT_FONT_SIZE);
 }
 
 fn resolve(mode: ThemeMode, system_dark: bool) -> Theme {
@@ -174,6 +146,7 @@ fn theme_for(resolved: ResolvedTheme, accent: Accent) -> Theme {
             mode,
             accent,
             base_font_size: 14.0,
+            ..Default::default()
         },
         false,
     )
@@ -327,6 +300,7 @@ fn applying_a_theme_installs_the_global(cx: &mut TestAppContext) {
             mode: ThemeMode::Dark,
             accent: Accent::Violet,
             base_font_size: 18.0,
+            ..Default::default()
         };
         apply_theme(cx, settings, false);
         let current = Theme::current(cx);
@@ -1341,10 +1315,12 @@ fn theme_settings_serialise_with_defaults() {
         mode: ThemeMode::Dark,
         accent: Accent::Teal,
         base_font_size: 18.0,
+        board_colours: BoardColours::Blue,
     };
     let json = serde_json::to_string(&settings).expect("serialises");
     assert!(json.contains("dark"));
     assert!(json.contains("teal"));
+    assert!(json.contains("blue"));
     let decoded: ThemeSettings = serde_json::from_str(&json).expect("deserialises");
     assert_eq!(decoded, settings);
     let defaults: ThemeSettings = serde_json::from_str("{}").expect("defaults");
@@ -1495,6 +1471,118 @@ async fn dialog_body_scrolls_when_content_exceeds_the_window(cx: &mut TestAppCon
     let body = visual.debug_bounds("dialog-body").expect("body bounds");
     assert!(f32::from(body.size.height) < 1080.0);
     assert!(f32::from(body.size.height) > 100.0);
+}
+
+#[test]
+fn board_colour_schemes_keep_coordinates_readable_and_change_board() {
+    for resolved in [ResolvedTheme::Light, ResolvedTheme::Dark] {
+        let walnut = palette_with_board(resolved, Accent::Blue, BoardColours::Walnut);
+        for scheme in [
+            BoardColours::Gray,
+            BoardColours::Sage,
+            BoardColours::Walnut,
+            BoardColours::Blue,
+        ] {
+            let palette = palette_with_board(resolved, Accent::Blue, scheme);
+            assert_contrast(
+                palette.board_coordinate_on_light,
+                palette.board_light,
+                4.5,
+                "board coord light",
+            );
+            assert_contrast(
+                palette.board_coordinate_on_dark,
+                palette.board_dark,
+                4.5,
+                "board coord dark",
+            );
+            if scheme != BoardColours::Walnut {
+                assert_ne!(palette.board_light, walnut.board_light);
+                assert_ne!(palette.board_dark, walnut.board_dark);
+            }
+        }
+    }
+    let theme = Theme::from_settings(
+        ThemeSettings {
+            board_colours: BoardColours::Sage,
+            ..Default::default()
+        },
+        false,
+    );
+    assert_eq!(theme.board_colours, BoardColours::Sage);
+    assert_eq!(theme.palette.board_dark, gpui::rgb(0x79968C));
+}
+
+#[test]
+fn the_appearance_is_remembered_with_one_key_for_each_setting() {
+    let store = MemoryStore::new();
+    assert_eq!(
+        ThemeSettings::load(&store),
+        (ThemeSettings::default(), false)
+    );
+    let custom = ThemeSettings {
+        mode: ThemeMode::Dark,
+        accent: Accent::Teal,
+        base_font_size: 18.0,
+        board_colours: BoardColours::Blue,
+    };
+    custom.save(&store).expect("save");
+    let stored = [MODE_KEY, ACCENT_KEY, FONT_SIZE_KEY, BOARD_COLOURS_KEY];
+    let stored = stored.map(|key| store.read(key).unwrap_or_default());
+    assert_eq!(stored, ["\"dark\"", "\"teal\"", "18.0", "\"blue\""]);
+    assert_eq!(ThemeSettings::load(&store), (custom, false));
+}
+
+#[test]
+fn one_unreadable_setting_does_not_touch_the_others() {
+    let store = MemoryStore::new();
+    let custom = ThemeSettings::default().changed(ThemeChange::Mode(ThemeMode::Dark));
+    custom.save(&store).expect("save");
+    for (key, bad, good) in [
+        (FONT_SIZE_KEY, "99.0", "14.0"),
+        (BOARD_COLOURS_KEY, "\"unknown\"", "\"walnut\""),
+        (ACCENT_KEY, "7", "\"blue\""),
+    ] {
+        store.write(key, bad).expect("write");
+        assert_eq!(ThemeSettings::load(&store), (custom, true), "{key}");
+        store.write(key, good).expect("write");
+    }
+    store.write(MODE_KEY, "[]").expect("write");
+    assert_eq!(
+        ThemeSettings::load(&store),
+        (ThemeSettings::default(), true)
+    );
+}
+
+#[test]
+fn an_impossible_font_size_is_never_stored() {
+    let invalid = ThemeSettings {
+        base_font_size: 99.0,
+        ..Default::default()
+    };
+    let saved = invalid.save(&MemoryStore::new());
+    assert!(matches!(saved, Err(StoreError::Invalid)));
+    for (asked, given) in [(99.0, MAX_FONT_SIZE), (1.0, MIN_FONT_SIZE), (16.0, 16.0)] {
+        let changed = invalid.changed(ThemeChange::FontSize(asked));
+        assert_eq!(changed.base_font_size, given);
+    }
+}
+
+#[test]
+fn each_change_touches_only_its_own_setting() {
+    let start = ThemeSettings::default();
+    let changed = start
+        .changed(ThemeChange::Mode(ThemeMode::Light))
+        .changed(ThemeChange::Accent(Accent::Violet))
+        .changed(ThemeChange::BoardColours(BoardColours::Gray));
+    let expected = ThemeSettings {
+        mode: ThemeMode::Light,
+        accent: Accent::Violet,
+        board_colours: BoardColours::Gray,
+        ..start
+    };
+    assert_eq!(changed, expected);
+    assert_eq!(changed.changed(ThemeChange::Reset), start);
 }
 
 #[gpui::test]

@@ -13,6 +13,7 @@ type ToggleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub struct Checkbox {
     id: SharedString,
     label: SharedString,
+    aria_label: Option<SharedString>,
     checked: bool,
     on_toggle: Option<ToggleHandler>,
 }
@@ -20,6 +21,7 @@ pub struct Checkbox {
 struct CheckboxShape {
     id: SharedString,
     label: SharedString,
+    aria_label: SharedString,
     checked: bool,
     theme: Theme,
 }
@@ -56,7 +58,7 @@ fn style_checkbox(shape: CheckboxShape) -> Stateful<Div> {
         .id(shape.id)
         .debug_selector(move || debug_id)
         .role(Role::CheckBox)
-        .aria_label(shape.label.clone())
+        .aria_label(shape.aria_label)
         .aria_toggled(toggled)
         .flex()
         .items_center()
@@ -68,12 +70,14 @@ fn style_checkbox(shape: CheckboxShape) -> Stateful<Div> {
         .focus(focus_ring(theme))
         .cursor_pointer()
         .child(box_mark(&theme, shape.checked))
-        .child(
-            div()
-                .text_size(px(theme.text.md))
-                .text_color(theme.palette.text)
-                .child(shape.label),
-        )
+        .when(!shape.label.is_empty(), |row| {
+            row.child(
+                div()
+                    .text_size(px(theme.text.md))
+                    .text_color(theme.palette.text)
+                    .child(shape.label.clone()),
+            )
+        })
 }
 
 fn attach_toggle(
@@ -105,9 +109,16 @@ impl Checkbox {
         Self {
             id: id.into(),
             label: label.into(),
+            aria_label: None,
             checked,
             on_toggle: None,
         }
+    }
+
+    /// Sets a separate accessible label when the visible label is hidden.
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
+        self
     }
 
     /// Sets the toggle handler that receives the new state.
@@ -121,6 +132,7 @@ impl Checkbox {
         let theme = Theme::current(cx);
         let shape = CheckboxShape {
             id: self.id,
+            aria_label: self.aria_label.unwrap_or_else(|| self.label.clone()),
             label: self.label,
             checked: self.checked,
             theme,

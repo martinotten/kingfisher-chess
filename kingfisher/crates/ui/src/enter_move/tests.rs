@@ -902,7 +902,7 @@ fn center_of(fixture: &mut ViewFixture, square: &str) -> gpui::Point<gpui::Pixel
         .visual
         .debug_bounds("enter-move-hit")
         .expect("board hit bounds");
-    let geometry = BoardGeometry::for_board(400.0, Orientation::WhiteBottom, Coordinates::Off);
+    let geometry = BoardGeometry::for_board(400.0, Orientation::WhiteBottom, Coordinates::Inside);
     let rect = geometry.square_rect(sq(square)).expect("square rect");
     gpui::point(
         hit.origin.x + gpui::px(rect.x + rect.width / 2.0),
@@ -1207,7 +1207,6 @@ async fn gpui_board_builder_options_queue_premove_and_show_status(cx: &mut TestA
     let (view, visual) = cx.add_window_view(move |_, cx| {
         EnterMoveView::new(cx, &position)
             .side(320.0)
-            .coordinates(Coordinates::Outside)
             .orientation(Orientation::BlackBottom)
             .allow_premove(true)
             .last_move(Some((sq("e2"), sq("e4"))))
@@ -1218,7 +1217,7 @@ async fn gpui_board_builder_options_queue_premove_and_show_status(cx: &mut TestA
         intents,
         visual: visual.clone(),
     };
-    let geometry = BoardGeometry::for_board(320.0, Orientation::BlackBottom, Coordinates::Outside);
+    let geometry = BoardGeometry::for_board(320.0, Orientation::BlackBottom, Coordinates::Inside);
     let e2 = center_for(&mut fixture, "e2", geometry);
     let e5 = center_for(&mut fixture, "e5", geometry);
     fixture.visual.simulate_click(e2, GpuiModifiers::default());
@@ -1507,7 +1506,6 @@ fn rich_state(position: &Chess) -> BoardState {
     state.last_move = Some((sq("e1"), sq("g1")));
     state.orientation = Orientation::BlackBottom;
     state.side = 320.0;
-    state.coordinates = Coordinates::Outside;
     state.premove_allowed = true;
     state.circles = vec![Circle::new(sq("e5"), ShapeColor::Yellow)];
     state.arrows = vec![
@@ -1537,7 +1535,7 @@ async fn gpui_board_state_sets_everything_in_one_call(cx: &mut TestAppContext) {
     );
     draw(&mut fixture.visual);
     let hit = fixture.visual.debug_bounds("enter-move-hit").expect("hit");
-    let geometry = BoardGeometry::for_board(320.0, Orientation::BlackBottom, Coordinates::Outside);
+    let geometry = BoardGeometry::for_board(320.0, Orientation::BlackBottom, Coordinates::Inside);
     assert!((f32::from(hit.size.width) - geometry.outer_side()).abs() < 0.5);
 }
 
@@ -1553,7 +1551,7 @@ async fn gpui_board_read_only_blocks_input(cx: &mut TestAppContext) {
             .update(cx, |view, cx| view.set_state(state, cx));
     });
     draw(&mut fixture.visual);
-    let geometry = BoardGeometry::for_board(320.0, Orientation::BlackBottom, Coordinates::Outside);
+    let geometry = BoardGeometry::for_board(320.0, Orientation::BlackBottom, Coordinates::Inside);
     let e2 = center_for(&mut fixture, "e2", geometry);
     fixture.visual.simulate_click(e2, GpuiModifiers::default());
     assert_eq!(

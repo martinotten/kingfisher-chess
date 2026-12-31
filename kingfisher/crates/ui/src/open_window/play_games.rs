@@ -13,28 +13,16 @@ use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusabl
 use kingfisher_app::arrange_tabs::TabId;
 use kingfisher_app::edit_game::{EditedGame, GameOrigin, Orientation};
 use kingfisher_app::play_engine::{PlayClosing, PlaySettings, PlayTab, Timestamp};
-use kingfisher_app::remember_choice::{ChoiceStore, StoreError};
+use kingfisher_app::play_sound::SoundChoice;
 use kingfisher_app::restore_session::ActivityGame;
 use shakmaty::Color;
 
 use super::describe_activity::{Closing, ClosingQuestion, EngineListing, TabActivity};
-use super::save_ordered::StoredChoice;
+use super::start_workspace::defer_update;
 use super::{PlayRuntime, Workspace};
 use crate::play_engine::{PlayAccess, PlayEngineView, PlayEvent};
 
 const PLAY_SETTINGS_KEY: &str = "play_engine.settings";
-
-struct SavedPlaySettings(PlaySettings);
-
-impl StoredChoice for SavedPlaySettings {
-    fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        self.0.save(store)
-    }
-
-    fn clone_stored(&self) -> Box<dyn StoredChoice> {
-        Box::new(Self(self.0.clone()))
-    }
-}
 
 pub(super) struct PlayState {
     tab: Option<PlayTab>,
@@ -205,11 +193,12 @@ impl TabActivity for PlayActivity {
 }
 
 fn on_play_event(weak: &WeakEntity<Workspace>, event: PlayEvent, cx: &mut App) {
-    match event {
-        PlayEvent::InstallEngine => drop(weak.update(cx, |workspace, cx| {
-            workspace.show_page(super::Page::Engines, cx);
-        })),
-    }
+    defer_update(cx, weak.clone(), move |workspace, cx| match event {
+        PlayEvent::InstallEngine => workspace.show_page(super::Page::Engines, cx),
+        PlayEvent::MovePlayed { san } => workspace.play_sound(SoundChoice::for_move(&san)),
+        PlayEvent::GameStarted => workspace.play_sound(SoundChoice::game_start()),
+        PlayEvent::GameEnded => workspace.play_sound(SoundChoice::game_end()),
+    });
 }
 
 pub(super) fn orientation_of(tab: &PlayTab) -> Orientation {
@@ -234,5 +223,5 @@ pub(super) fn save_settings(
     settings: PlaySettings,
     cx: &mut Context<Workspace>,
 ) {
-    workspace.save_setting_in_order(PLAY_SETTINGS_KEY, Box::new(SavedPlaySettings(settings)), cx);
+    workspace.save_setting_in_order(PLAY_SETTINGS_KEY, move |store| settings.save(store), cx);
 }

@@ -1,0 +1,166 @@
+//! Changing settings in the window: at once, remembered and audible.
+
+use gpui::TestAppContext;
+use kingfisher_app::play_sound::{Sound, SoundCollection};
+use kingfisher_app::save_game::AUTO_SAVE_KEY;
+
+use super::play_games::click_square;
+use super::*;
+use crate::apply_theme::{MODE_KEY, ResolvedTheme, Theme};
+use crate::draw_board::{BoardDisplay, Coordinates};
+use crate::translate_text::Language;
+
+async fn settings_page(
+    cx: &mut TestAppContext,
+    harness: &Harness,
+) -> (WindowHandle<Workspace>, VisualTestContext) {
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, harness);
+    visual.simulate_keystrokes("ctrl-,");
+    show(&mut visual, harness);
+    assert!(visual.debug_bounds("settings-page").is_some());
+    (handle, visual)
+}
+
+fn show(visual: &mut VisualTestContext, harness: &Harness) {
+    settle(visual, harness);
+    draw(visual);
+}
+
+fn click(visual: &mut VisualTestContext, harness: &Harness, id: &str) {
+    click_debug(visual, id);
+    show(visual, harness);
+}
+
+fn sounds(harness: &Harness) -> Vec<Sound> {
+    let requests = std::mem::take(&mut *lock(&harness.sound.requests));
+    requests.into_iter().map(|request| request.sound).collect()
+}
+
+#[gpui::test]
+async fn a_change_is_visible_at_once_and_survives_a_restart(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (_handle, mut visual) = settings_page(cx, &harness).await;
+    click(&mut visual, &harness, "settings-theme-dark");
+    click(&mut visual, &harness, "settings-language-de");
+    click(&mut visual, &harness, "settings-section-board");
+    click(&mut visual, &harness, "settings-coordinates-outside");
+    assert!(a11y(&mut visual).contains("Einstellungen durchsuchen"));
+    assert_eq!(harness.choices.read(MODE_KEY).as_deref(), Some("\"dark\""));
+
+    visual.update(|_, cx| {
+        apply_theme(cx, ThemeSettings::default(), false);
+        Language::English.apply(cx);
+        BoardDisplay::default().apply(cx);
+    });
+    let (_again, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    visual.update(|_, cx| {
+        assert_eq!(Theme::current(cx).resolved, ResolvedTheme::Dark);
+        assert_eq!(Language::current(cx), Language::German);
+        assert_eq!(BoardDisplay::current(cx).coordinates, Coordinates::Outside);
+    });
+}
+
+#[gpui::test]
+async fn resetting_puts_all_values_of_the_group_back(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (_handle, mut visual) = settings_page(cx, &harness).await;
+    click(&mut visual, &harness, "settings-theme-dark");
+    click(&mut visual, &harness, "settings-language-de");
+    click(&mut visual, &harness, "settings-reset-appearance");
+    assert_eq!(
+        harness.choices.read(MODE_KEY).as_deref(),
+        Some("\"system\"")
+    );
+    visual.update(|_, cx| {
+        assert_eq!(
+            Theme::current(cx).mode,
+            crate::apply_theme::ThemeMode::System
+        )
+    });
+}
+
+#[gpui::test]
+async fn settings_shared_with_other_pages_stay_in_step(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = settings_page(cx, &harness).await;
+    click(&mut visual, &harness, "settings-section-files");
+    click(&mut visual, &harness, "settings-auto-save");
+    assert_eq!(
+        harness.choices.read(AUTO_SAVE_KEY).as_deref(),
+        Some("false")
+    );
+    assert!(workspace_click(&handle, &mut visual, |ws, _| !ws
+        .saving
+        .auto_save_setting
+        .enabled));
+    click(&mut visual, &harness, "settings-section-network");
+    click(&mut visual, &harness, "settings-network");
+    assert!(!harness.permission.enabled());
+    click(&mut visual, &harness, "settings-reset-network");
+    assert!(harness.permission.enabled());
+}
+
+#[gpui::test]
+async fn moves_are_heard_unless_sound_is_off(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = settings_page(cx, &harness).await;
+    click(&mut visual, &harness, "settings-section-sound");
+    click(&mut visual, &harness, "settings-sound-collection-piano");
+    click(&mut visual, &harness, "settings-sound-test-change");
+    {
+        let requests = lock(&harness.sound.requests);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].collection, SoundCollection::Piano);
+    }
+    drop(sounds(&harness));
+
+    visual.simulate_keystrokes("ctrl-n");
+    show(&mut visual, &harness);
+    assert!(sounds(&harness).is_empty(), "opening a game is silent");
+    for square in ["e2", "e4", "d7", "d5", "e4", "d5"] {
+        click_square(&mut visual, square);
+    }
+    show(&mut visual, &harness);
+    assert_eq!(sounds(&harness), [Sound::Move, Sound::Move, Sound::Capture]);
+    visual.simulate_keystrokes("left");
+    show(&mut visual, &harness);
+    assert!(sounds(&harness).is_empty(), "going back is silent");
+    visual.simulate_keystrokes("right");
+    show(&mut visual, &harness);
+    assert_eq!(sounds(&harness), [Sound::Capture]);
+
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.show_page(super::super::Page::Settings, cx)
+    });
+    show(&mut visual, &harness);
+    click(&mut visual, &harness, "settings-sound");
+    visual.simulate_keystrokes("ctrl-shift-g left right");
+    show(&mut visual, &harness);
+    assert!(sounds(&harness).is_empty());
+}
+
+#[gpui::test]
+async fn unreadable_settings_are_named_and_replaced(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    harness
+        .choices
+        .write(MODE_KEY, "\"purple\"")
+        .expect("write");
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    let messages = workspace_click(&handle, &mut visual, |ws, _| {
+        ws.problems
+            .iter()
+            .map(|problem| format!("{problem:?}"))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    visual.update(|_, cx| {
+        assert_eq!(
+            Theme::current(cx).mode,
+            crate::apply_theme::ThemeMode::System
+        )
+    });
+}

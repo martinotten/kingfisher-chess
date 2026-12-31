@@ -1,0 +1,186 @@
+//! Applying, remembering and showing the settings of the window.
+
+use std::sync::Arc;
+
+use gpui::{App, AppContext as _, Context, Entity, WeakEntity, WindowAppearance};
+use kingfisher_app::allow_network::NetworkPermission;
+use kingfisher_app::play_sound::{PlaySound, SoundChoice, SoundSettings};
+
+use super::press_shortcuts::window_shortcuts;
+use super::report_problems::store_reset_problem;
+use super::start_workspace::defer_update;
+use super::{Page, Services, Workspace};
+use crate::apply_theme::{ThemeSettings, apply_theme};
+use crate::browse_files::FolderChange;
+use crate::draw_board::BoardDisplay;
+use crate::play_sound::SoundChange;
+use crate::show_settings::{SettingChange, SettingValues, ShowSettingsView, collect_sections};
+use crate::translate_text::{Language, LanguageSetting, tr};
+
+const THEME_KEY: &str = "apply_theme";
+const LANGUAGE_KEY: &str = "translate_text.language";
+const BOARD_KEY: &str = "draw_board";
+const SOUND_KEY: &str = "play_sound";
+
+type SettingName = fn(Language) -> &'static str;
+
+/// The settings page and the values no other flow of the window holds.
+pub(super) struct SettingsState {
+    pub(super) view: Entity<ShowSettingsView>,
+    theme: ThemeSettings,
+    language: LanguageSetting,
+    board: BoardDisplay,
+    sound: PlaySound,
+    /// Names of the settings that could not be read.
+    replaced: Vec<SettingName>,
+}
+
+impl SettingsState {
+    /// Reads and applies the settings before anything is drawn.
+    pub(super) fn load(services: &Services, cx: &mut App) -> Self {
+        let choices = services.workspace.choices.as_ref();
+        let (theme, theme_replaced) = ThemeSettings::load(choices);
+        let (language, language_replaced) = LanguageSetting::load(choices);
+        let (board, board_replaced) = BoardDisplay::load(choices);
+        let (sound, sound_replaced) = PlaySound::load(choices);
+        let (_, network_replaced) = NetworkPermission::load(choices);
+        let (_, folder_replaced) = kingfisher_app::browse_files::load_root(choices);
+        language.apply(cx);
+        show_theme(theme, cx);
+        board.apply(cx);
+        let names: [(bool, SettingName); 6] = [
+            (theme_replaced, |language| {
+                tr!(language, "store.name.appearance")
+            }),
+            (language_replaced, |language| {
+                tr!(language, "store.name.language")
+            }),
+            (board_replaced, |language| tr!(language, "store.name.board")),
+            (sound_replaced, |language| tr!(language, "store.name.sound")),
+            (network_replaced, |language| {
+                tr!(language, "store.name.network")
+            }),
+            (folder_replaced, |language| {
+                tr!(language, "store.name.files")
+            }),
+        ];
+        let replaced = names.into_iter().filter(|(replaced, _)| *replaced);
+        Self {
+            view: cx.new(ShowSettingsView::new),
+            theme,
+            language,
+            board,
+            sound,
+            replaced: replaced.map(|(_, name)| name).collect(),
+        }
+    }
+
+    /// Turns light or dark together with the system.
+    pub(super) fn follow_system(&self, cx: &mut App) {
+        show_theme(self.theme, cx);
+        cx.refresh_windows();
+    }
+}
+
+fn defer_change(weak: WeakEntity<Workspace>, change: SettingChange, cx: &mut App) {
+    defer_update(cx, weak, move |workspace, cx| {
+        workspace.change_setting(change, cx);
+    });
+}
+
+fn show_theme(theme: ThemeSettings, cx: &mut App) {
+    let dark = matches!(
+        cx.window_appearance(),
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    );
+    apply_theme(cx, theme, dark);
+}
+
+impl Workspace {
+    pub(super) fn wire_settings_view(&mut self, cx: &mut Context<Self>) {
+        let weak = cx.weak_entity();
+        self.settings.view.update(cx, |view, _| {
+            view.set_change_handler(move |change, cx| defer_change(weak.clone(), change, cx));
+        });
+    }
+
+    pub(super) fn report_replaced_settings(&mut self, cx: &mut Context<Self>) {
+        let language = Language::current(cx);
+        for name in std::mem::take(&mut self.settings.replaced) {
+            self.emit_problem(store_reset_problem(language, name(language)), cx);
+        }
+    }
+
+    /// Shows the current values when the Settings page is visible.
+    pub(super) fn sync_settings_page(&mut self, cx: &mut Context<Self>) {
+        if self.pages.page() != Page::Settings {
+            return;
+        }
+        let language = Language::current(cx);
+        let values = SettingValues {
+            theme: self.settings.theme,
+            language: self.settings.language,
+            board: self.settings.board,
+            folder: self.files.root(),
+            auto_save: self.saving.auto_save_setting,
+            network: self.services.engines.permission.enabled(),
+            sound: self.settings.sound.settings(),
+            window_keys: window_shortcuts(language, cx.platform_info().is_mac()),
+        };
+        let sections = collect_sections(&values, cx);
+        self.settings
+            .view
+            .update(cx, |view, cx| view.show(sections, cx));
+    }
+
+    fn change_setting(&mut self, change: SettingChange, cx: &mut Context<Self>) {
+        match change {
+            SettingChange::Theme(change) => {
+                let theme = self.settings.theme.changed(change);
+                self.settings.theme = theme;
+                show_theme(theme, cx);
+                self.save_setting_in_order(THEME_KEY, move |store| theme.save(store), cx);
+            }
+            SettingChange::Language(language) => {
+                self.settings.language = language;
+                language.apply(cx);
+                self.save_setting_in_order(LANGUAGE_KEY, move |store| language.save(store), cx);
+            }
+            SettingChange::Board(change) => {
+                let board = self.settings.board.changed(change);
+                self.settings.board = board;
+                board.apply(cx);
+                self.save_setting_in_order(BOARD_KEY, move |store| board.save(store), cx);
+            }
+            SettingChange::Folder(FolderChange::Choose) => self.choose_files_folder(cx),
+            SettingChange::Folder(FolderChange::Reset) => self.reset_files_folder(cx),
+            SettingChange::AutoSave(setting) => self.set_auto_save(setting.enabled, cx),
+            SettingChange::Network(allowed) => self.set_network_allowed(allowed, cx),
+            SettingChange::Sound(change) => self.change_sound(change, cx),
+        }
+        self.sync_settings_page(cx);
+        cx.refresh_windows();
+    }
+
+    fn change_sound(&mut self, change: SoundChange, cx: &mut Context<Self>) {
+        let sound = &mut self.settings.sound;
+        match change {
+            SoundChange::Enabled(enabled) => sound.set_enabled(enabled),
+            SoundChange::Volume(volume) => sound.set_volume(volume),
+            SoundChange::Collection(collection) => sound.set_collection(collection),
+            SoundChange::Test => {
+                sound.play_test(self.services.sound.as_ref());
+                return;
+            }
+            SoundChange::Reset => *sound = PlaySound::new(SoundSettings::default()),
+        }
+        let settings = sound.settings().clone();
+        self.save_setting_in_order(SOUND_KEY, move |store| settings.save(store), cx);
+    }
+
+    /// Plays a sound a view reported, as the settings say.
+    pub(super) fn play_sound(&self, choice: SoundChoice) {
+        let player = Arc::clone(&self.services.sound);
+        self.settings.sound.play(player.as_ref(), choice);
+    }
+}

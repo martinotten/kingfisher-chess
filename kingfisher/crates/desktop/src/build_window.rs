@@ -33,6 +33,7 @@ use kingfisher_files::save_game::FileSavePort;
 use kingfisher_files::solve_puzzles::PuzzleSessionFiles;
 use kingfisher_network::allow_network::HttpClient;
 use kingfisher_network::install_engine::EngineClient;
+use kingfisher_sound::play_sound::SoundOutput;
 use kingfisher_ui::open_window::{
     AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
     PlayPorts, PuzzlePorts, Services, StartupProblem, WorkspacePorts,
@@ -91,13 +92,10 @@ fn build_services_with_downloads(
             data_dir,
         },
         analysis: AnalysisPorts {
-            start: Arc::new(LocalAnalysis::new(runtime.clone(), Arc::clone(&launcher))),
+            start: Arc::new(LocalAnalysis::new(runtime.clone(), launcher.clone())),
         },
         engines: EnginePorts {
-            probe: Arc::new(LocalEngineProbe::new(
-                runtime.clone(),
-                Arc::clone(&launcher),
-            )),
+            probe: Arc::new(LocalEngineProbe::new(runtime.clone(), launcher.clone())),
             downloads,
             permission,
             target: EngineTarget::current(),
@@ -116,6 +114,7 @@ fn build_services_with_downloads(
             launch,
             startup_problems: problems,
         },
+        sound: Arc::new(SoundOutput::new()),
     }
 }
 

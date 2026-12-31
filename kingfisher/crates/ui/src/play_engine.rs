@@ -21,6 +21,7 @@ mod render_setup_sections_book;
 mod render_side_form;
 mod render_side_labels;
 mod render_starting;
+mod report_sounds;
 mod resolve_actions;
 mod schedule_clock;
 mod sync_board;
@@ -58,6 +59,11 @@ pub use self::build_commands::{
     command_key as play_command_key, command_name as play_command_name,
 };
 pub use self::connect_play::{PlayAccess, PlayAction, PlayEvent};
+
+/// The play command table without a tab, used by the shortcut overview.
+pub(crate) fn shortcut_commands(language: Language) -> Vec<PlayCommand> {
+    build_commands(None, language)
+}
 
 type PlayEventHandler = Rc<dyn Fn(PlayEvent, &mut App)>;
 
@@ -193,6 +199,7 @@ impl PlayEngineView {
 
     pub(super) fn install_snapshot(&mut self, next: &PlaySnapshot, cx: &mut Context<Self>) {
         let entering = self.is_new_game(next);
+        let sound_events = report_sounds::sound_events(self.snapshot.as_ref(), next);
         self.snapshot = Some(next.clone());
         match &next.screen {
             PlayScreen::Setup(setup) => self.install_setup(&setup.form, cx),
@@ -219,6 +226,9 @@ impl PlayEngineView {
                 self.sync_board(cx);
                 self.reschedule_clock(next.session, game, cx);
             }
+        }
+        for event in sound_events {
+            self.emit_event(event, cx);
         }
         cx.notify();
     }

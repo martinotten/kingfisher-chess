@@ -2,7 +2,7 @@
 
 use super::SoundChoice;
 use super::port::{PlayRequest, SoundPlayer};
-use super::store_settings::SoundSettings;
+use super::store_settings::{SoundCollection, SoundSettings, Volume};
 use crate::remember_choice::{ChoiceStore, StoreError};
 
 /// Owns sound settings and plays decided sounds when sound is enabled.
@@ -39,8 +39,13 @@ impl PlaySound {
     }
 
     /// Sets and clamps the volume.
-    pub fn set_volume(&mut self, volume: f32) {
+    pub fn set_volume(&mut self, volume: Volume) {
         self.settings.set_volume(volume);
+    }
+
+    /// Selects a bundled collection.
+    pub fn set_collection(&mut self, collection: SoundCollection) {
+        self.settings.set_collection(collection);
     }
 
     /// Plays a decided sound unless sound is turned off.
@@ -75,5 +80,15 @@ impl PlaySound {
     /// Plays the low clock warning sound.
     pub fn play_low_clock(&self, player: &dyn SoundPlayer) -> bool {
         self.play(player, SoundChoice::low_clock())
+    }
+
+    /// Plays one preview move for the test button, even while sound is off.
+    pub fn play_test(&self, player: &dyn SoundPlayer) {
+        player.play(PlayRequest {
+            collection: self.settings.collection,
+            sound: super::Sound::Move,
+            fallback: super::Sound::Move,
+            volume: self.settings.volume,
+        });
     }
 }

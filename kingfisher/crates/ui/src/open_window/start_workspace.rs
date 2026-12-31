@@ -11,6 +11,7 @@ use kingfisher_app::remember_window::WindowPlacement;
 use kingfisher_app::restore_session::WriteSession;
 
 use super::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
+use super::change_settings::SettingsState;
 use super::{JobFailure, Services, Workspace};
 use crate::arrange_tabs::{TabBarItem, TabBarState, TabBarView, TabEvent};
 use crate::browse_files::BrowseFilesEvent;
@@ -62,6 +63,7 @@ fn defer_install_event(weak: WeakEntity<Workspace>, event: InstallEngineEvent, c
 impl Workspace {
     pub(super) fn new(cx: &mut Context<Self>, services: Services) -> Self {
         let focus_handle = cx.focus_handle();
+        let settings = SettingsState::load(&services, cx);
         let start_page = cx.new(StartPageView::new);
         let tab_bar = cx.new(TabBarView::new);
         let decision_dialog = cx.new(DecisionDialogView::new);
@@ -85,6 +87,7 @@ impl Workspace {
             browse_view,
             databases,
             install_view,
+            settings,
             pages: kingfisher_app::arrange_tabs::Pages::new(),
             files,
             install_flow: InstallEngineFlow::new(InstalledEngines::default()),
@@ -103,9 +106,7 @@ impl Workspace {
             session: WriteSession::new(),
             window_handle: None,
             window_placement: None,
-            _window_bounds_subscription: None,
-            _window_activation_subscription: None,
-            _focus_lost_subscription: None,
+            _subscriptions: Vec::new(),
             problems: std::collections::VecDeque::new(),
             timer_task: Task::ready(()),
         };
@@ -118,12 +119,14 @@ impl Workspace {
         let startup_problems = self.services.workspace.startup_problems.clone();
         self.wire_views(cx);
         self.report_launch_messages(&launch_errors, &startup_problems, cx);
+        self.report_replaced_settings(cx);
         self.sync_tabs(cx);
         self.sync_start_page(cx);
         self.start_restore(cx);
     }
 
     fn wire_views(&mut self, cx: &mut Context<Self>) {
+        self.wire_settings_view(cx);
         let weak = cx.weak_entity();
         self.start_page.update(cx, |view, cx| {
             let weak = weak.clone();
@@ -180,18 +183,19 @@ impl Workspace {
         let placement = super::resolve_window::capture(window);
         self.window_placement = Some(placement);
         self.persist_window_placement(placement, cx);
-        self._window_bounds_subscription =
-            Some(cx.observe_window_bounds(window, |workspace, window, cx| {
-                workspace.window_bounds_changed(window, cx)
-            }));
-        self._window_activation_subscription = Some(
-            cx.observe_window_activation(window, |workspace, window, cx| {
-                workspace.window_activation_changed(window, cx)
+        self._subscriptions = vec![
+            cx.observe_window_bounds(window, |workspace, window, cx| {
+                workspace.window_bounds_changed(window, cx);
             }),
-        );
-        // A closed dialog takes the focused control with it.
-        self._focus_lost_subscription =
-            Some(cx.on_focus_lost(window, |workspace, _, cx| workspace.focus_active(cx)));
+            cx.observe_window_activation(window, |workspace, window, cx| {
+                workspace.window_activation_changed(window, cx);
+            }),
+            cx.observe_window_appearance(window, |workspace, _, cx| {
+                workspace.settings.follow_system(cx);
+            }),
+            // A closed dialog takes the focused control with it.
+            cx.on_focus_lost(window, |workspace, _, cx| workspace.focus_active(cx)),
+        ];
         let root = self.files.root().to_path_buf();
         self.browse_view
             .update(cx, |view, cx| view.set_root(root, cx));

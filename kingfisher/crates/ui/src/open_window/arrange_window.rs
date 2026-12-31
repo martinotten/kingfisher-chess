@@ -8,6 +8,7 @@ use kingfisher_app::analyse_position::PositionPath;
 use kingfisher_app::arrange_tabs::{TabContent, TabId};
 use kingfisher_app::edit_game::{EditedGame, GameOrigin};
 use kingfisher_app::locate_game::OpenedGame;
+use kingfisher_app::play_sound::SoundChoice;
 use kingfisher_app::restore_session::{apply_activation, apply_check, take_activation, take_check};
 use shakmaty::{EnPassantMode, fen::Fen};
 
@@ -213,6 +214,7 @@ impl Workspace {
                     self.refresh_analysis_at_active(cx);
                 }
             }
+            EditGameEvent::MovePlayed { san } => self.play_sound(SoundChoice::for_move(&san)),
             EditGameEvent::PlayFromHere => self.play_from_game(tab_id, cx),
             EditGameEvent::SetUpPosition => self.set_up_in_game(tab_id, cx),
         }
@@ -266,6 +268,8 @@ impl Workspace {
             self.databases.focus(cx)
         } else if self.pages.page() == super::Page::Engines {
             self.install_view.read(cx).focus_handle(cx)
+        } else if self.pages.page() == super::Page::Settings {
+            self.settings.view.read(cx).focus_handle(cx)
         } else if let Some(setup) = self.active_setup() {
             setup.read(cx).focus_handle(cx)
         } else if let Some(activity) = self.tabs.active().and_then(|id| self.activities.get(&id)) {

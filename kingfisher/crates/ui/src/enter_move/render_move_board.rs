@@ -10,7 +10,7 @@ use super::render_enter_move::EnterMoveView;
 use super::render_move_panels::{render_entry, status_description};
 use super::resolve_intent::{MoveInput, ShapePreview};
 use crate::apply_theme::{Button, ButtonKind, Theme};
-use crate::draw_board::{Arrow, Board, BoardGeometry, Circle, GhostPiece};
+use crate::draw_board::{Arrow, Board, BoardDisplay, BoardGeometry, Circle, GhostPiece};
 use crate::translate_text::{Language, tr};
 
 impl EnterMoveView {
@@ -58,21 +58,31 @@ impl EnterMoveView {
         (circles, arrows)
     }
 
-    fn board_element(&self, language: Language) -> Board {
+    fn board_element(&self, language: Language, display: BoardDisplay) -> Board {
         let position = self.machine.position();
+        let destinations = if display.legal_moves {
+            self.machine.destinations()
+        } else {
+            Vec::new()
+        };
         let mut board = Board::from_position(format!("{}-board", self.prefix), position)
             .side(self.side)
             .orientation(self.machine.orientation())
             .coordinates(self.coordinates)
             .selected(self.machine.selected())
-            .destinations(self.machine.destinations());
+            .destinations(destinations);
         if self.machine.cursor_mode() {
             board = board.cursor(Some(self.machine.cursor()));
         }
-        if let Some((from, to)) = self.last_move {
+        if let Some((from, to)) = self.last_move
+            && display.last_move
+        {
             board = board.last_move(from, to);
         }
-        let (circles, arrows) = self.shape_lists();
+        let (circles, mut arrows) = self.shape_lists();
+        if !display.arrows {
+            arrows.clear();
+        }
         board = board.circles(circles).arrows(arrows);
         if let Some(origin) = self.machine.drag_origin() {
             board = board
@@ -130,8 +140,9 @@ impl EnterMoveView {
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
+        let display = BoardDisplay::current(cx);
         let geometry = self.geometry();
-        let board = self.board_element(language).build_element(cx);
+        let board = self.board_element(language, display).build_element(cx);
         let probe = self.bounds_probe();
         let listener = self.global_move_listener(cx);
         let focus = self.focus_outline(self.focus_handle.is_focused(window), theme);

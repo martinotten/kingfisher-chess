@@ -6,6 +6,7 @@
 )]
 
 mod arrange_questions;
+mod change_settings;
 mod close_activities;
 mod move_focus;
 mod play_games;
@@ -45,6 +46,7 @@ use kingfisher_app::install_engine::{
 };
 use kingfisher_app::locate_game::FileStamp;
 use kingfisher_app::open_game::{FileBytes, GameFileReader, OpenGameError};
+use kingfisher_app::play_sound::port::{PlayRequest, SoundPlayer};
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore, StoreError};
 use kingfisher_app::restore_session::{
     FileMeta, QuarantineReason, RestoreSessionError, SessionFilePort,
@@ -1053,6 +1055,17 @@ impl Clock {
     }
 }
 
+#[derive(Default)]
+struct RecordingSound {
+    requests: Mutex<Vec<PlayRequest>>,
+}
+
+impl SoundPlayer for RecordingSound {
+    fn play(&self, request: PlayRequest) {
+        lock(&self.requests).push(request);
+    }
+}
+
 struct Harness {
     fs: Arc<MemoryFs>,
     jobs: Arc<QueueJobs>,
@@ -1065,6 +1078,7 @@ struct Harness {
     play: Arc<FakePlay>,
     puzzles: Arc<FakePuzzles>,
     permission: Arc<NetworkPermission>,
+    sound: Arc<RecordingSound>,
     choices: Arc<MemoryStore>,
     databases: Arc<store_databases::FakeDatabases>,
     clock: Clock,
@@ -1095,6 +1109,7 @@ impl Harness {
             play: FakePlay::new(),
             puzzles: Arc::new(FakePuzzles::default()),
             permission: Arc::new(NetworkPermission::new(true)),
+            sound: Arc::new(RecordingSound::default()),
             choices: Arc::new(MemoryStore::new()),
             databases: Arc::new(store_databases::FakeDatabases::default()),
             clock: Clock::new(),
@@ -1124,6 +1139,7 @@ impl Harness {
             play: FakePlay::new(),
             puzzles: Arc::clone(&self.puzzles),
             permission: Arc::new(NetworkPermission::new(true)),
+            sound: Arc::new(RecordingSound::default()),
             choices: Arc::clone(&self.choices),
             databases: Arc::clone(&self.databases),
             clock: Clock::new(),
@@ -1200,6 +1216,7 @@ impl Harness {
                 launch,
                 startup_problems: Vec::new(),
             },
+            sound: Arc::clone(&self.sound) as Arc<dyn SoundPlayer>,
         }
     }
 }

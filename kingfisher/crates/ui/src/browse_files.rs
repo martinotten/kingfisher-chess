@@ -1,6 +1,7 @@
 //! The Files page: folder tree, search, kind filter and file operations.
 
 mod arrange_state;
+mod describe_folder;
 mod press_keys;
 mod render;
 mod render_rows;
@@ -10,6 +11,7 @@ mod tests;
 
 pub use arrange_state::BrowseFilesEvent;
 pub(crate) use arrange_state::{FilesDialog, VisibleRow};
+pub use describe_folder::{FolderChange, rows as folder_rows};
 
 use std::path::PathBuf;
 use std::rc::Rc;
