@@ -6,7 +6,7 @@ use shakmaty::Color;
 
 use super::PlayEngineView;
 use super::build_commands::{CommandId, command_slug};
-use super::compute_layout::{BoardLayout, NARROW_PANEL_WIDTH};
+use super::compute_layout::BoardLayout;
 use super::translate_errors::{engine_failure_text, play_error_problem};
 use super::translate_results::{draw_reason_text, result_outcome_text, result_reason_text};
 use crate::apply_theme::{Button, ButtonKind, Theme};
@@ -39,7 +39,7 @@ impl PlayEngineView {
         panel = if layout.stacked {
             panel.flex_none().w_full().min_w(px(0.0))
         } else if layout.narrow {
-            panel.w(px(NARROW_PANEL_WIDTH)).flex_none().h_full()
+            panel.flex_1().min_w(px(0.0)).h_full()
         } else {
             panel.flex_1().min_w(px(320.0)).h_full()
         };

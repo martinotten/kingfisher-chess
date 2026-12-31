@@ -75,13 +75,13 @@ impl PlayEngineView {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return div().id("play-move-missing").into_any_element();
         };
-        let PlayScreen::Game(game) = &snapshot.screen else {
+        let PlayScreen::Game(_) = &snapshot.screen else {
             return div().id("play-move-missing").into_any_element();
         };
         let Some(row) = self.move_rows.get(index) else {
             return div().id("play-move-missing").into_any_element();
         };
-        let current = index + 1 == self.move_rows.len() && !game.moves.is_empty();
+        let current = index + 1 == self.move_rows.len();
         move_row(row, index, current, MoveStyle { theme, language })
     }
 }

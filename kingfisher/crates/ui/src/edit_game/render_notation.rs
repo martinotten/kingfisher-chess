@@ -2,6 +2,7 @@
 
 use gpui::{App, Context, Div, Stateful, div, list, prelude::*, px};
 
+use super::render_opening::render_opening;
 use super::{CommandId, EditGameView};
 use crate::apply_theme::{Button, ButtonKind, Theme, panel_header};
 use crate::report_problem::{Notice, render_notice};
@@ -88,6 +89,12 @@ impl EditGameView {
             .w_full()
             .min_w_0()
             .child(panel_header(cx, "edit-notation-title", title))
+            .child(render_opening(
+                theme,
+                self.snapshot.as_ref().and_then(|snapshot| snapshot.opening),
+                self.opening_hovered,
+                cx,
+            ))
             .child(toolbar)
     }
 

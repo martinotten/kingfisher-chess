@@ -642,6 +642,8 @@
   "play.setup.start.book": "From opening book",
   "play.setup.start.fen_label": "FEN",
   "play.setup.start.fen_placeholder": "Position in FEN",
+  "play.setup.start.opening_label": "Opening",
+  "play.setup.start.opening_placeholder": "Search openings",
   "play.setup.start.book_hint": "The book supplies the starting line.",
   "play.setup.book": "Opening book",
   "play.setup.book.enable": "Use an opening book",

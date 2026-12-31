@@ -1,6 +1,7 @@
 //! One play tab: setup form, start job, running game, rematch and close.
 
 use kingfisher_domain::edit_tree::Revision;
+use kingfisher_domain::game_tree::GameTree;
 
 use super::collect_events::GameEvents;
 use super::describe_form::{SetupEdit, SetupForm};
@@ -45,23 +46,27 @@ pub struct PlayTab {
 }
 
 impl PlayTab {
-    /// Creates a tab from remembered settings and installed engines.
-    pub fn new(settings: PlaySettings, engines: Vec<EngineChoice>) -> Self {
-        let mut form = SetupForm::from_settings(&settings);
-        if settings == PlaySettings::default() {
-            form = form.with_installed_opponent(&engines);
-        }
+    fn from_form(form: SetupForm, remembered: PlaySettings, engines: Vec<EngineChoice>) -> Self {
         Self {
             session_counter: 0,
             session: PlaySessionId::new(0),
             active_start: None,
             start_cancel: None,
             form,
-            remembered: settings,
+            remembered,
             engines,
             flipped: false,
             stage: Stage::Setup { failure: None },
         }
+    }
+
+    /// Creates a tab from remembered settings and installed engines.
+    pub fn new(settings: PlaySettings, engines: Vec<EngineChoice>) -> Self {
+        let mut form = SetupForm::from_settings(&settings);
+        if settings == PlaySettings::default() {
+            form = form.with_installed_opponent(&engines);
+        }
+        Self::from_form(form, settings, engines)
     }
 
     /// Loads remembered settings from `store` and uses the first installed
@@ -73,18 +78,7 @@ impl PlayTab {
             form = form.with_installed_opponent(&engines);
         }
         let remembered = form.settings().unwrap_or(loaded.settings);
-        let tab = Self {
-            session_counter: 0,
-            session: PlaySessionId::new(0),
-            active_start: None,
-            start_cancel: None,
-            form,
-            remembered,
-            engines,
-            flipped: false,
-            stage: Stage::Setup { failure: None },
-        };
-        (tab, loaded.replaced)
+        (Self::from_form(form, remembered, engines), loaded.replaced)
     }
 
     /// Replaces the installed engines shown in the setup form.
@@ -95,6 +89,24 @@ impl PlayTab {
     /// The last saved remembered settings.
     pub fn remembered_settings(&self) -> &PlaySettings {
         &self.remembered
+    }
+
+    /// Whether closing the tab or quitting must ask before dropping a running game.
+    pub fn closing_needs_question(&self) -> bool {
+        matches!(
+            &self.stage,
+            Stage::Game { game, .. } if !matches!(game.state(), GameState::Over(_))
+        )
+    }
+
+    /// The finished game tree the window can hand over, if the game is over.
+    pub fn hand_over_tree(&self) -> Option<GameTree> {
+        match &self.stage {
+            Stage::Game { game, .. } if matches!(game.state(), GameState::Over(_)) => {
+                Some(game.tree())
+            }
+            _ => None,
+        }
     }
 
     /// Describes the tab for the view at `now`.
@@ -189,7 +201,8 @@ impl PlayTab {
         if let Some(cancel) = self.start_cancel.take() {
             cancel.cancel();
         }
-        if self.active_start.take().is_some() && matches!(self.stage, Stage::Starting) {
+        if matches!(self.stage, Stage::Starting) {
+            self.active_start = None;
             self.stage = Stage::Setup { failure: None };
             effects.cancel_start = true;
         }
@@ -212,6 +225,7 @@ impl PlayTab {
         let session = self.next_session();
         let old = std::mem::replace(&mut self.stage, Stage::Starting);
         if let Stage::Game { game, .. } = old {
+            effects.hand_over = Some(game.tree());
             effects.close_game = Some(*game);
         }
         let cancel = Cancel::new();
@@ -321,10 +335,7 @@ impl PlayTab {
         if !current {
             return PlayFinished {
                 accepted: false,
-                close: match result {
-                    Ok(started) => Some(started.game),
-                    Err(_) => None,
-                },
+                close: result.ok().map(|started| started.game),
             };
         }
         self.active_start = None;
@@ -344,15 +355,11 @@ impl PlayTab {
                     close: None,
                 }
             }
-            Err(PlayError::StartCancelled) => {
-                self.stage = Stage::Setup { failure: None };
-                PlayFinished {
-                    accepted: false,
-                    close: None,
-                }
-            }
             Err(error) => {
-                let failure = start_failure(error, &self.form);
+                let failure = match error {
+                    PlayError::StartCancelled => None,
+                    error => start_failure(error, &self.form),
+                };
                 self.stage = Stage::Setup { failure };
                 PlayFinished {
                     accepted: false,
