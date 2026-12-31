@@ -66,7 +66,7 @@ fn render_choice(
 ) -> Stateful<Div> {
     let change = choice.change;
     let kind = if choice.selected {
-        ButtonKind::Primary
+        ButtonKind::Chosen
     } else {
         ButtonKind::Secondary
     };

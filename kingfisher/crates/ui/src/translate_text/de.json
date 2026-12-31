@@ -171,6 +171,7 @@
   "tabs.empty": "Kein Tab geöffnet",
   "tabs.empty_hint": "Öffne eine Datei oder beginne eine neue Partie.",
   "start.title": "Kingfisher",
+  "start.board_hint": "Zieh eine Figur und beginne eine Partie.",
   "start.new_game": "Neue Partie",
   "start.open_file": "Datei öffnen…",
   "start.auto_save": "Änderungen automatisch speichern",

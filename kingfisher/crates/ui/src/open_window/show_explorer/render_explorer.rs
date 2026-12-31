@@ -82,7 +82,7 @@ impl ExplorerPanel {
         let source = |id, label, source: Option<OnlineSource>| {
             let chosen = self.source == source;
             let kind = if chosen {
-                ButtonKind::Primary
+                ButtonKind::Chosen
             } else {
                 ButtonKind::Secondary
             };

@@ -93,7 +93,7 @@ impl SummarizePlayerView {
         let buttons = choices.map(|speed| {
             let chosen = state.speed() == speed;
             let kind = if chosen {
-                ButtonKind::Primary
+                ButtonKind::Chosen
             } else {
                 ButtonKind::Quiet
             };

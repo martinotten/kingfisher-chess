@@ -140,7 +140,7 @@ impl SetupPositionView {
         ] {
             let active = snapshot.position.turn() == color;
             let kind = if active {
-                ButtonKind::Primary
+                ButtonKind::Chosen
             } else {
                 ButtonKind::Secondary
             };
@@ -177,7 +177,7 @@ impl SetupPositionView {
         for slot in snapshot.castling {
             let id = castling_id(slot.color, slot.side);
             let kind = if slot.enabled {
-                ButtonKind::Primary
+                ButtonKind::Chosen
             } else {
                 ButtonKind::Secondary
             };

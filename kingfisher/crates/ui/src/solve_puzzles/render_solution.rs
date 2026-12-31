@@ -72,7 +72,7 @@ pub(super) fn solution_element(
                 .id(debug_id.clone())
                 .debug_selector(move || debug_id)
                 .text_color(if token.played {
-                    theme.palette.accent
+                    theme.palette.accent_foreground
                 } else {
                     theme.palette.muted_text
                 })

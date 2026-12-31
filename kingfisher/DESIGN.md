@@ -413,3 +413,21 @@ The window has three places for a flow, and each flow has exactly one of them:
 | `paste_game` | dialog for PGN text, a FEN or a link, with the reason if nothing can be opened | open the text; cancel |
 | `check_update` | a row on the settings page: the running version and a newer one, asked for only on request | open the release page |
 | `connect_account` | accounts, ratings, sign-in, download with progress | open the browser; load games into the database of the account; show them |
+
+## Look
+
+Kingfisher looks like the bird over the water. The rules behind the tokens in
+`ui::apply_theme`:
+
+- **Orange means "you are here".** `palette.current` marks the move the board shows, in the
+  move list and in the review chart. Nothing else is orange.
+- **One filled button per surface.** `ButtonKind::Primary` is the main action. The chosen one
+  of several options is `ButtonKind::Chosen`, which is only tinted.
+- **Blue text uses `accent_foreground`.** `accent` is a ground for light text and too dark as
+  text in the dark theme.
+- **The board and the moves come first.** Actions on a game are one row of icons below the
+  moves; every icon names itself and its key in a hint.
+- **Focus rings belong to the keyboard** (`focus_visible`), pressing answers at once
+  (`active`), and controls never move because another one appears.
+- **Bars wrap, names are cut, numbers are not.** Paths are cut at their start, because they
+  differ at their end.

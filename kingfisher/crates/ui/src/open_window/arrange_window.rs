@@ -3,12 +3,12 @@
 use gpui::{App, Context, FocusHandle, Focusable};
 use kingfisher_app::analyse_position::PositionPath;
 use kingfisher_app::arrange_tabs::{Page, TabContent, TabId};
-use kingfisher_app::edit_game::{EditedGame, GameOrigin};
+use kingfisher_app::edit_game::{EditedGame, GameOrigin, PlayChoice};
 use kingfisher_app::locate_game::OpenedGame;
 use kingfisher_app::open_game::Neighbour;
 use kingfisher_app::play_sound::SoundChoice;
 use kingfisher_app::restore_session::{apply_activation, apply_check, take_activation, take_check};
-use shakmaty::{EnPassantMode, fen::Fen};
+use shakmaty::{EnPassantMode, Move, fen::Fen};
 
 use super::describe_tab::{ActiveKind, active_kind};
 use super::navigate_window::position_path_of;
@@ -26,6 +26,14 @@ impl Workspace {
             ws.refresh_active_view(cx);
             ws.focus_active(cx);
         });
+    }
+
+    /// A new game that begins with a move made on the start page.
+    pub(super) fn begin_game_with(&mut self, played: Move, cx: &mut Context<Self>) {
+        let mut game = EditedGame::new();
+        if game.play_move(played, PlayChoice::NewVariation).is_ok() {
+            self.open_game_tab(game, cx);
+        }
     }
 
     pub(super) fn new_tab(&mut self, cx: &mut Context<Self>) {

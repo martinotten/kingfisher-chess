@@ -161,7 +161,7 @@ impl ReviewGameView {
         for kind in LimitKind::ALL {
             let selected = kind.matches(state.settings.limit);
             let button_kind = if selected {
-                ButtonKind::Primary
+                ButtonKind::Chosen
             } else {
                 ButtonKind::Secondary
             };

@@ -202,7 +202,7 @@ fn status_lines(
                 .id("solve-opponent-moving")
                 .debug_selector(|| "solve-opponent-moving".to_owned())
                 .text_size(px(theme.text.sm))
-                .text_color(theme.palette.accent)
+                .text_color(theme.palette.accent_foreground)
                 .child(tr!(language, "solve.opponent_moving"))
                 .into_any_element(),
         );
@@ -284,7 +284,7 @@ fn result_colour(board: &PuzzleBoardSnapshot, theme: Theme) -> gpui::Rgba {
             PuzzleVerdict::Solved
             | PuzzleVerdict::SolvedWithHelp
             | PuzzleVerdict::SolvedAfterFailure,
-        ) => theme.palette.accent,
+        ) => theme.palette.success,
         Some(PuzzleVerdict::WrongMove | PuzzleVerdict::TryAgain | PuzzleVerdict::SolutionShown) => {
             theme.palette.danger
         }

@@ -45,7 +45,7 @@ pub(super) fn tab_mark(
             tr!(language, "tabs.unsaved_mark"),
             tr!(language, "tabs.mark.unsaved"),
             tr!(language, "tabs.mark.unsaved.tooltip"),
-            theme.palette.accent,
+            theme.palette.accent_foreground,
         )
     } else {
         return None;

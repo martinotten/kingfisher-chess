@@ -53,7 +53,7 @@ fn combo_choice(
         id,
         choice.to_owned(),
         if active {
-            ButtonKind::Primary
+            ButtonKind::Chosen
         } else {
             ButtonKind::Secondary
         },

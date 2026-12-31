@@ -138,7 +138,7 @@ impl EditGameView {
         let choices = OUTCOMES.map(|(outcome, slug)| {
             let chosen = current == Some(outcome);
             let kind = if chosen {
-                ButtonKind::Primary
+                ButtonKind::Chosen
             } else {
                 ButtonKind::Secondary
             };

@@ -180,7 +180,7 @@ fn prepaint_marks(
             layout,
             text,
             selection,
-            (line_height, theme.palette.selection.opacity(0.35)),
+            (line_height, theme.palette.accent.opacity(0.35)),
         )
     };
     (cursor, rects)

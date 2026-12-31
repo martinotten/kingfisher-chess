@@ -92,7 +92,7 @@ pub(super) fn paint_curve(
         line.line_to(point);
     }
     if let Ok(path) = line.build() {
-        window.paint_path(path, theme.palette.accent);
+        window.paint_path(path, theme.palette.accent_foreground);
     }
 }
 

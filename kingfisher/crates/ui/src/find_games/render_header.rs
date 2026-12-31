@@ -40,7 +40,7 @@ impl FindGamesView {
                 id,
                 label,
                 if selected {
-                    ButtonKind::Primary
+                    ButtonKind::Chosen
                 } else {
                     ButtonKind::Quiet
                 },

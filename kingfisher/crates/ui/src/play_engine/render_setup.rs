@@ -53,7 +53,7 @@ pub(super) fn edit_choice(
     edit: SetupEdit,
 ) -> Stateful<Div> {
     let kind = if choice.selected {
-        ButtonKind::Primary
+        ButtonKind::Chosen
     } else {
         ButtonKind::Secondary
     };

@@ -205,7 +205,7 @@ fn color_controls(
     for color in [Color::White, Color::Black] {
         let selected = current == color;
         let kind = if selected {
-            ButtonKind::Primary
+            ButtonKind::Chosen
         } else {
             ButtonKind::Secondary
         };
@@ -246,7 +246,7 @@ fn mode_controls(
     for mode in [SessionMode::SinglePositions, SessionMode::WholeLines] {
         let selected = current == mode;
         let kind = if selected {
-            ButtonKind::Primary
+            ButtonKind::Chosen
         } else {
             ButtonKind::Secondary
         };

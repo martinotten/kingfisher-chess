@@ -4,10 +4,14 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, IntoElement, Render, Role, SharedString, Stateful, Window, div, prelude::*, px,
+    App, Context, Entity, IntoElement, Render, Role, SharedString, Stateful, WeakEntity, Window,
+    div, prelude::*, px,
 };
 
+use shakmaty::{Chess, Move};
+
 use crate::apply_theme::{Button, ButtonKind, Checkbox, Icon, ListRow, Theme};
+use crate::enter_move::{BoardState, EnterMoveView, Intent};
 use crate::translate_text::{Language, tr, tr_args};
 
 /// One recent file shown on the start page.
@@ -37,6 +41,8 @@ pub enum StartEvent {
     SolvePuzzles,
     /// Open the opening practice tab.
     PracticeOpenings,
+    /// Begin a new game with this move.
+    PlayMove(Move),
     /// Open an empty new game.
     NewGame,
     /// Set up a position and start a game from it.
@@ -110,8 +116,11 @@ static GAMES: [StartAction; 4] = [
     },
 ];
 
-/// The common width of everything on the page.
-const PAGE_WIDTH: f32 = 640.0;
+/// The common width of the ways to begin and the recent files.
+const PAGE_WIDTH: f32 = 520.0;
+
+/// The side of the board beside it. In a narrow window it moves below.
+const BOARD_SIDE: f32 = 416.0;
 
 type EventHandler = Rc<dyn Fn(StartEvent, &mut App)>;
 
@@ -119,14 +128,32 @@ type EventHandler = Rc<dyn Fn(StartEvent, &mut App)>;
 pub struct StartPageView {
     state: StartState,
     handler: Option<EventHandler>,
+    board: Entity<EnterMoveView>,
+}
+
+fn begin_with(page: &WeakEntity<StartPageView>, intent: &Intent, app: &mut App) {
+    let Intent::Move(played) = *intent else {
+        return;
+    };
+    drop(page.update(app, |view, cx| view.emit(StartEvent::PlayMove(played), cx)));
 }
 
 impl StartPageView {
     /// Creates an empty start page.
-    pub fn new(_cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let weak = cx.weak_entity();
+        let board = cx.new(|cx| {
+            let mut board = EnterMoveView::new(cx, &Chess::default())
+                .on_intent(move |intent, _, app| begin_with(&weak, intent, app));
+            let mut state = BoardState::new(&Chess::default());
+            state.side = BOARD_SIDE;
+            board.set_state(state, cx);
+            board
+        });
         Self {
             state: StartState::default(),
             handler: None,
+            board,
         }
     }
 
@@ -222,26 +249,29 @@ impl StartPageView {
             .on_click(cx.listener(|view, _, _, cx| view.emit(action.event.clone(), cx)))
     }
 
+    /// Playing over the whole width, everything else in two columns: names of any
+    /// length keep the same order.
     fn render_actions(language: Language, cx: &Context<Self>) -> Stateful<gpui::Div> {
-        let activities = ACTIVITIES.iter().map(|(icon, action)| {
+        let mut activities = ACTIVITIES.iter().map(|(icon, action)| {
             let button = Self::action_button(action, language, cx).picture(*icon);
-            button.render(cx).h(px(48.0)).flex_grow(1.0)
+            button.render(cx).h(px(48.0)).w_full()
         });
         let games = GAMES.iter().map(|action| {
             Self::action_button(action, language, cx)
                 .render(cx)
-                .flex_grow(1.0)
+                .w_full()
         });
-        let row = || div().flex().flex_wrap().gap(px(8.0));
+        let play = activities.next();
+        let columns = || div().grid().grid_cols(2).gap(px(8.0));
         div()
             .id("start-actions")
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .w(px(PAGE_WIDTH))
-            .max_w_full()
-            .child(row().children(activities))
-            .child(row().children(games))
+            .w_full()
+            .children(play)
+            .child(columns().children(activities))
+            .child(columns().children(games))
     }
 
     fn render_settings(
@@ -275,32 +305,67 @@ impl StartPageView {
     }
 }
 
+impl StartPageView {
+    fn render_board(&self, language: Language, theme: Theme) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(theme.spacing.sm))
+            .child(self.board.clone())
+            .child(
+                div()
+                    .text_size(px(theme.text.sm))
+                    .text_color(theme.palette.muted_text)
+                    .child(tr!(language, "start.board_hint")),
+            )
+    }
+
+    fn render_choices(
+        &self,
+        language: Language,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let title = div()
+            .text_size(px(theme.text.display))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child(tr!(language, "start.title"));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing.lg))
+            .w(px(PAGE_WIDTH))
+            .max_w_full()
+            .child(title)
+            .child(Self::render_actions(language, cx))
+            .child(self.render_settings(language, theme, cx))
+    }
+}
+
 impl Render for StartPageView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let actions = Self::render_actions(language, cx);
-        let settings = self.render_settings(language, theme, cx);
+        let content = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_center()
+            .gap(px(theme.spacing.xl * 2.0))
+            .min_h_full()
+            .p(px(theme.spacing.xl))
+            .child(self.render_choices(language, theme, cx))
+            .child(self.render_board(language, theme));
         div()
             .id("start-page")
             .debug_selector(|| "start-page".to_owned())
             .role(Role::Group)
             .aria_label(tr!(language, "start.title"))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(theme.spacing.lg))
             .size_full()
-            .p(px(theme.spacing.xl))
+            .overflow_y_scroll()
             .bg(theme.palette.background)
-            .child(
-                div()
-                    .text_size(px(theme.text.xl))
-                    .text_color(theme.palette.text)
-                    .child(tr!(language, "start.title")),
-            )
-            .child(actions)
-            .child(settings)
+            .text_color(theme.palette.text)
+            .child(content)
     }
 }

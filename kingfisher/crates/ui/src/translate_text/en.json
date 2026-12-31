@@ -171,6 +171,7 @@
   "tabs.empty": "No tab open",
   "tabs.empty_hint": "Open a file or start a new game.",
   "start.title": "Kingfisher",
+  "start.board_hint": "Move a piece to begin a game.",
   "start.new_game": "New game",
   "start.open_file": "Open file…",
   "start.auto_save": "Save changes automatically",

@@ -214,7 +214,7 @@ impl BrowseFilesView {
             id,
             label,
             if active {
-                ButtonKind::Primary
+                ButtonKind::Chosen
             } else {
                 ButtonKind::Secondary
             },

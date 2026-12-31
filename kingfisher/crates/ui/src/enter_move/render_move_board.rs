@@ -193,7 +193,7 @@ impl EnterMoveView {
         let mut buttons = Vec::new();
         for role in &choice.options {
             let kind = if *role == choice.selected {
-                ButtonKind::Primary
+                ButtonKind::Chosen
             } else {
                 ButtonKind::Secondary
             };

@@ -97,7 +97,8 @@ fn text_scale_follows_the_base_font_size() {
             sm: 19.0,
             md: 20.0,
             lg: 22.0,
-            xl: 26.0
+            xl: 26.0,
+            display: 40.0
         }
     );
     let tiny = Theme::from_settings(
@@ -114,7 +115,8 @@ fn text_scale_follows_the_base_font_size() {
             sm: 9.0,
             md: 10.0,
             lg: 12.0,
-            xl: 16.0
+            xl: 16.0,
+            display: 20.0
         }
     );
     assert_eq!(theme.base_font_size, 20.0);
@@ -225,6 +227,7 @@ fn assert_status_pairs(p: &Palette) {
 }
 
 fn assert_focus_and_board_pairs(p: &Palette) {
+    assert_contrast(p.current_text, p.current, 4.5, "current_text/current");
     assert_contrast(p.focus_ring, p.background, 3.0, "focus_ring/background");
     assert_contrast(p.focus_ring, p.panel, 3.0, "focus_ring/panel");
     assert_contrast(

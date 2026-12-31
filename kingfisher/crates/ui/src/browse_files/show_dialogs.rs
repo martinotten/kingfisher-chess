@@ -48,7 +48,7 @@ impl BrowseFilesView {
                     format!("files-dialog-kind-{}", kind.as_str()),
                     kind_label(language, kind),
                     if active {
-                        ButtonKind::Primary
+                        ButtonKind::Chosen
                     } else {
                         ButtonKind::Secondary
                     },

@@ -337,6 +337,7 @@ impl Workspace {
             StartEvent::PlayEngine => self.open_play_engine(cx),
             StartEvent::SolvePuzzles => self.open_solve_puzzles(cx),
             StartEvent::PracticeOpenings => self.open_practice(cx),
+            StartEvent::PlayMove(played) => self.begin_game_with(played, cx),
             StartEvent::NewGame => self.new_game(cx),
             StartEvent::SetUpPosition => self.set_up_new_game(cx),
             StartEvent::PasteGame => self.ask_for_pasted_game(cx),

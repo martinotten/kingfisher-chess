@@ -72,7 +72,11 @@ async fn chart_paints_single_point_and_phase_markers_without_panicking(cx: &mut 
         f32::from(chart.origin.y) + geometry.y_for_value(y_value),
     );
     let accent = visual.update(|_, cx| {
-        gpui::Background::from(crate::apply_theme::Theme::current(cx).palette.accent)
+        gpui::Background::from(
+            crate::apply_theme::Theme::current(cx)
+                .palette
+                .accent_foreground,
+        )
     });
     assert_eq!(
         round_quad_background(visual, center, 2.0),
@@ -285,7 +289,7 @@ fn chart_shapes_cover_runs_gaps_marks_phases_and_lines() {
             ChartShape::Stroke {
                 points: vec![p(46.0, 10.0), p(46.0, 102.0)],
                 width: 2.0,
-                ink: ChartInk::Accent,
+                ink: ChartInk::Current,
             },
         ]
     );

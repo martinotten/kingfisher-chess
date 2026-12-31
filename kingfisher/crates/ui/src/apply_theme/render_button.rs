@@ -17,6 +17,8 @@ use super::{Icon, TextTooltip, Theme};
 pub enum ButtonKind {
     /// The main action on a surface.
     Primary,
+    /// The chosen one of several options. It is quieter than the main action.
+    Chosen,
     /// A normal action.
     Secondary,
     /// A low-emphasis action without a border.
@@ -75,6 +77,12 @@ fn colours(theme: &Theme, kind: ButtonKind) -> ButtonColors {
             background: palette.accent,
             hover: palette.accent_hover,
             text: palette.accent_text,
+            border: palette.accent,
+        },
+        ButtonKind::Chosen => ButtonColors {
+            background: palette.selection,
+            hover: palette.selection,
+            text: palette.selection_text,
             border: palette.accent,
         },
         ButtonKind::Secondary => ButtonColors {

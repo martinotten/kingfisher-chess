@@ -130,7 +130,7 @@ fn sidebar_colour(theme: Theme, active: bool) -> gpui::Rgba {
 
 fn sidebar_icon_colour(theme: Theme, active: bool) -> gpui::Rgba {
     if active {
-        theme.palette.accent
+        theme.palette.accent_foreground
     } else {
         theme.palette.muted_text
     }
@@ -392,7 +392,10 @@ mod tests {
         let theme = Theme::default();
         assert_eq!(sidebar_colour(theme, true), theme.palette.panel_hover);
         assert_eq!(sidebar_colour(theme, false), theme.palette.background);
-        assert_eq!(sidebar_icon_colour(theme, true), theme.palette.accent);
+        assert_eq!(
+            sidebar_icon_colour(theme, true),
+            theme.palette.accent_foreground
+        );
         assert_eq!(sidebar_icon_colour(theme, false), theme.palette.muted_text);
         assert_eq!(sidebar_text_colour(theme, true), theme.palette.text);
         assert_eq!(sidebar_text_colour(theme, false), theme.palette.muted_text);

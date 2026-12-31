@@ -730,6 +730,7 @@ module = "ui::enter_move"
 rule = "A move is entered the same way on every board: click, drag, keyboard, promotion."
 users = [
     "ui::edit_game",
+    "ui::open_game",
     "ui::open_window",
     "ui::play_engine",
     "ui::practice_openings",

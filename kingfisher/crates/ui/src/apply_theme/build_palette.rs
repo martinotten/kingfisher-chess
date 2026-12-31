@@ -45,6 +45,10 @@ pub struct Palette {
     pub selection: Rgba,
     /// Text drawn on the selected background.
     pub selection_text: Rgba,
+    /// The move the board shows, and nothing else: the one orange thing in the window.
+    pub current: Rgba,
+    /// Text drawn on the current move.
+    pub current_text: Rgba,
     /// Keyboard focus ring.
     pub focus_ring: Rgba,
     /// Light board square.
@@ -89,11 +93,11 @@ pub struct Palette {
 
 fn accent_colours(resolved: ResolvedTheme, accent: Accent) -> (u32, u32, Rgba) {
     let (base, hover, foreground) = match (resolved, accent) {
-        (ResolvedTheme::Dark, Accent::Blue) => (0x1C6AB8, 0x175A9E, 0x74C0FC),
-        (ResolvedTheme::Dark, Accent::Teal) => (0x0A7375, 0x086062, 0x63E6BE),
+        (ResolvedTheme::Dark, Accent::Blue) => (0x0B6FA8, 0x095D8E, 0x7CCBF0),
+        (ResolvedTheme::Dark, Accent::Teal) => (0x0A7566, 0x086156, 0x63E6BE),
         (ResolvedTheme::Dark, Accent::Violet) => (0x6240D8, 0x5434C0, 0xB197FC),
-        (ResolvedTheme::Light, Accent::Blue) => (0x1971C2, 0x155FA3, 0x1864AB),
-        (ResolvedTheme::Light, Accent::Teal) => (0x0B7285, 0x095D6B, 0x0A5E6E),
+        (ResolvedTheme::Light, Accent::Blue) => (0x006BA6, 0x00578A, 0x005A8C),
+        (ResolvedTheme::Light, Accent::Teal) => (0x0B7466, 0x095F54, 0x0A6459),
         (ResolvedTheme::Light, Accent::Violet) => (0x5F3DC4, 0x4F31A8, 0x5F3DC4),
     };
     (base, hover, rgb(foreground))
@@ -103,26 +107,28 @@ fn dark_palette(accent: Accent, board: BoardColours) -> Palette {
     let (board_light, board_dark) = board.colors();
     let (base, hover, foreground) = accent_colours(ResolvedTheme::Dark, accent);
     Palette {
-        background: rgb(0x141517),
-        panel: rgb(0x1F2125),
-        panel_hover: rgb(0x2A2D32),
-        text: rgb(0xF1F3F5),
-        muted_text: rgb(0xA8B0B8),
-        border: rgb(0x3A3F46),
+        background: rgb(0x0D181E),
+        panel: rgb(0x152229),
+        panel_hover: rgb(0x20313A),
+        text: rgb(0xEAF2F5),
+        muted_text: rgb(0x9FB3BD),
+        border: rgb(0x2F444F),
         accent: rgb(base),
         accent_hover: rgb(hover),
         accent_text: rgb(0xFFFFFF),
         accent_foreground: foreground,
         danger: rgb(0xFF8787),
-        danger_text: rgb(0x141517),
+        danger_text: rgb(0x1C0D0D),
         danger_hover: rgb(0xFFA3A3),
-        danger_surface: rgb(0x3A1D1D),
+        danger_surface: rgb(0x3A1D20),
         success: rgb(0x69DB7C),
         success_text: rgb(0x0B1F0F),
-        success_surface: rgb(0x1F3324),
-        selection: rgb(0x2B5F9E),
-        selection_text: rgb(0xFFFFFF),
-        focus_ring: rgb(0x74C0FC),
+        success_surface: rgb(0x17342A),
+        selection: rgb(0x1B435A),
+        selection_text: rgb(0xF2F8FA),
+        current: rgb(0xF08A3C),
+        current_text: rgb(0x24130A),
+        focus_ring: rgb(0x7CCBF0),
         board_light: rgb(board_light),
         board_dark: rgb(board_dark),
         board_coordinate_on_light: rgb(0x1A1D21),
@@ -149,12 +155,12 @@ fn light_palette(accent: Accent, board: BoardColours) -> Palette {
     let (board_light, board_dark) = board.colors();
     let (base, hover, foreground) = accent_colours(ResolvedTheme::Light, accent);
     Palette {
-        background: rgb(0xFFFFFF),
-        panel: rgb(0xF6F8FA),
-        panel_hover: rgb(0xE9ECEF),
-        text: rgb(0x1A1D21),
-        muted_text: rgb(0x4F5964),
-        border: rgb(0xCFD6DD),
+        background: rgb(0xF1F6F8),
+        panel: rgb(0xFFFFFF),
+        panel_hover: rgb(0xE3EDF1),
+        text: rgb(0x10222B),
+        muted_text: rgb(0x4A5E68),
+        border: rgb(0xCBD9DF),
         accent: rgb(base),
         accent_hover: rgb(hover),
         accent_text: rgb(0xFFFFFF),
@@ -166,9 +172,11 @@ fn light_palette(accent: Accent, board: BoardColours) -> Palette {
         success: rgb(0x237032),
         success_text: rgb(0xFFFFFF),
         success_surface: rgb(0xE6F4EA),
-        selection: rgb(0x1971C2),
-        selection_text: rgb(0xFFFFFF),
-        focus_ring: rgb(0x1971C2),
+        selection: rgb(0xD3E8F4),
+        selection_text: rgb(0x0B2A3A),
+        current: rgb(0xF08A3C),
+        current_text: rgb(0x24130A),
+        focus_ring: rgb(0x006BA6),
         board_light: rgb(board_light),
         board_dark: rgb(board_dark),
         board_coordinate_on_light: rgb(0x1A1D21),

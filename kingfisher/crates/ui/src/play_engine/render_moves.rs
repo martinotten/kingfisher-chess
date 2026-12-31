@@ -178,7 +178,7 @@ fn move_row_shell(debug_id: &str, aria: String, current: bool, theme: Theme) -> 
         theme.palette.panel
     };
     let border = if current {
-        theme.palette.accent
+        theme.palette.current
     } else {
         background
     };

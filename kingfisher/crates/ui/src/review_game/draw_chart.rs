@@ -153,8 +153,9 @@ pub(super) fn paint_chart(
 
 fn ink_color(theme: Theme, ink: ChartInk) -> gpui::Rgba {
     match ink {
-        ChartInk::Accent => theme.palette.accent,
+        ChartInk::Accent => theme.palette.accent_foreground,
         ChartInk::AccentFill => theme.palette.accent.opacity(0.25),
+        ChartInk::Current => theme.palette.current,
         ChartInk::Border => theme.palette.border,
         ChartInk::Hover => theme.palette.muted_text.opacity(0.65),
         ChartInk::Danger => theme.palette.danger,

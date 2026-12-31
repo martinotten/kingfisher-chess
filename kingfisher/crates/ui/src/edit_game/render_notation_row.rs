@@ -241,18 +241,18 @@ impl EditGameView {
             .rounded(px(theme.radius.xs))
             .cursor_pointer()
             .bg(if look.selected {
-                theme.palette.selection
+                theme.palette.current
             } else {
                 theme.palette.panel
             })
             .text_size(px(theme.text.sm))
             .text_color(if look.selected {
-                theme.palette.selection_text
+                theme.palette.current_text
             } else {
                 theme.palette.text
             })
             .focus_visible(move |style| crate::apply_theme::apply_focus(style, &theme))
-            .hover(crate::apply_theme::hover_choice(theme, look.selected))
+            .hover(crate::apply_theme::hover_move(theme, look.selected))
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.select_node(node, window, cx);
             }))
@@ -283,7 +283,7 @@ fn cell_content(
     theme: Theme,
 ) -> Stateful<Div> {
     let foreground = if content.selected {
-        theme.palette.selection_text
+        theme.palette.current_text
     } else {
         theme.palette.text
     };
@@ -302,7 +302,7 @@ fn cell_content(
         div()
             .flex_none()
             .text_color(if content.selected {
-                theme.palette.selection_text
+                theme.palette.current_text
             } else {
                 theme.palette.accent_foreground
             })

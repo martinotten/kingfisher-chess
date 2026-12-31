@@ -19,6 +19,8 @@ pub(super) struct ChartFrame {
 pub(crate) enum ChartInk {
     Accent,
     AccentFill,
+    /// Where the board is.
+    Current,
     Border,
     Hover,
     Danger,
@@ -229,7 +231,7 @@ fn push_lines(shapes: &mut Vec<ChartShape>, scene: &ChartScene, frame: ChartFram
                 absolute(frame.origin, x, geometry.top + geometry.plot_h),
             ],
             width: 2.0,
-            ink: ChartInk::Accent,
+            ink: ChartInk::Current,
         });
     }
 }

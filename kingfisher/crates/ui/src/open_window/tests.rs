@@ -26,6 +26,7 @@ mod set_up_position;
 mod show_databases;
 mod show_explorer;
 mod show_sections;
+mod show_start;
 mod show_tabs;
 mod solve_puzzles;
 mod start_restoring;
