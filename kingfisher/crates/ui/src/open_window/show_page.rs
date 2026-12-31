@@ -59,6 +59,7 @@ fn sidebar_text_colour(theme: Theme, active: bool) -> gpui::Rgba {
 enum SidebarPlace {
     Page(Page),
     Play,
+    Puzzles,
 }
 
 impl SidebarPlace {
@@ -74,6 +75,15 @@ impl SidebarPlace {
                         )
                     })
             }
+            Self::Puzzles => {
+                workspace.pages.page() == Page::Board
+                    && workspace.tabs.active_tab().is_some_and(|tab| {
+                        matches!(
+                            tab.content(),
+                            TabContent::Activity(ActivityKind::SolvePuzzles)
+                        )
+                    })
+            }
         }
     }
 
@@ -81,6 +91,7 @@ impl SidebarPlace {
         match self {
             Self::Page(page) => page_title(page, language),
             Self::Play => tr!(language, "page.play"),
+            Self::Puzzles => tr!(language, "page.puzzles"),
         }
     }
 
@@ -88,6 +99,7 @@ impl SidebarPlace {
         match self {
             Self::Page(page) => page_icon(page),
             Self::Play => "♟",
+            Self::Puzzles => "♞",
         }
     }
 
@@ -95,6 +107,7 @@ impl SidebarPlace {
         match self {
             Self::Page(page) => page_key(page),
             Self::Play => "Shift+P",
+            Self::Puzzles => "Shift+U",
         }
     }
 
@@ -102,6 +115,7 @@ impl SidebarPlace {
         match self {
             Self::Page(page) => page_debug_id(page),
             Self::Play => "sidebar-play",
+            Self::Puzzles => "sidebar-puzzles",
         }
     }
 
@@ -109,6 +123,7 @@ impl SidebarPlace {
         match self {
             Self::Page(page) => workspace.show_page(page, cx),
             Self::Play => workspace.show_play_engine(cx),
+            Self::Puzzles => workspace.show_solve_puzzles(cx),
         }
     }
 }
@@ -151,6 +166,9 @@ impl Workspace {
         if self.pages.page() == page {
             self.focus_active(cx);
             return;
+        }
+        if self.pages.page() == Page::Board && page != Page::Board {
+            self.hide_activities(cx);
         }
         if self.pages.page() == Page::Board {
             self.finish_active_comment(cx);
@@ -229,6 +247,7 @@ impl Workspace {
             .on_key_down(cx.listener(move |workspace, event, _, cx| match place {
                 SidebarPlace::Page(page) => workspace.sidebar_key(page, event, cx),
                 SidebarPlace::Play => workspace.sidebar_play_key(event, cx),
+                SidebarPlace::Puzzles => workspace.sidebar_puzzles_key(event, cx),
             }))
             .child(sidebar_content(place.icon(), title, &key, theme))
     }
@@ -238,6 +257,14 @@ impl Workspace {
             && !event.keystroke.modifiers.modified();
         if activation {
             self.show_play_engine(cx);
+        }
+    }
+
+    pub(super) fn sidebar_puzzles_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let activation = matches!(event.keystroke.key.as_str(), "enter" | "space")
+            && !event.keystroke.modifiers.modified();
+        if activation {
+            self.show_solve_puzzles(cx);
         }
     }
 
@@ -274,6 +301,7 @@ impl Workspace {
             bar = bar.child(self.sidebar_entry(SidebarPlace::Page(page), theme, cx));
             if page == Page::Board {
                 bar = bar.child(self.sidebar_entry(SidebarPlace::Play, theme, cx));
+                bar = bar.child(self.sidebar_entry(SidebarPlace::Puzzles, theme, cx));
             }
         }
         bar

@@ -1,5 +1,8 @@
 //! The generic contract of a tab that hosts a running activity.
 
+use std::fmt;
+use std::time::Duration;
+
 use futures_util::future::BoxFuture;
 use gpui::{AnyView, App, Window};
 use kingfisher_app::edit_game::{EditedGame, Orientation};
@@ -12,6 +15,29 @@ pub enum ClosingQuestion {
     /// A play game has begun but has not finished.
     RunningGame,
 }
+
+/// A session write failed while an activity flushed before quitting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActivityFlushError {
+    detail: String,
+}
+
+impl ActivityFlushError {
+    /// Creates a flush failure from the flow's message.
+    pub fn new(detail: impl Into<String>) -> Self {
+        Self {
+            detail: detail.into(),
+        }
+    }
+}
+
+impl fmt::Display for ActivityFlushError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for ActivityFlushError {}
 
 /// What closing an activity tab needs before the tab can close.
 pub enum Closing {
@@ -42,6 +68,25 @@ pub trait TabActivity {
 
     /// Reloads the view when the tab becomes visible again.
     fn shown(&mut self, cx: &mut App);
+
+    /// Stops visible work when another tab or page replaces this one.
+    fn hidden(&mut self, _cx: &mut App) {}
+
+    /// Serves the activity's next deadline while the tab may be hidden.
+    fn tick(&mut self, _cx: &mut App) {}
+
+    /// The next time the activity needs a tick, even while hidden.
+    fn next_deadline(&self, _cx: &App) -> Option<Duration> {
+        None
+    }
+
+    /// Starts flushing unsaved activity state before quitting, when any.
+    fn begin_flush(
+        &mut self,
+        _cx: &mut App,
+    ) -> Option<BoxFuture<'static, Result<(), ActivityFlushError>>> {
+        None
+    }
 
     /// What closing the tab needs right now.
     fn closing(&mut self, cx: &mut App) -> Closing;

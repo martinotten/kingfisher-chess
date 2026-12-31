@@ -24,6 +24,7 @@ mod save_auto;
 mod save_ordered;
 mod save_tab;
 mod show_page;
+mod solve_puzzles;
 mod start_environment;
 mod start_workspace;
 #[cfg(test)]
@@ -50,12 +51,15 @@ use kingfisher_app::restore_session::WriteSession;
 use kingfisher_app::save_game::SaveRequest;
 
 use self::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
-pub use self::describe_activity::{Closing, ClosingQuestion, EngineListing, TabActivity};
+pub use self::describe_activity::{
+    ActivityFlushError, Closing, ClosingQuestion, EngineListing, TabActivity,
+};
 use self::save_ordered::OrderedSaves;
 pub use self::start_environment::{
-    AnalysisControl, AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
-    NewPathPrompt, OpenFileShelf, PlayPorts, PlayRequest, PlayRuntime, ProbeEngine, PromptError,
-    PromptPaths, Services, SpawnJobs, StartAnalysis, StartupProblem, WorkspacePorts,
+    AnalysisControl, AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts,
+    ImportUpdates, Launch, NewPathPrompt, OpenFileShelf, PlayPorts, PlayRequest, PlayRuntime,
+    ProbeEngine, PromptError, PromptPaths, PuzzlePorts, PuzzleRuntime, Services, SpawnJobs,
+    StartAnalysis, StartupProblem, WorkspacePorts,
 };
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::arrange_tabs::TabBarView;
@@ -150,6 +154,7 @@ pub struct Workspace {
     activating: HashSet<TabId>,
     saving: SaveState,
     saves: OrderedSaves,
+    activity_flushing: bool,
     recent: RecentState,
     init_done: bool,
     launch_paths: Vec<PathBuf>,

@@ -7,4 +7,5 @@ pub mod run_window;
 pub mod spawn_jobs;
 pub mod start_analysis;
 pub mod start_games;
+pub mod start_puzzles;
 pub mod start_runtime;

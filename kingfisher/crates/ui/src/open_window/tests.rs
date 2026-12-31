@@ -8,8 +8,10 @@
 mod arrange_questions;
 mod close_activities;
 mod play_games;
+mod puzzle_activity;
 
 use play_games::FakePlay;
+use puzzle_activity::FakePuzzles;
 
 use kingfisher_app::run_engine::EngineId;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -55,8 +57,8 @@ use shakmaty::{Chess, Move, Position};
 
 use super::start_environment::{
     AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, NewPathPrompt,
-    OpenFileShelf, PlayPorts, PlayRuntime, ProbeEngine, PromptError, PromptPaths, Services,
-    SpawnJobs, StartAnalysis, WorkspacePorts,
+    OpenFileShelf, PlayPorts, PlayRuntime, ProbeEngine, PromptError, PromptPaths, PuzzlePorts,
+    Services, SpawnJobs, StartAnalysis, WorkspacePorts,
 };
 use super::{AnalysisControl, Workspace, open_window};
 use crate::apply_theme::{ThemeSettings, apply_theme};
@@ -1055,6 +1057,7 @@ struct Harness {
     opener: Arc<FakeOpener>,
     downloads: Arc<FakeDownloads>,
     play: Arc<FakePlay>,
+    puzzles: Arc<FakePuzzles>,
     permission: Arc<NetworkPermission>,
     choices: Arc<MemoryStore>,
     clock: Clock,
@@ -1083,6 +1086,7 @@ impl Harness {
             }),
             downloads: FakeDownloads::new(),
             play: FakePlay::new(),
+            puzzles: Arc::new(FakePuzzles::default()),
             permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::new(MemoryStore::new()),
             clock: Clock::new(),
@@ -1110,6 +1114,7 @@ impl Harness {
             }),
             downloads: FakeDownloads::new(),
             play: FakePlay::new(),
+            puzzles: Arc::clone(&self.puzzles),
             permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::clone(&self.choices),
             clock: Clock::new(),
@@ -1146,6 +1151,12 @@ impl Harness {
             play: PlayPorts {
                 runtime: Arc::clone(&self.play) as Arc<dyn PlayRuntime>,
                 today: Arc::new(|| "2026.12.30".to_owned()),
+            },
+            puzzles: PuzzlePorts {
+                databases: Arc::clone(&self.puzzles) as Arc<dyn kingfisher_app::solve_puzzles::PuzzleDatabasePort>,
+                sessions: Arc::clone(&self.puzzles) as Arc<dyn kingfisher_app::solve_puzzles::PuzzleSessionPort>,
+                importer: Arc::clone(&self.puzzles) as Arc<dyn kingfisher_app::import_puzzles::ImportPuzzlesPort>,
+                runtime: Arc::clone(&self.puzzles) as Arc<dyn super::start_environment::PuzzleRuntime>,
             },
             files: FilePorts {
                 shelf: Arc::clone(&self.shelf) as Arc<dyn FileShelf>,

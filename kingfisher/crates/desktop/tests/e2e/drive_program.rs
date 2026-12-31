@@ -7,10 +7,12 @@ use std::time::{Duration, Instant};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 use kingfisher_app::install_engine::{EngineHttp, InstalledEngines};
 use kingfisher_app::run_engine::EngineBinary;
-use kingfisher_desktop::build_window::{build_services, build_services_with_engine_http};
+use kingfisher_desktop::build_window::{
+    build_services, build_services_with_engine_http, build_services_with_prompt_paths,
+};
 use kingfisher_desktop::start_runtime::{start_runtime, stop_runtime};
 use kingfisher_ui::draw_board::{BoardGeometry, Orientation as BoardOrientation};
-use kingfisher_ui::open_window::{Launch, Workspace, open_window};
+use kingfisher_ui::open_window::{Launch, PromptPaths, Workspace, open_window};
 use shakmaty::Square;
 use tokio::runtime::Runtime;
 
@@ -62,7 +64,7 @@ impl<'a> Program<'a> {
         profile: &Path,
         paths: &[PathBuf],
     ) -> Self {
-        Self::start_with(cx, profile, paths, None).await
+        Self::start_with(cx, profile, paths, None, None).await
     }
 
     /// Starts the program with a local engine catalogue source instead of HTTP.
@@ -72,7 +74,17 @@ impl<'a> Program<'a> {
         paths: &[PathBuf],
         engine_http: Arc<dyn EngineHttp>,
     ) -> Self {
-        Self::start_with(cx, profile, paths, Some(engine_http)).await
+        Self::start_with(cx, profile, paths, Some(engine_http), None).await
+    }
+
+    /// Starts the program with scripted path dialogs instead of native dialogs.
+    pub(crate) async fn start_with_prompts(
+        cx: &'a mut TestAppContext,
+        profile: &Path,
+        paths: &[PathBuf],
+        prompts: Arc<dyn PromptPaths>,
+    ) -> Self {
+        Self::start_with(cx, profile, paths, None, Some(prompts)).await
     }
 
     async fn start_with(
@@ -80,6 +92,7 @@ impl<'a> Program<'a> {
         profile: &Path,
         paths: &[PathBuf],
         engine_http: Option<Arc<dyn EngineHttp>>,
+        prompts: Option<Arc<dyn PromptPaths>>,
     ) -> Self {
         cx.executor().allow_parking();
         let runtime = start_runtime().expect("runtime starts");
@@ -87,14 +100,20 @@ impl<'a> Program<'a> {
             paths: paths.to_vec(),
             errors: Vec::new(),
         };
-        let services = match engine_http {
-            Some(http) => build_services_with_engine_http(
+        let services = match (engine_http, prompts) {
+            (_, Some(prompts)) => build_services_with_prompt_paths(
+                profile.to_path_buf(),
+                launch,
+                runtime.handle().clone(),
+                prompts,
+            ),
+            (Some(http), None) => build_services_with_engine_http(
                 profile.to_path_buf(),
                 launch,
                 runtime.handle().clone(),
                 http,
             ),
-            None => build_services(profile.to_path_buf(), launch, runtime.handle().clone()),
+            (None, None) => build_services(profile.to_path_buf(), launch, runtime.handle().clone()),
         };
         let window = open_window(&cx.to_async(), services)
             .await
@@ -182,15 +201,23 @@ impl<'a> Program<'a> {
         });
     }
 
-    /// Clicks one square of the play or game board.
+    /// Clicks one square of the play or game board from White's side.
     pub(crate) fn click_board_square(&mut self, square: &str) {
+        self.click_board_square_oriented(square, BoardOrientation::WhiteBottom);
+    }
+
+    /// Clicks one square of a board shown with `orientation`.
+    pub(crate) fn click_board_square_oriented(
+        &mut self,
+        square: &str,
+        orientation: BoardOrientation,
+    ) {
         self.wait_for("enter-move-hit");
         let board = self
             .visual
             .debug_bounds(name("enter-move-hit"))
             .expect("just seen");
-        let geometry =
-            BoardGeometry::new(f32::from(board.size.width), BoardOrientation::WhiteBottom);
+        let geometry = BoardGeometry::new(f32::from(board.size.width), orientation);
         let square: Square = square.parse().expect("square");
         let (x, y) = geometry.square_center(square).expect("square centre");
         let point = gpui::point(board.origin.x + gpui::px(x), board.origin.y + gpui::px(y));

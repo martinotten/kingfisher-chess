@@ -52,6 +52,7 @@ impl Workspace {
                 let activity = PlayActivity::open(tab_id, self, None, cx);
                 self.activities.insert(tab_id, Box::new(activity));
             }
+            ActivityKind::SolvePuzzles => self.create_puzzle_activity(tab_id, cx),
         }
     }
 

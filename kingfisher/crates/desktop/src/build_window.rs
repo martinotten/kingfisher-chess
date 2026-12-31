@@ -8,11 +8,15 @@ use std::time::Instant;
 
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_files::{self, FileShelf};
+use kingfisher_app::import_puzzles::ImportPuzzlesPort;
 use kingfisher_app::install_engine::{EngineCatalogue, EngineHttp, EngineTarget};
 use kingfisher_app::play_engine::local_today;
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore};
 use kingfisher_app::run_engine::EngineLauncher;
 use kingfisher_app::save_game::SaveService;
+use kingfisher_app::solve_puzzles::{PuzzleDatabasePort, PuzzleSessionPort};
+use kingfisher_duckdb::import_puzzles::DuckDbPuzzleImporter;
+use kingfisher_duckdb::solve_puzzles::DuckDbPuzzleDatabase;
 use kingfisher_engine::run_engine::UciEngineLauncher;
 use kingfisher_files::browse_files::DiskShelf;
 use kingfisher_files::create_profile_dir::create_profile_dir;
@@ -21,11 +25,12 @@ use kingfisher_files::play_engine::FileOpeningBook;
 use kingfisher_files::remember_choice::{self, StoreNotice};
 use kingfisher_files::restore_session::FileSessionPort;
 use kingfisher_files::save_game::FileSavePort;
+use kingfisher_files::solve_puzzles::PuzzleSessionFiles;
 use kingfisher_network::allow_network::HttpClient;
 use kingfisher_network::install_engine::EngineClient;
 use kingfisher_ui::open_window::{
-    AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, PlayPorts, Services,
-    StartupProblem, WorkspacePorts,
+    AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, PlayPorts,
+    PromptPaths, PuzzlePorts, Services, StartupProblem, WorkspacePorts,
 };
 use tokio::runtime::Handle;
 
@@ -34,10 +39,11 @@ use crate::choose_paths::GpuiPrompts;
 use crate::spawn_jobs::BlockingJobs;
 use crate::start_analysis::{LocalAnalysis, LocalDownloads, LocalEngineProbe};
 use crate::start_games::LocalPlay;
+use crate::start_puzzles::LocalPuzzleRuntime;
 
 /// Creates services with the real adapters for `data_dir`.
 pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Services {
-    build_services_with_downloads(data_dir, launch, runtime, None)
+    build_services_with_downloads(data_dir, launch, runtime, None, None)
 }
 
 /// Creates services whose engine catalogue reads through `http` without network access.
@@ -47,7 +53,17 @@ pub fn build_services_with_engine_http(
     runtime: Handle,
     http: Arc<dyn EngineHttp>,
 ) -> Services {
-    build_services_with_downloads(data_dir, launch, runtime, Some(http))
+    build_services_with_downloads(data_dir, launch, runtime, Some(http), None)
+}
+
+/// Creates services whose path dialogs are supplied by the caller.
+pub fn build_services_with_prompt_paths(
+    data_dir: PathBuf,
+    launch: Launch,
+    runtime: Handle,
+    prompts: Arc<dyn PromptPaths>,
+) -> Services {
+    build_services_with_downloads(data_dir, launch, runtime, None, Some(prompts))
 }
 
 fn build_services_with_downloads(
@@ -55,6 +71,7 @@ fn build_services_with_downloads(
     launch: Launch,
     runtime: Handle,
     engine_http: Option<Arc<dyn EngineHttp>>,
+    prompts: Option<Arc<dyn PromptPaths>>,
 ) -> Services {
     let mut problems = Vec::new();
     if create_profile_dir(&data_dir).is_err() {
@@ -69,14 +86,16 @@ fn build_services_with_downloads(
     let (file_root, shelf) = open_files_root(&default_root, choices.as_ref(), &mut problems);
     let downloads = downloads_port(&data_dir, &runtime, &permission, engine_http);
     let target = EngineTarget::current();
+    let puzzle_sessions = PuzzleSessionFiles::new(&data_dir);
+    let prompts: Arc<dyn PromptPaths> = prompts.unwrap_or_else(|| Arc::new(GpuiPrompts));
     Services {
         game: GamePorts {
             reader: Arc::new(FileGameReader),
             save_port: Arc::new(FileSavePort),
             session_port: Arc::new(FileSessionPort::new(&data_dir)),
             save_service: Arc::new(SaveService::new()),
-            prompts: Arc::new(GpuiPrompts),
-            data_dir,
+            prompts: Arc::clone(&prompts),
+            data_dir: data_dir.clone(),
         },
         analysis: AnalysisPorts {
             start: Arc::new(LocalAnalysis::new(runtime.clone(), Arc::clone(&launcher))),
@@ -91,6 +110,7 @@ fn build_services_with_downloads(
             target,
         },
         play: play_ports(&runtime, launcher),
+        puzzles: puzzle_ports(&runtime, &puzzle_sessions),
         files: FilePorts {
             shelf,
             opener: Arc::new(DiskShelves),
@@ -103,6 +123,18 @@ fn build_services_with_downloads(
             launch,
             startup_problems: problems,
         },
+    }
+}
+
+fn puzzle_ports(runtime: &Handle, sessions: &PuzzleSessionFiles) -> PuzzlePorts {
+    let databases: Arc<dyn PuzzleDatabasePort> = Arc::new(DuckDbPuzzleDatabase::new());
+    let importer: Arc<dyn ImportPuzzlesPort> = Arc::new(DuckDbPuzzleImporter::new());
+    let sessions: Arc<dyn PuzzleSessionPort> = Arc::new(sessions.clone());
+    PuzzlePorts {
+        databases,
+        sessions,
+        importer,
+        runtime: Arc::new(LocalPuzzleRuntime::new(runtime.clone())),
     }
 }
 

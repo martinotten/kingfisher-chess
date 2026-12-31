@@ -32,6 +32,8 @@ impl fmt::Display for TabId {
 pub enum ActivityKind {
     /// Playing a game against an engine or on one board.
     PlayEngine,
+    /// Solving puzzles from a puzzle database.
+    SolvePuzzles,
 }
 
 impl ActivityKind {
@@ -39,6 +41,7 @@ impl ActivityKind {
     pub const fn key(self) -> &'static str {
         match self {
             Self::PlayEngine => "play_engine",
+            Self::SolvePuzzles => "solve_puzzles",
         }
     }
 
@@ -46,6 +49,7 @@ impl ActivityKind {
     pub fn from_key(key: &str) -> Option<Self> {
         match key {
             "play_engine" => Some(Self::PlayEngine),
+            "solve_puzzles" => Some(Self::SolvePuzzles),
             _ => None,
         }
     }

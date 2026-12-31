@@ -1063,5 +1063,12 @@
   "play.close.end": "End game and close",
   "start.play_engine": "Play against an engine",
   "toolbar.play_from_here": "Play from here",
-  "page.play": "Play"
+  "page.play": "Play",
+  "page.puzzles": "Puzzles",
+  "tabs.solve_puzzles": "Puzzles",
+  "start.puzzles": "Solve puzzles",
+  "solve.dialog.choose_database": "Choose puzzle database",
+  "import.dialog.choose_source": "Choose puzzle list",
+  "import.dialog.choose_target": "Choose puzzle database file",
+  "store.name.puzzle_settings": "puzzle settings"
 }

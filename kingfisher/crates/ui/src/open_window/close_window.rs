@@ -7,7 +7,7 @@ use kingfisher_app::locate_game::TabIssue;
 use super::navigate_window::tab_display_name;
 use super::report_problems::job_failure_problem;
 use super::save_tab::SaveStart;
-use super::{DialogState, JobFailure, PendingClose, SaveContinuation, Workspace};
+use super::{ActivityFlushError, DialogState, JobFailure, PendingClose, SaveContinuation, Workspace};
 use crate::save_game::{close_tab_spec, quit_spec, session_write_failed_spec};
 use crate::translate_text::Language;
 
@@ -238,6 +238,33 @@ impl Workspace {
     }
 
     fn begin_quit_flush(&mut self, cx: &mut Context<Self>) {
+        if self.activity_flushing {
+            return;
+        }
+        let flushes: Vec<_> = self
+            .activities
+            .values_mut()
+            .filter_map(|activity| activity.begin_flush(cx))
+            .collect();
+        if !flushes.is_empty() {
+            self.activity_flushing = true;
+            let weak = cx.weak_entity();
+            cx.spawn(async move |_, cx| {
+                let mut failure = None;
+                for flush in flushes {
+                    if let Err(error) = flush.await
+                        && failure.is_none()
+                    {
+                        failure = Some(error);
+                    }
+                }
+                drop(weak.update(cx, |workspace, cx| {
+                    workspace.activity_flush_finished(failure, cx);
+                }));
+            })
+            .detach();
+            return;
+        }
         let games = self.activity_games(cx);
         let request = match self.session.take_flush_request(&self.tabs, &games) {
             Ok(request) => request,
@@ -259,6 +286,18 @@ impl Workspace {
                 }
             },
         );
+    }
+
+    fn activity_flush_finished(
+        &mut self,
+        failure: Option<ActivityFlushError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.activity_flushing = false;
+        match failure {
+            Some(error) => self.show_session_write_failed(&error.to_string(), cx),
+            None => self.begin_quit_flush(cx),
+        }
     }
 
     fn show_session_write_failed(&mut self, detail: &str, cx: &mut Context<Self>) {

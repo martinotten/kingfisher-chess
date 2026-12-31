@@ -70,6 +70,18 @@ impl ImportPuzzlesView {
         cx.notify();
     }
 
+    /// Supplies the chosen puzzle list path from the owner.
+    pub fn set_source(&mut self, source: PathBuf, cx: &mut Context<Self>) {
+        self.source = Some(source);
+        cx.notify();
+    }
+
+    /// Supplies the chosen database target path from the owner.
+    pub fn set_target(&mut self, target: PathBuf, cx: &mut Context<Self>) {
+        self.target = Some(target);
+        cx.notify();
+    }
+
     pub(super) fn clear_paths(&mut self) {
         self.source = None;
         self.target = None;
@@ -186,9 +198,12 @@ impl ImportPuzzlesView {
             .render(cx);
         let row_id = format!("import-picker-{source}");
         let debug_id = row_id.clone();
+        let row_label = label.clone();
         div()
             .id(row_id)
             .debug_selector(move || debug_id)
+            .role(Role::Group)
+            .aria_label(row_label)
             .flex()
             .items_center()
             .gap(px(theme.spacing.sm))

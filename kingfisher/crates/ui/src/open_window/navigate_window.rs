@@ -56,6 +56,9 @@ fn title_text(language: Language, title: &TabTitle) -> String {
         TabTitle::Activity(ActivityKind::PlayEngine) => {
             tr!(language, "tabs.play_engine").to_owned()
         }
+        TabTitle::Activity(ActivityKind::SolvePuzzles) => {
+            tr!(language, "tabs.solve_puzzles").to_owned()
+        }
         TabTitle::File { path, index } => file_title(language, path, *index),
         TabTitle::Database { path, .. } => path_text(path),
     }
