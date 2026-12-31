@@ -1,59 +1,71 @@
-//! Listing the keys of the window and its views.
+//! Listing the commands of the window and its views with their keys.
 
 use gpui::App;
 
+use super::SettingValues;
+use crate::assign_keys::{KeyChange, NamedCommand, key_row};
 use crate::describe_settings::{Control, Row};
 use crate::translate_text::{Language, tr};
 
-/// A command that has a key.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Shortcut {
-    /// Translated name of the command.
-    pub name: &'static str,
-    /// Its key, empty when it has none.
-    pub key: String,
-}
-
-/// All keys, starting with those of the window itself.
-pub(super) fn shortcut_rows<C>(window: Vec<Shortcut>, language: Language, cx: &App) -> Vec<Row<C>> {
-    let game = crate::edit_game::shortcut_commands(language, cx)
-        .into_iter()
-        .map(|command| (command.name, command.key));
-    let play = crate::play_engine::shortcut_commands(language)
-        .into_iter()
-        .map(|command| (command.name, command.key.to_owned()));
-    let puzzles = crate::solve_puzzles::shortcut_commands(language, cx)
-        .into_iter()
-        .map(|command| (command.name, command.key.to_owned()));
-    let practice = crate::practice_openings::shortcut_commands(language)
-        .into_iter()
-        .map(|command| (command.name, command.key.to_owned()));
-    let review = crate::review_game::shortcut_commands(language)
-        .into_iter()
-        .map(|command| (command.name, command.key.to_owned()));
-    let window = window.into_iter().map(|entry| (entry.name, entry.key));
-    area("window", tr!(language, "settings.keys.window"), window)
-        .chain(area("game", tr!(language, "settings.keys.game"), game))
-        .chain(area("review", tr!(language, "review.view.label"), review))
-        .chain(area("play", tr!(language, "page.play"), play))
-        .chain(area("puzzles", tr!(language, "page.puzzles"), puzzles))
-        .chain(area(
-            "practice",
-            tr!(language, "practice.view.label"),
-            practice,
-        ))
-        .collect()
-}
-
-fn area<C>(
-    id: &'static str,
+/// The commands of one view.
+struct Area {
     title: &'static str,
-    commands: impl Iterator<Item = (&'static str, String)>,
-) -> impl Iterator<Item = Row<C>> {
-    commands
-        .filter(|(_, key)| !key.is_empty())
-        .enumerate()
-        .map(move |(index, (name, key))| {
-            Row::new(format!("key-{id}-{index}"), name, title, Control::Text(key))
-        })
+    commands: Vec<NamedCommand>,
+}
+
+/// The commands of the window and all views, in the order they are shown.
+fn areas(window: Vec<NamedCommand>, language: Language) -> [Area; 6] {
+    [
+        Area {
+            title: tr!(language, "settings.keys.window"),
+            commands: window,
+        },
+        Area {
+            title: tr!(language, "settings.keys.game"),
+            commands: crate::edit_game::key_commands(language),
+        },
+        Area {
+            title: tr!(language, "review.view.label"),
+            commands: crate::review_game::key_commands(language),
+        },
+        Area {
+            title: tr!(language, "page.play"),
+            commands: crate::play_engine::key_commands(language),
+        },
+        Area {
+            title: tr!(language, "page.puzzles"),
+            commands: crate::solve_puzzles::key_commands(language),
+        },
+        Area {
+            title: tr!(language, "practice.view.label"),
+            commands: crate::practice_openings::key_commands(language),
+        },
+    ]
+}
+
+/// All commands that can have a key, starting with those of the window itself.
+pub fn all_commands(window: Vec<NamedCommand>, language: Language) -> Vec<NamedCommand> {
+    let areas = areas(window, language).into_iter();
+    areas.flat_map(|area| area.commands).collect()
+}
+
+/// One row for every command, those with a fixed key last.
+pub(super) fn shortcut_rows(values: &SettingValues<'_>, cx: &App) -> Vec<Row<KeyChange>> {
+    let language = Language::current(cx);
+    let areas = areas(values.window_commands.clone(), language).into_iter();
+    let rows = areas.flat_map(|area| {
+        let commands = area.commands.into_iter();
+        commands.map(move |entry| key_row(entry, area.title, values.recording, cx))
+    });
+    let fixed = values.fixed_keys.iter().enumerate();
+    let fixed = fixed.map(|(index, (name, key))| {
+        let area = tr!(language, "settings.keys.window");
+        Row::new(
+            format!("key-fixed-{index}"),
+            name,
+            area,
+            Control::Text(key.clone()),
+        )
+    });
+    rows.chain(fixed).collect()
 }

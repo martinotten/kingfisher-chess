@@ -4,7 +4,7 @@ use gpui::{Context, Div, Role, SharedString, Stateful, div, prelude::*, px};
 
 use super::{SettingChange, ShowSettingsView};
 use crate::apply_theme::{Button, ButtonKind, Checkbox, Theme};
-use crate::describe_settings::{Choice, Control, Row};
+use crate::describe_settings::{Action, Choice, Control, Row};
 use crate::translate_text::{Language, tr_args};
 
 /// Room for the controls, so that all rows end at the same edge.
@@ -38,25 +38,25 @@ pub(super) fn render_control(
             .child(render_step(row, Step::Decrease, *decrease, cx))
             .child(render_value(row, value).min_w(px(52.0)).text_center())
             .child(render_step(row, Step::Increase, *increase, cx)),
-        Control::Button {
-            value,
-            label,
-            change,
-        } => {
-            let change = *change;
-            let button = Button::new(
-                format!("settings-{}-change", row.id),
-                *label,
-                ButtonKind::Secondary,
-            )
-            .on_click(cx.listener(move |view, _, _, cx| view.change(change, cx)));
-            area.when(!value.is_empty(), |area| {
+        Control::Buttons { value, buttons } => area
+            .when(!value.is_empty(), |area| {
                 area.child(render_value(row, value).max_w(px(CONTROL_WIDTH)).truncate())
             })
-            .child(button.render(cx))
-        }
+            .children(buttons.iter().map(|button| render_button(row, *button, cx))),
         Control::Text(text) => area.child(render_value(row, text)),
     }
+}
+
+fn render_button(
+    row: &Row<SettingChange>,
+    action: Action<SettingChange>,
+    cx: &mut Context<ShowSettingsView>,
+) -> Stateful<Div> {
+    let id = format!("settings-{}-{}", row.id, action.id);
+    Button::new(id, action.label, ButtonKind::Secondary)
+        .on_click(cx.listener(move |view, _, _, cx| view.change(action.change, cx)))
+        .render(cx)
+        .aria_description(row.title)
 }
 
 fn render_choice(

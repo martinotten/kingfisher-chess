@@ -28,7 +28,7 @@ async fn layout_and_command_helpers_cover_all_sizes_and_commands(_cx: &mut TestA
     assert!(command_enabled(CommandId::InstallEngine, Some(&setup)));
     assert!(!command_enabled(CommandId::Flip, Some(&setup)));
     assert!(!command_enabled(CommandId::CancelStart, Some(&setup)));
-    assert_eq!(command_key(CommandId::Flip), "F");
+    assert_eq!(command_key(CommandId::Flip).keys, "F");
     assert_eq!(
         command_name(CommandId::StartGame, Language::English),
         "Start game"

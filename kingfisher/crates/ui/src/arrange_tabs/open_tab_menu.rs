@@ -1,11 +1,28 @@
 //! The menu of a tab in the tab bar.
 
-use gpui::{AppContext as _, Context, DismissEvent, Entity, Pixels, Point, Subscription, Window};
+use gpui::{
+    App, AppContext as _, Context, DismissEvent, Entity, Pixels, Point, Subscription, Window,
+};
 use kingfisher_app::arrange_tabs::TabId;
 
 use super::{TabBarItem, TabBarView, TabEvent};
 use crate::apply_theme::{ActionMenu, MenuAction, MenuPlace};
-use crate::translate_text::{Language, shortcut_text, tr};
+use crate::assign_keys::{KeyCommand, WINDOW_AREA};
+use crate::translate_text::{Language, tr};
+
+/// Names the shown tab.
+pub const RENAME_TAB: KeyCommand = KeyCommand {
+    area: WINDOW_AREA,
+    slug: "rename-tab",
+    keys: "F2",
+};
+
+/// Closes the shown tab.
+pub const CLOSE_TAB: KeyCommand = KeyCommand {
+    area: WINDOW_AREA,
+    slug: "close-tab",
+    keys: "Main+W",
+};
 
 /// The open menu of a tab.
 pub(super) struct TabMenu {
@@ -17,7 +34,7 @@ fn menu_entries(
     item: &TabBarItem,
     alone: bool,
     language: Language,
-    is_mac: bool,
+    cx: &App,
 ) -> [(MenuAction, TabEvent); 4] {
     let entry = |slug, label, key: String, enabled| MenuAction {
         slug,
@@ -27,7 +44,12 @@ fn menu_entries(
     };
     [
         (
-            entry("rename", tr!(language, "tabs.rename"), "F2".into(), true),
+            entry(
+                "rename",
+                tr!(language, "tabs.rename"),
+                RENAME_TAB.label(cx),
+                true,
+            ),
             TabEvent::Rename(item.id),
         ),
         (
@@ -43,7 +65,7 @@ fn menu_entries(
             entry(
                 "close",
                 tr!(language, "tabs.close"),
-                shortcut_text(language, is_mac, "W"),
+                CLOSE_TAB.label(cx),
                 true,
             ),
             TabEvent::Close(item.id),
@@ -77,8 +99,7 @@ impl TabBarView {
             return;
         };
         let language = Language::current(cx);
-        let is_mac = cx.platform_info().is_mac();
-        let entries = menu_entries(item, self.items.len() == 1, language, is_mac);
+        let entries = menu_entries(item, self.items.len() == 1, language, cx);
         let events = entries.clone().map(|(_, event)| event);
         let actions = Vec::from(entries.map(|(action, _)| action));
         let place = MenuPlace {

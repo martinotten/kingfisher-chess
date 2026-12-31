@@ -36,14 +36,21 @@ use self::read_limit::{LimitKind, defer_limit_update, limit_text, parse_limit};
 pub use self::build_commands::{Command, CommandId};
 pub use self::read_state::{ReviewAccess, ReviewAction, ReviewEngineChoice, ReviewGameState};
 use crate::apply_theme::Theme;
+use crate::assign_keys::NamedCommand;
 use crate::enter_text::TextInputView;
 use crate::translate_text::{Language, tr};
 
 /// The commands with keys of their own; the game editor starts a review with its own command.
-pub(crate) fn shortcut_commands(language: Language) -> Vec<Command> {
+pub(crate) fn key_commands(language: Language) -> Vec<NamedCommand> {
     let commands = build_commands::build_commands(None, false, false, language);
-    let own = |command: &Command| command.id == CommandId::Cancel;
-    commands.into_iter().filter(own).collect()
+    let own = commands
+        .into_iter()
+        .filter(|entry| entry.id == CommandId::Cancel);
+    let named = own.map(|entry| NamedCommand {
+        name: entry.name,
+        command: entry.key,
+    });
+    named.collect()
 }
 
 type ReviewEventHandler = Rc<dyn Fn(ReviewGameEvent, &mut App)>;

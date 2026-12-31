@@ -2,22 +2,9 @@
 
 use gpui::{App, Context, KeyDownEvent, Window};
 
-use super::build_commands::CommandId;
 use super::{PracticeOpeningsEvent, PracticeOpeningsView};
-
-fn command_for_event(event: &KeyDownEvent) -> Option<CommandId> {
-    if event.keystroke.modifiers.modified() {
-        return None;
-    }
-    match event.keystroke.key.as_str() {
-        "p" => Some(CommandId::Practice),
-        "h" => Some(CommandId::RevealHint),
-        "s" => Some(CommandId::ShowAnswer),
-        "n" => Some(CommandId::Next),
-        "escape" => Some(CommandId::BackToOverview),
-        _ => None,
-    }
-}
+use crate::assign_keys::pressed_command;
+use crate::translate_text::Language;
 
 impl PracticeOpeningsView {
     pub(super) fn on_key_capture(
@@ -30,7 +17,9 @@ impl PracticeOpeningsView {
         if self.board.read(cx).is_entering() {
             return;
         }
-        let Some(id) = command_for_event(event) else {
+        let commands = self.commands(Language::current(cx));
+        let commands = commands.iter().map(|entry| (entry.id, entry.key));
+        let Some(id) = pressed_command(commands, &event.keystroke, cx) else {
             return;
         };
         if !self.command_enabled(id, cx) {

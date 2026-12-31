@@ -9,6 +9,7 @@ use kingfisher_app::save_game::AutoSaveSetting;
 
 use super::*;
 use crate::apply_theme::{ThemeChange, ThemeMode, ThemeSettings, apply_theme};
+use crate::assign_keys::{KeyChange, KeyCommand, NamedCommand, WINDOW_AREA};
 use crate::browse_files::FolderChange;
 use crate::describe_settings::Control;
 use crate::draw_board::{BoardChange, BoardDisplay, Coordinates};
@@ -35,13 +36,25 @@ fn sections(sound: &SoundSettings, cx: &App) -> Vec<Section<SettingChange>> {
         sound,
         version: "0.1.0",
         update: &UpdateState::NotChecked,
-        window_keys: vec![Shortcut {
-            name: "New game",
-            key: "Ctrl+N".to_owned(),
-        }],
+        window_commands: vec![NEW_GAME],
+        fixed_keys: [
+            ("Next tab", "Ctrl+Tab".to_owned()),
+            ("", String::new()),
+            ("", String::new()),
+        ],
+        recording: None,
     };
     collect_sections(&values, cx)
 }
+
+const NEW_GAME: NamedCommand = NamedCommand {
+    name: "New game",
+    command: KeyCommand {
+        area: WINDOW_AREA,
+        slug: "new-game",
+        keys: "Main+N",
+    },
+};
 
 fn section<'a>(sections: &'a [Section<SettingChange>], id: &str) -> &'a Section<SettingChange> {
     let found = sections.iter().find(|section| section.id == id);
@@ -174,7 +187,15 @@ async fn resetting_a_section_asks_all_its_owners_and_no_other(cx: &mut TestAppCo
         ]
     );
     page.click("settings-section-keys");
-    assert!(!page.shows("settings-reset-keys"));
+    page.click("settings-key-window.new-game-change");
+    page.click("settings-reset-keys");
+    assert_eq!(
+        page.take(),
+        [
+            SettingChange::Keys(KeyChange::Record(NEW_GAME.command)),
+            SettingChange::Keys(KeyChange::Reset),
+        ]
+    );
 }
 
 #[gpui::test]
@@ -212,35 +233,42 @@ async fn keyboard_reaches_and_uses_the_controls(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_key_list_names_only_commands_with_a_key(cx: &mut TestAppContext) {
+fn the_key_list_shows_every_view(cx: &mut TestAppContext) {
     cx.update(|cx| {
         Language::English.apply(cx);
         let sections = sections(&SoundSettings::default(), cx);
         let keys = section(&sections, "keys");
         assert_eq!(keys.rows[0].title, "New game");
-        for row in &keys.rows {
-            assert!(
-                matches!(&row.control, Control::Text(key) if !key.is_empty()),
-                "{row:?}"
-            );
-        }
-        let found = |query: &str| keys.find(query).len();
-        assert!(found("flip board") >= 2, "games and puzzles both have it");
-        assert!(found("puzzles") > 3);
-    });
-}
-
-#[gpui::test]
-fn the_key_list_covers_reports_and_opening_practice(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        Language::English.apply(cx);
-        let sections = sections(&SoundSettings::default(), cx);
-        let keys = section(&sections, "keys");
         let shown = |area: &str| {
             let rows = keys.rows.iter().filter(|row| row.id.contains(area));
             rows.map(|row| row.title).collect::<Vec<_>>()
         };
-        assert_eq!(shown("key-review-"), ["Cancel review"]);
-        assert_eq!(shown("key-practice-").len(), 5);
+        assert_eq!(shown("key-review."), ["Cancel review"]);
+        assert_eq!(shown("key-practice.").len(), 5);
+        assert_eq!(shown("key-play.").len(), 7);
+        assert_eq!(shown("key-fixed-")[0], "Next tab");
+    });
+}
+
+#[gpui::test]
+fn a_command_shows_its_key_or_that_it_has_none(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Language::English.apply(cx);
+        let sections = sections(&SoundSettings::default(), cx);
+        let keys = section(&sections, "keys");
+        let value = |id: &str| {
+            let row = keys.rows.iter().find(|row| row.id == id).expect("row");
+            match &row.control {
+                Control::Buttons { value, buttons } => (value.as_str(), buttons.len()),
+                Control::Text(text) => (text.as_str(), 0),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(value("key-game.undo"), ("Ctrl+Z", 1));
+        assert_eq!(value("key-game.promote"), ("No key", 1));
+        assert_eq!(value("key-play.cancel-premove"), ("Escape", 0));
+        assert_eq!(value("key-fixed-0"), ("Ctrl+Tab", 0));
+        assert!(keys.find("flip board").len() >= 2, "games and play");
+        assert!(keys.find("ctrl+z").len() == 1);
     });
 }

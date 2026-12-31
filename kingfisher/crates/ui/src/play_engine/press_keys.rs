@@ -1,20 +1,12 @@
-//! Global keys of the play view: Escape and F.
+//! Keys of the play view.
 
 use gpui::{Context, KeyDownEvent, Window};
 use kingfisher_app::play_engine::PlayScreen;
 
 use super::PlayEngineView;
-use super::build_commands::CommandId;
+use super::build_commands::build_commands;
+use crate::assign_keys::pressed_command;
 use crate::translate_text::Language;
-
-fn plain_key(event: &KeyDownEvent) -> bool {
-    let modifiers = event.keystroke.modifiers;
-    !modifiers.control
-        && !modifiers.platform
-        && !modifiers.alt
-        && !modifiers.function
-        && !modifiers.shift
-}
 
 impl PlayEngineView {
     pub(super) fn on_key_capture(
@@ -44,13 +36,14 @@ impl PlayEngineView {
         if !in_game || self.board.read(cx).is_entering() {
             return;
         }
-        let command = match event.keystroke.key.to_ascii_lowercase().as_str() {
-            "f" => CommandId::Flip,
-            "escape" => CommandId::CancelPremove,
-            _ => return,
+        let commands = build_commands(self.snapshot.as_ref(), Language::current(cx));
+        let commands = commands
+            .iter()
+            .map(|entry| ((entry.id, entry.enabled), entry.key));
+        let Some((command, enabled)) = pressed_command(commands, &event.keystroke, cx) else {
+            return;
         };
-        let language = Language::current(cx);
-        if !plain_key(event) || !self.command_entry(command, language, cx).enabled {
+        if !enabled {
             return;
         }
         window.prevent_default();

@@ -3,96 +3,11 @@
 use gpui::{App, Context, Focusable, KeyDownEvent, Window};
 use kingfisher_domain::edit_tree::Edit;
 
+use super::list_commands::COMMAND_TABLE;
 use super::report_moves::command_event;
 use super::{CommandId, EditGameView};
+use crate::assign_keys::pressed_command;
 use crate::translate_text::Language;
-
-fn secondary_command(key: &str, shift: bool) -> Option<CommandId> {
-    match (key.to_ascii_lowercase().as_str(), shift) {
-        ("z", false) => Some(CommandId::Undo),
-        ("z", true) => Some(CommandId::Redo),
-        ("l", false) => Some(CommandId::ClearShapes),
-        ("k", false) => Some(CommandId::CopyPgn),
-        ("k", true) => Some(CommandId::CopyFen),
-        ("a", false) => Some(CommandId::ToggleEngines),
-        ("b", false) => Some(CommandId::ToggleMoves),
-        _ => None,
-    }
-}
-
-fn plain_command(key: &str, shift: bool) -> Option<CommandId> {
-    match (key, shift) {
-        ("left", false) => Some(CommandId::Previous),
-        ("right", false) => Some(CommandId::Next),
-        ("up", false) => Some(CommandId::VariationStart),
-        ("down", false) => Some(CommandId::VariationEnd),
-        ("left", true) => Some(CommandId::PreviousBranchingPoint),
-        ("right", true) => Some(CommandId::NextBranchingPoint),
-        ("up", true) | ("home", _) => Some(CommandId::Start),
-        ("down", true) | ("end", _) => Some(CommandId::End),
-        ("delete", false) => Some(CommandId::Delete),
-        ("1", false) => Some(CommandId::Glyph1),
-        ("2", false) => Some(CommandId::Glyph2),
-        ("3", false) => Some(CommandId::Glyph3),
-        ("4", false) => Some(CommandId::Glyph4),
-        ("5", false) => Some(CommandId::Glyph5),
-        ("6", false) => Some(CommandId::Glyph6),
-        ("f12", false) => Some(CommandId::ReviewGame),
-        ("pageup", false) => Some(CommandId::PreviousGame),
-        ("pagedown", false) => Some(CommandId::NextGame),
-        _ => None,
-    }
-}
-
-fn letter_command(key: &str, shift: bool) -> Option<CommandId> {
-    if shift {
-        return None;
-    }
-    match key.to_ascii_lowercase().as_str() {
-        "f" => Some(CommandId::Flip),
-        "c" => Some(CommandId::NextVariation),
-        "x" => Some(CommandId::PreviousVariation),
-        "d" => Some(CommandId::Comment),
-        "a" => Some(CommandId::ShowMoves),
-        "b" => Some(CommandId::ShowExplorer),
-        "r" => Some(CommandId::ShowReport),
-        "i" => Some(CommandId::ShowInfo),
-        "z" => Some(CommandId::ToggleEvaluation),
-        _ => None,
-    }
-}
-
-/// Maps a key event to an editor command.
-pub(crate) fn command_for_event(event: &KeyDownEvent, cx: &App) -> Option<CommandId> {
-    command_for_event_on(event, cx.platform_info().is_mac())
-}
-
-fn command_for_event_on(event: &KeyDownEvent, is_mac: bool) -> Option<CommandId> {
-    let key = event.keystroke.key.as_str();
-    let modifiers = event.keystroke.modifiers;
-    if modifiers.function || modifiers.alt {
-        return None;
-    }
-    let secondary = if is_mac {
-        modifiers.platform
-    } else {
-        modifiers.control
-    };
-    if secondary {
-        return secondary_command(key, modifiers.shift);
-    }
-    // Ctrl on a Mac belongs to no command here.
-    if modifiers.control || modifiers.platform {
-        return None;
-    }
-    if key == "f10" {
-        return modifiers.shift.then_some(CommandId::OpenMenu);
-    }
-    if key.eq_ignore_ascii_case("contextmenu") {
-        return Some(CommandId::OpenMenu);
-    }
-    plain_command(key, modifiers.shift).or_else(|| letter_command(key, modifiers.shift))
-}
 
 fn plain_key(event: &KeyDownEvent) -> bool {
     let modifiers = event.keystroke.modifiers;
@@ -149,11 +64,12 @@ impl EditGameView {
         if self.board.read(cx).is_entering() && plain_key(event) {
             return;
         }
-        let Some(id) = command_for_event(event, cx) else {
+        let commands = COMMAND_TABLE.iter().map(|spec| (spec.id, spec.key));
+        let Some(id) = pressed_command(commands, &event.keystroke, cx) else {
             return;
         };
         let language = Language::current(cx);
-        if !self.command_entry(id, language, cx).enabled {
+        if !self.command_entry(id, language).enabled {
             return;
         }
         window.prevent_default();
@@ -318,68 +234,18 @@ mod tests {
     use super::*;
     use gpui::Keystroke;
 
-    fn event(key: &str, modifiers: gpui::Modifiers) -> KeyDownEvent {
-        KeyDownEvent {
+    #[test]
+    fn plain_keys_accept_only_unmodified_key_presses() {
+        let event = |modifiers| KeyDownEvent {
             keystroke: Keystroke {
                 modifiers,
-                key: key.to_owned(),
+                key: "right".to_owned(),
                 key_char: None,
             },
             is_held: false,
             prefer_character_input: false,
-        }
-    }
-
-    #[test]
-    fn modified_function_and_context_keys_map_safely() {
-        assert_eq!(secondary_command("x", false), None);
-        assert_eq!(secondary_command("z", false), Some(CommandId::Undo));
-        assert_eq!(secondary_command("z", true), Some(CommandId::Redo));
-        let alt = gpui::Modifiers {
-            alt: true,
-            ..gpui::Modifiers::default()
         };
-        assert_eq!(command_for_event_on(&event("f", alt), false), None);
-        let function = gpui::Modifiers {
-            function: true,
-            ..gpui::Modifiers::default()
-        };
-        assert_eq!(command_for_event_on(&event("f", function), false), None);
-        assert_eq!(
-            command_for_event_on(&event("contextmenu", gpui::Modifiers::default()), false),
-            Some(CommandId::OpenMenu)
-        );
-        assert_eq!(
-            command_for_event_on(&event("f10", gpui::Modifiers::default()), false),
-            None
-        );
-    }
-
-    #[test]
-    fn mac_uses_platform_as_the_secondary_modifier_and_ctrl_tab_stays_ctrl() {
-        let platform = gpui::Modifiers {
-            platform: true,
-            ..gpui::Modifiers::default()
-        };
-        let control = gpui::Modifiers {
-            control: true,
-            ..gpui::Modifiers::default()
-        };
-        assert_eq!(
-            command_for_event_on(&event("z", platform), true),
-            Some(CommandId::Undo)
-        );
-        assert_eq!(command_for_event_on(&event("z", control), true), None);
-        assert_eq!(
-            command_for_event_on(&event("z", control), false),
-            Some(CommandId::Undo)
-        );
-        assert_eq!(command_for_event_on(&event("tab", control), true), None);
-    }
-
-    #[test]
-    fn plain_keys_accept_only_unmodified_key_presses() {
-        assert!(plain_key(&event("right", gpui::Modifiers::default())));
+        assert!(plain_key(&event(gpui::Modifiers::default())));
         for modifiers in [
             gpui::Modifiers {
                 control: true,
@@ -398,28 +264,7 @@ mod tests {
                 ..gpui::Modifiers::default()
             },
         ] {
-            assert!(!plain_key(&event("right", modifiers)));
+            assert!(!plain_key(&event(modifiers)));
         }
-    }
-
-    #[test]
-    fn shift_and_unbound_keys_choose_the_expected_command() {
-        let shift = gpui::Modifiers {
-            shift: true,
-            ..gpui::Modifiers::default()
-        };
-        assert_eq!(command_for_event_on(&event("f", shift), false), None);
-        assert_eq!(
-            command_for_event_on(&event("up", shift), false),
-            Some(CommandId::Start)
-        );
-        assert_eq!(
-            command_for_event_on(&event("left", shift), false),
-            Some(CommandId::PreviousBranchingPoint)
-        );
-        assert_eq!(
-            command_for_event_on(&event("q", gpui::Modifiers::default()), false),
-            None
-        );
     }
 }

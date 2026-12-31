@@ -2,6 +2,7 @@
 
 use kingfisher_app::play_engine::{GameState, PlayScreen, PlaySnapshot};
 
+use crate::assign_keys::{KeyCommand, NamedCommand};
 use crate::translate_text::{Language, tr};
 
 /// Identity of one command of the play view.
@@ -46,108 +47,100 @@ pub struct Command {
     pub id: CommandId,
     /// Translated visible name.
     pub name: &'static str,
-    /// Default key, empty when unbound.
-    pub key: &'static str,
+    /// The key that starts it.
+    pub key: KeyCommand,
     /// Whether the command currently applies.
     pub enabled: bool,
 }
 
 struct CommandSpec {
     id: CommandId,
-    slug: &'static str,
-    key: &'static str,
+    key: KeyCommand,
     name: fn(Language) -> &'static str,
+}
+
+const fn play_key(slug: &'static str, keys: &'static str) -> KeyCommand {
+    KeyCommand {
+        area: "play",
+        slug,
+        keys,
+    }
 }
 
 const COMMAND_TABLE: [CommandSpec; 15] = [
     CommandSpec {
         id: CommandId::StartGame,
-        slug: "start",
-        key: "",
+        key: play_key("start", ""),
         name: |language| tr!(language, "play.command.start"),
     },
     CommandSpec {
         id: CommandId::CancelStart,
-        slug: "cancel-start",
-        key: "",
+        key: play_key("cancel-start", ""),
         name: |language| tr!(language, "play.command.cancel_start"),
     },
     CommandSpec {
         id: CommandId::InstallEngine,
-        slug: "install-engine",
-        key: "",
+        key: play_key("install-engine", ""),
         name: |language| tr!(language, "play.command.install_engine"),
     },
     CommandSpec {
         id: CommandId::Flip,
-        slug: "flip",
-        key: "F",
+        key: play_key("flip", "F"),
         name: |language| tr!(language, "play.command.flip"),
     },
     CommandSpec {
         id: CommandId::TakeBack,
-        slug: "takeback",
-        key: "",
+        key: play_key("takeback", ""),
         name: |language| tr!(language, "play.command.takeback"),
     },
     CommandSpec {
         id: CommandId::Resign,
-        slug: "resign",
-        key: "",
+        key: play_key("resign", ""),
         name: |language| tr!(language, "play.command.resign"),
     },
     CommandSpec {
         id: CommandId::Abort,
-        slug: "abort",
-        key: "",
+        key: play_key("abort", ""),
         name: |language| tr!(language, "play.command.abort"),
     },
     CommandSpec {
         id: CommandId::OfferDraw,
-        slug: "offer-draw",
-        key: "",
+        key: play_key("offer-draw", ""),
         name: |language| tr!(language, "play.command.draw"),
     },
     CommandSpec {
         id: CommandId::AcceptDraw,
-        slug: "accept-draw",
-        key: "",
+        key: play_key("accept-draw", ""),
         name: |language| tr!(language, "play.command.accept_draw"),
     },
     CommandSpec {
         id: CommandId::ClaimDraw,
-        slug: "claim-draw",
-        key: "",
+        key: play_key("claim-draw", ""),
         name: |language| tr!(language, "play.command.claim_draw"),
     },
     CommandSpec {
         id: CommandId::CancelPremove,
-        slug: "cancel-premove",
-        key: "Escape",
+        key: play_key("cancel-premove", "Escape"),
         name: |language| tr!(language, "play.command.cancel_premove"),
     },
     CommandSpec {
         id: CommandId::Analyse,
-        slug: "analyse",
-        key: "",
+        key: play_key("analyse", ""),
         name: |language| tr!(language, "play.command.analyse"),
     },
     CommandSpec {
         id: CommandId::PlayAgain,
-        slug: "play-again",
-        key: "",
+        key: play_key("play-again", ""),
         name: |language| tr!(language, "play.command.play_again"),
     },
     CommandSpec {
         id: CommandId::RestartEngine,
-        slug: "restart-engine",
-        key: "",
+        key: play_key("restart-engine", ""),
         name: |language| tr!(language, "play.command.restart_engine"),
     },
     CommandSpec {
         id: CommandId::EndGame,
-        slug: "end-game",
-        key: "",
+        key: play_key("end-game", ""),
         name: |language| tr!(language, "play.command.end_game"),
     },
 ];
@@ -161,14 +154,19 @@ pub fn command_name(id: CommandId, language: Language) -> &'static str {
     command_spec(id).map_or("", |spec| (spec.name)(language))
 }
 
-/// The default key label of a play command.
-pub fn command_key(id: CommandId) -> &'static str {
-    command_spec(id).map_or("", |spec| spec.key)
+/// The key of a play command, none for a command that is not in the table.
+pub fn command_key(id: CommandId) -> KeyCommand {
+    const NONE: KeyCommand = KeyCommand {
+        area: "play",
+        slug: "other",
+        keys: "",
+    };
+    command_spec(id).map_or(NONE, |spec| spec.key)
 }
 
 /// The stable slug used in element ids.
 pub(crate) fn command_slug(id: CommandId) -> &'static str {
-    command_spec(id).map_or("other", |spec| spec.slug)
+    command_key(id).slug
 }
 
 fn game_of(snapshot: Option<&PlaySnapshot>) -> Option<&kingfisher_app::play_engine::GameSnapshot> {
@@ -225,4 +223,23 @@ pub(super) fn build_commands(snapshot: Option<&PlaySnapshot>, language: Language
             enabled: command_enabled(spec.id, snapshot),
         })
         .collect()
+}
+
+/// The commands of a running game, for the list of keys.
+pub(crate) fn key_commands(language: Language) -> Vec<NamedCommand> {
+    use self::CommandId::{Abort, CancelPremove, ClaimDraw, Flip, OfferDraw, Resign, TakeBack};
+    let commands = [
+        Flip,
+        TakeBack,
+        OfferDraw,
+        ClaimDraw,
+        Resign,
+        Abort,
+        CancelPremove,
+    ];
+    let named = commands.map(|id| NamedCommand {
+        name: command_name(id, language),
+        command: command_key(id),
+    });
+    Vec::from(named)
 }

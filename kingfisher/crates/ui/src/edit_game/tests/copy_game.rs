@@ -42,8 +42,8 @@ async fn the_menu_copies_the_position_of_the_clicked_move(cx: &mut TestAppContex
 async fn all_drawings_of_a_position_are_cleared_in_one_undoable_step(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, GAME);
     let clearable = |visual: &mut VisualTestContext| {
-        fixture.view.read_with(visual, |view, cx| {
-            view.command_entry(CommandId::ClearShapes, Language::English, cx)
+        fixture.view.read_with(visual, |view, _| {
+            view.command_entry(CommandId::ClearShapes, Language::English)
                 .enabled
         })
     };

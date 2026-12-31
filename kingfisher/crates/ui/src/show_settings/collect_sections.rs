@@ -7,8 +7,9 @@ use kingfisher_app::check_update::UpdateState;
 use kingfisher_app::play_sound::SoundSettings;
 use kingfisher_app::save_game::AutoSaveSetting;
 
-use super::list_shortcuts::{Shortcut, shortcut_rows};
+use super::list_shortcuts::shortcut_rows;
 use crate::apply_theme::{ThemeChange, ThemeSettings};
+use crate::assign_keys::{KeyChange, KeyRecording, NamedCommand};
 use crate::browse_files::FolderChange;
 use crate::check_update::UpdateAction;
 use crate::describe_settings::Section;
@@ -42,8 +43,12 @@ pub struct SettingValues<'a> {
     pub version: &'a str,
     /// What is known about newer versions.
     pub update: &'a UpdateState,
-    /// Keys of the window itself.
-    pub window_keys: Vec<Shortcut>,
+    /// Commands of the window itself.
+    pub window_commands: Vec<NamedCommand>,
+    /// Keys of the window that never change, with the names of what they do.
+    pub fixed_keys: [(&'static str, String); 3],
+    /// The command waiting for its new key.
+    pub recording: Option<KeyRecording>,
 }
 
 /// A change a person asked for, tagged with the owner that carries it out.
@@ -67,6 +72,8 @@ pub enum SettingChange {
     Network(bool),
     /// Sound settings.
     Sound(SoundChange),
+    /// Keys of the commands.
+    Keys(KeyChange),
     /// Newer versions.
     Update(UpdateAction),
 }
@@ -74,19 +81,13 @@ pub enum SettingChange {
 /// Builds all sections from top to bottom.
 pub fn collect_sections(values: &SettingValues<'_>, cx: &App) -> Vec<Section<SettingChange>> {
     let language = Language::current(cx);
-    let mut keys = Section::new(
-        "keys",
-        tr!(language, "settings.section.shortcuts"),
-        tr!(language, "settings.section.shortcuts.description"),
-    );
-    keys.rows = shortcut_rows(values.window_keys.clone(), language, cx);
     vec![
         appearance(values, language),
         board(values, language),
         files(values, language),
         network(values, language),
         sound(values, language),
-        keys,
+        keys(values, cx),
         about(values, language),
     ]
 }
@@ -173,6 +174,20 @@ fn sound(values: &SettingValues<'_>, language: Language) -> Section<SettingChang
         crate::play_sound::rows(values.sound, language),
         SoundChange::Reset,
         SettingChange::Sound,
+    )
+}
+
+fn keys(values: &SettingValues<'_>, cx: &App) -> Section<SettingChange> {
+    let language = Language::current(cx);
+    Section::new(
+        "keys",
+        tr!(language, "settings.section.shortcuts"),
+        tr!(language, "settings.section.shortcuts.description"),
+    )
+    .settings(
+        shortcut_rows(values, cx),
+        KeyChange::Reset,
+        SettingChange::Keys,
     )
 }
 

@@ -111,6 +111,17 @@ pub struct Choice<C> {
     pub change: C,
 }
 
+/// One button of a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Action<C> {
+    /// Stable identifier, part of the element id.
+    pub id: &'static str,
+    /// Button label.
+    pub label: &'static str,
+    /// The change the button asks for.
+    pub change: C,
+}
+
 /// The control of one row.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Control<C> {
@@ -132,20 +143,25 @@ pub enum Control<C> {
         /// The next higher value, or `None` at the upper limit.
         increase: Option<C>,
     },
-    /// An action button after an optional value such as a folder.
-    Button {
+    /// Action buttons after an optional value such as a folder.
+    Buttons {
         /// Current value, empty when there is none to show.
         value: String,
-        /// Button label.
-        label: &'static str,
-        /// The change the button asks for.
-        change: C,
+        /// The buttons from left to right.
+        buttons: Vec<Action<C>>,
     },
     /// Text without a control, such as a key.
     Text(String),
 }
 
 impl<C> Control<C> {
+    /// One button after an optional value.
+    pub fn button(value: String, label: &'static str, change: C) -> Self {
+        let id = "change";
+        let buttons = vec![Action { id, label, change }];
+        Self::Buttons { value, buttons }
+    }
+
     fn map<D>(self, wrap: fn(C) -> D) -> Control<D> {
         match self {
             Self::Choices(choices) => Control::Choices(
@@ -172,14 +188,16 @@ impl<C> Control<C> {
                 decrease: decrease.map(wrap),
                 increase: increase.map(wrap),
             },
-            Self::Button {
+            Self::Buttons { value, buttons } => Control::Buttons {
                 value,
-                label,
-                change,
-            } => Control::Button {
-                value,
-                label,
-                change: wrap(change),
+                buttons: buttons
+                    .into_iter()
+                    .map(|button| Action {
+                        id: button.id,
+                        label: button.label,
+                        change: wrap(button.change),
+                    })
+                    .collect(),
             },
             Self::Text(text) => Control::Text(text),
         }
@@ -188,7 +206,10 @@ impl<C> Control<C> {
     fn matches(&self, query: &str) -> bool {
         match self {
             Self::Choices(choices) => choices.iter().any(|choice| contains(choice.label, query)),
-            Self::Button { value, label, .. } => contains(value, query) || contains(label, query),
+            Self::Buttons { value, buttons } => {
+                let mut labels = buttons.iter().map(|button| button.label);
+                contains(value, query) || labels.any(|label| contains(label, query))
+            }
             Self::Text(text) => contains(text, query),
             Self::Toggle { .. } | Self::Stepper { .. } => false,
         }
@@ -223,11 +244,7 @@ mod tests {
             decrease: None,
             increase: Some(4),
         };
-        let button = Control::Button {
-            value: "/games".to_owned(),
-            label: "Change",
-            change: 5,
-        };
+        let button = Control::button("/games".to_owned(), "Change", 5);
         let rows = vec![
             Row::new("mode", "Theme", "Colour scheme", Control::Choices(choices)),
             Row::new("sound", "Sound", "", toggle),
@@ -263,7 +280,9 @@ mod tests {
                     assert_eq!(value, "14");
                     decrease.into_iter().chain(increase).collect()
                 }
-                Control::Button { change, .. } => vec![change],
+                Control::Buttons { buttons, .. } => {
+                    buttons.into_iter().map(|button| button.change).collect()
+                }
                 Control::Text(text) => vec![text],
             })
             .collect();

@@ -2,7 +2,7 @@
 
 use gpui::{AnyView, Context, KeyDownEvent, Role, SharedString, Stateful, div, prelude::*, px};
 
-use super::EditGameView;
+use super::{CommandId, EditGameView, command_key};
 use crate::apply_theme::{TextTooltip, Theme};
 use crate::translate_text::{Language, tr};
 
@@ -33,13 +33,13 @@ impl GamePanel {
         }
     }
 
-    /// Shortcut key selecting this panel.
-    pub fn key(self) -> &'static str {
+    /// The command that shows this panel.
+    fn command(self) -> CommandId {
         match self {
-            Self::Moves => "a",
-            Self::Explorer => "b",
-            Self::Report => "r",
-            Self::Info => "i",
+            Self::Moves => CommandId::ShowMoves,
+            Self::Explorer => CommandId::ShowExplorer,
+            Self::Report => CommandId::ShowReport,
+            Self::Info => CommandId::ShowInfo,
         }
     }
 
@@ -51,13 +51,6 @@ impl GamePanel {
             Self::Report => "report",
             Self::Info => "info",
         }
-    }
-
-    /// Finds the panel selected by a plain key.
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|panel| panel.key().eq_ignore_ascii_case(key))
     }
 }
 
@@ -88,7 +81,7 @@ impl EditGameView {
         let (language, theme) = paint;
         let active = self.panel == panel;
         let title = panel.title(language);
-        let key = SharedString::from(panel.key());
+        let key = SharedString::from(command_key(panel.command()).label(cx));
         let debug_id = format!("game-panel-tab-{}", panel.slug());
         div()
             .id(debug_id.clone())

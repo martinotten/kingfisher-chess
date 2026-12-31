@@ -31,6 +31,7 @@ use kingfisher_app::practice_openings::{
 use shakmaty::Chess;
 
 use crate::apply_theme::Theme;
+use crate::assign_keys::NamedCommand;
 pub(super) use crate::enter_move::{BoardState, EnterMoveView, Intent, square_name};
 use crate::translate_text::{Language, format_integer, tr};
 
@@ -45,9 +46,16 @@ pub use self::read_state::PracticeAccess;
 const DIFFICULT_ROW_HEIGHT: f32 = 48.0;
 const GAP_ROW_HEIGHT: f32 = 48.0;
 
-/// The commands of this view for the list of keys.
-pub(crate) fn shortcut_commands(language: Language) -> Vec<Command> {
-    build_commands::build_commands(None, language)
+/// The commands with a key, for the list of keys.
+pub(crate) fn key_commands(language: Language) -> Vec<NamedCommand> {
+    let commands = build_commands::build_commands(None, language).into_iter();
+    let named = commands.map(|entry| NamedCommand {
+        name: entry.name,
+        command: entry.key,
+    });
+    named
+        .filter(|entry| !entry.command.keys.is_empty())
+        .collect()
 }
 
 type PracticeEventHandler = Rc<dyn Fn(PracticeOpeningsEvent, &mut App)>;

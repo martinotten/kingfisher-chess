@@ -6,6 +6,7 @@
 )]
 
 mod arrange_questions;
+mod change_keys;
 mod change_settings;
 mod close_activities;
 mod connect_account;

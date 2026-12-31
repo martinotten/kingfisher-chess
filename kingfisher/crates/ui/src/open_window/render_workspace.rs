@@ -75,6 +75,8 @@ impl Workspace {
             .text_color(theme.palette.text)
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::on_key_capture))
+            .on_action(cx.listener(Self::on_command))
+            .on_action(cx.listener(Self::on_menu_key))
             .on_key_down(move_focus)
     }
 

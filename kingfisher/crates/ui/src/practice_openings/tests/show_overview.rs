@@ -51,7 +51,7 @@ async fn overview_shows_stats_lists_controls_opens_lines_and_emits_actions(
     let commands = fixture
         .view
         .read_with(visual, |view, _| view.commands(Language::English));
-    assert_eq!(command(&commands, CommandId::Practice).key, "P");
+    assert_eq!(command(&commands, CommandId::Practice).key.keys, "P");
     assert!(command(&commands, CommandId::Practice).enabled);
     assert!(!command(&commands, CommandId::RevealHint).enabled);
     assert!(!command(&commands, CommandId::Next).enabled);

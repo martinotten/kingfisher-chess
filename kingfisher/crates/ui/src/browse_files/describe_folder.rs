@@ -20,10 +20,10 @@ pub fn rows(folder: &Path, language: Language) -> Vec<Row<FolderChange>> {
         "files-folder",
         tr!(language, "settings.files_folder"),
         tr!(language, "settings.files_folder.description"),
-        Control::Button {
-            value: folder.display().to_string(),
-            label: tr!(language, "settings.change"),
-            change: FolderChange::Choose,
-        },
+        Control::button(
+            folder.display().to_string(),
+            tr!(language, "settings.change"),
+            FolderChange::Choose,
+        ),
     )]
 }

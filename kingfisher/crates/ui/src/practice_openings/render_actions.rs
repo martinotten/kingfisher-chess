@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use gpui::{App, Context, div, prelude::*, px};
+use gpui::{App, Context, SharedString, div, prelude::*, px};
 use kingfisher_app::practice_openings::{PracticeError, PracticeSaveState};
 
 use super::PracticeOpeningsView;
@@ -42,12 +42,13 @@ impl PracticeOpeningsView {
             .disabled(!entry.enabled)
             .on_click(cx.listener(move |view, _, _, cx| view.execute_command(id, cx)))
             .render(cx);
-        if entry.key.is_empty() {
+        let key = SharedString::from(entry.key.label(cx));
+        if key.is_empty() {
             return button;
         }
         button
-            .aria_description(entry.key)
-            .tooltip(move |_, cx| cx.new(|_| TextTooltip::new(entry.key)).into())
+            .aria_description(key.clone())
+            .tooltip(move |_, cx| cx.new(|_| TextTooltip::new(key.clone())).into())
     }
 
     pub(super) fn render_notices(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {

@@ -284,12 +284,11 @@ async fn the_evaluation_can_be_hidden_with_its_arrows_and_the_board_grows(cx: &m
 #[gpui::test]
 async fn every_side_panel_has_its_own_key_and_name(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, GAME);
-    for panel in GamePanel::ALL {
-        visual.simulate_keystrokes(panel.key());
+    for (key, panel) in ["a", "b", "r", "i"].into_iter().zip(GamePanel::ALL) {
+        visual.simulate_keystrokes(key);
         assert_eq!(
             fixture.view.read_with(visual, |view, _| view.panel()),
             panel
         );
-        assert_eq!(GamePanel::from_key(panel.key()), Some(panel));
     }
 }

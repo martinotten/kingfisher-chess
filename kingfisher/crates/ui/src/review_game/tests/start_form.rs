@@ -28,11 +28,11 @@ async fn start_form_exposes_accessible_controls_and_updates_settings(cx: &mut Te
     let commands = fixture
         .view
         .read_with(visual, |view, _| view.commands(Language::English));
-    assert_eq!(command(&commands, CommandId::Start).key, "F12");
+    assert_eq!(command(&commands, CommandId::Start).key.keys, "F12");
     assert_eq!(command(&commands, CommandId::Start).name, "Start review");
     assert!(command(&commands, CommandId::Start).enabled);
     assert!(!tree.contains("New report"), "{tree}");
-    assert_eq!(command(&commands, CommandId::Cancel).key, "Escape");
+    assert_eq!(command(&commands, CommandId::Cancel).key.keys, "Escape");
     assert!(!command(&commands, CommandId::Cancel).enabled);
     assert!(!command(&commands, CommandId::Resume).enabled);
     assert!(!command(&commands, CommandId::ApplyEdits).enabled);

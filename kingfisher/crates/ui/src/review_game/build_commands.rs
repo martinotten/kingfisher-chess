@@ -3,6 +3,7 @@
 use kingfisher_app::review_game::{ReportFit, ReviewStatus};
 
 use super::read_state::{ReviewGameState, start_ready};
+use crate::assign_keys::KeyCommand;
 use crate::translate_text::{Language, tr};
 
 /// Identity of one command of the review view.
@@ -33,8 +34,8 @@ pub struct Command {
     pub id: CommandId,
     /// Translated visible name.
     pub name: &'static str,
-    /// Human-readable default key, empty when unbound.
-    pub key: &'static str,
+    /// The key that starts it.
+    pub key: KeyCommand,
     /// Whether the command currently applies.
     pub enabled: bool,
 }
@@ -86,18 +87,20 @@ fn command_name(id: CommandId, language: Language) -> &'static str {
     }
 }
 
-/// The default key of a command.
-pub(super) fn command_key(id: CommandId) -> &'static str {
-    match id {
-        CommandId::Start => "F12",
-        CommandId::Cancel => "Escape",
+/// The key of a command.
+pub(super) fn command_key(id: CommandId) -> KeyCommand {
+    let (area, slug, keys) = match id {
+        // The game editor has the key, because the report may not be open yet.
+        CommandId::Start => ("game", "review-game", "F12"),
+        CommandId::Cancel => ("review", "cancel", "Escape"),
         CommandId::Resume
         | CommandId::NewReport
         | CommandId::BackToReport
         | CommandId::ApplyEdits
         | CommandId::InstallEngine
-        | CommandId::DismissError => "",
-    }
+        | CommandId::DismissError => ("review", "other", ""),
+    };
+    KeyCommand { area, slug, keys }
 }
 
 fn running(state: Option<&ReviewGameState>) -> bool {

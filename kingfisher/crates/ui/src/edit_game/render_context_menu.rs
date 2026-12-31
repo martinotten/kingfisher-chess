@@ -65,11 +65,11 @@ impl EditGameView {
         self.select_node(request.node, window, cx);
         let language = Language::current(cx);
         let actions = MENU_ITEMS.map(|id| {
-            let entry = self.command_entry(id, language, cx);
+            let entry = self.command_entry(id, language);
             MenuAction {
                 slug: command_slug(id),
                 label: entry.name,
-                key: entry.key,
+                key: entry.key.label(cx),
                 enabled: entry.enabled,
             }
         });

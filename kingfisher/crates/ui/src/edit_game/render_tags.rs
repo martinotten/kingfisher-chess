@@ -77,9 +77,9 @@ impl EditGameView {
         let language = Language::current(cx);
         let number = index.saturating_add(1).to_string();
         let step = |id: CommandId, element: &'static str| {
-            let entry = self.command_entry(id, language, cx);
+            let entry = self.command_entry(id, language);
             Button::new(element, entry.name, ButtonKind::Secondary)
-                .hint(entry.key)
+                .hint(entry.key.label(cx))
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.execute_command(id, window, cx);
                 }))

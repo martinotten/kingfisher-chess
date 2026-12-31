@@ -971,7 +971,7 @@ fn solved_with_help_keeps_solution_arrows_alive_and_disables_reveal(cx: &mut Tes
     assert!(solved.can_replay_solution);
     assert!(solved.can_step_back);
     assert!(!solved.can_reveal);
-    let commands = view.read_with(visual, |view, cx| view.commands(Language::English, cx));
+    let commands = view.read_with(visual, |view, _| view.commands(Language::English));
     let reveal = commands
         .iter()
         .find(|command| command.id == super::CommandId::ShowSolution)
@@ -1450,7 +1450,7 @@ fn missing_snapshot_and_view_helpers_are_safe(cx: &mut TestAppContext) {
     });
     let tree = a11y(visual);
     assert!(tree.contains("Open database"));
-    let commands = view.read_with(visual, |view, cx| view.commands(Language::German, cx));
+    let commands = view.read_with(visual, |view, _| view.commands(Language::German));
     assert!(
         commands
             .iter()

@@ -138,7 +138,7 @@ impl EditGameView {
             .items_center()
             .gap(px(theme.spacing.xs));
         for id in TOOLBAR {
-            let entry = self.command_entry(id, language, cx);
+            let entry = self.command_entry(id, language);
             let slug = super::build_commands::command_slug(id);
             let button = Button::new(
                 format!("edit-toolbar-{slug}"),

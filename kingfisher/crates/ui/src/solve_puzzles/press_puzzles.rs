@@ -3,46 +3,14 @@
 use gpui::{App, Context, Focusable, KeyDownEvent, Window};
 use kingfisher_app::solve_puzzles::PuzzleAction;
 
+use super::build_commands::build_commands;
 use super::{CommandId, SolvePuzzlesEvent, SolvePuzzlesView};
+use crate::assign_keys::pressed_command;
+use crate::translate_text::Language;
 
 fn plain_key(event: &KeyDownEvent) -> bool {
     let modifiers = event.keystroke.modifiers;
     !modifiers.control && !modifiers.platform && !modifiers.alt && !modifiers.function
-}
-
-fn secondary_or_modified(event: &KeyDownEvent) -> bool {
-    let modifiers = event.keystroke.modifiers;
-    modifiers.control || modifiers.platform || modifiers.alt || modifiers.function
-}
-
-fn letter_command(key: &str) -> Option<CommandId> {
-    match key {
-        "n" | "N" => Some(CommandId::Next),
-        "h" | "H" => Some(CommandId::Hint),
-        "s" | "S" => Some(CommandId::ShowSolution),
-        "r" | "R" => Some(CommandId::Replay),
-        "a" | "A" => Some(CommandId::Analyse),
-        "f" | "F" => Some(CommandId::ToggleFilter),
-        _ => None,
-    }
-}
-
-fn command_for_event(event: &KeyDownEvent) -> Option<CommandId> {
-    if secondary_or_modified(event) {
-        return None;
-    }
-    let key = event.keystroke.key.as_str();
-    if event.keystroke.modifiers.shift {
-        return None;
-    }
-    match key {
-        "left" => Some(CommandId::ReplayBack),
-        "right" => Some(CommandId::ReplayForward),
-        "home" => Some(CommandId::ReplayStart),
-        "end" => Some(CommandId::ReplayEnd),
-        _ if key.chars().count() == 1 => letter_command(key),
-        _ => None,
-    }
 }
 
 fn text_focused(window: &Window, cx: &App, view: &SolvePuzzlesView) -> bool {
@@ -68,10 +36,14 @@ impl SolvePuzzlesView {
         if plain_key(event) && self.board.read(cx).is_entering() {
             return;
         }
-        let Some(id) = command_for_event(event) else {
+        let commands = build_commands(self.snapshot.as_deref(), Language::current(cx));
+        let commands = commands
+            .iter()
+            .map(|entry| ((entry.id, entry.enabled), entry.key));
+        let Some((id, enabled)) = pressed_command(commands, &event.keystroke, cx) else {
             return;
         };
-        if !super::build_commands::command_enabled(id, self.snapshot.as_deref()) {
+        if !enabled {
             return;
         }
         window.prevent_default();

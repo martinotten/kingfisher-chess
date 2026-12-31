@@ -5,7 +5,8 @@ use kingfisher_domain::game_tree::Glyph;
 use super::capture_game::GameSnapshot;
 use super::check_commands::command_enabled;
 use super::list_commands::{COMMAND_TABLE, CommandId, CommandSpec};
-use crate::translate_text::{Language, shortcut_text};
+use crate::assign_keys::KeyCommand;
+use crate::translate_text::Language;
 
 /// One command with its translated name, default key and enabled state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,8 +15,8 @@ pub struct Command {
     pub id: CommandId,
     /// Translated visible name.
     pub name: &'static str,
-    /// Human-readable default key, empty when unbound.
-    pub key: String,
+    /// The key that starts it.
+    pub key: KeyCommand,
     /// Whether the command currently applies.
     pub enabled: bool,
 }
@@ -44,47 +45,29 @@ pub fn command_name(id: CommandId, language: Language) -> &'static str {
     command_spec(id).map_or("", |spec| (spec.name)(language))
 }
 
-/// The default key label of a command for the platform and language.
-pub fn command_key(id: CommandId, language: Language, is_mac: bool) -> String {
-    let key = command_spec(id).map_or("", |spec| spec.key);
-    if held_with_secondary(id) {
-        shortcut_text(language, is_mac, key)
-    } else {
-        key.to_owned()
-    }
-}
-
-/// Whether the key of a command is pressed together with Ctrl or Cmd.
-fn held_with_secondary(id: CommandId) -> bool {
-    matches!(
-        id,
-        CommandId::Undo
-            | CommandId::Redo
-            | CommandId::ClearShapes
-            | CommandId::CopyPgn
-            | CommandId::CopyFen
-            | CommandId::ToggleEngines
-            | CommandId::ToggleMoves
-    )
+/// The key of a command, none for a command that is not in the table.
+pub fn command_key(id: CommandId) -> KeyCommand {
+    const NONE: KeyCommand = KeyCommand {
+        area: "game",
+        slug: "other",
+        keys: "",
+    };
+    command_spec(id).map_or(NONE, |spec| spec.key)
 }
 
 /// The stable slug used in element ids.
 pub(super) fn command_slug(id: CommandId) -> &'static str {
-    command_spec(id).map_or("other", |spec| spec.slug)
+    command_key(id).slug
 }
 
 /// Builds the command table for the current snapshot.
-pub(super) fn build_commands(
-    snapshot: Option<&GameSnapshot>,
-    language: Language,
-    is_mac: bool,
-) -> Vec<Command> {
+pub(super) fn build_commands(snapshot: Option<&GameSnapshot>, language: Language) -> Vec<Command> {
     COMMAND_TABLE
         .iter()
         .map(|spec| Command {
             id: spec.id,
             name: (spec.name)(language),
-            key: command_key(spec.id, language, is_mac),
+            key: spec.key,
             enabled: command_enabled(spec.id, snapshot),
         })
         .collect()
@@ -128,35 +111,6 @@ mod tests {
         assert!(command_enabled(CommandId::MakeMain, Some(&variation)));
         let mainline = snapshot("1. e4 e5 *", &[0, 0]);
         assert!(!command_enabled(CommandId::MakeMain, Some(&mainline)));
-    }
-
-    #[test]
-    fn command_keys_follow_platform_and_language() {
-        assert_eq!(command_key(CommandId::Flip, Language::English, false), "F");
-        assert_eq!(
-            command_key(CommandId::Previous, Language::English, false),
-            "Left"
-        );
-        assert_eq!(
-            command_key(CommandId::OpenMenu, Language::English, false),
-            "Shift+F10"
-        );
-        assert_eq!(
-            command_key(CommandId::Undo, Language::English, false),
-            "Ctrl+Z"
-        );
-        assert_eq!(
-            command_key(CommandId::Undo, Language::English, true),
-            "Cmd+Z"
-        );
-        assert_eq!(
-            command_key(CommandId::Redo, Language::German, false),
-            "Strg+Shift+Z"
-        );
-        assert_eq!(
-            command_key(CommandId::Redo, Language::German, true),
-            "Cmd+Shift+Z"
-        );
     }
 
     #[test]

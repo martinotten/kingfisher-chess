@@ -1,190 +1,144 @@
-//! Global workspace shortcuts and dialog escape handling.
+//! Running the commands of the window, and the few keys that never change.
 
 use gpui::{Context, KeyDownEvent, Modifiers, Window};
 
 use super::Workspace;
-use super::show_page::{section_for_key, section_shortcuts};
-use crate::show_settings::Shortcut;
+use super::list_commands::{RunCommand, WindowCommand};
 use crate::translate_text::{Language, shortcut_text, tr};
 
-/// The keys of the window itself, for the list on the settings page.
-pub(super) fn window_shortcuts(language: Language, is_mac: bool) -> Vec<Shortcut> {
-    let named = [
-        (tr!(language, "settings.keys.new_game"), "N"),
-        (tr!(language, "settings.keys.new_tab"), "T"),
-        (tr!(language, "settings.keys.open"), "O"),
-        (tr!(language, "settings.keys.paste"), "Shift+V"),
-        (tr!(language, "settings.keys.save"), "S"),
-        (tr!(language, "settings.keys.save_as"), "Shift+S"),
-        (tr!(language, "settings.keys.close_tab"), "W"),
-        (tr!(language, "settings.keys.reopen_tab"), "Shift+T"),
-        (tr!(language, "settings.keys.tab_number"), "1 … 9"),
-        (
-            tr!(language, "settings.keys.move_tab"),
-            "Shift+Left, Shift+Right",
-        ),
-        (tr!(language, "settings.keys.sidebar"), "Shift+B"),
-        (tr!(language, "settings.keys.quit"), "Q"),
-    ];
-    let cycling = [
-        (tr!(language, "settings.keys.next_tab"), "Tab"),
-        (tr!(language, "settings.keys.previous_tab"), "Shift+Tab"),
-    ];
-    let rename = Shortcut {
-        name: tr!(language, "settings.keys.rename_tab"),
-        key: "F2".to_owned(),
-    };
-    let named = named.map(|(name, key)| Shortcut {
-        name,
-        key: shortcut_text(language, is_mac, key),
-    });
+/// The keys that go from tab to tab. They stay the same, so the settings only show them.
+pub(super) fn fixed_keys(language: Language, is_mac: bool) -> [(&'static str, String); 3] {
     // Tabs are cycled with Ctrl on every system.
-    let cycling = cycling.map(|(name, key)| Shortcut {
-        name,
-        key: shortcut_text(language, false, key),
-    });
-    section_shortcuts(language, is_mac)
-        .chain(named)
-        .chain(cycling)
-        .chain([rename])
-        .collect()
+    let control = |key| shortcut_text(language, false, key);
+    [
+        (
+            tr!(language, "settings.keys.tab_number"),
+            shortcut_text(language, is_mac, "1 … 9"),
+        ),
+        (tr!(language, "settings.keys.next_tab"), control("Tab")),
+        (
+            tr!(language, "settings.keys.previous_tab"),
+            control("Shift+Tab"),
+        ),
+    ]
 }
 
 impl Workspace {
+    /// Runs a command of the window. Questions and other overlays come first.
+    pub(super) fn on_command(
+        &mut self,
+        action: &RunCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.init_done || self.dialogs.dialog.is_some() || self.overlay.is_some() {
+            cx.propagate();
+            return;
+        }
+        match action.0 {
+            WindowCommand::NewGame => {
+                self.show_tabs(cx);
+                self.new_game(cx);
+            }
+            WindowCommand::NewTab => {
+                self.show_tabs(cx);
+                self.new_tab(cx);
+            }
+            WindowCommand::ReopenTab => {
+                self.show_tabs(cx);
+                self.reopen_closed_tab(cx);
+            }
+            WindowCommand::OpenFiles => self.prompt_open_files(cx),
+            WindowCommand::PasteGame => self.ask_for_pasted_game(cx),
+            WindowCommand::ToggleSidebar => self.toggle_sidebar(cx),
+            WindowCommand::FullScreen => window.toggle_fullscreen(),
+            WindowCommand::HideApp => cx.hide(),
+            WindowCommand::Minimize => window.minimize_window(),
+            WindowCommand::Quit => self.begin_quit(cx),
+            WindowCommand::Show(section) => self.show_section(section, cx),
+            command => self.run_tab_command(command, cx),
+        }
+    }
+
+    /// The tab behind another page must not change unseen.
+    fn run_tab_command(&mut self, command: WindowCommand, cx: &mut Context<Self>) {
+        if !self.tabs_shown() {
+            return;
+        }
+        match command {
+            WindowCommand::Save => self.save_active(false, cx),
+            WindowCommand::SaveAs => self.save_active(true, cx),
+            WindowCommand::CloseTab => self.close_active_tab(cx),
+            WindowCommand::MoveTabLeft => self.nudge_active_tab(-1, cx),
+            WindowCommand::MoveTabRight => self.nudge_active_tab(1, cx),
+            WindowCommand::RenameTab => self.rename_active_tab(cx),
+            _ => {}
+        }
+    }
+
     pub(super) fn on_key_capture(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.init_done {
+        if !self.init_done || self.record_key(event, window, cx) {
             return;
         }
-        let key = event.keystroke.key.as_str();
-        if self.dialogs.dialog.is_some() {
-            if key == "escape" {
-                window.prevent_default();
-                cx.stop_propagation();
-                self.handle_dialog_choice("cancel", cx);
-            }
+        if self.dialogs.dialog.is_some() || self.overlay.is_some() {
+            self.leave_question(event, window, cx);
             return;
         }
-        if self.overlay.is_some() {
-            if key == "escape" {
-                window.prevent_default();
-                cx.stop_propagation();
-                self.close_overlay(cx);
-            }
-            return;
-        }
-        let modifiers = event.keystroke.modifiers;
-        if modifiers.function {
-            return;
-        }
-        if self.handle_modified_key(key, modifiers, cx) {
+        if self.go_to_tab(event, cx) {
             window.prevent_default();
             cx.stop_propagation();
         }
     }
 
-    fn handle_modified_key(
+    fn leave_question(
         &mut self,
-        key: &str,
-        modifiers: Modifiers,
+        event: &KeyDownEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) {
+        if event.keystroke.key != "escape" {
+            return;
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+        if self.dialogs.dialog.is_some() {
+            self.handle_dialog_choice("cancel", cx);
+        } else {
+            self.close_overlay(cx);
+        }
+    }
+
+    /// Goes to a tab by its number or to the next one.
+    fn go_to_tab(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.function {
+            return false;
+        }
         if cycles_tabs(key, modifiers) {
             self.show_tabs(cx);
-            self.cycle_tab(modifiers.shift, cx);
+            if modifiers.shift {
+                self.previous_tab(cx);
+            } else {
+                self.next_tab(cx);
+            }
             return true;
         }
-        if key == "f2" && !modifiers.modified() && self.tabs_shown() {
-            self.rename_active_tab(cx);
-            return true;
-        }
-        let primary = modifiers.secondary(cx);
-        if let Some(digit) = digit_number(key) {
-            let alt_digit = modifiers.alt && !modifiers.control && !modifiers.platform;
-            if (primary || alt_digit) && !modifiers.shift {
-                self.show_tabs(cx);
-                self.activate_digit(digit, cx);
-                return true;
-            }
-            return false;
-        }
-        if !primary {
-            return false;
-        }
-        self.handle_letter_shortcut(key, modifiers, cx)
-    }
-
-    fn cycle_tab(&mut self, backwards: bool, cx: &mut Context<Self>) {
-        if backwards {
-            self.previous_tab(cx);
-        } else {
-            self.next_tab(cx);
-        }
-    }
-
-    fn handle_letter_shortcut(
-        &mut self,
-        key: &str,
-        modifiers: Modifiers,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let key = key.to_ascii_lowercase();
-        if self.handle_shift_shortcut(&key, modifiers.shift, cx) {
-            return true;
-        }
-        match key.as_str() {
-            "n" if !modifiers.shift => {
-                self.show_tabs(cx);
-                self.new_game(cx);
-            }
-            "t" if !modifiers.shift => {
-                self.show_tabs(cx);
-                self.new_tab(cx);
-            }
-            "o" if !modifiers.shift => self.prompt_open_files(cx),
-            "q" if !modifiers.shift => self.begin_quit(cx),
-            // The tab behind another page must not change unseen.
-            "s" | "w" if !self.tabs_shown() => {}
-            "s" => self.save_active(modifiers.shift, cx),
-            "w" if !modifiers.shift => self.close_active_tab(cx),
-            _ if modifiers.shift => return false,
-            _ => return self.handle_section_key(&key, false, cx),
-        }
-        true
-    }
-
-    fn handle_section_key(&mut self, key: &str, shift: bool, cx: &mut Context<Self>) -> bool {
-        let Some(section) = section_for_key(key, shift) else {
+        let alt = modifiers.alt && !modifiers.control && !modifiers.platform;
+        let held = (modifiers.secondary(cx) || alt) && !modifiers.shift;
+        let Some(digit) = digit_number(key).filter(|_| held) else {
             return false;
         };
-        self.show_section(section, cx);
-        true
-    }
-
-    fn handle_shift_shortcut(&mut self, key: &str, shift: bool, cx: &mut Context<Self>) -> bool {
-        if !shift {
-            return false;
-        }
-        match key {
-            "t" => {
-                self.show_tabs(cx);
-                self.reopen_closed_tab(cx);
-            }
-            "b" => self.toggle_sidebar(cx),
-            "v" => self.ask_for_pasted_game(cx),
-            "left" | "right" if !self.tabs_shown() => {}
-            "left" => self.nudge_active_tab(-1, cx),
-            "right" => self.nudge_active_tab(1, cx),
-            _ => return self.handle_section_key(key, true, cx),
-        }
+        self.show_tabs(cx);
+        self.activate_digit(digit, cx);
         true
     }
 }
-
 fn digit_number(key: &str) -> Option<usize> {
     let digit = key.parse::<usize>().ok()?;
     (1..=9).contains(&digit).then_some(digit)

@@ -18,6 +18,7 @@ mod render_tab_mark;
 
 pub(crate) use self::name_tabs::title_label;
 use self::open_tab_menu::TabMenu;
+pub use self::open_tab_menu::{CLOSE_TAB, RENAME_TAB};
 pub use self::rename_tab::{RenameEvent, RenameTabView};
 use self::render_tab_mark::tab_mark;
 use crate::apply_theme::{Button, ButtonKind, Theme};

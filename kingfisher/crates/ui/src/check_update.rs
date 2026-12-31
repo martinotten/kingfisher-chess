@@ -39,11 +39,7 @@ pub fn rows(current: &str, state: &UpdateState, language: Language) -> Vec<Row<U
         }
     };
     let control = match action {
-        Some((label, change)) => Control::Button {
-            value,
-            label,
-            change,
-        },
+        Some((label, change)) => Control::button(value, label, change),
         None => Control::Text(value),
     };
     vec![Row::new(
@@ -77,11 +73,10 @@ mod tests {
         let mut rows = rows("0.1.0", state, Language::English);
         assert_eq!(rows.len(), 1);
         match rows.remove(0).control {
-            Control::Button {
-                value,
-                label,
-                change,
-            } => (value, Some((label, change))),
+            Control::Buttons { value, buttons } => {
+                let button = buttons.first().map(|button| (button.label, button.change));
+                (value, button)
+            }
             Control::Text(value) => (value, None),
             other => panic!("{other:?}"),
         }

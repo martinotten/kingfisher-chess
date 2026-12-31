@@ -4,6 +4,7 @@ pub mod allow_network;
 pub mod analyse_position;
 pub mod apply_theme;
 pub mod arrange_tabs;
+pub mod assign_keys;
 pub mod browse_databases;
 pub mod browse_files;
 pub mod check_update;

@@ -16,11 +16,6 @@ impl ShowSettingsView {
         let section = self.sections.iter().find(|entry| entry.id == self.selected);
         let mut content = settings_list(theme);
         if let Some(section) = section {
-            content = content
-                .child(heading(section, theme))
-                .children(section.rows.iter().map(|row| render_row(row, theme, cx)));
-        }
-        if let Some(section) = section.filter(|section| !section.defaults.is_empty()) {
             let id = section.id;
             let reset = Button::new(
                 format!("settings-reset-{id}"),
@@ -28,7 +23,19 @@ impl ShowSettingsView {
                 ButtonKind::DangerQuiet,
             )
             .on_click(cx.listener(move |view, _, _, cx| view.reset(id, cx)));
-            content = content.child(div().flex().justify_end().child(reset.render(cx)));
+            let reset = (!section.defaults.is_empty()).then(|| reset.render(cx));
+            // Beside the heading, because a long list would hide it at its end.
+            let top = div()
+                .flex()
+                .flex_none()
+                .justify_between()
+                .items_start()
+                .gap(px(theme.spacing.lg))
+                .child(heading(section, theme))
+                .children(reset);
+            content = content
+                .child(top)
+                .children(section.rows.iter().map(|row| render_row(row, theme, cx)));
         }
         body(theme)
             .child(self.render_list(theme, cx))

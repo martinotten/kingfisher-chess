@@ -38,12 +38,8 @@ use crate::enter_move::{EnterMoveView, Intent};
 use crate::enter_text::TextInputView;
 use crate::translate_text::{Language, tr};
 
+pub(crate) use self::build_commands::key_commands;
 pub use self::build_commands::{Command, CommandId, command_key, command_name};
-
-/// The puzzle command table without a tab, used by the shortcut overview.
-pub(crate) fn shortcut_commands(language: Language, cx: &App) -> Vec<Command> {
-    build_commands::build_commands(None, language, cx)
-}
 pub use self::connect_puzzles::{PuzzleAccess, PuzzleUpdate, SolvePuzzlesEvent};
 pub use self::schedule_timers::OPPONENT_ANIMATION_MS;
 pub(crate) use self::translate_problems::solve_problem;
@@ -148,8 +144,8 @@ impl SolvePuzzlesView {
     }
 
     /// The command table with names, keys and enabled states.
-    pub fn commands(&self, language: Language, cx: &App) -> Vec<Command> {
-        build_commands::build_commands(self.snapshot.as_deref(), language, cx)
+    pub fn commands(&self, language: Language) -> Vec<Command> {
+        build_commands::build_commands(self.snapshot.as_deref(), language)
     }
 
     /// Moves keyboard focus to the view root.

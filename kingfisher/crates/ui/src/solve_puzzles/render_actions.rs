@@ -142,7 +142,7 @@ impl SolvePuzzlesView {
     ) -> AnyElement {
         let language = Language::current(cx);
         let name = command_name(id, language);
-        let key = command_key(id);
+        let key = command_key(id).label(cx);
         let enabled = super::build_commands::command_enabled(id, self.snapshot.as_deref());
         let debug = debug_id(id);
         let label = SharedString::from(name);

@@ -10,6 +10,7 @@
 # reason = "The settings page brings the flows' own settings together."
 
 verbs = [
+    "assign",
     "allow",
     "analyse",
     "apply",
@@ -308,6 +309,7 @@ users = [
     "ui::analyse_position",
     "ui::apply_theme",
     "ui::arrange_tabs",
+    "ui::assign_keys",
     "ui::browse_databases",
     "ui::browse_files",
     "ui::check_update",
@@ -393,6 +395,7 @@ users = [
     "desktop::build_window",
     "files::remember_choice",
     "ui::apply_theme",
+    "ui::assign_keys",
     "ui::draw_board",
     "ui::enter_move",
     "ui::open_window",
@@ -702,6 +705,20 @@ users = [
     "ui::solve_puzzles",
 ]
 
+[[shared]]
+module = "ui::assign_keys"
+rule = "A command names its default key once; labels, key presses, menus and changed keys follow from it."
+users = [
+    "ui::arrange_tabs",
+    "ui::edit_game",
+    "ui::open_window",
+    "ui::play_engine",
+    "ui::practice_openings",
+    "ui::review_game",
+    "ui::show_settings",
+    "ui::solve_puzzles",
+]
+
 [[composer]]
 module = "ui::browse_databases"
 reason = "The databases page brings the list of databases, creating, importing and exporting together."
@@ -760,6 +777,7 @@ rule = "The owner of a setting says how it is shown and changed; the page only d
 users = [
     "ui::allow_network",
     "ui::apply_theme",
+    "ui::assign_keys",
     "ui::browse_files",
     "ui::check_update",
     "ui::draw_board",

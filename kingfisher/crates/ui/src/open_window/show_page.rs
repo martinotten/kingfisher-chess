@@ -5,8 +5,8 @@ use kingfisher_app::arrange_tabs::{ActivityKind, Page, TabContent, TabId};
 
 use super::Workspace;
 use crate::apply_theme::{TextTooltip, Theme};
-use crate::show_settings::Shortcut;
-use crate::translate_text::{Language, shortcut_text, tr};
+use crate::assign_keys::{KeyCommand, NamedCommand, WINDOW_AREA};
+use crate::translate_text::{Language, tr};
 
 /// What an entry of the left bar shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,119 +20,100 @@ struct SidebarEntry {
     section: Section,
     slug: &'static str,
     icon: &'static str,
-    /// Key pressed together with the main modifier, and with Shift if `shift` is set.
-    key: &'static str,
-    shift: bool,
+    keys: &'static str,
     title: fn(Language) -> &'static str,
 }
 
 /// The width of the bar on the left in multiples of its text size.
 const SIDEBAR_WIDTH: f32 = 104.0 / 12.0;
 
-/// All entries from top to bottom. The keys are dispatched from here too.
+/// All entries from top to bottom.
 const SIDEBAR: [SidebarEntry; 9] = [
     SidebarEntry {
         section: Section::Page(Page::Board),
         slug: "board",
         icon: "♜",
-        key: "g",
-        shift: true,
+        keys: "Main+Shift+G",
         title: |language| tr!(language, "page.board"),
     },
     SidebarEntry {
         section: Section::Activity(ActivityKind::PlayEngine),
         slug: "play",
         icon: "♟",
-        key: "p",
-        shift: true,
+        keys: "Main+Shift+P",
         title: |language| tr!(language, "page.play"),
     },
     SidebarEntry {
         section: Section::Activity(ActivityKind::SolvePuzzles),
         slug: "puzzles",
         icon: "♞",
-        key: "u",
-        shift: true,
+        keys: "Main+Shift+U",
         title: |language| tr!(language, "page.puzzles"),
     },
     SidebarEntry {
         section: Section::Activity(ActivityKind::PracticeOpenings),
         slug: "practice",
         icon: "♝",
-        key: "o",
-        shift: true,
+        keys: "Main+Shift+O",
         title: |language| tr!(language, "page.practice"),
     },
     SidebarEntry {
         section: Section::Page(Page::Files),
         slug: "files",
         icon: "▤",
-        key: "f",
-        shift: true,
+        keys: "Main+Shift+F",
         title: |language| tr!(language, "page.files"),
     },
     SidebarEntry {
         section: Section::Page(Page::Databases),
         slug: "databases",
         icon: "▦",
-        key: "d",
-        shift: true,
+        keys: "Main+Shift+D",
         title: |language| tr!(language, "page.databases"),
     },
     SidebarEntry {
         section: Section::Page(Page::Accounts),
         slug: "accounts",
         icon: "☺",
-        key: "a",
-        shift: true,
+        keys: "Main+Shift+A",
         title: |language| tr!(language, "page.accounts"),
     },
     SidebarEntry {
         section: Section::Page(Page::Engines),
         slug: "engines",
         icon: "⚙",
-        key: "e",
-        shift: true,
+        keys: "Main+Shift+E",
         title: |language| tr!(language, "page.engines"),
     },
     SidebarEntry {
         section: Section::Page(Page::Settings),
         slug: "settings",
         icon: "☰",
-        key: ",",
-        shift: false,
+        keys: "Main+,",
         title: |language| tr!(language, "page.settings"),
     },
 ];
 
-/// The section opened by the main modifier, Shift and `letter`.
 impl SidebarEntry {
-    /// The key without the main modifier, as it is shown.
-    fn key_text(&self) -> String {
-        if self.shift {
-            format!("Shift+{}", self.key.to_uppercase())
-        } else {
-            self.key.to_owned()
+    fn command(&self) -> KeyCommand {
+        KeyCommand {
+            area: WINDOW_AREA,
+            slug: self.slug,
+            keys: self.keys,
         }
     }
 }
 
-/// The place a key opens when pressed together with the main modifier.
-pub(super) fn section_for_key(key: &str, shift: bool) -> Option<Section> {
-    SIDEBAR
-        .iter()
-        .find(|entry| entry.key == key && entry.shift == shift)
-        .map(|entry| entry.section)
-}
-
-/// Names and keys of all entries.
-pub(super) fn section_shortcuts(
+/// All sections with their commands.
+pub(super) fn section_commands(
     language: Language,
-    is_mac: bool,
-) -> impl Iterator<Item = Shortcut> {
-    SIDEBAR.iter().map(move |entry| Shortcut {
-        name: (entry.title)(language),
-        key: shortcut_text(language, is_mac, &entry.key_text()),
+) -> impl Iterator<Item = (Section, NamedCommand)> {
+    SIDEBAR.iter().map(move |entry| {
+        let command = NamedCommand {
+            name: (entry.title)(language),
+            command: entry.command(),
+        };
+        (entry.section, command)
     })
 }
 
@@ -195,6 +176,7 @@ impl Workspace {
                 view.update(cx, |view, cx| view.clear_analysis(cx));
             }
         }
+        self.stop_recording(cx);
         self.pages.show(page);
         self.refresh_explorer(cx);
         match page {
@@ -296,11 +278,7 @@ impl Workspace {
         let section = entry.section;
         let active = self.current_section() == section;
         let title = (entry.title)(language);
-        let tip = SharedString::from(shortcut_text(
-            language,
-            cx.platform_info().is_mac(),
-            &entry.key_text(),
-        ));
+        let tip = SharedString::from(entry.command().label(cx));
         let id = format!("sidebar-{}", entry.slug);
         div()
             .id(id.clone())
@@ -401,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn every_page_has_one_entry_and_no_letter_or_name_is_used_twice() {
+    fn every_page_has_one_entry_and_no_name_is_used_twice() {
         for page in Page::ALL {
             let count = SIDEBAR
                 .iter()
@@ -411,12 +389,8 @@ mod tests {
         }
         for (index, entry) in SIDEBAR.iter().enumerate() {
             for other in &SIDEBAR[index + 1..] {
-                assert_ne!((entry.key, entry.shift), (other.key, other.shift));
                 assert_ne!(entry.slug, other.slug);
             }
-            assert_eq!(section_for_key(entry.key, entry.shift), Some(entry.section));
         }
-        assert_eq!(section_for_key("b", true), None, "hides the bar");
-        assert_eq!(section_for_key("t", true), None, "reopens a tab");
     }
 }

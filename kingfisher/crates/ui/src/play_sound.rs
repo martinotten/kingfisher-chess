@@ -52,11 +52,11 @@ pub fn rows(settings: &SoundSettings, language: Language) -> Vec<Row<SoundChange
             "sound-test",
             tr!(language, "settings.sound_test"),
             tr!(language, "settings.sound_test.description"),
-            Control::Button {
-                value: String::new(),
-                label: tr!(language, "settings.test"),
-                change: SoundChange::Test,
-            },
+            Control::button(
+                String::new(),
+                tr!(language, "settings.test"),
+                SoundChange::Test,
+            ),
         ),
     ]
 }

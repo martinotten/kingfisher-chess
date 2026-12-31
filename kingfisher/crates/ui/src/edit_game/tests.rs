@@ -219,22 +219,22 @@ fn assert_opening_a11y(visual: &mut VisualTestContext) {
     }
 }
 
-fn command_key(commands: &[Command], id: CommandId) -> Option<&str> {
+fn command_key(commands: &[Command], id: CommandId) -> Option<&'static str> {
     commands
         .iter()
         .find(|command| command.id == id)
-        .map(|command| command.key.as_str())
+        .map(|command| command.key.keys)
 }
 
 fn assert_command_table(fixture: &Fixture, visual: &mut VisualTestContext) {
     let commands = fixture
         .view
-        .read_with(visual, |view, cx| view.commands(Language::English, cx));
+        .read_with(visual, |view, _| view.commands(Language::English));
     let flip = commands
         .iter()
         .find(|command| command.id == CommandId::Flip)
         .expect("flip command");
-    assert_eq!(flip.key, "F");
+    assert_eq!(flip.key.keys, "F");
     assert!(flip.enabled);
     for (id, expected) in [
         (CommandId::PreviousVariation, "X"),
@@ -454,12 +454,12 @@ async fn glyph_keys_toggle_annotations_delete_and_undo_redo(cx: &mut TestAppCont
     );
     let commands = fixture
         .view
-        .read_with(visual, |view, cx| view.commands(Language::English, cx));
+        .read_with(visual, |view, _| view.commands(Language::English));
     let redo = commands
         .iter()
         .find(|c| c.id == CommandId::Redo)
         .expect("redo");
-    assert_eq!(redo.key, "Ctrl+Shift+Z");
+    assert_eq!(redo.key.keys, "Main+Shift+Z");
 }
 
 fn right_click_row(visual: &mut VisualTestContext, row: usize) {
@@ -1905,7 +1905,7 @@ async fn the_keys_of_the_game_work_beside_the_explorer(cx: &mut TestAppContext) 
 fn command_enabled(fixture: &Fixture, visual: &mut VisualTestContext, id: CommandId) -> bool {
     fixture
         .view
-        .read_with(visual, |view, cx| view.commands(Language::English, cx))
+        .read_with(visual, |view, _| view.commands(Language::English))
         .into_iter()
         .find(|command| command.id == id)
         .is_some_and(|command| command.enabled)
@@ -1994,7 +1994,7 @@ async fn disabled_commands_and_missing_tab_are_handled(cx: &mut TestAppContext) 
     let (fixture, visual) = open(cx, "");
     let commands = fixture
         .view
-        .read_with(visual, |view, cx| view.commands(Language::English, cx));
+        .read_with(visual, |view, _| view.commands(Language::English));
     for id in [
         CommandId::Previous,
         CommandId::Delete,
@@ -2259,7 +2259,7 @@ async fn move_panel_tab_shows_key_only_in_tooltip_and_description(cx: &mut TestA
         tab_node
             .get("description")
             .and_then(serde_json::Value::as_str),
-        Some("a")
+        Some("A")
     );
     assert!(!tree.to_string().contains("Moves a"), "{tree}");
     visual.simulate_mouse_move(tab.center(), None, Modifiers::none());
@@ -2495,9 +2495,6 @@ async fn side_panel_keys_and_accessors_are_safe(cx: &mut TestAppContext) {
             prefer_character_input: false,
         }
     }
-    assert_eq!(GamePanel::from_key("a"), Some(GamePanel::Moves));
-    assert_eq!(GamePanel::from_key("A"), Some(GamePanel::Moves));
-    assert_eq!(GamePanel::from_key("z"), None);
     let (fixture, visual) = open(cx, GAME);
     fixture.view.update(visual, |view, cx| {
         assert_eq!(view.panel(), GamePanel::Moves);

@@ -1,8 +1,8 @@
 //! The command table of the puzzle view: names, default keys and states.
 
-use gpui::App;
 use kingfisher_app::solve_puzzles::PuzzleSnapshot;
 
+use crate::assign_keys::{KeyCommand, NamedCommand};
 use crate::translate_text::{Language, tr};
 
 /// Identity of one command of the puzzle view.
@@ -47,92 +47,100 @@ pub struct Command {
     pub id: CommandId,
     /// Translated visible name.
     pub name: &'static str,
-    /// Human-readable default key, empty when unbound.
-    pub key: &'static str,
+    /// The key that starts it.
+    pub key: KeyCommand,
     /// Whether the command currently applies.
     pub enabled: bool,
 }
 
 struct CommandSpec {
     id: CommandId,
-    key: &'static str,
+    key: KeyCommand,
     name: fn(Language) -> &'static str,
+}
+
+const fn puzzle_key(slug: &'static str, keys: &'static str) -> KeyCommand {
+    KeyCommand {
+        area: "puzzles",
+        slug,
+        keys,
+    }
 }
 
 const COMMAND_TABLE: [CommandSpec; 15] = [
     CommandSpec {
         id: CommandId::Next,
-        key: "N",
+        key: puzzle_key("next", "N"),
         name: |language| tr!(language, "solve.command.next"),
     },
     CommandSpec {
         id: CommandId::Hint,
-        key: "H",
+        key: puzzle_key("hint", "H"),
         name: |language| tr!(language, "solve.command.hint"),
     },
     CommandSpec {
         id: CommandId::ShowSolution,
-        key: "S",
+        key: puzzle_key("show-solution", "S"),
         name: |language| tr!(language, "solve.command.solution"),
     },
     CommandSpec {
         id: CommandId::Replay,
-        key: "R",
+        key: puzzle_key("replay", "R"),
         name: |language| tr!(language, "solve.command.replay"),
     },
     CommandSpec {
         id: CommandId::Analyse,
-        key: "A",
+        key: puzzle_key("analyse", "A"),
         name: |language| tr!(language, "solve.command.analyse"),
     },
     CommandSpec {
         id: CommandId::StartOver,
-        key: "",
+        key: puzzle_key("start-over", ""),
         name: |language| tr!(language, "solve.command.start_over"),
     },
     CommandSpec {
         id: CommandId::ToggleFilter,
-        key: "F",
+        key: puzzle_key("toggle-filter", "F"),
         name: |language| tr!(language, "solve.command.filter"),
     },
     CommandSpec {
         id: CommandId::ReplayBack,
-        key: "Left",
+        key: puzzle_key("replay-back", "Left"),
         name: |language| tr!(language, "solve.command.replay_back"),
     },
     CommandSpec {
         id: CommandId::ReplayForward,
-        key: "Right",
+        key: puzzle_key("replay-forward", "Right"),
         name: |language| tr!(language, "solve.command.replay_forward"),
     },
     CommandSpec {
         id: CommandId::ReplayStart,
-        key: "Home",
+        key: puzzle_key("replay-start", "Home"),
         name: |language| tr!(language, "solve.command.replay_start"),
     },
     CommandSpec {
         id: CommandId::ReplayEnd,
-        key: "End",
+        key: puzzle_key("replay-end", "End"),
         name: |language| tr!(language, "solve.command.replay_end"),
     },
     CommandSpec {
         id: CommandId::ImportList,
-        key: "",
+        key: puzzle_key("import-list", ""),
         name: |language| tr!(language, "solve.command.import"),
     },
     CommandSpec {
         id: CommandId::OpenDatabase,
-        key: "",
+        key: puzzle_key("open-database", ""),
         name: |language| tr!(language, "solve.command.open_database"),
     },
     CommandSpec {
         id: CommandId::DismissError,
-        key: "",
+        key: puzzle_key("dismiss-error", ""),
         name: |language| tr!(language, "solve.command.dismiss"),
     },
     CommandSpec {
         id: CommandId::RetrySave,
-        key: "",
+        key: puzzle_key("retry-save", ""),
         name: |language| tr!(language, "solve.command.retry_save"),
     },
 ];
@@ -141,7 +149,6 @@ const COMMAND_TABLE: [CommandSpec; 15] = [
 pub(crate) fn build_commands(
     snapshot: Option<&PuzzleSnapshot>,
     language: Language,
-    _cx: &App,
 ) -> Vec<Command> {
     COMMAND_TABLE
         .iter()
@@ -154,12 +161,17 @@ pub(crate) fn build_commands(
         .collect()
 }
 
-/// Returns the default key text for a command.
-pub fn command_key(id: CommandId) -> &'static str {
+/// The key of a command, none for a command that is not in the table.
+pub fn command_key(id: CommandId) -> KeyCommand {
+    const NONE: KeyCommand = KeyCommand {
+        area: "puzzles",
+        slug: "other",
+        keys: "",
+    };
     COMMAND_TABLE
         .iter()
         .find(|spec| spec.id == id)
-        .map_or("", |spec| spec.key)
+        .map_or(NONE, |spec| spec.key)
 }
 
 /// Returns the translated name for a command.
@@ -191,4 +203,16 @@ pub(crate) fn command_enabled(id: CommandId, snapshot: Option<&PuzzleSnapshot>) 
         CommandId::DismissError => snapshot.can_dismiss_error,
         CommandId::RetrySave => snapshot.can_retry_save,
     }
+}
+
+/// The commands with a key, for the list of keys.
+pub(crate) fn key_commands(language: Language) -> Vec<NamedCommand> {
+    let commands = build_commands(None, language).into_iter();
+    let named = commands.map(|entry| NamedCommand {
+        name: entry.name,
+        command: entry.key,
+    });
+    named
+        .filter(|entry| !entry.command.keys.is_empty())
+        .collect()
 }

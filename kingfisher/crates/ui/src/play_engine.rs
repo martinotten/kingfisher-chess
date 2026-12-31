@@ -54,16 +54,12 @@ use crate::enter_move::EnterMoveView;
 use crate::search_opening::OpeningSearchView;
 use crate::translate_text::{Language, tr};
 
+pub(crate) use self::build_commands::key_commands;
 pub use self::build_commands::{Command as PlayCommand, CommandId as PlayCommandId};
 pub use self::build_commands::{
     command_key as play_command_key, command_name as play_command_name,
 };
 pub use self::connect_play::{PlayAccess, PlayAction, PlayEvent};
-
-/// The play command table without a tab, used by the shortcut overview.
-pub(crate) fn shortcut_commands(language: Language) -> Vec<PlayCommand> {
-    build_commands(None, language)
-}
 
 type PlayEventHandler = Rc<dyn Fn(PlayEvent, &mut App)>;
 

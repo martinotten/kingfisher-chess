@@ -5,6 +5,7 @@ use kingfisher_app::practice_openings::{
     PracticeViewState,
 };
 
+use crate::assign_keys::KeyCommand;
 use crate::translate_text::{Language, tr};
 
 /// Identity of one command of the practice view.
@@ -33,8 +34,8 @@ pub struct Command {
     pub id: CommandId,
     /// Translated visible name.
     pub name: &'static str,
-    /// Human-readable default key, empty when unbound.
-    pub key: &'static str,
+    /// The key that starts it.
+    pub key: KeyCommand,
     /// Whether the command currently applies.
     pub enabled: bool,
 }
@@ -75,15 +76,21 @@ fn command_name(id: CommandId, language: Language) -> &'static str {
     }
 }
 
-/// The default key of a practice command.
-pub(super) fn command_key(id: CommandId) -> &'static str {
-    match id {
-        CommandId::Practice => "P",
-        CommandId::RevealHint => "H",
-        CommandId::ShowAnswer => "S",
-        CommandId::Next => "N",
-        CommandId::BackToOverview => "Escape",
-        CommandId::RetrySave | CommandId::ChooseRepertoire => "",
+/// The key of a practice command.
+pub(super) fn command_key(id: CommandId) -> KeyCommand {
+    let (slug, keys) = match id {
+        CommandId::Practice => ("practice", "P"),
+        CommandId::RevealHint => ("hint", "H"),
+        CommandId::ShowAnswer => ("show-answer", "S"),
+        CommandId::Next => ("next", "N"),
+        CommandId::BackToOverview => ("overview", "Escape"),
+        CommandId::RetrySave => ("retry-save", ""),
+        CommandId::ChooseRepertoire => ("choose", ""),
+    };
+    KeyCommand {
+        area: "practice",
+        slug,
+        keys,
     }
 }
 

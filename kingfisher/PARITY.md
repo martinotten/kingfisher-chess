@@ -3,10 +3,6 @@
 Compared with `docs/gpui/parity-checklist.md`, in the order of use. A line leaves this list when a
 journey or a window test uses the feature.
 
-## Daily use
-- Native menu on macOS (application, file, edit, view, help).
-- Change keyboard shortcuts.
-
 ## Databases and training
 - Delete single games, duplicates and empty games; reclaim space; edit title and description.
 - Save a game into a database; collections.
@@ -19,7 +15,7 @@ journey or a window test uses the feature.
 - Cloud evaluations (Lichess, ChessDB) as engines.
 - FIDE profile of a player; rating history of accounts.
 - Recognise a position in a picture.
-- Open the log, about dialog, clear saved data, welcome screen.
+- Open the log, about dialog and help menu, clear saved data, welcome screen.
 - Languages other than English and German.
 - Links from the browser, one running instance, opening `.pgn` files from the file manager.
 

@@ -7,8 +7,11 @@ use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::explore_online::OnlineSettings;
 use kingfisher_app::play_sound::{PlaySound, SoundChoice, SoundSettings};
 
-use super::press_shortcuts::window_shortcuts;
+use super::change_keys::KeySettings;
+use super::list_commands::window_commands;
+use super::press_shortcuts::fixed_keys;
 use super::report_problems::store_reset_problem;
+use super::show_menus::show_menus;
 use super::start_workspace::defer_update;
 use super::{Page, Services, Workspace};
 use crate::apply_theme::{ThemeSettings, apply_theme};
@@ -31,7 +34,7 @@ const SOUND_KEY: &str = "play_sound";
 type SettingName = fn(Language) -> &'static str;
 
 /// What the person reads when stored settings were unusable, in the order they are loaded.
-const SETTING_NAMES: [SettingName; 8] = [
+const SETTING_NAMES: [SettingName; 9] = [
     |language| tr!(language, "store.name.appearance"),
     |language| tr!(language, "store.name.language"),
     |language| tr!(language, "store.name.board"),
@@ -40,6 +43,7 @@ const SETTING_NAMES: [SettingName; 8] = [
     |language| tr!(language, "store.name.network"),
     |language| tr!(language, "store.name.online_settings"),
     |language| tr!(language, "store.name.files"),
+    |language| tr!(language, "store.name.keys"),
 ];
 
 /// The settings page and the values no other flow of the window holds.
@@ -50,6 +54,7 @@ pub(super) struct SettingsState {
     board: BoardDisplay,
     entry: MoveEntry,
     names: PieceNames,
+    pub(super) keys: KeySettings,
     sound: PlaySound,
     /// Names of the settings that could not be read.
     replaced: Vec<SettingName>,
@@ -64,6 +69,7 @@ impl SettingsState {
         let (board, board_replaced) = BoardDisplay::load(choices);
         let (entry, entry_replaced) = MoveEntry::load(choices);
         let (names, names_replaced) = PieceNames::load(choices);
+        let (keys, keys_replaced) = KeySettings::load(choices, cx);
         let (sound, sound_replaced) = PlaySound::load(choices);
         let (_, practice_replaced) = PracticeSettings::load(choices);
         let (_, network_replaced) = NetworkPermission::load(choices);
@@ -83,6 +89,7 @@ impl SettingsState {
             network_replaced,
             online_replaced,
             folder_replaced,
+            keys_replaced,
         ];
         let replaced = replaced.into_iter().zip(SETTING_NAMES);
         let replaced = replaced.filter(|(replaced, _)| *replaced);
@@ -93,6 +100,7 @@ impl SettingsState {
             board,
             entry,
             names,
+            keys,
             sound,
             replaced: replaced.map(|(_, name)| name).collect(),
         }
@@ -152,7 +160,9 @@ impl Workspace {
             sound: self.settings.sound.settings(),
             version: self.services.updates.current,
             update: &self.update,
-            window_keys: window_shortcuts(language, cx.platform_info().is_mac()),
+            window_commands: window_commands(language, cx.platform_info().is_mac()),
+            fixed_keys: fixed_keys(language, cx.platform_info().is_mac()),
+            recording: self.settings.keys.recording,
         };
         let sections = collect_sections(&values, cx);
         self.settings
@@ -177,6 +187,7 @@ impl Workspace {
             SettingChange::Language(language) => {
                 self.settings.language = language;
                 language.apply(cx);
+                show_menus(cx);
                 self.save_setting_in_order(LANGUAGE_KEY, move |store| language.save(store), cx);
             }
             SettingChange::Board(change) => {
@@ -201,6 +212,7 @@ impl Workspace {
             SettingChange::AutoSave(setting) => self.set_auto_save(setting.enabled, cx),
             SettingChange::Network(allowed) => self.set_network_allowed(allowed, cx),
             SettingChange::Sound(change) => self.change_sound(change, cx),
+            SettingChange::Keys(change) => self.change_keys(change, cx),
             SettingChange::Update(action) => self.on_update_action(action, cx),
         }
         self.sync_settings_page(cx);

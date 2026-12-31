@@ -21,7 +21,7 @@ use crate::enter_text::TextInputView;
 use crate::translate_text::{Language, tr};
 
 pub use self::collect_sections::{SettingChange, SettingValues, collect_sections};
-pub use self::list_shortcuts::Shortcut;
+pub use self::list_shortcuts::all_commands;
 
 type ChangeHandler = Rc<dyn Fn(SettingChange, &mut App)>;
 
@@ -59,6 +59,18 @@ impl ShowSettingsView {
             input.set_label(tr!(language, "settings.search"), cx);
         });
         cx.notify();
+    }
+
+    /// The text one row shows as its value.
+    #[cfg(test)]
+    pub(crate) fn shown_value(&self, row: &str) -> String {
+        use crate::describe_settings::Control;
+
+        let mut rows = self.sections.iter().flat_map(|section| &section.rows);
+        match rows.find(|entry| entry.id == row).map(|row| &row.control) {
+            Some(Control::Buttons { value, .. } | Control::Text(value)) => value.clone(),
+            other => panic!("{row}: {other:?}"),
+        }
     }
 
     fn search_for(&mut self, text: &str, cx: &mut Context<Self>) {

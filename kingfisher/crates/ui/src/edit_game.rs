@@ -44,16 +44,22 @@ use self::build_notation_rows::NotationRow;
 use self::enter_tags::TagFields;
 use self::render_context_menu::{ContextMenu, ContextMenuRequest};
 use crate::apply_theme::EmptyState;
+use crate::assign_keys::NamedCommand;
 use crate::enter_move::{BoardState, EnterMoveView};
 use crate::translate_text::{Language, tr};
 
 pub use self::build_commands::{Command, GLYPH_COMMANDS, command_key, command_name};
 pub use self::list_commands::CommandId;
 
-/// The editor command table without a tab, used by the shortcut overview.
-pub(crate) fn shortcut_commands(language: Language, cx: &App) -> Vec<Command> {
-    build_commands::build_commands(None, language, cx.platform_info().is_mac())
+/// All commands of the editor, for the list of keys.
+pub(crate) fn key_commands(language: Language) -> Vec<NamedCommand> {
+    let named = |spec: &list_commands::CommandSpec| NamedCommand {
+        name: (spec.name)(language),
+        command: spec.key,
+    };
+    list_commands::COMMAND_TABLE.iter().map(named).collect()
 }
+
 pub use self::capture_game::{GameAccess, GameSnapshot};
 pub(crate) use self::render_board_panel::board_orientation;
 pub use self::render_panels::GamePanel;
@@ -181,19 +187,15 @@ impl EditGameView {
     }
 
     /// The command table with names, keys and enabled states.
-    pub fn commands(&self, language: Language, cx: &App) -> Vec<Command> {
-        build_commands::build_commands(
-            self.snapshot.as_ref(),
-            language,
-            cx.platform_info().is_mac(),
-        )
+    pub fn commands(&self, language: Language) -> Vec<Command> {
+        build_commands::build_commands(self.snapshot.as_ref(), language)
     }
 
-    pub(crate) fn command_entry(&self, id: CommandId, language: Language, cx: &App) -> Command {
+    pub(crate) fn command_entry(&self, id: CommandId, language: Language) -> Command {
         Command {
             id,
             name: command_name(id, language),
-            key: command_key(id, language, cx.platform_info().is_mac()),
+            key: command_key(id),
             enabled: check_commands::command_enabled(id, self.snapshot.as_ref()),
         }
     }
