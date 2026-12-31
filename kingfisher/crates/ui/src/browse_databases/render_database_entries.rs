@@ -30,6 +30,7 @@ impl ManageDatabasesView {
             return div()
                 .id("manage-empty-wrap")
                 .debug_selector(|| "manage-empty".to_owned())
+                .track_focus(&self.focus_handle)
                 .child(
                     EmptyState::new(
                         "manage-empty",

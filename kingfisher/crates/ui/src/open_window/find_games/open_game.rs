@@ -37,21 +37,25 @@ impl Workspace {
     fn finish_open_find_game(
         &mut self,
         request: LoadGameRequest,
-        result: Result<Result<kingfisher_domain::game_tree::GameTree, kingfisher_app::find_games::FindGamesError>, JobFailure>,
+        result: Result<
+            Result<
+                kingfisher_domain::game_tree::GameTree,
+                kingfisher_app::find_games::FindGamesError,
+            >,
+            JobFailure,
+        >,
         cx: &mut Context<Self>,
     ) {
         let language = Language::current(cx);
+        self.databases.find.open_cancel = None;
         match result {
             Ok(Ok(tree)) => {
-                self.databases.find.open_cancel = None;
-                self.open_database_game(request.database, request.id, tree, cx);
+                self.open_database_game(request, tree, cx);
             }
             Ok(Err(error)) => {
-                self.databases.find.open_cancel = None;
                 self.emit_problem(crate::find_games::error_problem(language, &error), cx);
             }
             Err(failure) => {
-                self.databases.find.open_cancel = None;
                 self.emit_problem(
                     super::super::report_problems::job_failure_problem(language, failure),
                     cx,
@@ -62,18 +66,15 @@ impl Workspace {
 
     fn open_database_game(
         &mut self,
-        database: std::path::PathBuf,
-        id: GameId,
+        request: LoadGameRequest,
         tree: kingfisher_domain::game_tree::GameTree,
         cx: &mut Context<Self>,
     ) {
-        let game = EditedGame::from_database(
-            tree,
-            DatabasePlace {
-                path: database.clone(),
-                game_id: id.0,
-            },
-        );
+        let place = DatabasePlace {
+            path: request.database.clone(),
+            game_id: request.id.0,
+        };
+        let game = EditedGame::from_database(tree, place);
         self.tabs.open_new(TabContent::game(game));
         self.sync_tabs(cx);
         self.schedule_session(cx);
@@ -83,6 +84,6 @@ impl Workspace {
             self.refresh_active_view(cx);
         }
         self.focus_active(cx);
-        self.set_explorer_database(database, cx);
+        self.set_explorer_database(Some(request.database), cx);
     }
 }

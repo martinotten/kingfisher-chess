@@ -141,6 +141,7 @@ impl FindGamesView {
         div()
             .id("find-games-empty-wrap")
             .debug_selector(|| "find-games-empty".to_owned())
+            .track_focus(&self.list_focus)
             .child(EmptyState::new("find-games-empty", title, description).render(cx))
     }
 

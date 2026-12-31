@@ -88,6 +88,35 @@ fn progress_line(theme: Theme) -> Stateful<gpui::Div> {
         .bg(theme.palette.accent)
 }
 
+fn title_with_back(language: Language, theme: Theme, cx: &mut Context<FindGamesView>) -> gpui::Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(theme.spacing.sm))
+        .min_w_0()
+        .child(
+            Button::new(
+                "find-back",
+                tr!(language, "find.back"),
+                ButtonKind::Secondary,
+            )
+            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                view.emit(FindGamesEvent::Back, cx);
+            }))
+            .render(cx),
+        )
+        .child(
+            div()
+                .id("find-title")
+                .role(Role::Heading)
+                .aria_level(2)
+                .text_size(px(theme.text.lg))
+                .text_color(theme.palette.text)
+                .child(tr!(language, "find.title")),
+        )
+}
+
 fn header_line(
     language: Language,
     state: &FindGamesState,
@@ -120,34 +149,7 @@ fn header_line(
         .h(px(32.0))
         .w_full()
         .min_w_0()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(theme.spacing.sm))
-                .min_w_0()
-                .child(
-                    Button::new(
-                        "find-back",
-                        tr!(language, "find.back"),
-                        ButtonKind::Secondary,
-                    )
-                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                        view.emit(FindGamesEvent::Back, cx);
-                    }))
-                    .render(cx),
-                )
-                .child(
-                    div()
-                        .id("find-title")
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .text_size(px(theme.text.lg))
-                        .text_color(theme.palette.text)
-                        .child(tr!(language, "find.title")),
-                ),
-        )
+        .child(title_with_back(language, theme, cx))
         .child(right)
 }
 

@@ -225,10 +225,12 @@ impl EditGameView {
     fn bounds_probe(&self, weak: WeakEntity<EditGameView>) -> impl IntoElement {
         let slot = std::rc::Rc::clone(&self.bounds);
         let pending = std::rc::Rc::clone(&self.scroll_fix);
+        // A hidden move list has no layout; it scrolls when it is shown again.
+        let list_shown = self.panel == super::GamePanel::Moves;
         canvas(
             move |bounds, window, cx| {
-                let scroll = pending.replace(PendingScroll::None);
-                if !matches!(scroll, PendingScroll::None) {
+                if list_shown && !matches!(pending.get(), PendingScroll::None) {
+                    let scroll = pending.replace(PendingScroll::None);
                     schedule_scroll_fix(weak.clone(), scroll, window, cx);
                 }
                 if update_bounds(&slot, bounds) {

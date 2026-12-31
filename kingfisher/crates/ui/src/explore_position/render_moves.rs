@@ -48,6 +48,7 @@ impl ExplorePositionView {
             .debug_selector(|| "explore-moves".to_owned())
             .role(Role::List)
             .aria_label(tr!(language, "explore.moves.label"))
+            .key_context("explorer_moves")
             .track_focus(&self.moves_focus)
             .tab_index(0)
             .flex()

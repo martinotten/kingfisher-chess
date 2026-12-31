@@ -9,7 +9,6 @@ use kingfisher_app::create_database::{
 use kingfisher_app::run_jobs::Cancel;
 
 use super::{JobFailure, Workspace};
-use crate::translate_text::Language;
 
 pub(super) struct CreateDatabasePage {
     pub(super) flow: Arc<CreateDatabaseFlow>,
@@ -40,8 +39,8 @@ impl Workspace {
         request: CreateDatabaseRequest,
         cx: &mut Context<Self>,
     ) {
-        if let Some(cancel) = self.databases.create.cancel.take() {
-            cancel.cancel();
+        if self.databases.browse.state.create.is_running() {
+            return;
         }
         self.databases.browse.state.create.edit(request);
         let (generation, sent) = self.databases.browse.state.create.begin();
@@ -58,7 +57,7 @@ impl Workspace {
         );
     }
 
-    pub(super) fn cancel_database_create(&mut self, _cx: &mut Context<Self>) {
+    pub(super) fn cancel_database_create(&mut self) {
         if let Some(cancel) = self.databases.create.cancel.take() {
             cancel.cancel();
         }
@@ -70,24 +69,21 @@ impl Workspace {
         result: Result<Result<CreatedDatabase, CreateDatabaseError>, JobFailure>,
         cx: &mut Context<Self>,
     ) {
-        let result = match result {
-            Ok(result) => result,
-            Err(failure) => {
-                let language = Language::current(cx);
-                self.emit_problem(
-                    super::report_problems::job_failure_problem(language, failure),
-                    cx,
-                );
-                Err(CreateDatabaseError::Cancelled)
-            }
-        };
-        let created = matches!(result, Ok(_));
-        if self.databases.browse.state.create.finish(generation, result) {
+        let result = self.finished_job(result, CreateDatabaseError::Cancelled, cx);
+        let created = result.is_ok();
+        if self
+            .databases
+            .browse
+            .state
+            .create
+            .finish(generation, result)
+        {
             self.databases.create.cancel = None;
             self.publish_databases(cx);
             if created {
                 self.refresh_catalogue(cx);
             }
+            self.database_job_ended(cx);
         }
     }
 }

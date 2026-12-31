@@ -38,6 +38,8 @@ pub struct InstallEngineView {
     pub(super) remove_target: Option<EngineId>,
     pub(super) last_name_shown: String,
     pub(super) focus_handle: FocusHandle,
+    pub(super) dialog_focus: FocusHandle,
+    pub(super) keep_focus: FocusHandle,
     handler: Option<EventHandler>,
 }
 
@@ -76,6 +78,8 @@ impl InstallEngineView {
             remove_target: None,
             last_name_shown: String::new(),
             focus_handle: cx.focus_handle().tab_stop(true),
+            dialog_focus: cx.focus_handle(),
+            keep_focus: cx.focus_handle().tab_stop(true),
             handler: None,
         }
     }
@@ -198,8 +202,14 @@ impl InstallEngineView {
         self.emit(InstallEngineEvent::Rename { id, name }, cx);
     }
 
-    pub(super) fn open_remove(&mut self, id: EngineId, cx: &mut Context<Self>) {
+    pub(super) fn open_remove(
+        &mut self,
+        id: EngineId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.remove_target = Some(id);
+        window.focus(&self.keep_focus, cx);
         cx.notify();
     }
 

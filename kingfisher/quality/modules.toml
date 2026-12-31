@@ -343,6 +343,7 @@ rule = "A stored choice is validated when read and falls back to its default."
 users = [
     "app::allow_network",
     "app::browse_files",
+    "app::explore_position",
     "app::install_engine",
     "app::open_game",
     "app::play_engine",
@@ -383,6 +384,7 @@ users = [
     "app::review_game",
     "desktop::build_window",
     "desktop::start_analysis",
+    "desktop::start_games",
     "engine::run_engine",
     "ui::analyse_position",
     "ui::install_engine",
@@ -565,6 +567,7 @@ users = [
     "duckdb::find_games",
     "duckdb::import_games",
     "ui::find_games",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -604,6 +607,10 @@ users = [
 ]
 
 [[composer]]
+module = "ui::browse_databases"
+reason = "The databases page brings the list of databases, creating, importing and exporting together."
+
+[[composer]]
 module = "ui::open_window"
 reason = "The workspace window brings the start page, tabs, editor, analysis, save dialogs and session flows together."
 
@@ -614,4 +621,5 @@ users = [
     "app::browse_databases",
     "app::browse_files",
     "app::create_database",
+    "ui::create_database",
 ]

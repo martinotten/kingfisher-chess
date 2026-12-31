@@ -10,6 +10,7 @@ use gpui::{
     ListAlignment, ListState, Window, px,
 };
 
+use crate::apply_theme::move_focus_inside;
 use crate::enter_text::TextInputView;
 use crate::translate_text::{Language, tr};
 
@@ -147,23 +148,6 @@ impl GameChooserView {
         cx.notify();
     }
 
-    fn submit_choice(&self, cx: &mut App) {
-        let mut chosen: Vec<usize> = self
-            .visible
-            .iter()
-            .copied()
-            .filter(|index| self.selected.contains(index))
-            .collect();
-        if chosen.is_empty()
-            && let Some(index) = self.visible.get(self.cursor).copied()
-        {
-            chosen.push(index);
-        }
-        if !chosen.is_empty() {
-            self.emit(ChooserEvent::Choose(chosen), cx);
-        }
-    }
-
     fn open_selected(&self, cx: &mut App) {
         let mut chosen: Vec<usize> = self
             .visible
@@ -191,7 +175,7 @@ impl GameChooserView {
             "enter" => {
                 window.prevent_default();
                 cx.stop_propagation();
-                self.submit_choice(cx);
+                self.open_selected(cx);
             }
             "up" => {
                 window.prevent_default();
@@ -215,7 +199,7 @@ impl GameChooserView {
                     self.set_cursor(last, cx);
                 }
             }
-            _ => {}
+            _ => move_focus_inside(&self.focus_handle, event, window, cx),
         }
     }
 

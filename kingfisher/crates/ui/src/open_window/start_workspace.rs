@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Task, WeakEntity};
 use kingfisher_app::browse_files::FilesSession;
+use kingfisher_app::install_engine::{InstallEngineFlow, InstalledEngines};
 use kingfisher_app::remember_window::WindowPlacement;
 use kingfisher_app::restore_session::WriteSession;
 
@@ -69,17 +70,13 @@ impl Workspace {
         let databases = super::show_databases::DatabasePage::new(
             &services.databases,
             services.workspace.choices.as_ref(),
-            cx.weak_entity(),
+            &cx.weak_entity(),
             cx,
         );
         let launch_paths = services.workspace.launch.paths.clone();
         let launch_errors = launch_error_texts(&services);
         let startup_problems = services.workspace.startup_problems.clone();
-        let files = FilesSession::new(
-            Arc::clone(&services.files.shelf),
-            services.files.root.clone(),
-            services.files.root.clone(),
-        );
+        let files = files_session(&services);
         let mut workspace = Self {
             services,
             tabs: kingfisher_app::arrange_tabs::Tabs::new(),
@@ -92,12 +89,11 @@ impl Workspace {
             install_view,
             pages: kingfisher_app::arrange_tabs::Pages::new(),
             files,
-            install_flow: kingfisher_app::install_engine::InstallEngineFlow::new(
-                kingfisher_app::install_engine::InstalledEngines::default(),
-            ),
+            install_flow: InstallEngineFlow::new(InstalledEngines::default()),
             chooser: None,
             dialogs: Dialogs::new(),
             active: ActivePanel::new(),
+            activities: std::collections::HashMap::new(),
             activating: HashSet::new(),
             saving: SaveState::new(),
             saves: super::save_ordered::OrderedSaves::new(),
@@ -109,6 +105,7 @@ impl Workspace {
             window_placement: None,
             _window_bounds_subscription: None,
             _window_activation_subscription: None,
+            _focus_lost_subscription: None,
             problems: std::collections::VecDeque::new(),
             timer_task: Task::ready(()),
         };
@@ -195,6 +192,9 @@ impl Workspace {
                 workspace.window_activation_changed(window, cx)
             }),
         );
+        // A closed dialog takes the focused control with it.
+        self._focus_lost_subscription =
+            Some(cx.on_focus_lost(window, |workspace, _, cx| workspace.focus_active(cx)));
         let root = self.files.root().to_path_buf();
         self.browse_view
             .update(cx, |view, cx| view.set_root(root, cx));
@@ -313,6 +313,7 @@ impl Workspace {
 
     fn on_start_event(&mut self, event: StartEvent, cx: &mut Context<Self>) {
         match event {
+            StartEvent::PlayEngine => self.open_play_engine(cx),
             StartEvent::NewGame => self.new_game(cx),
             StartEvent::OpenFile => self.prompt_open_files(cx),
             StartEvent::OpenRecent(path) => self.open_paths(vec![path], cx),
@@ -329,6 +330,15 @@ impl Workspace {
             TabEvent::ReopenClosed => self.reopen_closed_tab(cx),
         }
     }
+}
+
+fn files_session(services: &Services) -> FilesSession {
+    let ports = &services.files;
+    FilesSession::new(
+        Arc::clone(&ports.shelf),
+        ports.root.clone(),
+        ports.root.clone(),
+    )
 }
 
 fn launch_error_texts(services: &Services) -> Vec<String> {

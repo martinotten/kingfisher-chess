@@ -633,11 +633,13 @@ async fn selected_row_stays_fully_visible_when_comment_editor_opens(cx: &mut Tes
 struct KeyClaimLine {
     focus: FocusHandle,
     keys: Rc<RefCell<Vec<String>>>,
+    context: &'static str,
 }
 
 impl KeyClaimLine {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(context: &'static str, cx: &mut Context<Self>) -> Self {
         Self {
+            context,
             focus: cx.focus_handle().tab_stop(true).tab_index(0),
             keys: Rc::new(RefCell::new(Vec::new())),
         }
@@ -655,7 +657,7 @@ impl Render for KeyClaimLine {
         gpui::div()
             .id("key-claim-line")
             .track_focus(&self.focus)
-            .key_context("analysis_line")
+            .key_context(self.context)
             .on_key_down(cx.listener(|line, event: &gpui::KeyDownEvent, _, _| {
                 line.keys.borrow_mut().push(event.keystroke.key.clone());
             }))
@@ -667,7 +669,7 @@ impl Render for KeyClaimLine {
 async fn analysis_line_context_keeps_arrows_from_the_game_view(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, GAME);
     let stub = fixture.view.update(visual, |view, cx| {
-        let stub = cx.new(KeyClaimLine::new);
+        let stub = cx.new(|cx| KeyClaimLine::new("analysis_line", cx));
         view.set_analysis_panel(stub.clone().into(), cx);
         stub
     });
@@ -680,6 +682,27 @@ async fn analysis_line_context_keeps_arrows_from_the_game_view(cx: &mut TestAppC
     assert_eq!(fixture.game.borrow().selected(), before);
     let keys = stub.read_with(visual, |line, _| line.keys.borrow().clone());
     assert_eq!(keys, vec!["left".to_owned(), "right".to_owned()]);
+}
+
+#[gpui::test]
+async fn the_explorer_list_keeps_its_keys_from_the_game_view(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    let stub = fixture.view.update(visual, |view, cx| {
+        let stub = cx.new(|cx| KeyClaimLine::new("explorer_moves", cx));
+        view.set_explorer_panel(stub.clone().into(), cx);
+        view.show_panel(super::GamePanel::Explorer, cx);
+        stub
+    });
+    draw(visual);
+    let handle = stub.read_with(visual, |line, cx| line.focus_handle(cx));
+    visual.update(|window, cx| window.focus(&handle, cx));
+    let before = fixture.game.borrow().selected();
+    visual.simulate_keystrokes("down up end home");
+    assert_eq!(fixture.game.borrow().selected(), before);
+    let keys = stub.read_with(visual, |line, _| line.keys.borrow().clone());
+    assert_eq!(keys, ["down", "up", "end", "home"]);
+    visual.simulate_keystrokes("right");
+    assert_ne!(fixture.game.borrow().selected(), before);
 }
 
 #[gpui::test]
@@ -1818,6 +1841,24 @@ async fn outside_cursor_letters_are_ignored_and_commands_run(cx: &mut TestAppCon
     visual.simulate_keystrokes("escape");
     visual.simulate_keystrokes("f");
     assert_eq!(fixture.game.borrow().orientation(), Orientation::Black);
+}
+
+#[gpui::test]
+async fn the_keys_of_the_game_work_beside_the_explorer(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    visual.simulate_keystrokes("b right");
+    assert!(visual.debug_bounds("edit-explorer-panel").is_some());
+    let selected = fixture.game.borrow().selected();
+    assert_ne!(selected, fixture.game.borrow().tree().root());
+    // The move list is hidden, so the edit has nothing to scroll.
+    visual.simulate_keystrokes("4");
+    assert!(glyph_present(&fixture, selected, 6));
+    assert!(visual.debug_bounds("edit-explorer-panel").is_some());
+    visual.simulate_keystrokes("d");
+    assert!(visual.debug_bounds("edit-comment-editor").is_some());
+    visual.simulate_keystrokes("escape b shift-f10");
+    assert!(visual.debug_bounds("edit-notation-panel").is_some());
+    assert!(visual.debug_bounds("edit-context-menu").is_some());
 }
 
 fn command_enabled(fixture: &Fixture, visual: &mut VisualTestContext, id: CommandId) -> bool {

@@ -8,6 +8,7 @@ use kingfisher_app::run_engine::EngineId;
 use kingfisher_app::run_jobs::Cancel;
 use std::sync::Arc;
 
+use super::describe_activity::EngineListing;
 use super::report_problems::{catalogue_problem, install_failure_problem, job_failure_problem};
 use super::{InstallEngineEvent, InstallEngineState, Workspace};
 use crate::install_engine::{CatalogueView, DownloadView, EngineRow};
@@ -177,10 +178,45 @@ impl Workspace {
         }
     }
 
-    fn engines_changed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn engines_changed(&mut self, cx: &mut Context<Self>) {
         self.persist_engines(cx);
         self.restart_analysis_with_engines(cx);
+        self.notify_activities_engines(cx);
         self.sync_install_engine(cx);
+    }
+
+    pub(super) fn notify_activities_engines(&mut self, cx: &mut Context<Self>) {
+        let engines: Vec<EngineListing> = self
+            .install_flow
+            .engines()
+            .entries()
+            .iter()
+            .map(|engine| EngineListing {
+                name: engine.name().to_owned(),
+                binary: engine.binary().clone(),
+            })
+            .collect();
+        let ids: Vec<kingfisher_app::arrange_tabs::TabId> =
+            self.activities.keys().copied().collect();
+        for tab_id in ids {
+            self.notify_activity_engines(tab_id, &engines, cx);
+        }
+    }
+
+    fn notify_activity_engines(
+        &mut self,
+        tab_id: kingfisher_app::arrange_tabs::TabId,
+        engines: &[EngineListing],
+        cx: &mut Context<Self>,
+    ) {
+        let visible = self.tabs.active() == Some(tab_id) && self.pages.page() == super::Page::Board;
+        let Some(activity) = self.activities.get_mut(&tab_id) else {
+            return;
+        };
+        activity.engines_changed(engines, cx);
+        if visible {
+            activity.shown(cx);
+        }
     }
 
     fn press_engine_button(&mut self, id: &EngineId, name: &str, cx: &mut Context<Self>) {

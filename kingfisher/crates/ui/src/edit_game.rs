@@ -5,6 +5,7 @@ mod apply_shapes;
 mod build_commands;
 mod build_notation_rows;
 mod capture_game;
+mod check_commands;
 mod enter_comment;
 mod press_keys;
 mod render_board_panel;
@@ -52,6 +53,8 @@ pub enum EditGameEvent {
     ContentChanged,
     /// The visible side panel changed.
     PanelChanged(GamePanel),
+    /// The user wants to play from the selected position.
+    PlayFromHere,
 }
 
 #[derive(Clone, Copy)]
@@ -199,7 +202,7 @@ impl EditGameView {
             id,
             name: command_name(id, language),
             key: command_key(id, language, cx.platform_info().is_mac()),
-            enabled: build_commands::command_enabled(id, self.snapshot.as_ref()),
+            enabled: check_commands::command_enabled(id, self.snapshot.as_ref()),
         }
     }
 

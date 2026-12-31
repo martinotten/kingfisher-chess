@@ -286,6 +286,23 @@ pub fn database_running_spec(language: Language) -> DialogSpec {
     DialogSpec::new(title, message, vec![stop, cancel_choice(language)]).preferred("cancel")
 }
 
+/// Builds the question for closing or quitting while a game is still running.
+pub fn running_game_spec(language: Language) -> DialogSpec {
+    let title = tr!(language, "play.close.title").to_owned();
+    let message = tr!(language, "play.close.message").to_owned();
+    let keep = choice(
+        "cancel",
+        tr!(language, "play.close.keep").to_owned(),
+        ButtonKind::Primary,
+    );
+    let end = choice(
+        "end_game",
+        tr!(language, "play.close.end").to_owned(),
+        ButtonKind::Danger,
+    );
+    DialogSpec::new(title, message, vec![end, keep]).preferred("cancel")
+}
+
 /// Builds the one save-all/discard-all/cancel dialog for quitting.
 pub fn quit_spec(language: Language, count: usize, has_issue: bool) -> DialogSpec {
     let title = tr!(language, "close.quit.title").to_owned();

@@ -12,6 +12,7 @@ use kingfisher_app::run_jobs::Cancel;
 use super::report_problems::prompt_problem;
 use super::show_databases::forward_updates;
 use super::{JobFailure, Workspace};
+use crate::report_problem::Problem;
 use crate::translate_text::{Language, tr};
 
 pub(super) struct ImportGamesPage {
@@ -35,7 +36,7 @@ impl Workspace {
             let language = Language::current(cx);
             match result {
                 Ok(Some(paths)) if !paths.is_empty() => {
-                    ws.start_database_import(database.clone(), paths, cx);
+                    ws.start_database_import(database, paths, cx);
                 }
                 Ok(_) => {}
                 Err(error) => ws.emit_problem(prompt_problem(language, &error), cx),
@@ -49,17 +50,20 @@ impl Workspace {
         sources: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(cancel) = self.databases.import.cancel.take() {
-            cancel.cancel();
+        if self.databases.browse.state.import.is_running() {
+            let language = Language::current(cx);
+            self.emit_problem(
+                Problem::new(
+                    tr!(language, "manage.import.running"),
+                    tr!(language, "manage.import.wait"),
+                ),
+                cx,
+            );
+            return;
         }
         let now = cx.background_executor().now();
         let request = ImportRequest { database, sources };
-        let (generation, request) = self
-            .databases
-            .browse
-            .state
-            .import
-            .begin(request, now, None);
+        let (generation, request) = self.databases.browse.state.import.begin(request, now, None);
         let cancel = Cancel::new();
         self.databases.import.cancel = Some(cancel.clone());
         self.publish_databases(cx);
@@ -73,9 +77,9 @@ impl Workspace {
             move || {
                 let result = flow.run(&request, &cancel, &mut |event| {
                     let update = import_update(event);
-                    let _ = sender.unbounded_send(update);
+                    drop(sender.unbounded_send(update));
                 });
-                let _ = sender.unbounded_send(ImportUpdate::Finished(result));
+                drop(sender.unbounded_send(ImportUpdate::Finished(result)));
             },
             move |workspace, result, cx| {
                 if let Err(failure) = result {
@@ -85,7 +89,7 @@ impl Workspace {
         );
     }
 
-    pub(super) fn cancel_database_import(&mut self, _cx: &mut Context<Self>) {
+    pub(super) fn cancel_database_import(&mut self) {
         if let Some(cancel) = self.databases.import.cancel.take() {
             cancel.cancel();
         }
@@ -97,7 +101,7 @@ impl Workspace {
         update: ImportUpdate,
         cx: &mut Context<Self>,
     ) {
-        let finished = matches!(&update, ImportUpdate::Finished(Ok(_)));
+        let finished = matches!(&update, ImportUpdate::Finished(_));
         if self
             .databases
             .browse
@@ -110,8 +114,17 @@ impl Workspace {
             }
             self.publish_databases(cx);
             if finished {
+                self.imported_database_changed(cx);
                 self.refresh_catalogue(cx);
+                self.database_job_ended(cx);
             }
+        }
+    }
+
+    fn imported_database_changed(&mut self, cx: &mut Context<Self>) {
+        let request = self.databases.browse.state.import.request();
+        if let Some(database) = request.map(|request| request.database.clone()) {
+            self.database_changed(&database, cx);
         }
     }
 
@@ -134,6 +147,7 @@ impl Workspace {
         ) {
             self.databases.import.cancel = None;
             self.publish_databases(cx);
+            self.database_job_ended(cx);
         }
     }
 }

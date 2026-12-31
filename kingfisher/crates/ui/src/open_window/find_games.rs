@@ -1,25 +1,25 @@
 //! Connecting the find-games page to its flow, search jobs and timers.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AppContext as _, Context, Entity, Task, WeakEntity};
+use gpui::{App, AppContext as _, Context, Entity, Task, WeakEntity};
 use kingfisher_app::find_games::{
-    FindGamesError, FindGamesFlow, FindGamesRequest, FindGamesState, FindGamesTab, FindGamesUpdate,
-    GameId, GameSort, ListPlayersRequest, ListTournamentsRequest, PositionMatch, SortDirection,
+    FindGamesFlow, FindGamesRequest, FindGamesState, FindGamesTab, GameId, GameSort,
+    ListPlayersRequest, ListTournamentsRequest, PositionMatch, SortDirection,
 };
 use kingfisher_app::run_jobs::Cancel;
 
 mod open_game;
 mod run_filter;
 mod run_lists;
+mod run_search;
 
-use super::show_databases::forward_updates;
-use super::{JobFailure, Workspace};
+use super::Workspace;
+use super::start_workspace::defer_update;
 use crate::find_games::{FindGamesAccess, FindGamesEvent, FindGamesView};
-use crate::translate_text::Language;
 
 pub(super) struct FindGamesPage {
     pub(super) flow: Arc<FindGamesFlow>,
@@ -31,6 +31,9 @@ pub(super) struct FindGamesPage {
     pub(super) tournaments_cancel: Option<Cancel>,
     pub(super) open_cancel: Option<Cancel>,
     pub(super) timer: Option<Task<()>>,
+    /// Counts the opened databases. Each one numbers its searches from the
+    /// start, so late results have to name the visit they belong to.
+    visit: u64,
 }
 
 impl FindGamesPage {
@@ -44,15 +47,7 @@ impl FindGamesPage {
         let access = FindGamesAccess::new(move |_| read_slot.borrow().clone());
         let view = cx.new(|cx| {
             let mut view = FindGamesView::new(access, cx);
-            let event_weak = weak;
-            view.set_event_handler(move |event, cx| {
-                let weak = event_weak.clone();
-                cx.defer(move |cx| {
-                    drop(weak.update(cx, |workspace, cx| {
-                        workspace.on_find_games_event(event, cx);
-                    }));
-                });
-            });
+            view.set_event_handler(move |event, cx| defer_event(weak.clone(), event, cx));
             view
         });
         Self {
@@ -65,8 +60,15 @@ impl FindGamesPage {
             tournaments_cancel: None,
             open_cancel: None,
             timer: None,
+            visit: 0,
         }
     }
+}
+
+fn defer_event(weak: WeakEntity<Workspace>, event: FindGamesEvent, cx: &mut App) {
+    defer_update(cx, weak, move |workspace, cx| {
+        workspace.on_find_games_event(event, cx)
+    });
 }
 
 impl Workspace {
@@ -78,16 +80,13 @@ impl Workspace {
     }
 
     pub(super) fn open_find_games_database(&mut self, database: PathBuf, cx: &mut Context<Self>) {
-        let same = self
-            .databases
-            .find
-            .state
-            .as_ref()
-            .is_some_and(|state| state.database() == database);
-        if same {
+        if self.is_open_in_find(&database) {
             self.publish_find_games(cx);
             return;
         }
+        self.cancel_find_jobs();
+        self.databases.find.visit = self.databases.find.visit.wrapping_add(1);
+        self.databases.find.timer = None;
         let state = FindGamesState::new(database);
         let request = state.request().clone();
         self.databases.find.state = Some(Arc::new(state));
@@ -95,11 +94,36 @@ impl Workspace {
         self.start_find_search(request, cx);
     }
 
-    pub(super) fn on_find_games_event(
-        &mut self,
-        event: FindGamesEvent,
-        cx: &mut Context<Self>,
-    ) {
+    /// Searches again with the same filter after games were added.
+    pub(super) fn renew_find_games(&mut self, database: &Path, cx: &mut Context<Self>) {
+        if self.is_open_in_find(database)
+            && let Some(state) = self.find_state()
+        {
+            self.start_find_search(state.request().clone(), cx);
+            if let Some(request) = self.player_request() {
+                self.start_find_players(request, cx);
+            }
+            if let Some(request) = self.tournament_request() {
+                self.start_find_tournaments(request, cx);
+            }
+        }
+    }
+
+    /// Drops the search of a database that is no longer there.
+    pub(super) fn close_find_games(&mut self, database: &Path) {
+        if self.is_open_in_find(database) {
+            self.cancel_find_jobs();
+            self.databases.find.timer = None;
+            self.databases.find.state = None;
+        }
+    }
+
+    fn is_open_in_find(&self, database: &Path) -> bool {
+        let state = self.databases.find.state.as_ref();
+        state.is_some_and(|state| state.database() == database)
+    }
+
+    pub(super) fn on_find_games_event(&mut self, event: FindGamesEvent, cx: &mut Context<Self>) {
         match event {
             FindGamesEvent::Back => self.show_database_catalogue(cx),
             FindGamesEvent::Tab(tab) => self.select_find_tab(tab, cx),
@@ -123,11 +147,11 @@ impl Workspace {
             }
             FindGamesEvent::LoadMorePlayers => self.load_more_find_players(cx),
             FindGamesEvent::LoadMoreTournaments => self.load_more_find_tournaments(cx),
-            FindGamesEvent::SelectPlayer(name) => self.select_find_player(name, cx),
-            FindGamesEvent::SelectTournament(name) => self.select_find_tournament(name, cx),
+            FindGamesEvent::SelectPlayer(name) => self.select_find_player(&name, cx),
+            FindGamesEvent::SelectTournament(name) => self.select_find_tournament(&name, cx),
             FindGamesEvent::FilterByPlayer(name) => self.filter_find_by_player(name, cx),
             FindGamesEvent::FilterByTournament(name) => self.filter_find_by_tournament(name, cx),
-            FindGamesEvent::Cancel => self.cancel_find_jobs(cx),
+            FindGamesEvent::Cancel => self.cancel_find_jobs(),
             FindGamesEvent::DismissError => self.dismiss_find_error(cx),
         }
     }
@@ -218,13 +242,18 @@ impl Workspace {
     }
 
     fn retry_find_tournaments(&mut self, cx: &mut Context<Self>) {
-        let request = self.tournament_request().unwrap_or_else(|| {
-            ListTournamentsRequest::new(self.database_of_find())
-        });
+        let request = self
+            .tournament_request()
+            .unwrap_or_else(|| ListTournamentsRequest::new(self.database_of_find()));
         self.start_find_tournaments(request, cx);
     }
 
-    fn sort_find_games(&mut self, sort: GameSort, direction: SortDirection, cx: &mut Context<Self>) {
+    fn sort_find_games(
+        &mut self,
+        sort: GameSort,
+        direction: SortDirection,
+        cx: &mut Context<Self>,
+    ) {
         let Some(state) = self.find_state() else {
             return;
         };
@@ -253,7 +282,7 @@ impl Workspace {
         self.replace_find_state(state, cx);
     }
 
-    fn cancel_find_jobs(&mut self, _cx: &mut Context<Self>) {
+    fn cancel_find_jobs(&mut self) {
         for slot in [
             &mut self.databases.find.games_cancel,
             &mut self.databases.find.players_cancel,
@@ -281,89 +310,5 @@ impl Workspace {
         request.condition = Some(mode.condition(&position));
         request.after = None;
         self.query_find_games(request, cx);
-    }
-
-    fn load_more_find_games(&mut self, cx: &mut Context<Self>) {
-        let Some(mut state) = self.find_state() else {
-            return;
-        };
-        let Some((generation, request)) = state.begin_next_games_page() else {
-            return;
-        };
-        self.replace_find_state(state, cx);
-        self.spawn_find_games(generation, request, cx);
-    }
-
-    fn start_find_search(&mut self, request: FindGamesRequest, cx: &mut Context<Self>) {
-        let Some(mut state) = self.find_state() else {
-            return;
-        };
-        let (generation, request) = state.begin_games(request);
-        self.replace_find_state(state, cx);
-        self.spawn_find_games(generation, request, cx);
-    }
-
-    fn spawn_find_games(
-        &mut self,
-        generation: u64,
-        request: FindGamesRequest,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(cancel) = self.databases.find.games_cancel.take() {
-            cancel.cancel();
-        }
-        let cancel = Cancel::new();
-        self.databases.find.games_cancel = Some(cancel.clone());
-        let flow = Arc::clone(&self.databases.find.flow);
-        let (sender, receiver) = futures_channel::mpsc::unbounded();
-        forward_updates(cx, receiver, move |workspace, update, cx| {
-            workspace.apply_find_games_update(generation, update, cx);
-        });
-        self.spawn_job(
-            cx,
-            move || {
-                let result = flow.search(&request, &cancel, &mut |event| {
-                    let _ = sender.unbounded_send(FindGamesUpdate::from(event));
-                });
-                let _ = sender.unbounded_send(FindGamesUpdate::Finished(result));
-            },
-            move |workspace, result, cx| {
-                if let Err(failure) = result {
-                    workspace.find_games_job_failed(generation, failure, cx);
-                }
-            },
-        );
-    }
-
-    fn apply_find_games_update(
-        &mut self,
-        generation: u64,
-        update: FindGamesUpdate,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(mut state) = self.find_state() else {
-            return;
-        };
-        if state.apply_games_update(generation, update) {
-            self.replace_find_state(state, cx);
-        }
-    }
-
-    fn find_games_job_failed(
-        &mut self,
-        generation: u64,
-        failure: JobFailure,
-        cx: &mut Context<Self>,
-    ) {
-        let language = Language::current(cx);
-        self.emit_problem(
-            super::report_problems::job_failure_problem(language, failure),
-            cx,
-        );
-        self.apply_find_games_update(
-            generation,
-            FindGamesUpdate::Finished(Err(FindGamesError::Cancelled)),
-            cx,
-        );
     }
 }

@@ -5,27 +5,39 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AppContext as _, Context, Entity};
+use gpui::{App, AppContext as _, Context, Entity, WeakEntity};
 use kingfisher_app::arrange_tabs::TabId;
 use kingfisher_app::explore_position::{
-    ExplorePositionError, ExplorePositionFlow, ExplorePositionRequest, ExplorePositionState,
-    load_database,
+    DATABASE_KEY, ExplorePositionError, ExplorePositionFlow, ExplorePositionRequest,
+    ExplorePositionState, load_database, save_database,
 };
 use kingfisher_app::filter_games::GameFilter;
-use kingfisher_app::remember_choice::ChoiceStore;
+use kingfisher_app::remember_choice::{ChoiceStore, StoreError};
 use kingfisher_app::run_jobs::Cancel;
 use shakmaty::{Chess, Move};
 
-use super::report_problems::job_failure_problem;
+use super::save_ordered::StoredChoice;
+use super::start_workspace::defer_update;
 use super::{JobFailure, Workspace};
 use crate::edit_game::GamePanel;
 use crate::explore_position::{ExploreAccess, ExplorePositionEvent, ExplorePositionView};
-use crate::translate_text::Language;
 
 #[derive(Clone, PartialEq, Eq)]
-struct ExploreKey {
+pub(super) struct ExploreKey {
     database: PathBuf,
     position: Chess,
+}
+
+struct ExplorerDatabase(Option<PathBuf>);
+
+impl StoredChoice for ExplorerDatabase {
+    fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        save_database(store, self.0.as_deref())
+    }
+
+    fn clone_stored(&self) -> Box<dyn StoredChoice> {
+        Box::new(Self(self.0.clone()))
+    }
 }
 
 pub(super) struct ExplorerPage {
@@ -64,6 +76,24 @@ impl ExplorerPage {
     }
 }
 
+fn defer_event(
+    weak: WeakEntity<Workspace>,
+    tab_id: TabId,
+    event: ExplorePositionEvent,
+    cx: &mut App,
+) {
+    defer_update(cx, weak, move |workspace, cx| {
+        workspace.on_explore_event(tab_id, &event, cx);
+    });
+}
+
+/// The running search of the explorer.
+#[derive(Clone, Copy)]
+struct ExploreRun {
+    request: u64,
+    generation: u64,
+}
+
 impl Workspace {
     pub(super) fn ensure_explorer_runtime(
         &mut self,
@@ -85,18 +115,16 @@ impl Workspace {
         explorer.active_request = None;
         explorer.request_key = None;
         explorer.panel_visible = false;
-        explorer.slot.borrow_mut().replace(Arc::clone(&explorer.state));
+        explorer
+            .slot
+            .borrow_mut()
+            .replace(Arc::clone(&explorer.state));
         let read_slot = Rc::clone(&explorer.slot);
         let access = ExploreAccess::new(move |_| read_slot.borrow().clone());
         let view = cx.new(|cx| {
             let mut view = ExplorePositionView::new(access, cx);
             view.set_event_handler(move |event, cx| {
-                let weak = owner_weak.clone();
-                cx.defer(move |cx| {
-                    drop(weak.update(cx, |workspace, cx| {
-                        workspace.on_explore_event(tab_id, event, cx);
-                    }));
-                });
+                defer_event(owner_weak.clone(), tab_id, event, cx);
             });
             view
         });
@@ -104,39 +132,44 @@ impl Workspace {
         view
     }
 
-    pub(super) fn set_explorer_database(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let changed = self.databases.explorer.database.as_ref() != Some(&path);
-        self.databases.explorer.database = Some(path.clone());
-        self.save_explorer_database_in_order(path, cx);
-        if changed {
-            self.databases.explorer.request_key = None;
-            self.cancel_explorer_job();
-            self.refresh_explorer(cx);
+    pub(super) fn set_explorer_database(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.databases.explorer.database == path {
+            return;
         }
+        self.databases.explorer.database.clone_from(&path);
+        self.save_setting_in_order(DATABASE_KEY, Box::new(ExplorerDatabase(path)), cx);
+        self.renew_explorer(cx);
+    }
+
+    /// Searches again although the position is the same: the games changed.
+    pub(super) fn renew_explorer(&mut self, cx: &mut Context<Self>) {
+        self.cancel_explorer_job();
+        self.refresh_explorer(cx);
+    }
+
+    /// What the visible explorer should show, or `None` while it is hidden.
+    fn explorer_target(&self) -> Option<ExploreKey> {
+        let tab_id = self.databases.explorer.tab_id?;
+        if !self.explorer_visible(tab_id) {
+            return None;
+        }
+        Some(ExploreKey {
+            database: self.databases.explorer.database.clone()?,
+            position: self
+                .tabs
+                .active_tab()?
+                .content()
+                .as_game()?
+                .position()
+                .clone(),
+        })
     }
 
     pub(super) fn refresh_explorer(&mut self, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.databases.explorer.tab_id else {
-            return;
-        };
-        if !self.explorer_visible(tab_id, cx) {
-            self.cancel_explorer_job();
-            return;
-        }
-        let Some(database) = self.databases.explorer.database.clone() else {
+        let Some(key) = self.explorer_target() else {
             self.cancel_explorer_job();
             return;
         };
-        let Some(position) = self
-            .tabs
-            .active_tab()
-            .and_then(|tab| tab.content().as_game())
-            .map(|game| game.position().clone())
-        else {
-            self.cancel_explorer_job();
-            return;
-        };
-        let key = ExploreKey { database, position };
         if self.databases.explorer.request_key.as_ref() == Some(&key) {
             return;
         }
@@ -159,21 +192,25 @@ impl Workspace {
         let (generation, request) = next.begin(request);
         explorer.state = Arc::new(next);
         self.publish_explorer(cx);
+        let run = ExploreRun {
+            request: request_id,
+            generation,
+        };
         let flow = Arc::clone(&self.databases.explorer.flow);
         self.spawn_job(
             cx,
             move || flow.explore(&request, &cancel),
             move |workspace, result, cx| {
-                workspace.finish_explorer(tab_id, request_id, generation, result, cx);
+                workspace.finish_explorer(run, result, cx);
             },
         );
     }
 
-    pub(super) fn hide_explorer(&mut self, _cx: &mut Context<Self>) {
+    pub(super) fn hide_explorer(&mut self) {
         self.cancel_explorer_job();
     }
 
-    pub(super) fn forget_explorer_tab(&mut self, tab_id: TabId, _cx: &mut Context<Self>) {
+    pub(super) fn forget_explorer_tab(&mut self, tab_id: TabId) {
         if self.databases.explorer.tab_id != Some(tab_id) {
             return;
         }
@@ -191,7 +228,7 @@ impl Workspace {
         self.databases.explorer.request_key = None;
     }
 
-    fn explorer_visible(&self, tab_id: TabId, _cx: &Context<Self>) -> bool {
+    fn explorer_visible(&self, tab_id: TabId) -> bool {
         self.pages.page() == super::Page::Board
             && self.tabs.active() == Some(tab_id)
             && self.databases.explorer.tab_id == Some(tab_id)
@@ -209,30 +246,21 @@ impl Workspace {
 
     fn finish_explorer(
         &mut self,
-        tab_id: TabId,
-        request_id: u64,
-        generation: u64,
-        result: Result<Result<kingfisher_app::explore_position::PositionStats, ExplorePositionError>, JobFailure>,
+        run: ExploreRun,
+        result: Result<
+            Result<kingfisher_app::explore_position::PositionStats, ExplorePositionError>,
+            JobFailure,
+        >,
         cx: &mut Context<Self>,
     ) {
-        if self.databases.explorer.tab_id != Some(tab_id)
-            || self.databases.explorer.active_request != Some(request_id)
-        {
+        if self.databases.explorer.active_request != Some(run.request) {
             return;
         }
         self.databases.explorer.active_request = None;
-        let result = match result {
-            Ok(result) => result,
-            Err(failure) => {
-                let language = Language::current(cx);
-                self.emit_problem(job_failure_problem(language, failure), cx);
-                Err(ExplorePositionError::DatabaseFailed(
-                    "explorer job did not finish".into(),
-                ))
-            }
-        };
+        let lost = ExplorePositionError::DatabaseFailed("explorer job did not finish".into());
+        let result = self.finished_job(result, lost, cx);
         let mut next = (*self.databases.explorer.state).clone();
-        if next.finish(generation, result) {
+        if next.finish(run.generation, result) {
             self.databases.explorer.state = Arc::new(next);
             self.publish_explorer(cx);
         }
@@ -259,7 +287,7 @@ impl Workspace {
         if self.databases.explorer.tab_id != Some(tab_id) {
             return;
         }
-        if self.explorer_visible(tab_id, cx) {
+        if self.explorer_visible(tab_id) {
             self.refresh_explorer(cx);
         }
     }
@@ -267,14 +295,14 @@ impl Workspace {
     pub(super) fn on_explore_event(
         &mut self,
         tab_id: TabId,
-        event: ExplorePositionEvent,
+        event: &ExplorePositionEvent,
         cx: &mut Context<Self>,
     ) {
         if self.databases.explorer.tab_id != Some(tab_id) {
             return;
         }
         match event {
-            ExplorePositionEvent::PlayMove(mv) => self.play_explorer_move(tab_id, mv, cx),
+            ExplorePositionEvent::PlayMove(mv) => self.play_explorer_move(tab_id, *mv, cx),
             ExplorePositionEvent::Cancel => {
                 if let Some(cancel) = self.databases.explorer.cancel.take() {
                     cancel.cancel();
@@ -307,11 +335,12 @@ impl Workspace {
             .and_then(|children| children.first().copied())
             .and_then(|node| tree.node(node))
             .and_then(|node| node.step());
-        let choice = if next_step.is_some_and(|step| step != kingfisher_domain::game_tree::Step::Move(mv)) {
-            kingfisher_app::edit_game::PlayChoice::NewVariation
-        } else {
-            kingfisher_app::edit_game::PlayChoice::NewMainLine
-        };
+        let choice =
+            if next_step.is_some_and(|step| step != kingfisher_domain::game_tree::Step::Move(mv)) {
+                kingfisher_app::edit_game::PlayChoice::NewVariation
+            } else {
+                kingfisher_app::edit_game::PlayChoice::NewMainLine
+            };
         let mut applied = false;
         self.apply_game_update(
             tab_id,

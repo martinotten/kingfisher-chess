@@ -575,7 +575,6 @@
   "edit.command.show_moves": "Zugliste anzeigen",
   "edit.panel.moves": "Züge",
   "edit.panel.label": "Seitenbereich",
-  "edit.panel.tab_aria": "{name}-Bereich, Taste {key}",
   "engines.value.true": "An",
   "engines.value.false": "Aus",
   "store.error.chosen_folder": "Der gemerkte Dateiordner „{path}“ ist nicht verfügbar.",
@@ -1125,7 +1124,6 @@
   "play.error.takeback_out_of_range": "Dieser Rückzug ist nicht möglich.",
   "play.error.not_side_to_move": "Nur die Seite am Zug kann Remis reklamieren.",
   "play.error.draw_not_claimable": "Hier kann kein Remis reklamiert werden.",
-  "play.error.stale": "Eine veraltete Engine-Antwort wurde ignoriert.",
   "play.error.history": "Der Partieverlauf ist widersprüchlich.",
   "play.error.clock": "Die Uhr hat diese Aktion abgelehnt.",
   "play.error.edit": "Die Partie konnte nicht geändert werden.",
@@ -1288,5 +1286,16 @@
   "close.database.title": "Beenden, während eine Datenbank-Aufgabe läuft?",
   "close.database.message": "Ein Import, Export oder die Erstellung einer Datenbank läuft noch.",
   "close.database.stop": "Abbrechen und beenden",
-  "manage.import.no_database": "Wähle vor dem Import eine Datenbank aus."
+  "manage.import.no_database": "Wähle vor dem Import eine Datenbank aus.",
+  "tabs.play_engine": "Engine-Partie",
+  "play.error.start_failed": "Die Partie konnte nicht gestartet werden. Bitte versuche es erneut.",
+  "play.close.title": "Die Partie läuft noch",
+  "play.close.message": "Weiterspielen oder die Partie beenden und schließen?",
+  "play.close.keep": "Weiterspielen",
+  "play.close.end": "Partie beenden und schließen",
+  "start.play_engine": "Gegen eine Engine spielen",
+  "toolbar.play_from_here": "Ab hier spielen",
+  "page.play": "Spielen",
+  "manage.import.running": "Es läuft bereits ein Import.",
+  "manage.import.wait": "Warte, bis er fertig ist, oder brich ihn ab."
 }

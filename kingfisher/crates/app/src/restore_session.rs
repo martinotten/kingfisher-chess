@@ -24,3 +24,4 @@ pub use restore_tabs::{RestoredTabs, restore};
 pub use write_session::{
     SESSION_DEBOUNCE_MS, SessionWriteRequest, SessionWriteResult, WriteSession,
 };
+pub use write_tabs::ActivityGame;

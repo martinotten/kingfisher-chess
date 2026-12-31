@@ -41,7 +41,7 @@ impl Workspace {
             let language = Language::current(cx);
             match result {
                 Ok(Some(target)) => {
-                    ws.start_database_export(database.clone(), target, cx);
+                    ws.start_database_export(database, target, cx);
                 }
                 Ok(None) => {}
                 Err(error) => ws.emit_problem(prompt_problem(language, &error), cx),
@@ -55,8 +55,8 @@ impl Workspace {
         target: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        if let Some(cancel) = self.databases.export.cancel.take() {
-            cancel.cancel();
+        if self.databases.browse.state.export.is_running() {
+            return;
         }
         let request = ExportRequest {
             database,
@@ -76,9 +76,9 @@ impl Workspace {
             cx,
             move || {
                 let result = flow.run(&request, &cancel, &mut |update| {
-                    let _ = sender.unbounded_send(update);
+                    drop(sender.unbounded_send(update));
                 });
-                let _ = sender.unbounded_send(ExportUpdate::Finished(result));
+                drop(sender.unbounded_send(ExportUpdate::Finished(result)));
             },
             move |workspace, result, cx| {
                 if let Err(failure) = result {
@@ -88,7 +88,7 @@ impl Workspace {
         );
     }
 
-    pub(super) fn cancel_database_export(&mut self, _cx: &mut Context<Self>) {
+    pub(super) fn cancel_database_export(&mut self) {
         if let Some(cancel) = self.databases.export.cancel.take() {
             cancel.cancel();
         }
@@ -112,6 +112,9 @@ impl Workspace {
                 self.databases.export.cancel = None;
             }
             self.publish_databases(cx);
+            if finished {
+                self.database_job_ended(cx);
+            }
         }
     }
 
@@ -134,6 +137,7 @@ impl Workspace {
         ) {
             self.databases.export.cancel = None;
             self.publish_databases(cx);
+            self.database_job_ended(cx);
         }
     }
 }

@@ -52,6 +52,11 @@ impl Render for FindGamesView {
 
 impl Focusable for FindGamesView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.list_focus.clone()
+        let tab = self.state.as_ref().map(|state| state.tab());
+        match tab {
+            Some(FindGamesTab::Players) => self.players_focus.clone(),
+            Some(FindGamesTab::Tournaments) => self.tournaments_focus.clone(),
+            Some(FindGamesTab::Games) | None => self.list_focus.clone(),
+        }
     }
 }

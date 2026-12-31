@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::arrange_tabs::{PendingGame, TabContent, TabId, TabTitle, Tabs};
+use crate::arrange_tabs::{ActivityKind, PendingGame, TabContent, TabId, TabTitle, Tabs};
 use crate::edit_game::GameOrigin;
 use crate::locate_game::TabIssue;
 
@@ -25,6 +25,7 @@ enum MetaStatus {
 enum RestoredTab {
     Start,
     Pending(Box<PendingGame>),
+    Activity(ActivityKind),
 }
 
 /// Tabs read from the stored session, with the notice and reports they carry.
@@ -42,10 +43,10 @@ pub struct RestoredTabs {
 /// file that must be moved aside cannot be renamed.
 pub fn restore(port: &dyn SessionFilePort) -> Result<RestoredTabs, RestoreSessionError> {
     let (stored, notice) = load_file(port)?;
-    let tabs = build_tabs(stored.tabs, port);
+    let (tabs, active) = build_tabs(stored.tabs, stored.active, port);
     Ok(RestoredTabs {
         tabs,
-        active: stored.active,
+        active,
         notice,
     })
 }
@@ -110,36 +111,82 @@ fn check_origin_meta(
     }
 }
 
-fn build_tabs(tabs: Vec<StoredContent>, port: &dyn SessionFilePort) -> Vec<RestoredTab> {
-    let mut cache: HashMap<PathBuf, Result<Option<FileMeta>, ()>> = HashMap::new();
-    tabs.into_iter()
-        .map(|content| match content {
-            StoredContent::Start => RestoredTab::Start,
-            StoredContent::Game {
+fn restore_content(
+    content: StoredContent,
+    cache: &mut HashMap<PathBuf, Result<Option<FileMeta>, ()>>,
+    port: &dyn SessionFilePort,
+) -> Option<RestoredTab> {
+    match content {
+        StoredContent::Start => Some(RestoredTab::Start),
+        StoredContent::Game {
+            pgn,
+            origin,
+            orientation,
+            selected,
+            unsaved,
+        } => {
+            let issue = check_origin_meta(&origin, cache, port);
+            Some(RestoredTab::Pending(Box::new(PendingGame {
                 pgn,
                 origin,
                 orientation,
                 selected,
                 unsaved,
-            } => {
-                let issue = check_origin_meta(&origin, &mut cache, port);
-                RestoredTab::Pending(Box::new(PendingGame {
-                    pgn,
-                    origin,
-                    orientation,
-                    selected,
-                    unsaved,
-                    issue,
-                }))
+                select_end: false,
+                issue,
+            })))
+        }
+        StoredContent::Activity {
+            kind,
+            pgn,
+            orientation,
+        } => match pgn {
+            Some(pgn) => Some(RestoredTab::Pending(Box::new(PendingGame {
+                pgn,
+                origin: GameOrigin::New,
+                orientation,
+                selected: Vec::new(),
+                unsaved: true,
+                select_end: true,
+                issue: None,
+            }))),
+            None => ActivityKind::from_key(&kind).map(RestoredTab::Activity),
+        },
+    }
+}
+
+fn build_tabs(
+    tabs: Vec<StoredContent>,
+    active_index: usize,
+    port: &dyn SessionFilePort,
+) -> (Vec<RestoredTab>, usize) {
+    let mut cache: HashMap<PathBuf, Result<Option<FileMeta>, ()>> = HashMap::new();
+    let mut restored = Vec::new();
+    let mut active = 0usize;
+    let mut active_kept = false;
+    for (index, content) in tabs.into_iter().enumerate() {
+        if let Some(tab) = restore_content(content, &mut cache, port) {
+            if index == active_index {
+                active = restored.len();
+                active_kept = true;
             }
-        })
-        .collect()
+            restored.push(tab);
+        }
+    }
+    if restored.is_empty() {
+        restored.push(RestoredTab::Start);
+    }
+    if !active_kept {
+        active = active_index.min(restored.len().saturating_sub(1));
+    }
+    (restored, active)
 }
 
 fn title_for(tab: &RestoredTab) -> TabTitle {
     match tab {
         RestoredTab::Start => TabTitle::Start,
         RestoredTab::Pending(pending) => TabTitle::for_origin(&pending.origin),
+        RestoredTab::Activity(kind) => TabTitle::Activity(*kind),
     }
 }
 
@@ -173,6 +220,13 @@ impl RestoredTabs {
                     start: false,
                     unsaved: pending.unsaved,
                     issue: pending.issue.clone(),
+                },
+                RestoredTab::Activity(_) => RestoredTabInfo {
+                    index,
+                    title: title_for(tab),
+                    start: false,
+                    unsaved: false,
+                    issue: None,
                 },
             })
             .collect()
@@ -209,6 +263,7 @@ impl RestoredTabs {
             let content = match tab {
                 RestoredTab::Start => TabContent::Start,
                 RestoredTab::Pending(pending) => TabContent::pending(*pending),
+                RestoredTab::Activity(kind) => TabContent::Activity(kind),
             };
             ids.push(tabs.open_new(content));
         }

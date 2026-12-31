@@ -575,7 +575,6 @@
   "edit.command.show_moves": "Show moves panel",
   "edit.panel.moves": "Moves",
   "edit.panel.label": "Side panel",
-  "edit.panel.tab_aria": "{name} panel, key {key}",
   "engines.value.true": "On",
   "engines.value.false": "Off",
   "store.error.chosen_folder": "The remembered Files folder “{path}” is not available.",
@@ -1125,7 +1124,6 @@
   "play.error.takeback_out_of_range": "That takeback is not possible.",
   "play.error.not_side_to_move": "Only the side to move can claim a draw.",
   "play.error.draw_not_claimable": "No draw can be claimed here.",
-  "play.error.stale": "An outdated engine reply was ignored.",
   "play.error.history": "The game history is inconsistent.",
   "play.error.clock": "The clock rejected that action.",
   "play.error.edit": "The game could not be changed.",
@@ -1288,5 +1286,16 @@
   "close.database.title": "Quit while a database task runs?",
   "close.database.message": "An import, export or database creation is still running.",
   "close.database.stop": "Stop and quit",
-  "manage.import.no_database": "Select a database before importing."
+  "manage.import.no_database": "Select a database before importing.",
+  "tabs.play_engine": "Engine game",
+  "play.error.start_failed": "The game could not be started. Please try again.",
+  "play.close.title": "Game is still running",
+  "play.close.message": "Keep playing, or end the game and close it?",
+  "play.close.keep": "Keep playing",
+  "play.close.end": "End game and close",
+  "start.play_engine": "Play against an engine",
+  "toolbar.play_from_here": "Play from here",
+  "page.play": "Play",
+  "manage.import.running": "An import is already running.",
+  "manage.import.wait": "Wait until it is finished, or cancel it."
 }

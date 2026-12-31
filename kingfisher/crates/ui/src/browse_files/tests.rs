@@ -200,14 +200,16 @@ async fn keyboard_selects_types_searches_and_removes_files(cx: &mut TestAppConte
     );
     // Remove dialog confirms with Enter and Escape closes it.
     draw(visual);
-    view.update(visual, |view, cx| {
-        view.dialog = Some(FilesDialog::Remove {
-            path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
-            name: "alpha".to_owned(),
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let remove = FilesDialog::Remove {
+                path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path"),
+                name: "alpha".to_owned(),
+            };
+            view.open_dialog(remove, window, cx);
         });
-        cx.notify();
     });
-    focus_root(&view, visual);
+    draw(visual);
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     assert_eq!(
@@ -216,10 +218,12 @@ async fn keyboard_selects_types_searches_and_removes_files(cx: &mut TestAppConte
             path: EntryPath::from_path(PathBuf::from("alpha.pgn")).expect("path")
         })
     );
-    view.update(visual, |view, cx| {
-        view.dialog = Some(FilesDialog::CreateFolder);
-        cx.notify();
+    visual.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_dialog(FilesDialog::CreateFolder, window, cx);
+        });
     });
+    draw(visual);
     draw(visual);
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();

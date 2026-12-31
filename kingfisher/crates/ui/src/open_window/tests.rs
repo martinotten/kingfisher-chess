@@ -6,7 +6,15 @@
 )]
 
 mod arrange_questions;
+mod close_activities;
+mod move_focus;
+mod play_games;
 mod show_databases;
+mod show_sections;
+mod start_restoring;
+mod store_databases;
+
+use play_games::FakePlay;
 
 use kingfisher_app::run_engine::EngineId;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -52,8 +60,8 @@ use shakmaty::{Chess, Move, Position};
 
 use super::start_environment::{
     AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
-    NewPathPrompt, OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs,
-    StartAnalysis, WorkspacePorts,
+    NewPathPrompt, OpenFileShelf, PlayPorts, PlayRuntime, ProbeEngine, PromptError, PromptPaths,
+    Services, SpawnJobs, StartAnalysis, WorkspacePorts,
 };
 use super::{AnalysisControl, Workspace, open_window};
 use crate::apply_theme::{ThemeSettings, apply_theme};
@@ -1051,9 +1059,10 @@ struct Harness {
     shelf: Arc<FakeShelf>,
     opener: Arc<FakeOpener>,
     downloads: Arc<FakeDownloads>,
+    play: Arc<FakePlay>,
     permission: Arc<NetworkPermission>,
     choices: Arc<MemoryStore>,
-    databases: Arc<show_databases::FakeDatabases>,
+    databases: Arc<store_databases::FakeDatabases>,
     clock: Clock,
     dir: PathBuf,
 }
@@ -1079,9 +1088,10 @@ impl Harness {
                 error: Mutex::new(None),
             }),
             downloads: FakeDownloads::new(),
+            play: FakePlay::new(),
             permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::new(MemoryStore::new()),
-            databases: Arc::new(show_databases::FakeDatabases::default()),
+            databases: Arc::new(store_databases::FakeDatabases::default()),
             clock: Clock::new(),
             dir,
         }
@@ -1106,6 +1116,7 @@ impl Harness {
                 error: Mutex::new(None),
             }),
             downloads: FakeDownloads::new(),
+            play: FakePlay::new(),
             permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::clone(&self.choices),
             databases: Arc::clone(&self.databases),
@@ -1139,6 +1150,10 @@ impl Harness {
                 downloads: Arc::clone(&self.downloads) as Arc<dyn DownloadEngines>,
                 permission: Arc::clone(&self.permission),
                 target: EngineTarget::new("linux", false).expect("target"),
+            },
+            play: PlayPorts {
+                runtime: Arc::clone(&self.play) as Arc<dyn PlayRuntime>,
+                today: Arc::new(|| "2026.12.30".to_owned()),
             },
             files: FilePorts {
                 shelf: Arc::clone(&self.shelf) as Arc<dyn FileShelf>,
@@ -4537,6 +4552,7 @@ async fn reload_prompt_choice_and_close_flush_failures_are_reported(cx: &mut Tes
                     orientation: Default::default(),
                     selected: Vec::new(),
                     unsaved: true,
+                    select_end: false,
                     issue: None,
                 },
             ));
@@ -6099,7 +6115,7 @@ async fn sidebar_entries_hide_shortcut_text_and_show_it_in_tooltip_and_descripti
         board_node
             .get("description")
             .and_then(serde_json::Value::as_str),
-        Some("Ctrl+Shift+B")
+        Some("Ctrl+Shift+G")
     );
     visual.simulate_mouse_move(board.center(), None, Modifiers::none());
     visual.executor().advance_clock(Duration::from_millis(600));
@@ -6110,7 +6126,7 @@ async fn sidebar_entries_hide_shortcut_text_and_show_it_in_tooltip_and_descripti
         "sidebar entry shows shortcut in its tooltip"
     );
     let hovered = a11y(&mut visual);
-    assert!(hovered.contains("Ctrl+Shift+B"), "{hovered}");
+    assert!(hovered.contains("Ctrl+Shift+G"), "{hovered}");
     // German titles fit without clipping inside the sidebar entries.
     cx.update(|cx| Language::German.apply(cx));
     draw(&mut visual);
@@ -6149,16 +6165,36 @@ async fn sidebar_accessor_keyboard_and_same_page_switching_are_safe(cx: &mut Tes
     assert!(visual.debug_bounds("start-page").is_some());
     // Keyboard activation switches pages and ignores modified or other keys.
     workspace_click(&handle, &mut visual, |ws, cx| {
-        ws.sidebar_key(super::Page::Board, &key_event("enter", false), cx);
-        ws.sidebar_key(super::Page::Files, &key_event("space", false), cx);
-        ws.sidebar_key(super::Page::Engines, &key_event("enter", true), cx);
-        ws.sidebar_key(super::Page::Board, &key_event("x", false), cx);
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Board),
+            &key_event("enter", false),
+            cx,
+        );
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Files),
+            &key_event("space", false),
+            cx,
+        );
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Engines),
+            &key_event("enter", true),
+            cx,
+        );
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Board),
+            &key_event("x", false),
+            cx,
+        );
     });
     settle(&mut visual, &harness);
     draw(&mut visual);
     assert!(visual.debug_bounds("files-page").is_some());
     workspace_click(&handle, &mut visual, |ws, cx| {
-        ws.sidebar_key(super::Page::Board, &key_event("space", false), cx);
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Board),
+            &key_event("space", false),
+            cx,
+        );
     });
     settle(&mut visual, &harness);
     draw(&mut visual);

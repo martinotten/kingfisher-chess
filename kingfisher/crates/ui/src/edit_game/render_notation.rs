@@ -65,6 +65,9 @@ impl EditGameView {
         let mut panel = div()
             .id("edit-explorer-panel")
             .debug_selector(|| "edit-explorer-panel".to_owned())
+            // The keys of the game keep working beside the explorer.
+            .track_focus(&self.list_focus)
+            .tab_index(0)
             .flex()
             .flex_col()
             .flex_1()
@@ -75,7 +78,8 @@ impl EditGameView {
             .border_1()
             .border_color(theme.palette.border)
             .bg(theme.palette.panel)
-            .overflow_hidden();
+            .overflow_hidden()
+            .children(self.render_edit_error(cx));
         if let Some(view) = &self.explorer_panel {
             panel = panel.child(view.clone());
         }
@@ -106,6 +110,16 @@ impl EditGameView {
             .render(cx);
             toolbar = toolbar.child(button);
         }
+        let play = Button::new(
+            "action-play-from-here",
+            tr!(language, "toolbar.play_from_here"),
+            ButtonKind::Quiet,
+        )
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.emit_event(crate::edit_game::EditGameEvent::PlayFromHere, cx);
+        }))
+        .render(cx);
+        toolbar = toolbar.child(play);
         div()
             .id("edit-notation-head")
             .flex()

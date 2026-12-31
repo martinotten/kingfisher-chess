@@ -10,7 +10,6 @@ use kingfisher_app::find_games::{
 use kingfisher_app::run_jobs::Cancel;
 
 use super::super::{JobFailure, Workspace};
-use crate::translate_text::Language;
 
 impl Workspace {
     pub(super) fn start_find_players(
@@ -37,12 +36,15 @@ impl Workspace {
         }
         let cancel = Cancel::new();
         self.databases.find.players_cancel = Some(cancel.clone());
+        let visit = self.databases.find.visit;
         let flow = Arc::clone(&self.databases.find.flow);
         self.spawn_job(
             cx,
             move || flow.list_players(&request, &cancel),
             move |workspace, result, cx| {
-                workspace.apply_find_players(generation, result, cx);
+                if workspace.databases.find.visit == visit {
+                    workspace.apply_find_players(generation, result, cx);
+                }
             },
         );
     }
@@ -53,13 +55,7 @@ impl Workspace {
         result: Result<Result<kingfisher_app::find_games::PlayerPage, FindGamesError>, JobFailure>,
         cx: &mut Context<Self>,
     ) {
-        let result = match result {
-            Ok(result) => result,
-            Err(failure) => {
-                self.report_find_job_failure(failure, cx);
-                Err(FindGamesError::Cancelled)
-            }
-        };
+        let result = self.finished_job(result, FindGamesError::Cancelled, cx);
         let Some(mut state) = self.find_state() else {
             return;
         };
@@ -92,12 +88,15 @@ impl Workspace {
         }
         let cancel = Cancel::new();
         self.databases.find.tournaments_cancel = Some(cancel.clone());
+        let visit = self.databases.find.visit;
         let flow = Arc::clone(&self.databases.find.flow);
         self.spawn_job(
             cx,
             move || flow.list_tournaments(&request, &cancel),
             move |workspace, result, cx| {
-                workspace.apply_find_tournaments(generation, result, cx);
+                if workspace.databases.find.visit == visit {
+                    workspace.apply_find_tournaments(generation, result, cx);
+                }
             },
         );
     }
@@ -111,27 +110,13 @@ impl Workspace {
         >,
         cx: &mut Context<Self>,
     ) {
-        let result = match result {
-            Ok(result) => result,
-            Err(failure) => {
-                self.report_find_job_failure(failure, cx);
-                Err(FindGamesError::Cancelled)
-            }
-        };
+        let result = self.finished_job(result, FindGamesError::Cancelled, cx);
         let Some(mut state) = self.find_state() else {
             return;
         };
         if state.apply_tournaments_page(generation, result) {
             self.replace_find_state(state, cx);
         }
-    }
-
-    fn report_find_job_failure(&mut self, failure: JobFailure, cx: &mut Context<Self>) {
-        let language = Language::current(cx);
-        self.emit_problem(
-            super::super::report_problems::job_failure_problem(language, failure),
-            cx,
-        );
     }
 
     pub(super) fn load_more_find_players(&mut self, cx: &mut Context<Self>) {
@@ -157,9 +142,9 @@ impl Workspace {
     }
 
     pub(super) fn search_find_players(&mut self, text: String, cx: &mut Context<Self>) {
-        let mut request = self
-            .player_request()
-            .unwrap_or_else(|| kingfisher_app::find_games::ListPlayersRequest::new(self.database_of_find()));
+        let mut request = self.player_request().unwrap_or_else(|| {
+            kingfisher_app::find_games::ListPlayersRequest::new(self.database_of_find())
+        });
         request.text = (!text.is_empty()).then_some(text);
         request.after = None;
         let Some(mut state) = self.find_state() else {
@@ -216,19 +201,19 @@ impl Workspace {
         self.start_find_tournaments(request, cx);
     }
 
-    pub(super) fn select_find_player(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(super) fn select_find_player(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(mut state) = self.find_state() else {
             return;
         };
-        state.select_player(&name);
+        state.select_player(name);
         self.replace_find_state(state, cx);
     }
 
-    pub(super) fn select_find_tournament(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(super) fn select_find_tournament(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(mut state) = self.find_state() else {
             return;
         };
-        state.select_tournament(&name);
+        state.select_tournament(name);
         self.replace_find_state(state, cx);
     }
 

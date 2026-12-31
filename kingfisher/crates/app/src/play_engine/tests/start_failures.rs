@@ -86,6 +86,13 @@ fn start_failure_maps_every_colour_choice_and_error_kind_to_its_field() {
     );
     assert_eq!(start_failure(PlayError::GameOver, &form), None);
     assert_eq!(
+        start_failure(PlayError::StartFailed, &form),
+        Some(StartFailure {
+            field: SetupField::FirstPlayer,
+            reason: StartFailureReason::StartFailed,
+        })
+    );
+    assert_eq!(
         start_failure(
             PlayError::EngineStart {
                 side: Color::White,

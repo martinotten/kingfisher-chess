@@ -49,6 +49,8 @@ pub enum PlayAction {
     Flip,
     /// Start a rematch with the same settings.
     PlayAgain,
+    /// Hand the finished game over to a normal game tab and return to setup.
+    Analyse,
 }
 
 /// A start request the composer runs as a job.
@@ -82,6 +84,17 @@ pub struct PlayEffects {
     pub settings: Option<PlaySettings>,
     /// The finished game tree that leaves this tab when a rematch starts.
     pub hand_over: Option<GameTree>,
+}
+
+/// What closing a play tab needs before it can close.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayClosing {
+    /// The tab can close without asking.
+    Ready,
+    /// A game is still running and needs the "game is still running" question.
+    AskRunning,
+    /// The game with moves continues as an ordinary unsaved game tab.
+    HandOver(Box<GameTree>),
 }
 
 /// Result of finishing a start job.

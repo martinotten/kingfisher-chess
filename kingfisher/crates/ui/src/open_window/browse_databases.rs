@@ -1,18 +1,18 @@
 //! Connecting the database catalogue view to its flow and jobs.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AppContext as _, Context, Entity, WeakEntity};
+use gpui::{App, AppContext as _, Context, Entity, WeakEntity};
 
 use kingfisher_app::browse_databases::{
     DatabaseCatalogPort, DatabaseRemoveJob, DatabaseRenameJob, ManageDatabasesError,
 };
 use kingfisher_app::run_jobs::Cancel;
 
-use super::report_problems::job_failure_problem;
+use super::start_workspace::defer_update;
 use super::{JobFailure, Workspace};
 use crate::browse_databases::{
     BrowseDatabasesState, ManageDatabasesAccess, ManageDatabasesEvent, ManageDatabasesView,
@@ -40,15 +40,7 @@ impl BrowseDatabasesPage {
         let access = ManageDatabasesAccess::new(move |_| read_slot.borrow().clone());
         let view = cx.new(|cx| {
             let mut view = ManageDatabasesView::new(access, cx);
-            let event_weak = weak;
-            view.set_event_handler(move |event, cx| {
-                let weak = event_weak.clone();
-                cx.defer(move |cx| {
-                    drop(weak.update(cx, |workspace, cx| {
-                        workspace.on_manage_databases_event(event, cx);
-                    }));
-                });
-            });
+            view.set_event_handler(move |event, cx| defer_event(weak.clone(), event, cx));
             view
         });
         Self {
@@ -59,6 +51,12 @@ impl BrowseDatabasesPage {
             cancel: Cancel::new(),
         }
     }
+}
+
+fn defer_event(weak: WeakEntity<Workspace>, event: ManageDatabasesEvent, cx: &mut App) {
+    defer_update(cx, weak, move |workspace, cx| {
+        workspace.on_manage_databases_event(event, cx)
+    });
 }
 
 impl Workspace {
@@ -75,13 +73,7 @@ impl Workspace {
             cx,
             move || port.list(&folder, &cancel),
             move |workspace, result, cx| {
-                let result = match result {
-                    Ok(result) => result,
-                    Err(failure) => {
-                        workspace.report_job_failure(failure, cx);
-                        Err(ManageDatabasesError::Cancelled)
-                    }
-                };
+                let result = workspace.finished_job(result, ManageDatabasesError::Cancelled, cx);
                 if workspace
                     .databases
                     .browse
@@ -96,11 +88,6 @@ impl Workspace {
         );
     }
 
-    fn report_job_failure(&mut self, failure: JobFailure, cx: &mut Context<Self>) {
-        let language = Language::current(cx);
-        self.emit_problem(job_failure_problem(language, failure), cx);
-    }
-
     fn run_next_database_inspection(&mut self, cx: &mut Context<Self>) {
         let Some(inspection) = self.databases.browse.state.catalog.next_inspection() else {
             return;
@@ -113,30 +100,27 @@ impl Workspace {
             cx,
             move || port.inspect(&path, &cancel),
             move |workspace, result, cx| {
-                workspace.finish_database_inspection(inspection, result, cx);
+                workspace.finish_database_inspection(&inspection, result, cx);
             },
         );
     }
 
     fn finish_database_inspection(
         &mut self,
-        inspection: kingfisher_app::browse_databases::DatabaseInspection,
-        result: Result<Result<kingfisher_app::browse_databases::DatabaseInfo, ManageDatabasesError>, JobFailure>,
+        inspection: &kingfisher_app::browse_databases::DatabaseInspection,
+        result: Result<
+            Result<kingfisher_app::browse_databases::DatabaseInfo, ManageDatabasesError>,
+            JobFailure,
+        >,
         cx: &mut Context<Self>,
     ) {
-        let result = match result {
-            Ok(result) => result,
-            Err(failure) => {
-                self.report_job_failure(failure, cx);
-                Err(ManageDatabasesError::Cancelled)
-            }
-        };
+        let result = self.finished_job(result, ManageDatabasesError::Cancelled, cx);
         if self
             .databases
             .browse
             .state
             .catalog
-            .finish_inspection(&inspection, result)
+            .finish_inspection(inspection, result)
         {
             self.publish_databases(cx);
             self.run_next_database_inspection(cx);
@@ -150,23 +134,23 @@ impl Workspace {
     ) {
         match event {
             ManageDatabasesEvent::Refresh => self.refresh_catalogue(cx),
-            ManageDatabasesEvent::Select(path) => self.select_catalogue(path, cx),
+            ManageDatabasesEvent::Select(path) => self.select_catalogue(&path, cx),
             ManageDatabasesEvent::OpenDatabase(path) => self.open_catalogue_database(path, cx),
             ManageDatabasesEvent::EditCreate(request) => self.edit_create_request(request, cx),
             ManageDatabasesEvent::Create(request) => self.start_database_create(request, cx),
-            ManageDatabasesEvent::CancelCreate => self.cancel_database_create(cx),
+            ManageDatabasesEvent::CancelCreate => self.cancel_database_create(),
             ManageDatabasesEvent::Import(path) => self.prompt_database_import(path, cx),
             ManageDatabasesEvent::DropImport(paths) => self.import_dropped(paths, cx),
             ManageDatabasesEvent::Export(path) => self.prompt_database_export(path, cx),
             ManageDatabasesEvent::ExportChosen { database, target } => {
                 self.start_database_export(database, target, cx);
             }
-            ManageDatabasesEvent::CancelImport => self.cancel_database_import(cx),
-            ManageDatabasesEvent::CancelExport => self.cancel_database_export(cx),
-            ManageDatabasesEvent::AskRemove(path) => self.ask_remove_database(path, cx),
+            ManageDatabasesEvent::CancelImport => self.cancel_database_import(),
+            ManageDatabasesEvent::CancelExport => self.cancel_database_export(),
+            ManageDatabasesEvent::AskRemove(path) => self.ask_remove_database(&path, cx),
             ManageDatabasesEvent::ConfirmRemove => self.confirm_remove_database(cx),
             ManageDatabasesEvent::CancelRemove => self.cancel_remove_database(cx),
-            ManageDatabasesEvent::AskRename(path) => self.ask_rename_database(path, cx),
+            ManageDatabasesEvent::AskRename(path) => self.ask_rename_database(&path, cx),
             ManageDatabasesEvent::RenameEdited(name) => self.edit_database_rename(name, cx),
             ManageDatabasesEvent::ConfirmRename => self.confirm_rename_database(cx),
             ManageDatabasesEvent::CancelRename => self.cancel_rename_database(cx),
@@ -174,8 +158,8 @@ impl Workspace {
         }
     }
 
-    fn select_catalogue(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.databases.browse.state.catalog.select(&path);
+    fn select_catalogue(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.databases.browse.state.catalog.select(path);
         self.publish_databases(cx);
     }
 
@@ -183,7 +167,7 @@ impl Workspace {
         if self.databases.browse.state.catalog.select(&path) {
             self.publish_databases(cx);
         }
-        self.set_explorer_database(path.clone(), cx);
+        self.set_explorer_database(Some(path.clone()), cx);
         self.show_database_find(path, cx);
     }
 
@@ -223,8 +207,8 @@ impl Workspace {
         usable.next().is_none().then_some(first)
     }
 
-    fn ask_remove_database(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.databases.browse.state.catalog.ask_remove(&path);
+    fn ask_remove_database(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.databases.browse.state.catalog.ask_remove(path);
         self.publish_databases(cx);
     }
 
@@ -243,37 +227,34 @@ impl Workspace {
             cx,
             move || port.remove(&path),
             move |workspace, result, cx| {
-                workspace.finish_remove_database(job, result, cx);
+                workspace.finish_remove_database(&job, result, cx);
             },
         );
     }
 
     fn finish_remove_database(
         &mut self,
-        job: DatabaseRemoveJob,
+        job: &DatabaseRemoveJob,
         result: Result<Result<(), ManageDatabasesError>, JobFailure>,
         cx: &mut Context<Self>,
     ) {
-        let result = match result {
-            Ok(result) => result,
-            Err(failure) => {
-                self.report_job_failure(failure, cx);
-                Err(ManageDatabasesError::Cancelled)
-            }
-        };
+        let result = self.finished_job(result, ManageDatabasesError::Cancelled, cx);
+        if result.is_ok() {
+            self.forget_database(&job.path, None, cx);
+        }
         if self
             .databases
             .browse
             .state
             .catalog
-            .finish_remove(&job, result)
+            .finish_remove(job, result)
         {
             self.publish_databases(cx);
         }
     }
 
-    fn ask_rename_database(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.databases.browse.state.catalog.ask_rename(&path);
+    fn ask_rename_database(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.databases.browse.state.catalog.ask_rename(path);
         self.publish_databases(cx);
     }
 
@@ -298,30 +279,27 @@ impl Workspace {
             cx,
             move || port.rename(&rename),
             move |workspace, result, cx| {
-                workspace.finish_rename_database(job, result, cx);
+                workspace.finish_rename_database(&job, result, cx);
             },
         );
     }
 
     fn finish_rename_database(
         &mut self,
-        job: DatabaseRenameJob,
+        job: &DatabaseRenameJob,
         result: Result<Result<(), ManageDatabasesError>, JobFailure>,
         cx: &mut Context<Self>,
     ) {
-        let result = match result {
-            Ok(result) => result,
-            Err(failure) => {
-                self.report_job_failure(failure, cx);
-                Err(ManageDatabasesError::Cancelled)
-            }
-        };
+        let result = self.finished_job(result, ManageDatabasesError::Cancelled, cx);
+        if result.is_ok() {
+            self.forget_database(&job.rename.from, Some(&job.rename.to), cx);
+        }
         if self
             .databases
             .browse
             .state
             .catalog
-            .finish_rename(&job, result)
+            .finish_rename(job, result)
         {
             self.publish_databases(cx);
         }
