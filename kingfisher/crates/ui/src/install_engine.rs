@@ -1,5 +1,6 @@
 //! The Engines page: installed engines, UCI options and catalogue downloads.
 
+mod find_catalogue;
 mod render;
 mod render_catalogue;
 mod render_detail;
@@ -110,6 +111,11 @@ impl InstallEngineView {
 
     /// Commands of the Engines page with names, keys and enabled state.
     pub fn commands(&self, language: Language) -> Vec<InstallEngineCommand> {
+        let load_name = if self.state.catalogue.loaded {
+            tr!(language, "engines.catalogue.reload")
+        } else {
+            tr!(language, "engines.catalogue.load")
+        };
         vec![
             InstallEngineCommand {
                 id: InstallEngineCommandId::AddFromFile,
@@ -125,7 +131,7 @@ impl InstallEngineView {
             },
             InstallEngineCommand {
                 id: InstallEngineCommandId::LoadCatalogue,
-                name: tr!(language, "engines.catalogue.load"),
+                name: load_name,
                 key: "",
                 enabled: self.state.network_allowed && !self.state.catalogue.loading,
             },

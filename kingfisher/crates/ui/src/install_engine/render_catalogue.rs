@@ -3,6 +3,7 @@
 use gpui::{Context, Stateful, div, prelude::*, px};
 use kingfisher_app::install_engine::EngineEntry;
 
+use super::find_catalogue::{catalogue_installed, entry_title};
 use super::view_state::EnginePaint;
 use super::{DownloadView, InstallEngineEvent, InstallEngineView};
 use crate::apply_theme::{Button, ButtonKind, Checkbox, progress_bar};
@@ -15,14 +16,6 @@ fn format_bytes(bytes: u64) -> String {
     } else {
         let kib = bytes as f64 / 1024.0;
         format!("{kib:.1} KB")
-    }
-}
-
-fn entry_title(entry: &EngineEntry) -> String {
-    if entry.version.is_empty() {
-        entry.name.clone()
-    } else {
-        format!("{} {}", entry.name, entry.version)
     }
 }
 
@@ -83,22 +76,30 @@ impl InstallEngineView {
             .download
             .as_ref()
             .is_some_and(|download| download.active);
-        let enabled = self.state.network_allowed && !active;
+        let installed = catalogue_installed(&self.state.engines, target.entry);
+        let enabled = self.state.network_allowed && !active && !installed;
+        let (label, kind) = if installed {
+            (
+                tr!(language, "engines.catalogue.installed"),
+                ButtonKind::Secondary,
+            )
+        } else {
+            (
+                tr!(language, "engines.catalogue.download"),
+                ButtonKind::Primary,
+            )
+        };
         let title = entry_title(target.entry);
         let meta = entry_meta(target.entry, language);
         let title_for_aria = title.clone();
         let index = target.index;
         let debug_id = format!("engine-catalogue-entry-{index}");
-        let download = Button::new(
-            format!("engine-download-{index}"),
-            tr!(language, "engines.catalogue.download"),
-            ButtonKind::Primary,
-        )
-        .disabled(!enabled)
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.emit(InstallEngineEvent::Download(index), cx);
-        }))
-        .render(cx);
+        let download = Button::new(format!("engine-download-{index}"), label, kind)
+            .disabled(!enabled)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.emit(InstallEngineEvent::Download(index), cx);
+            }))
+            .render(cx);
         div()
             .id(("engine-catalogue-entry", index))
             .debug_selector(move || debug_id)
@@ -239,16 +240,17 @@ impl InstallEngineView {
             }));
         })
         .render(cx);
-        let load = Button::new(
-            "engine-catalogue-load",
-            tr!(language, "engines.catalogue.load"),
-            ButtonKind::Secondary,
-        )
-        .disabled(!allowed || self.state.catalogue.loading)
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.emit(InstallEngineEvent::LoadCatalogue, cx);
-        }))
-        .render(cx);
+        let load_label = if self.state.catalogue.loaded {
+            tr!(language, "engines.catalogue.reload")
+        } else {
+            tr!(language, "engines.catalogue.load")
+        };
+        let load = Button::new("engine-catalogue-load", load_label, ButtonKind::Secondary)
+            .disabled(!allowed || self.state.catalogue.loading)
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.emit(InstallEngineEvent::LoadCatalogue, cx);
+            }))
+            .render(cx);
         div()
             .flex()
             .flex_col()

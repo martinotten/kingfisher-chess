@@ -23,6 +23,13 @@ fn draw(visual: &mut VisualTestContext) {
     visual.run_until_parked();
 }
 
+fn a11y(visual: &mut VisualTestContext) -> String {
+    visual.update(|window, _| window.refresh());
+    visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .unwrap_or_default()
+}
+
 fn described() -> InstalledEngine {
     let mut engines = InstalledEngines::default();
     let description = EngineDescription {
@@ -577,4 +584,71 @@ async fn catalogue_respects_permission_lists_downloads_progress_and_cancel(
         view.read_with(visual, |view, cx| view.name_input.read(cx).text()),
         "Other"
     );
+}
+
+#[gpui::test]
+async fn catalogue_marks_installed_engines_and_switches_load_to_reload(cx: &mut TestAppContext) {
+    let mut installed = InstalledEngines::default();
+    let engine = installed
+        .add(EngineBinary::new("/engines/engine"), "Engine 0 17")
+        .expect("installed engine");
+    let mut initial = state(engine, false);
+    initial.catalogue.entries = vec![entry(0), entry(1)];
+    initial.catalogue.loaded = false;
+    let (view, visual, events) = open_view(cx, initial);
+    draw(visual);
+    let tree = a11y(visual);
+    assert!(tree.contains("Installed"), "{tree}");
+    assert!(tree.contains("Load catalogue"), "{tree}");
+    click(visual, "engine-download-0");
+    assert!(events.lock().expect("events").is_empty());
+    click(visual, "engine-download-1");
+    assert_eq!(
+        events.lock().expect("events").last(),
+        Some(&InstallEngineEvent::Download(1))
+    );
+    view.update(visual, |view, cx| {
+        let mut state = view.state().clone();
+        state.catalogue.loaded = true;
+        view.set_state(state, cx);
+    });
+    draw(visual);
+    let tree = a11y(visual);
+    assert!(tree.contains("Reload"), "{tree}");
+    assert!(!tree.contains("Load catalogue"), "{tree}");
+    let command_name = view.read_with(visual, |view, cx| {
+        view.commands(Language::current(cx))
+            .into_iter()
+            .find(|command| command.id == InstallEngineCommandId::LoadCatalogue)
+            .map(|command| command.name)
+    });
+    assert_eq!(command_name, Some("Reload"));
+    events.lock().expect("events").clear();
+    click(visual, "engine-catalogue-load");
+    assert_eq!(
+        events.lock().expect("events").last(),
+        Some(&InstallEngineEvent::LoadCatalogue)
+    );
+}
+
+#[gpui::test]
+async fn catalogue_matches_a_managed_install_folder_when_the_engine_was_renamed(
+    cx: &mut TestAppContext,
+) {
+    let engine: InstalledEngine = serde_json::from_str(
+        r#"{"id":"engine-x","name":"Journey Engine","binary":{"path":"/games/engines/Archive_Engine-1/engine","arguments":[]},"options":[],"values":[],"managed_folder":"/games/engines/Archive_Engine-1"}"#,
+    )
+    .expect("installed engine");
+    let mut initial = state(engine, false);
+    let mut catalogue_entry = entry(0);
+    catalogue_entry.name = "Archive Engine".to_owned();
+    catalogue_entry.version = "1".to_owned();
+    initial.catalogue.entries = vec![catalogue_entry];
+    initial.catalogue.loaded = true;
+    let (_view, visual, events) = open_view(cx, initial);
+    draw(visual);
+    let tree = a11y(visual);
+    assert!(tree.contains("Installed"), "{tree}");
+    click(visual, "engine-download-0");
+    assert!(events.lock().expect("events").is_empty());
 }

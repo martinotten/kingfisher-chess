@@ -513,3 +513,28 @@ async fn rows_show_kind_and_date_and_selection_buttons_explain_themselves(cx: &m
     let tree = a11y(visual);
     assert!(!tree.contains("Select a file or folder first."), "{tree}");
 }
+
+#[gpui::test]
+async fn rename_and_remove_stay_disabled_until_a_row_is_selected(cx: &mut TestAppContext) {
+    let (view, visual, events) = open_view(cx);
+    view.update(visual, |view, cx| view.set_entries(entries(), cx));
+    draw(visual);
+    let tree = a11y(visual);
+    assert!(tree.contains("Select a file or folder first."), "{tree}");
+    click(visual, "files-rename");
+    click(visual, "files-delete");
+    assert!(events.lock().expect("events").is_empty());
+    assert!(view.read_with(visual, |view, _| view.dialog.is_none()));
+    click(visual, "file-row-1");
+    click(visual, "files-rename");
+    assert!(matches!(
+        view.read_with(visual, |view, _| view.dialog.clone()),
+        Some(FilesDialog::Rename { .. })
+    ));
+    view.update(visual, |view, cx| view.close_dialog(cx));
+    click(visual, "files-delete");
+    assert!(matches!(
+        view.read_with(visual, |view, _| view.dialog.clone()),
+        Some(FilesDialog::Remove { .. })
+    ));
+}

@@ -1,8 +1,8 @@
 //! One virtualised row of the move list.
 
 use gpui::{
-    AnyElement, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Role, Stateful, div,
-    prelude::*, px,
+    AnyElement, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Role, SharedString,
+    Stateful, div, prelude::*, px,
 };
 use kingfisher_domain::game_tree::{Glyph, NodeId, Outcome};
 use shakmaty::Color;
@@ -142,8 +142,11 @@ impl EditGameView {
             .h(px(ROW_HEIGHT))
             .flex_none()
             .items_center()
-            .gap(px(theme.spacing.xs))
+            .gap(px(theme.spacing.sm))
             .role(Role::Group);
+        if let Some(first) = moves.first() {
+            row = row.child(self.move_number_cell(first.node, number_for(first, false), cx));
+        }
         for (index, cell) in moves.iter().enumerate() {
             row = row.child(self.move_cell(cell, index == 1, cx));
         }
@@ -175,15 +178,40 @@ impl EditGameView {
             theme,
             cx,
         );
-        cell_content(
-            button,
-            CellContent {
-                cell,
-                paired_second,
-                selected,
-            },
-            theme,
-        )
+        let button = match cell.side {
+            Color::White => button.flex_none().w(px(80.0)),
+            Color::Black => button.flex_1().min_w(px(0.0)),
+        };
+        cell_content(button, CellContent { cell, selected }, theme)
+    }
+
+    fn move_number_cell(
+        &self,
+        node: NodeId,
+        text: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = Theme::current(cx);
+        let debug = format!("edit-move-number-{node}");
+        div()
+            .id(SharedString::from(debug.clone()))
+            .debug_selector(move || debug)
+            .flex_none()
+            .w(px(34.0))
+            .text_size(px(theme.text.xs))
+            .text_color(theme.palette.muted_text)
+            .cursor_pointer()
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.select_node(node, window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    let (x, y) = view.local_point(event.position);
+                    view.open_context_menu(ContextMenuRequest { node, x, y }, window, cx);
+                }),
+            )
+            .child(text)
     }
 
     fn cell_base(&self, look: CellLook, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -237,7 +265,6 @@ impl EditGameView {
 #[derive(Clone, Copy)]
 struct CellContent<'a> {
     cell: &'a MoveCell,
-    paired_second: bool,
     selected: bool,
 }
 
@@ -246,25 +273,11 @@ fn cell_content(
     content: CellContent<'_>,
     theme: Theme,
 ) -> Stateful<Div> {
-    let number = number_for(content.cell, content.paired_second);
     let foreground = if content.selected {
         theme.palette.selection_text
     } else {
         theme.palette.text
     };
-    if !number.is_empty() {
-        button = button.child(
-            div()
-                .flex_none()
-                .text_size(px(theme.text.xs))
-                .text_color(if content.selected {
-                    theme.palette.selection_text
-                } else {
-                    theme.palette.muted_text
-                })
-                .child(number),
-        );
-    }
     button = button.child(
         div()
             .flex_none()

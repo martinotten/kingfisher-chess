@@ -1,10 +1,10 @@
 //! Side-panel tabs of a game view and their keyboard selection.
 
-use gpui::{AnyView, Context, KeyDownEvent, Role, Stateful, div, prelude::*, px};
+use gpui::{AnyView, Context, KeyDownEvent, Role, SharedString, Stateful, div, prelude::*, px};
 
 use super::EditGameView;
-use crate::apply_theme::Theme;
-use crate::translate_text::{Language, tr, tr_args};
+use crate::apply_theme::{TextTooltip, Theme};
+use crate::translate_text::{Language, tr};
 
 /// One panel that can be shown in the game tab's side panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,14 +46,6 @@ impl GamePanel {
     }
 }
 
-fn panel_key_color(theme: Theme, active: bool) -> gpui::Rgba {
-    if active {
-        theme.palette.selection_text
-    } else {
-        theme.palette.muted_text
-    }
-}
-
 impl EditGameView {
     fn activate_panel_tab(&mut self, panel: GamePanel, cx: &mut Context<Self>) {
         self.show_panel(panel, cx);
@@ -81,24 +73,18 @@ impl EditGameView {
         let (language, theme) = paint;
         let active = self.panel == panel;
         let title = panel.title(language);
-        let key = panel.key();
-        let aria = tr_args!(
-            language,
-            "edit.panel.tab_aria",
-            "name" => title,
-            "key" => key
-        );
+        let key = SharedString::from(panel.key());
         let debug_id = format!("game-panel-tab-{}", panel.slug());
         div()
             .id(debug_id.clone())
             .debug_selector(move || debug_id)
             .role(Role::Tab)
-            .aria_label(aria)
+            .aria_label(title)
+            .aria_description(key.clone())
             .aria_selected(active)
             .tab_index(0)
             .flex()
             .items_center()
-            .gap(px(theme.spacing.xs))
             .px(px(theme.spacing.sm))
             .min_h(px(28.0))
             .rounded(px(theme.radius.xs))
@@ -116,17 +102,12 @@ impl EditGameView {
             .cursor_pointer()
             .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
             .hover(move |style| style.bg(theme.palette.panel_hover))
+            .tooltip(move |_window, cx| cx.new(|_| TextTooltip::new(key.clone())).into())
             .on_click(cx.listener(move |view, _, _, cx| view.activate_panel_tab(panel, cx)))
             .on_key_down(cx.listener(move |view, event, _, cx| {
                 view.panel_tab_key(panel, event, cx);
             }))
             .child(title)
-            .child(
-                div()
-                    .text_size(px(theme.text.xs))
-                    .text_color(panel_key_color(theme, active))
-                    .child(key),
-            )
     }
 
     pub(super) fn render_panel_tabs(&self, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
@@ -193,18 +174,5 @@ impl EditGameView {
     ) {
         self.analysis_arrows = arrows;
         self.sync_board(cx);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn active_panel_key_uses_the_readable_selection_colour() {
-        let theme = Theme::default();
-        assert_eq!(panel_key_color(theme, true), theme.palette.selection_text);
-        assert_eq!(panel_key_color(theme, false), theme.palette.muted_text);
-        assert_ne!(theme.palette.selection_text, theme.palette.muted_text);
     }
 }

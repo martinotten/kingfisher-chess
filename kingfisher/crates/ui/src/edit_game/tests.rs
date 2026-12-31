@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     Context, Entity, FocusHandle, Focusable, IntoElement, Modifiers, MouseButton, Render,
@@ -2160,6 +2161,76 @@ async fn modified_enter_does_not_activate_an_open_context_menu(cx: &mut TestAppC
     assert!(visual.debug_bounds("edit-context-menu").is_some());
     assert_eq!(fixture.game.borrow().tree(), &before);
     visual.simulate_keystrokes("escape");
+}
+
+#[gpui::test]
+async fn move_panel_tab_shows_key_only_in_tooltip_and_description(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, GAME);
+    draw(visual);
+    let tab = visual
+        .debug_bounds("game-panel-tab-moves")
+        .expect("moves panel tab");
+    let tree = a11y_tree(visual);
+    let nodes = tree
+        .get("nodes")
+        .and_then(serde_json::Value::as_object)
+        .expect("nodes");
+    let tab_node = nodes
+        .values()
+        .find_map(|node| {
+            let aria = node.get("aria")?;
+            (aria.get("label").and_then(serde_json::Value::as_str) == Some("Moves")).then_some(aria)
+        })
+        .expect("moves tab accessible node");
+    assert_eq!(
+        tab_node
+            .get("description")
+            .and_then(serde_json::Value::as_str),
+        Some("a")
+    );
+    assert!(!tree.to_string().contains("Moves a"), "{tree}");
+    visual.simulate_mouse_move(tab.center(), None, Modifiers::none());
+    visual.executor().advance_clock(Duration::from_millis(600));
+    visual.run_until_parked();
+    draw(visual);
+    assert!(
+        visual.debug_bounds("text-tooltip").is_some(),
+        "panel tab shows its key in a tooltip"
+    );
+    let hovered = a11y_tree(visual);
+    assert!(hovered.to_string().contains("Moves"), "{hovered}");
+    let _ = fixture;
+}
+
+#[gpui::test]
+async fn move_list_aligns_number_white_and_black_columns(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, "1. e4 e5 2. Nf3 Nc6 *");
+    draw(visual);
+    let e4 = node_named(&fixture.game.borrow(), "e4");
+    let e5 = node_named(&fixture.game.borrow(), "e5");
+    let nf3 = node_named(&fixture.game.borrow(), "Nf3");
+    let nc6 = node_named(&fixture.game.borrow(), "Nc6");
+    let bounds = |visual: &mut VisualTestContext, id: String| {
+        visual
+            .debug_bounds(leak_id(id))
+            .expect("move column bounds")
+    };
+    let number0 = bounds(visual, format!("edit-move-number-{e4}"));
+    let number1 = bounds(visual, format!("edit-move-number-{nf3}"));
+    let white0 = bounds(visual, format!("edit-move-{e4}"));
+    let white1 = bounds(visual, format!("edit-move-{nf3}"));
+    let black0 = bounds(visual, format!("edit-move-{e5}"));
+    let black1 = bounds(visual, format!("edit-move-{nc6}"));
+    assert_eq!(number0.origin.x, number1.origin.x);
+    assert_eq!(white0.origin.x, white1.origin.x);
+    assert_eq!(black0.origin.x, black1.origin.x);
+    assert!(
+        f32::from(black0.origin.x) >= f32::from(white0.origin.x) + 80.0,
+        "black column starts after the white column"
+    );
+    let row = row_of_node(&fixture, visual, e4);
+    let row_bounds = bounds(visual, format!("edit-notation-row-{row}"));
+    assert_eq!(f32::from(row_bounds.size.height), 28.0);
 }
 
 #[gpui::test]
