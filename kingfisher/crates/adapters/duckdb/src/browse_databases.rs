@@ -356,6 +356,7 @@ mod tests {
         create_database_with(&path, "My Games");
         import_two(&path);
         fs::write(dir.path().join("notes.txt"), "ignored").unwrap();
+        fs::create_dir(dir.path().join("nested.duckdb")).unwrap();
         let catalog = DuckDbCatalog::new();
         let files = catalog.list(dir.path(), &Cancel::new()).unwrap();
         assert_eq!(files.len(), 1);
