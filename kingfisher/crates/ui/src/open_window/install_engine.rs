@@ -58,8 +58,14 @@ impl Workspace {
                 missing: engine.path_missing(&is_file),
             })
             .collect();
+        let entries = self.install_flow.catalogue().to_vec();
+        let installed = entries
+            .iter()
+            .map(|entry| self.install_flow.engines().is_installed(entry))
+            .collect();
         let catalogue = CatalogueView {
-            entries: self.install_flow.catalogue().to_vec(),
+            entries,
+            installed,
             loading: self.install_flow.catalogue_loading(),
             loaded: self.install_flow.catalogue_loaded(),
             failure: self

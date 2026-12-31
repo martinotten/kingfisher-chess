@@ -1036,7 +1036,6 @@
   "edit.command.show_moves": "Zugliste anzeigen",
   "edit.panel.moves": "Züge",
   "edit.panel.label": "Seitenbereich",
-  "edit.panel.tab_aria": "{name}-Bereich, Taste {key}",
   "engines.value.true": "An",
   "engines.value.false": "Aus",
   "store.error.chosen_folder": "Der gemerkte Dateiordner „{path}“ ist nicht verfügbar.",
@@ -1052,5 +1051,7 @@
   "files.row.no_date": "Kein Datum",
   "files.selection_hint": "Wähle zuerst eine Datei oder einen Ordner aus.",
   "play.setup.start.opening_label": "Eröffnung",
-  "play.setup.start.opening_placeholder": "Eröffnungen suchen"
+  "play.setup.start.opening_placeholder": "Eröffnungen suchen",
+  "engines.catalogue.reload": "Neu laden",
+  "engines.catalogue.installed": "Installiert"
 }

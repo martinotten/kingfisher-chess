@@ -99,37 +99,11 @@ fn finish_install(
     relative: &Path,
     guard: &mut InstallGuard,
 ) -> Result<PathBuf, EngineError> {
-    let folder = choose_install_folder(&layout.root, &install_folder_name(&layout.entry))?;
+    let folder = choose_install_folder(&layout.root, &layout.entry.install_folder_name())?;
     ensure_fresh_target(&folder)?;
     fs::rename(staging, &folder).map_err(|_| EngineError::Storage)?;
     guard.staging = None;
     Ok(folder.join(relative))
-}
-
-fn install_folder_name(entry: &EngineEntry) -> String {
-    let name: String = entry
-        .name
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let version: String = entry
-        .version
-        .chars()
-        .filter(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
-        })
-        .collect();
-    if version.is_empty() {
-        name
-    } else {
-        format!("{name}-{version}")
-    }
 }
 
 fn choose_install_folder(root: &Path, base: &str) -> Result<PathBuf, EngineError> {

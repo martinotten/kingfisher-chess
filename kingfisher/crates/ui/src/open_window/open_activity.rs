@@ -133,10 +133,6 @@ impl Workspace {
         self.open_activity(ActivityKind::PlayEngine, None, cx);
     }
 
-    pub(in crate::open_window) fn show_play_engine(&mut self, cx: &mut Context<Self>) {
-        self.show_activity(ActivityKind::PlayEngine, cx);
-    }
-
     pub(in crate::open_window) fn play_from_here(&mut self, fen: String, cx: &mut Context<Self>) {
         self.open_activity(ActivityKind::PlayEngine, Some(fen), cx);
     }

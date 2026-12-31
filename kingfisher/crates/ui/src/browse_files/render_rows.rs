@@ -60,21 +60,30 @@ fn row_aria(language: Language, row: &VisibleRow) -> String {
     }
 }
 
-fn row_badge(row: &VisibleRow, paint: ViewPaint) -> Option<gpui::Div> {
+fn row_badge(row: &VisibleRow, paint: ViewPaint, selected: bool) -> Option<gpui::Div> {
     let theme = paint.theme;
+    let selected_text = theme.palette.selection_text;
     match (row.status, row.game_count) {
         (EntryStatus::Unreadable, _) => Some(
             div()
                 .flex_none()
                 .text_size(px(theme.text.xs))
-                .text_color(theme.palette.danger)
+                .text_color(if selected {
+                    selected_text
+                } else {
+                    theme.palette.danger
+                })
                 .child(tr!(paint.language, "files.row.unreadable_mark")),
         ),
         (_, Some(count)) => Some(
             div()
                 .flex_none()
                 .text_size(px(theme.text.xs))
-                .text_color(theme.palette.muted_text)
+                .text_color(if selected {
+                    selected_text
+                } else {
+                    theme.palette.muted_text
+                })
                 .child(tr_args!(
                     paint.language,
                     "files.row.games",
@@ -175,7 +184,7 @@ impl BrowseFilesView {
                     .text_color(secondary)
                     .child(date),
             );
-        if let Some(badge) = row_badge(row, paint) {
+        if let Some(badge) = row_badge(row, paint, row.selected) {
             element = element.child(badge);
         }
         element

@@ -90,9 +90,8 @@ impl TabActivity for FakeActivity {
         self.view.clone().into()
     }
 
-    fn focus(&self, window: &mut Window, cx: &mut App) {
-        let handle = self.view.read(cx).focus_handle(cx);
-        window.focus(&handle, cx);
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.view.read(cx).focus_handle(cx)
     }
 
     fn shown(&mut self, _cx: &mut App) {}

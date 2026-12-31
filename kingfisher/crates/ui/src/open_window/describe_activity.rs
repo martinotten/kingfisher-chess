@@ -1,7 +1,7 @@
 //! The generic contract of a tab that hosts a running activity.
 
 use futures_util::future::BoxFuture;
-use gpui::{AnyView, App, Window};
+use gpui::{AnyView, App, FocusHandle};
 use kingfisher_app::edit_game::EditedGame;
 use kingfisher_app::restore_session::ActivityGame;
 use kingfisher_app::run_engine::EngineBinary;
@@ -37,8 +37,8 @@ pub trait TabActivity {
     /// The view drawn for this activity.
     fn view(&self) -> AnyView;
 
-    /// Gives keyboard focus to the activity view.
-    fn focus(&self, window: &mut Window, cx: &mut App);
+    /// Where keyboard input goes while the tab is shown.
+    fn focus_handle(&self, cx: &App) -> FocusHandle;
 
     /// Reloads the view when the tab becomes visible again.
     fn shown(&mut self, cx: &mut App);

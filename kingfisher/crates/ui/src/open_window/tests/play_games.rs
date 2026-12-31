@@ -264,7 +264,7 @@ async fn quitting_with_unsaved_games_cancelled_keeps_idle_play_tab(cx: &mut Test
     settle(&mut visual, &harness);
     draw(&mut visual);
     let play_tab = workspace_click(&handle, &mut visual, |ws, cx| {
-        ws.show_play_engine(cx);
+        ws.show_activity(ActivityKind::PlayEngine, cx);
         ws.tabs.active().expect("play tab")
     });
     settle(&mut visual, &harness);

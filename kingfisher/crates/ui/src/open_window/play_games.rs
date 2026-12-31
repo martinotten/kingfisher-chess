@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{AnyView, App, AppContext as _, Context, Entity, Focusable, WeakEntity, Window};
+use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, WeakEntity};
 use kingfisher_app::arrange_tabs::TabId;
 use kingfisher_app::edit_game::{EditedGame, GameOrigin, Orientation};
 use kingfisher_app::play_engine::{PlayClosing, PlaySettings, PlayTab, Timestamp};
@@ -120,9 +120,8 @@ impl TabActivity for PlayActivity {
         self.view.clone().into()
     }
 
-    fn focus(&self, window: &mut Window, cx: &mut App) {
-        let handle = self.view.read(cx).focus_handle(cx);
-        window.focus(&handle, cx);
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.view.read(cx).focus_handle(cx)
     }
 
     fn shown(&mut self, cx: &mut App) {

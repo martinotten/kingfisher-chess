@@ -8,6 +8,7 @@
 mod arrange_questions;
 mod close_activities;
 mod play_games;
+mod show_sections;
 mod start_restoring;
 
 use play_games::FakePlay;
@@ -1269,6 +1270,13 @@ async fn opens_window_with_start_tab_and_toolbar(cx: &mut TestAppContext) {
     let tree = a11y(&mut visual);
     assert!(tree.contains("Kingfisher"));
     let parsed: serde_json::Value = serde_json::from_str(&tree).expect("tree json");
+    assert_eq!(
+        parsed
+            .get("frame")
+            .and_then(|frame| frame.get("window_title"))
+            .and_then(serde_json::Value::as_str),
+        Some("Kingfisher")
+    );
     let window_label = parsed
         .get("nodes")
         .and_then(serde_json::Value::as_object)
@@ -6051,6 +6059,75 @@ fn key_event(key: &str, shift: bool) -> gpui::KeyDownEvent {
 }
 
 #[gpui::test]
+async fn sidebar_entries_hide_shortcut_text_and_show_it_in_tooltip_and_description(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let board = visual
+        .debug_bounds("sidebar-board")
+        .expect("board sidebar item");
+    assert!(
+        f32::from(board.size.height) < 56.0,
+        "sidebar entry should shrink without the hint line: {board:?}"
+    );
+    let tree: serde_json::Value =
+        serde_json::from_str(&a11y(&mut visual)).expect("accessibility tree");
+    let board_node = tree
+        .get("nodes")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|nodes| {
+            nodes.values().find(|node| {
+                node.get("aria")
+                    .and_then(|aria| aria.get("label"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("Board")
+            })
+        })
+        .and_then(|node| node.get("aria"))
+        .expect("board accessible node");
+    assert_eq!(
+        board_node
+            .get("description")
+            .and_then(serde_json::Value::as_str),
+        Some("Ctrl+Shift+G")
+    );
+    visual.simulate_mouse_move(board.center(), None, Modifiers::none());
+    visual.executor().advance_clock(Duration::from_millis(600));
+    visual.run_until_parked();
+    draw(&mut visual);
+    assert!(
+        visual.debug_bounds("text-tooltip").is_some(),
+        "sidebar entry shows shortcut in its tooltip"
+    );
+    let hovered = a11y(&mut visual);
+    assert!(hovered.contains("Ctrl+Shift+G"), "{hovered}");
+    // German titles fit without clipping inside the sidebar entries.
+    cx.update(|cx| Language::German.apply(cx));
+    draw(&mut visual);
+    for (id, title) in [
+        ("sidebar-board", "Brett"),
+        ("sidebar-files", "Dateien"),
+        ("sidebar-engines", "Engines"),
+    ] {
+        let item = visual.debug_bounds(id).expect("sidebar item");
+        let title_id: &'static str = Box::leak(
+            format!("sidebar-title-{}", id.trim_start_matches("sidebar-")).into_boxed_str(),
+        );
+        let title_bounds = visual.debug_bounds(title_id).expect("sidebar title");
+        assert!(title_bounds.size.width <= item.size.width, "{title}");
+        assert!(
+            title_bounds.origin.x >= item.origin.x
+                && title_bounds.origin.x + title_bounds.size.width
+                    <= item.origin.x + item.size.width
+        );
+    }
+    let _ = handle;
+}
+
+#[gpui::test]
 async fn sidebar_accessor_keyboard_and_same_page_switching_are_safe(cx: &mut TestAppContext) {
     let harness = Harness::new();
     let (handle, mut visual) = open_workspace(cx, harness.services()).await;
@@ -6065,16 +6142,36 @@ async fn sidebar_accessor_keyboard_and_same_page_switching_are_safe(cx: &mut Tes
     assert!(visual.debug_bounds("start-page").is_some());
     // Keyboard activation switches pages and ignores modified or other keys.
     workspace_click(&handle, &mut visual, |ws, cx| {
-        ws.sidebar_key(super::Page::Board, &key_event("enter", false), cx);
-        ws.sidebar_key(super::Page::Files, &key_event("space", false), cx);
-        ws.sidebar_key(super::Page::Engines, &key_event("enter", true), cx);
-        ws.sidebar_key(super::Page::Board, &key_event("x", false), cx);
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Board),
+            &key_event("enter", false),
+            cx,
+        );
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Files),
+            &key_event("space", false),
+            cx,
+        );
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Engines),
+            &key_event("enter", true),
+            cx,
+        );
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Board),
+            &key_event("x", false),
+            cx,
+        );
     });
     settle(&mut visual, &harness);
     draw(&mut visual);
     assert!(visual.debug_bounds("files-page").is_some());
     workspace_click(&handle, &mut visual, |ws, cx| {
-        ws.sidebar_key(super::Page::Board, &key_event("space", false), cx);
+        ws.sidebar_key(
+            super::show_page::Section::Page(super::Page::Board),
+            &key_event("space", false),
+            cx,
+        );
     });
     settle(&mut visual, &harness);
     draw(&mut visual);

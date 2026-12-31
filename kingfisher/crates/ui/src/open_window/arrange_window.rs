@@ -223,43 +223,10 @@ impl Workspace {
         }
     }
 
-    fn defer_focus_activity(&self, tab_id: TabId, cx: &mut Context<Self>) {
-        let Some(handle) = self
-            .window_handle
-            .and_then(|handle| handle.downcast::<Workspace>())
-        else {
-            return;
-        };
-        cx.defer(move |cx| {
-            drop(handle.update(cx, |workspace, window, cx| {
-                workspace.focus_activity_in_window(tab_id, window, cx);
-            }));
-        });
-    }
-
-    fn focus_activity_in_window(
-        &mut self,
-        tab_id: TabId,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(activity) = self.activities.get(&tab_id) {
-            activity.focus(window, cx);
-        }
-    }
-
     pub(super) fn focus_active(&mut self, cx: &mut Context<Self>) {
         let Some(handle) = self.window_handle else {
             return;
         };
-        let active_activity = self
-            .tabs
-            .active()
-            .filter(|tab_id| self.activities.contains_key(tab_id));
-        if let Some(tab_id) = active_activity {
-            self.defer_focus_activity(tab_id, cx);
-            return;
-        }
         let focus = if self.decision_dialog.read(cx).is_visible() {
             self.decision_dialog.read(cx).focus_handle(cx)
         } else if let Some(chooser) = &self.chooser {
@@ -268,6 +235,8 @@ impl Workspace {
             self.browse_view.read(cx).focus_handle(cx)
         } else if self.pages.page() == super::Page::Engines {
             self.install_view.read(cx).focus_handle(cx)
+        } else if let Some(activity) = self.tabs.active().and_then(|id| self.activities.get(&id)) {
+            activity.focus_handle(cx)
         } else if let Some((_, view)) = &self.active.view {
             view.read(cx).focus_handle(cx)
         } else {
