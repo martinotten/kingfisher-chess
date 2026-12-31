@@ -92,8 +92,7 @@ async fn a_person_follows_master_games_and_looks_up_an_endgame(cx: &mut TestAppC
     let folder = tempdir().expect("folder");
     let lichess = Arc::new(Lichess::default());
 
-    let servers = Some(lichess.servers());
-    let mut program = Program::start_with(cx, profile.path(), &[], servers).await;
+    let mut program = Program::start_with(cx, profile.path(), &[], |_, _| lichess.servers()).await;
     program.click("start-new-game");
     program.click("game-panel-tab-explorer");
     program.click("explorer-masters");
@@ -111,8 +110,10 @@ async fn a_person_follows_master_games_and_looks_up_an_endgame(cx: &mut TestAppC
     let file = folder.path().join("endgame.pgn");
     let pgn = "[SetUp \"1\"]\n[FEN \"4k3/6KP/8/8/8/8/7p/8 w - - 0 1\"]\n\n*\n";
     std::fs::write(&file, pgn).expect("endgame");
-    let servers = Some(lichess.servers());
-    let mut program = Program::start_with(cx, profile.path(), &[file], servers).await;
+    let mut program =
+        Program::start_with(cx, profile.path(), &[file], |_, _| lichess.servers()).await;
+    // The game of the other day is back first; every game has its own side panel.
+    wait_for_text(&mut program, "endgame.pgn");
     program.wait_for("edit-game-view");
     program.click("game-panel-tab-explorer");
     wait_for_text(&mut program, "White wins · mate in 7");

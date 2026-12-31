@@ -188,6 +188,7 @@ impl Workspace {
             super::Page::Board => return self.render_board_page(language, cx),
             super::Page::Files => self.browse_view.clone().into(),
             super::Page::Databases => self.databases.view(),
+            super::Page::Accounts => self.accounts.view.clone().into(),
             super::Page::Engines => self.install_view.clone().into(),
             super::Page::Settings => self.settings.view.clone().into(),
         };

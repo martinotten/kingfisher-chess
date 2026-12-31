@@ -181,7 +181,7 @@ impl Workspace {
             || !self.install_flow.save_settled()
             || !self.files.save_settled()
             || !self.files.changes_settled()
-            || self.databases.is_stopping()
+            || self.is_stopping_jobs()
     }
 
     pub(super) fn try_quit(&mut self, cx: &mut Context<Self>) -> bool {
@@ -192,7 +192,7 @@ impl Workspace {
                 cx.notify();
                 return false;
             }
-            if ws.databases.busy() {
+            if ws.is_filling_databases() {
                 ws.show_database_quit_dialog(cx);
                 return false;
             }

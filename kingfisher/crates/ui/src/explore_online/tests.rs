@@ -167,17 +167,32 @@ async fn old_games_disappear_while_the_next_position_is_asked(cx: &mut TestAppCo
 
 #[gpui::test]
 async fn waiting_and_failures_are_told(cx: &mut TestAppContext) {
-    let (mut state, number) = asked();
+    let (state, number) = asked();
     let mut fixture = open(cx, OnlineSource::Lichess, state.clone());
     assert!(fixture.shows("online-working") && !fixture.shows("online-problem"));
-    state.finish(number, Err(RequestError::Status(401).into()));
-    fixture.view.update(fixture.visual, |view, cx| {
-        view.show(OnlineSource::Lichess, Arc::new(state), cx);
-    });
-    fixture.visual.run_until_parked();
-    assert!(!fixture.shows("online-working") && fixture.shows("online-problem"));
-    fixture.click("online-retry");
-    assert_eq!(*fixture.events.borrow(), [ExploreOnlineEvent::Retry]);
+    let failures = [
+        (
+            RequestError::Offline,
+            "online-retry",
+            ExploreOnlineEvent::Retry,
+        ),
+        (
+            RequestError::Status(401),
+            "online-sign-in",
+            ExploreOnlineEvent::SignIn,
+        ),
+    ];
+    for (failure, help, event) in failures {
+        let mut state = state.clone();
+        state.finish(number, Err(failure.into()));
+        fixture.view.update(fixture.visual, |view, cx| {
+            view.show(OnlineSource::Lichess, Arc::new(state), cx);
+        });
+        fixture.visual.run_until_parked();
+        assert!(!fixture.shows("online-working") && fixture.shows("online-problem"));
+        fixture.click(help);
+        assert_eq!(fixture.events.take(), [event]);
+    }
 }
 
 #[gpui::test]

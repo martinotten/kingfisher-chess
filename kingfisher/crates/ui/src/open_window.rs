@@ -10,6 +10,7 @@ mod change_settings;
 mod choose_save;
 mod close_activity;
 mod close_window;
+mod connect_account;
 mod create_database;
 mod create_game_view;
 mod describe_activity;
@@ -75,10 +76,11 @@ pub use self::describe_activity::{
 };
 use self::save_ordered::OrderedSaves;
 pub use self::start_environment::{
-    AnalysisControl, AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts,
-    GamePorts, ImportUpdates, Launch, NewPathPrompt, OnlinePorts, OpenFileShelf, PlayPorts,
-    PlayRequest, PlayRuntime, PracticePorts, ProbeEngine, PromptError, PromptPaths, PuzzlePorts,
-    PuzzleRuntime, ReviewPorts, Services, SpawnJobs, StartAnalysis, StartupProblem, WorkspacePorts,
+    AccountPorts, AnalysisControl, AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts,
+    FilePorts, GamePorts, ImportUpdates, Launch, NewPathPrompt, OnlinePorts, OpenFileShelf,
+    PlayPorts, PlayRequest, PlayRuntime, PracticePorts, ProbeEngine, PromptError, PromptPaths,
+    PuzzlePorts, PuzzleRuntime, ReviewPorts, Services, SpawnJobs, StartAnalysis, StartupProblem,
+    WorkspacePorts,
 };
 use crate::arrange_tabs::TabBarView;
 use crate::open_game::{GameChooserView, StartPageView};
@@ -164,6 +166,7 @@ pub struct Workspace {
     decision_dialog: Entity<DecisionDialogView>,
     browse_view: Entity<BrowseFilesView>,
     databases: show_databases::DatabasePage,
+    accounts: connect_account::AccountsPage,
     install_view: Entity<InstallEngineView>,
     settings: SettingsState,
     pages: Pages,

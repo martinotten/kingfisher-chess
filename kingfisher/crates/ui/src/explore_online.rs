@@ -36,6 +36,8 @@ pub enum ExploreOnlineEvent {
     },
     /// Count other games.
     ChangeFilter(OnlineFilter),
+    /// Go where the user can sign in.
+    SignIn,
     /// Ask again after a failure.
     Retry,
 }

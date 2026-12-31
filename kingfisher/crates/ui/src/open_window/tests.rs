@@ -8,6 +8,7 @@
 mod arrange_questions;
 mod change_settings;
 mod close_activities;
+mod connect_account;
 mod move_focus;
 mod play_games;
 mod practice_openings;
@@ -18,6 +19,7 @@ mod show_explorer;
 mod show_sections;
 mod solve_puzzles;
 mod start_restoring;
+mod store_accounts;
 mod store_databases;
 mod store_online;
 
@@ -1085,6 +1087,7 @@ struct Harness {
     puzzles: Arc<FakePuzzles>,
     practice: Arc<FakePractice>,
     permission: Arc<NetworkPermission>,
+    accounts: Arc<store_accounts::FakeAccounts>,
     online: Arc<store_online::FakeOnline>,
     sound: Arc<RecordingSound>,
     choices: Arc<MemoryStore>,
@@ -1119,6 +1122,7 @@ impl Harness {
             play: FakePlay::new(),
             puzzles: Arc::new(FakePuzzles::default()),
             permission: Arc::new(NetworkPermission::new(true)),
+            accounts: Arc::default(),
             online: Arc::default(),
             sound: Arc::new(RecordingSound::default()),
             choices: Arc::new(MemoryStore::new()),
@@ -1151,6 +1155,7 @@ impl Harness {
             puzzles: Arc::clone(&self.puzzles),
             practice: Arc::clone(&self.practice),
             permission: Arc::new(NetworkPermission::new(true)),
+            accounts: Arc::clone(&self.accounts),
             online: Arc::default(),
             sound: Arc::new(RecordingSound::default()),
             choices: Arc::clone(&self.choices),
@@ -1229,6 +1234,7 @@ impl Harness {
                     as Arc<dyn kingfisher_app::explore_position::ExplorePositionPort>,
                 folder: self.dir.join("databases"),
             },
+            accounts: self.accounts.ports(),
             online: self.online.ports(),
             workspace: WorkspacePorts {
                 choices,

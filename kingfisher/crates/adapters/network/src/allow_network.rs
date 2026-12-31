@@ -10,6 +10,7 @@ use url::Url;
 
 mod parse_retry;
 mod read_response;
+mod run_inside;
 mod send_request;
 mod verify_url;
 
@@ -17,6 +18,7 @@ mod verify_url;
 pub(crate) mod tests;
 
 pub use kingfisher_app::allow_network::RequestError;
+pub(crate) use run_inside::run_inside;
 
 /// Generic identifier sent with every request.
 pub const USER_AGENT: &str = concat!("Kingfisher/", env!("CARGO_PKG_VERSION"));
@@ -264,7 +266,7 @@ impl HttpClient {
         Self::build(permission, Some(base))
     }
 
-    /// Runs every [`Self::send`] on `runtime`, for callers that wait outside of it.
+    /// Runs every request on `runtime`, for callers that wait outside of it.
     pub fn on_runtime(mut self, runtime: Handle) -> Self {
         self.runtime = Some(runtime);
         self
@@ -296,7 +298,8 @@ impl HttpClient {
         cancel: &Cancel,
         on_chunk: &mut ChunkSink<'_>,
     ) -> Result<(), RequestError> {
-        read_response::stream(self, &request, cancel, on_chunk).await
+        let stream = read_response::stream(self, &request, cancel, on_chunk);
+        run_inside(self.runtime.as_ref(), stream).await
     }
 }
 

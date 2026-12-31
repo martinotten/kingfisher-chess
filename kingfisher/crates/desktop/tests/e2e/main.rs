@@ -12,6 +12,7 @@
 )]
 
 mod change_settings;
+mod connect_account;
 mod drive_program;
 mod explore_online;
 mod files_and_engines;

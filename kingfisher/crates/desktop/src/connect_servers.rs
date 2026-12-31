@@ -4,6 +4,12 @@ use std::sync::Arc;
 
 use futures_util::future::{BoxFuture, ready};
 use kingfisher_app::allow_network::{NetworkPermission, RequestError};
+use kingfisher_app::connect_account::{
+    AccessToken, AccountError, AccountFlow, AccountHttp, AccountKey, AccountProfile,
+    ArchiveRequest as GamesRequest, ArchivesRequest, DownloadedGame, LichessGamesRequest,
+    LoopbackListener, OAuthCallback, PgnSink, ProfileRequest, RevokeRequest, TokenExchangeRequest,
+    TokenStorage, TokenVault,
+};
 use kingfisher_app::explore_online::{ExplorerError, ExplorerHttp, ExplorerRequest};
 use kingfisher_app::install_engine::{
     ArchiveRequest, ArchiveSink, CatalogueRequest, EngineError, EngineHttp,
@@ -11,6 +17,7 @@ use kingfisher_app::install_engine::{
 use kingfisher_app::probe_tablebase::{TablebaseError, TablebaseHttp, TablebaseRequest};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_network::allow_network::HttpClient;
+use kingfisher_network::connect_account::{ConnectAccountClient, KeyringVault, LoopbackServer};
 use kingfisher_network::explore_online::ExplorerClient;
 use kingfisher_network::install_engine::EngineClient;
 use kingfisher_network::probe_tablebase::TablebaseClient;
@@ -18,6 +25,8 @@ use tokio::runtime::Handle;
 
 /// One connection per server.
 pub struct Servers {
+    /// Knows players and their games.
+    pub accounts: AccountFlow,
     /// Lists and downloads engines.
     pub engines: Arc<dyn EngineHttp>,
     /// Tells what was played in a position.
@@ -34,6 +43,11 @@ impl Servers {
         };
         let client = client.on_runtime(runtime.clone());
         Self {
+            accounts: AccountFlow::new(
+                Arc::new(ConnectAccountClient::new(client.clone())),
+                Arc::new(KeyringVault::new().on_runtime(runtime.clone())),
+                Arc::new(LoopbackServer::new().on_runtime(runtime.clone())),
+            ),
             engines: Arc::new(EngineClient::new(client.clone())),
             explorer: Arc::new(ExplorerClient::new(client.clone())),
             tablebase: Arc::new(TablebaseClient::new(client)),
@@ -43,6 +57,11 @@ impl Servers {
     /// Servers that never answer.
     pub fn unreachable() -> Self {
         Self {
+            accounts: AccountFlow::new(
+                Arc::new(Unreachable),
+                Arc::new(Unreachable),
+                Arc::new(Unreachable),
+            ),
             engines: Arc::new(Unreachable),
             explorer: Arc::new(Unreachable),
             tablebase: Arc::new(Unreachable),
@@ -93,5 +112,80 @@ impl TablebaseHttp for Unreachable {
         _: Cancel,
     ) -> BoxFuture<'static, Result<Vec<u8>, TablebaseError>> {
         offline()
+    }
+}
+
+impl AccountHttp for Unreachable {
+    fn fetch_profile(
+        &self,
+        _: ProfileRequest,
+        _: Cancel,
+    ) -> BoxFuture<'static, Result<AccountProfile, AccountError>> {
+        offline()
+    }
+
+    fn exchange_code(
+        &self,
+        _: TokenExchangeRequest,
+        _: Cancel,
+    ) -> BoxFuture<'static, Result<AccessToken, AccountError>> {
+        offline()
+    }
+
+    fn revoke_token(
+        &self,
+        _: RevokeRequest,
+        _: Cancel,
+    ) -> BoxFuture<'static, Result<(), AccountError>> {
+        offline()
+    }
+
+    fn list_archives(
+        &self,
+        _: ArchivesRequest,
+        _: Cancel,
+    ) -> BoxFuture<'static, Result<Vec<String>, AccountError>> {
+        offline()
+    }
+
+    fn fetch_games(
+        &self,
+        _: GamesRequest,
+        _: Cancel,
+    ) -> BoxFuture<'static, Result<Vec<DownloadedGame>, AccountError>> {
+        offline()
+    }
+
+    fn stream_lichess_games(
+        &self,
+        _: LichessGamesRequest,
+        _: Cancel,
+        _: Arc<dyn PgnSink>,
+    ) -> BoxFuture<'static, Result<(), AccountError>> {
+        offline()
+    }
+}
+
+impl TokenVault for Unreachable {
+    fn save(
+        &self,
+        _: AccountKey,
+        _: AccessToken,
+    ) -> BoxFuture<'static, Result<TokenStorage, AccountError>> {
+        offline()
+    }
+
+    fn load(&self, _: AccountKey) -> BoxFuture<'static, Result<Option<AccessToken>, AccountError>> {
+        offline()
+    }
+
+    fn delete(&self, _: AccountKey) -> BoxFuture<'static, Result<(), AccountError>> {
+        offline()
+    }
+}
+
+impl LoopbackListener for Unreachable {
+    fn bind(&self) -> Result<Box<dyn OAuthCallback>, AccountError> {
+        Err(RequestError::Offline.into())
     }
 }

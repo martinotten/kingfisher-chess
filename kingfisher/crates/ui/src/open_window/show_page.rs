@@ -30,7 +30,7 @@ struct SidebarEntry {
 const SIDEBAR_WIDTH: f32 = 104.0 / 12.0;
 
 /// All entries from top to bottom. The keys are dispatched from here too.
-const SIDEBAR: [SidebarEntry; 8] = [
+const SIDEBAR: [SidebarEntry; 9] = [
     SidebarEntry {
         section: Section::Page(Page::Board),
         slug: "board",
@@ -78,6 +78,14 @@ const SIDEBAR: [SidebarEntry; 8] = [
         key: "d",
         shift: true,
         title: |language| tr!(language, "page.databases"),
+    },
+    SidebarEntry {
+        section: Section::Page(Page::Accounts),
+        slug: "accounts",
+        icon: "☺",
+        key: "a",
+        shift: true,
+        title: |language| tr!(language, "page.accounts"),
     },
     SidebarEntry {
         section: Section::Page(Page::Engines),
@@ -199,6 +207,7 @@ impl Workspace {
             Page::Databases => {
                 self.show_databases_page(cx);
             }
+            Page::Accounts => self.publish_accounts(cx),
             Page::Engines => {
                 self.sync_install_engine(cx);
             }

@@ -66,25 +66,21 @@ impl<'a> Program<'a> {
         profile: &Path,
         paths: &[PathBuf],
     ) -> Self {
-        Self::start_with(cx, profile, paths, None).await
+        Self::start_with(cx, profile, paths, Servers::connect).await
     }
 
-    /// Starts the program with servers from memory instead of the real ones.
+    /// Starts the program with the servers `connect` returns.
     pub(crate) async fn start_with(
         cx: &'a mut TestAppContext,
         profile: &Path,
         paths: &[PathBuf],
-        servers: Option<Servers>,
+        connect: impl FnOnce(&NetworkPermission, &Handle) -> Servers,
     ) -> Self {
         cx.executor().allow_parking();
         let runtime = start_runtime().expect("runtime starts");
         let launch = Launch {
             paths: paths.to_vec(),
             errors: Vec::new(),
-        };
-        let connect = |permission: &NetworkPermission, runtime: &Handle| match servers {
-            Some(servers) => servers,
-            None => Servers::connect(permission, runtime),
         };
         let handle = runtime.handle().clone();
         let services = build_services_with(profile.to_path_buf(), launch, handle, connect);
@@ -123,6 +119,11 @@ impl<'a> Program<'a> {
             assert!(start.elapsed() < PATIENCE, "waited in vain for: {what}");
             self.go_on();
         }
+    }
+
+    /// The page the program opened last in the browser.
+    pub(crate) fn opened_url(&self) -> Option<String> {
+        self.visual.opened_url()
     }
 
     /// Whether the element is on screen.

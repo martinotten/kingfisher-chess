@@ -266,6 +266,7 @@ users = [
     "ui::arrange_tabs",
     "ui::browse_databases",
     "ui::browse_files",
+    "ui::connect_account",
     "ui::create_database",
     "ui::draw_board",
     "ui::edit_game",
@@ -303,6 +304,7 @@ users = [
     "ui::arrange_tabs",
     "ui::browse_databases",
     "ui::browse_files",
+    "ui::connect_account",
     "ui::create_database",
     "ui::draw_board",
     "ui::edit_game",
@@ -367,6 +369,7 @@ rule = "A stored choice is validated when read and falls back to its default."
 users = [
     "app::allow_network",
     "app::browse_files",
+    "app::connect_account",
     "app::explore_online",
     "app::explore_position",
     "app::install_engine",
@@ -401,6 +404,7 @@ users = [
     "network::allow_network",
     "network::connect_account",
     "network::install_engine",
+    "ui::connect_account",
     "ui::open_window",
     "ui::report_problem",
 ]
@@ -440,6 +444,7 @@ module = "app::locate_game"
 rule = "A game in a file is found again by its content, not only by its number."
 users = [
     "app::arrange_tabs",
+    "app::connect_account",
     "app::edit_game",
     "app::open_game",
     "app::practice_openings",
@@ -495,6 +500,7 @@ users = [
     "ui::analyse_position",
     "ui::browse_databases",
     "ui::browse_files",
+    "ui::connect_account",
     "ui::create_database",
     "ui::edit_game",
     "ui::explore_online",
@@ -633,6 +639,7 @@ rule = "Text entry keeps editing input, selection and requests in one place."
 users = [
     "ui::browse_databases",
     "ui::browse_files",
+    "ui::connect_account",
     "ui::create_database",
     "ui::edit_game",
     "ui::explore_online",

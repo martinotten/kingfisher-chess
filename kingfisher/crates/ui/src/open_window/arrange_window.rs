@@ -1,8 +1,8 @@
 //! Tabs, active views and editor updates inside the workspace.
 
-use gpui::{Context, Focusable};
+use gpui::{App, Context, FocusHandle, Focusable};
 use kingfisher_app::analyse_position::PositionPath;
-use kingfisher_app::arrange_tabs::{TabContent, TabId};
+use kingfisher_app::arrange_tabs::{Page, TabContent, TabId};
 use kingfisher_app::edit_game::{EditedGame, GameOrigin};
 use kingfisher_app::locate_game::OpenedGame;
 use kingfisher_app::play_sound::SoundChoice;
@@ -210,6 +210,18 @@ impl Workspace {
         }
     }
 
+    /// Where the keyboard goes on the shown page; the tabs decide for themselves.
+    fn page_focus(&self, cx: &App) -> Option<FocusHandle> {
+        match self.pages.page() {
+            Page::Board => None,
+            Page::Files => Some(self.browse_view.read(cx).focus_handle(cx)),
+            Page::Databases => Some(self.databases.focus(cx)),
+            Page::Accounts => Some(self.accounts.view.read(cx).focus_handle(cx)),
+            Page::Engines => Some(self.install_view.read(cx).focus_handle(cx)),
+            Page::Settings => Some(self.settings.view.read(cx).focus_handle(cx)),
+        }
+    }
+
     pub(super) fn focus_active(&mut self, cx: &mut Context<Self>) {
         let Some(handle) = self.window_handle else {
             return;
@@ -218,14 +230,8 @@ impl Workspace {
             self.decision_dialog.read(cx).focus_handle(cx)
         } else if let Some(chooser) = &self.chooser {
             chooser.view.read(cx).focus_handle(cx)
-        } else if self.pages.page() == super::Page::Files {
-            self.browse_view.read(cx).focus_handle(cx)
-        } else if self.pages.page() == super::Page::Databases {
-            self.databases.focus(cx)
-        } else if self.pages.page() == super::Page::Engines {
-            self.install_view.read(cx).focus_handle(cx)
-        } else if self.pages.page() == super::Page::Settings {
-            self.settings.view.read(cx).focus_handle(cx)
+        } else if let Some(page) = self.page_focus(cx) {
+            page
         } else if let Some(setup) = self.active_setup() {
             setup.read(cx).focus_handle(cx)
         } else if let Some(activity) = self.tabs.active().and_then(|id| self.activities.get(&id)) {

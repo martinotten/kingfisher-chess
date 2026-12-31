@@ -34,3 +34,4 @@ gpui = { workspace = true, features = ["test-support"] }
 shakmaty.workspace = true
 tar.workspace = true
 flate2.workspace = true
+url.workspace = true

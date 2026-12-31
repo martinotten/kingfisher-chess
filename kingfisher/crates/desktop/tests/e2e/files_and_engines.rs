@@ -132,7 +132,7 @@ async fn a_catalogue_engine_archive_is_installed_analysed_and_listed_after_resta
     std::fs::write(&game, GAME).expect("game file");
     let servers = LocalEngineSource::servers();
     let paths = std::slice::from_ref(&game);
-    let mut program = Program::start_with(cx, profile.path(), paths, Some(servers)).await;
+    let mut program = Program::start_with(cx, profile.path(), paths, |_, _| servers).await;
     program.wait_for("edit-game-view");
     program.click("sidebar-engines");
     program.wait_for("engines-page");

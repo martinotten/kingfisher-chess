@@ -138,7 +138,7 @@ async fn hidden_explorers_ask_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn a_failure_is_asked_again_only_on_request_or_return(cx: &mut TestAppContext) {
     let mut explored = Explored::open(cx, Harness::new()).await;
-    explored.fail(Some(RequestError::Status(401)));
+    explored.fail(Some(RequestError::Offline));
     explored.click("explorer-lichess");
     explored.wait();
     assert_eq!(explored.asked(), [LICHESS]);
