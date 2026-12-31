@@ -1,0 +1,22 @@
+{
+ "game": {
+  "moveList": "mCZRlB!Tbs2Ucu92dlYQgv6EfAXHArWGiq5ZvM8!pxENoE",
+  "pgnHeaders": {
+   "Event": "Let\\'s Play!",
+   "Site": "Chess.com",
+   "Date": "2009.10.01",
+   "White": "White Player",
+   "Black": "Black Player",
+   "Result": "1-0",
+   "ECO": "B06",
+   "WhiteElo": 1633,
+   "BlackElo": 1920,
+   "TimeControl": "1/259200",
+   "EndDate": "2009.10.04",
+   "Termination": "White Player won by resignation",
+   "SetUp": "1",
+   "FEN": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+  }
+ },
+ "players": {}
+}

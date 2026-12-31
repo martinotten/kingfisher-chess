@@ -341,7 +341,7 @@ impl Workspace {
         self.continue_file_changes(cx);
         if !self
             .dialogs
-            .can_drain(self.must_wait_to_close(), self.chooser.is_some())
+            .can_drain(self.must_wait_to_close(), self.overlay.is_some())
         {
             return;
         }
@@ -359,7 +359,7 @@ impl Workspace {
             }
             if !self
                 .dialogs
-                .can_drain(self.must_wait_to_close(), self.chooser.is_some())
+                .can_drain(self.must_wait_to_close(), self.overlay.is_some())
             {
                 return;
             }

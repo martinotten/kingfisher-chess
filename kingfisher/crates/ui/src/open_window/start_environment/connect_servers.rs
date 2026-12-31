@@ -5,6 +5,7 @@ use std::sync::Arc;
 use kingfisher_app::check_update::UpdateChecker;
 use kingfisher_app::connect_account::{AccountFlow, GameInbox};
 use kingfisher_app::explore_online::Explorer;
+use kingfisher_app::paste_game::GameFetcher;
 use kingfisher_app::probe_tablebase::Tablebase;
 
 /// Ports used by the accounts page.
@@ -23,10 +24,12 @@ pub struct UpdatePorts {
     pub current: &'static str,
 }
 
-/// Ports used by the online part of the explorer panel.
+/// Ports that answer questions about positions and games.
 pub struct OnlinePorts {
     /// Asks Lichess what was played in a position.
     pub explorer: Arc<Explorer>,
     /// Asks the endgame tablebase.
     pub tablebase: Arc<Tablebase>,
+    /// Fetches the game behind a link.
+    pub games: Arc<GameFetcher>,
 }

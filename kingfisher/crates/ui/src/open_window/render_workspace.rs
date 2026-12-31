@@ -80,8 +80,8 @@ impl Workspace {
 
     fn attach_overlays(&self, root: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
         let mut root = root;
-        if let Some(chooser) = &self.chooser {
-            root = root.child(div().absolute().inset_0().child(chooser.view.clone()));
+        if let Some(overlay) = &self.overlay {
+            root = root.child(div().absolute().inset_0().child(overlay.view()));
         }
         if self.decision_dialog.read(cx).is_visible() {
             root = root.child(

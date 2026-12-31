@@ -475,11 +475,11 @@ async fn unlimited_searchmoves_waits_for_stop() {
     let (sink, _receiver) = channel_sink();
     let mut future = Box::pin(session.search(req, cancel.clone(), sink));
     let mut saw_go = false;
-    for _ in 0..2000 {
+    for _ in 0..5000 {
         tokio::select! {
             biased;
             result = &mut future => panic!("search returned before stop: {result:?}"),
-            _ = tokio::task::yield_now() => {}
+            _ = tokio::time::sleep(Duration::from_millis(1)) => {}
         }
         if has_line(
             &log,

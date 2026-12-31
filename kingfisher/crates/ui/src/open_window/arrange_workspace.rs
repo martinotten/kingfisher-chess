@@ -257,8 +257,8 @@ impl Dialogs {
         self.quit_running = false;
     }
 
-    pub(super) fn can_drain(&self, saving: bool, chooser_open: bool) -> bool {
-        !saving && self.dialog.is_none() && !chooser_open
+    pub(super) fn can_drain(&self, saving: bool, overlay_open: bool) -> bool {
+        !saving && self.dialog.is_none() && !overlay_open
     }
 }
 

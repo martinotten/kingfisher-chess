@@ -12,6 +12,7 @@ use kingfisher_app::check_update::{Repository, UpdateChecker, UpdateHttp};
 use kingfisher_app::connect_account::AccountFlow;
 use kingfisher_app::explore_online::{Explorer, ExplorerHttp};
 use kingfisher_app::install_engine::{EngineCatalogue, EngineTarget};
+use kingfisher_app::paste_game::{GameFetcher, LinkHttp};
 use kingfisher_app::play_engine::format_date;
 use kingfisher_app::practice_openings::{PracticeTime, Timestamp, UtcOffset};
 use kingfisher_app::probe_tablebase::{Tablebase, TablebaseHttp};
@@ -105,7 +106,7 @@ pub fn build_services_with(
         },
         databases,
         updates: update_ports(servers.releases),
-        online: online_ports(servers.explorer, servers.tablebase),
+        online: online_ports(servers.explorer, servers.tablebase, servers.games),
         workspace: WorkspacePorts {
             choices,
             jobs: Arc::new(BlockingJobs::new(runtime)),
@@ -131,10 +132,15 @@ fn update_ports(releases: Arc<dyn UpdateHttp>) -> UpdatePorts {
     }
 }
 
-fn online_ports(explorer: Arc<dyn ExplorerHttp>, tablebase: Arc<dyn TablebaseHttp>) -> OnlinePorts {
+fn online_ports(
+    explorer: Arc<dyn ExplorerHttp>,
+    tablebase: Arc<dyn TablebaseHttp>,
+    games: Arc<dyn LinkHttp>,
+) -> OnlinePorts {
     OnlinePorts {
         explorer: Arc::new(Explorer::new(explorer)),
         tablebase: Arc::new(Tablebase::new(tablebase)),
+        games: Arc::new(GameFetcher::new(games)),
     }
 }
 

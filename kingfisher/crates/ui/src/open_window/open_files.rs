@@ -3,16 +3,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::WeakEntity;
-
-use gpui::{AppContext as _, Context, ExternalPaths};
+use gpui::{Context, ExternalPaths};
 use kingfisher_app::locate_game::OpenedFile;
 use kingfisher_app::open_game::{GameFileReader, OpenGameError, filter_dropped, open_file};
 
 use super::report_problems::{job_failure_problem, open_error_problem, prompt_problem};
 use super::start_environment::PromptError;
-use super::{ChooserState, ChooserTarget, JobFailure, Workspace};
-use crate::open_game::{ChooserEvent, ChooserRow, GameChooserView};
+use super::{JobFailure, Workspace};
 use crate::translate_text::{Language, tr};
 
 struct OpenBatch {
@@ -34,12 +31,6 @@ fn open_batch(reader: &dyn GameFileReader, paths: Vec<PathBuf>) -> OpenBatch {
 
 type PathResult = Result<Option<Vec<PathBuf>>, PromptError>;
 type NewPathResult = Result<Option<PathBuf>, PromptError>;
-
-fn defer_chooser_event(weak: WeakEntity<Workspace>, event: ChooserEvent, cx: &mut gpui::App) {
-    super::start_workspace::defer_update(cx, weak, move |workspace, cx| {
-        workspace.on_chooser_event(event, cx);
-    });
-}
 
 impl Workspace {
     pub(super) fn prompt_open_files(&mut self, cx: &mut Context<Self>) {
@@ -161,83 +152,16 @@ impl Workspace {
             }
         }
         if !multi.is_empty() {
-            self.show_chooser(multi, cx);
+            self.choose_from_files(&multi, cx);
         }
     }
 
-    fn show_chooser(&mut self, files: Vec<OpenedFile>, cx: &mut Context<Self>) {
-        let mut rows = Vec::new();
-        let mut targets = Vec::new();
-        for (file_index, file) in files.iter().enumerate() {
-            let full_path = super::report_problems::path_text(file.path());
-            let file_name = file
-                .path()
-                .file_name()
-                .and_then(|name| name.to_str())
-                .filter(|name| !name.is_empty())
-                .or_else(|| file.path().to_str())
-                .unwrap_or("?")
-                .to_owned();
-            for summary in file.games() {
-                rows.push(ChooserRow {
-                    label: summary.label(),
-                    event: summary.event.clone(),
-                    date: summary.date.clone(),
-                    result: summary.result.as_str().to_owned(),
-                    file_name: file_name.clone(),
-                    file_path: full_path.clone(),
-                });
-                targets.push(ChooserTarget {
-                    file: file_index,
-                    game: summary.index,
-                });
-            }
-        }
-        let weak = cx.weak_entity();
-        let view = cx.new(|cx| {
-            let mut view = GameChooserView::new(rows, cx);
-            let weak = weak.clone();
-            view.set_event_handler(move |event, cx| defer_chooser_event(weak.clone(), event, cx));
-            view
-        });
-        self.chooser = Some(ChooserState {
-            files,
-            targets,
-            view,
-        });
-        self.focus_active(cx);
-        cx.notify();
-    }
-
-    pub(super) fn on_chooser_event(&mut self, event: ChooserEvent, cx: &mut Context<Self>) {
-        match event {
-            ChooserEvent::Cancel => {
-                self.chooser = None;
-                self.focus_active(cx);
-                cx.notify();
-            }
-            ChooserEvent::Choose(indices) => {
-                let Some(state) = self.chooser.take() else {
-                    return;
-                };
-                let selected: Vec<(OpenedFile, usize)> = indices
-                    .into_iter()
-                    .filter_map(|index| {
-                        let target = state.targets.get(index)?;
-                        let file = state.files.get(target.file)?.clone();
-                        Some((file, target.game))
-                    })
-                    .collect();
-                self.focus_active(cx);
-                for (file, game) in selected {
-                    self.open_game_from_file(file, game, cx);
-                }
-                cx.notify();
-            }
-        }
-    }
-
-    fn open_game_from_file(&mut self, file: OpenedFile, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn open_game_from_file(
+        &mut self,
+        file: OpenedFile,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
         self.spawn_job(
             cx,
             move || file.open_game(index).map_err(OpenGameError::from),

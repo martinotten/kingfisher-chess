@@ -160,6 +160,11 @@ impl<'a> Program<'a> {
         self.go_on();
     }
 
+    /// Puts something on the clipboard, as another program would.
+    pub(crate) fn copy(&mut self, item: gpui::ClipboardItem) {
+        self.visual.write_to_clipboard(item);
+    }
+
     /// Types text into the focused control.
     pub(crate) fn type_text(&mut self, text: &str) {
         self.visual.simulate_input(text);

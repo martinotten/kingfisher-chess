@@ -73,7 +73,7 @@ impl TextInputView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let submit_modifier = modifiers.shift || modifiers.platform;
+        let submit_modifier = modifiers.shift || modifiers.secondary(cx);
         if submit_modifier && let Some(handler) = self.on_submit.clone() {
             handler(self.editor.text().to_owned(), window, cx);
         } else {

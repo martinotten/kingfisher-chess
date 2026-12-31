@@ -41,6 +41,8 @@ pub enum StartEvent {
     NewGame,
     /// Set up a position and start a game from it.
     SetUpPosition,
+    /// Take a game from a pasted text or link.
+    PasteGame,
     /// Ask the file dialog for PGN files.
     OpenFile,
     /// Open a recent file.
@@ -52,7 +54,7 @@ pub enum StartEvent {
 type StartAction = (&'static str, fn(Language) -> &'static str, StartEvent);
 
 /// The buttons of the start page in their order.
-static ACTIONS: [StartAction; 6] = [
+static ACTIONS: [StartAction; 7] = [
     (
         "start-play-engine",
         |language| tr!(language, "start.play_engine"),
@@ -82,6 +84,11 @@ static ACTIONS: [StartAction; 6] = [
         "start-open-file",
         |language| tr!(language, "start.open_file"),
         StartEvent::OpenFile,
+    ),
+    (
+        "start-paste-game",
+        |language| tr!(language, "start.paste_game"),
+        StartEvent::PasteGame,
     ),
 ];
 

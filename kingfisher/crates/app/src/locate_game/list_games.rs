@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use kingfisher_domain::game_tree::{GameTree, Outcome};
+use kingfisher_domain::game_tree::{GameTree, Outcome, Tag};
 use kingfisher_domain::parse_pgn::{ParseNote, parse_game, read_tags, split_games};
 
 use super::error::LocateGameError;
@@ -92,6 +92,15 @@ impl GameSummary {
             self.white,
             self.black
         )
+    }
+
+    /// Reads the summary of game `index` from its tags.
+    pub fn of_tags(index: usize, tags: &[Tag]) -> Self {
+        let mut summary = Self::empty(index);
+        for tag in tags {
+            apply_header(&mut summary, &tag.name, &tag.value);
+        }
+        summary
     }
 
     fn empty(index: usize) -> Self {
@@ -267,21 +276,18 @@ impl OpenedFile {
 
 pub(super) fn summarize_game(text: &str, range: &Range<usize>, index: usize) -> GameSummary {
     let slice = text.get(range.clone()).unwrap_or("");
-    let mut summary = GameSummary::empty(index);
-    for tag in read_tags(slice) {
-        apply_header(&mut summary, &tag.name, tag.value);
-    }
-    summary
+    GameSummary::of_tags(index, &read_tags(slice))
 }
 
-fn apply_header(summary: &mut GameSummary, name: &str, value: String) {
+fn apply_header(summary: &mut GameSummary, name: &str, value: &str) {
+    let text = value.to_owned();
     match name {
-        "White" => summary.white = value,
-        "Black" => summary.black = value,
-        "Event" => summary.event = value,
-        "Date" => summary.date = value,
-        "Round" => summary.round = value,
-        "Result" => summary.result = Outcome::from_token(&value).unwrap_or(Outcome::Unknown),
+        "White" => summary.white = text,
+        "Black" => summary.black = text,
+        "Event" => summary.event = text,
+        "Date" => summary.date = text,
+        "Round" => summary.round = text,
+        "Result" => summary.result = Outcome::from_token(value).unwrap_or(Outcome::Unknown),
         _ => {}
     }
 }

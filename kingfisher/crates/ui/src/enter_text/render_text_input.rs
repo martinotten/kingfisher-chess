@@ -304,7 +304,12 @@ impl Focusable for TextInputView {
 }
 
 impl TextInputView {
-    fn render_field(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn render_field(
+        &self,
+        theme: Theme,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let disabled = self.editor.is_disabled();
         let border = if self.validation.is_some() {
             theme.palette.danger
@@ -336,7 +341,11 @@ impl TextInputView {
             } else {
                 CursorStyle::IBeam
             })
-            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .when(focused, |mut field| {
+                let style = std::mem::take(field.style());
+                *field.style() = crate::apply_theme::apply_focus(style, &theme);
+                field
+            })
             .when(disabled, |element| element.opacity(0.55))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -360,14 +369,14 @@ impl TextInputView {
 }
 
 impl Render for TextInputView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let role = if self.editor.is_multiline() {
             Role::MultilineTextInput
         } else {
             Role::TextInput
         };
-        let field = self.render_field(theme, cx);
+        let field = self.render_field(theme, self.focus_handle.is_focused(window), cx);
         let validation = self.render_validation(theme);
         div()
             .id(format!("{}-root", self.prefix))

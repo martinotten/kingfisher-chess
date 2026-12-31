@@ -8,6 +8,7 @@ mod browse_databases;
 mod browse_files;
 mod change_settings;
 mod check_update;
+mod choose_games;
 mod choose_save;
 mod close_activity;
 mod close_window;
@@ -26,6 +27,7 @@ mod navigate_tabs;
 mod navigate_window;
 mod open_activity;
 mod open_files;
+mod paste_game;
 mod play_games;
 mod practice_openings;
 mod press_shortcuts;
@@ -42,6 +44,7 @@ mod save_tab;
 mod set_up_position;
 mod show_databases;
 mod show_explorer;
+mod show_overlay;
 mod show_page;
 mod solve_puzzles;
 mod start_environment;
@@ -65,7 +68,6 @@ use gpui::{
 use kingfisher_app::arrange_tabs::{Page, Pages, TabId, Tabs};
 use kingfisher_app::browse_files::FilesSession;
 use kingfisher_app::install_engine::InstallEngineFlow;
-use kingfisher_app::locate_game::OpenedFile;
 use kingfisher_app::remember_window::WindowPlacement;
 use kingfisher_app::restore_session::WriteSession;
 use kingfisher_app::save_game::SaveRequest;
@@ -84,7 +86,7 @@ pub use self::start_environment::{
     UpdatePorts, WorkspacePorts,
 };
 use crate::arrange_tabs::TabBarView;
-use crate::open_game::{GameChooserView, StartPageView};
+use crate::open_game::StartPageView;
 use crate::set_up_position::SetupPositionView;
 
 const WINDOW_TITLE: &str = "Kingfisher";
@@ -92,19 +94,6 @@ const DEFAULT_WIDTH: f32 = 1280.0;
 const DEFAULT_HEIGHT: f32 = 820.0;
 const MIN_WIDTH: f32 = 640.0;
 const MIN_HEIGHT: f32 = 480.0;
-
-/// One row of the game chooser with where it lives in its opened file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct ChooserTarget {
-    pub(super) file: usize,
-    pub(super) game: usize,
-}
-
-pub(super) struct ChooserState {
-    pub(super) files: Vec<OpenedFile>,
-    pub(super) targets: Vec<ChooserTarget>,
-    pub(super) view: Entity<GameChooserView>,
-}
 
 pub(super) struct SaveQuestion {
     pub(super) tab_id: TabId,
@@ -174,7 +163,7 @@ pub struct Workspace {
     pages: Pages,
     files: FilesSession,
     install_flow: InstallEngineFlow,
-    chooser: Option<ChooserState>,
+    overlay: Option<show_overlay::Overlay>,
     dialogs: Dialogs,
     active: ActivePanel,
     activities: HashMap<TabId, Box<dyn TabActivity>>,

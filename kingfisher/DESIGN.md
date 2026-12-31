@@ -96,6 +96,7 @@ impl Editor {
 | `run_engine` | shared | The engine port: launch, options, search, stop. |
 | `allow_network` | shared | Without permission no request leaves the computer. |
 | `open_game` | flow | Read a PGN file, choose a game, recent files. |
+| `paste_game` | flow | A text that is PGN, a FEN or a link becomes a game; only a link asks its server. |
 | `edit_game` | flow | The editor of one tab, navigation, board setup. |
 | `set_up_position` | flow | Editing a starting position for a new game or for the shown position of a game, validation and loss confirmation. |
 | `save_game` | flow | Save, save as, auto-save, detect foreign changes. |
@@ -398,5 +399,6 @@ The window has three places for a flow, and each flow has exactly one of them:
 | `solve_puzzles` | filter; board, hints, solution, session result | open the puzzle's game position |
 | `browse_files` | folder tree, search, create, rename, remove | open a file |
 | `install_engine` | installed engines with options; add from file or catalogue | – |
+| `paste_game` | dialog for PGN text, a FEN or a link, with the reason if nothing can be opened | open the text; cancel |
 | `check_update` | a row on the settings page: the running version and a newer one, asked for only on request | open the release page |
 | `connect_account` | accounts, ratings, sign-in, download with progress | open the browser; load games into the database of the account; show them |

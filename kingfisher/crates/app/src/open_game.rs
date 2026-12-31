@@ -1,4 +1,4 @@
-//! Reading a PGN file, choosing a game, pasted input and recent files.
+//! Reading a PGN file, choosing a game and recent files.
 //!
 //! Listing a large collection reads only tag headers; movetext is parsed only
 //! for the game the user opens. Files are decoded as UTF-8 (with or without a
@@ -8,7 +8,6 @@
 
 mod error;
 mod open_file;
-mod open_pasted;
 mod parse_launch;
 mod port;
 mod remember_recent;
@@ -17,7 +16,6 @@ mod tests;
 
 pub use error::OpenGameError;
 pub use open_file::open_file;
-pub use open_pasted::{PastedGame, open_pasted};
 pub use parse_launch::{
     CommandLine, filter_dropped, parse_command_line, parse_command_line_for, parse_file_url_for,
 };

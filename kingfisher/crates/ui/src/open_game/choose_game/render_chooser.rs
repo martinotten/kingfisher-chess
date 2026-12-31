@@ -278,10 +278,8 @@ impl GameChooserView {
             .child(
                 div()
                     .debug_selector(|| "chooser-list".to_owned())
-                    .flex()
-                    .flex_col()
-                    .flex_1()
                     .h(px(280.0))
+                    .min_h_0()
                     .min_w_0()
                     .child(list),
             )

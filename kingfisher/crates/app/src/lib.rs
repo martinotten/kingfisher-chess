@@ -20,6 +20,7 @@ pub mod install_engine;
 pub mod locate_game;
 pub mod name_file;
 pub mod open_game;
+pub mod paste_game;
 pub mod play_engine;
 pub mod play_sound;
 pub mod practice_openings;

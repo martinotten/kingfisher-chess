@@ -17,6 +17,7 @@ mod drive_program;
 mod explore_online;
 mod files_and_engines;
 mod find_games;
+mod paste_game;
 mod play_games;
 mod play_uci_engine;
 mod practice_openings;

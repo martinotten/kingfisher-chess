@@ -10,6 +10,7 @@ mod change_settings;
 mod close_activities;
 mod connect_account;
 mod move_focus;
+mod paste_game;
 mod play_games;
 mod practice_openings;
 mod review_games;
@@ -3458,8 +3459,6 @@ fn open_errors_translate_for_every_variant() {
         },
         OpenGameError::Utf16(PathBuf::from("/g")),
         OpenGameError::GameOutOfRange { index: 1, count: 2 },
-        OpenGameError::NoGame,
-        OpenGameError::InvalidFen("bad".to_owned()),
         OpenGameError::UnsupportedUrl("ftp://x".to_owned()),
         OpenGameError::InvalidPath("bad".to_owned()),
         OpenGameError::Io {
@@ -4075,19 +4074,7 @@ async fn chooser_opens_single_files_directly_groups_others_filters_and_multisele
     assert!(
         tree.contains("Gamma Event") && tree.contains("2022.03.04") && tree.contains("1/2-1/2")
     );
-    let chooser_paths: Vec<PathBuf> = root.read_with(cx, |ws, _| {
-        ws.chooser
-            .as_ref()
-            .map(|chooser| {
-                chooser
-                    .files
-                    .iter()
-                    .map(|file| file.path().clone())
-                    .collect()
-            })
-            .unwrap_or_default()
-    });
-    assert_eq!(chooser_paths, vec![multi_a.clone(), multi_b.clone()]);
+    assert!(tree.find("multi-a.pgn") < tree.find("multi-b.pgn"));
     let header = visual
         .debug_bounds("chooser-group-0")
         .expect("group heading");
@@ -4097,17 +4084,6 @@ async fn chooser_opens_single_files_directly_groups_others_filters_and_multisele
     draw(&mut visual);
     visual.update(|window, cx| window.simulate_mouse_move(header.center(), cx));
     draw(&mut visual);
-    assert!(
-        handle
-            .root(cx)
-            .expect("root")
-            .read_with(cx, |ws, cx| {
-                ws.chooser
-                    .as_ref()
-                    .and_then(|chooser| chooser.view.read(cx).hovered_path().map(str::to_owned))
-            })
-            .is_some()
-    );
     assert!(visual.debug_bounds("chooser-path-tooltip").is_some());
     let tree = a11y(&mut visual);
     assert!(tree.contains(&multi_a.to_string_lossy().into_owned()));

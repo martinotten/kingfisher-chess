@@ -228,8 +228,8 @@ impl Workspace {
         };
         let focus = if self.decision_dialog.read(cx).is_visible() {
             self.decision_dialog.read(cx).focus_handle(cx)
-        } else if let Some(chooser) = &self.chooser {
-            chooser.view.read(cx).focus_handle(cx)
+        } else if let Some(overlay) = &self.overlay {
+            overlay.focus_handle(cx)
         } else if let Some(page) = self.page_focus(cx) {
             page
         } else if let Some(setup) = self.active_setup() {

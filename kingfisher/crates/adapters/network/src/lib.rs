@@ -5,4 +5,5 @@ pub mod check_update;
 pub mod connect_account;
 pub mod explore_online;
 pub mod install_engine;
+pub mod paste_game;
 pub mod probe_tablebase;

@@ -390,3 +390,18 @@ fn update_errors_have_clear_messages() {
         assert!(error.to_string().contains(needle), "{error}");
     }
 }
+
+#[test]
+fn only_a_newer_release_has_a_page_to_open() {
+    let page = "https://github.com/a/b/releases/tag/c";
+    let newer = UpdateState::from_answer(Ok(UpdateOutcome::Available {
+        version: "2.0.0".to_owned(),
+        release_url: page.to_owned(),
+    }));
+    assert_eq!(newer.release_page(), Some(page));
+    let nothing = UpdateState::from_answer(Ok(UpdateOutcome::NoRelease));
+    assert_eq!(nothing, UpdateState::Checked(UpdateOutcome::NoRelease));
+    assert_eq!(nothing.release_page(), None);
+    let failed = UpdateState::from_answer(Err(RequestError::Offline.into()));
+    assert_eq!(failed, UpdateState::Failed(RequestError::Offline.into()));
+}

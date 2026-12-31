@@ -161,7 +161,7 @@ fn prepaint_marks(
         placeholder,
     } = marks;
     let line_height = layout.line_height();
-    let cursor = if placeholder || !selection.is_empty() {
+    let cursor = if !selection.is_empty() {
         None
     } else {
         layout

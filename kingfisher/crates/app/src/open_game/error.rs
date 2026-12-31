@@ -39,12 +39,6 @@ pub enum OpenGameError {
         /// Number of games in the file.
         count: usize,
     },
-    /// Pasted text contained no game or position.
-    #[error("the pasted text contains no game")]
-    NoGame,
-    /// Pasted text looked like a FEN but is not playable.
-    #[error("invalid FEN: {0}")]
-    InvalidFen(String),
     /// A command line or dropped URL is not a local file.
     #[error("unsupported URL: {0}")]
     UnsupportedUrl(String),

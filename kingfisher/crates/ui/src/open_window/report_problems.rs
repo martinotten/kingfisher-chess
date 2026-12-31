@@ -27,10 +27,6 @@ pub(super) fn open_error_problem(language: Language, error: &OpenGameError) -> P
     let input = |message: String| open_input_problem(language, message);
     let path = |message: String, action: &'static str| path_problem(message, action);
     match error {
-        OpenGameError::NoGame => input(tr!(language, "open.error.no_game").to_owned()),
-        OpenGameError::InvalidFen(t) => {
-            input(tr_args!(language, "open.error.fen", "text" => t.clone()))
-        }
         OpenGameError::UnsupportedUrl(u) => {
             input(tr_args!(language, "open.error.url", "url" => u.clone()))
         }

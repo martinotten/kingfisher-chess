@@ -5,7 +5,6 @@ use std::sync::Mutex;
 
 use kingfisher_domain::game_tree::Outcome;
 use kingfisher_domain::parse_pgn::{ParseNoteKind, split_games};
-use shakmaty::Position;
 
 use super::*;
 use crate::locate_game::{FileStamp, GameKey, GameSummary, LineEnding, OpenedFile, TextEncoding};
@@ -237,44 +236,6 @@ fn open_file_wraps_other_io_failures_typed() {
     let error = open_file(&reader, Path::new(&name)).unwrap_err();
     assert!(matches!(error, OpenGameError::Io { .. }));
     assert!(error.to_string().contains("boom"));
-}
-
-#[test]
-fn pasted_pgn_and_leading_bom_open_the_first_game() {
-    let pgn = open_pasted("\u{feff} [Event \"X\"]\n\n1. e4 e5 * ").unwrap();
-    assert_eq!(pgn.len(), 1);
-    assert_eq!(pgn[0].tree.main_line().count(), 3);
-    let multi = open_pasted("1. e4 *\n\n1. d4 *").unwrap();
-    assert_eq!(multi.len(), 2);
-    assert_eq!(multi[1].tree.main_line().count(), 2);
-    let brackets = open_pasted("[Event \"A\"]\n1. e4 *").unwrap();
-    assert_eq!(brackets[0].tree.tags().len(), 1);
-}
-
-#[test]
-fn pasted_fen_builds_an_empty_tree_at_that_start() {
-    let fen = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
-    let position = open_pasted(fen).unwrap();
-    assert_eq!(position[0].tree.start().fen(), fen);
-    assert!(position[0].notes.is_empty());
-    let with_newline = open_pasted("4k3/8/8/8/8/8/8/4K3 w - - 0 1\n").unwrap();
-    assert_eq!(with_newline[0].tree.start().fen(), fen);
-    let partial = open_pasted("4k3/8/8/8/8/8/8/4K3 w").unwrap();
-    let partial_pos = partial[0].tree.start().position();
-    assert_eq!(partial_pos.turn(), shakmaty::Color::White);
-    assert_eq!(partial_pos.fullmoves().get(), 1);
-    assert_eq!(partial_pos.halfmoves(), 0);
-    let five = open_pasted("4k3/8/8/8/8/8/8/4K3 w - - 3").unwrap();
-    assert_eq!(five[0].tree.start().position().halfmoves(), 3);
-    assert_eq!(five[0].tree.start().position().fullmoves().get(), 1);
-}
-
-#[test]
-fn pasted_empty_and_invalid_fen_are_typed_errors() {
-    assert!(matches!(open_pasted("   "), Err(OpenGameError::NoGame)));
-    let error = open_pasted("8/8/8/8/8/8/8/8 w - - 0 1").unwrap_err();
-    assert!(matches!(error, OpenGameError::InvalidFen(_)));
-    assert!(error.to_string().contains("invalid FEN"));
 }
 
 fn filled_recent() -> (MemoryStore, RecentFiles, FakeReader) {

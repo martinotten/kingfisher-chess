@@ -93,11 +93,12 @@ fn stat_block(block: StatBlock, theme: Theme) -> Stateful<Div> {
         .flex()
         .flex_col()
         .flex_none()
-        .w(px(block.width))
+        .min_w(px(block.width))
         .child(
             div()
                 .text_size(px(theme.text.xs))
                 .text_color(theme.palette.muted_text)
+                .whitespace_nowrap()
                 .child(block.caption),
         )
         .child(

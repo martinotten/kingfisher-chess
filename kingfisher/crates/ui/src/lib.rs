@@ -25,6 +25,7 @@ mod list_played_moves;
 mod navigate_rows;
 pub mod open_game;
 pub mod open_window;
+pub mod paste_game;
 pub mod play_engine;
 pub mod play_sound;
 pub mod practice_openings;

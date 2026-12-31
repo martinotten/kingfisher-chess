@@ -1365,3 +1365,31 @@ fn line_tokens_number_san_and_stop_at_illegal_moves() {
     let repeated = super::format_score::build_line_tokens(&start, &[moves[0], moves[0]]);
     assert_eq!(repeated.len(), 1);
 }
+
+#[gpui::test]
+async fn long_captions_stay_on_one_line(cx: &mut TestAppContext) {
+    let start = start();
+    let snapshot = AnalysisSnapshot {
+        position: start.clone(),
+        allowed: true,
+        engines: vec![waiting_engine(&start, "Any")],
+    };
+    let (_fixture, visual) = open(cx, snapshot);
+    let mut heights = [Language::English, Language::German].map(|language| {
+        visual.update(|window, cx| {
+            // The largest font leaves the least room.
+            let settings = ThemeSettings {
+                base_font_size: 20.0,
+                ..ThemeSettings::default()
+            };
+            apply_theme(cx, settings, false);
+            language.apply(cx);
+            window.refresh();
+        });
+        visual.run_until_parked();
+        let speed = visual.debug_bounds("analysis-stat-112").expect("speed");
+        speed.size.height
+    });
+    heights.sort_by(|a, b| a.partial_cmp(b).expect("heights"));
+    assert_eq!(heights[0], heights[1]);
+}

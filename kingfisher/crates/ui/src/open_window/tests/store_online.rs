@@ -6,6 +6,7 @@ use kingfisher_app::check_update::{
     Repository, UpdateChecker, UpdateError, UpdateHttp, UpdateRequest,
 };
 use kingfisher_app::explore_online::{Explorer, ExplorerError, ExplorerHttp, ExplorerRequest};
+use kingfisher_app::paste_game::{GameFetcher, LinkHttp, LinkRequest, PasteError};
 use kingfisher_app::probe_tablebase::{Tablebase, TablebaseError, TablebaseHttp, TablebaseRequest};
 use kingfisher_app::run_jobs::Cancel;
 
@@ -41,6 +42,7 @@ impl FakeOnline {
         OnlinePorts {
             explorer: Arc::new(Explorer::new(Arc::clone(self) as Arc<dyn ExplorerHttp>)),
             tablebase: Arc::new(Tablebase::new(Arc::clone(self) as Arc<dyn TablebaseHttp>)),
+            games: Arc::new(GameFetcher::new(Arc::clone(self) as Arc<dyn LinkHttp>)),
         }
     }
 
@@ -99,6 +101,16 @@ impl ExplorerHttp for FakeOnline {
         Box::pin(ready(
             self.answer(&request.url).map_err(ExplorerError::from),
         ))
+    }
+}
+
+impl LinkHttp for FakeOnline {
+    fn fetch(
+        &self,
+        request: LinkRequest,
+        _: Cancel,
+    ) -> BoxFuture<'static, Result<Vec<u8>, PasteError>> {
+        Box::pin(ready(self.answer(&request.url).map_err(PasteError::from)))
     }
 }
 

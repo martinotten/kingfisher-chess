@@ -1,0 +1,22 @@
+{
+ "game": {
+  "moveList": "jrYQcj5powpgfg0KkA?Unv!ThnZJAJQJbk90da78cbWGntGyvDyrirKCtKUKDKTElB6Sgh96hN0zeh3Vdf6kbkEukbzr",
+  "pgnHeaders": {
+   "Event": "Live Chess - Chess960",
+   "Site": "Chess.com",
+   "Date": "2022.03.02",
+   "White": "White Player",
+   "Black": "Black Player",
+   "Result": "0-1",
+   "WhiteElo": 2206,
+   "BlackElo": 3130,
+   "TimeControl": "180",
+   "EndTime": "17:12:30 GMT+0000",
+   "Termination": "won",
+   "SetUp": "1",
+   "initialSetup": "rbbkrqnn/pppppppp/8/8/8/8/PPPPPPPP/RBBKRQNN w EAea -",
+   "FEN": "rbbkrqnn/pppppppp/8/8/8/8/PPPPPPPP/RBBKRQNN w EAea -",
+   "Variant": "Chess960"
+  }
+ }
+}

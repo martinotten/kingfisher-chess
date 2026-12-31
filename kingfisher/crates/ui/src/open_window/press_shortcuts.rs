@@ -4,7 +4,6 @@ use gpui::{Context, KeyDownEvent, Modifiers, Window};
 
 use super::Workspace;
 use super::show_page::{section_for_key, section_shortcuts};
-use crate::open_game::ChooserEvent;
 use crate::show_settings::Shortcut;
 use crate::translate_text::{Language, shortcut_text, tr};
 
@@ -14,6 +13,7 @@ pub(super) fn window_shortcuts(language: Language, is_mac: bool) -> Vec<Shortcut
         (tr!(language, "settings.keys.new_game"), "N"),
         (tr!(language, "settings.keys.new_tab"), "T"),
         (tr!(language, "settings.keys.open"), "O"),
+        (tr!(language, "settings.keys.paste"), "Shift+V"),
         (tr!(language, "settings.keys.save"), "S"),
         (tr!(language, "settings.keys.save_as"), "Shift+S"),
         (tr!(language, "settings.keys.close_tab"), "W"),
@@ -64,11 +64,11 @@ impl Workspace {
             }
             return;
         }
-        if self.chooser.is_some() {
+        if self.overlay.is_some() {
             if key == "escape" {
                 window.prevent_default();
                 cx.stop_propagation();
-                self.on_chooser_event(ChooserEvent::Cancel, cx);
+                self.close_overlay(cx);
             }
             return;
         }
@@ -166,6 +166,7 @@ impl Workspace {
                 self.reopen_closed_tab(cx);
             }
             "b" => self.toggle_sidebar(cx),
+            "v" => self.ask_for_pasted_game(cx),
             "left" | "right" if !self.tabs_shown() => {}
             "left" => self.nudge_active_tab(-1, cx),
             "right" => self.nudge_active_tab(1, cx),

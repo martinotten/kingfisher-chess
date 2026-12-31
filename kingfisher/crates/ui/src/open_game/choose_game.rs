@@ -115,11 +115,6 @@ impl GameChooserView {
         self.visible.len()
     }
 
-    /// Full path of the group heading under the pointer, if any.
-    pub fn hovered_path(&self) -> Option<&str> {
-        self.hovered.as_deref()
-    }
-
     /// Focuses the chooser list for keyboard use.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus_handle, cx);
@@ -373,6 +368,15 @@ mod tests {
             events.lock().expect("events").last(),
             Some(&ChooserEvent::Cancel)
         );
+    }
+
+    #[gpui::test]
+    async fn the_list_has_room_for_more_than_the_first_games(cx: &mut TestAppContext) {
+        let (_view, visual, _events) = open_chooser(cx);
+        draw(visual);
+        let list = visual.debug_bounds("chooser-list").expect("list");
+        assert_eq!(list.size.height, px(280.0));
+        assert!(visual.debug_bounds("chooser-row-3").is_some());
     }
 
     #[gpui::test]

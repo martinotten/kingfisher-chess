@@ -15,6 +15,7 @@ use kingfisher_app::explore_online::{ExplorerError, ExplorerHttp, ExplorerReques
 use kingfisher_app::install_engine::{
     ArchiveRequest, ArchiveSink, CatalogueRequest, EngineError, EngineHttp,
 };
+use kingfisher_app::paste_game::{LinkHttp, LinkRequest, PasteError};
 use kingfisher_app::probe_tablebase::{TablebaseError, TablebaseHttp, TablebaseRequest};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_network::allow_network::HttpClient;
@@ -22,6 +23,7 @@ use kingfisher_network::check_update::UpdateClient;
 use kingfisher_network::connect_account::{ConnectAccountClient, KeyringVault, LoopbackServer};
 use kingfisher_network::explore_online::ExplorerClient;
 use kingfisher_network::install_engine::EngineClient;
+use kingfisher_network::paste_game::LinkClient;
 use kingfisher_network::probe_tablebase::TablebaseClient;
 use tokio::runtime::Handle;
 
@@ -35,6 +37,8 @@ pub struct Servers {
     pub engines: Arc<dyn EngineHttp>,
     /// Tells what was played in a position.
     pub explorer: Arc<dyn ExplorerHttp>,
+    /// Knows single games by their link.
+    pub games: Arc<dyn LinkHttp>,
     /// Knows every endgame with few pieces.
     pub tablebase: Arc<dyn TablebaseHttp>,
 }
@@ -55,6 +59,7 @@ impl Servers {
             releases: Arc::new(UpdateClient::new(client.clone())),
             engines: Arc::new(EngineClient::new(client.clone())),
             explorer: Arc::new(ExplorerClient::new(client.clone())),
+            games: Arc::new(LinkClient::new(client.clone())),
             tablebase: Arc::new(TablebaseClient::new(client)),
         }
     }
@@ -70,6 +75,7 @@ impl Servers {
             releases: Arc::new(Unreachable),
             engines: Arc::new(Unreachable),
             explorer: Arc::new(Unreachable),
+            games: Arc::new(Unreachable),
             tablebase: Arc::new(Unreachable),
         }
     }
@@ -117,6 +123,12 @@ impl ExplorerHttp for Unreachable {
         _: ExplorerRequest,
         _: Cancel,
     ) -> BoxFuture<'static, Result<Vec<u8>, ExplorerError>> {
+        offline()
+    }
+}
+
+impl LinkHttp for Unreachable {
+    fn fetch(&self, _: LinkRequest, _: Cancel) -> BoxFuture<'static, Result<Vec<u8>, PasteError>> {
         offline()
     }
 }

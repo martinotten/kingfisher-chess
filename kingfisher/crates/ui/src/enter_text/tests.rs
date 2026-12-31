@@ -13,7 +13,7 @@ use super::read_positions::{
     vertical_offset,
 };
 use super::render_text_input::TextInputView;
-use crate::apply_theme::{ThemeSettings, apply_theme};
+use crate::apply_theme::{Theme, ThemeSettings, apply_theme};
 use crate::translate_text::Language;
 
 fn editor_with(text: &str) -> TextEditor {
@@ -1197,13 +1197,13 @@ async fn gpui_text_input_windows_linux_shortcuts_use_ctrl_for_words(cx: &mut Tes
 }
 
 #[gpui::test]
-async fn gpui_text_input_multiline_submits_on_shift_and_cmd_enter(cx: &mut TestAppContext) {
+async fn gpui_text_input_multiline_submits_on_shift_and_ctrl_enter(cx: &mut TestAppContext) {
     let (view, log, mut visual) = fixture(cx, true, |view| view);
     focus(&view, &mut visual);
     visual.simulate_input("line");
     visual.simulate_keystrokes("shift-enter");
     assert_eq!(visual.read(|cx| view.read(cx).text()), "line");
-    visual.simulate_keystrokes("cmd-enter");
+    visual.simulate_keystrokes("ctrl-enter");
     assert_eq!(visual.read(|cx| view.read(cx).text()), "line");
     assert_eq!(log.borrow().submits, vec!["line", "line"]);
     visual.simulate_keystrokes("enter");
@@ -1244,4 +1244,25 @@ async fn gpui_text_input_long_single_line_scrolls_to_keep_caret_visible(cx: &mut
     visual.simulate_keystrokes("end");
     draw_text(visual);
     assert!(visual.read(|cx| field.read(cx).scroll_x) > 0.0);
+}
+
+#[gpui::test]
+async fn an_empty_field_shows_that_it_has_the_keyboard(cx: &mut TestAppContext) {
+    let (view, _log, mut visual) = fixture(cx, false, |view| view);
+    let ring = Theme::default().palette.focus_ring;
+    let painted = |visual: &mut gpui::VisualTestContext| {
+        visual.update(|window, _| window.refresh());
+        visual.run_until_parked();
+        let scale = visual.update(|window, _| window.scale_factor());
+        let quads = visual.update(|window, _| window.painted_quads());
+        let ringed = quads.iter().any(|quad| quad.border_color == ring.into());
+        let caret = quads
+            .iter()
+            .any(|quad| quad.bounds.size.width.as_f32() == 1.0 * scale);
+        (ringed, caret)
+    };
+    visual.update(|window, cx| window.blur(cx));
+    assert_eq!(painted(&mut visual), (false, false));
+    focus(&view, &mut visual);
+    assert_eq!(painted(&mut visual), (true, true));
 }
