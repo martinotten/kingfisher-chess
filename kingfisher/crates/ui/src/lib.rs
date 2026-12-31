@@ -20,6 +20,7 @@ pub mod explore_online;
 pub mod explore_position;
 pub mod export_games;
 pub mod find_games;
+pub mod find_help;
 pub mod import_games;
 pub mod import_puzzles;
 pub mod insert_game;

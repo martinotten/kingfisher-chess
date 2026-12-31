@@ -24,6 +24,7 @@ mod explore_online;
 mod explore_position;
 mod export_games;
 mod find_games;
+mod find_help;
 mod import_games;
 mod insert_game;
 mod install_engine;

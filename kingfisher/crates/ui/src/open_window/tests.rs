@@ -10,6 +10,7 @@ mod change_keys;
 mod change_settings;
 mod close_activities;
 mod connect_account;
+mod find_help;
 mod insert_game;
 mod move_focus;
 mod name_tabs;

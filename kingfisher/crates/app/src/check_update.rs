@@ -124,6 +124,11 @@ impl Repository {
         }
     }
 
+    /// Returns the page of the repository in the browser.
+    pub fn home_page(&self) -> String {
+        format!("https://github.com/{}/{}", self.owner, self.name)
+    }
+
     /// Returns the GitHub releases API URL.
     pub fn releases_url(&self) -> String {
         format!(
@@ -134,7 +139,7 @@ impl Repository {
 
     /// Returns the base URL of release pages.
     pub fn release_base(&self) -> String {
-        format!("https://github.com/{}/{}/releases", self.owner, self.name)
+        format!("{}/releases", self.home_page())
     }
 }
 

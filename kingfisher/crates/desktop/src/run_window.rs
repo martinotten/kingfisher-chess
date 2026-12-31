@@ -2,6 +2,7 @@
 
 use gpui::QuitMode;
 use kingfisher_app::open_game::Launch;
+use kingfisher_files::record_panics::record_panics;
 use kingfisher_ui::open_window::open_window;
 
 use crate::build_window::build_services;
@@ -28,6 +29,7 @@ pub fn run_app() {
             std::process::exit(1);
         }
     };
+    record_panics(&data_dir, env!("CARGO_PKG_VERSION"));
     let services = build_services(data_dir, launches, runtime.handle().clone());
     let app = gpui_platform::application().with_quit_mode(QuitMode::LastWindowClosed);
     let reopened = queue.clone();

@@ -1,4 +1,4 @@
-//! PGN files and stored choices.
+//! PGN files, stored choices and other files of the program.
 
 pub mod browse_files;
 pub mod connect_account;
@@ -8,6 +8,7 @@ pub mod install_engine;
 pub mod open_game;
 pub mod play_engine;
 pub mod practice_openings;
+pub mod record_panics;
 pub mod remember_choice;
 pub mod restore_session;
 pub mod save_game;

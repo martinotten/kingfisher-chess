@@ -158,6 +158,7 @@ impl Workspace {
             auto_save: self.saving.auto_save_setting,
             network: self.services.engines.permission.enabled(),
             sound: self.settings.sound.settings(),
+            data_dir: &self.services.game.data_dir,
             version: self.services.updates.current,
             update: &self.update,
             window_commands: window_commands(language, cx.platform_info().is_mac()),
@@ -214,6 +215,7 @@ impl Workspace {
             SettingChange::Sound(change) => self.change_sound(change, cx),
             SettingChange::Keys(change) => self.change_keys(change, cx),
             SettingChange::Update(action) => self.on_update_action(action, cx),
+            SettingChange::Help(action) => self.on_help_action(action, cx),
         }
         self.sync_settings_page(cx);
         cx.refresh_windows();

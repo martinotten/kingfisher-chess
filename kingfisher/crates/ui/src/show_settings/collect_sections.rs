@@ -15,6 +15,7 @@ use crate::check_update::UpdateAction;
 use crate::describe_settings::Section;
 use crate::draw_board::{BoardChange, BoardDisplay};
 use crate::enter_move::{EntryChange, MoveEntry};
+use crate::find_help::HelpAction;
 use crate::play_sound::SoundChange;
 use crate::translate_text::{Language, LanguageSetting, tr};
 use crate::write_moves::PieceNames;
@@ -39,6 +40,8 @@ pub struct SettingValues<'a> {
     pub network: bool,
     /// Sound settings.
     pub sound: &'a SoundSettings,
+    /// The folder with everything the program keeps.
+    pub data_dir: &'a Path,
     /// The running version.
     pub version: &'a str,
     /// What is known about newer versions.
@@ -76,6 +79,8 @@ pub enum SettingChange {
     Keys(KeyChange),
     /// Newer versions.
     Update(UpdateAction),
+    /// Data and help.
+    Help(HelpAction),
 }
 
 /// Builds all sections from top to bottom.
@@ -193,10 +198,12 @@ fn keys(values: &SettingValues<'_>, cx: &App) -> Section<SettingChange> {
 
 fn about(values: &SettingValues<'_>, language: Language) -> Section<SettingChange> {
     let rows = crate::check_update::rows(values.version, values.update, language);
+    let help = crate::find_help::rows(values.data_dir, language);
     Section::new(
         "about",
         tr!(language, "settings.section.about"),
         tr!(language, "settings.section.about.description"),
     )
     .actions(rows, SettingChange::Update)
+    .actions(help, SettingChange::Help)
 }

@@ -11,7 +11,7 @@ use crate::apply_theme::{MODE_KEY, ResolvedTheme, Theme};
 use crate::draw_board::{BoardDisplay, Coordinates};
 use crate::translate_text::Language;
 
-async fn settings_page(
+pub(super) async fn settings_page(
     cx: &mut TestAppContext,
     harness: &Harness,
 ) -> (WindowHandle<Workspace>, VisualTestContext) {
@@ -28,7 +28,7 @@ fn show(visual: &mut VisualTestContext, harness: &Harness) {
     draw(visual);
 }
 
-fn click(visual: &mut VisualTestContext, harness: &Harness, id: &str) {
+pub(super) fn click(visual: &mut VisualTestContext, harness: &Harness, id: &str) {
     click_debug(visual, id);
     show(visual, harness);
 }

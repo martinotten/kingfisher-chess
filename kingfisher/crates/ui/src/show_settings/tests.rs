@@ -34,6 +34,7 @@ fn sections(sound: &SoundSettings, cx: &App) -> Vec<Section<SettingChange>> {
         auto_save: AutoSaveSetting { enabled: true },
         network: true,
         sound,
+        data_dir: Path::new("/home/me/data"),
         version: "0.1.0",
         update: &UpdateState::NotChecked,
         window_commands: vec![NEW_GAME],
