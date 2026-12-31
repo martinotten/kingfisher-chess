@@ -39,7 +39,7 @@ use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, ListAlignment,
     ListState, Pixels, Render, Stateful, Task, Window, div, prelude::*, px,
 };
-use kingfisher_app::play_engine::{ClockFace, PlayError, PlayScreen, PlaySnapshot};
+use kingfisher_app::play_engine::{ClockFace, GameState, PlayError, PlayScreen, PlaySnapshot};
 use shakmaty::Color;
 
 use self::build_commands::{
@@ -58,6 +58,11 @@ pub use self::build_commands::{
     command_key as play_command_key, command_name as play_command_name,
 };
 pub use self::connect_play::{PlayAccess, PlayAction, PlayEvent};
+
+/// The play command table without a tab, used by the shortcut overview.
+pub(crate) fn shortcut_commands(language: Language) -> Vec<PlayCommand> {
+    build_commands(None, language)
+}
 
 type PlayEventHandler = Rc<dyn Fn(PlayEvent, &mut App)>;
 
@@ -191,6 +196,7 @@ impl PlayEngineView {
 
     pub(super) fn install_snapshot(&mut self, next: &PlaySnapshot, cx: &mut Context<Self>) {
         let entering = self.is_new_game(next);
+        let sound_events = sound_events(self.snapshot.as_ref(), next);
         self.snapshot = Some(next.clone());
         match &next.screen {
             PlayScreen::Setup(setup) => self.install_setup(&setup.form, cx),
@@ -217,6 +223,9 @@ impl PlayEngineView {
                 self.sync_board(cx);
                 self.reschedule_clock(next.session, game, cx);
             }
+        }
+        for event in sound_events {
+            self.emit_event(event, cx);
         }
         cx.notify();
     }
@@ -332,6 +341,44 @@ impl PlayEngineView {
                 .render(cx),
             )
     }
+}
+
+fn game_of(snapshot: &PlaySnapshot) -> Option<&kingfisher_app::play_engine::GameSnapshot> {
+    match &snapshot.screen {
+        PlayScreen::Game(game) => Some(game),
+        PlayScreen::Setup(_) | PlayScreen::Starting => None,
+    }
+}
+
+fn sound_events(previous: Option<&PlaySnapshot>, next: &PlaySnapshot) -> Vec<PlayEvent> {
+    let mut events = Vec::new();
+    let Some(next_game) = game_of(next) else {
+        return events;
+    };
+    let Some(previous) = previous else {
+        return events;
+    };
+    let previous_game = game_of(previous);
+    if !matches!(previous.screen, PlayScreen::Game(_)) || previous.session != next.session {
+        events.push(PlayEvent::GameStarted);
+        return events;
+    }
+    let Some(previous_game) = previous_game else {
+        return events;
+    };
+    if previous_game.moves.len() < next_game.moves.len() {
+        for added in next_game.moves.iter().skip(previous_game.moves.len()) {
+            events.push(PlayEvent::MovePlayed {
+                san: added.san.clone(),
+            });
+        }
+    }
+    if matches!(next_game.state, GameState::Over(_))
+        && !matches!(previous_game.state, GameState::Over(_))
+    {
+        events.push(PlayEvent::GameEnded);
+    }
+    events
 }
 
 impl Focusable for PlayEngineView {

@@ -216,7 +216,7 @@ impl Workspace {
         );
     }
 
-    fn set_network_allowed(&mut self, allowed: bool, cx: &mut Context<Self>) {
+    pub(in crate::open_window) fn set_network_allowed(&mut self, allowed: bool, cx: &mut Context<Self>) {
         let permission = Arc::clone(&self.services.engines.permission);
         permission.set(allowed);
         let cleanup = if allowed {
@@ -228,6 +228,8 @@ impl Workspace {
             self.discard_engine_files(download, cx);
         }
         self.save_permission_in_order(allowed, cx);
+        crate::allow_network::apply_network_allowed(cx, allowed);
         self.sync_install_engine(cx);
+        self.refresh_settings(cx);
     }
 }

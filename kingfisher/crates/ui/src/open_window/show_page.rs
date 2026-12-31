@@ -12,6 +12,7 @@ fn page_title(page: Page, language: Language) -> &'static str {
         Page::Board => tr!(language, "page.board"),
         Page::Files => tr!(language, "page.files"),
         Page::Engines => tr!(language, "page.engines"),
+        Page::Settings => tr!(language, "page.settings"),
     }
 }
 
@@ -20,6 +21,7 @@ fn page_icon(page: Page) -> &'static str {
         Page::Board => "♜",
         Page::Files => "▤",
         Page::Engines => "⚙",
+        Page::Settings => "⚙",
     }
 }
 
@@ -28,6 +30,7 @@ fn page_key(page: Page) -> &'static str {
         Page::Board => "Shift+B",
         Page::Files => "Shift+F",
         Page::Engines => "Shift+E",
+        Page::Settings => ",",
     }
 }
 
@@ -52,6 +55,7 @@ fn page_debug_id(page: Page) -> &'static str {
         Page::Board => "sidebar-board",
         Page::Files => "sidebar-files",
         Page::Engines => "sidebar-engines",
+        Page::Settings => "sidebar-settings",
     }
 }
 
@@ -60,6 +64,7 @@ fn sidebar_slug(page: Page) -> &'static str {
         Page::Board => "board",
         Page::Files => "files",
         Page::Engines => "engines",
+        Page::Settings => "settings",
     }
 }
 
@@ -115,6 +120,9 @@ impl Workspace {
             }
             Page::Engines => {
                 self.sync_install_engine(cx);
+            }
+            Page::Settings => {
+                self.refresh_settings(cx);
             }
         }
         self.focus_active(cx);
@@ -206,6 +214,12 @@ impl Workspace {
             .border_color(theme.palette.border)
             .bg(theme.palette.background);
         for page in Page::ALL {
+            if page != Page::Settings {
+                bar = bar.child(self.sidebar_item(page, theme, cx));
+            }
+        }
+        bar = bar.child(gpui::div().flex_1());
+        if let Some(page) = Page::ALL.into_iter().find(|page| *page == Page::Settings) {
             bar = bar.child(self.sidebar_item(page, theme, cx));
         }
         bar

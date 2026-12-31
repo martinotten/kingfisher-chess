@@ -89,6 +89,7 @@ impl Workspace {
             "w" if !modifiers.shift => self.close_active_tab(cx),
             "q" if !modifiers.shift => self.begin_quit(cx),
             "t" if !modifiers.shift => self.new_tab(cx),
+            "," if !modifiers.shift => self.show_page(super::Page::Settings, cx),
             _ => return false,
         }
         true

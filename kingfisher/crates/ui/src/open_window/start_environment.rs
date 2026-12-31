@@ -16,6 +16,7 @@ use kingfisher_app::analyse_position::{
     AnalyseError, Analysis, AnalysisSnapshot, EngineConfig, PositionPath,
 };
 use kingfisher_app::open_game::{GameFileReader, OpenGameError};
+use kingfisher_app::play_sound::port::SoundPlayer;
 use kingfisher_app::remember_choice::ChoiceStore;
 use kingfisher_app::restore_session::SessionFilePort;
 use kingfisher_app::run_engine::{EngineBinary, EngineDescription, EngineError};
@@ -264,6 +265,12 @@ pub struct FilePorts {
     pub root: PathBuf,
 }
 
+/// Ports used by sound playback.
+pub struct SoundPorts {
+    /// Plays decided sounds off the UI thread.
+    pub player: Arc<dyn SoundPlayer>,
+}
+
 /// Ports and startup data shared by all routes.
 pub struct WorkspacePorts {
     /// Stores remembered choices.
@@ -290,6 +297,8 @@ pub struct Services {
     pub files: FilePorts,
     /// Shared workspace runtime and startup data.
     pub workspace: WorkspacePorts,
+    /// Sound playback port.
+    pub sound: SoundPorts,
 }
 
 impl Services {

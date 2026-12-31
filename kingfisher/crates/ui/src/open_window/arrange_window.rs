@@ -178,6 +178,7 @@ impl Workspace {
                     self.refresh_analysis_at_active(cx);
                 }
             }
+            EditGameEvent::MovePlayed { san } => self.play_move_sound(&san),
         }
     }
 
@@ -215,6 +216,8 @@ impl Workspace {
             self.browse_view.read(cx).focus_handle(cx)
         } else if self.pages.page() == super::Page::Engines {
             self.install_view.read(cx).focus_handle(cx)
+        } else if self.pages.page() == super::Page::Settings {
+            self.settings_view.read(cx).focus_handle(cx)
         } else if let Some((_, view)) = &self.active.view {
             view.read(cx).focus_handle(cx)
         } else {

@@ -17,9 +17,13 @@ pub use render_plural::translate_plural;
 pub use render_shortcut::{shortcut_modifier, shortcut_text};
 
 use gpui::{App, Global};
+use kingfisher_app::remember_choice::{Choice, ChoiceStore, StoreError};
 use serde::{Deserialize, Serialize};
 
 use read_catalog::lookup;
+
+/// Key of the stored language preference.
+pub const LANGUAGE_KEY: &str = "translate_text.language";
 
 /// The languages with complete catalogues.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +36,81 @@ pub enum Language {
 }
 
 impl Global for Language {}
+
+/// The language choice stored by the settings page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LanguageSetting {
+    /// Follow the operating system locale.
+    #[default]
+    System,
+    /// English.
+    English,
+    /// German.
+    German,
+}
+
+impl Global for LanguageSetting {}
+
+impl LanguageSetting {
+    /// All choices in display order.
+    pub const ALL: [Self; 3] = [Self::System, Self::English, Self::German];
+
+    /// Resolves the choice for a POSIX locale.
+    pub fn language(self, locale: &str) -> Language {
+        match self {
+            Self::System => Language::detect_from_locale(locale),
+            Self::English => Language::English,
+            Self::German => Language::German,
+        }
+    }
+
+    /// Stable identifier stored in settings.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::English => "en",
+            Self::German => "de",
+        }
+    }
+
+    /// Returns the choice for a stored identifier.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|setting| setting.id() == id)
+    }
+
+    /// Reads the stored language preference.
+    ///
+    /// The flag reports whether an invalid stored value was replaced.
+    pub fn load(store: &dyn ChoiceStore) -> (Self, bool) {
+        Choice::new(LANGUAGE_KEY, |_: &Self| true).read(store)
+    }
+
+    /// Stores the language preference.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`StoreError`] when the store refuses the write.
+    pub fn save(self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        Choice::new(LANGUAGE_KEY, |_: &Self| true).write(store, &self)
+    }
+
+    /// Whether the preference is present in `store`.
+    pub fn is_stored(store: &dyn ChoiceStore) -> bool {
+        store.read(LANGUAGE_KEY).is_some()
+    }
+
+    /// Installs both the preference and its resolved language globally.
+    pub fn apply(self, cx: &mut App) {
+        cx.set_global(self);
+        self.language(&system_locale()).apply(cx);
+    }
+
+    /// The installed preference, or system detection before one is installed.
+    pub fn current(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+}
 
 impl Default for Language {
     fn default() -> Self {
@@ -157,5 +236,99 @@ pub(crate) use tr;
 pub(crate) use tr_args;
 pub(crate) use tr_plural;
 
+impl LanguageSetting {
+    fn visible_id(self) -> &'static str {
+        self.id()
+    }
+}
+
+/// Builds the Language rows owned by the translation module.
+pub fn settings_section(cx: &App) -> crate::describe_settings::Section {
+    use crate::describe_settings::{Choice as OptionChoice, Control, Row, Section};
+
+    let language = Language::current(cx);
+    let selected = LanguageSetting::current(cx).visible_id().to_owned();
+    let options = vec![
+        OptionChoice::new("system", tr!(language, "settings.language.system")),
+        OptionChoice::new("en", tr!(language, "settings.language.english")),
+        OptionChoice::new("de", tr!(language, "settings.language.german")),
+    ];
+    Section::new(
+        "appearance",
+        tr!(language, "settings.section.appearance"),
+        tr!(language, "settings.section.appearance.description"),
+    )
+    .words(&[
+        "language", "english", "german", "deutsch", "englisch", "sprache", "locale",
+    ])
+    .row(
+        Row::new(
+            "language",
+            tr!(language, "settings.language"),
+            tr!(language, "settings.language.description"),
+            Control::Choices {
+                options,
+                selected: Some(selected),
+                action: "language.set",
+            },
+        )
+        .words(&["language", "english", "german", "deutsch", "englisch", "sprache"]),
+    )
+}
+
 #[cfg(test)]
 mod tests;
+
+
+#[cfg(test)]
+mod language_setting_tests {
+    use kingfisher_app::remember_choice::MemoryStore;
+
+    use super::*;
+
+    #[test]
+    fn language_setting_resolves_explicit_and_system_choices() {
+        assert_eq!(LanguageSetting::System.language("de_DE.UTF-8"), Language::German);
+        assert_eq!(LanguageSetting::System.language("en_US.UTF-8"), Language::English);
+        assert_eq!(LanguageSetting::English.language("de_DE.UTF-8"), Language::English);
+        assert_eq!(LanguageSetting::German.language("en_US.UTF-8"), Language::German);
+        assert_eq!(
+            LanguageSetting::ALL.map(LanguageSetting::id),
+            ["system", "en", "de"]
+        );
+        for choice in LanguageSetting::ALL {
+            assert_eq!(LanguageSetting::from_id(choice.id()), Some(choice));
+        }
+        assert_eq!(LanguageSetting::from_id("fr"), None);
+    }
+
+    #[test]
+    fn language_setting_round_trips_and_reports_invalid_values() {
+        let store = MemoryStore::new();
+        let (loaded, replaced) = LanguageSetting::load(&store);
+        assert!(!replaced);
+        assert_eq!(loaded, LanguageSetting::System);
+        assert!(!LanguageSetting::is_stored(&store));
+        LanguageSetting::German.save(&store).unwrap();
+        assert!(LanguageSetting::is_stored(&store));
+        let (loaded, replaced) = LanguageSetting::load(&store);
+        assert!(!replaced);
+        assert_eq!(loaded, LanguageSetting::German);
+        store.write(LANGUAGE_KEY, "\"fr\"").unwrap();
+        let (loaded, replaced) = LanguageSetting::load(&store);
+        assert!(replaced);
+        assert_eq!(loaded, LanguageSetting::System);
+    }
+
+    #[gpui::test]
+    fn applying_a_language_setting_updates_both_globals(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            LanguageSetting::German.apply(cx);
+            assert_eq!(Language::current(cx), Language::German);
+            assert_eq!(LanguageSetting::current(cx), LanguageSetting::German);
+            LanguageSetting::English.apply(cx);
+            assert_eq!(Language::current(cx), Language::English);
+            assert_eq!(LanguageSetting::current(cx), LanguageSetting::English);
+        });
+    }
+}

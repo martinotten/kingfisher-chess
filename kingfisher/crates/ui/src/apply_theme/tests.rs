@@ -9,6 +9,7 @@ use gpui::{
 use super::render_button::Button;
 use super::render_select::SelectOption;
 use super::*;
+use kingfisher_app::remember_choice::ChoiceStore;
 
 fn assert_contrast(fg: gpui::Rgba, bg: gpui::Rgba, minimum: f32, label: &str) {
     let ratio = contrast_ratio(fg, bg);
@@ -26,6 +27,7 @@ fn settings_validate_the_base_font_size() {
             mode: ThemeMode::Light,
             accent: Accent::Teal,
             base_font_size: MIN_FONT_SIZE,
+            board_colours: BoardColours::Walnut,
         })
     );
     assert!(ThemeSettings::try_new(ThemeMode::Dark, Accent::Blue, MAX_FONT_SIZE).is_ok());
@@ -174,6 +176,7 @@ fn theme_for(resolved: ResolvedTheme, accent: Accent) -> Theme {
             mode,
             accent,
             base_font_size: 14.0,
+            ..Default::default()
         },
         false,
     )
@@ -327,6 +330,7 @@ fn applying_a_theme_installs_the_global(cx: &mut TestAppContext) {
             mode: ThemeMode::Dark,
             accent: Accent::Violet,
             base_font_size: 18.0,
+            ..Default::default()
         };
         apply_theme(cx, settings, false);
         let current = Theme::current(cx);
@@ -1417,10 +1421,12 @@ fn theme_settings_serialise_with_defaults() {
         mode: ThemeMode::Dark,
         accent: Accent::Teal,
         base_font_size: 18.0,
+        board_colours: BoardColours::Blue,
     };
     let json = serde_json::to_string(&settings).expect("serialises");
     assert!(json.contains("dark"));
     assert!(json.contains("teal"));
+    assert!(json.contains("blue"));
     let decoded: ThemeSettings = serde_json::from_str(&json).expect("deserialises");
     assert_eq!(decoded, settings);
     let defaults: ThemeSettings = serde_json::from_str("{}").expect("defaults");
@@ -1571,4 +1577,106 @@ async fn dialog_body_scrolls_when_content_exceeds_the_window(cx: &mut TestAppCon
     let body = visual.debug_bounds("dialog-body").expect("body bounds");
     assert!(f32::from(body.size.height) < 1080.0);
     assert!(f32::from(body.size.height) > 100.0);
+}
+
+
+#[test]
+fn board_colour_schemes_keep_coordinates_readable_and_change_board() {
+    for resolved in [ResolvedTheme::Light, ResolvedTheme::Dark] {
+        let walnut = palette_with_board(resolved, Accent::Blue, BoardColours::Walnut);
+        for scheme in BoardColours::ALL {
+            assert_eq!(scheme.id().len(), scheme.id().trim().len());
+            let palette = palette_with_board(resolved, Accent::Blue, scheme);
+            assert_contrast(
+                palette.board_coordinate_on_light,
+                palette.board_light,
+                4.5,
+                "board coord light",
+            );
+            assert_contrast(
+                palette.board_coordinate_on_dark,
+                palette.board_dark,
+                4.5,
+                "board coord dark",
+            );
+            if scheme != BoardColours::Walnut {
+                assert_ne!(palette.board_light, walnut.board_light);
+                assert_ne!(palette.board_dark, walnut.board_dark);
+            }
+        }
+    }
+    let theme = Theme::from_settings(
+        ThemeSettings {
+            board_colours: BoardColours::Sage,
+            ..Default::default()
+        },
+        false,
+    );
+    assert_eq!(theme.board_colours, BoardColours::Sage);
+    assert_eq!(theme.palette.board_dark, gpui::rgb(0x79968C));
+}
+
+#[test]
+fn theme_settings_load_and_save_each_key_with_defaults_on_invalid_values() {
+    use kingfisher_app::remember_choice::{MemoryStore, StoreError};
+
+    let store = MemoryStore::new();
+    let (loaded, replaced) = ThemeSettings::load(&store);
+    assert!(!replaced);
+    assert_eq!(loaded, ThemeSettings::default());
+    assert!(!ThemeSettings::is_stored(&store));
+
+    let custom = ThemeSettings {
+        mode: ThemeMode::Dark,
+        accent: Accent::Teal,
+        base_font_size: 18.0,
+        board_colours: BoardColours::Blue,
+    };
+    custom.save(&store).unwrap();
+    assert!(ThemeSettings::is_stored(&store));
+    assert_eq!(store.read(MODE_KEY).as_deref(), Some("\"dark\""));
+    assert_eq!(store.read(ACCENT_KEY).as_deref(), Some("\"teal\""));
+    assert_eq!(store.read(FONT_SIZE_KEY).as_deref(), Some("18.0"));
+    assert_eq!(
+        store.read(BOARD_COLOURS_KEY).as_deref(),
+        Some("\"blue\"")
+    );
+    let (loaded, replaced) = ThemeSettings::load(&store);
+    assert!(!replaced);
+    assert_eq!(loaded, custom);
+    assert_eq!(ThemeSettings::load(&store).0, custom);
+
+    store.write(FONT_SIZE_KEY, "99.0").unwrap();
+    let (loaded, replaced) = ThemeSettings::load(&store);
+    assert!(replaced);
+    assert_eq!(loaded.base_font_size, DEFAULT_FONT_SIZE);
+    assert_eq!(loaded.mode, ThemeMode::Dark);
+    store.write(BOARD_COLOURS_KEY, "\"unknown\"").unwrap();
+    let (_, replaced) = ThemeSettings::load(&store);
+    assert!(replaced);
+    assert_eq!(
+        ThemeSettings::try_new(ThemeMode::Dark, Accent::Blue, 4.0)
+            .err()
+            .map(|error| error.to_string()),
+        Some("font size out of range".to_owned())
+    );
+
+    struct Failing;
+    impl kingfisher_app::remember_choice::ChoiceStore for Failing {
+        fn read(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn write(&self, _: &str, _: &str) -> Result<(), StoreError> {
+            Err(StoreError::ReadOnly)
+        }
+    }
+    assert!(matches!(
+        custom.save(&Failing),
+        Err(StoreError::ReadOnly)
+    ));
+    let invalid = ThemeSettings {
+        base_font_size: 99.0,
+        ..Default::default()
+    };
+    assert!(matches!(invalid.save(&store), Err(StoreError::Invalid)));
 }

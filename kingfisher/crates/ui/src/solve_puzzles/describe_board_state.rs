@@ -6,20 +6,26 @@ use shakmaty::{Chess, Color};
 use crate::draw_board::{Arrow, Circle, ShapeColor};
 use crate::enter_move::BoardState;
 
-pub(super) fn board_state(snapshot: &PuzzleSnapshot, side: f32) -> BoardState {
+pub(super) fn board_state(
+    snapshot: &PuzzleSnapshot,
+    side: f32,
+    coordinates: crate::draw_board::Coordinates,
+) -> BoardState {
     let Some(board) = snapshot.board.as_ref() else {
         let mut state = BoardState::new(&Chess::new());
         state.side = side;
+        state.coordinates = coordinates;
         state.read_only = true;
         return state;
     };
-    build_board_state(snapshot, board, side)
+    build_board_state(snapshot, board, side, coordinates)
 }
 
 fn build_board_state(
     snapshot: &PuzzleSnapshot,
     board: &PuzzleBoardSnapshot,
     side: f32,
+    coordinates: crate::draw_board::Coordinates,
 ) -> BoardState {
     let orientation = if board.solver == Color::White {
         crate::draw_board::Orientation::WhiteBottom
@@ -34,7 +40,7 @@ fn build_board_state(
         last_move: board.last_move,
         orientation,
         side,
-        coordinates: crate::draw_board::Coordinates::Inside,
+        coordinates,
         premove_allowed: false,
         circles,
         arrows,

@@ -33,6 +33,7 @@ use kingfisher_app::install_engine::{
 };
 use kingfisher_app::locate_game::FileStamp;
 use kingfisher_app::open_game::{FileBytes, GameFileReader, OpenGameError};
+use kingfisher_app::play_sound::port::{PlayRequest, SoundPlayer};
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore, StoreError};
 use kingfisher_app::restore_session::{
     FileMeta, QuarantineReason, RestoreSessionError, SessionFilePort,
@@ -51,8 +52,8 @@ use shakmaty::{Chess, Move, Position};
 
 use super::start_environment::{
     AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, NewPathPrompt,
-    OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs, StartAnalysis,
-    WorkspacePorts,
+    OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SoundPorts, SpawnJobs,
+    StartAnalysis, WorkspacePorts,
 };
 use super::{AnalysisControl, Workspace, open_window};
 use crate::apply_theme::{ThemeSettings, apply_theme};
@@ -1041,6 +1042,17 @@ impl Clock {
     }
 }
 
+#[derive(Default)]
+struct RecordingSound {
+    requests: Mutex<Vec<PlayRequest>>,
+}
+
+impl SoundPlayer for RecordingSound {
+    fn play(&self, request: PlayRequest) {
+        lock(&self.requests).push(request);
+    }
+}
+
 struct Harness {
     fs: Arc<MemoryFs>,
     jobs: Arc<QueueJobs>,
@@ -1051,6 +1063,7 @@ struct Harness {
     opener: Arc<FakeOpener>,
     downloads: Arc<FakeDownloads>,
     permission: Arc<NetworkPermission>,
+    sound: Arc<RecordingSound>,
     choices: Arc<MemoryStore>,
     clock: Clock,
     dir: PathBuf,
@@ -1078,6 +1091,7 @@ impl Harness {
             }),
             downloads: FakeDownloads::new(),
             permission: Arc::new(NetworkPermission::new(true)),
+            sound: Arc::new(RecordingSound::default()),
             choices: Arc::new(MemoryStore::new()),
             clock: Clock::new(),
             dir,
@@ -1104,6 +1118,7 @@ impl Harness {
             }),
             downloads: FakeDownloads::new(),
             permission: Arc::new(NetworkPermission::new(true)),
+            sound: Arc::new(RecordingSound::default()),
             choices: Arc::clone(&self.choices),
             clock: Clock::new(),
             dir: self.dir.clone(),
@@ -1147,6 +1162,9 @@ impl Harness {
                 clock: self.clock.closure(),
                 launch,
                 startup_problems: Vec::new(),
+            },
+            sound: SoundPorts {
+                player: Arc::clone(&self.sound) as Arc<dyn SoundPlayer>,
             },
         }
     }

@@ -96,6 +96,8 @@ impl Workspace {
         } = data;
         self.init_done = true;
         self.saving.auto_save_setting = auto_save;
+        crate::save_game::apply_auto_save_view(cx, auto_save);
+        self.refresh_settings(cx);
         self.recent.restore(recent, entries);
         self.install_flow.replace_engines(engines);
         self.pages.set_sidebar_visible(sidebar_visible);

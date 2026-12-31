@@ -4,11 +4,13 @@ mod arrange_state;
 mod press_keys;
 mod render;
 mod render_rows;
+mod settings_section;
 mod show_dialogs;
 #[cfg(test)]
 mod tests;
 
 pub use arrange_state::BrowseFilesEvent;
+pub use settings_section::{FilesRootView, apply_files_root, settings_section};
 pub(crate) use arrange_state::{FilesDialog, VisibleRow};
 
 use std::path::PathBuf;

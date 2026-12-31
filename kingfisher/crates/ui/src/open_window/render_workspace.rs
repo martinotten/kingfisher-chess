@@ -185,6 +185,12 @@ impl Workspace {
                     .child(self.install_view.clone())
                     .into_any_element();
             }
+            super::Page::Settings => {
+                return div()
+                    .size_full()
+                    .child(self.settings_view.clone())
+                    .into_any_element();
+            }
             super::Page::Board => {}
         }
         if let Some((_, view)) = &self.active.view {

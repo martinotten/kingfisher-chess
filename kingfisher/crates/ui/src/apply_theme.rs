@@ -16,9 +16,10 @@ mod render_progress_bar;
 mod render_select;
 mod render_tab_strip_item;
 mod render_toggle;
+mod store_settings;
 mod render_tooltip;
 
-pub use build_palette::{Palette, palette_for};
+pub use build_palette::{Palette, palette_for, palette_with_board};
 pub use compute_contrast::{contrast_ratio, relative_luminance};
 pub use render_button::{Button, ButtonKind, button, icon_button};
 pub use render_control::MIN_HIT_SIZE;
@@ -31,6 +32,9 @@ pub use render_progress_bar::progress_bar;
 pub use render_select::{Select, SelectOption};
 pub use render_tab_strip_item::{TabStripItem, tab_strip_item};
 pub use render_toggle::{Checkbox, checkbox};
+pub use store_settings::{
+    ACCENT_KEY, BOARD_COLOURS_KEY, FONT_SIZE_KEY, MODE_KEY, settings_section,
+};
 pub(crate) use render_tooltip::TextTooltip;
 pub use render_tooltip::Tooltip;
 
@@ -38,7 +42,7 @@ use gpui::{App, Global, StyleRefinement, Styled};
 use serde::{Deserialize, Serialize};
 
 /// The appearance mode chosen by the user.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeMode {
     /// Always light.
@@ -46,6 +50,7 @@ pub enum ThemeMode {
     /// Always dark.
     Dark,
     /// Follow the operating system preference.
+    #[default]
     System,
 }
 
@@ -59,15 +64,56 @@ pub enum ResolvedTheme {
 }
 
 /// The single accent colour available for interactive elements.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Accent {
     /// Blue accent.
+    #[default]
     Blue,
     /// Teal accent.
     Teal,
     /// Violet accent.
     Violet,
+}
+
+/// The board square colour scheme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardColours {
+    /// Neutral gray squares.
+    Gray,
+    /// Soft sage green squares.
+    Sage,
+    /// Warm walnut wooden squares.
+    #[default]
+    Walnut,
+    /// Calm blue squares.
+    Blue,
+}
+
+impl BoardColours {
+    /// All schemes in display order.
+    pub const ALL: [Self; 4] = [Self::Gray, Self::Sage, Self::Walnut, Self::Blue];
+
+    /// Stable identifier stored in settings.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Gray => "gray",
+            Self::Sage => "sage",
+            Self::Walnut => "walnut",
+            Self::Blue => "blue",
+        }
+    }
+
+    /// Colour pair for each scheme.
+    pub(crate) fn colors(self) -> (u32, u32) {
+        match self {
+            Self::Gray => (0xE9ECEF, 0x868E96),
+            Self::Sage => (0xEEEEDA, 0x79968C),
+            Self::Walnut => (0xF0D9B5, 0xB58863),
+            Self::Blue => (0xE1EAF2, 0x7192B1),
+        }
+    }
 }
 
 /// The valid range of the base font size in pixels.
@@ -95,6 +141,8 @@ pub struct ThemeSettings {
     pub accent: Accent,
     /// The base font size in pixels.
     pub base_font_size: f32,
+    /// The board square colour scheme.
+    pub board_colours: BoardColours,
 }
 
 impl Default for ThemeSettings {
@@ -103,6 +151,7 @@ impl Default for ThemeSettings {
             mode: ThemeMode::System,
             accent: Accent::Blue,
             base_font_size: DEFAULT_FONT_SIZE,
+            board_colours: BoardColours::Walnut,
         }
     }
 }
@@ -123,10 +172,12 @@ impl ThemeSettings {
                 mode,
                 accent,
                 base_font_size,
+                ..Self::default()
             });
         }
         Err(ThemeError::FontSizeOutOfRange)
     }
+
 }
 
 /// Spacing scale in pixels.
@@ -197,6 +248,8 @@ pub struct Theme {
     pub accent: Accent,
     /// The base font size in pixels.
     pub base_font_size: f32,
+    /// The board square colour scheme.
+    pub board_colours: BoardColours,
     /// Semantic colour tokens.
     pub palette: Palette,
     /// Spacing scale.
@@ -228,7 +281,12 @@ impl Theme {
             resolved,
             accent: settings.accent,
             base_font_size: settings.base_font_size,
-            palette: palette_for(resolved, settings.accent),
+            board_colours: settings.board_colours,
+            palette: build_palette::palette_with_board(
+                resolved,
+                settings.accent,
+                settings.board_colours,
+            ),
             spacing: Spacing {
                 xs: 4.0,
                 sm: 8.0,

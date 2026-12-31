@@ -1,5 +1,6 @@
 //! Pure board geometry: squares, points and arrow outlines without a window.
 
+use serde::{Deserialize, Serialize};
 use shakmaty::Square;
 
 /// Which side of the board is at the bottom of the screen.
@@ -22,11 +23,13 @@ impl Orientation {
 }
 
 /// Where file and rank labels are drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Coordinates {
     /// No coordinates.
     Off,
     /// Labels inside the edge squares.
+    #[default]
     Inside,
     /// Labels in a gutter around the board.
     Outside,

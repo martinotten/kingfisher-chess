@@ -16,6 +16,7 @@ use crate::browse_files::BrowseFilesEvent;
 use crate::install_engine::InstallEngineEvent;
 use crate::open_game::{StartEvent, StartPageView, StartRecent, StartState};
 use crate::save_game::DecisionDialogView;
+use crate::show_settings::ShowSettingsView;
 use crate::translate_text::{Language, tr};
 
 pub(super) fn defer_update(
@@ -61,6 +62,8 @@ fn defer_install_event(weak: WeakEntity<Workspace>, event: InstallEngineEvent, c
 impl Workspace {
     pub(super) fn new(cx: &mut Context<Self>, services: Services) -> Self {
         let focus_handle = cx.focus_handle();
+        let settings = super::settings::load_startup(cx, &services);
+        let settings_view = cx.new(ShowSettingsView::new);
         let start_page = cx.new(StartPageView::new);
         let tab_bar = cx.new(TabBarView::new);
         let decision_dialog = cx.new(DecisionDialogView::new);
@@ -83,6 +86,8 @@ impl Workspace {
             decision_dialog,
             browse_view,
             install_view,
+            settings_view,
+            settings,
             pages: kingfisher_app::arrange_tabs::Pages::new(),
             files,
             install_flow: kingfisher_app::install_engine::InstallEngineFlow::new(
@@ -102,6 +107,7 @@ impl Workspace {
             window_placement: None,
             _window_bounds_subscription: None,
             _window_activation_subscription: None,
+            _window_appearance_subscription: None,
             problems: std::collections::VecDeque::new(),
             timer_task: Task::ready(()),
         };
@@ -117,12 +123,14 @@ impl Workspace {
     ) {
         self.wire_views(cx);
         self.report_launch_messages(launch_errors, startup_problems, cx);
+        self.report_settings_startup(cx);
         self.sync_tabs(cx);
         self.sync_start_page(cx);
         self.start_restore(cx);
     }
 
     fn wire_views(&mut self, cx: &mut Context<Self>) {
+        self.wire_settings_view(cx);
         let weak = cx.weak_entity();
         self.start_page.update(cx, |view, cx| {
             let weak = weak.clone();
@@ -188,7 +196,12 @@ impl Workspace {
                 workspace.window_activation_changed(window, cx)
             }),
         );
+        self._window_appearance_subscription = Some(cx.observe_window_appearance(
+            window,
+            |workspace, window, cx| workspace.window_appearance_changed(window, cx),
+        ));
         let root = self.files.root().to_path_buf();
+        crate::browse_files::apply_files_root(cx, root.clone());
         self.browse_view
             .update(cx, |view, cx| view.set_root(root, cx));
     }
@@ -200,6 +213,21 @@ impl Workspace {
     ) {
         if window.is_window_active() && self.pages.page() == super::Page::Files {
             self.refresh_files(cx);
+        }
+    }
+
+    pub(super) fn window_appearance_changed(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.theme.mode == crate::apply_theme::ThemeMode::System {
+            let dark = matches!(
+                window.appearance(),
+                gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+            );
+            crate::apply_theme::apply_theme(cx, self.settings.theme, dark);
+            cx.notify();
         }
     }
 

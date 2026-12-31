@@ -9,11 +9,13 @@ pub enum Page {
     Files,
     /// The Engines page.
     Engines,
+    /// The Settings page.
+    Settings,
 }
 
 impl Page {
     /// All places shown in the left bar in display order.
-    pub const ALL: [Self; 3] = [Self::Board, Self::Files, Self::Engines];
+    pub const ALL: [Self; 4] = [Self::Board, Self::Files, Self::Engines, Self::Settings];
 }
 
 /// Which page is shown and whether the left bar is visible.
@@ -79,7 +81,15 @@ mod tests {
         assert!(!pages.show(Page::Board));
         assert!(pages.show(Page::Files));
         assert_eq!(pages.page(), Page::Files);
-        assert_eq!(Page::ALL, [Page::Board, Page::Files, Page::Engines]);
+        assert_eq!(
+            Page::ALL,
+            [
+                Page::Board,
+                Page::Files,
+                Page::Engines,
+                Page::Settings
+            ]
+        );
         pages.toggle_sidebar();
         assert!(!pages.sidebar_visible());
         pages.set_sidebar_visible(true);

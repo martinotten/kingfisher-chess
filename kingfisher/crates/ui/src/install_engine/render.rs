@@ -311,6 +311,7 @@ mod tests {
                     mode,
                     accent: Accent::Blue,
                     base_font_size: 14.0,
+                    ..Default::default()
                 },
                 false,
             );

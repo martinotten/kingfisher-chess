@@ -41,6 +41,41 @@ pub struct InstallEngineView {
     handler: Option<EventHandler>,
 }
 
+/// The engine page command table without a view, used by the shortcut overview.
+pub(crate) fn shortcut_commands(language: Language, loaded: bool) -> Vec<InstallEngineCommand> {
+    let load_name = if loaded {
+        tr!(language, "engines.catalogue.reload")
+    } else {
+        tr!(language, "engines.catalogue.load")
+    };
+    vec![
+        InstallEngineCommand {
+            id: InstallEngineCommandId::AddFromFile,
+            name: tr!(language, "engines.add"),
+            key: "",
+            enabled: true,
+        },
+        InstallEngineCommand {
+            id: InstallEngineCommandId::Refresh,
+            name: tr!(language, "engines.refresh"),
+            key: "",
+            enabled: true,
+        },
+        InstallEngineCommand {
+            id: InstallEngineCommandId::LoadCatalogue,
+            name: load_name,
+            key: "",
+            enabled: true,
+        },
+        InstallEngineCommand {
+            id: InstallEngineCommandId::CancelDownload,
+            name: tr!(language, "engines.download.cancel"),
+            key: "",
+            enabled: true,
+        },
+    ]
+}
+
 impl InstallEngineView {
     /// Creates an empty Engines page.
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -110,41 +145,21 @@ impl InstallEngineView {
 
     /// Commands of the Engines page with names, keys and enabled state.
     pub fn commands(&self, language: Language) -> Vec<InstallEngineCommand> {
-        let load_name = if self.state.catalogue.loaded {
-            tr!(language, "engines.catalogue.reload")
-        } else {
-            tr!(language, "engines.catalogue.load")
-        };
-        vec![
-            InstallEngineCommand {
-                id: InstallEngineCommandId::AddFromFile,
-                name: tr!(language, "engines.add"),
-                key: "",
-                enabled: true,
-            },
-            InstallEngineCommand {
-                id: InstallEngineCommandId::Refresh,
-                name: tr!(language, "engines.refresh"),
-                key: "",
-                enabled: true,
-            },
-            InstallEngineCommand {
-                id: InstallEngineCommandId::LoadCatalogue,
-                name: load_name,
-                key: "",
-                enabled: self.state.network_allowed && !self.state.catalogue.loading,
-            },
-            InstallEngineCommand {
-                id: InstallEngineCommandId::CancelDownload,
-                name: tr!(language, "engines.download.cancel"),
-                key: "",
-                enabled: self
+        let mut commands = shortcut_commands(language, self.state.catalogue.loaded);
+        for command in &mut commands {
+            command.enabled = match command.id {
+                InstallEngineCommandId::AddFromFile | InstallEngineCommandId::Refresh => true,
+                InstallEngineCommandId::LoadCatalogue => {
+                    self.state.network_allowed && !self.state.catalogue.loading
+                }
+                InstallEngineCommandId::CancelDownload => self
                     .state
                     .download
                     .as_ref()
                     .is_some_and(|download| download.active),
-            },
-        ]
+            };
+        }
+        commands
     }
 
     fn sync_selection(&mut self, cx: &mut Context<Self>) {

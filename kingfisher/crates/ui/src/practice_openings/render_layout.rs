@@ -8,7 +8,7 @@ use kingfisher_app::practice_openings::{Hint, PracticeScreen};
 use shakmaty::Color;
 
 use super::{BoardState, EnterMoveView, PracticeOpeningsView};
-use crate::draw_board::{Circle, Coordinates, Orientation, ShapeColor};
+use crate::draw_board::{BoardDisplay, Circle, Orientation, ShapeColor};
 
 const STACK_BREAKPOINT: f32 = 700.0;
 const PANEL_MIN_WIDTH: f32 = 280.0;
@@ -38,7 +38,7 @@ impl PracticeOpeningsView {
             last_move,
             orientation,
             side: self.board_side,
-            coordinates: Coordinates::Outside,
+            coordinates: BoardDisplay::current(cx).coordinates,
             premove_allowed: false,
             circles,
             arrows: Vec::new(),

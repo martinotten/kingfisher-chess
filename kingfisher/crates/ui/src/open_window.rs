@@ -20,6 +20,7 @@ mod restore_session;
 mod save_auto;
 mod save_ordered;
 mod save_tab;
+mod settings;
 mod show_page;
 mod start_environment;
 mod start_workspace;
@@ -32,6 +33,7 @@ use std::path::PathBuf;
 use crate::browse_files::BrowseFilesView;
 use crate::install_engine::{InstallEngineEvent, InstallEngineState, InstallEngineView};
 use crate::report_problem::Problem;
+use crate::show_settings::ShowSettingsView;
 use crate::save_game::DecisionDialogView;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Render,
@@ -48,12 +50,12 @@ use kingfisher_app::save_game::SaveRequest;
 
 use self::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
 use self::save_ordered::OrderedSaves;
+use self::settings::SettingsState;
 pub use self::start_environment::{
     AnalysisControl, AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
-    NewPathPrompt, OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs,
-    StartAnalysis, StartupProblem, WorkspacePorts,
+    NewPathPrompt, OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SoundPorts,
+    SpawnJobs, StartAnalysis, StartupProblem, WorkspacePorts,
 };
-use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::arrange_tabs::TabBarView;
 use crate::open_game::{GameChooserView, StartPageView};
 
@@ -129,6 +131,8 @@ pub struct Workspace {
     decision_dialog: Entity<DecisionDialogView>,
     browse_view: Entity<BrowseFilesView>,
     install_view: Entity<InstallEngineView>,
+    settings_view: Entity<ShowSettingsView>,
+    settings: SettingsState,
     pages: Pages,
     files: FilesSession,
     install_flow: InstallEngineFlow,
@@ -146,6 +150,7 @@ pub struct Workspace {
     window_placement: Option<WindowPlacement>,
     _window_bounds_subscription: Option<Subscription>,
     _window_activation_subscription: Option<Subscription>,
+    _window_appearance_subscription: Option<Subscription>,
     problems: VecDeque<Problem>,
     timer_task: Task<()>,
 }
@@ -226,7 +231,7 @@ pub async fn open_window(
 ) -> Result<WindowHandle<Workspace>, OpenWindowError> {
     let remembered = kingfisher_app::remember_window::load(services.workspace.choices.as_ref()).0;
     let (bounds, maximized) = cx.update(|cx| {
-        apply_theme(cx, ThemeSettings::default(), false);
+        settings::apply_stored_startup(cx, &services);
         let fallback = Bounds::centered(None, size(px(DEFAULT_WIDTH), px(DEFAULT_HEIGHT)), cx);
         let screens = resolve_window::screens(cx);
         resolve_window::resolve(remembered, &screens, fallback)

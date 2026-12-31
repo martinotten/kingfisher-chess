@@ -8,12 +8,21 @@ use kingfisher_app::play_engine::{PlayError, PlaySnapshot};
 pub use kingfisher_app::play_engine::PlayAction;
 
 /// Events the play view reports to its owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlayEvent {
     /// Open the finished game for analysis.
     OpenAnalysis,
     /// The user asked to install an engine.
     InstallEngine,
+    /// A move appeared in the move list.
+    MovePlayed {
+        /// Standard algebraic notation of the move.
+        san: String,
+    },
+    /// A new game started.
+    GameStarted,
+    /// A game reached its result.
+    GameEnded,
 }
 
 type PlayReader = Rc<dyn Fn(&App) -> Option<PlaySnapshot>>;

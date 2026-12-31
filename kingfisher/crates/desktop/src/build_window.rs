@@ -23,7 +23,7 @@ use kingfisher_network::allow_network::HttpClient;
 use kingfisher_network::install_engine::EngineClient;
 use kingfisher_ui::open_window::{
     AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, Services,
-    StartupProblem, WorkspacePorts,
+    SoundPorts, StartupProblem, WorkspacePorts,
 };
 use tokio::runtime::Handle;
 
@@ -61,6 +61,7 @@ fn build_services_with_downloads(
     let (permission, _) = NetworkPermission::load(choices.as_ref());
     let permission = Arc::new(permission);
     let launcher: Arc<dyn EngineLauncher> = Arc::new(UciEngineLauncher::new());
+    let sound = Arc::new(kingfisher_sound::play_sound::SoundOutput::new());
     let start = Instant::now();
     let default_root = data_dir.join("games");
     let (file_root, shelf) = open_files_root(&default_root, choices.as_ref(), &mut problems);
@@ -99,6 +100,7 @@ fn build_services_with_downloads(
             launch,
             startup_problems: problems,
         },
+        sound: SoundPorts { player: sound },
     }
 }
 

@@ -2,7 +2,7 @@
 
 use gpui::{Rgba, rgb};
 
-use super::{Accent, ResolvedTheme};
+use super::{Accent, BoardColours, ResolvedTheme};
 
 /// Semantic colours. Views must use one of these instead of literal colours.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,7 +87,8 @@ fn accent_colours(resolved: ResolvedTheme, accent: Accent) -> (u32, u32, Rgba) {
     (base, hover, rgb(foreground))
 }
 
-fn dark_palette(accent: Accent) -> Palette {
+fn dark_palette(accent: Accent, board: BoardColours) -> Palette {
+    let (board_light, board_dark) = board.colors();
     let (base, hover, foreground) = accent_colours(ResolvedTheme::Dark, accent);
     Palette {
         background: rgb(0x141517),
@@ -110,8 +111,8 @@ fn dark_palette(accent: Accent) -> Palette {
         selection: rgb(0x2B5F9E),
         selection_text: rgb(0xFFFFFF),
         focus_ring: rgb(0x74C0FC),
-        board_light: rgb(0xF0D9B5),
-        board_dark: rgb(0xB58863),
+        board_light: rgb(board_light),
+        board_dark: rgb(board_dark),
         board_coordinate_on_light: rgb(0x1A1D21),
         board_coordinate_on_dark: rgb(0x1F1408),
         board_last_move: rgb(0xF7E36B).opacity(0.55),
@@ -126,7 +127,8 @@ fn dark_palette(accent: Accent) -> Palette {
     }
 }
 
-fn light_palette(accent: Accent) -> Palette {
+fn light_palette(accent: Accent, board: BoardColours) -> Palette {
+    let (board_light, board_dark) = board.colors();
     let (base, hover, foreground) = accent_colours(ResolvedTheme::Light, accent);
     Palette {
         background: rgb(0xFFFFFF),
@@ -149,8 +151,8 @@ fn light_palette(accent: Accent) -> Palette {
         selection: rgb(0x1971C2),
         selection_text: rgb(0xFFFFFF),
         focus_ring: rgb(0x1971C2),
-        board_light: rgb(0xF0D9B5),
-        board_dark: rgb(0xB58863),
+        board_light: rgb(board_light),
+        board_dark: rgb(board_dark),
         board_coordinate_on_light: rgb(0x1A1D21),
         board_coordinate_on_dark: rgb(0x1F1408),
         board_last_move: rgb(0xF7E36B).opacity(0.55),
@@ -165,10 +167,19 @@ fn light_palette(accent: Accent) -> Palette {
     }
 }
 
-/// Returns the palette for an appearance and accent choice.
-pub fn palette_for(resolved: ResolvedTheme, accent: Accent) -> Palette {
+/// Returns the palette for an appearance, accent and board colour scheme.
+pub fn palette_with_board(
+    resolved: ResolvedTheme,
+    accent: Accent,
+    board: BoardColours,
+) -> Palette {
     match resolved {
-        ResolvedTheme::Light => light_palette(accent),
-        ResolvedTheme::Dark => dark_palette(accent),
+        ResolvedTheme::Light => light_palette(accent, board),
+        ResolvedTheme::Dark => dark_palette(accent, board),
     }
+}
+
+/// Returns the palette for an appearance and accent choice with the default board.
+pub fn palette_for(resolved: ResolvedTheme, accent: Accent) -> Palette {
+    palette_with_board(resolved, accent, BoardColours::default())
 }

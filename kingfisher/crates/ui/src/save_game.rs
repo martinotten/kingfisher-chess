@@ -9,9 +9,13 @@ use gpui::{
 };
 
 mod choose_dialog;
+mod settings_section;
 
 pub use choose_dialog::{
     DialogChoice, DialogSpec, close_tab_spec, quit_spec, save_error_spec, session_write_failed_spec,
+};
+pub use settings_section::{
+    AutoSaveView, apply_auto_save_view, current_auto_save, settings_section,
 };
 
 type ChoiceHandler = Rc<dyn Fn(&'static str, &mut App)>;

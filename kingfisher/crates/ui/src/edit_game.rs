@@ -6,6 +6,7 @@ mod build_commands;
 mod build_notation_rows;
 mod capture_game;
 mod enter_comment;
+mod events;
 mod press_keys;
 mod render_board_panel;
 mod render_context_menu;
@@ -39,18 +40,15 @@ use crate::enter_move::{BoardState, EnterMoveView};
 use crate::translate_text::{Language, tr};
 
 pub use self::build_commands::{Command, CommandId, GLYPH_COMMANDS, command_key, command_name};
+
+/// The editor command table without a tab, used by the shortcut overview.
+pub(crate) fn shortcut_commands(language: Language, cx: &App) -> Vec<Command> {
+    build_commands::build_commands(None, language, cx.platform_info().is_mac())
+}
 pub use self::capture_game::{GameAccess, GameSnapshot};
+pub use self::events::EditGameEvent;
 pub(crate) use self::render_board_panel::board_orientation;
 pub use self::render_panels::GamePanel;
-
-/// Events the game view reports to its owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EditGameEvent {
-    /// The selected node or its position changed.
-    PositionChanged,
-    /// The game content changed.
-    ContentChanged,
-}
 
 #[derive(Clone, Copy)]
 struct ContextMenu {
@@ -227,6 +225,7 @@ impl EditGameView {
         let selected_changed = previous.is_none_or(|old| old.selected != next.selected);
         let position_changed =
             selected_changed || previous.is_none_or(|old| old.position() != next.position());
+        let played_event = previous.and_then(|old| events::played_event(old, &next));
         let keep = previous
             .filter(|old| old.selected == next.selected)
             .and_then(|old| self.visible_selected_offset(old.selected));
@@ -252,6 +251,9 @@ impl EditGameView {
         }
         if position_changed {
             self.emit_event(EditGameEvent::PositionChanged, cx);
+        }
+        if let Some(event) = played_event {
+            self.emit_event(event, cx);
         }
     }
 
@@ -324,6 +326,12 @@ impl EditGameView {
         cx.notify();
     }
 
+    /// Re-applies board display preferences to the current snapshot.
+    pub(crate) fn board_display_changed(&mut self, cx: &mut Context<Self>) {
+        self.sync_board(cx);
+        cx.notify();
+    }
+
     fn sync_board(&mut self, cx: &mut Context<Self>) {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
@@ -338,7 +346,7 @@ impl EditGameView {
             last_move: snapshot.last_move(),
             orientation: board_orientation(snapshot.orientation),
             side: self.board_side,
-            coordinates: crate::draw_board::Coordinates::Inside,
+            coordinates: crate::draw_board::BoardDisplay::current(cx).coordinates,
             premove_allowed: false,
             circles,
             arrows,

@@ -32,6 +32,11 @@ use kingfisher_domain::game_tree::NodeId;
 use kingfisher_domain::rate_moves::MoveQuality;
 
 use self::build_commands::command_key;
+
+/// The review command table without a tab, used by the shortcut overview.
+pub(crate) fn shortcut_commands(language: Language) -> Vec<Command> {
+    build_commands::build_commands(None, false, false, language)
+}
 use self::read_limit::{LimitKind, defer_limit_update, limit_text, parse_limit};
 use self::read_report::{ReportKey, report_key};
 

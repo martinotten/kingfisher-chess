@@ -39,6 +39,11 @@ use crate::enter_text::TextInputView;
 use crate::translate_text::{Language, tr};
 
 pub use self::build_commands::{Command, CommandId, command_key, command_name};
+
+/// The puzzle command table without a tab, used by the shortcut overview.
+pub(crate) fn shortcut_commands(language: Language, cx: &App) -> Vec<Command> {
+    build_commands::build_commands(None, language, cx)
+}
 pub use self::connect_puzzles::{PuzzleAccess, PuzzleUpdate, SolvePuzzlesEvent};
 pub use self::schedule_timers::OPPONENT_ANIMATION_MS;
 
@@ -164,12 +169,16 @@ impl SolvePuzzlesView {
     }
 
     pub(super) fn install_snapshot(&mut self, next: Arc<PuzzleSnapshot>, cx: &mut Context<Self>) {
+        let events = connect_puzzles::sound_events(self.snapshot.as_deref(), &next);
         self.snapshot = Some(Arc::clone(&next));
         self.clock
             .update(cx, |clock, cx| clock.set_snapshot(Some(next), cx));
         self.sync_filter_fields(cx);
         self.sync_board(cx);
         self.schedule_next_timer(cx);
+        for event in events {
+            self.emit_event(event, cx);
+        }
         cx.notify();
     }
 
@@ -236,7 +245,11 @@ impl SolvePuzzlesView {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
-        let state = describe_board_state::board_state(snapshot, self.board_side);
+        let state = describe_board_state::board_state(
+            snapshot,
+            self.board_side,
+            crate::draw_board::BoardDisplay::current(cx).coordinates,
+        );
         self.board
             .update(cx, |board, cx| board.set_state(state, cx));
     }
