@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use shakmaty::Position;
 
 use super::describe_filter::PuzzleFilter;
+use super::describe_progress::{PuzzleProgress, PuzzleResultRecord};
 use super::describe_puzzle::{Puzzle, PuzzleId};
 use super::describe_session::{
     Attempt, EndReason, HintStep, PlayedMove, PuzzleOutcome, PuzzleSession, PuzzleState,
@@ -27,6 +28,10 @@ struct StoredSession {
     filter: PuzzleFilter,
     results: BTreeMap<PuzzleId, PuzzleOutcome>,
     state: StoredState,
+    #[serde(default, skip_serializing_if = "PuzzleProgress::is_empty")]
+    progress: PuzzleProgress,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    history: Vec<PuzzleResultRecord>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -128,6 +133,8 @@ fn to_stored(session: &PuzzleSession) -> StoredSession {
         filter: session.filter.clone(),
         results: session.results.clone(),
         state,
+        progress: session.progress,
+        history: session.history.clone(),
     }
 }
 
@@ -170,6 +177,8 @@ fn from_stored(stored: StoredSession) -> Option<PuzzleSession> {
         cursor: stored.cursor,
         results: stored.results,
         excluded,
+        progress: stored.progress,
+        history: stored.history,
     })
 }
 

@@ -1,5 +1,7 @@
 //! Hints, revealing the solution and replaying the current puzzle.
 
+use std::time::Duration;
+
 use shakmaty::Position;
 
 use super::describe_session::{
@@ -13,7 +15,10 @@ use super::error::SolvePuzzlesError;
 /// # Errors
 ///
 /// Returns [`SolvePuzzlesError::NotWaiting`] when the puzzle is not waiting.
-pub(super) fn use_hint(session: &mut PuzzleSession) -> Result<HintStep, SolvePuzzlesError> {
+pub(super) fn use_hint(
+    session: &mut PuzzleSession,
+    elapsed: Duration,
+) -> Result<HintStep, SolvePuzzlesError> {
     let PuzzleState::Waiting(attempt) = &session.state else {
         return Err(SolvePuzzlesError::NotWaiting);
     };
@@ -32,7 +37,7 @@ pub(super) fn use_hint(session: &mut PuzzleSession) -> Result<HintStep, SolvePuz
         }
         HintStep::Target | HintStep::Solution => {
             let revealed = reveal_attempt(next)?;
-            session.record(revealed.puzzle.id.clone(), PuzzleOutcome::Failed);
+            session.record_result(revealed.puzzle.clone(), PuzzleOutcome::Failed, elapsed);
             session.state = PuzzleState::Failed(revealed);
             Ok(HintStep::Solution)
         }
@@ -45,11 +50,14 @@ pub(super) fn use_hint(session: &mut PuzzleSession) -> Result<HintStep, SolvePuz
 ///
 /// Returns [`SolvePuzzlesError::NotWaiting`] when there is no open attempt to
 /// reveal; a solved or ended puzzle keeps its state.
-pub(super) fn reveal_solution(session: &mut PuzzleSession) -> Result<(), SolvePuzzlesError> {
+pub(super) fn reveal_solution(
+    session: &mut PuzzleSession,
+    elapsed: Duration,
+) -> Result<(), SolvePuzzlesError> {
     match &session.state {
         PuzzleState::Waiting(attempt) => {
             let revealed = reveal_attempt(attempt.clone())?;
-            session.record(revealed.puzzle.id.clone(), PuzzleOutcome::Failed);
+            session.record_result(revealed.puzzle.clone(), PuzzleOutcome::Failed, elapsed);
             session.state = PuzzleState::Failed(revealed);
             Ok(())
         }

@@ -12,7 +12,7 @@ pub(super) fn error_problem(language: Language, error: &ImportGamesError) -> Pro
             tr!(language, "import.action.choose_sources"),
         ),
         ImportGamesError::InvalidTarget => Problem::new(
-            tr!(language, "import.error.invalid_target"),
+            tr!(language, "manage.import.error.invalid_target"),
             tr!(language, "import.action.check_path"),
         ),
         ImportGamesError::SourceNotFound(_) => Problem::new(
@@ -20,7 +20,7 @@ pub(super) fn error_problem(language: Language, error: &ImportGamesError) -> Pro
             tr!(language, "import.action.check_sources"),
         ),
         ImportGamesError::SourceUnreadable(_) => Problem::new(
-            tr!(language, "import.error.source_unreadable"),
+            tr!(language, "manage.import.error.source_unreadable"),
             tr!(language, "import.action.check_sources"),
         ),
         ImportGamesError::DamagedSource(_) => Problem::new(
