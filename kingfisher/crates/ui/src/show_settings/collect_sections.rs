@@ -3,12 +3,14 @@
 use std::path::Path;
 
 use gpui::App;
+use kingfisher_app::check_update::UpdateState;
 use kingfisher_app::play_sound::SoundSettings;
 use kingfisher_app::save_game::AutoSaveSetting;
 
 use super::list_shortcuts::{Shortcut, shortcut_rows};
 use crate::apply_theme::{ThemeChange, ThemeSettings};
 use crate::browse_files::FolderChange;
+use crate::check_update::UpdateAction;
 use crate::describe_settings::Section;
 use crate::draw_board::{BoardChange, BoardDisplay};
 use crate::play_sound::SoundChange;
@@ -30,6 +32,10 @@ pub struct SettingValues<'a> {
     pub network: bool,
     /// Sound settings.
     pub sound: &'a SoundSettings,
+    /// The running version.
+    pub version: &'a str,
+    /// What is known about newer versions.
+    pub update: &'a UpdateState,
     /// Keys of the window itself.
     pub window_keys: Vec<Shortcut>,
 }
@@ -51,6 +57,8 @@ pub enum SettingChange {
     Network(bool),
     /// Sound settings.
     Sound(SoundChange),
+    /// Newer versions.
+    Update(UpdateAction),
 }
 
 /// Builds all sections from top to bottom.
@@ -69,6 +77,7 @@ pub fn collect_sections(values: &SettingValues<'_>, cx: &App) -> Vec<Section<Set
         network(values, language),
         sound(values, language),
         keys,
+        about(values, language),
     ]
 }
 
@@ -145,4 +154,14 @@ fn sound(values: &SettingValues<'_>, language: Language) -> Section<SettingChang
         SoundChange::Reset,
         SettingChange::Sound,
     )
+}
+
+fn about(values: &SettingValues<'_>, language: Language) -> Section<SettingChange> {
+    let rows = crate::check_update::rows(values.version, values.update, language);
+    Section::new(
+        "about",
+        tr!(language, "settings.section.about"),
+        tr!(language, "settings.section.about.description"),
+    )
+    .actions(rows, SettingChange::Update)
 }

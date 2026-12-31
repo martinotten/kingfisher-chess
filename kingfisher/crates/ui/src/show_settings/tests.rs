@@ -3,6 +3,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use kingfisher_app::check_update::UpdateState;
 use kingfisher_app::play_sound::{SoundSettings, Volume};
 use kingfisher_app::save_game::AutoSaveSetting;
 
@@ -29,12 +30,19 @@ fn sections(sound: &SoundSettings, cx: &App) -> Vec<Section<SettingChange>> {
         auto_save: AutoSaveSetting { enabled: true },
         network: true,
         sound,
+        version: "0.1.0",
+        update: &UpdateState::NotChecked,
         window_keys: vec![Shortcut {
             name: "New game",
             key: "Ctrl+N".to_owned(),
         }],
     };
     collect_sections(&values, cx)
+}
+
+fn section<'a>(sections: &'a [Section<SettingChange>], id: &str) -> &'a Section<SettingChange> {
+    let found = sections.iter().find(|section| section.id == id);
+    found.expect("section")
 }
 
 fn open_page(cx: &mut TestAppContext, sound: &SoundSettings) -> Page {
@@ -205,8 +213,7 @@ fn the_key_list_names_only_commands_with_a_key(cx: &mut TestAppContext) {
     cx.update(|cx| {
         Language::English.apply(cx);
         let sections = sections(&SoundSettings::default(), cx);
-        let keys = sections.last().expect("keys");
-        assert_eq!(keys.id, "keys");
+        let keys = section(&sections, "keys");
         assert_eq!(keys.rows[0].title, "New game");
         for row in &keys.rows {
             assert!(
@@ -225,7 +232,7 @@ fn the_key_list_covers_reports_and_opening_practice(cx: &mut TestAppContext) {
     cx.update(|cx| {
         Language::English.apply(cx);
         let sections = sections(&SoundSettings::default(), cx);
-        let keys = sections.last().expect("keys");
+        let keys = section(&sections, "keys");
         let shown = |area: &str| {
             let rows = keys.rows.iter().filter(|row| row.id.contains(area));
             rows.map(|row| row.title).collect::<Vec<_>>()

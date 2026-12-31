@@ -1858,11 +1858,16 @@ async fn an_update_without_a_new_position_keeps_a_half_entered_move(cx: &mut Tes
     }];
     for change in changes {
         fixture.view.update(&mut fixture.visual, |view, cx| {
-            view.set_state(BoardState::new(&start()), cx);
+            let mut state = view.state();
+            state.position = start();
+            state.read_only = false;
+            view.set_state(state, cx);
         });
         click_gpui(&mut fixture, "e2");
-        update(&mut fixture, change);
         let view = fixture.view.clone();
+        let selected = fixture.visual.read(|cx| view.read(cx).machine().selected());
+        assert_eq!(selected, Some(sq("e2")));
+        update(&mut fixture, change);
         let selected = fixture.visual.read(|cx| view.read(cx).machine().selected());
         assert_eq!(selected, None, "the move cannot be finished any more");
     }

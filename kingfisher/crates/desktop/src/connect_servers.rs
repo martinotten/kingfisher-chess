@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use futures_util::future::{BoxFuture, ready};
 use kingfisher_app::allow_network::{NetworkPermission, RequestError};
+use kingfisher_app::check_update::{UpdateError, UpdateHttp, UpdateRequest};
 use kingfisher_app::connect_account::{
     AccessToken, AccountError, AccountFlow, AccountHttp, AccountKey, AccountProfile,
     ArchiveRequest as GamesRequest, ArchivesRequest, DownloadedGame, LichessGamesRequest,
@@ -17,6 +18,7 @@ use kingfisher_app::install_engine::{
 use kingfisher_app::probe_tablebase::{TablebaseError, TablebaseHttp, TablebaseRequest};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_network::allow_network::HttpClient;
+use kingfisher_network::check_update::UpdateClient;
 use kingfisher_network::connect_account::{ConnectAccountClient, KeyringVault, LoopbackServer};
 use kingfisher_network::explore_online::ExplorerClient;
 use kingfisher_network::install_engine::EngineClient;
@@ -27,6 +29,8 @@ use tokio::runtime::Handle;
 pub struct Servers {
     /// Knows players and their games.
     pub accounts: AccountFlow,
+    /// Lists the releases of Kingfisher.
+    pub releases: Arc<dyn UpdateHttp>,
     /// Lists and downloads engines.
     pub engines: Arc<dyn EngineHttp>,
     /// Tells what was played in a position.
@@ -48,6 +52,7 @@ impl Servers {
                 Arc::new(KeyringVault::new().on_runtime(runtime.clone())),
                 Arc::new(LoopbackServer::new().on_runtime(runtime.clone())),
             ),
+            releases: Arc::new(UpdateClient::new(client.clone())),
             engines: Arc::new(EngineClient::new(client.clone())),
             explorer: Arc::new(ExplorerClient::new(client.clone())),
             tablebase: Arc::new(TablebaseClient::new(client)),
@@ -62,6 +67,7 @@ impl Servers {
                 Arc::new(Unreachable),
                 Arc::new(Unreachable),
             ),
+            releases: Arc::new(Unreachable),
             engines: Arc::new(Unreachable),
             explorer: Arc::new(Unreachable),
             tablebase: Arc::new(Unreachable),
@@ -91,6 +97,16 @@ impl EngineHttp for Unreachable {
         _: Cancel,
         _: Arc<dyn ArchiveSink>,
     ) -> BoxFuture<'static, Result<(), EngineError>> {
+        offline()
+    }
+}
+
+impl UpdateHttp for Unreachable {
+    fn fetch(
+        &self,
+        _: UpdateRequest,
+        _: Cancel,
+    ) -> BoxFuture<'static, Result<Vec<u8>, UpdateError>> {
         offline()
     }
 }

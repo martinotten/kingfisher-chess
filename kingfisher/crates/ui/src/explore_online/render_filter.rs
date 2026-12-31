@@ -122,7 +122,8 @@ impl ExploreOnlineView {
     fn render_player(&self, language: Language, cx: &mut Context<Self>) -> Div {
         let theme = Theme::current(cx);
         let side = |id, label, color| {
-            let kind = if self.filter.color == color {
+            let chosen = self.filter.color == color;
+            let kind = if chosen {
                 ButtonKind::Primary
             } else {
                 ButtonKind::Secondary
@@ -132,7 +133,7 @@ impl ExploreOnlineView {
                     view.change_filter(|filter| filter.color = color, cx);
                 }))
                 .render(cx)
-                .aria_selected(self.filter.color == color)
+                .aria_selected(chosen)
         };
         let white = tr!(language, "practice.color.white");
         let black = tr!(language, "practice.color.black");

@@ -1,6 +1,6 @@
 //! Drawing the control of one setting.
 
-use gpui::{Context, Div, SharedString, Stateful, div, prelude::*, px};
+use gpui::{Context, Div, Role, SharedString, Stateful, div, prelude::*, px};
 
 use super::{SettingChange, ShowSettingsView};
 use crate::apply_theme::{Button, ButtonKind, Checkbox, Theme};
@@ -127,5 +127,7 @@ fn render_value(row: &Row<SettingChange>, value: &str) -> Stateful<Div> {
     div()
         .id(SharedString::from(id.clone()))
         .debug_selector(move || id)
+        .role(Role::Label)
+        .aria_label(value.to_owned())
         .child(value.to_owned())
 }

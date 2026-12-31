@@ -1,13 +1,12 @@
 //! Ports and runtime handles the workspace needs from the desktop layer.
 
 mod choose_paths;
+mod connect_servers;
 
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_databases::DatabaseCatalogPort;
 use kingfisher_app::browse_files::{BrowseError, FileShelf};
-use kingfisher_app::connect_account::{AccountFlow, GameInbox};
 use kingfisher_app::create_database::CreateDatabasePort;
-use kingfisher_app::explore_online::Explorer;
 use kingfisher_app::explore_position::ExplorePositionPort;
 use kingfisher_app::export_games::{ExportGamesPort, ExportTargetPort};
 use kingfisher_app::find_games::FindGamesPort;
@@ -18,7 +17,6 @@ use kingfisher_app::import_puzzles::{
 use kingfisher_app::install_engine::{
     DownloadedEngine, EngineEntry, EngineError as CatalogueError, EngineTarget,
 };
-use kingfisher_app::probe_tablebase::Tablebase;
 use kingfisher_app::solve_puzzles::{PuzzleDatabasePort, PuzzleSessionPort};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,6 +38,7 @@ use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::save_game::{SaveFilePort, SaveService};
 
 pub use self::choose_paths::{NewPathPrompt, PromptError, PromptPaths};
+pub use self::connect_servers::{AccountPorts, OnlinePorts, UpdatePorts};
 
 /// The files and arguments passed when the window starts.
 #[derive(Debug, Default)]
@@ -322,22 +321,6 @@ pub struct DatabasePorts {
     pub folder: PathBuf,
 }
 
-/// Ports used by the accounts page.
-pub struct AccountPorts {
-    /// Signs in, finds players and downloads their games.
-    pub flow: Arc<AccountFlow>,
-    /// Keeps received games until they are in a database.
-    pub inbox: Arc<dyn GameInbox>,
-}
-
-/// Ports used by the online part of the explorer panel.
-pub struct OnlinePorts {
-    /// Asks Lichess what was played in a position.
-    pub explorer: Arc<Explorer>,
-    /// Asks the endgame tablebase.
-    pub tablebase: Arc<Tablebase>,
-}
-
 /// Ports and startup data shared by all routes.
 pub struct WorkspacePorts {
     /// Stores remembered choices.
@@ -374,6 +357,8 @@ pub struct Services {
     pub databases: DatabasePorts,
     /// Accounts page ports.
     pub accounts: AccountPorts,
+    /// Release ports.
+    pub updates: UpdatePorts,
     /// Online explorer and tablebase ports.
     pub online: OnlinePorts,
     /// Shared workspace runtime and startup data.

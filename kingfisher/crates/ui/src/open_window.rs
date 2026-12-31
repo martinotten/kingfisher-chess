@@ -7,6 +7,7 @@ mod arrange_workspace;
 mod browse_databases;
 mod browse_files;
 mod change_settings;
+mod check_update;
 mod choose_save;
 mod close_activity;
 mod close_window;
@@ -80,7 +81,7 @@ pub use self::start_environment::{
     FilePorts, GamePorts, ImportUpdates, Launch, NewPathPrompt, OnlinePorts, OpenFileShelf,
     PlayPorts, PlayRequest, PlayRuntime, PracticePorts, ProbeEngine, PromptError, PromptPaths,
     PuzzlePorts, PuzzleRuntime, ReviewPorts, Services, SpawnJobs, StartAnalysis, StartupProblem,
-    WorkspacePorts,
+    UpdatePorts, WorkspacePorts,
 };
 use crate::arrange_tabs::TabBarView;
 use crate::open_game::{GameChooserView, StartPageView};
@@ -167,6 +168,7 @@ pub struct Workspace {
     browse_view: Entity<BrowseFilesView>,
     databases: show_databases::DatabasePage,
     accounts: connect_account::AccountsPage,
+    update: kingfisher_app::check_update::UpdateState,
     install_view: Entity<InstallEngineView>,
     settings: SettingsState,
     pages: Pages,

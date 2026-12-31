@@ -5,6 +5,7 @@ use kingfisher_app::play_sound::{Sound, SoundCollection};
 use kingfisher_app::save_game::AUTO_SAVE_KEY;
 
 use super::play_games::click_square;
+use super::store_online::RELEASE_PAGE;
 use super::*;
 use crate::apply_theme::{MODE_KEY, ResolvedTheme, Theme};
 use crate::draw_board::{BoardDisplay, Coordinates};
@@ -163,4 +164,23 @@ async fn unreadable_settings_are_named_and_replaced(cx: &mut TestAppContext) {
             crate::apply_theme::ThemeMode::System
         )
     });
+}
+
+#[gpui::test]
+async fn a_newer_version_is_looked_for_only_on_request(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (_handle, mut visual) = settings_page(cx, &harness).await;
+    click(&mut visual, &harness, "settings-section-about");
+    assert_eq!(harness.online.take_asked(), [""; 0]);
+    let check = "settings-version-change";
+    *lock(&harness.online.failure) = Some(RequestError::Offline);
+    click(&mut visual, &harness, check);
+    assert_eq!(harness.online.take_asked().len(), 1);
+    assert!(a11y(&mut visual).contains("server could not be reached"));
+    *lock(&harness.online.failure) = None;
+    click(&mut visual, &harness, check);
+    assert!(a11y(&mut visual).contains("0.1.0, newer: 0.2.0"));
+    assert_eq!(visual.opened_url(), None);
+    click(&mut visual, &harness, check);
+    assert_eq!(visual.opened_url().as_deref(), Some(RELEASE_PAGE));
 }

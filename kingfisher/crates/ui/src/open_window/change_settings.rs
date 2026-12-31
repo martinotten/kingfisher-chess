@@ -135,6 +135,8 @@ impl Workspace {
             auto_save: self.saving.auto_save_setting,
             network: self.services.engines.permission.enabled(),
             sound: self.settings.sound.settings(),
+            version: self.services.updates.current,
+            update: &self.update,
             window_keys: window_shortcuts(language, cx.platform_info().is_mac()),
         };
         let sections = collect_sections(&values, cx);
@@ -167,6 +169,7 @@ impl Workspace {
             SettingChange::AutoSave(setting) => self.set_auto_save(setting.enabled, cx),
             SettingChange::Network(allowed) => self.set_network_allowed(allowed, cx),
             SettingChange::Sound(change) => self.change_sound(change, cx),
+            SettingChange::Update(action) => self.on_update_action(action, cx),
         }
         self.sync_settings_page(cx);
         cx.refresh_windows();

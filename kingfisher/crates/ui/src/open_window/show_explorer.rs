@@ -131,18 +131,6 @@ impl Workspace {
         self.refresh_tablebase(cx);
     }
 
-    pub(super) fn forget_explorer_tab(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
-        if self
-            .explorer
-            .shown
-            .as_ref()
-            .is_some_and(|shown| shown.tab_id == tab_id)
-        {
-            self.explorer.shown = None;
-            self.refresh_explorer(cx);
-        }
-    }
-
     pub(super) fn on_game_panel_changed(
         &mut self,
         tab_id: TabId,

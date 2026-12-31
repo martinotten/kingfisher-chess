@@ -1236,6 +1236,7 @@ impl Harness {
             },
             accounts: self.accounts.ports(),
             online: self.online.ports(),
+            updates: self.online.releases(),
             workspace: WorkspacePorts {
                 choices,
                 jobs: Arc::clone(&self.jobs) as Arc<dyn SpawnJobs>,

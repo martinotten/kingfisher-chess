@@ -78,6 +78,7 @@ impl Workspace {
         let databases = DatabasePage::new(&services.databases, choices, &weak, cx);
         Self {
             accounts: AccountsPage::load(choices, cx),
+            update: Default::default(),
             explorer: Explorers::load(choices),
             practice: PracticeShared::load(choices),
             reviews: Reviews::load(choices),

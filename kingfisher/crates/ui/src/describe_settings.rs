@@ -37,6 +37,12 @@ impl<C> Section<C> {
         self
     }
 
+    /// Adds rows that hold no value, so there is no default to restore.
+    pub fn actions<D>(mut self, rows: Vec<Row<D>>, wrap: fn(D) -> C) -> Self {
+        self.rows.extend(rows.into_iter().map(|row| row.map(wrap)));
+        self
+    }
+
     /// The rows a lower-case search text finds. The heading finds all of them.
     pub fn find(&self, query: &str) -> Vec<&Row<C>> {
         let whole = contains(self.title, query);

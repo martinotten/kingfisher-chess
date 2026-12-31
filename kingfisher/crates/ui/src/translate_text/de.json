@@ -1573,5 +1573,14 @@
   "accounts.action.again": "Versuche es erneut.",
   "accounts.action.key_store": "Entsperre ihn und versuche es erneut.",
   "accounts.action.storage": "Prüfe den freien Speicherplatz und die Datenbank und versuche es dann erneut.",
-  "online.sign_in": "Zu den Konten"
+  "online.sign_in": "Zu den Konten",
+  "update.version": "Version",
+  "update.description": "Kingfisher fragt GitHub nur, wenn du den Knopf drückst.",
+  "update.check": "Nach Updates suchen",
+  "update.checking": "Suche…",
+  "update.newest": "{current} ist die neueste Version",
+  "update.available": "{current}, neuer: {version}",
+  "update.open": "Seite der neuen Version öffnen",
+  "settings.section.about": "Über Kingfisher",
+  "settings.section.about.description": "Die laufende Version und neuere"
 }

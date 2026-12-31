@@ -64,6 +64,38 @@ pub enum UpdateOutcome {
     NoRelease,
 }
 
+/// What is known about newer releases since the program started.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum UpdateState {
+    /// Nobody asked yet.
+    #[default]
+    NotChecked,
+    /// The answer has not come yet.
+    Checking,
+    /// The last answer.
+    Checked(UpdateOutcome),
+    /// Why there was no answer.
+    Failed(UpdateError),
+}
+
+impl UpdateState {
+    /// Takes in the answer to a check.
+    pub fn from_answer(answer: Result<UpdateOutcome, UpdateError>) -> Self {
+        match answer {
+            Ok(outcome) => Self::Checked(outcome),
+            Err(error) => Self::Failed(error),
+        }
+    }
+
+    /// The page of a newer release.
+    pub fn release_page(&self) -> Option<&str> {
+        match self {
+            Self::Checked(UpdateOutcome::Available { release_url, .. }) => Some(release_url),
+            _ => None,
+        }
+    }
+}
+
 /// GitHub repository whose releases are checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repository {

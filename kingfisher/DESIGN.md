@@ -398,4 +398,5 @@ The window has three places for a flow, and each flow has exactly one of them:
 | `solve_puzzles` | filter; board, hints, solution, session result | open the puzzle's game position |
 | `browse_files` | folder tree, search, create, rename, remove | open a file |
 | `install_engine` | installed engines with options; add from file or catalogue | – |
+| `check_update` | a row on the settings page: the running version and a newer one, asked for only on request | open the release page |
 | `connect_account` | accounts, ratings, sign-in, download with progress | open the browser; load games into the database of the account; show them |

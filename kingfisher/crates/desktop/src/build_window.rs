@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_files::{self, FileShelf};
+use kingfisher_app::check_update::{Repository, UpdateChecker, UpdateHttp};
 use kingfisher_app::connect_account::AccountFlow;
 use kingfisher_app::explore_online::{Explorer, ExplorerHttp};
 use kingfisher_app::install_engine::{EngineCatalogue, EngineTarget};
@@ -42,7 +43,7 @@ use kingfisher_sound::play_sound::SoundOutput;
 use kingfisher_ui::open_window::{
     AccountPorts, AnalysisPorts, DatabasePorts, EnginePorts, FilePorts, GamePorts, Launch,
     OnlinePorts, PlayPorts, PracticePorts, PuzzlePorts, ReviewPorts, Services, StartupProblem,
-    WorkspacePorts,
+    UpdatePorts, WorkspacePorts,
 };
 use tokio::runtime::Handle;
 
@@ -103,6 +104,7 @@ pub fn build_services_with(
             root: file_root,
         },
         databases,
+        updates: update_ports(servers.releases),
         online: online_ports(servers.explorer, servers.tablebase),
         workspace: WorkspacePorts {
             choices,
@@ -119,6 +121,13 @@ fn account_ports(flow: AccountFlow, data_dir: &Path) -> AccountPorts {
     AccountPorts {
         flow: Arc::new(flow),
         inbox: Arc::new(InboxFolder::new(data_dir.join("inbox"))),
+    }
+}
+
+fn update_ports(releases: Arc<dyn UpdateHttp>) -> UpdatePorts {
+    UpdatePorts {
+        checker: Arc::new(UpdateChecker::new(releases, Repository::kingfisher())),
+        current: env!("CARGO_PKG_VERSION"),
     }
 }
 

@@ -1573,5 +1573,14 @@
   "accounts.action.again": "Try again.",
   "accounts.action.key_store": "Unlock it and try again.",
   "accounts.action.storage": "Check the free disk space and the database, then try again.",
-  "online.sign_in": "Go to accounts"
+  "online.sign_in": "Go to accounts",
+  "update.version": "Version",
+  "update.description": "Kingfisher asks GitHub only when you press the button.",
+  "update.check": "Check for updates",
+  "update.checking": "Checking…",
+  "update.newest": "{current} is the newest version",
+  "update.available": "{current}, newer: {version}",
+  "update.open": "Open release page",
+  "settings.section.about": "About Kingfisher",
+  "settings.section.about.description": "The running version and newer ones"
 }

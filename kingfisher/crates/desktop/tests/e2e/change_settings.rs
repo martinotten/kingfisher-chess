@@ -1,9 +1,18 @@
 //! Changing settings, playing on with them and finding them after a restart.
 
+use std::sync::Arc;
+
+use futures_util::future::{BoxFuture, ready};
 use gpui::TestAppContext;
+use kingfisher_app::check_update::{UpdateError, UpdateHttp, UpdateRequest};
+use kingfisher_app::run_jobs::Cancel;
+use kingfisher_desktop::connect_servers::Servers;
 use tempfile::tempdir;
 
 use crate::drive_program::Program;
+
+const RELEASE: &str =
+    "https://github.com/martinotten/kingfisher-chess/releases/tag/kingfisher-chess-v99.0.0";
 
 #[gpui::test]
 async fn a_person_changes_settings_and_finds_them_after_a_restart(cx: &mut TestAppContext) {
@@ -47,6 +56,41 @@ async fn a_person_changes_settings_and_finds_them_after_a_restart(cx: &mut TestA
             .accessibility()
             .contains("Einstellungen durchsuchen")
     });
+    program.ask_to_quit();
+    program.wait_for_end();
+}
+
+/// GitHub with one published release.
+struct GitHub;
+
+impl UpdateHttp for GitHub {
+    fn fetch(
+        &self,
+        _: UpdateRequest,
+        _: Cancel,
+    ) -> BoxFuture<'static, Result<Vec<u8>, UpdateError>> {
+        let releases =
+            format!(r#"[{{"tag_name": "kingfisher-chess-v99.0.0", "html_url": "{RELEASE}"}}]"#);
+        Box::pin(ready(Ok(releases.into_bytes())))
+    }
+}
+
+#[gpui::test]
+async fn a_person_finds_a_newer_version(cx: &mut TestAppContext) {
+    let profile = tempdir().expect("profile");
+    let servers = || Servers {
+        releases: Arc::new(GitHub),
+        ..Servers::unreachable()
+    };
+    let mut program = Program::start_with(cx, profile.path(), &[], |_, _| servers()).await;
+    program.click("sidebar-settings");
+    program.click("settings-section-about");
+    program.click("settings-version-change");
+    program.wait_until("the newer version", |program| {
+        program.accessibility().contains("newer: 99.0.0")
+    });
+    program.click("settings-version-change");
+    assert_eq!(program.opened_url().as_deref(), Some(RELEASE));
     program.ask_to_quit();
     program.wait_for_end();
 }
