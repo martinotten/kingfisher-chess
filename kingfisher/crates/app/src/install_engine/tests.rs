@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 use futures_util::future::BoxFuture;
 
 use crate::allow_network::RequestError;
+use crate::remember_choice::{ChoiceStore, MemoryStore};
+use crate::run_engine::EngineBinary;
 use crate::run_jobs::Cancel;
 
 use super::*;
@@ -401,6 +403,13 @@ async fn download_propagates_port_and_sink_errors() {
 }
 
 #[test]
+fn current_target_uses_the_compiled_operating_system() {
+    let target = EngineTarget::current();
+    assert_eq!(target.os(), std::env::consts::OS);
+    assert!(!target.bmi2());
+}
+
+#[test]
 fn error_messages_describe_engine_failures() {
     let checksum = Checksum::parse(GOOD_HASH).unwrap();
     let cases = [
@@ -431,8 +440,414 @@ fn error_messages_describe_engine_failures() {
             GOOD_HASH,
         ),
         (EngineError::Storage, "written"),
+        (EngineError::Trash, "trash"),
     ];
     for (error, needle) in cases {
         assert!(error.to_string().contains(needle), "{error}");
     }
+}
+
+fn description_with_options() -> crate::run_engine::EngineDescription {
+    use crate::run_engine::EngineOption;
+    crate::run_engine::EngineDescription {
+        name: "  Stockfish 17  ".to_owned(),
+        author: "Author".to_owned(),
+        options: vec![
+            EngineOption::Check {
+                name: "UCI_ShowWDL".to_owned(),
+                default: false,
+            },
+            EngineOption::Spin {
+                name: "Hash".to_owned(),
+                default: 16,
+                min: 1,
+                max: 1024,
+            },
+            EngineOption::Spin {
+                name: "MultiPV".to_owned(),
+                default: 1,
+                min: 1,
+                max: 10,
+            },
+            EngineOption::Combo {
+                name: "Style".to_owned(),
+                default: "Solid".to_owned(),
+                choices: vec!["Solid".to_owned(), "Sharp".to_owned()],
+            },
+            EngineOption::String {
+                name: "Book".to_owned(),
+                default: "book.bin".to_owned(),
+            },
+            EngineOption::Button {
+                name: "Clear Hash".to_owned(),
+            },
+        ],
+    }
+}
+
+#[test]
+fn engine_option_defaults_and_validation_cover_every_type() {
+    use crate::run_engine::{EngineOption, OptionRejection, OptionValue};
+    let check = EngineOption::Check {
+        name: "Check".to_owned(),
+        default: true,
+    };
+    assert!(matches!(
+        check.default_value(),
+        Some(OptionValue::Check { value: true, .. })
+    ));
+    assert!(check.accepts(&OptionValue::Check {
+        name: "check".to_owned(),
+        value: false,
+    }));
+    assert_eq!(
+        check.check(&OptionValue::Spin {
+            name: "Check".to_owned(),
+            value: 1
+        }),
+        Err(OptionRejection::WrongType)
+    );
+    assert!(
+        check
+            .check(&OptionValue::Check {
+                name: "Check".to_owned(),
+                value: false
+            })
+            .is_ok()
+    );
+    assert_eq!(
+        check.check(&OptionValue::Check {
+            name: "Other".to_owned(),
+            value: false
+        }),
+        Err(OptionRejection::InvalidText)
+    );
+    let spin = EngineOption::Spin {
+        name: "Hash".to_owned(),
+        default: 16,
+        min: 1,
+        max: 64,
+    };
+    assert!(matches!(
+        spin.default_value(),
+        Some(OptionValue::Spin { value: 16, .. })
+    ));
+    assert!(spin.accepts(&OptionValue::Spin {
+        name: "Hash".to_owned(),
+        value: 64
+    }));
+    assert_eq!(
+        spin.check(&OptionValue::Spin {
+            name: "Hash".to_owned(),
+            value: 0
+        }),
+        Err(OptionRejection::OutOfRange)
+    );
+    assert_eq!(
+        spin.check(&OptionValue::Combo {
+            name: "Hash".to_owned(),
+            value: "x".to_owned()
+        }),
+        Err(OptionRejection::WrongType)
+    );
+    let combo = EngineOption::Combo {
+        name: "Style".to_owned(),
+        default: "A".to_owned(),
+        choices: vec!["A".to_owned(), "B".to_owned()],
+    };
+    assert!(matches!(
+        combo.default_value(),
+        Some(OptionValue::Combo { value, .. }) if value == "A"
+    ));
+    assert!(combo.accepts(&OptionValue::Combo {
+        name: "Style".to_owned(),
+        value: "B".to_owned()
+    }));
+    assert_eq!(
+        combo.check(&OptionValue::Combo {
+            name: "Style".to_owned(),
+            value: "C".to_owned()
+        }),
+        Err(OptionRejection::InvalidChoice)
+    );
+    let text = EngineOption::String {
+        name: "Book".to_owned(),
+        default: "book.bin".to_owned(),
+    };
+    assert!(matches!(
+        text.default_value(),
+        Some(OptionValue::String { value, .. }) if value == "book.bin"
+    ));
+    assert!(text.accepts(&OptionValue::String {
+        name: "Book".to_owned(),
+        value: String::new()
+    }));
+    assert_eq!(
+        text.check(&OptionValue::String {
+            name: "Book".to_owned(),
+            value: "bad\nline".to_owned()
+        }),
+        Err(OptionRejection::InvalidText)
+    );
+    let button = EngineOption::Button {
+        name: "Clear Hash".to_owned(),
+    };
+    assert_eq!(button.default_value(), None);
+    assert!(button.accepts(&OptionValue::Button {
+        name: "Clear Hash".to_owned()
+    }));
+    assert_eq!(
+        button.check(&OptionValue::Button {
+            name: String::new()
+        }),
+        Err(OptionRejection::InvalidText)
+    );
+}
+
+#[test]
+fn installed_engines_store_describe_configure_rename_reset_and_validation() {
+    use crate::run_engine::{EngineOption, OptionRejection, OptionValue};
+    let store = MemoryStore::new();
+    let mut installed = InstalledEngines::default();
+    let binary = EngineBinary::new("/engines/stockfish");
+    let engine = installed
+        .add_described(binary.clone(), &description_with_options())
+        .expect("describe");
+    assert_eq!(engine.name(), "Stockfish 17");
+    assert_eq!(engine.options().len(), 6);
+    assert!(engine.values().is_empty());
+    for option in engine.options() {
+        if matches!(option, EngineOption::Button { .. }) {
+            assert!(engine.current_value(option).is_none());
+        } else {
+            assert!(engine.current_value(option).is_some());
+        }
+        assert!(!engine.is_modified(option));
+    }
+    assert_eq!(
+        installed.add_described(binary, &description_with_options()),
+        Err(InstalledEngineError::DuplicatePath)
+    );
+    assert_eq!(installed.rename(engine.id(), "  Renamed  "), Ok(()));
+    assert_eq!(installed.entries()[0].name(), "Renamed");
+    assert_eq!(
+        installed.rename(engine.id(), "   "),
+        Err(InstalledEngineError::MissingName)
+    );
+    assert_eq!(
+        installed.rename(&stable_engine_id(std::path::Path::new("/missing")), "X"),
+        Err(InstalledEngineError::UnknownEngine)
+    );
+    installed
+        .set_option(
+            engine.id(),
+            OptionValue::Spin {
+                name: "hash".to_owned(),
+                value: 128,
+            },
+        )
+        .expect("set spin");
+    installed
+        .set_option(
+            engine.id(),
+            OptionValue::Check {
+                name: "UCI_ShowWDL".to_owned(),
+                value: true,
+            },
+        )
+        .expect("set check");
+    installed
+        .set_option(
+            engine.id(),
+            OptionValue::Combo {
+                name: "Style".to_owned(),
+                value: "Sharp".to_owned(),
+            },
+        )
+        .expect("set combo");
+    installed
+        .set_option(
+            engine.id(),
+            OptionValue::String {
+                name: "Book".to_owned(),
+                value: "other.bin".to_owned(),
+            },
+        )
+        .expect("set string");
+    installed
+        .set_option(
+            engine.id(),
+            OptionValue::Button {
+                name: "clear hash".to_owned(),
+            },
+        )
+        .expect("set button");
+    let stored = &installed.entries()[0];
+    assert_eq!(stored.value("hash").map(|value| value.name()), Some("Hash"));
+    assert!(
+        stored.is_modified(
+            stored
+                .options()
+                .iter()
+                .find(|option| option.name() == "Hash")
+                .expect("hash")
+        )
+    );
+    assert!(matches!(
+        installed.set_option(
+            engine.id(),
+            OptionValue::Spin {
+                name: "Hash".to_owned(),
+                value: 0,
+            }
+        ),
+        Err(InstalledEngineError::InvalidOptionValue {
+            reason: OptionRejection::OutOfRange,
+            ..
+        })
+    ));
+    assert!(matches!(
+        installed.set_option(
+            engine.id(),
+            OptionValue::Spin {
+                name: "Missing".to_owned(),
+                value: 1,
+            }
+        ),
+        Err(InstalledEngineError::UnknownOption { .. })
+    ));
+    assert!(matches!(
+        installed.reset_option(engine.id(), "Missing"),
+        Err(InstalledEngineError::UnknownOption { .. })
+    ));
+    installed
+        .reset_option(engine.id(), "Hash")
+        .expect("reset one");
+    assert!(
+        !installed.entries()[0].is_modified(
+            installed.entries()[0]
+                .options()
+                .iter()
+                .find(|option| option.name() == "Hash")
+                .expect("hash")
+        )
+    );
+    installed.save(&store).expect("save");
+    let (mut loaded, replaced) = InstalledEngines::load(&store);
+    assert!(!replaced);
+    assert_eq!(loaded, installed);
+    loaded.reset_options(engine.id()).expect("reset all");
+    assert!(loaded.entries()[0].values().is_empty());
+    assert_eq!(
+        loaded.reset_options(&stable_engine_id(std::path::Path::new("/missing"))),
+        Err(InstalledEngineError::UnknownEngine)
+    );
+    let option = EngineOption::Button {
+        name: "Clear Hash".to_owned(),
+    };
+    assert!(!loaded.entries()[0].is_modified(&option));
+    let raw = r#"[{"id":"engine-x","name":"X","binary":{"path":"/x","arguments":[]},"options":[{"Spin":{"name":"Hash","default":1,"min":1,"max":8}}],"values":[{"Spin":{"name":"Hash","value":9}}]}]"#;
+    store.write(INSTALLED_ENGINES_KEY, raw).expect("seed");
+    assert!(InstalledEngines::load(&store).1);
+    let legacy = r#"[{"id":"engine-x","name":"X","binary":{"path":"/x","arguments":[]},"options":[],"values":[]}]"#;
+    store
+        .write(INSTALLED_ENGINES_KEY, legacy)
+        .expect("seed legacy");
+    let (loaded, replaced) = InstalledEngines::load(&store);
+    assert!(!replaced);
+    assert_eq!(loaded.entries()[0].managed_folder(), None);
+    let duplicate = r#"[{"id":"engine-x","name":"X","binary":{"path":"/x","arguments":[]},"options":[{"Button":{"name":"A"}},{"Button":{"name":"A"}}],"values":[]}]"#;
+    store.write(INSTALLED_ENGINES_KEY, duplicate).expect("seed");
+    assert!(InstalledEngines::load(&store).1);
+}
+
+struct RecordingLauncher {
+    description: crate::run_engine::EngineDescription,
+    configured: Arc<Mutex<Vec<crate::run_engine::OptionValue>>>,
+    closed: Arc<Mutex<usize>>,
+}
+
+struct RecordingSession {
+    description: crate::run_engine::EngineDescription,
+    configured: Arc<Mutex<Vec<crate::run_engine::OptionValue>>>,
+    closed: Arc<Mutex<usize>>,
+}
+
+impl crate::run_engine::EngineLauncher for RecordingLauncher {
+    fn launch(
+        &self,
+        _engine: EngineBinary,
+        _cancel: Cancel,
+    ) -> BoxFuture<
+        'static,
+        Result<Box<dyn crate::run_engine::EngineSession>, crate::run_engine::EngineError>,
+    > {
+        let session = RecordingSession {
+            description: self.description.clone(),
+            configured: Arc::clone(&self.configured),
+            closed: Arc::clone(&self.closed),
+        };
+        Box::pin(async move { Ok(Box::new(session) as Box<dyn crate::run_engine::EngineSession>) })
+    }
+}
+
+impl crate::run_engine::EngineSession for RecordingSession {
+    fn description(&self) -> &crate::run_engine::EngineDescription {
+        &self.description
+    }
+
+    fn configure<'a>(
+        &'a mut self,
+        options: &'a [crate::run_engine::OptionValue],
+    ) -> BoxFuture<'a, Result<(), crate::run_engine::EngineError>> {
+        self.configured
+            .lock()
+            .expect("configured")
+            .extend_from_slice(options);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn search<'a>(
+        &'a mut self,
+        _request: crate::run_engine::SearchRequest,
+        _cancel: Cancel,
+        _on_line: crate::run_engine::LineSink,
+    ) -> BoxFuture<'a, Result<crate::run_engine::SearchEnd, crate::run_engine::EngineError>> {
+        Box::pin(async { Err(crate::run_engine::EngineError::NotAnEngine) })
+    }
+
+    fn log(&self) -> crate::run_engine::EngineLog {
+        crate::run_engine::EngineLog::new(1)
+    }
+
+    fn close(self: Box<Self>) -> BoxFuture<'static, ()> {
+        *self.closed.lock().expect("closed") += 1;
+        Box::pin(async {})
+    }
+}
+
+#[tokio::test]
+async fn describe_engine_and_press_option_use_handshake_description_and_close() {
+    let configured = Arc::new(Mutex::new(Vec::new()));
+    let closed = Arc::new(Mutex::new(0));
+    let launcher = RecordingLauncher {
+        description: description_with_options(),
+        configured: Arc::clone(&configured),
+        closed: Arc::clone(&closed),
+    };
+    let binary = EngineBinary::new("/engines/stockfish");
+    let described = describe_engine(&launcher, &binary, &Cancel::new())
+        .await
+        .expect("describe");
+    assert_eq!(described.name, "Stockfish 17");
+    assert_eq!(described.options.len(), 6);
+    assert_eq!(*closed.lock().expect("closed"), 1);
+    press_option(&launcher, &binary, "Clear Hash", &Cancel::new())
+        .await
+        .expect("press");
+    assert!(matches!(
+        configured.lock().expect("configured").as_slice(),
+        [crate::run_engine::OptionValue::Button { name }] if name == "Clear Hash"
+    ));
+    assert_eq!(*closed.lock().expect("closed"), 2);
 }

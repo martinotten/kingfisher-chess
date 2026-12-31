@@ -11,6 +11,7 @@ mod render_board_panel;
 mod render_context_menu;
 mod render_notation;
 mod render_notation_row;
+mod render_panels;
 mod render_players;
 mod sync_scroll;
 mod translate_errors;
@@ -39,6 +40,7 @@ use crate::translate_text::{Language, tr};
 pub use self::build_commands::{Command, CommandId, GLYPH_COMMANDS, command_key, command_name};
 pub use self::capture_game::{GameAccess, GameSnapshot};
 pub(crate) use self::render_board_panel::board_orientation;
+pub use self::render_panels::GamePanel;
 
 /// Events the game view reports to its owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +110,7 @@ pub struct EditGameView {
     analysis_panel: Option<AnyView>,
     eval_bar: Option<AnyView>,
     analysis_arrows: Vec<crate::draw_board::Arrow>,
+    panel: GamePanel,
 }
 
 impl EditGameView {
@@ -147,6 +150,7 @@ impl EditGameView {
             analysis_panel: None,
             eval_bar: None,
             analysis_arrows: Vec::new(),
+            panel: GamePanel::Moves,
         };
         view.rebuild_rows(None);
         view.scroll_selected_to_top();
@@ -172,28 +176,6 @@ impl EditGameView {
     /// The current snapshot, if the tab still exists.
     pub fn snapshot(&self) -> Option<&GameSnapshot> {
         self.snapshot.as_ref()
-    }
-
-    /// Places the live analysis panel below the move list.
-    pub fn set_analysis_panel(&mut self, view: AnyView, cx: &mut Context<Self>) {
-        self.analysis_panel = Some(view);
-        cx.notify();
-    }
-
-    /// Places the evaluation bar next to the board.
-    pub fn set_eval_bar(&mut self, view: AnyView, cx: &mut Context<Self>) {
-        self.eval_bar = Some(view);
-        cx.notify();
-    }
-
-    /// Replaces the arrows drawn from the live analysis onto the board.
-    pub fn set_analysis_arrows(
-        &mut self,
-        arrows: Vec<crate::draw_board::Arrow>,
-        cx: &mut Context<Self>,
-    ) {
-        self.analysis_arrows = arrows;
-        self.sync_board(cx);
     }
 
     /// The command table with names, keys and enabled states.

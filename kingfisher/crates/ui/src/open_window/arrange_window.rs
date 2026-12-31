@@ -10,19 +10,13 @@ use kingfisher_app::edit_game::{EditedGame, GameOrigin};
 use kingfisher_app::locate_game::OpenedGame;
 use kingfisher_app::restore_session::{apply_activation, apply_check, take_activation, take_check};
 
+use super::describe_tab::{ActiveKind, active_kind};
 use super::navigate_window::{defer_edit_event, position_path_of};
 use super::report_problems::issue_problem;
 use super::report_problems::job_failure_problem;
 use super::{JobFailure, Workspace};
 use crate::edit_game::{EditGameEvent, EditGameView, GameAccess, GameSnapshot};
 use crate::translate_text::Language;
-
-enum ActiveKind {
-    Start,
-    Game(TabId),
-    Pending(TabId),
-    Missing,
-}
 
 impl Workspace {
     pub(super) fn new_game(&mut self, cx: &mut Context<Self>) {
@@ -69,17 +63,6 @@ impl Workspace {
         cx.notify();
     }
 
-    fn active_kind(&self) -> ActiveKind {
-        let Some(tab) = self.tabs.active_tab() else {
-            return ActiveKind::Missing;
-        };
-        match tab.content() {
-            TabContent::Start => ActiveKind::Start,
-            TabContent::Game(_) => ActiveKind::Game(tab.id()),
-            TabContent::Pending(_) => ActiveKind::Pending(tab.id()),
-        }
-    }
-
     pub(super) fn refresh_active_view(&mut self, cx: &mut Context<Self>) {
         let active = self.tabs.active();
         let same = self
@@ -88,14 +71,14 @@ impl Workspace {
             .as_ref()
             .is_some_and(|(id, _)| Some(*id) == active);
         if !same {
-            self.active.clear();
+            self.clear_panel_analysis();
         }
-        match self.active_kind() {
+        match active_kind(&self.tabs) {
             ActiveKind::Start => self.sync_start_page(cx),
             ActiveKind::Game(id) => self.ensure_game_content(id, cx),
             ActiveKind::Pending(id) => self.request_activation(id, cx),
             ActiveKind::Missing => {
-                self.active.analysis = None;
+                self.stop_current_analysis();
             }
         }
         cx.notify();
@@ -105,7 +88,7 @@ impl Workspace {
         if self.active.view.is_none() {
             self.create_game_view(id, cx);
         }
-        if self.active.analysis.is_none() {
+        if self.active.analysis.is_none() && self.pages.page() == super::Page::Board {
             self.start_active_analysis(id, cx);
         }
     }
@@ -228,6 +211,10 @@ impl Workspace {
             self.decision_dialog.read(cx).focus_handle(cx)
         } else if let Some(chooser) = &self.chooser {
             chooser.view.read(cx).focus_handle(cx)
+        } else if self.pages.page() == super::Page::Files {
+            self.browse_view.read(cx).focus_handle(cx)
+        } else if self.pages.page() == super::Page::Engines {
+            self.install_view.read(cx).focus_handle(cx)
         } else if let Some((_, view)) = &self.active.view {
             view.read(cx).focus_handle(cx)
         } else {
@@ -313,7 +300,7 @@ impl Workspace {
         let Ok(Some(check)) = take_check(&self.tabs, tab_id) else {
             return;
         };
-        let port = std::sync::Arc::clone(&self.services.session_port);
+        let port = std::sync::Arc::clone(&self.services.game.session_port);
         self.spawn_job(
             cx,
             move || check.run(port.as_ref()),

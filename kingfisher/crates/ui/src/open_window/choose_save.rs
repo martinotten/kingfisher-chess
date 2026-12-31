@@ -53,7 +53,7 @@ impl Workspace {
         } = question;
         match choice {
             "cancel" => self.abort_continuation(continuation, cx),
-            "overwrite" => self.start_manual_save(
+            "overwrite" => self.submit_request_save(
                 SaveTask {
                     tab_id,
                     request: request.overwrite_changed(),
@@ -61,7 +61,7 @@ impl Workspace {
                 },
                 cx,
             ),
-            "convert_utf8" => self.start_manual_save(
+            "convert_utf8" => self.submit_request_save(
                 SaveTask {
                     tab_id,
                     request: request.convert_to_utf8(),
@@ -69,7 +69,7 @@ impl Workspace {
                 },
                 cx,
             ),
-            "replace" => self.start_manual_save(
+            "replace" => self.submit_request_save(
                 SaveTask {
                     tab_id,
                     request: request.with_existing(ExistingTarget::Replace),

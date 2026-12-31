@@ -2815,6 +2815,33 @@ async fn revoking_permission_and_granting_it_back_restarts_with_a_fresh_process(
 }
 
 #[tokio::test(start_paused = true)]
+async fn shutdown_resolves_only_after_engine_processes_end() {
+    let state = Arc::new(FakeState::default());
+    state.set_script(
+        "a",
+        FakeScript {
+            close_hangs: true,
+            ..FakeScript::default()
+        },
+    );
+    let analysis = analysis_with(&state, vec![config("a")], start_position());
+    start_engine(&analysis, &state, "a").await;
+    let mut stopped = Box::pin(analysis.shutdown());
+    assert!(stopped.as_mut().now_or_never().is_none());
+    let engine_file = PathBuf::from(engine_path("a"));
+    wait_for(&state, |state| {
+        state.lock().closes_started.contains(&engine_file)
+    })
+    .await;
+    assert!(stopped.as_mut().now_or_never().is_none());
+    advance(1000).await;
+    wait_for(&state, |state| state.lock().dropped.contains(&engine_file)).await;
+    settle().await;
+    assert!(stopped.as_mut().now_or_never().is_some());
+    assert_no_live(&state);
+}
+
+#[tokio::test(start_paused = true)]
 async fn dropping_analysis_ends_hanging_processes_in_bounded_time() {
     let state = Arc::new(FakeState::default());
     state.set_script(

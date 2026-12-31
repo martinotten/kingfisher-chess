@@ -47,6 +47,24 @@ impl PromptPaths for GpuiPrompts {
         let receiver = cx.prompt_for_new_path(prompt.directory, prompt.suggested_name);
         Box::pin(receiver.map(map_prompt_result))
     }
+
+    fn prompt_for_folder(
+        &self,
+        cx: &App,
+        title: &str,
+        _directory: &Path,
+    ) -> BoxFuture<'static, Result<Option<PathBuf>, PromptError>> {
+        let options = PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(title.to_owned().into()),
+        };
+        let receiver = cx.prompt_for_paths(options);
+        Box::pin(receiver.map(|result| {
+            map_prompt_result(result).map(|paths| paths.and_then(|items| items.into_iter().next()))
+        }))
+    }
 }
 
 #[cfg(test)]

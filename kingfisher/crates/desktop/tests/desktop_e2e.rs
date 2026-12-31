@@ -66,10 +66,10 @@ async fn open_real_workspace(
         },
         runtime.clone(),
     );
-    assert!((services.clock)().as_secs() < 60);
+    assert!((services.workspace.clock)().as_secs() < 60);
     let elapsed = Arc::new(std::sync::Mutex::new(Duration::ZERO));
     let clock = Arc::clone(&elapsed);
-    services.clock = Arc::new(move || *clock.lock().expect("clock"));
+    services.workspace.clock = Arc::new(move || *clock.lock().expect("clock"));
     let async_app = cx.to_async();
     let handle = open_window(&async_app, services)
         .await

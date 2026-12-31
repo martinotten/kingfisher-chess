@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::error::OptionRejection;
+
 /// How to start an engine binary.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EngineBinary {
@@ -42,7 +44,7 @@ pub struct EngineDescription {
 }
 
 /// One option a UCI engine offers, with its default and limits.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EngineOption {
     /// A boolean option.
     Check {
@@ -96,6 +98,80 @@ impl EngineOption {
             | Self::String { name, .. } => name,
         }
     }
+
+    /// The value the engine uses when nothing else is configured.
+    pub fn default_value(&self) -> Option<OptionValue> {
+        let name = self.name().to_owned();
+        match self {
+            Self::Check { default, .. } => Some(OptionValue::Check {
+                name,
+                value: *default,
+            }),
+            Self::Spin { default, .. } => Some(OptionValue::Spin {
+                name,
+                value: *default,
+            }),
+            Self::Combo { default, .. } => Some(OptionValue::Combo {
+                name,
+                value: default.clone(),
+            }),
+            Self::String { default, .. } => Some(OptionValue::String {
+                name,
+                value: default.clone(),
+            }),
+            Self::Button { .. } => None,
+        }
+    }
+
+    /// Checks a value against this option's kind and limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason an incompatible or out-of-range value was refused.
+    pub fn check(&self, value: &OptionValue) -> Result<(), OptionRejection> {
+        if !value.name().eq_ignore_ascii_case(self.name()) || !name_and_value_safe(value) {
+            return Err(OptionRejection::InvalidText);
+        }
+        match (self, value) {
+            (Self::Check { .. }, OptionValue::Check { .. })
+            | (Self::String { .. }, OptionValue::String { .. })
+            | (Self::Button { .. }, OptionValue::Button { .. }) => Ok(()),
+            (Self::Spin { min, max, .. }, OptionValue::Spin { value, .. }) => {
+                if value < min || value > max {
+                    Err(OptionRejection::OutOfRange)
+                } else {
+                    Ok(())
+                }
+            }
+            (Self::Combo { choices, .. }, OptionValue::Combo { value, .. }) => {
+                if choices.iter().any(|choice| choice == value) {
+                    Ok(())
+                } else {
+                    Err(OptionRejection::InvalidChoice)
+                }
+            }
+            _ => Err(OptionRejection::WrongType),
+        }
+    }
+
+    /// Whether `value` can be sent to an engine for this option.
+    pub fn accepts(&self, value: &OptionValue) -> bool {
+        self.check(value).is_ok()
+    }
+}
+
+fn name_and_value_safe(value: &OptionValue) -> bool {
+    let safe_name = !value.name().is_empty() && !value.name().contains(['\n', '\r']);
+    let safe_value = |text: &str| !text.contains(['\n', '\r']);
+    safe_name
+        && match value {
+            OptionValue::Check { .. } | OptionValue::Spin { .. } | OptionValue::Button { .. } => {
+                true
+            }
+            OptionValue::Combo { value, .. } | OptionValue::String { value, .. } => {
+                safe_value(value)
+            }
+        }
 }
 
 /// A typed option value the caller wants to send to the engine.

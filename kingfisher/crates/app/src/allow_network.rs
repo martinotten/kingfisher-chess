@@ -88,8 +88,17 @@ impl NetworkPermission {
 
     /// Stores the current state through the remembered-choice store.
     pub fn save(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        choice().write(store, &Enabled(self.enabled()))
+        save_enabled(store, self.enabled())
     }
+}
+
+/// Stores one permission snapshot so queued writes keep their own value.
+///
+/// # Errors
+///
+/// Returns a [`StoreError`] when the store refuses the write.
+pub fn save_enabled(store: &dyn ChoiceStore, enabled: bool) -> Result<(), StoreError> {
+    choice().write(store, &Enabled(enabled))
 }
 
 fn choice() -> Choice<Enabled> {

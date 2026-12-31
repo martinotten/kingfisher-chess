@@ -9,7 +9,11 @@ use kingfisher_app::install_engine::{
 };
 use kingfisher_app::run_jobs::Cancel;
 
+mod write_archive;
+
 use crate::allow_network::{HttpClient, Request};
+
+pub use write_archive::ArchiveFileSink;
 
 #[cfg(test)]
 mod tests;

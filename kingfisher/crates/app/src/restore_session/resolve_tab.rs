@@ -44,12 +44,7 @@ impl ActivatedTab {
 }
 
 fn tab_place(tab: &TabContent) -> Option<FilePlace> {
-    let origin = match tab {
-        TabContent::Start => return None,
-        TabContent::Game(game) => game.origin(),
-        TabContent::Pending(pending) => &pending.origin,
-    };
-    match origin {
+    match tab.origin()? {
         GameOrigin::File(place) => Some(place.clone()),
         _ => None,
     }
@@ -65,9 +60,12 @@ pub fn take_activation(
     tab_id: TabId,
 ) -> Result<Option<ActivateTab>, ArrangeTabsError> {
     tabs.activate(tab_id)?;
-    let pgn = match tabs.tab(tab_id).map(|tab| tab.content()) {
-        Some(TabContent::Pending(pending)) => pending.pgn.clone(),
-        _ => return Ok(None),
+    let Some(pgn) = tabs
+        .tab(tab_id)
+        .and_then(|tab| tab.content().pending_pgn())
+        .map(str::to_owned)
+    else {
+        return Ok(None);
     };
     Ok(Some(ActivateTab { tab_id, pgn }))
 }
@@ -176,10 +174,5 @@ pub fn apply_check(tabs: &mut Tabs, result: CheckedTab) -> Result<bool, ArrangeT
     if current.as_ref() != Some(&result.place) {
         return Ok(false);
     }
-    match tab.content_mut() {
-        TabContent::Game(game) => game.set_file_issue(result.issue),
-        TabContent::Pending(pending) => pending.issue = result.issue,
-        TabContent::Start => return Ok(false),
-    }
-    Ok(true)
+    Ok(tab.content_mut().set_file_issue(result.issue))
 }

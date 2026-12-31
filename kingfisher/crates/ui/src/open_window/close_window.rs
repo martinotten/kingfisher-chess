@@ -1,7 +1,7 @@
 //! Closing tabs, quitting, session flush and close decision routing.
 
 use gpui::{Context, Focusable, Window};
-use kingfisher_app::arrange_tabs::{CloseOutcome, PendingGame, TabContent, TabId};
+use kingfisher_app::arrange_tabs::{CloseOutcome, TabId};
 use kingfisher_app::locate_game::TabIssue;
 
 use super::navigate_window::tab_display_name;
@@ -46,11 +46,12 @@ impl Workspace {
     fn after_tab_closed(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
         self.saving.clear_tab(tab_id);
         self.activating.remove(&tab_id);
-        self.active.clear_for(tab_id);
+        self.clear_panel_for(tab_id);
         self.sync_tabs(cx);
         self.schedule_session(cx);
         self.refresh_active_view(cx);
         self.focus_active(cx);
+        self.continue_file_changes(cx);
         cx.notify();
     }
 
@@ -67,12 +68,7 @@ impl Workspace {
     }
 
     pub(super) fn tab_issue(&self, tab_id: TabId) -> Option<TabIssue> {
-        let tab = self.tabs.tab(tab_id)?;
-        match tab.content() {
-            TabContent::Game(game) => game.file_issue().cloned(),
-            TabContent::Pending(PendingGame { issue, .. }) => issue.clone(),
-            TabContent::Start => None,
-        }
+        super::describe_tab::tab_issue(self.tabs.tab(tab_id)?)
     }
 
     fn handle_close_choice(&mut self, tab_id: TabId, choice: &str, cx: &mut Context<Self>) {
@@ -166,7 +162,13 @@ impl Workspace {
 
     fn try_quit(&mut self, cx: &mut Context<Self>) -> bool {
         self.run_route(cx, |ws, cx| {
-            if ws.saving.any_saving() {
+            ws.retry_failed_saves(cx);
+            if ws.saving.any_saving()
+                || !ws.saves.is_settled()
+                || !ws.install_flow.save_settled()
+                || !ws.files.save_settled()
+                || !ws.files.changes_settled()
+            {
                 ws.dialogs.push_pending_close(PendingClose::Quit);
                 cx.notify();
                 return false;
@@ -237,7 +239,7 @@ impl Workspace {
             }
         };
         self.dialogs.flush_after_quit = true;
-        let port = std::sync::Arc::clone(&self.services.session_port);
+        let port = std::sync::Arc::clone(&self.services.game.session_port);
         self.spawn_job(
             cx,
             move || request.run(port.as_ref()),
@@ -292,10 +294,15 @@ impl Workspace {
     }
 
     pub(super) fn drain_pending_closes(&mut self, cx: &mut Context<Self>) {
-        if !self
-            .dialogs
-            .can_drain(self.saving.any_saving(), self.chooser.is_some())
-        {
+        self.continue_file_changes(cx);
+        if !self.dialogs.can_drain(
+            self.saving.any_saving()
+                || !self.saves.is_settled()
+                || !self.install_flow.save_settled()
+                || !self.files.save_settled()
+                || !self.files.changes_settled(),
+            self.chooser.is_some(),
+        ) {
             return;
         }
         self.ask_waiting_question(cx);
@@ -310,10 +317,13 @@ impl Workspace {
                     return;
                 }
             }
-            if !self
-                .dialogs
-                .can_drain(self.saving.any_saving(), self.chooser.is_some())
-            {
+            if !self.dialogs.can_drain(
+                self.saving.any_saving()
+                    || !self.saves.is_settled()
+                    || !self.install_flow.save_settled()
+                    || !self.files.save_settled(),
+                self.chooser.is_some(),
+            ) {
                 return;
             }
         }

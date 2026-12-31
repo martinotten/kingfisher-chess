@@ -35,6 +35,7 @@ pub struct Button {
     icon: Option<SharedString>,
     on_click: Option<ClickHandler>,
     disabled: bool,
+    hint: Option<SharedString>,
     focus: Option<FocusHandle>,
 }
 
@@ -85,7 +86,11 @@ fn colours(theme: &Theme, kind: ButtonKind) -> ButtonColors {
     }
 }
 
-fn style_button(shape: ButtonShape, disabled_label: &'static str) -> Stateful<Div> {
+fn style_button(
+    shape: ButtonShape,
+    disabled_label: &'static str,
+    hint: Option<SharedString>,
+) -> Stateful<Div> {
     let theme = shape.theme;
     let colors = shape.colors;
     let disabled = shape.disabled;
@@ -125,7 +130,7 @@ fn style_button(shape: ButtonShape, disabled_label: &'static str) -> Stateful<Di
             .bg(theme.palette.panel)
             .border_color(theme.palette.panel)
             .text_color(theme.palette.muted_text)
-            .aria_description(disabled_label)
+            .aria_description(hint.unwrap_or_else(|| disabled_label.into()))
     } else {
         button
             .cursor_pointer()
@@ -167,6 +172,7 @@ impl Button {
             icon: None,
             on_click: None,
             disabled: false,
+            hint: None,
             focus: None,
         }
     }
@@ -184,6 +190,7 @@ impl Button {
             icon: Some(symbol.into()),
             on_click: None,
             disabled: false,
+            hint: None,
             focus: None,
         }
     }
@@ -209,6 +216,12 @@ impl Button {
         self
     }
 
+    /// Sets an accessible explanation shown while the button is disabled.
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
     /// Renders the button using the current global theme.
     pub fn render(self, cx: &App) -> Stateful<Div> {
         let theme = Theme::current(cx);
@@ -227,7 +240,7 @@ impl Button {
             colors,
             theme,
         };
-        let mut element = style_button(shape, tr!(language, "common.disabled"));
+        let mut element = style_button(shape, tr!(language, "common.disabled"), self.hint);
         if let Some(handle) = focus {
             element = element.track_focus(&handle);
         }

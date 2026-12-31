@@ -31,3 +31,5 @@ futures-util.workspace = true
 tempfile.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 shakmaty.workspace = true
+tar.workspace = true
+flate2.workspace = true
