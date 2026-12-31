@@ -41,7 +41,7 @@ pub use describe_session::{
     Attempt, EndReason, HintStep, MoveResult, PlayedMove, PuzzleOutcome, PuzzleSession, PuzzleState,
 };
 pub use describe_tab::{
-    PuzzleAction, PuzzleBoardSnapshot, PuzzleEffect, PuzzleSnapshot, PuzzleTabPhase,
+    PuzzleAction, PuzzleBoardSnapshot, PuzzleEffect, PuzzleSnapshot, PuzzleTabPhase, PuzzleVerdict,
 };
 pub use error::SolvePuzzlesError;
 pub use open_session::{OpenPuzzleRequest, OpenPuzzleResult};

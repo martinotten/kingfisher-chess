@@ -3179,3 +3179,51 @@ impl PuzzleSession {
         }
     }
 }
+
+fn verdict(flow: &SolvePuzzles) -> Option<PuzzleVerdict> {
+    flow.snapshot().board.as_ref().unwrap().verdict
+}
+
+#[test]
+fn the_verdict_follows_the_attempt_and_the_first_result_stays_counted() {
+    let items = vec![(parallel_three_solver_move_puzzle(), vec![])];
+    let (mut flow, _db, _sessions) = setup(items);
+    start_tab(&mut flow, "/tmp/verdict.duckdb", Duration::ZERO);
+    flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+    assert_eq!(verdict(&flow), None);
+    let at = Duration::from_millis;
+    flow.apply(PuzzleAction::SubmitMove("e7e6".into()), at(10));
+    assert_eq!(verdict(&flow), Some(PuzzleVerdict::WrongMove));
+    flow.apply(PuzzleAction::Timer, at(700));
+    assert_eq!(verdict(&flow), Some(PuzzleVerdict::TryAgain));
+    flow.apply(PuzzleAction::SubmitMove("e7e5".into()), at(710));
+    assert_eq!(verdict(&flow), None);
+    flow.apply(PuzzleAction::SubmitMove("b8c6".into()), at(720));
+    flow.apply(PuzzleAction::SubmitMove("a7a6".into()), at(730));
+    assert_eq!(verdict(&flow), Some(PuzzleVerdict::SolvedAfterFailure));
+    let snapshot = flow.snapshot();
+    assert_eq!((snapshot.progress.solved, snapshot.progress.wrong), (0, 1));
+
+    // A puzzle reopened from the results starts without a verdict.
+    flow.apply(PuzzleAction::OpenHistory(0), at(740));
+    assert_eq!(verdict(&flow), None);
+    flow.apply(PuzzleAction::RevealSolution, at(750));
+    assert_eq!(verdict(&flow), Some(PuzzleVerdict::SolutionShown));
+}
+
+#[test]
+fn a_clean_and_a_helped_solution_have_their_own_verdict() {
+    for (hint, expected) in [
+        (false, PuzzleVerdict::Solved),
+        (true, PuzzleVerdict::SolvedWithHelp),
+    ] {
+        let (mut flow, _db, _sessions) = setup(vec![(standard("one", "e2e4 e7e5", 1200), vec![])]);
+        start_tab(&mut flow, "/tmp/verdict-clean.duckdb", Duration::ZERO);
+        flow.apply(PuzzleAction::FinishOpponentMove, Duration::ZERO);
+        if hint {
+            flow.apply(PuzzleAction::Hint, Duration::ZERO);
+        }
+        flow.apply(PuzzleAction::SubmitMove("e7e5".into()), Duration::ZERO);
+        assert_eq!(verdict(&flow), Some(expected));
+    }
+}

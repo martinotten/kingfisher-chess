@@ -1,17 +1,17 @@
 //! The solution line in SAN notation with the played part highlighted.
 
 use gpui::{Stateful, div, prelude::*, px};
-use kingfisher_app::solve_puzzles::{HintStep, PuzzleBoardSnapshot, PuzzleOutcome};
+use kingfisher_app::solve_puzzles::{PuzzleBoardSnapshot, PuzzleVerdict};
 
 use crate::apply_theme::Theme;
 use crate::translate_text::{Language, tr, tr_args};
 use crate::write_moves::PieceNames;
 
 fn solution_visible(board: &PuzzleBoardSnapshot) -> bool {
-    matches!(
-        board.outcome,
-        Some(PuzzleOutcome::Solved | PuzzleOutcome::SolvedWithHelp)
-    ) || board.hint == HintStep::Solution
+    !matches!(
+        board.verdict,
+        None | Some(PuzzleVerdict::WrongMove | PuzzleVerdict::TryAgain)
+    )
 }
 
 pub(super) fn solution_text(language: Language, board: &PuzzleBoardSnapshot) -> Option<String> {

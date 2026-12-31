@@ -693,6 +693,8 @@
   "solve.result.helped": "Solved with help",
   "solve.result.solution": "Solution shown",
   "solve.result.solved": "Solved!",
+  "solve.result.solved_late": "Solved, but counted as failed",
+  "solve.result.try_again": "Wrong move. Try again.",
   "solve.result.wrong": "Wrong move",
   "solve.setting.auto_next": "Next puzzle after solving",
   "solve.setting.hide_rating": "Hide rating and themes until solved",

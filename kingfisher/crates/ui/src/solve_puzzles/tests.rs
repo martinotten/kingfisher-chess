@@ -643,6 +643,20 @@ fn clicking_moves_queues_during_animation_and_takes_back_wrong_once(cx: &mut Tes
         back.board.as_ref().and_then(|b| b.outcome),
         Some(kingfisher_app::solve_puzzles::PuzzleOutcome::Failed)
     );
+    assert!(a11y(visual).contains("Wrong move. Try again."));
+    assert!(visual.debug_bounds("solve-side-to-move").is_some());
+    assert!(visual.debug_bounds("solve-solution-line").is_none());
+
+    click_square(visual, Orientation::BlackBottom, "e7");
+    click_square(visual, Orientation::BlackBottom, "e5");
+    settle(&wrong_view, visual);
+    let tree = a11y(visual);
+    assert!(!tree.contains("Wrong move"), "{tree}");
+    assert!(tree.contains("Solved, but counted as failed"), "{tree}");
+    assert!(visual.debug_bounds("solve-side-to-move").is_none());
+    assert!(visual.debug_bounds("solve-solution-line").is_some());
+    assert_eq!(wrong_flow.borrow().snapshot().progress.wrong, 1);
+    assert_eq!(wrong_flow.borrow().snapshot().progress.solved, 0);
 }
 
 #[gpui::test]

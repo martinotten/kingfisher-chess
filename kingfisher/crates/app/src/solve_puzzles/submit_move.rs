@@ -38,6 +38,7 @@ pub(super) fn submit_move(
         uci: canonical_uci(mv),
     });
     next.hint = super::describe_session::HintStep::None;
+    next.retrying = false;
     match judgement {
         MoveJudgement::Wrong => {
             session.record_result(next.puzzle.clone(), PuzzleOutcome::Failed, elapsed);

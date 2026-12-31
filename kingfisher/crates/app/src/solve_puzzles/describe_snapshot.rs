@@ -38,7 +38,9 @@ struct PuzzleCapabilities {
     can_dismiss_save_error: bool,
     clock_running: bool,
 }
-use super::describe_tab::{PuzzleBoardSnapshot, PuzzleSnapshot, PuzzleTabPhase, duration_ms};
+use super::describe_tab::{
+    PuzzleBoardSnapshot, PuzzleSnapshot, PuzzleTabPhase, PuzzleVerdict, duration_ms,
+};
 
 impl SolvePuzzles {
     /// The complete immutable value the view draws for the current tab.
@@ -221,6 +223,7 @@ impl SolvePuzzles {
             hint_piece,
             hint_target,
             outcome,
+            verdict: self.verdict(),
             rating: (!hidden).then_some(attempt.puzzle().rating),
             themes: if hidden {
                 Vec::new()
@@ -238,6 +241,28 @@ impl SolvePuzzles {
         open.session
             .outcome_for(&attempt.puzzle().id)
             .or_else(|| open.session.state().outcome())
+    }
+
+    fn verdict(&self) -> Option<PuzzleVerdict> {
+        let session = &self.open.as_ref()?.session;
+        match session.state() {
+            PuzzleState::Waiting(attempt) => attempt.retrying.then_some(PuzzleVerdict::TryAgain),
+            PuzzleState::Failed(attempt) if attempt.hint() == HintStep::Solution => {
+                Some(PuzzleVerdict::SolutionShown)
+            }
+            PuzzleState::Failed(_) => Some(PuzzleVerdict::WrongMove),
+            PuzzleState::Solved(attempt) => {
+                let counted = session.outcome_for(&attempt.puzzle().id);
+                Some(if counted == Some(PuzzleOutcome::Failed) {
+                    PuzzleVerdict::SolvedAfterFailure
+                } else if attempt.helped {
+                    PuzzleVerdict::SolvedWithHelp
+                } else {
+                    PuzzleVerdict::Solved
+                })
+            }
+            PuzzleState::Ended(_) => None,
+        }
     }
 
     fn solver_side(&self, attempt: &Attempt) -> Color {

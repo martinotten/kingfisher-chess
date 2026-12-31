@@ -71,6 +71,8 @@ pub struct Attempt {
     pub(super) played: Vec<PlayedMove>,
     pub(super) hint: HintStep,
     pub(super) helped: bool,
+    /// Whether the last move was wrong and has been taken back.
+    pub(super) retrying: bool,
 }
 
 impl Attempt {
@@ -312,6 +314,7 @@ impl PuzzleSession {
             .ok_or(SolvePuzzlesError::InvalidPuzzle)?;
         restored.position = position;
         restored.hint = HintStep::None;
+        restored.retrying = true;
         self.state = PuzzleState::Waiting(restored);
         Ok(())
     }
@@ -327,6 +330,7 @@ pub(super) fn attempt_from_start(puzzle: Puzzle, line: PuzzleLine) -> Option<Att
         played: vec![PlayedMove { uci: setup }],
         hint: HintStep::None,
         helped: false,
+        retrying: false,
     })
 }
 

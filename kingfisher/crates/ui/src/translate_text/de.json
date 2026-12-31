@@ -693,6 +693,8 @@
   "solve.result.helped": "Mit Hilfe gelöst",
   "solve.result.solution": "Lösung angezeigt",
   "solve.result.solved": "Gelöst!",
+  "solve.result.solved_late": "Gelöst, zählt aber als Fehlversuch",
+  "solve.result.try_again": "Falscher Zug. Versuch es noch einmal.",
   "solve.result.wrong": "Falscher Zug",
   "solve.setting.auto_next": "Nach dem Lösen zum nächsten Puzzle",
   "solve.setting.hide_rating": "Bewertung und Themen bis zur Lösung ausblenden",

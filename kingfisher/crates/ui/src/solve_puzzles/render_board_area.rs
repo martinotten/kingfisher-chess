@@ -1,7 +1,7 @@
 //! The interactive board and the words that belong to it.
 
 use gpui::{AnyElement, Context, Div, Role, Stateful, div, prelude::*, px};
-use kingfisher_app::solve_puzzles::{HintStep, PuzzleBoardSnapshot, PuzzleOutcome, PuzzleSnapshot};
+use kingfisher_app::solve_puzzles::{HintStep, PuzzleBoardSnapshot, PuzzleSnapshot, PuzzleVerdict};
 use shakmaty::Color;
 
 use super::SolvePuzzlesView;
@@ -185,7 +185,7 @@ fn status_lines(
     let language = style.language;
     let theme = style.theme;
     let mut lines = Vec::new();
-    if board.outcome.is_none() {
+    if matches!(board.verdict, None | Some(PuzzleVerdict::TryAgain)) {
         lines.push(
             div()
                 .id("solve-side-to-move")
@@ -267,21 +267,27 @@ fn side_text(language: Language, turn: Color) -> String {
     tr_args!(language, "solve.to_move", "side" => side)
 }
 
-fn result_text(language: Language, board: &PuzzleBoardSnapshot) -> Option<String> {
-    board.outcome.map(|outcome| match outcome {
-        PuzzleOutcome::Solved => tr!(language, "solve.result.solved").to_owned(),
-        PuzzleOutcome::SolvedWithHelp => tr!(language, "solve.result.helped").to_owned(),
-        PuzzleOutcome::Failed if board.hint == HintStep::Solution => {
-            tr!(language, "solve.result.solution").to_owned()
-        }
-        PuzzleOutcome::Failed => tr!(language, "solve.result.wrong").to_owned(),
+fn result_text(language: Language, board: &PuzzleBoardSnapshot) -> Option<&'static str> {
+    Some(match board.verdict? {
+        PuzzleVerdict::WrongMove => tr!(language, "solve.result.wrong"),
+        PuzzleVerdict::TryAgain => tr!(language, "solve.result.try_again"),
+        PuzzleVerdict::Solved => tr!(language, "solve.result.solved"),
+        PuzzleVerdict::SolvedWithHelp => tr!(language, "solve.result.helped"),
+        PuzzleVerdict::SolvedAfterFailure => tr!(language, "solve.result.solved_late"),
+        PuzzleVerdict::SolutionShown => tr!(language, "solve.result.solution"),
     })
 }
 
 fn result_colour(board: &PuzzleBoardSnapshot, theme: Theme) -> gpui::Rgba {
-    match board.outcome {
-        Some(PuzzleOutcome::Solved | PuzzleOutcome::SolvedWithHelp) => theme.palette.accent,
-        Some(PuzzleOutcome::Failed) => theme.palette.danger,
+    match board.verdict {
+        Some(
+            PuzzleVerdict::Solved
+            | PuzzleVerdict::SolvedWithHelp
+            | PuzzleVerdict::SolvedAfterFailure,
+        ) => theme.palette.accent,
+        Some(PuzzleVerdict::WrongMove | PuzzleVerdict::TryAgain | PuzzleVerdict::SolutionShown) => {
+            theme.palette.danger
+        }
         None => theme.palette.text,
     }
 }
@@ -345,7 +351,7 @@ fn board_description(
 ) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(result) = result_text(language, board) {
-        parts.push(result);
+        parts.push(result.to_owned());
     }
     if let Some(hint) = hint_text(language, board) {
         parts.push(hint);

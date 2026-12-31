@@ -209,5 +209,6 @@ fn restore_attempt(
         played,
         hint,
         helped,
+        retrying: false,
     })
 }

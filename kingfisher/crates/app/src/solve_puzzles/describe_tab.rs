@@ -119,6 +119,23 @@ pub enum PuzzleTabPhase {
     Ended(EndReason),
 }
 
+/// How the attempt on the board stands, whatever was counted for the puzzle before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PuzzleVerdict {
+    /// The move on the board is wrong.
+    WrongMove,
+    /// The wrong move was taken back and another one is awaited.
+    TryAgain,
+    /// Solved without help.
+    Solved,
+    /// Solved after a hint.
+    SolvedWithHelp,
+    /// Solved now, but the puzzle already counts as failed.
+    SolvedAfterFailure,
+    /// The solution was shown.
+    SolutionShown,
+}
+
 /// What the board currently shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PuzzleBoardSnapshot {
@@ -140,8 +157,10 @@ pub struct PuzzleBoardSnapshot {
     pub hint_piece: Option<Square>,
     /// Target square of the expected move.
     pub hint_target: Option<Square>,
-    /// Recorded result of the current puzzle, if finished.
+    /// Result counted for this puzzle, if any. The first one stays.
     pub outcome: Option<PuzzleOutcome>,
+    /// How the current attempt stands, when there is something to tell.
+    pub verdict: Option<PuzzleVerdict>,
     /// Rating to show, hidden until the result when requested.
     pub rating: Option<Rating>,
     /// Themes to show, hidden until the result when requested.
