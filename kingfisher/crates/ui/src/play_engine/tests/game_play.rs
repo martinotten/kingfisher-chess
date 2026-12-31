@@ -808,6 +808,49 @@ async fn moves_are_paired_and_black_start_shows_ellipsis(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+async fn move_list_aligns_white_and_black_columns(cx: &mut TestAppContext) {
+    let mut snapshot = active_game();
+    if let PlayScreen::Game(game) = &mut snapshot.screen {
+        game.moves = Arc::new(vec![
+            MoveSnapshot {
+                side: Color::White,
+                number: 1,
+                san: "e4".into(),
+            },
+            MoveSnapshot {
+                side: Color::Black,
+                number: 1,
+                san: "e5".into(),
+            },
+            MoveSnapshot {
+                side: Color::White,
+                number: 2,
+                san: "Nf3".into(),
+            },
+            MoveSnapshot {
+                side: Color::Black,
+                number: 2,
+                san: "Nc6".into(),
+            },
+        ]);
+    }
+    let (_fixture, visual) = open(cx, Some(snapshot), OpenOptions::default());
+    let number0 = bounds(visual, "play-move-0-number");
+    let number1 = bounds(visual, "play-move-1-number");
+    let white0 = bounds(visual, "play-move-0-white");
+    let white1 = bounds(visual, "play-move-1-white");
+    let black0 = bounds(visual, "play-move-0-black");
+    let black1 = bounds(visual, "play-move-1-black");
+    assert_eq!(number0.origin.x, number1.origin.x);
+    assert_eq!(white0.origin.x, white1.origin.x);
+    assert_eq!(black0.origin.x, black1.origin.x);
+    assert!(
+        f32::from(black0.origin.x) >= f32::from(white0.origin.x) + 80.0,
+        "black column must start after the white column"
+    );
+}
+
+#[gpui::test]
 async fn material_zero_shows_no_advantage_badge(cx: &mut TestAppContext) {
     let snapshot = active_game();
     let (_fixture, visual) = open(cx, Some(snapshot), OpenOptions::default());

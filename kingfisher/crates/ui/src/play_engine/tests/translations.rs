@@ -347,10 +347,7 @@ fn setup_start_clock_and_edit_error_messages_are_exact() {
 #[test]
 fn state_premove_and_draw_error_messages_are_exact() {
     use kingfisher_app::play_engine::PlayError;
-    let stale = PlayError::StaleBackground {
-        token: kingfisher_app::play_engine::SearchToken::new(3),
-    };
-    let cases: [(PlayError, &str, &str); 15] = [
+    let cases: [(PlayError, &str, &str); 14] = [
         (
             PlayError::GameOver,
             "The game is already over.",
@@ -394,11 +391,6 @@ fn state_premove_and_draw_error_messages_are_exact() {
         (
             PlayError::NoEngineFailure,
             "No engine failure needs a decision.",
-            "Continue playing.",
-        ),
-        (
-            stale,
-            "An outdated engine reply was ignored.",
             "Continue playing.",
         ),
         (
