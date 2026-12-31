@@ -210,12 +210,9 @@ impl Workspace {
                 continue;
             }
             if let Some(activity) = self.activities.get(&tab.id())
-                && let Some(tree) = activity.unfinished_game(cx)
+                && let Some(game) = activity.unfinished_game(cx)
             {
-                games.insert(
-                    tab.id(),
-                    ActivityGame::from_tree(tree, activity.orientation(cx)),
-                );
+                games.insert(tab.id(), game);
             }
         }
         games

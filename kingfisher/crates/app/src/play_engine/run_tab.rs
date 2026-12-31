@@ -3,6 +3,7 @@
 mod apply_play_action;
 mod describe_play_closing;
 
+use super::collect_events::GameEvents;
 use super::describe_form::{SetupEdit, SetupForm, StartKind};
 use super::describe_game::{BackgroundEvent, GameState};
 use super::describe_snapshot::{
@@ -11,7 +12,7 @@ use super::describe_snapshot::{
 use super::describe_tab_actions::{PlayFinished, StartedGame};
 use super::error::PlayError;
 use super::locate_failure_field::start_failure;
-use super::port::{PlayEventStream, PlaySession};
+use super::play_game::PlayGame;
 use super::remember_settings::{PlaySettings, SettingName};
 use super::run_clock::Timestamp;
 use crate::remember_choice::ChoiceStore;
@@ -24,8 +25,8 @@ enum Stage {
     },
     Starting,
     Game {
-        game: Box<dyn PlaySession>,
-        events: Option<Box<dyn PlayEventStream>>,
+        game: Box<PlayGame>,
+        events: Option<GameEvents>,
         content: Box<GameContent>,
         revision: Revision,
     },
@@ -186,7 +187,7 @@ impl PlayTab {
                 let content = started.game.content();
                 let revision = started.game.revision();
                 self.stage = Stage::Game {
-                    game: started.game,
+                    game: Box::new(started.game),
                     events: Some(started.events),
                     content: Box::new(content),
                     revision,
@@ -211,7 +212,7 @@ impl PlayTab {
     }
 
     /// Takes the background event stream of the running game.
-    pub fn take_events(&mut self) -> Option<Box<dyn PlayEventStream>> {
+    pub fn take_events(&mut self) -> Option<GameEvents> {
         let Stage::Game { events, .. } = &mut self.stage else {
             return None;
         };
@@ -230,7 +231,7 @@ impl PlayTab {
     }
 }
 
-fn refresh_content(game: &dyn PlaySession, content: &mut GameContent, revision: &mut Revision) {
+fn refresh_content(game: &PlayGame, content: &mut GameContent, revision: &mut Revision) {
     let next = game.revision();
     if next != *revision {
         *revision = next;

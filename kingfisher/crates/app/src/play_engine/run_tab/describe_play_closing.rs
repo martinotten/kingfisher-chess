@@ -9,19 +9,23 @@ use super::super::describe_tab_actions::PlayClosing;
 use super::super::run_clock::Timestamp;
 use super::PlayTab;
 use super::Stage;
+use crate::edit_game::Orientation;
+use crate::restore_session::ActivityGame;
 
 impl PlayTab {
     /// What closing this tab needs right now.
     pub fn closing(&self) -> PlayClosing {
-        let Some(tree) = self.tree_with_moves() else {
+        let Stage::Game { game, .. } = &self.stage else {
             return PlayClosing::Ready;
         };
-        match &self.stage {
-            Stage::Game { game, .. } if matches!(game.state(), GameState::Over(_)) => {
-                PlayClosing::HandOver(Box::new(tree))
-            }
-            Stage::Game { .. } => PlayClosing::AskRunning,
-            Stage::Setup { .. } | Stage::Starting => PlayClosing::Ready,
+        let tree = game.tree();
+        if tree.main_line().count() <= 1 {
+            return PlayClosing::Ready;
+        }
+        if matches!(game.state(), GameState::Over(_)) {
+            PlayClosing::HandOver(Box::new(tree))
+        } else {
+            PlayClosing::AskRunning
         }
     }
 
@@ -33,9 +37,10 @@ impl PlayTab {
         }
     }
 
-    /// The game tree to keep in the session file, if a move was played.
-    pub fn unfinished_game(&self) -> Option<GameTree> {
+    /// The game to keep in the session file, if a move was played.
+    pub fn unfinished_game(&self) -> Option<ActivityGame> {
         self.tree_with_moves()
+            .map(|tree| ActivityGame::from_tree(tree, self.orientation()))
     }
 
     /// Whether this tab is an empty setup form.
@@ -43,8 +48,16 @@ impl PlayTab {
         matches!(self.stage, Stage::Setup { .. })
     }
 
-    /// Which colour is at the bottom of the board.
-    pub fn bottom_color(&self) -> Color {
+    /// Board orientation the game is shown with.
+    pub fn orientation(&self) -> Orientation {
+        if self.bottom_color() == Color::Black {
+            Orientation::Black
+        } else {
+            Orientation::White
+        }
+    }
+
+    fn bottom_color(&self) -> Color {
         let PlayScreen::Game(game) = self.snapshot(Timestamp(0)).screen else {
             return Color::White;
         };

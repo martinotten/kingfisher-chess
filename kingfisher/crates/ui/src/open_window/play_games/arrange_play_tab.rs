@@ -1,7 +1,7 @@
 //! Opening, selecting and handing over play activity tabs.
 
 use gpui::Context;
-use kingfisher_app::arrange_tabs::{ActivityKind, TabContent, TabId};
+use kingfisher_app::arrange_tabs::{TabContent, TabId};
 use kingfisher_app::edit_game::Orientation;
 use kingfisher_app::play_engine::{
     BackgroundEvent, EngineChoice, PlayError, PlaySessionId, StartedGame,
@@ -41,134 +41,6 @@ impl Workspace {
                 binary: engine.binary().clone(),
             })
             .collect()
-    }
-
-    fn create_activity(&mut self, tab_id: TabId, kind: ActivityKind, cx: &mut Context<Self>) {
-        if self.activities.contains_key(&tab_id) {
-            return;
-        }
-        match kind {
-            ActivityKind::PlayEngine => {
-                let activity = PlayActivity::open(tab_id, self, None, cx);
-                self.activities.insert(tab_id, Box::new(activity));
-            }
-        }
-    }
-
-    fn create_play_activity(&mut self, tab_id: TabId, fen: Option<String>, cx: &mut Context<Self>) {
-        if self.activities.contains_key(&tab_id) {
-            return;
-        }
-        let activity = PlayActivity::open(tab_id, self, fen, cx);
-        self.activities.insert(tab_id, Box::new(activity));
-    }
-
-    pub(in crate::open_window) fn ensure_activity(
-        &mut self,
-        tab_id: TabId,
-        cx: &mut Context<Self>,
-    ) {
-        if self.activities.contains_key(&tab_id) {
-            return;
-        }
-        let kind = self.tabs.tab(tab_id).and_then(|tab| match tab.content() {
-            TabContent::Activity(kind) => Some(*kind),
-            _ => None,
-        });
-        if let Some(kind) = kind {
-            self.create_activity(tab_id, kind, cx);
-        }
-    }
-
-    fn active_start_tab(&self) -> Option<TabId> {
-        self.tabs.active().filter(|id| {
-            self.tabs
-                .tab(*id)
-                .is_some_and(|tab| matches!(tab.content(), TabContent::Start))
-        })
-    }
-
-    fn reveal_play_activity(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
-        if self.tabs.active() != Some(tab_id) {
-            drop(self.tabs.activate(tab_id));
-        }
-        if self.pages.page() != super::super::Page::Board {
-            self.finish_active_comment(cx);
-            self.pages.show(super::super::Page::Board);
-        }
-        self.ensure_activity(tab_id, cx);
-        self.sync_tabs(cx);
-        self.refresh_active_view(cx);
-        self.schedule_session(cx);
-        self.focus_active(cx);
-        cx.notify();
-    }
-
-    pub(in crate::open_window) fn open_play_engine(&mut self, cx: &mut Context<Self>) {
-        let (tab_id, fen) = match self.active_start_tab() {
-            Some(id) => {
-                drop(
-                    self.tabs
-                        .replace_content(id, TabContent::Activity(ActivityKind::PlayEngine)),
-                );
-                (id, None)
-            }
-            None => (
-                self.tabs
-                    .open_new(TabContent::Activity(ActivityKind::PlayEngine)),
-                None,
-            ),
-        };
-        self.create_play_activity(tab_id, fen, cx);
-        self.reveal_play_activity(tab_id, cx);
-    }
-
-    pub(in crate::open_window) fn show_play_engine(&mut self, cx: &mut Context<Self>) {
-        let active_play = self.tabs.active().filter(|id| self.is_play_tab(*id));
-        if let Some(id) = active_play {
-            self.reveal_play_activity(id, cx);
-            return;
-        }
-        let idle = self.tabs.tabs().iter().find_map(|tab| {
-            let TabContent::Activity(ActivityKind::PlayEngine) = tab.content() else {
-                return None;
-            };
-            self.activities
-                .get(&tab.id())
-                .is_some_and(|activity| activity.is_idle(cx))
-                .then_some(tab.id())
-        });
-        if let Some(id) = idle {
-            self.reveal_play_activity(id, cx);
-            return;
-        }
-        self.open_play_engine(cx);
-    }
-
-    pub(in crate::open_window) fn play_from_here(&mut self, fen: String, cx: &mut Context<Self>) {
-        let tab_id = match self.active_start_tab() {
-            Some(id) => {
-                drop(
-                    self.tabs
-                        .replace_content(id, TabContent::Activity(ActivityKind::PlayEngine)),
-                );
-                id
-            }
-            None => self
-                .tabs
-                .open_new(TabContent::Activity(ActivityKind::PlayEngine)),
-        };
-        self.create_play_activity(tab_id, Some(fen), cx);
-        self.reveal_play_activity(tab_id, cx);
-    }
-
-    fn is_play_tab(&self, tab_id: TabId) -> bool {
-        self.tabs.tab(tab_id).is_some_and(|tab| {
-            matches!(
-                tab.content(),
-                TabContent::Activity(ActivityKind::PlayEngine)
-            )
-        })
     }
 
     pub(super) fn play_hand_over(&mut self, hand: PlayHandOver, cx: &mut Context<Self>) {

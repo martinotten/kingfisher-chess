@@ -14,7 +14,7 @@ use kingfisher_app::arrange_tabs::TabId;
 use kingfisher_app::edit_game::{EditedGame, GameOrigin, Orientation};
 use kingfisher_app::play_engine::{PlayClosing, PlaySettings, PlayTab, Timestamp};
 use kingfisher_app::remember_choice::{ChoiceStore, StoreError};
-use shakmaty::Color;
+use kingfisher_app::restore_session::ActivityGame;
 
 use super::describe_activity::{Closing, ClosingQuestion, EngineListing, TabActivity};
 use super::save_ordered::StoredChoice;
@@ -137,7 +137,7 @@ impl TabActivity for PlayActivity {
             PlayClosing::Ready => Closing::Ready,
             PlayClosing::AskRunning => Closing::Ask(ClosingQuestion::RunningGame),
             PlayClosing::HandOver(tree) => {
-                Closing::HandOver(Box::new(edited_from_tree(*tree, orientation_of(tab))))
+                Closing::HandOver(Box::new(edited_from_tree(*tree, tab.orientation())))
             }
         }
     }
@@ -151,27 +151,14 @@ impl TabActivity for PlayActivity {
             PlayClosing::Ready => Closing::Ready,
             PlayClosing::AskRunning => Closing::Ask(ClosingQuestion::RunningGame),
             PlayClosing::HandOver(tree) => {
-                Closing::HandOver(Box::new(edited_from_tree(*tree, orientation_of(tab))))
+                Closing::HandOver(Box::new(edited_from_tree(*tree, tab.orientation())))
             }
         }
     }
 
-    fn unfinished_game(&self, _cx: &App) -> Option<kingfisher_domain::game_tree::GameTree> {
+    fn unfinished_game(&self, _cx: &App) -> Option<ActivityGame> {
         let state = self.link.state.borrow();
         state.tab.as_ref().and_then(PlayTab::unfinished_game)
-    }
-
-    fn orientation(&self, _cx: &App) -> Orientation {
-        let state = self.link.state.borrow();
-        let bottom = state
-            .tab
-            .as_ref()
-            .map_or(Color::White, PlayTab::bottom_color);
-        if bottom == Color::Black {
-            Orientation::Black
-        } else {
-            Orientation::White
-        }
     }
 
     fn is_idle(&self, _cx: &App) -> bool {
@@ -212,14 +199,6 @@ impl TabActivity for PlayActivity {
             Some(tab) => self.link.runtime.close(tab),
             None => Box::pin(async {}),
         }
-    }
-}
-
-pub(super) fn orientation_of(tab: &PlayTab) -> Orientation {
-    if tab.bottom_color() == Color::Black {
-        Orientation::Black
-    } else {
-        Orientation::White
     }
 }
 

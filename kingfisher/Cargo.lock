@@ -3630,6 +3630,7 @@ dependencies = [
  "futures-util",
  "gpui",
  "gpui_platform",
+ "jiff 0.2.46",
  "kingfisher-app",
  "kingfisher-domain",
  "kingfisher-duckdb",

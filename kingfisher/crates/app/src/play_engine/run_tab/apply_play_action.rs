@@ -108,7 +108,7 @@ impl PlayTab {
         let old = std::mem::replace(&mut self.stage, Stage::Setup { failure: None });
         if let Stage::Game { game, .. } = old {
             effects.hand_over = Some(game.tree());
-            effects.close_game = Some(game);
+            effects.close_game = Some(*game);
         }
         self.active_start = None;
         self.start_cancel = None;
@@ -126,7 +126,7 @@ impl PlayTab {
         let old = std::mem::replace(&mut self.stage, Stage::Starting);
         if let Stage::Game { game, .. } = old {
             effects.hand_over = Some(game.tree());
-            effects.close_game = Some(game);
+            effects.close_game = Some(*game);
         }
         let cancel = Cancel::new();
         self.active_start = Some(session);
@@ -185,7 +185,12 @@ impl PlayTab {
                     game.tick(now)?;
                 }
             }
-            _ => return Ok(()),
+            PlayAction::EditSetup(_)
+            | PlayAction::StartGame
+            | PlayAction::CancelStart
+            | PlayAction::Flip
+            | PlayAction::Analyse
+            | PlayAction::PlayAgain => {}
         }
         refresh_content(game.as_ref(), content, revision);
         Ok(())

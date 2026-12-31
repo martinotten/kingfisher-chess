@@ -9,7 +9,7 @@ use std::time::Instant;
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_files::{self, FileShelf};
 use kingfisher_app::install_engine::{EngineCatalogue, EngineHttp, EngineTarget};
-use kingfisher_app::play_engine::local_today;
+use kingfisher_app::play_engine::format_date;
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore};
 use kingfisher_app::run_engine::EngineLauncher;
 use kingfisher_app::save_game::SaveService;
@@ -104,6 +104,10 @@ fn build_services_with_downloads(
             startup_problems: problems,
         },
     }
+}
+
+fn local_today() -> String {
+    format_date(jiff::Zoned::now().date())
 }
 
 fn play_ports(runtime: &Handle, launcher: Arc<dyn EngineLauncher>) -> PlayPorts {

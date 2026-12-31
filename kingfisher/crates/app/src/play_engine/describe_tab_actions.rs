@@ -5,11 +5,12 @@ use shakmaty::uci::UciMove;
 
 use kingfisher_domain::game_tree::GameTree;
 
+use super::collect_events::GameEvents;
 use super::describe_form::SetupEdit;
 use super::describe_game::EngineFailureChoice;
 use super::describe_setup::GameSetup;
 use super::describe_snapshot::PlaySessionId;
-use super::port::{PlayEventStream, PlaySession};
+use super::play_game::PlayGame;
 use super::remember_settings::PlaySettings;
 use crate::run_jobs::Cancel;
 
@@ -65,19 +66,9 @@ pub struct PlayStart {
 /// A started game and its background event stream.
 pub struct StartedGame {
     /// The running game.
-    pub game: Box<dyn PlaySession>,
+    pub game: PlayGame,
     /// Replies of engines and opening book lookups.
-    pub events: Box<dyn PlayEventStream>,
-}
-
-impl StartedGame {
-    /// Bundles a started game with its background replies.
-    pub fn new(game: impl PlaySession + 'static, events: impl PlayEventStream + 'static) -> Self {
-        Self {
-            game: Box::new(game),
-            events: Box::new(events),
-        }
-    }
+    pub events: GameEvents,
 }
 
 /// What the composer must do after applying an action.
@@ -88,7 +79,7 @@ pub struct PlayEffects {
     /// Cancel the running start job.
     pub cancel_start: bool,
     /// Close this old game in a job.
-    pub close_game: Option<Box<dyn PlaySession>>,
+    pub close_game: Option<PlayGame>,
     /// Save these changed remembered settings.
     pub settings: Option<PlaySettings>,
     /// The finished game tree that leaves this tab when a rematch starts.
@@ -111,5 +102,5 @@ pub struct PlayFinished {
     /// Whether the result became the tab's game.
     pub accepted: bool,
     /// A stale game that must be closed and dropped.
-    pub close: Option<Box<dyn PlaySession>>,
+    pub close: Option<PlayGame>,
 }

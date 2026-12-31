@@ -109,12 +109,10 @@ impl TabActivity for FakeActivity {
         self.hand_over()
     }
 
-    fn unfinished_game(&self, _cx: &App) -> Option<GameTree> {
-        self.unfinished.clone()
-    }
-
-    fn orientation(&self, _cx: &App) -> Orientation {
-        Orientation::White
+    fn unfinished_game(&self, _cx: &App) -> Option<kingfisher_app::restore_session::ActivityGame> {
+        self.unfinished.clone().map(|tree| {
+            kingfisher_app::restore_session::ActivityGame::from_tree(tree, Orientation::White)
+        })
     }
 
     fn is_idle(&self, _cx: &App) -> bool {

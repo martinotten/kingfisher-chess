@@ -1,6 +1,8 @@
 //! Tests for play tab.
 
 use super::*;
+use crate::edit_game::Orientation;
+use crate::restore_session::ActivityGame;
 
 #[test]
 fn play_tab_defaults_to_first_engine_or_two_people_without_engines() {
@@ -132,7 +134,7 @@ async fn play_tab_owns_start_snapshot_background_tick_rematch_and_close() {
             .unwrap();
     let finished = tab.finish_start(
         start.session,
-        Ok(StartedGame::new(game, events)),
+        Ok(StartedGame { game, events }),
         Timestamp(0),
     );
     assert!(finished.accepted);
@@ -226,7 +228,7 @@ async fn cancelling_start_returns_to_form_and_stops_slow_launcher() {
         .unwrap();
     assert!(matches!(result, Err(PlayError::StartCancelled)));
     assert_eq!(active.load(Ordering::SeqCst), 0);
-    let started = result.map(|(game, events)| StartedGame::new(game, events));
+    let started = result.map(|(game, events)| StartedGame { game, events });
     let finished = tab.finish_start(start.session, started, Timestamp(0));
     assert!(!finished.accepted);
     let PlayScreen::Setup(view) = tab.snapshot(Timestamp(0)).screen else {
@@ -339,7 +341,7 @@ async fn play_tab_loads_settings_updates_engines_and_finishes_cancelled_or_stale
             .unwrap();
     let stale = tab.finish_start(
         PlaySessionId::new(99),
-        Ok(StartedGame::new(game, events)),
+        Ok(StartedGame { game, events }),
         Timestamp(0),
     );
     assert!(!stale.accepted);
@@ -414,7 +416,7 @@ async fn play_tab_applies_game_actions_background_events_and_errors() {
             .unwrap();
     let finished = tab.finish_start(
         start.session,
-        Ok(StartedGame::new(game, events)),
+        Ok(StartedGame { game, events }),
         Timestamp(0),
     );
     assert!(finished.accepted);
@@ -526,7 +528,7 @@ async fn play_tab_applies_game_actions_background_events_and_errors() {
             .unwrap();
     tab.finish_start(
         start.session,
-        Ok(StartedGame::new(game, events)),
+        Ok(StartedGame { game, events }),
         Timestamp(0),
     );
     tab.apply(
@@ -577,7 +579,7 @@ async fn play_tab_applies_game_actions_background_events_and_errors() {
             .unwrap();
     tab.finish_start(
         start.session,
-        Ok(StartedGame::new(game, events)),
+        Ok(StartedGame { game, events }),
         Timestamp(0),
     );
     tab.apply_background(
@@ -639,7 +641,7 @@ async fn play_tab_applies_game_actions_background_events_and_errors() {
             .unwrap();
     tab.finish_start(
         start.session,
-        Ok(StartedGame::new(game, events)),
+        Ok(StartedGame { game, events }),
         Timestamp(0),
     );
     tab.apply(&PlayAction::Abort, Timestamp(100), "2026.12.30")
@@ -685,7 +687,7 @@ async fn finished_game_is_handed_over_before_rematch_and_running_close_asks() {
             .unwrap();
     let finished = tab.finish_start(
         start.session,
-        Ok(StartedGame::new(game, events)),
+        Ok(StartedGame { game, events }),
         Timestamp(0),
     );
     assert!(finished.accepted);
@@ -700,8 +702,19 @@ async fn finished_game_is_handed_over_before_rematch_and_running_close_asks() {
     )
     .unwrap();
     let running = tab.unfinished_game().expect("running game has moves");
+    assert_eq!(running.orientation, Orientation::White);
+    assert!(running.pgn.contains("e4"), "{}", running.pgn);
     assert_eq!(tab.closing(), PlayClosing::AskRunning);
-    assert_eq!(tab.end(), PlayClosing::HandOver(Box::new(running.clone())));
+    let ended = match tab.end() {
+        PlayClosing::HandOver(tree) => *tree,
+        other => panic!("expected handover, got {other:?}"),
+    };
+    let tags = ended.tags();
+    let white = tags
+        .iter()
+        .find(|tag| tag.name == "White")
+        .map(|tag| tag.value.as_str());
+    assert_eq!(white, Some("Alice"));
     tab.apply(
         &PlayAction::PlayMove(move_at(
             "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
@@ -713,15 +726,15 @@ async fn finished_game_is_handed_over_before_rematch_and_running_close_asks() {
     .unwrap();
     tab.apply(&PlayAction::Resign, Timestamp(3_000), "2026.12.30")
         .unwrap();
-    assert_eq!(
-        tab.closing(),
-        PlayClosing::HandOver(Box::new(tab.unfinished_game().unwrap()))
-    );
-    assert_eq!(tab.end(), tab.closing());
     let tree = match tab.closing() {
         PlayClosing::HandOver(tree) => *tree,
         other => panic!("expected handover, got {other:?}"),
     };
+    assert_eq!(
+        tab.unfinished_game(),
+        Some(ActivityGame::from_tree(tree.clone(), Orientation::White))
+    );
+    assert_eq!(tab.end(), tab.closing());
     let tags = tree.tags();
     let tag = |name: &str| {
         tags.iter()
@@ -804,7 +817,7 @@ async fn play_tab_reports_changed_settings_and_applies_tick_and_takeback() {
             .unwrap();
     tab.finish_start(
         start.session,
-        Ok(StartedGame::new(game, events)),
+        Ok(StartedGame { game, events }),
         Timestamp(0),
     );
     tab.apply(
@@ -867,7 +880,7 @@ async fn play_tab_tick_ends_the_game_when_the_flag_falls() {
             .unwrap();
     tab.finish_start(
         start.session,
-        Ok(StartedGame::new(game, events)),
+        Ok(StartedGame { game, events }),
         Timestamp(0),
     );
     tab.apply(&PlayAction::Tick, Timestamp(60_001), "2026.12.30")
@@ -928,7 +941,7 @@ async fn finishing_a_prepared_start_begins_the_clock_when_the_game_is_shown() {
     assert_eq!(game.state(), &GameState::SettingUp);
     let finished = tab.finish_start(
         start.session,
-        Ok(StartedGame::new(game, events)),
+        Ok(StartedGame { game, events }),
         Timestamp(2_500),
     );
     assert!(finished.accepted);
@@ -946,9 +959,104 @@ async fn finishing_a_prepared_start_begins_the_clock_when_the_game_is_shown() {
         later.white_clock.as_ref().map(|clock| clock.remaining),
         Some(Millis(59_000))
     );
-    assert_eq!(tab.bottom_color(), Color::White);
+    assert_eq!(tab.orientation(), Orientation::White);
     tab.apply(&PlayAction::Flip, Timestamp(3_500), "2026.12.30")
         .unwrap();
-    assert_eq!(tab.bottom_color(), Color::Black);
+    assert_eq!(tab.orientation(), Orientation::Black);
     tab.close().await;
+}
+
+#[tokio::test]
+async fn play_tab_analyse_hands_over_finished_game_and_returns_to_setup() {
+    let mut tab = PlayTab::new(PlaySettings::default(), Vec::new());
+    assert_eq!(tab.orientation(), Orientation::White);
+    let expect = tab
+        .apply(&PlayAction::Analyse, Timestamp(0), "2026.12.30")
+        .unwrap();
+    assert!(expect.hand_over.is_none());
+    assert!(expect.close_game.is_none());
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    let deps = PlayDeps::new(
+        Arc::new(NoopLauncher),
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    let (game, events) =
+        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
+            .await
+            .unwrap();
+    tab.finish_start(
+        start.session,
+        Ok(StartedGame { game, events }),
+        Timestamp(0),
+    );
+    tab.apply(
+        &PlayAction::PlayMove(start_move("e2e4")),
+        Timestamp(100),
+        "2026.12.30",
+    )
+    .unwrap();
+    let running = tab
+        .apply(&PlayAction::Analyse, Timestamp(200), "2026.12.30")
+        .unwrap();
+    assert!(running.hand_over.is_none());
+    tab.apply(&PlayAction::Resign, Timestamp(300), "2026.12.30")
+        .unwrap();
+    let tree = match tab.closing() {
+        PlayClosing::HandOver(tree) => *tree,
+        other => panic!("expected handover, got {other:?}"),
+    };
+    let effects = tab
+        .apply(&PlayAction::Analyse, Timestamp(400), "2026.12.30")
+        .unwrap();
+    assert_eq!(effects.hand_over, Some(tree));
+    assert!(effects.close_game.is_some());
+    assert!(matches!(
+        tab.snapshot(Timestamp(400)).screen,
+        PlayScreen::Setup(_)
+    ));
+    assert_eq!(tab.closing(), PlayClosing::Ready);
+    assert!(tab.unfinished_game().is_none());
+    assert!(tab.is_idle());
+    if let Some(old) = effects.close_game {
+        old.close().await;
+    }
+    tab.close().await;
+}
+
+#[test]
+fn editing_the_setup_clears_a_previous_start_failure() {
+    let mut tab = PlayTab::new(PlaySettings::default(), engine_choices());
+    tab.apply(
+        &PlayAction::EditSetup(SetupEdit::UseEngine {
+            side: SideSlot::Second,
+            binary: Some(EngineBinary::new("/missing")),
+        }),
+        Timestamp(0),
+        "2026.12.30",
+    )
+    .unwrap();
+    tab.apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let PlayScreen::Setup(view) = tab.snapshot(Timestamp(0)).screen else {
+        panic!("setup expected");
+    };
+    assert!(view.failure.is_some());
+    tab.apply(
+        &PlayAction::EditSetup(SetupEdit::UseEngine {
+            side: SideSlot::Second,
+            binary: Some(EngineBinary::new("/opt/stockfish")),
+        }),
+        Timestamp(0),
+        "2026.12.30",
+    )
+    .unwrap();
+    let PlayScreen::Setup(view) = tab.snapshot(Timestamp(0)).screen else {
+        panic!("setup expected");
+    };
+    assert!(view.failure.is_none());
 }

@@ -1564,3 +1564,36 @@ fn activity_tab_without_game_stores_only_its_kind_and_orientation() {
         TabContent::Activity(ActivityKind::PlayEngine)
     ));
 }
+
+#[test]
+fn activity_game_captures_a_tree_as_pgn_with_its_orientation() {
+    let tree = parse_game("1. e4 e5 *").tree;
+    let game = ActivityGame::from_tree(tree, Orientation::Black);
+    assert_eq!(game.orientation, Orientation::Black);
+    assert!(game.pgn.contains("e4"), "{}", game.pgn);
+    assert!(game.pgn.contains("e5"), "{}", game.pgn);
+}
+
+#[test]
+fn session_of_only_unknown_activities_restores_one_start_tab_and_clamps_active() {
+    let raw = br#"{
+      "version": 1,
+      "tabs": [
+        {"Activity": {"kind": "future_one"}},
+        {"Activity": {"kind": "future_two", "pgn": null}}
+      ],
+      "active": 1
+    }"#;
+    let port = FakePort::with_session(raw);
+    let restored = restore(&port).unwrap();
+    assert_eq!(restored.tab_count(), 1);
+    assert_eq!(restored.tabs()[0].title, TabTitle::Start);
+    let mut tabs = Tabs::new();
+    let ids = restored.install(&mut tabs).unwrap();
+    assert_eq!(ids.len(), 1);
+    assert_eq!(tabs.active(), Some(ids[0]));
+    assert!(matches!(
+        tabs.tab(ids[0]).unwrap().content(),
+        TabContent::Start
+    ));
+}

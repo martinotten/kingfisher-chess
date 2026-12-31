@@ -13,6 +13,7 @@ mod describe_tab;
 mod install_engine;
 mod navigate_tabs;
 mod navigate_window;
+mod open_activity;
 mod open_files;
 mod play_games;
 mod press_shortcuts;

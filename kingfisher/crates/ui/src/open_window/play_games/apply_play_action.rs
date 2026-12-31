@@ -9,7 +9,6 @@ use kingfisher_app::play_engine::{
 use super::super::PlayRequest;
 use super::PlayLink;
 use super::arrange_play_tab::{PlayCompletion, PlayHandOver};
-use super::orientation_of;
 
 pub(super) fn apply(
     link: &PlayLink,
@@ -27,7 +26,7 @@ pub(super) fn apply(
             link.store_snapshot(None);
             return Ok(None);
         };
-        let orientation = orientation_of(tab);
+        let orientation = tab.orientation();
         let effects = tab.apply(action, now, &date)?;
         (effects, tab.snapshot(now), orientation)
     };
@@ -99,11 +98,10 @@ fn action_changes_session(action: &PlayAction) -> bool {
     )
 }
 
-fn spawn_start(link: &PlayLink, start: PlayStart, now: Timestamp, cx: &mut App) {
+fn spawn_start(link: &PlayLink, start: PlayStart, _now: Timestamp, cx: &mut App) {
     let request = PlayRequest {
         setup: start.setup,
         cancel: start.cancel,
-        now,
     };
     let future = link.runtime.start(request);
     let session = start.session;

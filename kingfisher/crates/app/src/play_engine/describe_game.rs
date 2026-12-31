@@ -243,11 +243,6 @@ pub struct GameUpdate {
 }
 
 impl GameUpdate {
-    /// Builds an update from the events that happened.
-    pub fn from_events(events: Vec<GameEvent>) -> Self {
-        Self { events }
-    }
-
     pub(super) fn with(events: Vec<GameEvent>) -> Self {
         Self { events }
     }

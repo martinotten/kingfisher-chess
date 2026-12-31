@@ -77,16 +77,16 @@ pub use describe_setup::{
     StartChoice, Strength,
 };
 pub use describe_snapshot::{
-    EngineChoice, GameContent, GameSnapshot, MoveSnapshot, PlayScreen, PlaySessionId, PlaySnapshot,
+    EngineChoice, GameSnapshot, MoveSnapshot, PlayScreen, PlaySessionId, PlaySnapshot,
     PlayerSnapshot, SetupView, StartFailure, StartFailureReason, StartFailureReason as StartReason,
 };
 pub use describe_tab_actions::{
     PlayAction, PlayClosing, PlayEffects, PlayFinished, PlayStart, StartedGame,
 };
 pub use error::{BookEntryProblem, BookError, PlayError, SetupError, SetupField, SetupProblem};
-pub use format_date::local_today;
+pub use format_date::format_date;
 pub use play_game::{PlayDeps, PlayGame};
-pub use port::{OpeningBookFiles, PlayEventStream, PlaySession};
+pub use port::OpeningBookFiles;
 pub use remember_settings::{
     BOOK_KEY, BookSettings, COLOURS_KEY, ClockSetting, FIRST_PLAYER_KEY, PlaySettings,
     PlayerSetting, SECOND_PLAYER_KEY, START_KEY, SettingName, SettingsLoad, SideSettings,

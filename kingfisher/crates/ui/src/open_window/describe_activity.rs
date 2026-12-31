@@ -2,9 +2,9 @@
 
 use futures_util::future::BoxFuture;
 use gpui::{AnyView, App, Window};
-use kingfisher_app::edit_game::{EditedGame, Orientation};
+use kingfisher_app::edit_game::EditedGame;
+use kingfisher_app::restore_session::ActivityGame;
 use kingfisher_app::run_engine::EngineBinary;
-use kingfisher_domain::game_tree::GameTree;
 
 /// Why closing an activity tab needs a question first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,10 +50,7 @@ pub trait TabActivity {
     fn end_closing(&mut self, cx: &mut App) -> Closing;
 
     /// The unfinished or unsaved game to keep in the session file.
-    fn unfinished_game(&self, cx: &App) -> Option<GameTree>;
-
-    /// Board orientation stored with the game in the session file.
-    fn orientation(&self, cx: &App) -> Orientation;
+    fn unfinished_game(&self, cx: &App) -> Option<ActivityGame>;
 
     /// Whether this activity shows an idle setup without a running job.
     fn is_idle(&self, cx: &App) -> bool;
