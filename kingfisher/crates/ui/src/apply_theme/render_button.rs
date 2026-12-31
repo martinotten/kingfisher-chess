@@ -155,6 +155,7 @@ fn attach_handler(element: Stateful<Div>, handler: Option<ClickHandler>) -> Stat
                 return;
             }
             window.prevent_default();
+            cx.stop_propagation();
             if let Some(handler) = &key_handler {
                 handler(&ClickEvent::default(), window, cx);
             }

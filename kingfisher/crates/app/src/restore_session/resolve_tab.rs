@@ -85,7 +85,11 @@ pub fn apply_activation(tabs: &mut Tabs, result: ActivatedTab) -> Result<bool, A
     };
     let mut game = build_game(pending, result.tree);
     game.set_orientation(pending.orientation);
-    game.go_to_path(&pending.selected);
+    if pending.select_end {
+        game.go_to_end();
+    } else {
+        game.go_to_path(&pending.selected);
+    }
     tabs.replace_content(result.tab_id, TabContent::game(game))?;
     Ok(true)
 }

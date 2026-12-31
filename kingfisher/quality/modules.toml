@@ -368,6 +368,7 @@ users = [
     "app::review_game",
     "desktop::build_window",
     "desktop::start_analysis",
+    "desktop::start_games",
     "engine::run_engine",
     "ui::analyse_position",
     "ui::install_engine",

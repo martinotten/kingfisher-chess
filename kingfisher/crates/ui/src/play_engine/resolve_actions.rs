@@ -127,7 +127,7 @@ impl PlayEngineView {
             CommandId::CancelPremove => {
                 self.run_game_action(&PlayAction::CancelPremove, window, cx);
             }
-            CommandId::Analyse => self.emit_event(PlayEvent::OpenAnalysis, cx),
+            CommandId::Analyse => self.run_game_action(&PlayAction::Analyse, window, cx),
             CommandId::PlayAgain => self.run_game_action(&PlayAction::PlayAgain, window, cx),
             CommandId::RestartEngine => {
                 self.run_game_action(

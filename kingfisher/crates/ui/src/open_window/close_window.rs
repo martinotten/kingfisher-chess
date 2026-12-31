@@ -27,6 +27,9 @@ impl Workspace {
                 cx.notify();
                 return;
             }
+            if ws.resolve_activity_tab_close(tab_id, cx) {
+                return;
+            }
             match ws.tabs.close(tab_id) {
                 Ok(CloseOutcome::Closed(_)) => ws.after_tab_closed(tab_id, cx),
                 Ok(CloseOutcome::NeedsDecision(_)) => ws.show_close_tab_dialog(tab_id, cx),
@@ -43,7 +46,7 @@ impl Workspace {
         }
     }
 
-    fn after_tab_closed(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
+    pub(super) fn after_tab_closed(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
         self.saving.clear_tab(tab_id);
         self.activating.remove(&tab_id);
         self.clear_panel_for(tab_id);
@@ -94,6 +97,7 @@ impl Workspace {
     pub(super) fn handle_dialog_choice(&mut self, choice: &'static str, cx: &mut Context<Self>) {
         match self.dialogs.dialog.take() {
             Some(DialogState::Save(question)) => self.handle_save_choice(question, choice, cx),
+            Some(DialogState::Activity(close)) => self.handle_activity_choice(&close, choice, cx),
             Some(DialogState::CloseTab(tab_id)) => self.handle_close_choice(tab_id, choice, cx),
             Some(DialogState::Quit { changed }) => self.handle_quit_choice(changed, choice, cx),
             Some(DialogState::SessionWriteFailed) => self.handle_session_failed_choice(choice, cx),
@@ -106,7 +110,7 @@ impl Workspace {
     fn handle_session_failed_choice(&mut self, choice: &'static str, cx: &mut Context<Self>) {
         self.hide_decision_dialog(cx);
         match choice {
-            "quit_anyway" => self.close_window_handle(cx),
+            "quit_anyway" => self.finish_window_close(cx),
             "retry" => self.begin_quit_flush(cx),
             _ => {
                 self.dialogs.flush_after_quit = false;
@@ -160,17 +164,26 @@ impl Workspace {
         let _ = self.try_quit(cx);
     }
 
-    fn try_quit(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Closing waits for running writes, and for the last session: quitting
+    /// before it is read would overwrite it with an empty one.
+    fn must_wait_to_close(&self) -> bool {
+        !self.init_done
+            || self.saving.any_saving()
+            || !self.saves.is_settled()
+            || !self.install_flow.save_settled()
+            || !self.files.save_settled()
+            || !self.files.changes_settled()
+    }
+
+    pub(super) fn try_quit(&mut self, cx: &mut Context<Self>) -> bool {
         self.run_route(cx, |ws, cx| {
             ws.retry_failed_saves(cx);
-            if ws.saving.any_saving()
-                || !ws.saves.is_settled()
-                || !ws.install_flow.save_settled()
-                || !ws.files.save_settled()
-                || !ws.files.changes_settled()
-            {
+            if ws.must_wait_to_close() {
                 ws.dialogs.push_pending_close(PendingClose::Quit);
                 cx.notify();
+                return false;
+            }
+            if !ws.resolve_activities_before_quit(cx) {
                 return false;
             }
             if ws.tabs.needs_decision() {
@@ -231,7 +244,8 @@ impl Workspace {
     }
 
     fn begin_quit_flush(&mut self, cx: &mut Context<Self>) {
-        let request = match self.session.take_flush_request(&self.tabs) {
+        let games = self.activity_games(cx);
+        let request = match self.session.take_flush_request(&self.tabs, &games) {
             Ok(request) => request,
             Err(error) => {
                 self.show_session_write_failed(&error.to_string(), cx);
@@ -278,10 +292,10 @@ impl Workspace {
             self.show_session_write_failed(&detail, cx);
             return;
         }
-        self.close_window_handle(cx);
+        self.finish_window_close(cx);
     }
 
-    fn close_window_handle(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_window_handle(&mut self, cx: &mut Context<Self>) {
         if let Some(handle) = self.window_handle {
             drop(handle.update(cx, |_, window, _| window.remove_window()));
         }
@@ -295,14 +309,10 @@ impl Workspace {
 
     pub(super) fn drain_pending_closes(&mut self, cx: &mut Context<Self>) {
         self.continue_file_changes(cx);
-        if !self.dialogs.can_drain(
-            self.saving.any_saving()
-                || !self.saves.is_settled()
-                || !self.install_flow.save_settled()
-                || !self.files.save_settled()
-                || !self.files.changes_settled(),
-            self.chooser.is_some(),
-        ) {
+        if !self
+            .dialogs
+            .can_drain(self.must_wait_to_close(), self.chooser.is_some())
+        {
             return;
         }
         self.ask_waiting_question(cx);
@@ -317,13 +327,10 @@ impl Workspace {
                     return;
                 }
             }
-            if !self.dialogs.can_drain(
-                self.saving.any_saving()
-                    || !self.saves.is_settled()
-                    || !self.install_flow.save_settled()
-                    || !self.files.save_settled(),
-                self.chooser.is_some(),
-            ) {
+            if !self
+                .dialogs
+                .can_drain(self.must_wait_to_close(), self.chooser.is_some())
+            {
                 return;
             }
         }

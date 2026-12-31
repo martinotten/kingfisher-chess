@@ -91,6 +91,7 @@ impl Workspace {
             chooser: None,
             dialogs: Dialogs::new(),
             active: ActivePanel::new(),
+            activities: std::collections::HashMap::new(),
             activating: HashSet::new(),
             saving: SaveState::new(),
             saves: super::save_ordered::OrderedSaves::new(),
@@ -102,6 +103,7 @@ impl Workspace {
             window_placement: None,
             _window_bounds_subscription: None,
             _window_activation_subscription: None,
+            _focus_lost_subscription: None,
             problems: std::collections::VecDeque::new(),
             timer_task: Task::ready(()),
         };
@@ -188,6 +190,9 @@ impl Workspace {
                 workspace.window_activation_changed(window, cx)
             }),
         );
+        // A closed dialog takes the focused control with it.
+        self._focus_lost_subscription =
+            Some(cx.on_focus_lost(window, |workspace, _, cx| workspace.focus_active(cx)));
         let root = self.files.root().to_path_buf();
         self.browse_view
             .update(cx, |view, cx| view.set_root(root, cx));
@@ -306,6 +311,7 @@ impl Workspace {
 
     fn on_start_event(&mut self, event: StartEvent, cx: &mut Context<Self>) {
         match event {
+            StartEvent::PlayEngine => self.open_play_engine(cx),
             StartEvent::NewGame => self.new_game(cx),
             StartEvent::OpenFile => self.prompt_open_files(cx),
             StartEvent::OpenRecent(path) => self.open_paths(vec![path], cx),

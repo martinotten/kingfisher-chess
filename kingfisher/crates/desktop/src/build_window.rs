@@ -9,6 +9,7 @@ use std::time::Instant;
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_files::{self, FileShelf};
 use kingfisher_app::install_engine::{EngineCatalogue, EngineHttp, EngineTarget};
+use kingfisher_app::play_engine::format_date;
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore};
 use kingfisher_app::run_engine::EngineLauncher;
 use kingfisher_app::save_game::SaveService;
@@ -16,13 +17,14 @@ use kingfisher_engine::run_engine::UciEngineLauncher;
 use kingfisher_files::browse_files::DiskShelf;
 use kingfisher_files::create_profile_dir::create_profile_dir;
 use kingfisher_files::open_game::FileGameReader;
+use kingfisher_files::play_engine::FileOpeningBook;
 use kingfisher_files::remember_choice::{self, StoreNotice};
 use kingfisher_files::restore_session::FileSessionPort;
 use kingfisher_files::save_game::FileSavePort;
 use kingfisher_network::allow_network::HttpClient;
 use kingfisher_network::install_engine::EngineClient;
 use kingfisher_ui::open_window::{
-    AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, Services,
+    AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, PlayPorts, Services,
     StartupProblem, WorkspacePorts,
 };
 use tokio::runtime::Handle;
@@ -31,6 +33,7 @@ use self::build_fallbacks::{DiskShelves, UnavailableDownloads, UnavailableShelf}
 use crate::choose_paths::GpuiPrompts;
 use crate::spawn_jobs::BlockingJobs;
 use crate::start_analysis::{LocalAnalysis, LocalDownloads, LocalEngineProbe};
+use crate::start_games::LocalPlay;
 
 /// Creates services with the real adapters for `data_dir`.
 pub fn build_services(data_dir: PathBuf, launch: Launch, runtime: Handle) -> Services {
@@ -87,6 +90,7 @@ fn build_services_with_downloads(
             permission,
             target,
         },
+        play: play_ports(&runtime, launcher),
         files: FilePorts {
             shelf,
             opener: Arc::new(DiskShelves),
@@ -99,6 +103,21 @@ fn build_services_with_downloads(
             launch,
             startup_problems: problems,
         },
+    }
+}
+
+fn local_today() -> String {
+    format_date(jiff::Zoned::now().date())
+}
+
+fn play_ports(runtime: &Handle, launcher: Arc<dyn EngineLauncher>) -> PlayPorts {
+    PlayPorts {
+        runtime: Arc::new(LocalPlay::new(
+            runtime.clone(),
+            launcher,
+            Arc::new(FileOpeningBook),
+        )),
+        today: Arc::new(local_today),
     }
 }
 

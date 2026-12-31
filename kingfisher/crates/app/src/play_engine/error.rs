@@ -242,6 +242,9 @@ pub enum PlayError {
     /// Starting the game was cancelled before it began.
     #[error("starting the game was cancelled")]
     StartCancelled,
+    /// Starting the game failed unexpectedly.
+    #[error("the game could not be started")]
+    StartFailed,
     /// The game is still setting up.
     #[error("the game has not started yet")]
     NotStarted,

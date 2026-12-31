@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use super::Workspace;
-use crate::apply_theme::{Button, ButtonKind, Checkbox, EmptyState, Theme};
+use crate::apply_theme::{Button, ButtonKind, Checkbox, EmptyState, Theme, move_focus};
 use crate::report_problem::{Notice, render_notice};
 use crate::translate_text::{Language, tr};
 
@@ -18,6 +18,10 @@ impl Workspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let root = self.render_root(cx);
+        if !self.init_done {
+            return root;
+        }
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let board_page = self.pages.page() == super::Page::Board;
@@ -47,7 +51,18 @@ impl Workspace {
                     .relative()
                     .child(content),
             );
-        let root = div()
+        let root = root
+            .on_drop(cx.listener(Self::handle_drop))
+            .children(sidebar)
+            .child(main);
+        self.attach_overlays(root, cx)
+    }
+
+    /// The empty window. It stays empty until the last session is read, because
+    /// anything opened earlier would be replaced by the restored tabs.
+    fn render_root(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = Theme::current(cx);
+        div()
             .id("kingfisher")
             .debug_selector(|| "workspace".to_owned())
             .role(Role::Application)
@@ -60,10 +75,7 @@ impl Workspace {
             .text_color(theme.palette.text)
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::on_key_capture))
-            .on_drop(cx.listener(Self::handle_drop))
-            .children(sidebar)
-            .child(main);
-        self.attach_overlays(root, cx)
+            .on_key_down(move_focus)
     }
 
     fn attach_overlays(&self, root: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
@@ -195,6 +207,11 @@ impl Workspace {
         if matches!(active_kind, super::describe_tab::ActiveKind::Start) {
             let page = self.start_page.clone();
             return div().size_full().child(page).into_any_element();
+        }
+        if let super::describe_tab::ActiveKind::Activity(tab_id) = active_kind
+            && let Some(activity) = self.activities.get(&tab_id)
+        {
+            return div().size_full().child(activity.view()).into_any_element();
         }
         let loading = matches!(active_kind, super::describe_tab::ActiveKind::Pending(_));
         let (title, description) = if loading {

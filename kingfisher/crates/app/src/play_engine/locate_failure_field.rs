@@ -31,6 +31,8 @@ pub enum StartFailureReason {
         /// The engine failure.
         error: EngineError,
     },
+    /// Starting the game failed unexpectedly.
+    StartFailed,
 }
 
 /// Maps a start error to the field where the user can fix it.
@@ -50,6 +52,10 @@ pub(super) fn start_failure(error: PlayError, form: &SetupForm) -> Option<StartF
                 side,
                 error: source,
             },
+        }),
+        PlayError::StartFailed => Some(StartFailure {
+            field: SetupField::FirstPlayer,
+            reason: StartFailureReason::StartFailed,
         }),
         _ => None,
     }

@@ -1,34 +1,67 @@
-//! The left bar and switching between Board, Files and Engines.
+//! The left bar: one table of its entries with their names, icons and keys.
 
 use gpui::{Context, KeyDownEvent, Role, SharedString, Stateful, div, prelude::*, px};
+use kingfisher_app::arrange_tabs::{ActivityKind, Page, TabContent, TabId};
 
 use super::Workspace;
 use crate::apply_theme::{TextTooltip, Theme};
 use crate::translate_text::{Language, shortcut_text, tr};
-use kingfisher_app::arrange_tabs::Page;
 
-fn page_title(page: Page, language: Language) -> &'static str {
-    match page {
-        Page::Board => tr!(language, "page.board"),
-        Page::Files => tr!(language, "page.files"),
-        Page::Engines => tr!(language, "page.engines"),
-    }
+/// What an entry of the left bar shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Section {
+    Page(Page),
+    Activity(ActivityKind),
 }
 
-fn page_icon(page: Page) -> &'static str {
-    match page {
-        Page::Board => "♜",
-        Page::Files => "▤",
-        Page::Engines => "⚙",
-    }
+/// One entry of the left bar.
+struct SidebarEntry {
+    section: Section,
+    slug: &'static str,
+    icon: &'static str,
+    /// Letter pressed together with the main modifier and Shift.
+    letter: &'static str,
+    title: fn(Language) -> &'static str,
 }
 
-fn page_key(page: Page) -> &'static str {
-    match page {
-        Page::Board => "Shift+B",
-        Page::Files => "Shift+F",
-        Page::Engines => "Shift+E",
-    }
+/// All entries from top to bottom. The keys are dispatched from here too.
+const SIDEBAR: [SidebarEntry; 4] = [
+    SidebarEntry {
+        section: Section::Page(Page::Board),
+        slug: "board",
+        icon: "♜",
+        letter: "g",
+        title: |language| tr!(language, "page.board"),
+    },
+    SidebarEntry {
+        section: Section::Activity(ActivityKind::PlayEngine),
+        slug: "play",
+        icon: "♟",
+        letter: "p",
+        title: |language| tr!(language, "page.play"),
+    },
+    SidebarEntry {
+        section: Section::Page(Page::Files),
+        slug: "files",
+        icon: "▤",
+        letter: "f",
+        title: |language| tr!(language, "page.files"),
+    },
+    SidebarEntry {
+        section: Section::Page(Page::Engines),
+        slug: "engines",
+        icon: "⚙",
+        letter: "e",
+        title: |language| tr!(language, "page.engines"),
+    },
+];
+
+/// The section opened by the main modifier, Shift and `letter`.
+pub(super) fn section_for_letter(letter: &str) -> Option<Section> {
+    SIDEBAR
+        .iter()
+        .find(|entry| entry.letter == letter)
+        .map(|entry| entry.section)
 }
 
 fn sidebar_colour(theme: Theme, active: bool, border: bool) -> gpui::Rgba {
@@ -47,37 +80,21 @@ fn sidebar_text_colour(theme: Theme, active: bool) -> gpui::Rgba {
     }
 }
 
-fn page_debug_id(page: Page) -> &'static str {
-    match page {
-        Page::Board => "sidebar-board",
-        Page::Files => "sidebar-files",
-        Page::Engines => "sidebar-engines",
-    }
-}
-
-fn sidebar_slug(page: Page) -> &'static str {
-    match page {
-        Page::Board => "board",
-        Page::Files => "files",
-        Page::Engines => "engines",
-    }
-}
-
-fn sidebar_content(page: Page, title: &str, theme: Theme) -> gpui::Div {
-    let title_id = format!("sidebar-title-{}", sidebar_slug(page));
+fn sidebar_content(entry: &SidebarEntry, title: &'static str, theme: Theme) -> gpui::Div {
+    let title_id = format!("sidebar-title-{}", entry.slug);
     div()
         .flex()
         .flex_col()
         .items_center()
         .gap(px(2.0))
-        .child(div().text_size(px(theme.text.md)).child(page_icon(page)))
+        .child(div().text_size(px(theme.text.md)).child(entry.icon))
         .child(
             div()
                 .id(title_id.clone())
                 .debug_selector(move || title_id)
                 .whitespace_nowrap()
                 .text_size(px(theme.text.xs))
-                .child(title.to_owned()),
+                .child(title),
         )
 }
 
@@ -129,21 +146,69 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn sidebar_item(
+    /// Shows a section of the left bar.
+    pub(super) fn show_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        match section {
+            Section::Activity(kind) => self.show_activity(kind, cx),
+            Section::Page(Page::Board) if self.pages.page() == Page::Board => {
+                self.leave_activity_tab(cx);
+            }
+            Section::Page(page) => self.show_page(page, cx),
+        }
+    }
+
+    /// From another page the board comes back as it was left. Chosen while an
+    /// activity is shown, it goes on to the last game or start tab.
+    fn leave_activity_tab(&mut self, cx: &mut Context<Self>) {
+        if self.shown_activity().is_none() {
+            self.focus_active(cx);
+            return;
+        }
+        match self.last_board_tab() {
+            Some(id) => self.activate_tab(id, cx),
+            None => self.new_tab(cx),
+        }
+    }
+
+    fn last_board_tab(&self) -> Option<TabId> {
+        self.tabs
+            .tabs()
+            .iter()
+            .rev()
+            .find(|tab| !matches!(tab.content(), TabContent::Activity(_)))
+            .map(|tab| tab.id())
+    }
+
+    fn shown_activity(&self) -> Option<ActivityKind> {
+        match self.tabs.active_tab()?.content() {
+            TabContent::Activity(kind) => Some(*kind),
+            _ => None,
+        }
+    }
+
+    fn current_section(&self) -> Section {
+        match (self.pages.page(), self.shown_activity()) {
+            (Page::Board, Some(kind)) => Section::Activity(kind),
+            (page, _) => Section::Page(page),
+        }
+    }
+
+    fn sidebar_entry(
         &self,
-        page: Page,
+        entry: &'static SidebarEntry,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let language = Language::current(cx);
-        let active = self.pages.page() == page;
-        let title = page_title(page, language);
-        let key = shortcut_text(language, cx.platform_info().is_mac(), page_key(page));
-        let tip = SharedString::from(key);
-        let debug_id = page_debug_id(page);
+        let section = entry.section;
+        let active = self.current_section() == section;
+        let title = (entry.title)(language);
+        let keys = format!("Shift+{}", entry.letter.to_uppercase());
+        let tip = SharedString::from(shortcut_text(language, cx.platform_info().is_mac(), &keys));
+        let id = format!("sidebar-{}", entry.slug);
         div()
-            .id(debug_id)
-            .debug_selector(move || debug_id.to_owned())
+            .id(id.clone())
+            .debug_selector(move || id)
             .role(Role::Button)
             .aria_label(title)
             .aria_description(tip.clone())
@@ -168,19 +233,24 @@ impl Workspace {
             .hover(move |style| style.bg(theme.palette.panel_hover))
             .tooltip(move |_window, cx| cx.new(|_| TextTooltip::new(tip.clone())).into())
             .on_click(cx.listener(move |workspace, _, _, cx| {
-                workspace.show_page(page, cx);
+                workspace.show_section(section, cx);
             }))
             .on_key_down(cx.listener(move |workspace, event, _, cx| {
-                workspace.sidebar_key(page, event, cx);
+                workspace.sidebar_key(section, event, cx);
             }))
-            .child(sidebar_content(page, title, theme))
+            .child(sidebar_content(entry, title, theme))
     }
 
-    pub(super) fn sidebar_key(&mut self, page: Page, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    pub(super) fn sidebar_key(
+        &mut self,
+        section: Section,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) {
         let activation = matches!(event.keystroke.key.as_str(), "enter" | "space")
             && !event.keystroke.modifiers.modified();
         if activation {
-            self.show_page(page, cx);
+            self.show_section(section, cx);
         }
     }
 
@@ -205,8 +275,8 @@ impl Workspace {
             .border_r_1()
             .border_color(theme.palette.border)
             .bg(theme.palette.background);
-        for page in Page::ALL {
-            bar = bar.child(self.sidebar_item(page, theme, cx));
+        for entry in &SIDEBAR {
+            bar = bar.child(self.sidebar_entry(entry, theme, cx));
         }
         bar
     }
@@ -231,5 +301,25 @@ mod tests {
         );
         assert_eq!(sidebar_text_colour(theme, true), theme.palette.text);
         assert_eq!(sidebar_text_colour(theme, false), theme.palette.muted_text);
+    }
+
+    #[test]
+    fn every_page_has_one_entry_and_no_letter_or_name_is_used_twice() {
+        for page in Page::ALL {
+            let count = SIDEBAR
+                .iter()
+                .filter(|entry| entry.section == Section::Page(page))
+                .count();
+            assert_eq!(count, 1, "{page:?}");
+        }
+        for (index, entry) in SIDEBAR.iter().enumerate() {
+            for other in &SIDEBAR[index + 1..] {
+                assert_ne!(entry.letter, other.letter);
+                assert_ne!(entry.slug, other.slug);
+            }
+            assert_eq!(section_for_letter(entry.letter), Some(entry.section));
+        }
+        assert_eq!(section_for_letter("b"), None, "hides the bar");
+        assert_eq!(section_for_letter("t"), None, "reopens a tab");
     }
 }

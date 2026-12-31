@@ -3,6 +3,7 @@
 use gpui::{Context, KeyDownEvent, Modifiers, Window};
 
 use super::Workspace;
+use super::show_page::section_for_letter;
 use crate::open_game::ChooserEvent;
 
 impl Workspace {
@@ -12,6 +13,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.init_done {
+            return;
+        }
         let key = event.keystroke.key.as_str();
         if self.dialogs.dialog.is_some() {
             if key == "escape" {
@@ -101,11 +105,12 @@ impl Workspace {
         match key {
             "t" => self.reopen_closed_tab(cx),
             "b" => self.toggle_sidebar(cx),
-            "f" => self.show_page(super::Page::Files, cx),
-            "e" => self.show_page(super::Page::Engines, cx),
             "left" => self.nudge_active_tab(-1, cx),
             "right" => self.nudge_active_tab(1, cx),
-            _ => return false,
+            _ => match section_for_letter(key) {
+                Some(section) => self.show_section(section, cx),
+                None => return false,
+            },
         }
         true
     }

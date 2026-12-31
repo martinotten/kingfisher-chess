@@ -5,7 +5,7 @@ use kingfisher_app::browse_files::FileKind;
 
 use super::render_rows::kind_label;
 use super::{BrowseFilesView, FilesDialog, ViewPaint};
-use crate::apply_theme::{Button, ButtonKind};
+use crate::apply_theme::{Button, ButtonKind, move_focus_inside};
 use crate::translate_text::{Language, tr, tr_args};
 
 fn dialog_title(language: Language, dialog: &FilesDialog) -> String {
@@ -135,7 +135,12 @@ impl BrowseFilesView {
                 ButtonKind::Primary
             },
         )
-        .on_click(cx.listener(|view, _, _, cx| view.confirm_dialog(cx)))
+        .on_click(cx.listener(|view, _, _, cx| view.confirm_dialog(cx)));
+        let confirm = if danger {
+            confirm.track_focus(self.remove_focus.clone())
+        } else {
+            confirm
+        }
         .render(cx);
         div()
             .id("files-dialog-actions")
@@ -164,6 +169,10 @@ impl BrowseFilesView {
             .debug_selector(|| "files-dialog".to_owned())
             .role(Role::Dialog)
             .aria_label(title.clone())
+            .track_focus(&self.dialog_focus)
+            .on_key_down(cx.listener(|view, event, window, cx| {
+                move_focus_inside(&view.dialog_focus, event, window, cx);
+            }))
             .flex()
             .flex_col()
             .gap(px(theme.spacing.md))
