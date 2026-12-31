@@ -6,6 +6,7 @@ use gpui::Context;
 use kingfisher_app::allow_network::save_enabled;
 use kingfisher_app::install_engine::InstalledEngines;
 use kingfisher_app::open_game::RecentFiles;
+use kingfisher_app::play_engine::PlaySettings;
 use kingfisher_app::remember_choice::{ChoiceStore, Next, SaveInOrder, StoreError, Write};
 use kingfisher_app::remember_window::{
     WindowPlacement, save as save_window_placement, save_sidebar_visible,
@@ -62,6 +63,15 @@ impl StoredChoice for RecentFiles {
     }
 }
 
+#[derive(Clone)]
+struct SavedPlaySettings(PlaySettings);
+
+impl StoredChoice for SavedPlaySettings {
+    fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        self.0.save(store)
+    }
+}
+
 /// One ordered writer per stored value owned by the window shell.
 pub(super) struct OrderedSaves {
     permission: SaveInOrder<NetworkAllowed>,
@@ -69,6 +79,7 @@ pub(super) struct OrderedSaves {
     placement: SaveInOrder<SavedPlacement>,
     sidebar: SaveInOrder<SidebarShown>,
     recent: SaveInOrder<RecentFiles>,
+    play_settings: SaveInOrder<SavedPlaySettings>,
 }
 
 impl OrderedSaves {
@@ -79,6 +90,7 @@ impl OrderedSaves {
             placement: SaveInOrder::new(),
             sidebar: SaveInOrder::new(),
             recent: SaveInOrder::new(),
+            play_settings: SaveInOrder::new(),
         }
     }
 
@@ -88,6 +100,7 @@ impl OrderedSaves {
             && self.placement.is_settled()
             && self.sidebar.is_settled()
             && self.recent.is_settled()
+            && self.play_settings.is_settled()
     }
 }
 
@@ -121,6 +134,16 @@ impl Workspace {
     pub(super) fn save_sidebar_in_order(&mut self, visible: bool, cx: &mut Context<Self>) {
         if let Some(write) = self.saves.sidebar.save(SidebarShown(visible)) {
             self.start_setting_write(|saves| &mut saves.sidebar, write, cx);
+        }
+    }
+
+    pub(super) fn save_play_settings_in_order(
+        &mut self,
+        settings: PlaySettings,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(write) = self.saves.play_settings.save(SavedPlaySettings(settings)) {
+            self.start_setting_write(|saves| &mut saves.play_settings, write, cx);
         }
     }
 
@@ -167,6 +190,9 @@ impl Workspace {
         }
         if let Some(write) = self.saves.recent.retry_for_close() {
             self.start_setting_write(|saves| &mut saves.recent, write, cx);
+        }
+        if let Some(write) = self.saves.play_settings.retry_for_close() {
+            self.start_setting_write(|saves| &mut saves.play_settings, write, cx);
         }
         if let Some(write) = self.install_flow.retry_save_for_close() {
             self.start_engine_write(write, cx);

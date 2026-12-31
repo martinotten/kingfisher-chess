@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use crate::locate_game::WriteOrder;
 pub use arrange_pages::{Page, Pages};
 use store_tabs::Tab as StoredTab;
-pub use store_tabs::{PendingGame, Tab, TabContent, TabId, TabTitle};
+pub use store_tabs::{ActivityKind, PendingGame, Tab, TabContent, TabId, TabTitle};
 
 /// Maximum number of closed tabs kept for reopening.
 pub const CLOSED_LIMIT: usize = 20;
@@ -143,6 +143,28 @@ impl Tabs {
             let open = tab.content.file_place()?;
             (open.path == place.path && open.index == place.index).then_some(tab.id)
         })
+    }
+
+    /// Opens `content` directly after `anchor`, optionally activating it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ArrangeTabsError::UnknownTab`] when `anchor` is not open.
+    pub fn open_beside(
+        &mut self,
+        anchor: TabId,
+        content: TabContent,
+        activate: bool,
+    ) -> Result<TabId, ArrangeTabsError> {
+        let position = self
+            .position(anchor)
+            .ok_or(ArrangeTabsError::UnknownTab(anchor))?;
+        let id = self.next_id();
+        self.tabs.insert(position + 1, StoredTab { id, content });
+        if activate {
+            self.active = Some(id);
+        }
+        Ok(id)
     }
 
     /// Replaces the content of an open tab, turning a placeholder into a

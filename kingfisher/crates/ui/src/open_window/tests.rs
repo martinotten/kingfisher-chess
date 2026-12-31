@@ -6,6 +6,7 @@
 )]
 
 mod arrange_questions;
+mod close_activities;
 
 use kingfisher_app::run_engine::EngineId;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -51,12 +52,16 @@ use shakmaty::{Chess, Move, Position};
 
 use super::start_environment::{
     AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, NewPathPrompt,
-    OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs, StartAnalysis,
-    WorkspacePorts,
+    OpenFileShelf, PlayPorts, PlayRequest, PlayRuntime, ProbeEngine, PromptError, PromptPaths,
+    Services, SpawnJobs, StartAnalysis, WorkspacePorts,
 };
 use super::{AnalysisControl, Workspace, open_window};
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::translate_text::Language;
+use kingfisher_app::play_engine::{
+    BookError, OpeningBookFiles, PlayError, PlayGame, PlayTab, StartedGame,
+};
+use kingfisher_app::run_engine::EngineLauncher;
 
 const PGN_ONE: &str = "[Event \"One\"]\n[White \"Alice\"]\n[Black \"Bob\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n";
 const PGN_TWO: &str =
@@ -1041,6 +1046,85 @@ impl Clock {
     }
 }
 
+struct FakePlay {
+    starts: Mutex<usize>,
+    closes: Mutex<usize>,
+}
+
+impl FakePlay {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            starts: Mutex::new(0),
+            closes: Mutex::new(0),
+        })
+    }
+
+    fn starts(&self) -> usize {
+        *lock(&self.starts)
+    }
+
+    fn closes(&self) -> usize {
+        *lock(&self.closes)
+    }
+}
+
+struct TestLauncher;
+
+impl EngineLauncher for TestLauncher {
+    fn launch(
+        &self,
+        engine: EngineBinary,
+        _cancel: Cancel,
+    ) -> BoxFuture<'static, Result<Box<dyn kingfisher_app::run_engine::EngineSession>, EngineError>>
+    {
+        Box::pin(async move { Err(EngineError::NotFound(engine.path)) })
+    }
+}
+
+struct TestBooks;
+
+impl OpeningBookFiles for TestBooks {
+    fn read_text(&self, path: &Path) -> Result<String, BookError> {
+        Err(BookError::NotFound(path.to_path_buf()))
+    }
+
+    fn polyglot_len(&self, path: &Path) -> Result<u64, BookError> {
+        Err(BookError::NotFound(path.to_path_buf()))
+    }
+
+    fn read_polyglot_chunk(
+        &self,
+        path: &Path,
+        _offset: u64,
+        _length: usize,
+    ) -> Result<Vec<u8>, BookError> {
+        Err(BookError::NotFound(path.to_path_buf()))
+    }
+}
+
+impl PlayRuntime for FakePlay {
+    fn start(&self, request: PlayRequest) -> BoxFuture<'static, Result<StartedGame, PlayError>> {
+        *lock(&self.starts) += 1;
+        let _ = request;
+        Box::pin(async {
+            Err(PlayError::EngineStart {
+                side: shakmaty::Color::Black,
+                source: EngineError::Silent,
+            })
+        })
+    }
+
+    fn close(&self, _tab: PlayTab) -> BoxFuture<'static, ()> {
+        *lock(&self.closes) += 1;
+        Box::pin(async {})
+    }
+
+    fn close_game(&self, _game: PlayGame) -> BoxFuture<'static, ()> {
+        *lock(&self.closes) += 1;
+        Box::pin(async {})
+    }
+}
+
 struct Harness {
     fs: Arc<MemoryFs>,
     jobs: Arc<QueueJobs>,
@@ -1050,6 +1134,7 @@ struct Harness {
     shelf: Arc<FakeShelf>,
     opener: Arc<FakeOpener>,
     downloads: Arc<FakeDownloads>,
+    play: Arc<FakePlay>,
     permission: Arc<NetworkPermission>,
     choices: Arc<MemoryStore>,
     clock: Clock,
@@ -1077,6 +1162,7 @@ impl Harness {
                 error: Mutex::new(None),
             }),
             downloads: FakeDownloads::new(),
+            play: FakePlay::new(),
             permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::new(MemoryStore::new()),
             clock: Clock::new(),
@@ -1103,6 +1189,7 @@ impl Harness {
                 error: Mutex::new(None),
             }),
             downloads: FakeDownloads::new(),
+            play: FakePlay::new(),
             permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::clone(&self.choices),
             clock: Clock::new(),
@@ -1135,6 +1222,12 @@ impl Harness {
                 downloads: Arc::clone(&self.downloads) as Arc<dyn DownloadEngines>,
                 permission: Arc::clone(&self.permission),
                 target: EngineTarget::new("linux", false).expect("target"),
+            },
+            play: PlayPorts {
+                launcher: Arc::new(TestLauncher),
+                books: Arc::new(TestBooks),
+                runtime: Arc::clone(&self.play) as Arc<dyn PlayRuntime>,
+                today: Arc::new(|| "2026.12.30".to_owned()),
             },
             files: FilePorts {
                 shelf: Arc::clone(&self.shelf) as Arc<dyn FileShelf>,

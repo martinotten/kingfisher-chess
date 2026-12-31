@@ -77,6 +77,7 @@ impl Workspace {
             ActiveKind::Start => self.sync_start_page(cx),
             ActiveKind::Game(id) => self.ensure_game_content(id, cx),
             ActiveKind::Pending(id) => self.request_activation(id, cx),
+            ActiveKind::Activity(id) => self.ensure_activity(id, cx),
             ActiveKind::Missing => {
                 self.stop_current_analysis();
             }
@@ -215,6 +216,24 @@ impl Workspace {
             self.browse_view.read(cx).focus_handle(cx)
         } else if self.pages.page() == super::Page::Engines {
             self.install_view.read(cx).focus_handle(cx)
+        } else if let Some(tab_id) = self
+            .tabs
+            .active()
+            .filter(|tab_id| self.activities.contains_key(tab_id))
+        {
+            if let Some(handle) = self
+                .window_handle
+                .and_then(|handle| handle.downcast::<Workspace>())
+            {
+                cx.defer(move |cx| {
+                    drop(handle.update(cx, |workspace, window, cx| {
+                        if let Some(activity) = workspace.activities.get(&tab_id) {
+                            activity.focus(window, cx);
+                        }
+                    }));
+                });
+            }
+            return;
         } else if let Some((_, view)) = &self.active.view {
             view.read(cx).focus_handle(cx)
         } else {

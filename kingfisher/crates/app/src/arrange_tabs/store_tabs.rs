@@ -27,6 +27,30 @@ impl fmt::Display for TabId {
     }
 }
 
+/// The kind of long-running activity shown by an activity tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ActivityKind {
+    /// Playing a game against an engine or on one board.
+    PlayEngine,
+}
+
+impl ActivityKind {
+    /// Stable key stored in the session file.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::PlayEngine => "play_engine",
+        }
+    }
+
+    /// Reads a stored key; unknown keys from a newer version yield `None`.
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "play_engine" => Some(Self::PlayEngine),
+            _ => None,
+        }
+    }
+}
+
 /// Language-free tab title. The UI turns these values into text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TabTitle {
@@ -92,6 +116,8 @@ pub enum TabContent {
     Game(Box<EditedGame>),
     /// A restored game waiting to be parsed on activation.
     Pending(PendingGame),
+    /// One long-running activity owned by the window.
+    Activity(ActivityKind),
 }
 
 impl TabContent {
@@ -109,7 +135,7 @@ impl TabContent {
     pub fn as_game(&self) -> Option<&EditedGame> {
         match self {
             Self::Game(game) => Some(game),
-            Self::Start | Self::Pending(_) => None,
+            Self::Start | Self::Pending(_) | Self::Activity(_) => None,
         }
     }
 
@@ -117,7 +143,7 @@ impl TabContent {
     pub fn as_game_mut(&mut self) -> Option<&mut EditedGame> {
         match self {
             Self::Game(game) => Some(game),
-            Self::Start | Self::Pending(_) => None,
+            Self::Start | Self::Pending(_) | Self::Activity(_) => None,
         }
     }
 
@@ -125,7 +151,7 @@ impl TabContent {
     pub fn as_pending(&self) -> Option<&PendingGame> {
         match self {
             Self::Pending(pending) => Some(pending),
-            Self::Start | Self::Game(_) => None,
+            Self::Start | Self::Game(_) | Self::Activity(_) => None,
         }
     }
 
@@ -133,14 +159,14 @@ impl TabContent {
     pub fn as_pending_mut(&mut self) -> Option<&mut PendingGame> {
         match self {
             Self::Pending(pending) => Some(pending),
-            Self::Start | Self::Game(_) => None,
+            Self::Start | Self::Game(_) | Self::Activity(_) => None,
         }
     }
 
     /// The game origin of an editable or pending game, if this is a game tab.
     pub fn origin(&self) -> Option<&GameOrigin> {
         match self {
-            Self::Start => None,
+            Self::Start | Self::Activity(_) => None,
             Self::Game(game) => Some(game.origin()),
             Self::Pending(pending) => Some(&pending.origin),
         }
@@ -150,7 +176,7 @@ impl TabContent {
     pub fn pending_pgn(&self) -> Option<&str> {
         match self {
             Self::Pending(pending) => Some(&pending.pgn),
-            Self::Start | Self::Game(_) => None,
+            Self::Start | Self::Game(_) | Self::Activity(_) => None,
         }
     }
 
@@ -165,14 +191,14 @@ impl TabContent {
                 pending.issue = value;
                 true
             }
-            Self::Start => false,
+            Self::Start | Self::Activity(_) => false,
         }
     }
 
     /// Whether this tab has unsaved edits that need a decision before closing.
     pub fn is_unsaved(&self) -> bool {
         match self {
-            Self::Start => false,
+            Self::Start | Self::Activity(_) => false,
             Self::Game(game) => game.is_unsaved(),
             Self::Pending(pending) => pending.unsaved,
         }
@@ -181,7 +207,7 @@ impl TabContent {
     /// Whether the tab's file is missing, changed or unreadable.
     pub fn has_file_issue(&self) -> bool {
         match self {
-            Self::Start => false,
+            Self::Start | Self::Activity(_) => false,
             Self::Game(game) => game.file_issue().is_some(),
             Self::Pending(pending) => pending.issue.is_some(),
         }
@@ -191,7 +217,7 @@ impl TabContent {
     /// has unsaved edits or its file is missing, changed or unreadable.
     pub fn needs_decision(&self) -> bool {
         match self {
-            Self::Start => false,
+            Self::Start | Self::Activity(_) => false,
             Self::Game(game) => game.is_unsaved() || game.file_issue().is_some(),
             Self::Pending(pending) => pending.unsaved || pending.issue.is_some(),
         }
@@ -216,7 +242,7 @@ impl TabContent {
                     .is_some_and(|issue| rename_issue_path(issue, from, to));
                 changed || issue_changed
             }
-            Self::Start => false,
+            Self::Start | Self::Activity(_) => false,
         }
     }
 
@@ -243,12 +269,13 @@ impl TabContent {
             Self::Start => TabTitle::Start,
             Self::Game(game) => TabTitle::for_origin(game.origin()),
             Self::Pending(pending) => TabTitle::for_origin(&pending.origin),
+            Self::Activity(_) => TabTitle::NewGame,
         }
     }
 
     pub(super) fn apply_saved(&mut self, saved: &SavedUpdate, initiating: bool) {
         match self {
-            Self::Start => {}
+            Self::Start | Self::Activity(_) => {}
             Self::Game(game) if initiating => {
                 let _ = game.apply_saved_place(saved.revision, saved.place.clone(), saved.order);
             }

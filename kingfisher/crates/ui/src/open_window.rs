@@ -6,12 +6,15 @@ mod arrange_window;
 mod arrange_workspace;
 mod browse_files;
 mod choose_save;
+mod close_activity;
 mod close_window;
+mod describe_activity;
 mod describe_tab;
 mod install_engine;
 mod navigate_tabs;
 mod navigate_window;
 mod open_files;
+mod play_games;
 mod press_shortcuts;
 mod render_workspace;
 mod report_problems;
@@ -26,7 +29,7 @@ mod start_workspace;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use crate::browse_files::BrowseFilesView;
@@ -47,11 +50,12 @@ use kingfisher_app::restore_session::WriteSession;
 use kingfisher_app::save_game::SaveRequest;
 
 use self::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
+pub use self::describe_activity::{Closing, ClosingQuestion, TabActivity};
 use self::save_ordered::OrderedSaves;
 pub use self::start_environment::{
     AnalysisControl, AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
-    NewPathPrompt, OpenFileShelf, ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs,
-    StartAnalysis, StartupProblem, WorkspacePorts,
+    NewPathPrompt, OpenFileShelf, PlayPorts, PlayRequest, PlayRuntime, ProbeEngine, PromptError,
+    PromptPaths, Services, SpawnJobs, StartAnalysis, StartupProblem, WorkspacePorts,
 };
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::arrange_tabs::TabBarView;
@@ -97,8 +101,14 @@ pub(super) struct SaveTask {
     pub(super) continuation: SaveContinuation,
 }
 
+pub(super) struct ActivityClose {
+    pub(super) tab_id: TabId,
+    pub(super) quit: bool,
+}
+
 pub(super) enum DialogState {
     Save(SaveQuestion),
+    Activity(ActivityClose),
     CloseTab(TabId),
     Quit { changed: Vec<TabId> },
     SessionWriteFailed,
@@ -135,6 +145,7 @@ pub struct Workspace {
     chooser: Option<ChooserState>,
     dialogs: Dialogs,
     active: ActivePanel,
+    activities: HashMap<TabId, Box<dyn TabActivity>>,
     activating: HashSet<TabId>,
     saving: SaveState,
     saves: OrderedSaves,

@@ -164,6 +164,18 @@ fn apply_action(
                 game.bottom = !game.bottom;
             }
         }
+        PlayAction::Analyse => {
+            if let PlayScreen::Game(game) = &snapshot.screen
+                && matches!(game.state, GameState::Over(_))
+            {
+                let form = SetupForm::default();
+                snapshot.screen = PlayScreen::Setup(SetupView {
+                    problems: form.problems_with(&snapshot.engines),
+                    form,
+                    failure: None,
+                });
+            }
+        }
         PlayAction::PlayAgain => {
             snapshot.session = PlaySessionId::new(snapshot.session.get() + 1);
             if let Some(game) = state.next_game.take() {

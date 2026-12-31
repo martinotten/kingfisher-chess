@@ -811,5 +811,12 @@
   "play.error.start_cancelled": "Starting the game was cancelled.",
   "play.move.pair": "{number}. {white} {black}",
   "play.move.pair_white": "{number}. {white}",
-  "play.move.pair_black": "{number}... {black}"
+  "play.move.pair_black": "{number}... {black}",
+  "play.close.title": "Game is still running",
+  "play.close.message": "Keep playing, or end the game and close it?",
+  "play.close.keep": "Keep playing",
+  "play.close.end": "End game and close",
+  "start.play_engine": "Play against an engine",
+  "toolbar.play_from_here": "Play from here",
+  "page.play": "Play"
 }

@@ -9,13 +9,18 @@ use kingfisher_app::install_engine::{
     ArchiveSink, DownloadedEngine, EngineCatalogue, EngineEntry, EngineError as CatalogueError,
     EngineTarget,
 };
+use kingfisher_app::play_engine::{
+    PlayDeps, PlayError, PlayGame, PlayTab, RandomSource, StartedGame,
+};
 use kingfisher_app::run_engine::{EngineBinary, EngineError, EngineLauncher};
 use kingfisher_app::run_jobs::Cancel;
 use kingfisher_files::install_engine::{
     install_archive, installed_cleanup, prepare_archive_path, remove_archive,
 };
 use kingfisher_network::install_engine::ArchiveFileSink;
-use kingfisher_ui::open_window::{AnalysisControl, DownloadEngines, ProbeEngine, StartAnalysis};
+use kingfisher_ui::open_window::{
+    AnalysisControl, DownloadEngines, PlayRequest, PlayRuntime, ProbeEngine, StartAnalysis,
+};
 use tokio::runtime::Handle;
 
 /// Starts one analysis per game tab.
@@ -39,6 +44,63 @@ impl StartAnalysis for LocalAnalysis {
     ) -> Result<Box<dyn AnalysisControl>, AnalyseError> {
         let analysis = Analysis::new(Arc::clone(&self.launcher), &self.runtime, position, engines)?;
         Ok(Box::new(analysis))
+    }
+}
+
+/// Starts and stops play games on the desktop runtime.
+pub struct LocalPlay {
+    runtime: Handle,
+    next_seed: AtomicU64,
+}
+
+impl LocalPlay {
+    /// Creates the play runtime port.
+    pub fn new(runtime: Handle) -> Self {
+        Self {
+            runtime,
+            next_seed: AtomicU64::new(1),
+        }
+    }
+}
+
+impl PlayRuntime for LocalPlay {
+    fn start(
+        &self,
+        request: PlayRequest,
+    ) -> futures_util::future::BoxFuture<'static, Result<StartedGame, PlayError>> {
+        let runtime = self.runtime.clone();
+        let seed = self.next_seed.fetch_add(1, Ordering::Relaxed);
+        let task = self.runtime.spawn(async move {
+            let PlayRequest {
+                setup,
+                launcher,
+                books,
+                cancel,
+                now,
+            } = request;
+            let deps = PlayDeps::new(launcher, books, runtime, RandomSource::seeded(seed));
+            let (game, events) = PlayGame::start_with_cancel(setup, deps, now, &cancel).await?;
+            Ok(StartedGame { game, events })
+        });
+        Box::pin(async move { task.await.unwrap_or(Err(PlayError::StartCancelled)) })
+    }
+
+    fn close(&self, tab: PlayTab) -> futures_util::future::BoxFuture<'static, ()> {
+        let task = self.runtime.spawn(async move {
+            tab.close().await;
+        });
+        Box::pin(async move {
+            let _ = task.await;
+        })
+    }
+
+    fn close_game(&self, game: PlayGame) -> futures_util::future::BoxFuture<'static, ()> {
+        let task = self.runtime.spawn(async move {
+            game.close().await;
+        });
+        Box::pin(async move {
+            let _ = task.await;
+        })
     }
 }
 

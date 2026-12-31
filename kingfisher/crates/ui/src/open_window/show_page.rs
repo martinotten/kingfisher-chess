@@ -1,6 +1,7 @@
 //! The left bar and switching between Board, Files and Engines.
 
 use gpui::{Context, KeyDownEvent, Role, Stateful, div, prelude::*, px};
+use kingfisher_app::arrange_tabs::TabContent;
 
 use super::Workspace;
 use crate::apply_theme::Theme;
@@ -55,13 +56,13 @@ fn page_debug_id(page: Page) -> &'static str {
     }
 }
 
-fn sidebar_content(page: Page, title: &str, key: &str, theme: Theme) -> gpui::Div {
+fn sidebar_content(icon: &str, title: &str, key: &str, theme: Theme) -> gpui::Div {
     div()
         .flex()
         .flex_col()
         .items_center()
         .gap(px(2.0))
-        .child(div().text_size(px(theme.text.lg)).child(page_icon(page)))
+        .child(div().text_size(px(theme.text.lg)).child(icon.to_owned()))
         .child(
             div()
                 .whitespace_nowrap()
@@ -171,7 +172,7 @@ impl Workspace {
             .on_key_down(cx.listener(move |workspace, event, _, cx| {
                 workspace.sidebar_key(page, event, cx);
             }))
-            .child(sidebar_content(page, title, &key, theme))
+            .child(sidebar_content(page_icon(page), title, &key, theme))
     }
 
     pub(super) fn sidebar_key(&mut self, page: Page, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -180,6 +181,47 @@ impl Workspace {
         if activation {
             self.show_page(page, cx);
         }
+    }
+
+    pub(super) fn sidebar_play_item(
+        &self,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let language = Language::current(cx);
+        let active = self.tabs.active_tab().is_some_and(|tab| {
+            matches!(tab.content(), TabContent::Activity(_)) && self.pages.page() == Page::Board
+        });
+        let title = tr!(language, "page.play");
+        let key =
+            crate::translate_text::shortcut_text(language, cx.platform_info().is_mac(), "Shift+P");
+        let aria = format!("{title} ({key})");
+        div()
+            .id("sidebar-play")
+            .debug_selector(|| "sidebar-play".to_owned())
+            .role(Role::Button)
+            .aria_label(aria)
+            .aria_selected(active)
+            .tab_index(0)
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(2.0))
+            .w_full()
+            .min_h(px(56.0))
+            .px(px(theme.spacing.xs))
+            .py(px(theme.spacing.xs))
+            .rounded(px(theme.radius.sm))
+            .border_1()
+            .border_color(sidebar_colour(theme, active, true))
+            .bg(sidebar_colour(theme, active, false))
+            .text_color(sidebar_text_colour(theme, active))
+            .cursor_pointer()
+            .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
+            .hover(move |style| style.bg(theme.palette.panel_hover))
+            .on_click(cx.listener(|workspace, _, _, cx| workspace.open_play_engine(cx)))
+            .child(sidebar_content("♟", title, &key, theme))
     }
 
     pub(super) fn render_sidebar(
@@ -205,6 +247,9 @@ impl Workspace {
             .bg(theme.palette.background);
         for page in Page::ALL {
             bar = bar.child(self.sidebar_item(page, theme, cx));
+            if page == Page::Board {
+                bar = bar.child(self.sidebar_play_item(theme, cx));
+            }
         }
         bar
     }

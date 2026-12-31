@@ -174,6 +174,13 @@ impl Workspace {
     fn engines_changed(&mut self, cx: &mut Context<Self>) {
         self.persist_engines(cx);
         self.restart_analysis_with_engines(cx);
+        let ids: Vec<kingfisher_app::arrange_tabs::TabId> =
+            self.activities.keys().copied().collect();
+        for tab_id in ids {
+            if let Some(activity) = self.activities.get_mut(&tab_id) {
+                activity.engines_changed(cx);
+            }
+        }
         self.sync_install_engine(cx);
     }
 

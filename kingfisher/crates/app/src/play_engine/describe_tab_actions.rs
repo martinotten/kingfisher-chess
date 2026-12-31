@@ -49,6 +49,8 @@ pub enum PlayAction {
     Flip,
     /// Start a rematch with the same settings.
     PlayAgain,
+    /// Hand the finished game over to a normal game tab and return to setup.
+    Analyse,
 }
 
 /// A start request the composer runs as a job.

@@ -109,6 +109,20 @@ impl PlayTab {
         }
     }
 
+    /// The tree of the current game, running or finished, if one started.
+    pub fn game_tree(&self) -> Option<GameTree> {
+        match &self.stage {
+            Stage::Game { game, .. } => Some(game.tree()),
+            Stage::Setup { .. } | Stage::Starting => None,
+        }
+    }
+
+    /// Whether at least one move has been played.
+    pub fn has_moves(&self) -> bool {
+        self.game_tree()
+            .is_some_and(|tree| tree.main_line().count() > 1)
+    }
+
     /// Describes the tab for the view at `now`.
     pub fn snapshot(&self, now: Timestamp) -> PlaySnapshot {
         let screen = match &self.stage {
@@ -146,6 +160,7 @@ impl PlayTab {
             PlayAction::StartGame => self.start_game(date, &mut effects),
             PlayAction::CancelStart => self.cancel_start(&mut effects),
             PlayAction::Flip => self.flipped = !self.flipped,
+            PlayAction::Analyse => self.analyse_finished(&mut effects),
             PlayAction::PlayAgain => self.play_again(date, &mut effects)?,
             _ => self.apply_game(action, now)?,
         }
@@ -212,6 +227,22 @@ impl PlayTab {
         self.session_counter = self.session_counter.saturating_add(1);
         self.session = PlaySessionId::new(self.session_counter);
         self.session
+    }
+
+    fn analyse_finished(&mut self, effects: &mut PlayEffects) {
+        let Stage::Game { game, .. } = &self.stage else {
+            return;
+        };
+        if !matches!(game.state(), GameState::Over(_)) {
+            return;
+        }
+        let old = std::mem::replace(&mut self.stage, Stage::Setup { failure: None });
+        if let Stage::Game { game, .. } = old {
+            effects.hand_over = Some(game.tree());
+            effects.close_game = Some(*game);
+        }
+        self.active_start = None;
+        self.start_cancel = None;
     }
 
     fn play_again(&mut self, date: &str, effects: &mut PlayEffects) -> Result<(), PlayError> {

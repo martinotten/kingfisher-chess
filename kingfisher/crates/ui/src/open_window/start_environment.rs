@@ -16,6 +16,9 @@ use kingfisher_app::analyse_position::{
     AnalyseError, Analysis, AnalysisSnapshot, EngineConfig, PositionPath,
 };
 use kingfisher_app::open_game::{GameFileReader, OpenGameError};
+use kingfisher_app::play_engine::{
+    GameSetup, OpeningBookFiles, PlayError, PlayGame, PlayTab, StartedGame, Timestamp,
+};
 use kingfisher_app::remember_choice::ChoiceStore;
 use kingfisher_app::restore_session::SessionFilePort;
 use kingfisher_app::run_engine::{EngineBinary, EngineDescription, EngineError};
@@ -242,6 +245,44 @@ pub struct AnalysisPorts {
     pub start: Arc<dyn StartAnalysis>,
 }
 
+/// One request to start a play game on the runtime the desktop layer owns.
+pub struct PlayRequest {
+    /// Validated setup of the new game.
+    pub setup: GameSetup,
+    /// Launches engine processes.
+    pub launcher: Arc<dyn kingfisher_app::run_engine::EngineLauncher>,
+    /// Reads opening books.
+    pub books: Arc<dyn OpeningBookFiles>,
+    /// Cancellation for the start job.
+    pub cancel: Cancel,
+    /// Monotonic start time for clocks.
+    pub now: Timestamp,
+}
+
+/// Starts, closes and drains play games without exposing Tokio to the UI.
+pub trait PlayRuntime: Send + Sync {
+    /// Starts a game and returns its background event stream.
+    fn start(&self, request: PlayRequest) -> BoxFuture<'static, Result<StartedGame, PlayError>>;
+
+    /// Stops the start job and engine processes of a play tab.
+    fn close(&self, tab: PlayTab) -> BoxFuture<'static, ()>;
+
+    /// Stops the engine processes of a started game.
+    fn close_game(&self, game: PlayGame) -> BoxFuture<'static, ()>;
+}
+
+/// Ports used by the play engine activity.
+pub struct PlayPorts {
+    /// Launches engine processes.
+    pub launcher: Arc<dyn kingfisher_app::run_engine::EngineLauncher>,
+    /// Reads opening books.
+    pub books: Arc<dyn OpeningBookFiles>,
+    /// Runs play games on the desktop runtime.
+    pub runtime: Arc<dyn PlayRuntime>,
+    /// Returns today's date for PGN tags as `YYYY.MM.DD`.
+    pub today: Arc<dyn Fn() -> String + Send + Sync>,
+}
+
 /// Ports used by the Engines page and catalogue downloads.
 pub struct EnginePorts {
     /// Checks candidate engine binaries and reports their options.
@@ -286,6 +327,8 @@ pub struct Services {
     pub analysis: AnalysisPorts,
     /// Engine list and catalogue ports.
     pub engines: EnginePorts,
+    /// Play engine ports.
+    pub play: PlayPorts,
     /// Files page ports.
     pub files: FilePorts,
     /// Shared workspace runtime and startup data.

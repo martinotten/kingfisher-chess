@@ -1,8 +1,10 @@
 //! Restoring the stored session and writing it back with debounce.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::Context;
+use gpui::{App, Context};
+use kingfisher_app::arrange_tabs::TabContent;
 use kingfisher_app::install_engine::InstalledEngines;
 use kingfisher_app::open_game::{RecentEntry, RecentFiles};
 use kingfisher_app::restore_session::{
@@ -10,6 +12,7 @@ use kingfisher_app::restore_session::{
 };
 use kingfisher_app::run_engine::EngineError;
 use kingfisher_app::save_game::AutoSaveSetting;
+use kingfisher_domain::write_pgn::{PgnOptions, write_pgn};
 
 use super::report_problems::{
     job_failure_problem, restore_notice_problem, restore_problem, restore_report_problem,
@@ -160,6 +163,16 @@ impl Workspace {
                     self.emit_problem(restore_report_problem(language, &report), cx);
                 }
                 drop(restored.install(&mut self.tabs));
+                let ids: Vec<kingfisher_app::arrange_tabs::TabId> = self
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .filter(|tab| matches!(tab.content(), TabContent::Activity(_)))
+                    .map(|tab| tab.id())
+                    .collect();
+                for tab_id in ids {
+                    self.ensure_activity(tab_id, cx);
+                }
             }
             Err(error) => {
                 self.emit_problem(restore_problem(language, &error), cx);
@@ -188,12 +201,34 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(super) fn activity_games(
+        &self,
+        cx: &App,
+    ) -> HashMap<kingfisher_app::arrange_tabs::TabId, String> {
+        let mut games = HashMap::new();
+        for tab in self.tabs.tabs() {
+            if !matches!(tab.content(), TabContent::Activity(_)) {
+                continue;
+            }
+            if let Some(activity) = self.activities.get(&tab.id())
+                && let Some(tree) = activity.unfinished_game(cx)
+            {
+                games.insert(tab.id(), write_pgn(&tree, PgnOptions::default()));
+            }
+        }
+        games
+    }
+
     pub(super) fn tick_session(&mut self, cx: &mut Context<Self>) {
         if !self.init_done || self.dialogs.flush_after_quit {
             return;
         }
         let now = self.services.now();
-        let request = match self.session.take_write_request(&self.tabs, now) {
+        let games = self.activity_games(cx);
+        let request = match self
+            .session
+            .take_write_request_with(&self.tabs, now, &games)
+        {
             Ok(Some(request)) => request,
             Ok(None) => return,
             Err(error) => {

@@ -811,5 +811,12 @@
   "play.error.start_cancelled": "Der Start der Partie wurde abgebrochen.",
   "play.move.pair": "{number}. {white} {black}",
   "play.move.pair_white": "{number}. {white}",
-  "play.move.pair_black": "{number}... {black}"
+  "play.move.pair_black": "{number}... {black}",
+  "play.close.title": "Die Partie läuft noch",
+  "play.close.message": "Weiterspielen oder die Partie beenden und schließen?",
+  "play.close.keep": "Weiterspielen",
+  "play.close.end": "Partie beenden und schließen",
+  "start.play_engine": "Gegen eine Engine spielen",
+  "toolbar.play_from_here": "Ab hier spielen",
+  "page.play": "Spielen"
 }

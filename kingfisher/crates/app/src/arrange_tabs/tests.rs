@@ -642,6 +642,7 @@ fn game_file_stamp(tabs: &Tabs, id: TabId) -> crate::locate_game::FileStamp {
         TabContent::Game(game) => game.origin(),
         TabContent::Pending(pending) => &pending.origin,
         TabContent::Start => panic!("start tab"),
+        TabContent::Activity(_) => panic!("activity tab"),
     };
     let GameOrigin::File(place) = origin else {
         panic!("expected file origin");

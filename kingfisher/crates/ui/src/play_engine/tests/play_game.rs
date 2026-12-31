@@ -221,9 +221,13 @@ async fn finished_game_shows_result_reason_and_actions(cx: &mut TestAppContext) 
             .unwrap_or(true)
     }));
     click(visual, "play-analyse");
-    assert_eq!(
-        fixture.events.borrow().as_slice(),
-        &[PlayEvent::OpenAnalysis]
+    assert!(
+        fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::Analyse))
     );
     click(visual, "play-play-again");
     assert!(

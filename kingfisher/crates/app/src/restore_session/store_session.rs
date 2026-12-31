@@ -15,6 +15,11 @@ pub(super) enum StoredContent {
         selected: Vec<usize>,
         unsaved: bool,
     },
+    Activity {
+        kind: String,
+        #[serde(default)]
+        pgn: Option<String>,
+    },
 }
 
 /// Complete session file.
