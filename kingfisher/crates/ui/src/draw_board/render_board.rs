@@ -156,16 +156,20 @@ pub struct Board {
 impl Board {
     /// Creates a board for a position with the default size and white at the bottom.
     pub fn from_position(id: impl Into<SharedString>, position: &Chess) -> Self {
-        let board = position.board().clone();
-        let check = if position.is_check() {
-            board.king_of(position.turn())
-        } else {
-            None
-        };
+        let mut board = Self::from_board(id, position.board());
+        board.check = position
+            .is_check()
+            .then(|| position.board().king_of(position.turn()))
+            .flatten();
+        board
+    }
+
+    /// Creates a board from a raw piece placement, which may be illegal.
+    pub fn from_board(id: impl Into<SharedString>, position: &ChessBoard) -> Self {
         Self {
             id: id.into(),
-            board,
-            check,
+            board: position.clone(),
+            check: None,
             orientation: Orientation::WhiteBottom,
             coordinates: Coordinates::Off,
             last_move: None,
@@ -329,7 +333,6 @@ fn square_name(square: Square) -> String {
     let rank = raw / 8 + 1;
     format!("{file}{rank}")
 }
-
 fn board_canvas(
     geometry: BoardGeometry,
     theme: Theme,

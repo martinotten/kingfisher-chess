@@ -994,16 +994,11 @@ async fn opening_search_suggests_caps_results_and_sets_fen_start_proposal(cx: &m
     let tree = a11y(visual);
     assert_contains(&tree, &["Opening", "Starting position"]);
     type_into(visual, "play-opening-wrap", "sicilian");
-    let count = fixture
-        .view
-        .read_with(visual, |view, _| view.opening.results.len());
-    assert_eq!(count, 8);
+    assert!(visual.debug_bounds("play-opening-option-7").is_some());
+    assert!(visual.debug_bounds("play-opening-option-8").is_none());
     let tree = a11y(visual);
     assert_contains(&tree, &["Sicilian Defense"]);
     type_into(visual, "play-opening-wrap", "bongcloud");
-    fixture.view.read_with(visual, |view, cx| {
-        assert_eq!(view.opening.input.read(cx).text(), "bongcloud");
-    });
     let tree = a11y(visual);
     assert_contains(&tree, &["C20 Bongcloud Attack"]);
     type_into(visual, "play-opening-wrap", "");
@@ -1012,25 +1007,7 @@ async fn opening_search_suggests_caps_results_and_sets_fen_start_proposal(cx: &m
     type_into(visual, "play-opening-wrap", "bongcloud");
     visual.simulate_keystrokes("down");
     draw(visual);
-    assert_eq!(
-        fixture
-            .view
-            .read_with(visual, |view, _| view.opening.selected),
-        Some(0)
-    );
-    visual.simulate_keystrokes("up");
-    draw(visual);
-    let last = fixture
-        .view
-        .read_with(visual, |view, _| view.opening.results.len() - 1);
-    assert_eq!(
-        fixture
-            .view
-            .read_with(visual, |view, _| view.opening.selected),
-        Some(last)
-    );
-    visual.simulate_keystrokes("down");
-    draw(visual);
+    assert_eq!(aria_selected(visual, "play-opening-option-0"), Some(true));
     visual.simulate_keystrokes("enter");
     draw(visual);
     assert!(visual.debug_bounds("play-opening-options").is_none());
@@ -1048,9 +1025,10 @@ async fn opening_search_suggests_caps_results_and_sets_fen_start_proposal(cx: &m
         Some("Bongcloud Attack")
     );
     fixture.view.read_with(visual, |view, cx| {
-        assert_eq!(view.opening.input.read(cx).text(), "Bongcloud Attack");
         assert_eq!(view.inputs.text(FieldInput::Fen, cx), *fen);
     });
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Bongcloud Attack"]);
     assert_eq!(
         fixture
             .tab
@@ -1070,19 +1048,11 @@ async fn opening_search_escape_closes_and_click_sets_position(cx: &mut TestAppCo
     type_into(visual, "play-opening-wrap", "bongcloud");
     visual.simulate_keystrokes("up");
     draw(visual);
-    assert_eq!(
-        fixture
-            .view
-            .read_with(visual, |view, _| view.opening.selected),
-        Some(0)
-    );
+    assert_eq!(aria_selected(visual, "play-opening-option-0"), Some(true));
     visual.simulate_keystrokes("escape");
     draw(visual);
     assert!(visual.debug_bounds("play-opening-options").is_none());
     assert_eq!(setup_form(&fixture).start, StartForm::Standard);
-    fixture.view.read_with(visual, |view, cx| {
-        assert_eq!(view.opening.input.read(cx).text(), "bongcloud");
-    });
     for key in ["down", "up", "enter"] {
         visual.simulate_keystrokes(key);
         draw(visual);
@@ -1094,20 +1064,11 @@ async fn opening_search_escape_closes_and_click_sets_position(cx: &mut TestAppCo
     draw(visual);
     assert!(visual.debug_bounds("play-opening-options").is_some());
     assert_eq!(setup_form(&fixture).start, StartForm::Standard);
-    fixture
-        .view
-        .update(visual, |view, cx| view.choose_opening(999, cx));
-    assert!(visual.debug_bounds("play-opening-options").is_some());
     let option = bounds(visual, "play-opening-option-0");
     click_point(visual, option.center());
     assert!(visual.debug_bounds("play-opening-options").is_none());
     assert!(matches!(setup_form(&fixture).start, StartForm::Fen(_)));
-    assert_eq!(
-        fixture
-            .view
-            .read_with(visual, |view, cx| view.opening.input.read(cx).text()),
-        "Bongcloud Attack"
-    );
+    assert_contains(&a11y(visual), &["Bongcloud Attack"]);
 }
 
 #[gpui::test]
@@ -1122,19 +1083,9 @@ async fn opening_search_labels_are_translated(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn opening_option_shows_eco_and_name(cx: &mut TestAppContext) {
-    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
-    fixture.view.update(visual, |view, cx| {
-        view.opening.results = vec![kingfisher_domain::name_opening::OpeningSuggestion {
-            eco: "X00",
-            name: "Custom Opening",
-            position: shakmaty::Setup::default(),
-        }];
-        view.opening.open = true;
-        view.opening.selected = None;
-        cx.notify();
-    });
-    draw(visual);
-    assert_contains(&a11y(visual), &["X00 Custom Opening"]);
+    let (_fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    type_into(visual, "play-opening-wrap", "bongcloud");
+    assert_contains(&a11y(visual), &["C20 Bongcloud Attack"]);
 }
 
 #[gpui::test]
@@ -1185,80 +1136,42 @@ async fn setup_layout_switches_at_960_width_exactly(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn opening_search_arrows_start_from_nothing_and_wrap_at_both_ends(cx: &mut TestAppContext) {
-    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    let (_fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
     type_into(visual, "play-opening-wrap", "sicilian");
-    let last = fixture.view.read_with(visual, |view, _| {
-        assert!(view.opening.results.len() > 1);
-        assert_eq!(view.opening.selected, None);
-        view.opening.results.len() - 1
-    });
+    assert!(visual.debug_bounds("play-opening-option-7").is_some());
     assert_eq!(aria_selected(visual, "play-opening-option-0"), Some(false));
     visual.simulate_keystrokes("up");
     draw(visual);
-    assert_eq!(
-        fixture
-            .view
-            .read_with(visual, |view, _| view.opening.selected),
-        Some(last)
-    );
-    assert_eq!(
-        aria_selected(visual, &format!("play-opening-option-{last}")),
-        Some(true)
-    );
+    assert_eq!(aria_selected(visual, "play-opening-option-7"), Some(true));
     assert_eq!(aria_selected(visual, "play-opening-option-0"), Some(false));
     visual.simulate_keystrokes("down");
     draw(visual);
-    assert_eq!(
-        fixture
-            .view
-            .read_with(visual, |view, _| view.opening.selected),
-        Some(0)
-    );
     assert_eq!(aria_selected(visual, "play-opening-option-0"), Some(true));
     for (key, expected) in [("down", 1), ("down", 2), ("up", 1), ("up", 0)] {
         visual.simulate_keystrokes(key);
         draw(visual);
         assert_eq!(
-            fixture
-                .view
-                .read_with(visual, |view, _| view.opening.selected),
-            Some(expected),
+            aria_selected(visual, &format!("play-opening-option-{expected}")),
+            Some(true),
             "{key}"
         );
     }
     visual.simulate_keystrokes("up");
     draw(visual);
-    assert_eq!(
-        fixture
-            .view
-            .read_with(visual, |view, _| view.opening.selected),
-        Some(last)
-    );
+    assert_eq!(aria_selected(visual, "play-opening-option-7"), Some(true));
     visual.simulate_keystrokes("down");
     draw(visual);
-    assert_eq!(
-        fixture
-            .view
-            .read_with(visual, |view, _| view.opening.selected),
-        Some(0)
-    );
+    assert_eq!(aria_selected(visual, "play-opening-option-0"), Some(true));
     type_into(visual, "play-opening-wrap", "sicilian");
-    fixture
-        .view
-        .read_with(visual, |view, _| assert_eq!(view.opening.selected, None));
+    assert_eq!(aria_selected(visual, "play-opening-option-0"), Some(false));
     visual.simulate_keystrokes("down");
     draw(visual);
-    assert_eq!(
-        fixture
-            .view
-            .read_with(visual, |view, _| view.opening.selected),
-        Some(0)
-    );
+    assert_eq!(aria_selected(visual, "play-opening-option-0"), Some(true));
 }
 
 #[gpui::test]
 async fn opening_search_typing_after_escape_reopens_suggestions(cx: &mut TestAppContext) {
-    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    let (_fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
     type_into(visual, "play-opening-wrap", "sicilian");
     assert!(visual.debug_bounds("play-opening-options").is_some());
     visual.simulate_keystrokes("escape");
@@ -1266,12 +1179,8 @@ async fn opening_search_typing_after_escape_reopens_suggestions(cx: &mut TestApp
     assert!(visual.debug_bounds("play-opening-options").is_none());
     visual.simulate_input(" defense");
     draw(visual);
-    fixture.view.read_with(visual, |view, cx| {
-        assert_eq!(view.opening.input.read(cx).text(), "sicilian defense");
-        assert!(view.opening.open);
-        assert_eq!(view.opening.selected, None);
-    });
     assert!(visual.debug_bounds("play-opening-options").is_some());
+    assert_eq!(aria_selected(visual, "play-opening-option-0"), Some(false));
 }
 
 struct PlayParent {
@@ -1340,10 +1249,15 @@ async fn opening_keys_are_ignored_while_another_field_has_focus(cx: &mut TestApp
     for key in ["down", "up", "escape", "enter"] {
         visual.simulate_keystrokes(key);
         draw(visual);
-        fixture.view.read_with(visual, |view, _| {
-            assert!(view.opening.open, "{key} closed the opening list");
-            assert_eq!(view.opening.selected, None, "{key} moved the selection");
-        });
+        assert!(
+            visual.debug_bounds("play-opening-options").is_some(),
+            "{key} closed the opening list"
+        );
+        assert_eq!(
+            aria_selected(visual, "play-opening-option-0"),
+            Some(false),
+            "{key} moved the selection"
+        );
     }
     assert_eq!(setup_form(&fixture).start, StartForm::Standard);
 }

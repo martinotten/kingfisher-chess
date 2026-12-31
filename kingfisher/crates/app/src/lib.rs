@@ -29,4 +29,5 @@ pub mod review_game;
 pub mod run_engine;
 pub mod run_jobs;
 pub mod save_game;
+pub mod setup_position;
 pub mod solve_puzzles;
