@@ -50,7 +50,7 @@ impl PlayEngineView {
             .flex_col()
             .gap(px(theme.spacing.xs))
             .flex_1()
-            .min_w(px(280.0))
+            .min_w(px(220.0))
             .px(px(theme.spacing.sm))
             .py(px(theme.spacing.xs))
             .rounded(px(theme.radius.md))

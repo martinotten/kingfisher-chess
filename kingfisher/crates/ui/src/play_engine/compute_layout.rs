@@ -107,7 +107,7 @@ impl PlayEngineView {
         let theme = Theme::current(cx);
         let layout = BoardLayout::for_size(width, height);
         let side = board_side_for(&layout, &theme);
-        if (self.board_side - side).abs() > 0.5 {
+        if self.board_side != side {
             self.board_side = side;
             self.sync_board(cx);
         }

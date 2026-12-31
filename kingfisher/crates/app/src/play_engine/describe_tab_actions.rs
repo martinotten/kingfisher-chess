@@ -3,6 +3,8 @@
 use shakmaty::Move;
 use shakmaty::uci::UciMove;
 
+use kingfisher_domain::game_tree::GameTree;
+
 use super::collect_events::GameEvents;
 use super::describe_form::SetupEdit;
 use super::describe_game::EngineFailureChoice;
@@ -78,6 +80,8 @@ pub struct PlayEffects {
     pub close_game: Option<PlayGame>,
     /// Save these changed remembered settings.
     pub settings: Option<PlaySettings>,
+    /// The finished game tree that leaves this tab when a rematch starts.
+    pub hand_over: Option<GameTree>,
 }
 
 /// Result of finishing a start job.

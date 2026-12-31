@@ -1,10 +1,8 @@
 //! Opening of the selected line, cached for the current selection and revision.
 
-use shakmaty::Chess;
-
 use kingfisher_domain::edit_tree::Revision;
 use kingfisher_domain::game_tree::NodeId;
-use kingfisher_domain::name_opening::{OpeningName, last_named};
+use kingfisher_domain::name_opening::{OpeningName, find_opening};
 
 use super::EditedGame;
 
@@ -32,7 +30,7 @@ impl EditedGame {
         {
             return cached.opening;
         }
-        let opening = last_named(&path_positions(self));
+        let opening = opening_at(self);
         *guard = Some(CachedOpening {
             revision,
             selected,
@@ -42,17 +40,14 @@ impl EditedGame {
     }
 }
 
-fn path_positions(game: &EditedGame) -> Vec<Chess> {
+fn opening_at(game: &EditedGame) -> Option<OpeningName> {
     let tree = game.tree();
-    let mut positions = Vec::new();
     let mut node = game.selected();
     while let Some(current) = tree.node(node) {
-        positions.push(current.position().clone());
-        let Some(parent) = current.parent() else {
-            break;
-        };
-        node = parent;
+        if let Some(opening) = find_opening(current.position()) {
+            return Some(opening);
+        }
+        node = current.parent()?;
     }
-    positions.reverse();
-    positions
+    None
 }
