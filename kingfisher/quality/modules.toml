@@ -104,6 +104,7 @@ verbs = [
     "search",
     "select",
     "send",
+    "set",
     "show",
     "shuffle",
     "solve",
@@ -170,9 +171,11 @@ users = [
     "app::restore_session",
     "app::review_game",
     "app::save_game",
+    "app::set_up_position",
     "domain::edit_tree",
     "domain::parse_pgn",
     "domain::rate_moves",
+    "domain::set_up_position",
     "domain::write_pgn",
     "duckdb::explore_position",
     "duckdb::export_games",
@@ -279,6 +282,8 @@ users = [
     "ui::report_problem",
     "ui::review_game",
     "ui::save_game",
+    "ui::search_opening",
+    "ui::set_up_position",
     "ui::solve_puzzles",
 ]
 
@@ -308,6 +313,7 @@ users = [
     "ui::report_problem",
     "ui::review_game",
     "ui::save_game",
+    "ui::set_up_position",
     "ui::solve_puzzles",
 ]
 
@@ -490,6 +496,7 @@ users = [
     "ui::open_window",
     "ui::play_engine",
     "ui::practice_openings",
+    "ui::set_up_position",
     "ui::solve_puzzles",
 ]
 
@@ -549,8 +556,17 @@ users = [
     "app::edit_game",
     "app::play_engine",
     "app::review_game",
+    "app::set_up_position",
     "ui::edit_game",
+    "ui::search_opening",
+]
+
+[[shared]]
+module = "ui::search_opening"
+rule = "Typing part of an opening name offers the matching positions."
+users = [
     "ui::play_engine",
+    "ui::set_up_position",
 ]
 
 [[shared]]
@@ -598,6 +614,8 @@ users = [
     "ui::open_game",
     "ui::play_engine",
     "ui::review_game",
+    "ui::search_opening",
+    "ui::set_up_position",
     "ui::solve_puzzles",
 ]
 
@@ -608,6 +626,7 @@ users = [
     "ui::edit_game",
     "ui::play_engine",
     "ui::practice_openings",
+    "ui::set_up_position",
     "ui::solve_puzzles",
 ]
 

@@ -29,7 +29,8 @@ use gpui::{
     AnyView, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
     ListAlignment, ListState, Pixels, Render, Subscription, Window, div, prelude::*, px,
 };
-use kingfisher_app::edit_game::{EditGameError, EditedGame};
+use kingfisher_app::edit_game::EditedGame;
+use kingfisher_domain::edit_tree::EditError;
 use kingfisher_domain::game_tree::NodeId;
 
 use self::apply_intents::request_intent;
@@ -55,6 +56,8 @@ pub enum EditGameEvent {
     PanelChanged(GamePanel),
     /// The user wants to play from the selected position.
     PlayFromHere,
+    /// The user wants to edit the shown position.
+    SetUpPosition,
 }
 
 #[derive(Clone, Copy)]
@@ -109,7 +112,7 @@ pub struct EditGameView {
     row_index: HashMap<NodeId, usize>,
     context_menu: Option<ContextMenu>,
     comment: Option<CommentEdit>,
-    edit_error: Option<EditGameError>,
+    edit_error: Option<EditError>,
     opening_hovered: bool,
     event_handler: Option<EditEventHandler>,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
@@ -278,7 +281,7 @@ impl EditGameView {
 
     pub(crate) fn update_result<F>(&mut self, cx: &mut Context<Self>, mut change: F)
     where
-        F: FnMut(&mut EditedGame) -> Result<(), EditGameError>,
+        F: FnMut(&mut EditedGame) -> Result<(), EditError>,
     {
         let previous = self.snapshot.clone();
         let mut failure = None;

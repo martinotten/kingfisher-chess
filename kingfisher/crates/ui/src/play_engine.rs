@@ -3,6 +3,7 @@
 mod build_commands;
 mod build_inputs;
 mod build_move_rows;
+mod build_opening;
 mod compute_layout;
 mod connect_play;
 mod press_keys;
@@ -12,7 +13,6 @@ mod render_clock_view;
 mod render_field_feedback;
 mod render_game;
 mod render_moves;
-mod render_opening;
 mod render_panel;
 mod render_resign;
 mod render_setup;
@@ -23,7 +23,6 @@ mod render_side_labels;
 mod render_starting;
 mod resolve_actions;
 mod schedule_clock;
-mod search_opening;
 mod sync_board;
 mod translate_errors;
 mod translate_results;
@@ -51,6 +50,7 @@ use self::render_clock_view::PlayClockView;
 use self::resolve_actions::request_intent;
 use crate::apply_theme::EmptyState;
 use crate::enter_move::EnterMoveView;
+use crate::search_opening::OpeningSearchView;
 use crate::translate_text::{Language, tr};
 
 pub use self::build_commands::{Command as PlayCommand, CommandId as PlayCommandId};
@@ -72,7 +72,7 @@ pub struct PlayEngineView {
     board_side: f32,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     inputs: SetupInputs,
-    opening: search_opening::OpeningSearch,
+    opening: Entity<OpeningSearchView>,
     show_start_summary: bool,
     dialog: Option<ConfirmDialog>,
     confirm_focus: FocusHandle,
@@ -126,7 +126,7 @@ impl PlayEngineView {
         let white_clock = cx.new(|cx| PlayClockView::new(Color::White, None, cx));
         let black_clock = cx.new(|cx| PlayClockView::new(Color::Black, None, cx));
         let inputs = build_inputs(cx, &weak);
-        let opening = search_opening::OpeningSearch::new(cx, &weak);
+        let opening = build_opening::build_opening(cx);
         let mut view = Self {
             access,
             snapshot: None,

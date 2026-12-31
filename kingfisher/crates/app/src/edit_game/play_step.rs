@@ -1,9 +1,7 @@
 //! Playing a step with the user's choice of how it joins the tree.
 
-use kingfisher_domain::edit_tree::{Applied, Edit, Editor, PlayPlace};
+use kingfisher_domain::edit_tree::{Applied, Edit, EditError, Editor, PlayPlace};
 use kingfisher_domain::game_tree::Step;
-
-use super::error::EditGameError;
 
 /// How a played step is placed when the selected node already has a next move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,17 +18,17 @@ pub enum PlayChoice {
 ///
 /// # Errors
 ///
-/// Returns [`EditGameError::Edit`] when the step is not legal at the selected
+/// Returns [`EditError`] when the step is not legal at the selected
 /// position or the node no longer exists.
 pub(super) fn play_step(
     editor: &mut Editor,
     step: Step,
     choice: PlayChoice,
-) -> Result<Applied, EditGameError> {
+) -> Result<Applied, EditError> {
     let place = match choice {
         PlayChoice::NewVariation => PlayPlace::Variation,
         PlayChoice::NewMainLine => PlayPlace::MainLine,
         PlayChoice::Overwrite => PlayPlace::Overwrite,
     };
-    editor.apply(Edit::Play { step, place }).map_err(Into::into)
+    editor.apply(Edit::Play { step, place })
 }

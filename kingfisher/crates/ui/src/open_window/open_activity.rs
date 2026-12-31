@@ -15,11 +15,14 @@ struct NewActivity {
 }
 
 impl Workspace {
-    fn active_start_tab(&self) -> Option<TabId> {
+    /// The active tab while it shows nothing but the start page.
+    pub(in crate::open_window) fn active_start_tab(&self) -> Option<TabId> {
         self.tabs.active().filter(|id| {
-            self.tabs
-                .tab(*id)
-                .is_some_and(|tab| matches!(tab.content(), TabContent::Start))
+            !self.setups.contains_key(id)
+                && self
+                    .tabs
+                    .tab(*id)
+                    .is_some_and(|tab| matches!(tab.content(), TabContent::Start))
         })
     }
 

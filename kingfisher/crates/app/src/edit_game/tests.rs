@@ -4,11 +4,9 @@ use kingfisher_domain::edit_tree::{Edit, Shape, ShapeBrush};
 use kingfisher_domain::game_tree::{Glyph, NodeId, Outcome, Step};
 use kingfisher_domain::parse_pgn::parse_game;
 use kingfisher_domain::write_pgn::PgnOptions;
-use shakmaty::fen::ParseFenError;
 use shakmaty::san::San;
-use shakmaty::{Bitboard, Color, Piece, Position, PositionErrorKinds, Role, Square};
+use shakmaty::{Color, Position, Square};
 
-use super::edit_start::{map_fen_error, map_problems};
 use super::*;
 use crate::locate_game::{FilePlace, FileStamp, GameKey, OpenedGame};
 
@@ -23,6 +21,10 @@ fn game_of(pgn: &str) -> EditedGame {
 fn mv(game: &EditedGame, san: &str) -> shakmaty::Move {
     let move_value = San::from_ascii(san.as_bytes()).unwrap();
     move_value.to_move(game.position()).unwrap()
+}
+
+fn start(fen: &str) -> StartPosition {
+    StartPosition::from_fen(fen).unwrap()
 }
 
 fn detached_id() -> NodeId {
@@ -486,208 +488,11 @@ fn failed_edit_and_invalid_tag_are_typed_errors() {
     let mut game = game_of("1. e4 *");
     let revision = game.revision();
     let detached = detached_id();
-    assert!(matches!(
-        game.promote(detached),
-        Err(EditGameError::Edit(_))
-    ));
-    assert!(matches!(
-        game.set_tag("Bad Name", "x"),
-        Err(EditGameError::Edit(_))
-    ));
-    assert!(matches!(
-        game.replace_start_fen("bad"),
-        Err(EditGameError::FenProblem(_))
-    ));
+    assert!(game.promote(detached).is_err());
+    assert!(game.set_tag("Bad Name", "x").is_err());
     assert_eq!(game.revision(), revision);
     game.apply(Edit::SetOutcome(Outcome::Draw)).unwrap();
     assert_eq!(game.tree().outcome(), Outcome::Draw);
-}
-
-#[test]
-fn board_setup_edits_pieces_and_formats_fen() {
-    let mut setup = BoardSetup::default();
-    assert_eq!(setup.fen(), StartPosition::standard().fen());
-    assert_eq!(
-        setup.piece_at(square("e1")),
-        Some(Piece {
-            color: Color::White,
-            role: Role::King
-        })
-    );
-    setup.set_piece(
-        square("e4"),
-        Some(Piece {
-            color: Color::White,
-            role: Role::Pawn,
-        }),
-    );
-    assert!(setup.fen().starts_with("rnbqkbnr/pppppppp/8/8/4P3"));
-    setup.set_piece(square("e4"), None);
-    assert_eq!(setup.piece_at(square("e4")), None);
-    assert_eq!(BoardSetup::from_fen(&setup.fen()).unwrap(), setup);
-}
-
-#[test]
-fn board_setup_edits_turn_rights_en_passant_and_clocks() {
-    let mut setup = BoardSetup::default();
-    setup.set_turn(Color::Black);
-    setup.set_castling_rights(Bitboard::EMPTY);
-    setup.set_ep_square(Some(square("e6")));
-    setup.set_halfmoves(4);
-    setup.set_fullmoves(12);
-    assert_eq!(setup.turn(), Color::Black);
-    assert_eq!(setup.castling_rights(), Bitboard::EMPTY);
-    assert_eq!(setup.ep_square(), Some(square("e6")));
-    assert_eq!(setup.halfmoves(), 4);
-    assert_eq!(setup.fullmoves(), 12);
-    assert!(setup.fen().contains(" b - e6 4 12"));
-    setup.clear();
-    assert_eq!(setup, BoardSetup::empty());
-    assert_eq!(setup.fen(), "8/8/8/8/8/8/8/8 w - - 0 1");
-}
-
-#[test]
-fn board_setup_zero_fullmove_formats_zero_and_fails_validation() {
-    let mut setup = BoardSetup::new();
-    setup.set_fullmoves(0);
-    assert!(setup.fen().ends_with(" 0 0"));
-    assert!(matches!(
-        setup.validate(),
-        Err(EditGameError::InvalidFullmove)
-    ));
-}
-
-#[test]
-fn board_setup_fen_error_maps_every_parse_problem() {
-    let cases = [
-        (ParseFenError::InvalidFen, FenProblem::InvalidFen),
-        (ParseFenError::InvalidBoard, FenProblem::InvalidBoard),
-        (ParseFenError::InvalidPocket, FenProblem::InvalidPocket),
-        (ParseFenError::InvalidTurn, FenProblem::InvalidTurn),
-        (ParseFenError::InvalidCastling, FenProblem::InvalidCastling),
-        (
-            ParseFenError::InvalidEpSquare,
-            FenProblem::InvalidEnPassantSquare,
-        ),
-        (
-            ParseFenError::InvalidRemainingChecks,
-            FenProblem::InvalidRemainingChecks,
-        ),
-        (
-            ParseFenError::InvalidHalfmoveClock,
-            FenProblem::InvalidHalfmoveClock,
-        ),
-        (
-            ParseFenError::InvalidFullmoves,
-            FenProblem::InvalidFullmoves,
-        ),
-    ];
-    for (error, expected) in cases {
-        assert!(matches!(
-            map_fen_error(&error),
-            EditGameError::FenProblem(problem) if problem == expected
-        ));
-    }
-    assert!(matches!(
-        BoardSetup::from_fen("bad board"),
-        Err(EditGameError::FenProblem(FenProblem::InvalidBoard))
-    ));
-}
-
-#[test]
-fn position_problem_mapping_names_every_shakmaty_reason() {
-    let problems = map_problems(PositionErrorKinds::all());
-    for expected in [
-        PositionProblem::EmptyBoard,
-        PositionProblem::MissingKing,
-        PositionProblem::TooManyKings,
-        PositionProblem::PawnsOnBackrank,
-        PositionProblem::InvalidCastlingRights,
-        PositionProblem::InvalidEnPassantSquare,
-        PositionProblem::OppositeCheckInCheck,
-        PositionProblem::ImpossibleCheck,
-        PositionProblem::TooMuchMaterial,
-        PositionProblem::Variant,
-    ] {
-        assert!(problems.contains(&expected));
-    }
-    assert!(map_problems(PositionErrorKinds::empty()).is_empty());
-}
-
-#[test]
-fn board_setup_validation_reports_shakmaty_position_problems() {
-    let empty = BoardSetup::empty();
-    assert!(matches!(
-        empty.validate(),
-        Err(EditGameError::IllegalPosition(_))
-    ));
-    let missing = BoardSetup::from_fen("8/8/8/8/8/8/8/4K3 w - - 0 1").unwrap();
-    assert!(matches!(
-        missing.validate(),
-        Err(EditGameError::IllegalPosition(_))
-    ));
-    let mut bad_ep = BoardSetup::from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").unwrap();
-    bad_ep.set_ep_square(Some(square("e6")));
-    assert!(matches!(
-        bad_ep.validate(),
-        Err(EditGameError::IllegalPosition(_))
-    ));
-    let mut lossy = BoardSetup::new();
-    lossy.set_castling_rights(Bitboard::from_square(square("e4")));
-    assert!(lossy.fen().contains(" w "));
-    assert!(matches!(
-        lossy.validate(),
-        Err(EditGameError::IllegalPosition(_))
-    ));
-}
-
-#[test]
-fn a_valid_custom_position_builds_a_start() {
-    let mut pawn = BoardSetup::from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").unwrap();
-    pawn.set_piece(
-        square("e2"),
-        Some(Piece {
-            color: Color::White,
-            role: Role::Pawn,
-        }),
-    );
-    let start = pawn.validate().unwrap();
-    assert!(start.fen().contains("4P3"));
-}
-
-#[test]
-fn replacing_the_start_position_clears_moves_and_updates_tags() {
-    let mut game = game_of("[White \"A\"]\n\n1. e4 e5 *");
-    assert_eq!(game.start_setup().unwrap(), BoardSetup::new());
-    let applied = game
-        .replace_start_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
-        .unwrap();
-    assert!(applied.changed);
-    assert_eq!(game.tree().main_line().count(), 1);
-    assert!(game.tree().tags().iter().any(|tag| tag.name == "FEN"));
-    assert_eq!(game.tree().tags()[0].name, "White");
-}
-
-#[test]
-fn replacing_start_with_standard_removes_start_tags_and_refuses_illegal_board() {
-    let mut game = game_of("1. e4 *");
-    let mut custom = BoardSetup::from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").unwrap();
-    custom.set_turn(Color::Black);
-    game.replace_start(&custom).unwrap();
-    assert!(game.tree().start().fen().contains(" b "));
-    let mut standard = BoardSetup::new();
-    game.replace_start(&standard).unwrap();
-    assert!(game.tree().start().is_standard());
-    assert!(!game.tree().tags().iter().any(|tag| tag.name == "FEN"));
-    standard.set_piece(square("e1"), None);
-    assert!(game.replace_start(&standard).is_err());
-    assert_eq!(
-        game.start_setup().unwrap().piece_at(square("e1")),
-        Some(Piece {
-            color: Color::White,
-            role: Role::King
-        })
-    );
 }
 
 #[test]
@@ -933,32 +738,6 @@ fn play_choices_are_single_undo_steps() {
 }
 
 #[test]
-fn chess960_start_setup_keeps_its_castling_mode() {
-    let start = StartPosition::from_fen_with_mode(
-        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-        shakmaty::CastlingMode::Chess960,
-    )
-    .unwrap();
-    let mut setup = BoardSetup::from_start(&start).unwrap();
-    assert_eq!(setup.castling_mode(), shakmaty::CastlingMode::Chess960);
-    let validated = setup.validate().unwrap();
-    assert_eq!(validated.castling_mode(), shakmaty::CastlingMode::Chess960);
-    let mut game = EditedGame::from_tree(parse_game("1. e4 *").tree);
-    game.replace_start(&setup).unwrap();
-    assert_eq!(
-        game.tree().start().castling_mode(),
-        shakmaty::CastlingMode::Chess960
-    );
-    setup.set_turn(shakmaty::Color::Black);
-    assert_eq!(
-        setup.validate().unwrap().castling_mode(),
-        shakmaty::CastlingMode::Chess960
-    );
-    let from_fen = BoardSetup::from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").unwrap();
-    assert_eq!(from_fen.castling_mode(), shakmaty::CastlingMode::Standard);
-}
-
-#[test]
 fn pgn_is_cached_per_revision_and_survives_a_poisoned_lock() {
     let mut game = game_of("1. e4 *");
     let first = game.cached_pgn();
@@ -1077,7 +856,7 @@ fn opening_follows_the_selected_line_transpositions_and_custom_starts() {
     );
     let mut custom = EditedGame::new();
     custom
-        .replace_start_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
+        .replace_start(start("4k3/8/8/8/8/8/8/4K3 w - - 0 1"))
         .unwrap();
     assert_eq!(custom.opening(), None);
 }
@@ -1091,11 +870,13 @@ fn opening_is_cached_by_selection_and_revision_and_survives_a_poisoned_lock() {
         game.opening().map(|opening| opening.name),
         Some("King's Pawn Game")
     );
-    game.replace_start_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
+    game.replace_start(start("4k3/8/8/8/8/8/8/4K3 w - - 0 1"))
         .unwrap();
     assert_eq!(game.opening(), None);
-    game.replace_start_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
-        .unwrap();
+    game.replace_start(start(
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    ))
+    .unwrap();
     assert_eq!(game.opening(), None);
     let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _guard = game.opening.lock().unwrap();
@@ -1103,4 +884,33 @@ fn opening_is_cached_by_selection_and_revision_and_survives_a_poisoned_lock() {
     }));
     assert!(poisoned.is_err());
     assert!(game.opening().is_none());
+}
+
+#[test]
+fn replacing_the_start_clears_moves_keeps_players_and_can_be_undone() {
+    let mut game = game_of("[White \"A\"]\n\n1. e4 e5 *");
+    let before = game.tree().clone();
+    let applied = game
+        .replace_start(start("4k3/8/8/8/8/8/8/4K3 b - - 0 1"))
+        .unwrap();
+    assert!(applied.changed);
+    assert_eq!(game.tree().main_line().count(), 1);
+    assert!(game.tree().start().fen().contains(" b "));
+    assert!(game.tree().tags().iter().any(|tag| tag.name == "FEN"));
+    assert_eq!(game.tree().tags()[0].name, "White");
+    game.replace_start(StartPosition::standard()).unwrap();
+    assert!(!game.tree().tags().iter().any(|tag| tag.name == "FEN"));
+    assert!(game.undo());
+    assert!(game.undo());
+    assert_eq!(game.tree(), &before);
+}
+
+#[test]
+fn a_chess960_start_keeps_its_castling_mode() {
+    let chess960 = shakmaty::CastlingMode::Chess960;
+    let fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    let mut game = game_of("1. e4 *");
+    game.replace_start(StartPosition::from_fen_with_mode(fen, chess960).unwrap())
+        .unwrap();
+    assert_eq!(game.tree().start().castling_mode(), chess960);
 }

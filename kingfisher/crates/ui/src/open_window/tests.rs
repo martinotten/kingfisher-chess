@@ -9,6 +9,7 @@ mod arrange_questions;
 mod close_activities;
 mod move_focus;
 mod play_games;
+mod set_up_position;
 mod show_databases;
 mod show_sections;
 mod solve_puzzles;

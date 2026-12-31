@@ -1496,3 +1496,29 @@ async fn dialog_body_scrolls_when_content_exceeds_the_window(cx: &mut TestAppCon
     assert!(f32::from(body.size.height) < 1080.0);
     assert!(f32::from(body.size.height) > 100.0);
 }
+
+#[gpui::test]
+async fn the_focus_ring_never_moves_the_neighbours(cx: &mut TestAppContext) {
+    install_theme(cx);
+    struct Neighbours;
+    impl Render for Neighbours {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("neighbours")
+                .size_full()
+                .flex()
+                .child(Button::new("first", "First", ButtonKind::Quiet).render(cx))
+                .child(Button::new("second", "Second", ButtonKind::Quiet).render(cx))
+        }
+    }
+    let (_view, visual) = cx.add_window_view(|_, _| Neighbours);
+    draw(visual);
+    let places = |visual: &mut gpui::VisualTestContext| {
+        ["first", "second"].map(|id| visual.debug_bounds(id).expect(id))
+    };
+    let before = places(visual);
+    visual.update(|window, cx| window.focus_next(cx));
+    draw(visual);
+    assert!(visual.update(|window, cx| window.focused(cx).is_some()));
+    assert_eq!(places(visual), before);
+}

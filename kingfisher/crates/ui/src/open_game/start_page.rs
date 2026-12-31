@@ -37,6 +37,8 @@ pub enum StartEvent {
     SolvePuzzles,
     /// Open an empty new game.
     NewGame,
+    /// Set up a position and start a game from it.
+    SetUpPosition,
     /// Ask the file dialog for PGN files.
     OpenFile,
     /// Open a recent file.
@@ -134,44 +136,68 @@ impl StartPageView {
 }
 
 impl StartPageView {
+    fn render_action(
+        spec: (&'static str, &'static str, ButtonKind),
+        event: StartEvent,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let (id, label, kind) = spec;
+        Button::new(id, label, kind)
+            .on_click(cx.listener(move |view, _, _, cx| view.emit(event.clone(), cx)))
+            .render(cx)
+    }
+
     fn render_actions(&self, language: Language, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
-        let play = Button::new(
-            "start-play-engine",
-            tr!(language, "start.play_engine"),
-            ButtonKind::Primary,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.emit(StartEvent::PlayEngine, cx)))
-        .render(cx);
-        let puzzles = Button::new(
-            "start-puzzles",
-            tr!(language, "start.puzzles"),
-            ButtonKind::Secondary,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.emit(StartEvent::SolvePuzzles, cx)))
-        .render(cx);
-        let new_game = Button::new(
-            "start-new-game",
-            tr!(language, "start.new_game"),
-            ButtonKind::Secondary,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.emit(StartEvent::NewGame, cx)))
-        .render(cx);
-        let open_file = Button::new(
-            "start-open-file",
-            tr!(language, "start.open_file"),
-            ButtonKind::Secondary,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.emit(StartEvent::OpenFile, cx)))
-        .render(cx);
+        let actions = [
+            (
+                (
+                    "start-play-engine",
+                    tr!(language, "start.play_engine"),
+                    ButtonKind::Primary,
+                ),
+                StartEvent::PlayEngine,
+            ),
+            (
+                (
+                    "start-puzzles",
+                    tr!(language, "start.puzzles"),
+                    ButtonKind::Secondary,
+                ),
+                StartEvent::SolvePuzzles,
+            ),
+            (
+                (
+                    "start-new-game",
+                    tr!(language, "start.new_game"),
+                    ButtonKind::Secondary,
+                ),
+                StartEvent::NewGame,
+            ),
+            (
+                (
+                    "start-set-up-position",
+                    tr!(language, "start.set_up_position"),
+                    ButtonKind::Secondary,
+                ),
+                StartEvent::SetUpPosition,
+            ),
+            (
+                (
+                    "start-open-file",
+                    tr!(language, "start.open_file"),
+                    ButtonKind::Secondary,
+                ),
+                StartEvent::OpenFile,
+            ),
+        ];
         div()
             .id("start-actions")
             .flex()
+            .flex_wrap()
             .items_center()
+            .justify_center()
             .gap(px(8.0))
-            .child(play)
-            .child(puzzles)
-            .child(new_game)
-            .child(open_file)
+            .children(actions.map(|(spec, event)| Self::render_action(spec, event, cx)))
     }
 
     fn render_settings(

@@ -24,5 +24,7 @@ pub mod practice_openings;
 pub mod report_problem;
 pub mod review_game;
 pub mod save_game;
+pub mod search_opening;
+pub mod set_up_position;
 pub mod solve_puzzles;
 pub mod translate_text;

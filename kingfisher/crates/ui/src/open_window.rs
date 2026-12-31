@@ -30,6 +30,7 @@ mod restore_session;
 mod save_auto;
 mod save_ordered;
 mod save_tab;
+mod set_up_position;
 mod show_databases;
 mod show_page;
 mod solve_puzzles;
@@ -72,6 +73,7 @@ pub use self::start_environment::{
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::arrange_tabs::TabBarView;
 use crate::open_game::{GameChooserView, StartPageView};
+use crate::set_up_position::SetupPositionView;
 
 const WINDOW_TITLE: &str = "Kingfisher";
 const DEFAULT_WIDTH: f32 = 1280.0;
@@ -161,6 +163,7 @@ pub struct Workspace {
     dialogs: Dialogs,
     active: ActivePanel,
     activities: HashMap<TabId, Box<dyn TabActivity>>,
+    setups: HashMap<TabId, Entity<SetupPositionView>>,
     activating: HashSet<TabId>,
     saving: SaveState,
     saves: OrderedSaves,

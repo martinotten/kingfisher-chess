@@ -74,7 +74,6 @@ impl Workspace {
             cx,
         );
         let launch_paths = services.workspace.launch.paths.clone();
-        let launch_errors = launch_error_texts(&services);
         let files = files_session(&services);
         let mut workspace = Self {
             services,
@@ -93,6 +92,7 @@ impl Workspace {
             dialogs: Dialogs::new(),
             active: ActivePanel::new(),
             activities: std::collections::HashMap::new(),
+            setups: std::collections::HashMap::new(),
             activating: HashSet::new(),
             saving: SaveState::new(),
             saves: super::save_ordered::OrderedSaves::new(),
@@ -109,14 +109,15 @@ impl Workspace {
             problems: std::collections::VecDeque::new(),
             timer_task: Task::ready(()),
         };
-        workspace.finish_new(cx, &launch_errors);
+        workspace.finish_new(cx);
         workspace
     }
 
-    fn finish_new(&mut self, cx: &mut Context<Self>, launch_errors: &[String]) {
+    fn finish_new(&mut self, cx: &mut Context<Self>) {
+        let launch_errors = launch_error_texts(&self.services);
         let startup_problems = self.services.workspace.startup_problems.clone();
         self.wire_views(cx);
-        self.report_launch_messages(launch_errors, &startup_problems, cx);
+        self.report_launch_messages(&launch_errors, &startup_problems, cx);
         self.sync_tabs(cx);
         self.sync_start_page(cx);
         self.start_restore(cx);
@@ -286,6 +287,7 @@ impl Workspace {
     }
 
     pub(super) fn sync_tabs(&mut self, cx: &mut Context<Self>) {
+        self.drop_orphaned_setups();
         let items = self
             .tabs
             .tabs()
@@ -327,6 +329,7 @@ impl Workspace {
             StartEvent::PlayEngine => self.open_play_engine(cx),
             StartEvent::SolvePuzzles => self.open_solve_puzzles(cx),
             StartEvent::NewGame => self.new_game(cx),
+            StartEvent::SetUpPosition => self.set_up_new_game(cx),
             StartEvent::OpenFile => self.prompt_open_files(cx),
             StartEvent::OpenRecent(path) => self.open_paths(vec![path], cx),
             StartEvent::ToggleAutoSave(enabled) => self.set_auto_save(enabled, cx),

@@ -194,6 +194,9 @@ impl Workspace {
     }
 
     fn render_board_page(&self, language: Language, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(setup) = self.active_setup() {
+            return div().size_full().child(setup.clone()).into_any_element();
+        }
         if let Some((_, view)) = &self.active.view {
             let view = view.clone();
             return div().size_full().child(view).into_any_element();

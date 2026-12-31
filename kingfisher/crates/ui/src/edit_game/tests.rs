@@ -1501,7 +1501,7 @@ async fn comment_wraps_to_the_real_panel_width_without_cutting_text(cx: &mut Tes
     let text = "A comment with enough words to wrap over several lines in a narrow panel and never be cut off with an ellipsis anywhere in the text.";
     let pgn = format!("1. e4 {{{text}}} e5 *");
     let (fixture, visual) = open(cx, &pgn);
-    visual.simulate_resize(size(px(260.0), px(600.0)));
+    visual.simulate_resize(size(px(360.0), px(800.0)));
     visual.run_until_parked();
     draw(visual);
     let comment_row = fixture
@@ -2428,8 +2428,10 @@ async fn start_position_change_with_same_selection_reports_position_event(cx: &m
     fixture.events.borrow_mut().clear();
     fixture.view.update(visual, |view, cx| {
         view.update_game(cx, |game| {
-            game.replace_start_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
-                .expect("valid start");
+            game.replace_start(
+                StartPosition::from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").expect("fen"),
+            )
+            .expect("valid start");
         });
     });
     let events = fixture.events.borrow().clone();
@@ -2606,8 +2608,10 @@ async fn missing_opening_keeps_the_move_list_in_the_same_place(cx: &mut TestAppC
         .expect("opening slot");
     fixture.view.update(visual, |view, cx| {
         view.update_game(cx, |game| {
-            game.replace_start_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
-                .expect("custom start");
+            game.replace_start(
+                StartPosition::from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").expect("fen"),
+            )
+            .expect("custom start");
         });
     });
     draw(visual);

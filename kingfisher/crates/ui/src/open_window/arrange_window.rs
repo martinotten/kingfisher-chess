@@ -113,7 +113,10 @@ impl Workspace {
         if self.active.view.is_none() {
             self.create_game_view(id, cx);
         }
-        if self.active.analysis.is_none() && self.pages.page() == super::Page::Board {
+        if self.active.analysis.is_none()
+            && self.pages.page() == super::Page::Board
+            && !self.setups.contains_key(&id)
+        {
             self.start_active_analysis(id, cx);
         }
     }
@@ -211,6 +214,7 @@ impl Workspace {
                 }
             }
             EditGameEvent::PlayFromHere => self.play_from_game(tab_id, cx),
+            EditGameEvent::SetUpPosition => self.set_up_in_game(tab_id, cx),
         }
     }
 
@@ -262,6 +266,8 @@ impl Workspace {
             self.databases.focus(cx)
         } else if self.pages.page() == super::Page::Engines {
             self.install_view.read(cx).focus_handle(cx)
+        } else if let Some(setup) = self.active_setup() {
+            setup.read(cx).focus_handle(cx)
         } else if let Some(activity) = self.tabs.active().and_then(|id| self.activities.get(&id)) {
             activity.focus_handle(cx)
         } else if let Some((_, view)) = &self.active.view {

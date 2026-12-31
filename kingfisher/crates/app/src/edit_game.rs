@@ -6,14 +6,12 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use kingfisher_domain::edit_tree::{Applied, Edit, Editor, Revision};
+use kingfisher_domain::edit_tree::{Applied, Edit, EditError, Editor, Revision};
 use kingfisher_domain::game_tree::{GameTree, NodeId, StartPosition, Step};
 use kingfisher_domain::write_pgn::{PgnOptions, write_pgn};
 use shakmaty::{Chess, Move};
 
 mod edit_nodes;
-mod edit_start;
-mod error;
 mod navigate_node;
 mod play_step;
 mod read_notation;
@@ -22,8 +20,6 @@ mod store_place;
 #[cfg(test)]
 mod tests;
 
-pub use edit_start::BoardSetup;
-pub use error::{EditGameError, FenProblem, PositionProblem};
 pub use play_step::PlayChoice;
 pub use read_notation::NotationItem;
 
@@ -253,8 +249,8 @@ impl EditedGame {
     /// # Errors
     ///
     /// Returns the domain edit error when the edit is not valid.
-    pub fn apply(&mut self, edit: Edit) -> Result<Applied, EditGameError> {
-        self.editor.apply(edit).map_err(Into::into)
+    pub fn apply(&mut self, edit: Edit) -> Result<Applied, EditError> {
+        self.editor.apply(edit)
     }
 
     /// Applies several edits all or nothing as one undo step.
@@ -262,16 +258,16 @@ impl EditedGame {
     /// # Errors
     ///
     /// Returns the domain edit error when an edit is not valid; the game is unchanged.
-    pub fn apply_all(&mut self, edits: Vec<Edit>) -> Result<Applied, EditGameError> {
-        self.editor.apply_all(edits).map_err(Into::into)
+    pub fn apply_all(&mut self, edits: Vec<Edit>) -> Result<Applied, EditError> {
+        self.editor.apply_all(edits)
     }
 
     /// Plays a step below the selected node using `choice`.
     ///
     /// # Errors
     ///
-    /// Returns [`EditGameError::Edit`] when the step is not legal.
-    pub fn play_step(&mut self, step: Step, choice: PlayChoice) -> Result<Applied, EditGameError> {
+    /// Returns [`EditError`] when the step is not legal.
+    pub fn play_step(&mut self, step: Step, choice: PlayChoice) -> Result<Applied, EditError> {
         play_step::play_step(&mut self.editor, step, choice)
     }
 
@@ -279,8 +275,8 @@ impl EditedGame {
     ///
     /// # Errors
     ///
-    /// Returns [`EditGameError::Edit`] when the move is not legal.
-    pub fn play_move(&mut self, mv: Move, choice: PlayChoice) -> Result<Applied, EditGameError> {
+    /// Returns [`EditError`] when the move is not legal.
+    pub fn play_move(&mut self, mv: Move, choice: PlayChoice) -> Result<Applied, EditError> {
         self.play_step(Step::Move(mv), choice)
     }
 
@@ -288,12 +284,8 @@ impl EditedGame {
     ///
     /// # Errors
     ///
-    /// Returns [`EditGameError::Edit`] when a move is not legal; the game is unchanged.
-    pub fn play_line(
-        &mut self,
-        moves: &[Move],
-        choice: PlayChoice,
-    ) -> Result<Applied, EditGameError> {
+    /// Returns [`EditError`] when a move is not legal; the game is unchanged.
+    pub fn play_line(&mut self, moves: &[Move], choice: PlayChoice) -> Result<Applied, EditError> {
         let place = match choice {
             PlayChoice::NewVariation => kingfisher_domain::edit_tree::PlayPlace::Variation,
             PlayChoice::NewMainLine => kingfisher_domain::edit_tree::PlayPlace::MainLine,
@@ -329,32 +321,12 @@ impl EditedGame {
         self.editor.redo()
     }
 
-    /// The setup board for the current start position.
+    /// Replaces the start position and empties the tree, as one undoable step.
     ///
     /// # Errors
     ///
-    /// Returns a FEN problem if the stored start cannot be read.
-    pub fn start_setup(&self) -> Result<BoardSetup, EditGameError> {
-        BoardSetup::from_start(self.tree().start())
-    }
-
-    /// Replaces the start position and empties the tree after validation.
-    ///
-    /// # Errors
-    ///
-    /// Returns shakmaty's typed reasons when the setup is illegal.
-    pub fn replace_start(&mut self, setup: &BoardSetup) -> Result<Applied, EditGameError> {
-        let start = setup.validate()?;
+    /// Returns the tree's refusal; the game is unchanged then.
+    pub fn replace_start(&mut self, start: StartPosition) -> Result<Applied, EditError> {
         self.apply(Edit::ReplaceStart(start))
-    }
-
-    /// Replaces the start position from a FEN after validation.
-    ///
-    /// # Errors
-    ///
-    /// Returns a FEN or position error when the FEN is not playable.
-    pub fn replace_start_fen(&mut self, fen: &str) -> Result<Applied, EditGameError> {
-        let setup = BoardSetup::from_fen(fen)?;
-        self.replace_start(&setup)
     }
 }
