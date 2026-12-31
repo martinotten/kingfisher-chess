@@ -1,0 +1,135 @@
+name: Kingfisher release
+# Builds the installers; see kingfisher/PACKAGING.md. A tag kingfisher-chess-v<version> also
+# collects them in a draft release that a person publishes.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["kingfisher-chess-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            formats: app,dmg
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            formats: app,dmg
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            formats: deb,appimage
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            formats: nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: kingfisher
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: The tag names the version of the program
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          test "$GITHUB_REF_NAME" = "kingfisher-chess-v$version"
+
+      - name: Install system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-dev libxcb1-dev \
+            libxkbcommon-x11-dev libvulkan1 libasound2-dev patchelf \
+            xvfb xdotool mesa-vulkan-drivers xdg-utils
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "./kingfisher -> target"
+
+      - name: Install the packaging tools
+        run: |
+          cargo install cargo-packager --locked --version 0.11.8
+          cargo install cargo-about --locked --version 0.9.3 --features cli
+
+      - name: The installers name the program as it names itself
+        run: cargo test --locked -p kingfisher-desktop --test package_identity
+
+      - name: Build the program
+        run: cargo build --locked --release -p kingfisher-desktop
+
+      - name: Collect the licences of the libraries
+        run: cargo about generate --locked --fail -o target/licenses.html about.hbs
+
+      - name: Build the installers
+        run: cargo packager --release --formats "${{ matrix.formats }}" --config crates/desktop/Packager.toml
+
+      - name: Install and start the package
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./target/packages/*.deb
+          test "$(xdg-mime query default application/x-chess-pgn)" = kingfisher.desktop
+          test "$(xdg-mime query default x-scheme-handler/kingfisher-chess)" = kingfisher.desktop
+          xvfb-run -a ../scripts/quality/kingfisher-window.sh /usr/bin/kingfisher
+
+      - name: Check the app bundle
+        if: runner.os == 'macOS'
+        run: |
+          app=target/packages/Kingfisher.app
+          codesign --verify --deep --strict "$app"
+          plutil -p "$app/Contents/Info.plist" | tee /dev/stderr | grep -q '"kingfisher-chess"'
+          plutil -p "$app/Contents/Info.plist" | grep -q '"pgn"'
+
+      - name: Install the package silently
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem target/packages/*-setup.exe
+          Start-Process $setup -ArgumentList "/S" -Wait
+          $command = (Get-ItemProperty "HKCU:\Software\Classes\kingfisher-chess\shell\open\command")."(default)"
+          Write-Host $command
+          $program = $command.Split('"')[1]
+          if (-not (Test-Path $program)) { throw "the link opens a program that is not there" }
+
+      - name: Upload the installers
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: kingfisher-${{ matrix.target }}
+          path: |
+            kingfisher/target/packages/*.dmg
+            kingfisher/target/packages/*.deb
+            kingfisher/target/packages/*.AppImage
+            kingfisher/target/packages/*-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download the installers
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: installers
+          merge-multiple: true
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" installers/* --draft --verify-tag \
+            --title "Kingfisher ${GITHUB_REF_NAME#kingfisher-chess-v}" --generate-notes
