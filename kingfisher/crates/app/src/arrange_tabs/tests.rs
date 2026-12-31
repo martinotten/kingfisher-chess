@@ -1120,3 +1120,33 @@ fn restored_games_and_start_pages_can_be_duplicated_but_activities_cannot() {
     assert!(can_copy(copy) && !can_copy(activity));
     assert_eq!(tabs.duplicate(ghost_id()), None);
 }
+
+#[test]
+fn a_game_written_into_a_database_belongs_there_and_opens_once() {
+    let Fixture { mut tabs, .. } = fixture();
+    let place = |game_id| DatabasePlace {
+        path: PathBuf::from("/games.duckdb"),
+        game_id,
+    };
+    let from_database = |game_id| {
+        let tree = parse_game("1. e4 *").tree;
+        TabContent::game(EditedGame::from_restored(
+            tree,
+            GameOrigin::Database(place(game_id)),
+            false,
+        ))
+    };
+    let unsaved = EditedGame::from_restored(parse_game("1. e4 *").tree, GameOrigin::New, true);
+    let tab = tabs.open_new(TabContent::game(unsaved));
+    let game = tabs.tab(tab).unwrap().content().as_game().unwrap();
+    assert!(game.is_unsaved());
+    let revision = game.revision();
+    tabs.apply_inserted(tab, place(7), revision);
+    let game = tabs.tab(tab).unwrap().content().as_game().unwrap();
+    assert_eq!(game.origin(), &GameOrigin::Database(place(7)));
+    assert!(!game.is_unsaved());
+
+    assert_eq!(tabs.open(from_database(7)), tab, "it is already open");
+    assert_ne!(tabs.open(from_database(8)), tab);
+    assert_ne!(tabs.open(file_game("/games.duckdb", 7)), tab);
+}

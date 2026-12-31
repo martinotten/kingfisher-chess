@@ -10,7 +10,7 @@ fn pgn_date(text: &str) -> Option<String> {
     let mut parts: Vec<&str> = text.split(['.', '-', '/']).collect();
     // Day first, as in German; a slash means month first in English, so
     // only a point is clear.
-    let day_first = parts.len() > 1 && parts.last()?.len() == 4;
+    let day_first = parts.last()?.len() == 4;
     if day_first && text.contains(['-', '/']) {
         return None;
     }
@@ -79,6 +79,7 @@ mod tests {
             "2024.0003",
             "20??.5.3",
             "20x4.01.01",
+            "20x4.1.1",
             "99",
         ] {
             assert_eq!(read_date(text), text);
