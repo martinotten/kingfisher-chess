@@ -112,7 +112,7 @@ impl SetupPositionView {
                 theme.palette.panel
             })
             .cursor_pointer()
-            .hover(move |style| style.bg(theme.palette.panel_hover))
+            .hover(crate::apply_theme::hover_choice(theme, active))
             .child(palette_symbol(
                 option,
                 BoardDisplay::current(cx).pieces,
@@ -314,7 +314,7 @@ impl SetupPositionView {
                     theme.palette.text
                 })
                 .when(selected, |row| row.bg(theme.palette.selection))
-                .hover(move |style| style.bg(theme.palette.panel_hover))
+                .hover(crate::apply_theme::hover_choice(theme, selected))
                 .child(label)
                 .on_mouse_down(
                     MouseButton::Left,

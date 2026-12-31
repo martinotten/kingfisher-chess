@@ -84,7 +84,7 @@ fn row_shell(
         })
         .cursor_pointer()
         .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
-        .hover(move |style| style.bg(theme.palette.panel_hover))
+        .hover(crate::apply_theme::hover_choice(theme, selected))
         .on_click(cx.listener(move |view, _, _, cx| {
             view.select_engine(id.clone(), cx);
         }))

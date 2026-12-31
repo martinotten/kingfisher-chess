@@ -264,7 +264,7 @@ impl OpeningSearchView {
                 theme.palette.text
             })
             .when(selected, |option| option.bg(theme.palette.selection))
-            .hover(move |style| style.bg(theme.palette.panel_hover))
+            .hover(crate::apply_theme::hover_choice(theme, selected))
             .child(name)
             .on_click(cx.listener(move |view, _, _, cx| view.choose(index, cx)))
     }

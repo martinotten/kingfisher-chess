@@ -32,6 +32,7 @@ pub use move_focus::{move_focus, move_focus_inside};
 pub(crate) use read_selection::selected_labels;
 pub use render_button::{Button, ButtonKind, button};
 pub use render_control::MIN_HIT_SIZE;
+pub(crate) use render_control::hover_choice;
 pub use render_dialog::Dialog;
 pub(crate) use render_dialog::dialog_backdrop;
 pub use render_empty_state::EmptyState;

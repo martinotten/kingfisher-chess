@@ -696,7 +696,39 @@ fn a_win_draw_loss_chart_needs_one_real_expectation() {
         played.wdl = Some(Wdl { win, draw, loss });
         let series = build_chart_series(&[RatedMove::new(Color::Black, None), played]);
         assert_eq!(series.is_wdl_available(), available, "{triple:?}");
-        assert_eq!(series.points[1].wdl, played.wdl);
+        assert_eq!(series.points[1].wdl, played.wdl.filter(|_| available));
+    }
+}
+
+#[test]
+fn a_finished_game_ends_with_a_certain_expectation() {
+    let rated = RatedMove {
+        wdl: Some(Wdl {
+            win: 300,
+            draw: 400,
+            loss: 300,
+        }),
+        ..RatedMove::new(Color::White, None)
+    };
+    for (fen, expected) in [
+        (
+            "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3",
+            Some([0, 0, 1000]),
+        ),
+        ("7k/6Q1/6K1/8/8/8/8/8 b - - 1 1", Some([1000, 0, 0])),
+        ("7k/5K2/6Q1/8/8/8/8/8 b - - 1 1", Some([0, 1000, 0])),
+        ("8/8/8/4k3/8/8/3Q4/4K3 w - - 0 1", None),
+    ] {
+        let board = parse_board(fen).unwrap();
+        let end = RatedMove {
+            position: Some(&board),
+            ..RatedMove::new(Color::Black, None)
+        };
+        let expected = expected.map(|[win, draw, loss]| Wdl { win, draw, loss });
+        assert_eq!(build_chart_series(&[rated, end]).points[1].wdl, expected);
+        // Only the end of the game is certain, and only beside an engine that rates chances.
+        assert_eq!(build_chart_series(&[end, rated]).points[0].wdl, None);
+        assert_eq!(build_chart_series(&[end]).points[0].wdl, None);
     }
 }
 

@@ -252,7 +252,7 @@ impl EditGameView {
                 theme.palette.text
             })
             .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
-            .hover(move |style| style.bg(theme.palette.panel_hover))
+            .hover(crate::apply_theme::hover_choice(theme, look.selected))
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.select_node(node, window, cx);
             }))

@@ -29,13 +29,9 @@ pub struct ChartSeries {
 }
 
 impl ChartSeries {
-    /// Whether any point has a non-zero win, draw and loss expectation.
+    /// Whether any point has a win, draw and loss expectation.
     pub fn is_wdl_available(&self) -> bool {
-        self.points.iter().any(|point| {
-            point
-                .wdl
-                .is_some_and(|wdl| wdl.win != 0 || wdl.draw != 0 || wdl.loss != 0)
-        })
+        self.points.iter().any(|point| point.wdl.is_some())
     }
 }
 
@@ -46,13 +42,17 @@ pub fn build_chart_series(moves: &[RatedMove<'_>]) -> ChartSeries {
         .filter_map(|played| played.position.cloned())
         .collect();
     let last = moves.len().saturating_sub(1);
+    let rates_chances = moves.iter().any(|played| known_wdl(played).is_some());
     let points = moves
         .iter()
         .enumerate()
         .map(|(index, played)| ChartPoint {
             score: played.score,
             y_value: chart_height(played, index == last),
-            wdl: played.wdl,
+            wdl: known_wdl(played).or_else(|| {
+                let ends = index == last && rates_chances;
+                played.position.filter(|_| ends).and_then(final_wdl)
+            }),
         })
         .collect();
     ChartSeries {
@@ -67,6 +67,28 @@ fn chart_height(played: &RatedMove<'_>, is_last: bool) -> Option<f64> {
         None if is_last => played.position.and_then(final_height),
         None => None,
     }
+}
+
+/// The expectation of the engine; some send zeros instead of leaving it out.
+fn known_wdl(played: &RatedMove<'_>) -> Option<Wdl> {
+    played
+        .wdl
+        .filter(|wdl| wdl.win != 0 || wdl.draw != 0 || wdl.loss != 0)
+}
+
+/// The certain expectation of a finished game, which no engine searches.
+fn final_wdl(position: &Chess) -> Option<Wdl> {
+    let (win, draw, loss) = if position.is_checkmate() {
+        match position.turn() {
+            Color::White => (0, 0, 1000),
+            Color::Black => (1000, 0, 0),
+        }
+    } else if position.is_stalemate() {
+        (0, 1000, 0)
+    } else {
+        return None;
+    };
+    Some(Wdl { win, draw, loss })
 }
 
 /// The height of a finished game that has no evaluation.

@@ -106,7 +106,7 @@ impl AnalysisView {
             .text_size(px(theme.text.sm))
             .text_color(foreground)
             .cursor_pointer()
-            .hover(move |style| style.bg(theme.palette.panel_hover))
+            .hover(crate::apply_theme::hover_choice(theme, item.selected))
             .when(item.selected, |span| span.bg(background))
             .child(shown_move(&item.token.label, cx))
     }
