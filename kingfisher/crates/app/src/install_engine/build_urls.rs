@@ -30,6 +30,14 @@ impl EngineTarget {
         })
     }
 
+    /// Creates the target for the operating system this program runs on.
+    pub fn current() -> Self {
+        Self {
+            os: std::env::consts::OS.to_owned(),
+            bmi2: false,
+        }
+    }
+
     /// Returns the operating system name.
     pub fn os(&self) -> &str {
         &self.os

@@ -359,6 +359,30 @@ async fn board_renders_check_inside_labels_and_german_label(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+async fn inside_file_labels_keep_bottom_margin(cx: &mut TestAppContext) {
+    install_theme(cx);
+    for (id, side) in [("inside-small", 240.0_f32), ("inside-large", 514.0_f32)] {
+        let board = Board::from_position(id, &Chess::new())
+            .side(side)
+            .coordinates(Coordinates::Inside);
+        let (_view, visual) = cx.add_window_view(|_, cx| BoardView {
+            board: cx.new(|_| board),
+        });
+        let board_bounds = visual.debug_bounds(id).expect("board bounds");
+        let board_bottom = f32::from(board_bounds.origin.y + board_bounds.size.height);
+        for column in 0..8 {
+            let selector: &'static str = Box::leak(format!("{id}-file-{column}").into_boxed_str());
+            let label = visual.debug_bounds(selector).expect("file label");
+            let bottom = f32::from(label.origin.y + label.size.height);
+            assert!(
+                bottom <= board_bottom - 1.0,
+                "{id} file {column}: bottom {bottom} vs board {board_bottom}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
 async fn board_without_coordinates_or_pieces_renders_cleanly(cx: &mut TestAppContext) {
     install_theme(cx);
     let fen: shakmaty::fen::Fen = "4k3/8/8/8/8/8/8/4K3 w - - 0 1".parse().expect("fen");

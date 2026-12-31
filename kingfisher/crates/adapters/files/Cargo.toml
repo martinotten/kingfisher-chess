@@ -17,6 +17,9 @@ sha2.workspace = true
 same-file.workspace = true
 thiserror.workspace = true
 trash.workspace = true
+flate2.workspace = true
+tar.workspace = true
+zip.workspace = true
 kingfisher-app.workspace = true
 kingfisher-domain.workspace = true
 

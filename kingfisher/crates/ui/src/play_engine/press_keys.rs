@@ -30,6 +30,9 @@ impl PlayEngineView {
             }
             return;
         }
+        if self.handle_opening_key(event, window, cx) {
+            return;
+        }
         let in_game = self
             .snapshot
             .as_ref()

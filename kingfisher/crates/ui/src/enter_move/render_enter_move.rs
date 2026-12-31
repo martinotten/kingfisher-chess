@@ -115,6 +115,11 @@ impl EnterMoveView {
         &self.machine
     }
 
+    #[cfg(test)]
+    pub(crate) fn board_prefix(&self) -> &SharedString {
+        &self.prefix
+    }
+
     /// Whether the board currently owns plain keys: cursor mode, typed move
     /// entry or an open promotion choice.
     pub fn is_entering(&self) -> bool {

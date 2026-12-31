@@ -12,6 +12,7 @@
 )]
 
 mod drive_program;
+mod files_and_engines;
 mod play_uci_engine;
 
 mod keep_changes_from_outside;

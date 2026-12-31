@@ -215,13 +215,12 @@ fn player_identity(name: String, engine: bool, role: &'static str, theme: Theme)
 
 fn advantage_for(game: &GameSnapshot, color: Color) -> Option<i32> {
     let points = game.material.0;
-    if points == 0 {
-        return None;
-    }
     let ahead = if points > 0 {
         Color::White
-    } else {
+    } else if points < 0 {
         Color::Black
+    } else {
+        return None;
     };
     (ahead == color).then_some(points.abs())
 }

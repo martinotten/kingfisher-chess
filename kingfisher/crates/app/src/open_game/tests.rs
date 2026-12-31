@@ -520,3 +520,24 @@ fn open_file_refuses_utf16_and_open_error_converts_locate_errors() {
         OpenGameError::GameOutOfRange { index: 2, count: 1 }
     ));
 }
+
+#[test]
+fn remember_recent_paths_follow_file_and_folder_renames() {
+    use crate::open_game::RecentFiles;
+    let mut recent = RecentFiles::default();
+    recent.remember(PathBuf::from("/games/books/a.pgn"));
+    recent.remember(PathBuf::from("/games/other.pgn"));
+    recent.remember(PathBuf::from("/games/books/b.pgn"));
+    recent.rename_path(
+        std::path::Path::new("/games/books"),
+        std::path::Path::new("/games/library"),
+    );
+    assert_eq!(
+        recent.paths(),
+        [
+            PathBuf::from("/games/library/b.pgn"),
+            PathBuf::from("/games/other.pgn"),
+            PathBuf::from("/games/library/a.pgn"),
+        ]
+    );
+}

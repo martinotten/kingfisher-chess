@@ -18,6 +18,14 @@ use super::report_problems::{
 use super::{JobFailure, Workspace};
 use crate::translate_text::{Language, tr};
 
+#[derive(Clone, Copy)]
+struct ReplaceFlags {
+    recent: bool,
+    auto_save: bool,
+    engines: bool,
+    sidebar: bool,
+}
+
 struct InitData {
     restore: Result<RestoredTabs, RestoreSessionError>,
     recent: RecentFiles,
@@ -27,13 +35,15 @@ struct InitData {
     auto_save_replaced: bool,
     engines: InstalledEngines,
     engines_replaced: bool,
+    sidebar_visible: bool,
+    sidebar_replaced: bool,
 }
 
 impl Workspace {
     pub(super) fn start_restore(&mut self, cx: &mut Context<Self>) {
-        let reader = Arc::clone(&self.services.reader);
-        let session_port = Arc::clone(&self.services.session_port);
-        let choices = Arc::clone(&self.services.choices);
+        let reader = Arc::clone(&self.services.game.reader);
+        let session_port = Arc::clone(&self.services.game.session_port);
+        let choices = Arc::clone(&self.services.workspace.choices);
         self.spawn_job(
             cx,
             move || {
@@ -42,6 +52,8 @@ impl Workspace {
                 let entries = recent.entries(reader.as_ref());
                 let (auto_save, auto_save_replaced) = AutoSaveSetting::load(choices.as_ref());
                 let (engines, engines_replaced) = InstalledEngines::load(choices.as_ref());
+                let (sidebar_visible, sidebar_replaced) =
+                    kingfisher_app::remember_window::load_sidebar_visible(choices.as_ref());
                 InitData {
                     restore,
                     recent,
@@ -51,6 +63,8 @@ impl Workspace {
                     auto_save_replaced,
                     engines,
                     engines_replaced,
+                    sidebar_visible,
+                    sidebar_replaced,
                 }
             },
             |workspace, data, cx| match data {
@@ -68,15 +82,45 @@ impl Workspace {
     }
 
     fn finish_restore(&mut self, data: InitData, cx: &mut Context<Self>) {
-        let language = Language::current(cx);
+        let InitData {
+            restore,
+            recent,
+            recent_replaced,
+            entries,
+            auto_save,
+            auto_save_replaced,
+            engines,
+            engines_replaced,
+            sidebar_visible,
+            sidebar_replaced,
+        } = data;
         self.init_done = true;
-        self.saving.auto_save_setting = data.auto_save;
-        self.recent.restore(data.recent, data.entries);
-        self.engines = data.engines;
+        self.saving.auto_save_setting = auto_save;
+        self.recent.restore(recent, entries);
+        self.install_flow.replace_engines(engines);
+        self.pages.set_sidebar_visible(sidebar_visible);
+        self.report_restored_choices(
+            ReplaceFlags {
+                recent: recent_replaced,
+                auto_save: auto_save_replaced,
+                engines: engines_replaced,
+                sidebar: sidebar_replaced,
+            },
+            cx,
+        );
+        self.sync_start_page(cx);
+        self.sync_install_engine(cx);
+        self.finish_restored_tabs(restore, cx);
+        self.after_restore(cx);
+    }
+
+    fn report_restored_choices(&mut self, replaced: ReplaceFlags, cx: &mut Context<Self>) {
+        let language = Language::current(cx);
         let missing: Vec<EngineError> = {
-            let reader = self.services.reader.as_ref();
+            let reader = self.services.game.reader.as_ref();
             let is_file = |path: &std::path::Path| reader.is_file(path);
-            self.engines
+            self.install_flow
+                .engines()
                 .missing(&is_file)
                 .map(|engine| EngineError::NotFound(engine.binary().path.clone()))
                 .collect()
@@ -85,28 +129,35 @@ impl Workspace {
             let problem = crate::analyse_position::engine_error_problem(language, &error);
             self.emit_problem(problem, cx);
         }
-        if data.recent_replaced {
-            let name = tr!(language, "store.name.recent");
-            self.emit_problem(store_reset_problem(language, name), cx);
+        for (was_replaced, name) in [
+            (replaced.recent, tr!(language, "store.name.recent")),
+            (replaced.auto_save, tr!(language, "store.name.auto_save")),
+            (replaced.engines, tr!(language, "store.name.engines")),
+            (replaced.sidebar, tr!(language, "store.name.sidebar")),
+        ] {
+            if was_replaced {
+                self.emit_problem(store_reset_problem(language, name), cx);
+            }
         }
-        if data.auto_save_replaced {
-            let name = tr!(language, "store.name.auto_save");
-            self.emit_problem(store_reset_problem(language, name), cx);
-        }
-        if data.engines_replaced {
-            let name = tr!(language, "store.name.engines");
-            self.emit_problem(store_reset_problem(language, name), cx);
-        }
-        self.sync_start_page(cx);
-        match data.restore {
+    }
+
+    fn finish_restored_tabs(
+        &mut self,
+        restore: Result<
+            kingfisher_app::restore_session::RestoredTabs,
+            kingfisher_app::restore_session::RestoreSessionError,
+        >,
+        cx: &mut Context<Self>,
+    ) {
+        let language = Language::current(cx);
+        match restore {
             Ok(restored) => {
                 let notice = restored.notice().cloned();
-                let reports = restored.reports();
                 if let Some(notice) = notice {
                     self.emit_problem(restore_notice_problem(language, &notice), cx);
                 }
-                for report in &reports {
-                    self.emit_problem(restore_report_problem(language, report), cx);
+                for report in restored.reports() {
+                    self.emit_problem(restore_report_problem(language, &report), cx);
                 }
                 drop(restored.install(&mut self.tabs));
             }
@@ -114,7 +165,6 @@ impl Workspace {
                 self.emit_problem(restore_problem(language, &error), cx);
             }
         }
-        self.after_restore(cx);
     }
 
     fn after_restore(&mut self, cx: &mut Context<Self>) {
@@ -152,7 +202,7 @@ impl Workspace {
                 return;
             }
         };
-        let port = Arc::clone(&self.services.session_port);
+        let port = Arc::clone(&self.services.game.session_port);
         self.spawn_job(
             cx,
             move || request.run(port.as_ref()),

@@ -1,9 +1,14 @@
 //! The user's list of installed UCI engines and how they are identified.
 
+mod apply_options;
+
 use serde::{Deserialize, Serialize};
 
 use crate::remember_choice::{Choice, ChoiceStore, StoreError};
-use crate::run_engine::{EngineBinary, EngineError, EngineId, EngineLauncher};
+use crate::run_engine::{
+    EngineBinary, EngineDescription, EngineError, EngineId, EngineLauncher, EngineOption,
+    OptionValue,
+};
 use crate::run_jobs::Cancel;
 use std::path::Path;
 
@@ -11,7 +16,7 @@ use std::path::Path;
 pub const INSTALLED_ENGINES_KEY: &str = "install_engine.engines";
 
 /// Why an engine could not be added to the installed list.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InstalledEngineError {
     /// The binary path is empty.
     #[error("the engine path is empty")]
@@ -22,6 +27,23 @@ pub enum InstalledEngineError {
     /// An engine with this path is already installed.
     #[error("the engine is already installed")]
     DuplicatePath,
+    /// The engine id is not in the installed list.
+    #[error("the engine is not installed")]
+    UnknownEngine,
+    /// The UCI option name is not offered by this engine.
+    #[error("the engine does not offer the option {name}")]
+    UnknownOption {
+        /// Option name that was not offered.
+        name: String,
+    },
+    /// The value is not valid for the UCI option.
+    #[error("the value for {name} was rejected: {reason}")]
+    InvalidOptionValue {
+        /// Option name that received the invalid value.
+        name: String,
+        /// Why the value was refused.
+        reason: crate::run_engine::OptionRejection,
+    },
 }
 
 /// One engine the user installed, with its stable id and UCI name.
@@ -30,6 +52,12 @@ pub struct InstalledEngine {
     id: EngineId,
     name: String,
     binary: EngineBinary,
+    #[serde(default)]
+    options: Vec<EngineOption>,
+    #[serde(default)]
+    values: Vec<OptionValue>,
+    #[serde(default)]
+    managed_folder: Option<std::path::PathBuf>,
 }
 
 impl InstalledEngine {
@@ -46,6 +74,13 @@ impl InstalledEngine {
     /// Binary and arguments started for this engine.
     pub fn binary(&self) -> &EngineBinary {
         &self.binary
+    }
+
+    /// Folder Kingfisher installed for this engine, moved to the trash on removal.
+    ///
+    /// Engines chosen from a file have no managed folder and only leave the list.
+    pub fn managed_folder(&self) -> Option<&Path> {
+        self.managed_folder.as_deref()
     }
 
     /// Whether the binary path is missing according to `is_file`.
@@ -104,10 +139,48 @@ impl InstalledEngines {
         binary: EngineBinary,
         name: &str,
     ) -> Result<InstalledEngine, InstalledEngineError> {
+        self.add_described(
+            binary,
+            &EngineDescription {
+                name: name.to_owned(),
+                ..EngineDescription::default()
+            },
+        )
+    }
+
+    /// Adds an engine with the options reported by its UCI handshake.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an empty path, an empty name, or a duplicate path.
+    pub fn add_described(
+        &mut self,
+        binary: EngineBinary,
+        description: &EngineDescription,
+    ) -> Result<InstalledEngine, InstalledEngineError> {
+        self.add_with_folder(binary, description, None)
+    }
+
+    /// Adds an engine unpacked into a Kingfisher-managed install folder.
+    pub(crate) fn add_managed(
+        &mut self,
+        binary: EngineBinary,
+        description: &EngineDescription,
+        folder: std::path::PathBuf,
+    ) -> Result<InstalledEngine, InstalledEngineError> {
+        self.add_with_folder(binary, description, Some(folder))
+    }
+
+    fn add_with_folder(
+        &mut self,
+        binary: EngineBinary,
+        description: &EngineDescription,
+        managed_folder: Option<std::path::PathBuf>,
+    ) -> Result<InstalledEngine, InstalledEngineError> {
         if binary.path.as_os_str().is_empty() {
             return Err(InstalledEngineError::EmptyPath);
         }
-        let name = name.trim();
+        let name = description.name.trim();
         if name.is_empty() {
             return Err(InstalledEngineError::MissingName);
         }
@@ -118,6 +191,9 @@ impl InstalledEngines {
             id: stable_engine_id(&binary.path),
             name: name.to_owned(),
             binary,
+            options: description.options.clone(),
+            values: Vec::new(),
+            managed_folder,
         };
         self.entries.push(entry.clone());
         Ok(entry)
@@ -162,21 +238,85 @@ pub async fn identify_engine(
     binary: &EngineBinary,
     cancel: &Cancel,
 ) -> Result<String, EngineError> {
+    Ok(describe_engine(launcher, binary, cancel).await?.name)
+}
+
+/// Performs a UCI handshake and returns the full engine description.
+///
+/// # Errors
+///
+/// Returns the launcher failure, or [`EngineError::NotAnEngine`] when the
+/// engine did not report a name.
+pub async fn describe_engine(
+    launcher: &dyn EngineLauncher,
+    binary: &EngineBinary,
+    cancel: &Cancel,
+) -> Result<EngineDescription, EngineError> {
     let session = launcher.launch(binary.clone(), cancel.clone()).await?;
-    let name = session.description().name.trim().to_owned();
+    let mut description = session.description().clone();
     session.close().await;
-    if name.is_empty() {
+    description.name = description.name.trim().to_owned();
+    if description.name.is_empty() {
         return Err(EngineError::NotAnEngine);
     }
-    Ok(name)
+    Ok(description)
+}
+
+/// Starts an engine briefly and presses one of its UCI button options.
+///
+/// # Errors
+///
+/// Returns the launcher, option or close failure.
+pub async fn press_option(
+    launcher: &dyn EngineLauncher,
+    binary: &EngineBinary,
+    option: &str,
+    cancel: &Cancel,
+) -> Result<(), EngineError> {
+    let mut session = launcher.launch(binary.clone(), cancel.clone()).await?;
+    let result = session
+        .configure(&[OptionValue::Button {
+            name: option.to_owned(),
+        }])
+        .await;
+    session.close().await;
+    result
+}
+
+fn engine_is_valid(engine: &InstalledEngine) -> bool {
+    if engine
+        .managed_folder
+        .as_ref()
+        .is_some_and(|folder| folder.as_os_str().is_empty())
+    {
+        return false;
+    }
+    let option_names: Vec<&str> = engine.options.iter().map(EngineOption::name).collect();
+    let unique_options = option_names.iter().enumerate().all(|(index, name)| {
+        !name.is_empty()
+            && option_names
+                .iter()
+                .skip(index + 1)
+                .all(|other| other != name)
+    });
+    let values_valid = engine.values.iter().all(|value| {
+        engine
+            .options
+            .iter()
+            .find(|option| option.name().eq_ignore_ascii_case(value.name()))
+            .is_some_and(|option| option.check(value).is_ok())
+    });
+    !engine.id.as_str().is_empty()
+        && !engine.name.is_empty()
+        && !engine.binary.path.as_os_str().is_empty()
+        && unique_options
+        && values_valid
 }
 
 fn choice() -> Choice<InstalledEngines> {
     Choice::new(INSTALLED_ENGINES_KEY, |installed: &InstalledEngines| {
         installed.entries.iter().enumerate().all(|(index, engine)| {
-            !engine.id.as_str().is_empty()
-                && !engine.name.is_empty()
-                && !engine.binary.path.as_os_str().is_empty()
+            engine_is_valid(engine)
                 && installed
                     .entries
                     .iter()

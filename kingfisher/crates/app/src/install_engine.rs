@@ -3,6 +3,7 @@
 mod build_urls;
 mod error;
 mod install_engines;
+mod install_flow;
 mod parse_catalog;
 mod port;
 mod verify_checksum;
@@ -16,7 +17,11 @@ pub use build_urls::{ENGINE_CATALOG_BASE_URL, EngineTarget};
 pub use error::EngineError;
 pub use install_engines::{
     INSTALLED_ENGINES_KEY, InstalledEngine, InstalledEngineError, InstalledEngines,
-    identify_engine, stable_engine_id,
+    describe_engine, identify_engine, press_option, stable_engine_id,
+};
+pub use install_flow::{
+    DownloadJob, DownloadOutcome, DownloadPhase, DownloadReport, DownloadStartError, DownloadStep,
+    DownloadedEngine, InstallEngineFlow, InstallFailure, ProbeResult,
 };
 pub use parse_catalog::EngineEntry;
 pub use port::{ArchiveRequest, ArchiveSink, CatalogueRequest, EngineHttp};

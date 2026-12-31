@@ -5,12 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Task, WeakEntity};
-use kingfisher_app::remember_window::{WindowPlacement, save as save_window_placement};
+use kingfisher_app::browse_files::FilesSession;
+use kingfisher_app::remember_window::WindowPlacement;
 use kingfisher_app::restore_session::WriteSession;
 
 use super::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
 use super::{JobFailure, Services, Workspace};
 use crate::arrange_tabs::{TabBarItem, TabBarState, TabBarView, TabEvent};
+use crate::browse_files::BrowseFilesEvent;
+use crate::install_engine::InstallEngineEvent;
 use crate::open_game::{StartEvent, StartPageView, StartRecent, StartState};
 use crate::save_game::DecisionDialogView;
 use crate::translate_text::{Language, tr};
@@ -43,15 +46,34 @@ fn defer_dialog_choice(weak: WeakEntity<Workspace>, id: &'static str, cx: &mut A
     });
 }
 
+fn defer_browse_event(weak: WeakEntity<Workspace>, event: BrowseFilesEvent, cx: &mut App) {
+    defer_update(cx, weak, move |workspace, cx| {
+        workspace.on_browse_files_event(event, cx);
+    });
+}
+
+fn defer_install_event(weak: WeakEntity<Workspace>, event: InstallEngineEvent, cx: &mut App) {
+    defer_update(cx, weak, move |workspace, cx| {
+        workspace.on_install_engine_event(event, cx);
+    });
+}
+
 impl Workspace {
     pub(super) fn new(cx: &mut Context<Self>, services: Services) -> Self {
         let focus_handle = cx.focus_handle();
         let start_page = cx.new(StartPageView::new);
         let tab_bar = cx.new(TabBarView::new);
         let decision_dialog = cx.new(DecisionDialogView::new);
-        let launch_paths = services.launch.paths.clone();
+        let browse_view = cx.new(crate::browse_files::BrowseFilesView::new);
+        let install_view = cx.new(crate::install_engine::InstallEngineView::new);
+        let launch_paths = services.workspace.launch.paths.clone();
         let launch_errors = launch_error_texts(&services);
-        let startup_problems = services.startup_problems.clone();
+        let startup_problems = services.workspace.startup_problems.clone();
+        let files = FilesSession::new(
+            Arc::clone(&services.files.shelf),
+            services.files.root.clone(),
+            services.files.root.clone(),
+        );
         let mut workspace = Self {
             services,
             tabs: kingfisher_app::arrange_tabs::Tabs::new(),
@@ -59,28 +81,45 @@ impl Workspace {
             start_page,
             tab_bar,
             decision_dialog,
+            browse_view,
+            install_view,
+            pages: kingfisher_app::arrange_tabs::Pages::new(),
+            files,
+            install_flow: kingfisher_app::install_engine::InstallEngineFlow::new(
+                kingfisher_app::install_engine::InstalledEngines::default(),
+            ),
             chooser: None,
             dialogs: Dialogs::new(),
             active: ActivePanel::new(),
             activating: HashSet::new(),
             saving: SaveState::new(),
+            saves: super::save_ordered::OrderedSaves::new(),
             recent: RecentState::new(),
-            engines: kingfisher_app::install_engine::InstalledEngines::default(),
             init_done: false,
             launch_paths,
             session: WriteSession::new(),
             window_handle: None,
             window_placement: None,
             _window_bounds_subscription: None,
+            _window_activation_subscription: None,
             problems: std::collections::VecDeque::new(),
             timer_task: Task::ready(()),
         };
-        workspace.wire_views(cx);
-        workspace.report_launch_messages(&launch_errors, &startup_problems, cx);
-        workspace.sync_tabs(cx);
-        workspace.sync_start_page(cx);
-        workspace.start_restore(cx);
+        workspace.finish_new(cx, &launch_errors, &startup_problems);
         workspace
+    }
+
+    fn finish_new(
+        &mut self,
+        cx: &mut Context<Self>,
+        launch_errors: &[String],
+        startup_problems: &[super::StartupProblem],
+    ) {
+        self.wire_views(cx);
+        self.report_launch_messages(launch_errors, startup_problems, cx);
+        self.sync_tabs(cx);
+        self.sync_start_page(cx);
+        self.start_restore(cx);
     }
 
     fn wire_views(&mut self, cx: &mut Context<Self>) {
@@ -100,6 +139,18 @@ impl Workspace {
         self.decision_dialog.update(cx, |view, cx| {
             let weak = weak.clone();
             view.set_event_handler(move |id, cx| defer_dialog_choice(weak.clone(), id, cx));
+            cx.notify();
+        });
+        let weak = cx.weak_entity();
+        self.browse_view.update(cx, |view, cx| {
+            let weak = weak.clone();
+            view.set_event_handler(move |event, cx| defer_browse_event(weak.clone(), event, cx));
+            cx.notify();
+        });
+        let weak = cx.weak_entity();
+        self.install_view.update(cx, |view, cx| {
+            let weak = weak.clone();
+            view.set_event_handler(move |event, cx| defer_install_event(weak.clone(), event, cx));
             cx.notify();
         });
     }
@@ -132,6 +183,24 @@ impl Workspace {
             Some(cx.observe_window_bounds(window, |workspace, window, cx| {
                 workspace.window_bounds_changed(window, cx)
             }));
+        self._window_activation_subscription = Some(
+            cx.observe_window_activation(window, |workspace, window, cx| {
+                workspace.window_activation_changed(window, cx)
+            }),
+        );
+        let root = self.files.root().to_path_buf();
+        self.browse_view
+            .update(cx, |view, cx| view.set_root(root, cx));
+    }
+
+    pub(super) fn window_activation_changed(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.is_window_active() && self.pages.page() == super::Page::Files {
+            self.refresh_files(cx);
+        }
     }
 
     fn window_bounds_changed(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
@@ -144,28 +213,7 @@ impl Workspace {
     }
 
     fn persist_window_placement(&mut self, placement: WindowPlacement, cx: &mut Context<Self>) {
-        let choices = Arc::clone(&self.services.choices);
-        self.spawn_job(
-            cx,
-            move || save_window_placement(choices.as_ref(), placement),
-            |workspace, result, cx| match result {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    let language = Language::current(cx);
-                    workspace.emit_problem(
-                        super::report_problems::store_write_problem(language, &error),
-                        cx,
-                    );
-                }
-                Err(failure) => {
-                    let language = Language::current(cx);
-                    workspace.emit_problem(
-                        super::report_problems::job_failure_problem(language, failure),
-                        cx,
-                    );
-                }
-            },
-        );
+        self.save_placement_in_order(placement, cx);
     }
 
     fn next_deadline(&self) -> Option<Duration> {
@@ -206,7 +254,7 @@ impl Workspace {
         G: FnOnce(&mut Self, Result<T, JobFailure>, &mut Context<Self>) + 'static,
     {
         let (sender, receiver) = futures_channel::oneshot::channel();
-        let jobs = Arc::clone(&self.services.jobs);
+        let jobs = Arc::clone(&self.services.workspace.jobs);
         jobs.spawn_blocking(Box::new(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
                 .map_err(|_| JobFailure::Panicked);
@@ -278,6 +326,7 @@ impl Workspace {
 
 fn launch_error_texts(services: &Services) -> Vec<String> {
     services
+        .workspace
         .launch
         .errors
         .iter()

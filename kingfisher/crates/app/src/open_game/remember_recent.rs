@@ -92,6 +92,15 @@ impl RecentFiles {
         &self.paths
     }
 
+    /// Rewrites remembered paths below a renamed file or folder.
+    pub fn rename_path(&mut self, from: &Path, to: &Path) {
+        for path in &mut self.paths {
+            if let Some(renamed) = crate::locate_game::remap_path(path, from, to) {
+                *path = renamed;
+            }
+        }
+    }
+
     /// Entries in display order, with missing files kept but marked unavailable.
     ///
     /// This performs one blocking file check per path through `port` and must

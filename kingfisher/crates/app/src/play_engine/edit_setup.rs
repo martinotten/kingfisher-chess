@@ -68,6 +68,9 @@ impl SetupForm {
                     *current = text;
                 }
             }
+            SetupEdit::UseOpening(opening) => {
+                self.start = StartForm::Fen(create_start::opening_start_fen(opening));
+            }
             SetupEdit::SetBookEnabled(enabled) => self.set_book_enabled(enabled),
             SetupEdit::SetBookPath(path) => {
                 if let BookForm::Enabled { path: current, .. } = &mut self.book {

@@ -3,7 +3,9 @@
 use std::fs::{self, DirEntry, ReadDir};
 use std::path::Path;
 
-use kingfisher_app::browse_files::{BrowseError, EntryPath, EntryStatus, FileEntry, FileKind};
+use kingfisher_app::browse_files::{
+    BrowseError, EntryPath, EntryStatus, FileEntry, FileKind, ModifiedTime,
+};
 
 use super::DiskShelf;
 use super::edit_info::read_sidecar;
@@ -76,6 +78,7 @@ pub(super) fn listed_folder(
         tags: Vec::new(),
         game_count: None,
         status,
+        modified: modified_time(path),
         children,
     })
 }
@@ -106,8 +109,14 @@ fn listed_file(parent: &EntryPath, name: &str, path: &Path) -> Option<FileEntry>
         tags,
         game_count: None,
         status: EntryStatus::Readable,
+        modified: modified_time(path),
         children: Vec::new(),
     })
+}
+
+fn modified_time(path: &Path) -> Option<ModifiedTime> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    ModifiedTime::from_system_time(modified)
 }
 
 fn is_pgn(path: &Path) -> bool {

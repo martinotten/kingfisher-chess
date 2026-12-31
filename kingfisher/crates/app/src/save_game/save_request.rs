@@ -1,6 +1,6 @@
 //! What the caller asks save_game to do.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use kingfisher_domain::edit_tree::Revision;
 
@@ -106,6 +106,14 @@ impl SaveRequest {
             revision,
             conflict: ConflictPolicy::Stop,
             encoding: EncodingPolicy::KeepFile,
+        }
+    }
+
+    /// The path this request writes to.
+    pub fn path(&self) -> &Path {
+        match &self.target {
+            SaveTarget::InPlace { place } => &place.path,
+            SaveTarget::SaveAs { path, .. } | SaveTarget::Append { path } => path,
         }
     }
 

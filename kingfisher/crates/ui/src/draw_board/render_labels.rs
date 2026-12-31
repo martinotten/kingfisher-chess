@@ -6,13 +6,16 @@ use shakmaty::Square;
 use super::compute_geometry::{BoardGeometry, Coordinates, is_light_square};
 use crate::apply_theme::Theme;
 
-fn label(text: String, at: (f32, f32), font_size: f32, colour: gpui::Rgba) -> AnyElement {
+fn label(id: String, text: String, at: (f32, f32), style: (f32, gpui::Rgba)) -> AnyElement {
+    let debug = id.clone();
     div()
+        .id(ElementId::from(id))
+        .debug_selector(move || debug)
         .absolute()
         .left(px(at.0))
         .top(px(at.1))
-        .text_size(px(font_size))
-        .text_color(colour)
+        .text_size(px(style.0))
+        .text_color(style.1)
         .child(text)
         .into_any_element()
 }
@@ -25,33 +28,47 @@ fn inside_color(square: Square, theme: &Theme) -> gpui::Rgba {
     }
 }
 
-fn inside_file_label(geometry: &BoardGeometry, theme: &Theme, column: usize) -> Option<AnyElement> {
+fn inside_file_label(
+    id: &SharedString,
+    geometry: &BoardGeometry,
+    theme: &Theme,
+    column: usize,
+) -> Option<AnyElement> {
     let square = geometry.square_at(column, 7)?;
     let rect = geometry.square_rect(square)?;
     let font = theme.text.xs.min(rect.width * 0.24);
     let name = (b'a' + u8::from(square) % 8) as char;
     let x = rect.x + rect.width - font * 0.8;
-    let y = rect.y + rect.height - font * 1.25;
+    let line_height = font * 1.6;
+    let bottom_margin = font * 0.3;
+    let y = rect.y + rect.height - line_height - bottom_margin;
+    let debug = format!("{id}-file-{column}");
     Some(label(
+        debug,
         name.to_string(),
         (x, y),
-        font,
-        inside_color(square, theme),
+        (font, inside_color(square, theme)),
     ))
 }
 
-fn inside_rank_label(geometry: &BoardGeometry, theme: &Theme, row: usize) -> Option<AnyElement> {
+fn inside_rank_label(
+    id: &SharedString,
+    geometry: &BoardGeometry,
+    theme: &Theme,
+    row: usize,
+) -> Option<AnyElement> {
     let square = geometry.square_at(0, row)?;
     let rect = geometry.square_rect(square)?;
     let font = theme.text.xs.min(rect.width * 0.24);
     let rank = u8::from(square) / 8 + 1;
     let x = rect.x + font * 0.25;
     let y = rect.y + font * 0.1;
+    let debug = format!("{id}-rank-{row}");
     Some(label(
+        debug,
         rank.to_string(),
         (x, y),
-        font,
-        inside_color(square, theme),
+        (font, inside_color(square, theme)),
     ))
 }
 
@@ -137,8 +154,8 @@ pub(crate) fn render_coordinates(
         Coordinates::Inside => {
             let mut labels = Vec::with_capacity(16);
             for index in 0..8 {
-                labels.extend(inside_file_label(&geometry, theme, index));
-                labels.extend(inside_rank_label(&geometry, theme, index));
+                labels.extend(inside_file_label(id, &geometry, theme, index));
+                labels.extend(inside_rank_label(id, &geometry, theme, index));
             }
             labels
         }

@@ -71,7 +71,7 @@ fn board_state(game: &GameSnapshot, side: f32) -> BoardState {
         orientation,
         side,
         coordinates: Coordinates::Inside,
-        premove_allowed: game.premove_allowed && !read_only,
+        premove_allowed: game.premove_allowed,
         circles,
         arrows,
         read_only,

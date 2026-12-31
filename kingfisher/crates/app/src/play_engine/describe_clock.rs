@@ -58,7 +58,7 @@ pub(super) fn next_clock_change(remaining: Millis) -> Millis {
 /// Parses decimal seconds into milliseconds, with at most three decimal places.
 pub(super) fn parse_seconds(text: &str) -> Result<Millis, SetupProblem> {
     let trimmed = text.trim();
-    if trimmed.is_empty() || !trimmed.is_ascii() {
+    if trimmed.is_empty() {
         return Err(SetupProblem::NotANumber);
     }
     let (whole_text, fraction_text) = match trimmed.split_once('.') {
@@ -107,7 +107,7 @@ pub(super) fn format_seconds(millis: Millis) -> String {
 /// Parses decimal minutes into milliseconds, with up to five decimal places.
 pub(super) fn parse_minutes(text: &str) -> Result<Millis, SetupProblem> {
     let trimmed = text.trim();
-    if trimmed.is_empty() || !trimmed.is_ascii() {
+    if trimmed.is_empty() {
         return Err(SetupProblem::NotANumber);
     }
     let (whole_text, fraction_text) = match trimmed.split_once('.') {

@@ -25,9 +25,17 @@ pub use read_text::{LineEnding, TextEncoding, encode_text, normalize_line_ending
 pub(crate) use store_path::{deserialize_path, deserialize_paths, serialize_path, serialize_paths};
 pub use write_order::WriteOrder;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use kingfisher_domain::edit_tree::Revision;
+
+/// Rewrites a path that equals `from` or lies below it to point below `to`.
+pub(crate) fn remap_path(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    if path == from {
+        return Some(to.to_path_buf());
+    }
+    path.strip_prefix(from).ok().map(|rest| to.join(rest))
+}
 
 /// A finished save as seen by tabs: content revision, place and write order.
 #[derive(Clone, Debug, PartialEq, Eq)]

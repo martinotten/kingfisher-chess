@@ -7,6 +7,7 @@ use gpui::App;
 use kingfisher_app::edit_game::{EditedGame, NotationItem, Orientation};
 use kingfisher_domain::edit_tree::Revision;
 use kingfisher_domain::game_tree::{GameTree, Node, NodeId, Step};
+use kingfisher_domain::name_opening::OpeningName;
 use shakmaty::{Chess, Square};
 
 /// One immutable view of the edited game, cheap to share between renders.
@@ -16,6 +17,8 @@ pub struct GameSnapshot {
     pub tree: Arc<GameTree>,
     /// The flat notation list built for the current revision.
     pub notation: Arc<Vec<NotationItem>>,
+    /// Opening of the last named position up to the selected move.
+    pub opening: Option<OpeningName>,
     /// The selected node.
     pub selected: NodeId,
     /// Board orientation.
@@ -36,6 +39,7 @@ impl GameSnapshot {
         Self {
             tree: Arc::new(game.tree().clone()),
             notation: game.notation(),
+            opening: game.opening(),
             selected: game.selected(),
             orientation: game.orientation(),
             revision: game.revision(),

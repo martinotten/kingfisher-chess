@@ -1,4 +1,4 @@
-//! Buttons in the four visual kinds plus an icon-only button with a label.
+//! Buttons in the five visual kinds plus an icon-only button with a label.
 
 use std::rc::Rc;
 
@@ -21,8 +21,10 @@ pub enum ButtonKind {
     Secondary,
     /// A low-emphasis action without a border.
     Quiet,
-    /// A destructive action.
+    /// A filled destructive confirmation action.
     Danger,
+    /// A destructive action outside a confirmation, shown as danger text only.
+    DangerQuiet,
 }
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -35,6 +37,7 @@ pub struct Button {
     icon: Option<SharedString>,
     on_click: Option<ClickHandler>,
     disabled: bool,
+    hint: Option<SharedString>,
     focus: Option<FocusHandle>,
 }
 
@@ -82,10 +85,20 @@ fn colours(theme: &Theme, kind: ButtonKind) -> ButtonColors {
             text: palette.danger_text,
             border: palette.danger,
         },
+        ButtonKind::DangerQuiet => ButtonColors {
+            background: palette.panel,
+            hover: palette.danger_surface,
+            text: palette.danger,
+            border: palette.panel,
+        },
     }
 }
 
-fn style_button(shape: ButtonShape, disabled_label: &'static str) -> Stateful<Div> {
+fn style_button(
+    shape: ButtonShape,
+    disabled_label: &'static str,
+    hint: Option<SharedString>,
+) -> Stateful<Div> {
     let theme = shape.theme;
     let colors = shape.colors;
     let disabled = shape.disabled;
@@ -125,7 +138,7 @@ fn style_button(shape: ButtonShape, disabled_label: &'static str) -> Stateful<Di
             .bg(theme.palette.panel)
             .border_color(theme.palette.panel)
             .text_color(theme.palette.muted_text)
-            .aria_description(disabled_label)
+            .aria_description(hint.unwrap_or_else(|| disabled_label.into()))
     } else {
         button
             .cursor_pointer()
@@ -167,6 +180,7 @@ impl Button {
             icon: None,
             on_click: None,
             disabled: false,
+            hint: None,
             focus: None,
         }
     }
@@ -184,6 +198,7 @@ impl Button {
             icon: Some(symbol.into()),
             on_click: None,
             disabled: false,
+            hint: None,
             focus: None,
         }
     }
@@ -209,6 +224,12 @@ impl Button {
         self
     }
 
+    /// Sets an accessible explanation shown while the button is disabled.
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
     /// Renders the button using the current global theme.
     pub fn render(self, cx: &App) -> Stateful<Div> {
         let theme = Theme::current(cx);
@@ -227,7 +248,7 @@ impl Button {
             colors,
             theme,
         };
-        let mut element = style_button(shape, tr!(language, "common.disabled"));
+        let mut element = style_button(shape, tr!(language, "common.disabled"), self.hint);
         if let Some(handle) = focus {
             element = element.track_focus(&handle);
         }
@@ -239,7 +260,7 @@ impl Button {
     }
 }
 
-/// Creates a button in one of the four visual kinds.
+/// Creates a button in one of the visual kinds.
 pub fn button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -257,4 +278,22 @@ pub fn icon_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
     Button::icon(id, symbol, label).on_click(on_click)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quiet_danger_uses_danger_text_without_a_filled_background() {
+        let theme = Theme::default();
+        let quiet = colours(&theme, ButtonKind::DangerQuiet);
+        let danger = colours(&theme, ButtonKind::Danger);
+        assert_eq!(quiet.text, theme.palette.danger);
+        assert_eq!(quiet.background, theme.palette.panel);
+        assert_eq!(quiet.border, theme.palette.panel);
+        assert_eq!(quiet.hover, theme.palette.danger_surface);
+        assert_ne!(quiet.background, danger.background);
+        assert_eq!(danger.background, theme.palette.danger);
+    }
 }

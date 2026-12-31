@@ -7,8 +7,7 @@ use std::sync::OnceLock;
 use shakmaty::fen::Fen;
 use shakmaty::san::San;
 use shakmaty::{
-    Bitboard, Board, CastlingMode, Chess, Color, EnPassantMode, FromSetup, Move, Position, Setup,
-    Square,
+    Bitboard, Board, CastlingMode, Chess, Color, EnPassantMode, FromSetup, Position, Setup, Square,
 };
 
 const ECO_DATA: [&str; 5] = [
@@ -38,6 +37,8 @@ pub struct OpeningName {
 /// A name-search result with the position to load when chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpeningSuggestion {
+    /// ECO classification code.
+    pub eco: &'static str,
     /// Opening name.
     pub name: &'static str,
     /// Opening position to show when chosen.
@@ -80,17 +81,14 @@ fn legal_ep_square(setup: &Setup) -> Option<Square> {
 }
 
 struct Record {
-    eco: &'static str,
-    name: &'static str,
+    opening: OpeningName,
     setup: Setup,
-    moves: Vec<Move>,
 }
 
 #[derive(Default)]
 struct Table {
     records: Vec<Record>,
     by_position: HashMap<PositionKey, usize>,
-    by_name: HashMap<&'static str, usize>,
 }
 
 static TABLE: OnceLock<Table> = OnceLock::new();
@@ -104,31 +102,10 @@ pub fn find_opening(position: &Chess) -> Option<OpeningName> {
     find_by_key(&PositionKey::from_position(position))
 }
 
-/// Finds the opening for a raw setup, including synthetic positions.
-pub fn find_opening_for_setup(setup: &Setup) -> Option<OpeningName> {
-    find_by_key(&PositionKey::from_setup(setup))
-}
-
 fn find_by_key(key: &PositionKey) -> Option<OpeningName> {
     let index = *table().by_position.get(key)?;
     let record = table().records.get(index)?;
-    Some(OpeningName {
-        eco: record.eco,
-        name: record.name,
-    })
-}
-
-/// Returns the opening of the last position along a game that is known.
-pub fn last_named(positions: &[Chess]) -> Option<OpeningName> {
-    positions.iter().rev().find_map(find_opening)
-}
-
-/// Returns the opening line for an exact opening name.
-pub fn opening_line(name: &str) -> Option<Vec<Move>> {
-    let table = table();
-    let index = *table.by_name.get(name)?;
-    let record = table.records.get(index)?;
-    (!record.moves.is_empty()).then(|| record.moves.clone())
+    Some(record.opening)
 }
 
 /// Finds opening names similar to `query`, best match first.
@@ -152,15 +129,19 @@ pub fn search_by_name(query: &str) -> Vec<OpeningSuggestion> {
     ranked
         .into_iter()
         .take(SEARCH_LIMIT)
-        .map(|(_, _, record)| OpeningSuggestion {
-            name: record.name,
-            position: record.setup.clone(),
+        .map(|(_, _, record)| {
+            let OpeningName { eco, name } = record.opening;
+            OpeningSuggestion {
+                eco,
+                name,
+                position: record.setup.clone(),
+            }
         })
         .collect()
 }
 
 fn rank_record(record: &Record, query: &str) -> Option<(u8, f64)> {
-    let name = record.name.to_lowercase();
+    let name = record.opening.name.to_lowercase();
     if let Some(rank) = text_rank(&name, query) {
         return Some((rank, -(name.chars().count() as f64)));
     }
@@ -186,19 +167,21 @@ fn build_table() -> Table {
     push_record(
         &mut table,
         Record {
-            eco: EXTRA_ECO,
-            name: "Starting Position",
+            opening: OpeningName {
+                eco: EXTRA_ECO,
+                name: "Starting Position",
+            },
             setup: Setup::default(),
-            moves: Vec::new(),
         },
     );
     push_record(
         &mut table,
         Record {
-            eco: EXTRA_ECO,
-            name: "Empty Board",
+            opening: OpeningName {
+                eco: EXTRA_ECO,
+                name: "Empty Board",
+            },
             setup: Setup::empty(),
-            moves: Vec::new(),
         },
     );
     for data in ECO_DATA {
@@ -220,7 +203,6 @@ fn push_record(table: &mut Table, record: Record) {
     let index = table.records.len();
     let key = PositionKey::from_setup(&record.setup);
     table.by_position.entry(key).or_insert(index);
-    table.by_name.entry(record.name).or_insert(index);
     table.records.push(record);
 }
 
@@ -229,13 +211,11 @@ fn parse_eco_row(line: &'static str) -> Option<Record> {
     let eco = parts.next()?;
     let name = parts.next()?;
     let pgn = parts.next()?;
-    let (position, moves) = replay_pgn(pgn)?;
+    let position = replay_pgn(pgn)?;
     let setup = position.to_setup(EnPassantMode::Legal);
     Some(Record {
-        eco,
-        name,
+        opening: OpeningName { eco, name },
         setup,
-        moves,
     })
 }
 
@@ -247,16 +227,13 @@ fn parse_frc_row(line: &'static str) -> Option<Record> {
         .into_position::<Chess>(shakmaty::CastlingMode::Chess960)
         .ok()?;
     Some(Record {
-        eco: FRC_ECO,
-        name,
+        opening: OpeningName { eco: FRC_ECO, name },
         setup: position.to_setup(EnPassantMode::Legal),
-        moves: Vec::new(),
     })
 }
 
-fn replay_pgn(pgn: &str) -> Option<(Chess, Vec<Move>)> {
+fn replay_pgn(pgn: &str) -> Option<Chess> {
     let mut position = Chess::default();
-    let mut moves = Vec::new();
     for token in pgn.split_whitespace() {
         if is_move_number(token) {
             continue;
@@ -264,9 +241,8 @@ fn replay_pgn(pgn: &str) -> Option<(Chess, Vec<Move>)> {
         let san: San = token.parse().ok()?;
         let chosen = san.to_move(&position).ok()?;
         position.play_unchecked(chosen);
-        moves.push(chosen);
     }
-    Some((position, moves))
+    Some(position)
 }
 
 fn is_move_number(token: &str) -> bool {
@@ -382,8 +358,7 @@ mod tests {
         for data in ECO_DATA {
             assert!(data.starts_with("eco\tname\tpgn\n"));
             for line in data.lines().skip(1) {
-                let record = parse_eco_row(line).unwrap_or_else(|| panic!("{line}"));
-                assert!(!record.moves.is_empty());
+                parse_eco_row(line).unwrap_or_else(|| panic!("{line}"));
                 rows += 1;
             }
         }
@@ -394,7 +369,7 @@ mod tests {
         let mut rows = 0;
         for line in FRC_DATA.lines().skip(1) {
             let record = parse_frc_row(line).unwrap_or_else(|| panic!("{line}"));
-            assert_eq!(record.eco, FRC_ECO);
+            assert_eq!(record.opening.eco, FRC_ECO);
             let fen = Fen::try_from_setup(record.setup).unwrap();
             assert!(fen.into_position::<Chess>(CastlingMode::Chess960).is_ok());
             rows += 1;
@@ -456,17 +431,18 @@ mod tests {
         let mut changed = base.clone();
         changed.halfmoves = 99;
         changed.fullmoves = std::num::NonZeroU32::new(42).unwrap();
+        let base_key = PositionKey::from_setup(&base);
         assert_eq!(
-            find_opening_for_setup(&base),
-            find_opening_for_setup(&changed)
+            find_by_key(&base_key),
+            find_by_key(&PositionKey::from_setup(&changed))
         );
         let setup_with_ep = Setup {
             ep_square: Some(Square::E3),
             ..Setup::default()
         };
         assert_eq!(
-            find_opening_for_setup(&setup_with_ep),
-            find_opening_for_setup(&Setup::default())
+            find_by_key(&PositionKey::from_setup(&setup_with_ep)),
+            find_by_key(&PositionKey::from_setup(&Setup::default()))
         );
     }
 
@@ -477,57 +453,9 @@ mod tests {
             ..Setup::empty()
         };
         assert_eq!(
-            find_opening_for_setup(&setup).map(|opening| opening.name),
+            find_by_key(&PositionKey::from_setup(&setup)).map(|opening| opening.name),
             Some("Empty Board")
         );
-    }
-
-    #[test]
-    fn last_named_scans_backwards_and_can_return_none() {
-        let path = vec![
-            Chess::default(),
-            position(&["e4"]),
-            position(&["e4", "e5", "Ke2"]),
-            position(&["a3", "h6", "b3", "g6"]),
-        ];
-        assert_eq!(
-            last_named(&path).map(|opening| opening.name),
-            Some("Bongcloud Attack")
-        );
-        assert_eq!(last_named(&[]), None);
-        assert_eq!(last_named(&path[3..]), None);
-        assert_eq!(
-            last_named(&path[..2]).map(|opening| opening.name),
-            Some("King's Pawn Game")
-        );
-        let empty = find_opening_for_setup(&Setup::empty()).unwrap();
-        assert_eq!(
-            empty,
-            OpeningName {
-                eco: EXTRA_ECO,
-                name: "Empty Board"
-            }
-        );
-        assert_eq!(
-            find_opening_for_setup(&Setup::default()).map(|opening| opening.name),
-            Some("Starting Position")
-        );
-    }
-
-    #[test]
-    fn opening_line_returns_legal_moves_for_insert_and_none_otherwise() {
-        let line = opening_line("Bongcloud Attack").unwrap();
-        assert_eq!(line.len(), 3);
-        let mut replay = Chess::default();
-        for chosen in &line {
-            replay.play_unchecked(*chosen);
-        }
-        assert_eq!(find_opening(&replay).unwrap().name, "Bongcloud Attack");
-        assert_eq!(opening_line("Starting Position"), None);
-        assert_eq!(opening_line("Empty Board"), None);
-        assert_eq!(opening_line("Fischer Random 0"), None);
-        assert_eq!(opening_line("not an opening"), None);
-        assert_eq!(opening_line("Amar Opening").unwrap().len(), 1);
     }
 
     #[test]
@@ -548,10 +476,11 @@ mod tests {
     #[test]
     fn similarity_threshold_is_strict() {
         let record = Record {
-            eco: "A00",
-            name: "aababb",
+            opening: OpeningName {
+                eco: "A00",
+                name: "aababb",
+            },
             setup: Setup::default(),
-            moves: Vec::new(),
         };
         assert_eq!(jaro_winkler("aaaa", "aababb"), SEARCH_THRESHOLD);
         assert_eq!(rank_record(&record, "aaaa"), None);
@@ -570,6 +499,13 @@ mod tests {
         assert!(search_by_name("").is_empty());
         assert!(search_by_name("   ").is_empty());
         assert!(search_by_name("zzzzzzzzzzzzzzzzzzzz").is_empty());
+    }
+
+    #[test]
+    fn suggestions_carry_their_eco_code() {
+        let results = search_by_name("bongcloud");
+        assert_eq!(results[0].eco, "C20");
+        assert_eq!(results[0].name, "Bongcloud Attack");
     }
 
     #[test]
@@ -676,8 +612,9 @@ mod tests {
         assert!(is_move_number("12..."));
         assert!(is_move_number("1"));
         assert!(!is_move_number("e4"));
-        assert_eq!(replay_pgn("1. e4 e5").unwrap().1.len(), 2);
-        let missing = parse_eco_row("A00\tname\t1.").unwrap();
-        assert!(missing.moves.is_empty());
+        let after = replay_pgn("1. e4 e5").unwrap();
+        assert!(after.board().piece_at(Square::E4).is_some());
+        let partial = parse_eco_row("A00\tname\t1.").unwrap();
+        assert_eq!(partial.opening.name, "name");
     }
 }
