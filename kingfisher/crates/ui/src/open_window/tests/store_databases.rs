@@ -346,6 +346,10 @@ impl ExportTargetPort for FakeDatabases {
             bytes: Vec::new(),
         }))
     }
+
+    fn discard(&self, target: &Path) {
+        lock(&self.state).export_files.remove(target);
+    }
 }
 
 struct FakeWriter {

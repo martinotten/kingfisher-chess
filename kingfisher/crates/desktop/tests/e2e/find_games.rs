@@ -185,3 +185,51 @@ async fn an_own_game_joins_the_database_and_later_changes_reach_it(cx: &mut Test
     program.ask_to_quit();
     program.wait_for_end();
 }
+
+#[gpui::test]
+async fn found_games_move_into_another_database(cx: &mut TestAppContext) {
+    let profile = tempdir().expect("profile");
+    let files = tempdir().expect("files");
+    let mut program = Program::start(cx, profile.path(), &[]).await;
+    program.wait_for("start-page");
+    build_club_database(&mut program, files.path());
+    program.click("manage-new-database");
+    program.click("manage-create-title-field");
+    program.type_text("Judit");
+    program.press("enter");
+    program.wait_for("manage-row-1");
+    program.click("manage-row-0");
+    program.click("manage-open");
+    program.wait_for("find-game-row-2");
+    program.click("find-field-player");
+    program.type_text("Judit");
+    program.wait_until("only the games of one player", |program| {
+        program.shows("find-game-row-1") && !program.shows("find-game-row-2")
+    });
+
+    program.click("find-copy");
+    program.click("insert-choice-0");
+    program.wait_for("manage-import-summary");
+    program.click("find-delete-found");
+    wait_for_text(&mut program, "Delete 2 found games?");
+    program.click("dialog-choice-delete_game");
+    program.wait_until("none of these games is left", |program| {
+        !program.shows("find-game-row-0")
+    });
+
+    // The other database has both of them, and nothing else is left in its folder.
+    program.click("find-back");
+    program.click("manage-row-1");
+    program.click("manage-open");
+    program.wait_for("find-game-row-1");
+    assert!(!program.shows("find-game-row-2"));
+    let folder = profile.path().join("databases");
+    let left: Vec<_> = std::fs::read_dir(&folder)
+        .expect("databases")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|ending| ending == "pgn"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    program.ask_to_quit();
+    program.wait_for_end();
+}

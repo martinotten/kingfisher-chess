@@ -84,6 +84,8 @@ pub enum FindGamesEvent {
     AskDelete(GameId),
     /// Ask for a file and export every found game.
     ExportFound,
+    /// Ask for a database and copy every found game into it.
+    CopyFound,
     /// Ask before deleting every found game.
     AskDeleteFound,
     /// Sort the game table.

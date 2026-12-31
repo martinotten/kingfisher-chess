@@ -83,6 +83,11 @@ impl ManageDatabasesView {
         self.export.clone()
     }
 
+    /// How the running import is doing.
+    pub(crate) fn import_progress(&self) -> Entity<ImportGamesView> {
+        self.import.clone()
+    }
+
     /// Focuses the database list for keyboard use.
     pub fn focus_list(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus_handle, cx);
@@ -129,8 +134,7 @@ impl ManageDatabasesView {
     fn install_catalog(&mut self, snapshot: Arc<BrowseDatabasesState>, cx: &mut Context<Self>) {
         let state = &snapshot.catalog;
         if self.rows_len != state.entries().len() {
-            self.list_state
-                .splice(0..self.rows_len, state.entries().len());
+            self.list_state.reset(state.entries().len());
             self.rows_len = state.entries().len();
         }
         self.selected_index = state.selected().and_then(|selected| {

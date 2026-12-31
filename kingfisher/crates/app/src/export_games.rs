@@ -80,6 +80,11 @@ impl ExportGamesFlow {
         run_export(&backends, request, cancel, on_update)
     }
 
+    /// Removes an exported file that was only needed for a while.
+    pub fn discard(&self, target: &Path) {
+        self.target.discard(target);
+    }
+
     /// Cancels the running job, if any.
     pub fn cancel(&mut self) {
         self.slot.cancel();

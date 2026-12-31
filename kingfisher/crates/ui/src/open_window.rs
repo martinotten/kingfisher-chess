@@ -15,6 +15,7 @@ mod clean_database;
 mod close_activity;
 mod close_window;
 mod connect_account;
+mod copy_games;
 mod create_database;
 mod create_game_view;
 mod describe_activity;

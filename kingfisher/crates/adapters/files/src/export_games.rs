@@ -30,6 +30,11 @@ impl ExportTargetPort for FileExportTarget {
             atomic: Some(atomic),
         }))
     }
+
+    fn discard(&self, target: &Path) {
+        // A file left behind is replaced by the next export to the same place.
+        let _removed = std::fs::remove_file(target);
+    }
 }
 
 struct FilePgnWriter {
@@ -118,6 +123,9 @@ mod tests {
         dropped.write_all(b"partial").unwrap();
         drop(dropped);
         assert_eq!(fs::read(&target).unwrap(), b"new content");
+        FileExportTarget::new().discard(&target);
+        assert!(!target.exists());
+        FileExportTarget::new().discard(&target);
     }
 
     #[test]

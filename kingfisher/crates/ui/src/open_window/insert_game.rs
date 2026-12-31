@@ -1,11 +1,12 @@
 //! Saving a game into a database, or back into the one it came from.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{AppContext as _, Context, Entity};
 use kingfisher_app::arrange_tabs::{Page, TabId};
 use kingfisher_app::edit_game::{DatabasePlace, EditedGame, GameOrigin};
+use kingfisher_app::find_games::FindGamesRequest;
 use kingfisher_app::insert_game::{InsertGameError, InsertGameRequest};
 use kingfisher_domain::edit_tree::Revision;
 
@@ -13,13 +14,26 @@ use super::arrange_workspace::{WaitingSave, WaitingSaveKind};
 use super::show_overlay::Overlay;
 use super::show_page::Section;
 use super::{SaveContinuation, Workspace};
-use crate::insert_game::{DatabaseChoice, InsertEvent, InsertGameView, error_problem};
+use crate::insert_game::{DatabaseChoice, InsertEvent, InsertGameView, Inserted, error_problem};
 use crate::translate_text::Language;
 
-/// The open dialog and the tab whose game it saves.
+/// The open dialog and what it puts into the chosen database.
 pub(super) struct InsertState {
     pub(super) view: Entity<InsertGameView>,
-    tab_id: TabId,
+    subject: InsertSubject,
+}
+
+pub(super) enum InsertSubject {
+    /// The game of this tab.
+    Tab(TabId),
+    /// Everything this search finds.
+    Found(Box<FindGamesRequest>),
+}
+
+impl InsertSubject {
+    fn is_from(&self, database: &Path) -> bool {
+        matches!(self, Self::Found(search) if search.database == database)
+    }
 }
 
 /// Writing the game of a tab into a database.
@@ -36,14 +50,22 @@ impl Workspace {
         let Some(tab_id) = self.tabs.active().filter(|_| self.active_game_present()) else {
             return;
         };
+        self.ask_database_for(InsertSubject::Tab(tab_id), cx);
+    }
+
+    pub(super) fn ask_database_for(&mut self, subject: InsertSubject, cx: &mut Context<Self>) {
+        let inserted = match &subject {
+            InsertSubject::Tab(_) => Inserted::Game,
+            InsertSubject::Found(_) => Inserted::FoundGames,
+        };
         let weak = cx.weak_entity();
         let handler = move |event, cx: &mut gpui::App| {
             super::start_workspace::defer_update(cx, weak.clone(), move |workspace, cx| {
                 workspace.on_insert_event(event, cx);
             });
         };
-        let view = cx.new(|cx| InsertGameView::new(handler, cx));
-        self.show_overlay(Overlay::Insert(InsertState { view, tab_id }), cx);
+        let view = cx.new(|cx| InsertGameView::new(inserted, handler, cx));
+        self.show_overlay(Overlay::Insert(InsertState { view, subject }), cx);
         if self.databases.started {
             self.offer_databases(cx);
         } else {
@@ -62,6 +84,7 @@ impl Workspace {
             return;
         }
         let usable = catalog.entries().iter().filter(|entry| entry.is_usable());
+        let usable = usable.filter(|entry| !state.subject.is_from(&entry.path));
         let mut choices: Vec<_> = usable
             .map(|entry| DatabaseChoice {
                 path: entry.path.clone(),
@@ -80,15 +103,18 @@ impl Workspace {
             return;
         };
         match event {
-            InsertEvent::Save(database) => {
-                let insertion = Insertion {
-                    tab_id: state.tab_id,
-                    database,
-                    replaces: None,
-                    continuation: SaveContinuation::Manual,
-                };
-                self.insert_game(insertion, cx);
-            }
+            InsertEvent::Save(database) => match state.subject {
+                InsertSubject::Tab(tab_id) => {
+                    let insertion = Insertion {
+                        tab_id,
+                        database,
+                        replaces: None,
+                        continuation: SaveContinuation::Manual,
+                    };
+                    self.insert_game(insertion, cx);
+                }
+                InsertSubject::Found(search) => self.copy_found_games(*search, database, cx),
+            },
             InsertEvent::ShowDatabases => self.show_section(Section::Page(Page::Databases), cx),
             InsertEvent::Cancel => self.drain_pending_closes(cx),
         }

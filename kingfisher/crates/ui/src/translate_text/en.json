@@ -1714,5 +1714,9 @@
   "clean.found.button": "Delete all found",
   "clean.found.title.one": "Delete {count} found game?",
   "clean.found.title.other": "Delete {count} found games?",
-  "clean.found.message": "They are deleted from “{title}” for good. Tabs showing them stay open."
+  "clean.found.message": "They are deleted from “{title}” for good. Tabs showing them stay open.",
+  "find.copy": "Copy…",
+  "insert.found.title": "Copy found games",
+  "insert.found.description": "All found games are copied into the chosen database. Games it already has are skipped.",
+  "insert.found.none": "There is no other database yet. Create one first."
 }

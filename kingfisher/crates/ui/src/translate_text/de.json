@@ -1714,5 +1714,9 @@
   "clean.found.button": "Alle gefundenen löschen",
   "clean.found.title.one": "{count} gefundene Partie löschen?",
   "clean.found.title.other": "{count} gefundene Partien löschen?",
-  "clean.found.message": "Sie werden endgültig aus „{title}“ gelöscht. Tabs, die sie zeigen, bleiben offen."
+  "clean.found.message": "Sie werden endgültig aus „{title}“ gelöscht. Tabs, die sie zeigen, bleiben offen.",
+  "find.copy": "Kopieren…",
+  "insert.found.title": "Gefundene Partien kopieren",
+  "insert.found.description": "Alle gefundenen Partien kommen in die gewählte Datenbank. Partien, die sie schon hat, werden übersprungen.",
+  "insert.found.none": "Es gibt noch keine andere Datenbank. Lege zuerst eine an."
 }

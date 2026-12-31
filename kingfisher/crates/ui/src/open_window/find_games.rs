@@ -34,6 +34,15 @@ pub(super) struct FindGamesPage {
     /// Counts the opened databases. Each one numbers its searches from the
     /// start, so late results have to name the visit they belong to.
     visit: u64,
+    /// The last job begun here. Its progress is shown below the games.
+    pub(super) job: Option<FoundJob>,
+}
+
+/// What can be done with everything a search found and takes a while.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FoundJob {
+    Export,
+    Copy,
 }
 
 impl FindGamesPage {
@@ -61,6 +70,7 @@ impl FindGamesPage {
             open_cancel: None,
             timer: None,
             visit: 0,
+            job: None,
         }
     }
 }
@@ -137,6 +147,7 @@ impl Workspace {
             FindGamesEvent::Select(id) => self.select_find_game(id, cx),
             FindGamesEvent::OpenGame(id) => self.open_find_game(id, cx),
             FindGamesEvent::AskDelete(id) => self.ask_delete_game(id, cx),
+            FindGamesEvent::CopyFound => self.ask_copy_found(cx),
             FindGamesEvent::ExportFound => self.export_found_games(cx),
             FindGamesEvent::AskDeleteFound => self.ask_delete_found(cx),
             FindGamesEvent::Sort(sort, direction) => self.sort_find_games(sort, direction, cx),

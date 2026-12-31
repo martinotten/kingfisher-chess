@@ -66,6 +66,10 @@ impl ExportTargetPort for FakeExporter {
             target: Arc::clone(&self.target),
         }))
     }
+
+    fn discard(&self, _target: &Path) {
+        self.target.bytes.lock().unwrap().clear();
+    }
 }
 
 impl ExportGamesPort for FakeExporter {
@@ -112,6 +116,8 @@ impl ExportTargetPort for CommitFailingExporter {
             target: Arc::clone(&self.target),
         }))
     }
+
+    fn discard(&self, _target: &Path) {}
 }
 
 impl ExportGamesPort for CommitFailingExporter {
@@ -327,6 +333,8 @@ async fn a_pre_cancelled_job_returns_cancelled_without_opening_a_writer() {
                 target: Arc::clone(&self.0),
             }))
         }
+
+        fn discard(&self, _target: &Path) {}
     }
     impl ExportGamesPort for CancelBeforeExport {
         fn export_games(&self, job: ExportJob<'_>) -> Result<(), ExportGamesError> {
@@ -396,6 +404,8 @@ async fn cancelling_a_running_export_job_ends_without_a_finished_update() {
         fn open_writer(&self, _target: &Path) -> Result<Box<dyn PgnWriter>, ExportGamesError> {
             Ok(Box::new(NoopWriter))
         }
+
+        fn discard(&self, _target: &Path) {}
     }
     impl ExportGamesPort for WaitingWriterExporter {
         fn export_games(&self, job: ExportJob<'_>) -> Result<(), ExportGamesError> {
@@ -427,4 +437,20 @@ async fn cancelling_a_running_export_job_ends_without_a_finished_update() {
     assert!(!flow.is_running());
     done_rx.recv().unwrap();
     assert_eq!(next(&mut updates).await, None);
+}
+
+#[test]
+fn a_file_that_is_no_longer_needed_is_removed() {
+    let target = FakeTarget::new();
+    let exporter = Arc::new(FakeExporter {
+        target: Arc::clone(&target),
+        games: vec!["1. e4 *".into()],
+        error: None,
+        cancel_itself: false,
+        writer_error: None,
+    });
+    let flow = ExportGamesFlow::new(exporter.clone(), exporter);
+    target.bytes.lock().unwrap().extend_from_slice(b"1. e4 *");
+    flow.discard(Path::new("/tmp/between.pgn"));
+    assert!(target.bytes.lock().unwrap().is_empty());
 }

@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use futures_util::StreamExt;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Focusable, IntoElement, WeakEntity, div, prelude::*, px,
+    AnyElement, AnyView, App, Context, FocusHandle, Focusable, IntoElement, WeakEntity, div,
+    prelude::*, px,
 };
 
 use kingfisher_app::browse_databases::ManageDatabasesState;
@@ -20,7 +21,7 @@ use super::browse_databases::BrowseDatabasesPage;
 use super::create_database::CreateDatabasePage;
 use super::explore_position::ExplorerPage;
 use super::export_games::ExportGamesPage;
-use super::find_games::FindGamesPage;
+use super::find_games::{FindGamesPage, FoundJob};
 use super::import_games::ImportGamesPage;
 use super::report_problems::job_failure_problem;
 use super::start_environment::DatabasePorts;
@@ -115,19 +116,23 @@ impl DatabasePage {
             return self.browse.view.clone().into_any_element();
         }
         let theme = Theme::current(cx);
-        let export = self.browse.view.read(cx).export_progress();
-        let export = div()
-            .px(px(theme.spacing.lg))
-            .pb(px(theme.spacing.sm))
-            .child(export);
+        let browse = self.browse.view.read(cx);
+        let job: Option<AnyView> = self.find.job.map(|job| match job {
+            FoundJob::Export => browse.export_progress().into(),
+            FoundJob::Copy => browse.import_progress().into(),
+        });
+        let job = job.map(|view| {
+            div()
+                .px(px(theme.spacing.lg))
+                .pb(px(theme.spacing.sm))
+                .child(view)
+        });
         div()
             .flex()
             .flex_col()
             .size_full()
             .child(div().flex_1().min_h_0().child(self.find.view.clone()))
-            .when(self.browse.state.export.request().is_some(), |page| {
-                page.child(export)
-            })
+            .children(job)
             .into_any_element()
     }
 }
@@ -170,6 +175,7 @@ impl Workspace {
 
     pub(super) fn show_database_find(&mut self, database: PathBuf, cx: &mut Context<Self>) {
         self.databases.route = DatabaseRoute::Find(database.clone());
+        self.databases.find.job = None;
         self.open_find_games_database(database, cx);
         self.focus_active(cx);
         cx.notify();

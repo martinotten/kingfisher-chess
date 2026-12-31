@@ -28,10 +28,42 @@ pub struct DatabaseChoice {
     pub games: Option<u64>,
 }
 
+/// What goes into the chosen database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Inserted {
+    /// The game of a tab.
+    Game,
+    /// Everything a search found.
+    FoundGames,
+}
+
+impl Inserted {
+    fn title(self, language: Language) -> &'static str {
+        match self {
+            Self::Game => tr!(language, "insert.title"),
+            Self::FoundGames => tr!(language, "insert.found.title"),
+        }
+    }
+
+    fn description(self, language: Language) -> &'static str {
+        match self {
+            Self::Game => tr!(language, "insert.description"),
+            Self::FoundGames => tr!(language, "insert.found.description"),
+        }
+    }
+
+    fn no_database(self, language: Language) -> &'static str {
+        match self {
+            Self::Game => tr!(language, "insert.none"),
+            Self::FoundGames => tr!(language, "insert.found.none"),
+        }
+    }
+}
+
 /// What the user did in the dialog.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InsertEvent {
-    /// Save the game into this database.
+    /// Put it into this database.
     Save(PathBuf),
     /// Go to the databases to create one.
     ShowDatabases,
@@ -43,6 +75,7 @@ type EventHandler = Rc<dyn Fn(InsertEvent, &mut App)>;
 
 /// Asks for one of the databases.
 pub struct InsertGameView {
+    inserted: Inserted,
     dialog: Entity<Dialog>,
     first: FocusHandle,
     /// Nothing until the databases are read.
@@ -52,10 +85,14 @@ pub struct InsertGameView {
 
 impl InsertGameView {
     /// Creates the dialog, which tells `handler` what the user does.
-    pub fn new(handler: impl Fn(InsertEvent, &mut App) + 'static, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        inserted: Inserted,
+        handler: impl Fn(InsertEvent, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let handler: EventHandler = Rc::new(handler);
         let (view, close) = (cx.weak_entity(), Rc::clone(&handler));
-        let title = tr!(Language::current(cx), "insert.title");
+        let title = inserted.title(Language::current(cx));
         let dialog = cx.new(|cx| {
             Dialog::new(cx, "insert-game", title)
                 .content(move |_, app| {
@@ -65,6 +102,7 @@ impl InsertGameView {
                 .on_close(move |_, app| close(InsertEvent::Cancel, app))
         });
         Self {
+            inserted,
             dialog,
             first: cx.focus_handle(),
             choices: None,
@@ -83,9 +121,9 @@ impl InsertGameView {
         let (theme, language) = (Theme::current(cx), Language::current(cx));
         let (hint, list) = match self.choices.as_deref() {
             None => (tr!(language, "insert.reading"), None),
-            Some([]) => (tr!(language, "insert.none"), None),
+            Some([]) => (self.inserted.no_database(language), None),
             Some(choices) => (
-                tr!(language, "insert.description"),
+                self.inserted.description(language),
                 Some(self.render_choices(choices, cx)),
             ),
         };
@@ -125,7 +163,7 @@ impl InsertGameView {
         div()
             .id("insert-choices")
             .role(Role::List)
-            .aria_label(tr!(Language::current(cx), "insert.title"))
+            .aria_label(self.inserted.title(Language::current(cx)))
             .on_key_down(step_through_rows)
             .flex()
             .flex_col()

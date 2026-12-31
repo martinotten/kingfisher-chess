@@ -48,4 +48,7 @@ pub trait ExportGamesPort: Send + Sync {
 pub trait ExportTargetPort: Send + Sync {
     /// Opens an atomic writer for `target`.
     fn open_writer(&self, target: &Path) -> Result<Box<dyn PgnWriter>, ExportGamesError>;
+
+    /// Removes a published file. One that cannot be removed stays.
+    fn discard(&self, target: &Path);
 }

@@ -14,9 +14,10 @@ pub(crate) struct ShownRows {
 ///
 /// More rows of the same search join at the end and leave the place alone;
 /// rows that went away leave from the end, because all rows are equally high.
-/// The rows of another search start at the top.
+/// The rows of another search start at the top, and so do the first rows of a
+/// search whose empty list was already drawn.
 pub(crate) fn show_rows(list: &ListState, shown: &mut ShownRows, next: ShownRows) {
-    if next.search != shown.search {
+    if next.search != shown.search || shown.count == 0 {
         list.reset(next.count);
     } else if next.count != shown.count {
         let kept = next.count.min(shown.count);
@@ -133,6 +134,9 @@ mod tests {
         let place = show(2, 200).1;
         assert_eq!(show(2, 199), (199, place), "a row went away");
         assert_eq!(show(2, 0), (0, 0));
+        // A drawn list without rows takes its place for the end of the list.
+        assert_eq!(show(3, 0), (0, 0));
+        assert_eq!(show(3, 100), (100, 0), "the first rows arrived late");
     }
 
     #[gpui::test]

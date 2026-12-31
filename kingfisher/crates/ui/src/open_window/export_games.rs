@@ -10,6 +10,7 @@ use kingfisher_app::export_games::{
 use kingfisher_app::find_games::{FindGamesError, FindGamesFlow, FindGamesRequest};
 use kingfisher_app::run_jobs::Cancel;
 
+use super::find_games::FoundJob;
 use super::report_problems::prompt_problem;
 use super::show_databases::forward_updates;
 use super::{JobFailure, Workspace};
@@ -41,7 +42,7 @@ pub(super) struct ExportSource {
 
 impl ExportSource {
     /// Completes `request` with the games to export.
-    fn name_games(
+    pub(super) fn name_games(
         &self,
         finder: &FindGamesFlow,
         mut request: ExportRequest,
@@ -72,6 +73,7 @@ impl Workspace {
             database: search.database.clone(),
             search: Some(search),
         };
+        self.databases.find.job = Some(FoundJob::Export);
         self.prompt_export(source, cx);
     }
 

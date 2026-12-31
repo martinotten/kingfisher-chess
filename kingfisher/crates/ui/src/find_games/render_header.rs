@@ -163,6 +163,11 @@ fn game_buttons(
     .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
         view.emit(FindGamesEvent::ExportFound, cx);
     }));
+    let copy = Button::new("find-copy", tr!(language, "find.copy"), ButtonKind::Quiet)
+        .disabled(none_found)
+        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+            view.emit(FindGamesEvent::CopyFound, cx);
+        }));
     let label = tr!(language, "clean.game.button");
     let delete = Button::new("find-delete", label, ButtonKind::DangerQuiet)
         .disabled(selected.is_none())
@@ -180,7 +185,7 @@ fn game_buttons(
                 view.emit(FindGamesEvent::AskDeleteFound, cx);
             }))
     });
-    let buttons = [Some(export), Some(delete), delete_found].into_iter();
+    let buttons = [Some(copy), Some(export), Some(delete), delete_found].into_iter();
     buttons.flatten().map(|button| button.render(cx)).collect()
 }
 

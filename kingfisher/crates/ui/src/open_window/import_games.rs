@@ -9,6 +9,7 @@ use kingfisher_app::import_games::{
 };
 use kingfisher_app::run_jobs::Cancel;
 
+use super::copy_games::CopySource;
 use super::report_problems::prompt_problem;
 use super::show_databases::forward_updates;
 use super::{JobFailure, Workspace};
@@ -50,6 +51,16 @@ impl Workspace {
         sources: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        self.start_import(ImportRequest { database, sources }, None, cx);
+    }
+
+    /// Imports the files of `request`. Games to copy are written into the first one before.
+    pub(super) fn start_import(
+        &mut self,
+        request: ImportRequest,
+        copied: Option<CopySource>,
+        cx: &mut Context<Self>,
+    ) {
         if self.databases.browse.state.import.is_running() {
             let language = Language::current(cx);
             self.emit_problem(
@@ -62,7 +73,6 @@ impl Workspace {
             return;
         }
         let now = cx.background_executor().now();
-        let request = ImportRequest { database, sources };
         let (generation, request) = self.databases.browse.state.import.begin(request, now);
         let cancel = Cancel::new();
         self.databases.import.cancel = Some(cancel.clone());
@@ -75,10 +85,17 @@ impl Workspace {
         self.spawn_job(
             cx,
             move || {
-                let result = flow.run(&request, &cancel, &mut |event| {
-                    let update = import_update(event);
-                    drop(sender.unbounded_send(update));
-                });
+                let mut report = |event| drop(sender.unbounded_send(import_update(event)));
+                let result = match (&copied, request.sources.first()) {
+                    (Some(copied), Some(file)) => {
+                        let written = copied.write(file, &cancel);
+                        let result =
+                            written.and_then(|()| flow.run(&request, &cancel, &mut report));
+                        copied.clean_up(file);
+                        result
+                    }
+                    _ => flow.run(&request, &cancel, &mut report),
+                };
                 drop(sender.unbounded_send(ImportUpdate::Finished(result)));
             },
             move |workspace, result, cx| {

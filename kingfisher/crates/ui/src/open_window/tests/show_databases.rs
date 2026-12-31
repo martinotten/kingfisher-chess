@@ -748,3 +748,42 @@ async fn all_games_of_a_database_are_not_deleted_from_its_list(cx: &mut TestAppC
     draw(&mut visual);
     assert!(a11y(&mut visual).contains("Delete 1 found game?"));
 }
+
+#[gpui::test]
+async fn the_found_games_are_copied_into_another_database(cx: &mut TestAppContext) {
+    let (harness, mut visual) = open_search(cx, "Magnus").await;
+    click_debug(&mut visual, "find-copy");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    // The database the games are in is no choice.
+    assert!(a11y(&mut visual).contains("There is no other database yet"));
+    click_debug(&mut visual, "insert-cancel");
+    settle(&mut visual, &harness);
+
+    let other = harness.dir.join("databases/zonal.duckdb");
+    let info = super::store_databases::default_info("Zonal", 2);
+    harness
+        .databases
+        .add_database(other.clone(), info, Vec::new());
+    for id in ["find-back", "manage-refresh", "manage-row-0", "manage-open"] {
+        click_debug(&mut visual, id);
+        settle(&mut visual, &harness);
+        draw(&mut visual);
+    }
+    // The search is still there.
+    click_debug(&mut visual, "find-copy");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let tree = a11y(&mut visual);
+    assert!(tree.contains("Copy found games"), "{tree}");
+    click_debug(&mut visual, "insert-choice-0");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    let found = kingfisher_app::export_games::GameId(7);
+    assert_eq!(harness.databases.exported(), [Some(vec![found])]);
+    let file = harness.dir.join("databases/zonal.copying.pgn");
+    assert_eq!(harness.databases.import_calls(), [(other, vec![file])]);
+    // The file in between is gone, and the result is shown below the games.
+    assert!(harness.databases.export_files().is_empty());
+    assert!(visual.debug_bounds("manage-import-summary").is_some());
+}
