@@ -33,15 +33,25 @@ impl Render for FindGamesView {
             .bg(theme.palette.background)
             .child(self.render_header(language, &state, cx))
             .child(self.render_tabs(language, &state, cx));
-        if let Some(progress) = self.render_progress(language, &state, cx) {
-            panel = panel.child(progress);
-        }
+        let status = self
+            .render_progress(language, &state, cx)
+            .map(IntoElement::into_any_element)
+            .unwrap_or_else(|| div().id("find-progress-empty").into_any_element());
+        panel = panel.child(
+            div()
+                .id("find-status-slot")
+                .debug_selector(|| "find-status-slot".to_owned())
+                .flex()
+                .items_center()
+                .w_full()
+                .min_w_0()
+                .h(px(56.0))
+                .child(status),
+        );
         let tab = state.tab();
-        panel = match tab {
-            FindGamesTab::Games => panel.child(self.render_filter_bar(language, &state, cx)),
-            FindGamesTab::Players => panel.child(self.render_filter_bar(language, &state, cx)),
-            FindGamesTab::Tournaments => panel.child(self.render_filter_bar(language, &state, cx)),
-        };
+        if tab == FindGamesTab::Games {
+            panel = panel.child(self.render_filter_bar(language, &state, cx));
+        }
         let content = match tab {
             FindGamesTab::Games => self.render_games(language, &state, cx),
             FindGamesTab::Players => self.render_players_table(language, &state, cx),

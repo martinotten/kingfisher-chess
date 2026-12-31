@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Context, Entity, ListAlignment, ListState, Window, px};
 use kingfisher_app::browse_databases::ManageDatabasesState;
@@ -67,7 +68,7 @@ impl ManageDatabasesView {
 
     /// The catalogue state currently shown.
     pub fn state(&self) -> Option<&ManageDatabasesState> {
-        self.state.as_ref()
+        self.state.as_deref().map(|snapshot| &snapshot.catalog)
     }
 
     /// Focuses the database list for keyboard use.
@@ -83,25 +84,23 @@ impl ManageDatabasesView {
 
     pub(super) fn install_snapshot(
         &mut self,
-        snapshot: BrowseDatabasesState,
+        snapshot: Arc<BrowseDatabasesState>,
         cx: &mut Context<Self>,
     ) {
-        let BrowseDatabasesState {
-            catalog,
-            create,
-            import,
-            export,
-        } = snapshot;
+        let create = snapshot.create.clone();
+        let import = snapshot.import.clone();
+        let export = snapshot.export.clone();
         self.create
             .update(cx, |view, cx| view.set_state(create, cx));
         self.import
             .update(cx, |view, cx| view.set_state(import, cx));
         self.export
             .update(cx, |view, cx| view.set_state(export, cx));
-        self.install_catalog(catalog, cx);
+        self.install_catalog(snapshot, cx);
     }
 
-    fn install_catalog(&mut self, state: ManageDatabasesState, cx: &mut Context<Self>) {
+    fn install_catalog(&mut self, snapshot: Arc<BrowseDatabasesState>, cx: &mut Context<Self>) {
+        let state = &snapshot.catalog;
         if self.rows_len != state.entries().len() {
             self.list_state
                 .splice(0..self.rows_len, state.entries().len());
@@ -116,7 +115,7 @@ impl ManageDatabasesView {
         if let Some(question) = state.rename_question() {
             set_text(&self.rename_input, &question.name, cx);
         }
-        self.state = Some(state);
+        self.state = Some(snapshot);
     }
 
     fn on_create_event(&mut self, event: CreateDatabaseEvent, cx: &mut Context<Self>) {

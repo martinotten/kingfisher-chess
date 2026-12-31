@@ -11,6 +11,7 @@ mod render_header;
 mod render_lists;
 mod render_page;
 mod render_progress;
+mod translate_errors;
 
 #[cfg(test)]
 mod tests;
@@ -31,7 +32,7 @@ use crate::apply_theme::Select;
 use crate::enter_text::TextInputView;
 
 /// Closure that reads the search state from its owner.
-pub(crate) type FindGamesReader = Rc<dyn Fn(&App) -> Option<FindGamesState>>;
+pub(crate) type FindGamesReader = Rc<dyn Fn(&App) -> Option<Arc<FindGamesState>>>;
 
 /// Read access from the view to the app flow's search state.
 pub struct FindGamesAccess {
@@ -40,13 +41,13 @@ pub struct FindGamesAccess {
 
 impl FindGamesAccess {
     /// Creates an access from a reader closure.
-    pub fn new(read: impl Fn(&App) -> Option<FindGamesState> + 'static) -> Self {
+    pub fn new(read: impl Fn(&App) -> Option<Arc<FindGamesState>> + 'static) -> Self {
         Self {
             read: Rc::new(read),
         }
     }
 
-    pub(super) fn read(&self, cx: &App) -> Option<FindGamesState> {
+    pub(super) fn read(&self, cx: &App) -> Option<Arc<FindGamesState>> {
         (self.read)(cx)
     }
 }
@@ -62,6 +63,10 @@ pub enum FindGamesEvent {
     Query(FindGamesRequest),
     /// Retry the failed search.
     Retry,
+    /// Retry the failed player list search.
+    RetryPlayers,
+    /// Retry the failed tournament list search.
+    RetryTournaments,
     /// Use the position currently shown on the board.
     UseBoardPosition(PositionMatch),
     /// Ask for the next game page.
@@ -84,10 +89,10 @@ pub enum FindGamesEvent {
     LoadMorePlayers,
     /// Load the next tournament page.
     LoadMoreTournaments,
-    /// Select a player row.
-    SelectPlayer(usize),
-    /// Select a tournament row.
-    SelectTournament(usize),
+    /// Select a player row by name.
+    SelectPlayer(String),
+    /// Select a tournament row by name.
+    SelectTournament(String),
     /// Clicking a player narrows the game search to that Player.
     FilterByPlayer(String),
     /// Clicking a tournament narrows the game search to that event.
@@ -169,6 +174,6 @@ pub struct FindGamesView {
     list_focus: FocusHandle,
     players_focus: FocusHandle,
     tournaments_focus: FocusHandle,
-    selected_player: Option<usize>,
-    selected_tournament: Option<usize>,
+    selected_player: Option<String>,
+    selected_tournament: Option<String>,
 }

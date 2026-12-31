@@ -9,9 +9,10 @@ impl ManageDatabasesView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(state) = self.state.as_ref() else {
+        let Some(snapshot) = self.state.as_ref() else {
             return;
         };
+        let state = &snapshot.catalog;
         let len = state.entries().len();
         if len == 0 {
             return;

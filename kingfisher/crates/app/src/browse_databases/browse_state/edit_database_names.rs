@@ -183,6 +183,7 @@ mod tests {
             "",
             "  ",
             "CON",
+            "CON.txt",
             "lpt1.x",
             "a/b",
             "a?b",

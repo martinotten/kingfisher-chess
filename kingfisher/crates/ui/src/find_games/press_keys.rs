@@ -87,20 +87,15 @@ impl FindGamesView {
         }
         let current = self
             .selected_player
-            .or_else(|| {
-                state.selected_player().and_then(|selected| {
-                    state
-                        .players()
-                        .iter()
-                        .position(|row| row.name == selected.name)
-                })
-            })
+            .as_deref()
+            .or_else(|| state.selected_player().map(|row| row.name.as_str()))
+            .and_then(|name| state.players().iter().position(|row| row.name == name))
             .unwrap_or(0) as isize;
         if event.keystroke.key.as_str() == "enter" {
-            self.selected_player = Some(current as usize);
-            self.emit(FindGamesEvent::SelectPlayer(current as usize), cx);
             if let Some(row) = state.players().get(current as usize) {
                 let name = row.name.clone();
+                self.selected_player = Some(name.clone());
+                self.emit(FindGamesEvent::SelectPlayer(name.clone()), cx);
                 self.emit(FindGamesEvent::FilterByPlayer(name), cx);
             }
             return;
@@ -112,9 +107,12 @@ impl FindGamesView {
             "end" => len as isize - 1,
             _ => current,
         } as usize;
-        self.selected_player = Some(next);
-        self.players_list.scroll_to_reveal_item(next);
-        self.emit(FindGamesEvent::SelectPlayer(next), cx);
+        if let Some(row) = state.players().get(next) {
+            let name = row.name.clone();
+            self.selected_player = Some(name.clone());
+            self.players_list.scroll_to_reveal_item(next);
+            self.emit(FindGamesEvent::SelectPlayer(name), cx);
+        }
     }
 
     pub(super) fn tournament_key(
@@ -132,20 +130,15 @@ impl FindGamesView {
         }
         let current = self
             .selected_tournament
-            .or_else(|| {
-                state.selected_tournament().and_then(|selected| {
-                    state
-                        .tournaments()
-                        .iter()
-                        .position(|row| row.name == selected.name)
-                })
-            })
+            .as_deref()
+            .or_else(|| state.selected_tournament().map(|row| row.name.as_str()))
+            .and_then(|name| state.tournaments().iter().position(|row| row.name == name))
             .unwrap_or(0) as isize;
         if event.keystroke.key.as_str() == "enter" {
-            self.selected_tournament = Some(current as usize);
-            self.emit(FindGamesEvent::SelectTournament(current as usize), cx);
             if let Some(row) = state.tournaments().get(current as usize) {
                 let name = row.name.clone();
+                self.selected_tournament = Some(name.clone());
+                self.emit(FindGamesEvent::SelectTournament(name.clone()), cx);
                 self.emit(FindGamesEvent::FilterByTournament(name), cx);
             }
             return;
@@ -157,8 +150,11 @@ impl FindGamesView {
             "end" => len as isize - 1,
             _ => current,
         } as usize;
-        self.selected_tournament = Some(next);
-        self.tournaments_list.scroll_to_reveal_item(next);
-        self.emit(FindGamesEvent::SelectTournament(next), cx);
+        if let Some(row) = state.tournaments().get(next) {
+            let name = row.name.clone();
+            self.selected_tournament = Some(name.clone());
+            self.tournaments_list.scroll_to_reveal_item(next);
+            self.emit(FindGamesEvent::SelectTournament(name), cx);
+        }
     }
 }

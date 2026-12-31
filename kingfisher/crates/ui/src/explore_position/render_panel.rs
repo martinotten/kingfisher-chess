@@ -28,7 +28,7 @@ impl Render for ExplorePositionView {
         }) else {
             return panel.child(empty_panel(language, cx));
         };
-        self.render_state(panel, &state, cx)
+        self.render_state(panel, state.as_ref(), cx)
     }
 }
 

@@ -1,9 +1,10 @@
 use gpui::{Context, KeyDownEvent, Window};
 use kingfisher_app::explore_position::ExplorePositionState;
 
+use super::translate_errors::error_problem;
 use super::{ExplorePositionEvent, ExplorePositionView};
 use crate::report_problem::Problem;
-use crate::translate_text::{Language, tr, tr_args};
+use crate::translate_text::Language;
 
 impl ExplorePositionView {
     pub(super) fn on_panel_key(
@@ -14,7 +15,7 @@ impl ExplorePositionView {
     ) {
         let len = self
             .displayed
-            .as_ref()
+            .as_deref()
             .and_then(ExplorePositionState::stats)
             .map_or(0, |stats| stats.moves.len());
         match event.keystroke.key.as_str() {
@@ -35,7 +36,7 @@ impl ExplorePositionView {
     fn play_active(&mut self, cx: &mut Context<Self>) {
         let Some(mv) = self
             .displayed
-            .as_ref()
+            .as_deref()
             .and_then(ExplorePositionState::stats)
             .and_then(|stats| stats.moves.get(self.active_move))
             .map(|stats| stats.chess_move)
@@ -49,14 +50,6 @@ impl ExplorePositionView {
         language: Language,
         state: &ExplorePositionState,
     ) -> Option<Problem> {
-        let error = state.error()?;
-        Some(Problem::new(
-            tr_args!(
-                language,
-                "explore.error.message",
-                "detail" => error.to_string()
-            ),
-            tr!(language, "explore.error.action"),
-        ))
+        state.error().map(|error| error_problem(language, error))
     }
 }

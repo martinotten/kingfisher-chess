@@ -5,9 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::filter_games::GameFilter;
 
-use super::describe_game::{
-    FindGamesProgress, FindGamesRequest, GameCursor, GameId, GameOrder, GameRow,
-};
+use super::describe_game::{FindGamesProgress, FindGamesRequest, GameId, GameOrder, GameRow};
 use super::describe_lists::{ListPlayersRequest, ListTournamentsRequest, PlayerRow, TournamentRow};
 use super::error::FindGamesError;
 use super::load_page_list::PageList;
@@ -38,19 +36,7 @@ pub const FILTER_DELAY: Duration = Duration::from_millis(200);
 pub struct FindGamesState {
     database: PathBuf,
     tab: FindGamesTab,
-    request: FindGamesRequest,
-    rows: Vec<GameRow>,
-    total: Option<u64>,
-    next: Option<GameCursor>,
-    loading: bool,
-    progress: Option<FindGamesProgress>,
-    error: Option<FindGamesError>,
-    stale: bool,
-    awaiting_replacement: bool,
-    limit_reached: bool,
-    generation: u64,
-    filter_due: Option<Instant>,
-    selected: Option<GameId>,
+    games: PageList<FindGamesRequest, GameRow>,
     players: PageList<ListPlayersRequest, PlayerRow>,
     tournaments: PageList<ListTournamentsRequest, TournamentRow>,
 }
@@ -60,28 +46,12 @@ impl FindGamesState {
     pub fn new(database: PathBuf) -> Self {
         let request = FindGamesRequest {
             database: database.clone(),
-            filter: GameFilter::default(),
-            condition: None,
-            order: GameOrder::default(),
-            after: None,
-            limit: super::MAX_PAGE_SIZE,
+            ..FindGamesRequest::default()
         };
         Self {
             database,
             tab: FindGamesTab::Games,
-            request,
-            rows: Vec::new(),
-            total: None,
-            next: None,
-            loading: false,
-            progress: None,
-            error: None,
-            stale: false,
-            awaiting_replacement: false,
-            limit_reached: false,
-            generation: 0,
-            filter_due: None,
-            selected: None,
+            games: PageList::with_request(request, MAX_LOADED_ROWS),
             players: PageList::default(),
             tournaments: PageList::default(),
         }
@@ -104,259 +74,169 @@ impl FindGamesState {
 
     /// Current game query, without a cursor.
     pub fn request(&self) -> &FindGamesRequest {
-        &self.request
+        self.games.request()
     }
 
     /// Mutable access to the filter before starting a new query.
     pub fn filter_mut(&mut self) -> &mut GameFilter {
-        &mut self.request.filter
+        &mut self.games.request_mut().filter
     }
 
     /// Current filter.
     pub fn filter(&self) -> &GameFilter {
-        &self.request.filter
+        &self.request().filter
     }
 
     /// Current sort order.
     pub fn order(&self) -> GameOrder {
-        self.request.order
+        self.request().order
     }
 
     /// Page limit.
     pub fn limit(&self) -> usize {
-        self.request.limit
+        self.request().limit
     }
 
     /// Loaded game rows.
     pub fn rows(&self) -> std::slice::Iter<'_, GameRow> {
-        self.rows.iter()
+        self.games.rows().iter()
     }
 
     /// One loaded row without copying the whole row list.
     pub fn row(&self, index: usize) -> Option<&GameRow> {
-        self.rows.get(index)
+        self.games.rows().get(index)
     }
 
     /// Number of loaded rows.
     pub fn loaded_rows(&self) -> usize {
-        self.rows.len()
+        self.games.rows().len()
     }
 
     /// Total matching games once known.
     pub fn total(&self) -> Option<u64> {
-        self.total
+        self.games.total()
     }
 
     /// Whether another game page is available.
     pub fn has_more_games(&self) -> bool {
-        self.next.is_some() && self.rows.len() < MAX_LOADED_ROWS
+        self.games.has_more()
     }
 
     /// Whether loading stopped at the row limit before all matches were loaded.
     pub fn is_limited(&self) -> bool {
-        self.limit_reached
+        self.games.is_limited()
     }
 
     /// Whether a game page job is running.
     pub fn loading(&self) -> bool {
-        self.loading
+        self.games.loading()
     }
 
     /// Current condition scan progress, if any.
     pub fn progress(&self) -> Option<FindGamesProgress> {
-        self.progress
+        self.games.progress()
     }
 
     /// Last game-query error.
     pub fn error(&self) -> Option<&FindGamesError> {
-        self.error.as_ref()
+        self.games.error()
     }
 
-    /// Whether the visible rows are from an older query or a failed refresh.
+    /// Whether the visible rows belong to an older query.
     pub fn is_stale(&self) -> bool {
-        self.stale
+        self.games.is_stale()
     }
 
     /// Current search generation.
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.games.generation()
     }
 
     /// Selected row index, derived from the selected game id.
     pub fn selected(&self) -> Option<usize> {
-        let id = self.selected?;
-        self.rows.iter().position(|row| row.id == id)
+        self.games.selected()
     }
 
     /// Selected game id, if that game is still loaded.
     pub fn selected_game(&self) -> Option<GameId> {
-        self.selected()
-            .and_then(|index| self.rows.get(index))
-            .map(|row| row.id)
+        self.games.selected_row().map(|row| row.id)
     }
 
     /// Selects a row and remembers its game id.
     pub fn select(&mut self, index: usize) -> Option<GameId> {
-        let id = self.rows.get(index)?.id;
-        self.selected = Some(id);
+        let row = self.games.rows().get(index)?;
+        let id = row.id;
+        self.games.select_key(&id);
         Some(id)
     }
 
     /// Selects a game by id when it is loaded.
     pub fn select_game(&mut self, id: GameId) -> bool {
-        if self.rows.iter().any(|row| row.id == id) {
-            self.selected = Some(id);
-            true
-        } else {
-            false
-        }
+        self.games.select_key(&id)
     }
 
     /// Clears the selection.
     pub fn clear_selection(&mut self) {
-        self.selected = None;
-    }
-
-    fn prepare_filter_request(&self, request: &mut FindGamesRequest) {
-        request.database = self.database.clone();
-        request.after = None;
+        self.games.clear_selection();
     }
 
     /// Records a typed filter draft and schedules it for [`FILTER_DELAY`].
-    pub fn schedule_filter(
-        &mut self,
-        mut request: FindGamesRequest,
-        now: Instant,
-    ) -> FindGamesRequest {
-        self.prepare_filter_request(&mut request);
-        self.request = request.clone();
-        self.filter_due = Some(now + FILTER_DELAY);
-        request
+    pub fn schedule_filter(&mut self, request: FindGamesRequest, now: Instant) -> FindGamesRequest {
+        self.games.schedule(request, &self.database, now)
     }
 
     /// Applies a filter immediately, for Enter and discrete filter choices.
-    pub fn submit_filter(&mut self, mut request: FindGamesRequest) -> FindGamesRequest {
-        self.prepare_filter_request(&mut request);
-        self.request = request.clone();
-        self.filter_due = None;
-        request
+    pub fn submit_filter(&mut self, request: FindGamesRequest) -> FindGamesRequest {
+        self.games.submit(request, &self.database)
     }
 
     /// When the pending typed filter becomes due.
     pub fn next_filter_deadline(&self) -> Option<Instant> {
-        self.filter_due
+        self.games.next_deadline()
     }
 
     /// Returns the pending filter once its deadline has passed.
     pub fn take_due_filter(&mut self, now: Instant) -> Option<FindGamesRequest> {
-        let due = self.filter_due?;
-        if now < due {
-            return None;
-        }
-        self.filter_due = None;
-        Some(self.request.clone())
+        self.games.take_due(now)
     }
 
     /// Drops a pending typed filter without starting a search.
     pub fn cancel_pending_filter(&mut self) {
-        self.filter_due = None;
+        self.games.cancel_pending();
     }
 
     /// Starts a fresh first-page query, keeping old rows visible as stale until
     /// the first hits or the end of the new search arrive.
-    pub fn begin_games(&mut self, mut request: FindGamesRequest) -> (u64, FindGamesRequest) {
-        self.prepare_filter_request(&mut request);
-        self.filter_due = None;
-        self.request = request;
-        self.generation = self.generation.wrapping_add(1);
-        self.loading = true;
-        self.progress = None;
-        self.error = None;
-        self.next = None;
-        self.limit_reached = false;
-        self.awaiting_replacement = !self.rows.is_empty();
-        self.stale = self.awaiting_replacement;
-        (self.generation, self.request.clone())
+    pub fn begin_games(&mut self, request: FindGamesRequest) -> (u64, FindGamesRequest) {
+        self.games.begin(request, &self.database)
     }
 
     /// Starts the next page of the current query when one can be requested.
     pub fn begin_next_games_page(&mut self) -> Option<(u64, FindGamesRequest)> {
-        if self.loading || self.rows.len() >= MAX_LOADED_ROWS {
-            return None;
-        }
-        let cursor = self.next?;
-        self.loading = true;
-        self.error = None;
-        let mut request = self.request.clone();
-        request.after = Some(cursor);
-        request.limit = request
-            .limit
-            .min(MAX_LOADED_ROWS.saturating_sub(self.rows.len()))
-            .max(1);
-        Some((self.generation, request))
+        let (generation, mut request) = self.games.begin_next()?;
+        let remaining = MAX_LOADED_ROWS.saturating_sub(self.games.rows().len());
+        request.limit = request.limit.min(remaining).max(1);
+        Some((generation, request))
     }
 
     /// Applies one update from the game query job. Returns whether it belonged to the current query.
     pub fn apply_games_update(&mut self, generation: u64, update: FindGamesUpdate) -> bool {
-        if generation != self.generation {
-            return false;
-        }
         match update {
-            FindGamesUpdate::Hits(rows) => {
-                if self.awaiting_replacement {
-                    self.rows.clear();
-                    self.total = None;
-                    self.awaiting_replacement = false;
-                    self.stale = false;
-                }
-                self.rows.extend(rows);
-                self.rows.truncate(MAX_LOADED_ROWS);
-            }
-            FindGamesUpdate::Progress(progress) => self.progress = Some(progress),
-            FindGamesUpdate::Count(total) => self.total = Some(total),
-            FindGamesUpdate::Finished(result) => self.finish_games(result),
-        }
-        true
-    }
-
-    fn finish_games(
-        &mut self,
-        result: Result<super::describe_game::FindGamesResult, FindGamesError>,
-    ) {
-        self.loading = false;
-        self.progress = None;
-        match result {
-            Ok(result) => {
-                if self.awaiting_replacement {
-                    self.rows.clear();
-                    self.total = None;
-                    self.awaiting_replacement = false;
-                    self.stale = false;
-                }
-                self.total = result.total.or(self.total);
-                if result.next.is_some() && self.rows.len() >= MAX_LOADED_ROWS {
-                    self.limit_reached = true;
-                    self.next = None;
-                } else {
-                    self.next = result.next;
-                }
-            }
-            Err(error) => {
-                self.error = Some(error);
-                self.awaiting_replacement = false;
-                self.stale = !self.rows.is_empty();
-            }
+            FindGamesUpdate::Hits(rows) => self.games.apply_hits(generation, rows),
+            FindGamesUpdate::Progress(progress) => self.games.apply_progress(generation, progress),
+            FindGamesUpdate::Count(total) => self.games.apply_count(generation, total),
+            FindGamesUpdate::Finished(result) => self.games.finish_games(generation, result),
         }
     }
 
-    /// Marks the current rows as stale while keeping them visible.
+    /// Marks the current rows as belonging to an older query.
     pub fn mark_stale(&mut self) {
-        self.stale = true;
+        self.games.mark_stale();
     }
 
     /// Clears the last query error without discarding loaded rows.
     pub fn dismiss_error(&mut self) {
-        self.error = None;
+        self.games.dismiss_error();
     }
 
     /// Clears list-tab errors.
@@ -377,7 +257,7 @@ mod tests {
     use super::*;
     use crate::find_games::describe_lists::{PlayerPage, TournamentPage};
     use crate::find_games::report_update::FindGamesUpdate;
-    use crate::find_games::{GameSort, SortDirection};
+    use crate::find_games::{GameCursor, GameSort, SortDirection};
     use std::mem::size_of;
     use std::path::Path;
 
@@ -588,7 +468,7 @@ mod tests {
         assert!(!state.players_loading());
         assert!(state.selected_player().is_none());
         assert_eq!(
-            state.select_player(0).map(|row| row.name.as_str()),
+            state.select_player("New").map(|row| row.name.as_str()),
             Some("New")
         );
         let (page_gen, next) = state.begin_next_players_page().unwrap();
@@ -628,7 +508,7 @@ mod tests {
         );
         assert!(!state.tournaments_loading());
         assert!(state.selected_tournament().is_none());
-        assert!(state.select_tournament(0).is_some());
+        assert!(state.select_tournament("Tata").is_some());
         let (tour_page_gen, next) = state.begin_next_tournaments_page().unwrap();
         assert_eq!(tour_page_gen, tour_gen);
         assert_eq!(next.after.map(|cursor| cursor.name), Some("Tata".into()));
@@ -640,6 +520,8 @@ mod tests {
         let mut state = FindGamesState::new(PathBuf::from("/tmp/a.duckdb"));
         assert_eq!(state.database(), Path::new("/tmp/a.duckdb"));
         assert_eq!(state.tab(), FindGamesTab::Games);
+        assert!(state.player_request().is_none());
+        assert!(state.tournament_request().is_none());
         assert_eq!(state.request().database, PathBuf::from("/tmp/a.duckdb"));
         assert_eq!(state.filter().players.len(), 0);
         assert_eq!(state.limit(), crate::find_games::MAX_PAGE_SIZE);
@@ -717,5 +599,202 @@ mod tests {
         let request = state.submit_filter(submitted);
         assert_eq!(request.filter.event.as_deref(), Some("Magnus Carlsen"));
         assert_eq!(state.take_due_filter(start + Duration::from_secs(10)), None);
+    }
+
+    #[test]
+    fn failed_second_game_page_keeps_fresh_rows_and_retries_the_cursor() {
+        let mut state = FindGamesState::new(PathBuf::from("/tmp/a.duckdb"));
+        let (generation, _) = state.begin_games(request());
+        assert!(state.apply_games_update(generation, FindGamesUpdate::Hits(vec![row(1)])));
+        assert!(state.apply_games_update(
+            generation,
+            FindGamesUpdate::Finished(Ok(super::super::describe_game::FindGamesResult {
+                total: Some(2),
+                returned: 1,
+                next: Some(GameCursor {
+                    sort_key: 1,
+                    id: GameId(1),
+                }),
+            }))
+        ));
+        assert!(!state.is_stale());
+        let (page_generation, page_request) = state.begin_next_games_page().expect("page two");
+        assert_eq!(page_request.after.map(|cursor| cursor.id), Some(GameId(1)));
+        assert!(state.apply_games_update(
+            page_generation,
+            FindGamesUpdate::Finished(Err(FindGamesError::Cancelled))
+        ));
+        assert!(state.error().is_some());
+        assert!(!state.is_stale());
+        assert_eq!(state.loaded_rows(), 1);
+        assert!(!state.has_more_games());
+        let retried = state.begin_next_games_page().expect("retry cursor");
+        assert_eq!(retried.0, generation);
+        assert!(state.loading());
+        assert!(state.error().is_none());
+        assert_eq!(state.loaded_rows(), 1);
+    }
+
+    #[test]
+    fn list_search_waits_keeps_old_rows_and_keeps_selection_by_name() {
+        let mut state = FindGamesState::new(PathBuf::from("/tmp/a.duckdb"));
+        let (generation, first) = state.begin_players(ListPlayersRequest::new(PathBuf::new()));
+        assert_eq!(first.database, Path::new("/tmp/a.duckdb"));
+        assert!(state.apply_players_page(
+            generation,
+            Ok(PlayerPage {
+                rows: vec![
+                    PlayerRow {
+                        name: "Alice".into(),
+                        highest_rating: Some(2500),
+                        games: 2,
+                    },
+                    PlayerRow {
+                        name: "Bob".into(),
+                        highest_rating: Some(2400),
+                        games: 1,
+                    },
+                ],
+                total: 10,
+                next: Some(crate::find_games::PlayerCursor {
+                    sort_key: 2400,
+                    name: "Bob".into(),
+                }),
+            })
+        ));
+        assert!(state.has_more_players());
+        assert_eq!(
+            state.select_player("Alice").map(|row| row.name.as_str()),
+            Some("Alice")
+        );
+        let started = Instant::now();
+        let mut typed = ListPlayersRequest::new(PathBuf::new());
+        typed.text = Some("bo".into());
+        state.schedule_players_search(typed, started);
+        assert_eq!(
+            state
+                .player_request()
+                .and_then(|request| request.text.as_deref()),
+            Some("bo")
+        );
+        assert_eq!(state.players().len(), 2, "old rows stay while typing");
+        assert_eq!(
+            state.next_players_search_deadline(),
+            Some(started + FILTER_DELAY)
+        );
+        assert_eq!(
+            state.take_due_players_search(started + Duration::from_millis(199)),
+            None
+        );
+        let due = state
+            .take_due_players_search(started + FILTER_DELAY)
+            .expect("due search");
+        assert_eq!(due.text.as_deref(), Some("bo"));
+        state.schedule_players_search(due.clone(), started);
+        let submitted = state.submit_players_search(due.clone());
+        assert_eq!(submitted.text.as_deref(), Some("bo"));
+        assert_eq!(state.next_players_search_deadline(), None);
+        let (next_generation, _) = state.begin_players(due);
+        assert!(state.players_loading());
+        assert_eq!(state.players().len(), 2, "old rows stay until the new page");
+        assert!(!state.has_more_players());
+        assert!(state.apply_players_page(
+            next_generation,
+            Ok(PlayerPage {
+                rows: vec![
+                    PlayerRow {
+                        name: "Bob".into(),
+                        highest_rating: Some(2400),
+                        games: 1,
+                    },
+                    PlayerRow {
+                        name: "Alice".into(),
+                        highest_rating: Some(2500),
+                        games: 2,
+                    },
+                ],
+                total: 10,
+                next: Some(crate::find_games::PlayerCursor {
+                    sort_key: 2400,
+                    name: "Bob".into(),
+                }),
+            })
+        ));
+        assert_eq!(
+            state.selected_player().map(|row| row.name.as_str()),
+            Some("Alice")
+        );
+        assert_eq!(
+            state.selected_player().map(|_| state.players().len()),
+            Some(2)
+        );
+        assert_eq!(
+            state.players().iter().position(|row| row.name == "Alice"),
+            Some(1)
+        );
+        let (page_generation, _) = state.begin_next_players_page().expect("second page");
+        state.apply_players_page(page_generation, Err(FindGamesError::Cancelled));
+        assert!(!state.has_more_players());
+        state.dismiss_list_error();
+        assert!(state.players_error().is_none());
+    }
+
+    #[test]
+    fn tournament_searches_share_the_same_debounce_and_error_rules() {
+        let mut state = FindGamesState::new(PathBuf::from("/tmp/a.duckdb"));
+        let started = Instant::now();
+        let mut typed = ListTournamentsRequest::new(PathBuf::new());
+        typed.text = Some("tata".into());
+        state.schedule_tournaments_search(typed.clone(), started);
+        assert_eq!(
+            state.next_tournaments_search_deadline(),
+            Some(started + FILTER_DELAY)
+        );
+        state.cancel_pending_tournaments_search();
+        assert_eq!(state.next_tournaments_search_deadline(), None);
+        state.schedule_tournaments_search(typed, started);
+        let due = state
+            .take_due_tournaments_search(started + FILTER_DELAY)
+            .expect("due tournament");
+        state.schedule_tournaments_search(due.clone(), started);
+        let submitted = state.submit_tournaments_search(due.clone());
+        assert_eq!(submitted.text.as_deref(), Some("tata"));
+        assert_eq!(state.next_tournaments_search_deadline(), None);
+        let (generation, _) = state.begin_tournaments(due);
+        assert!(state.apply_tournaments_page(
+            generation,
+            Ok(TournamentPage {
+                rows: vec![
+                    TournamentRow {
+                        name: "Tata Steel".into(),
+                        games: 10,
+                    },
+                    TournamentRow {
+                        name: "Wijk aan Zee".into(),
+                        games: 8,
+                    },
+                ],
+                total: 10,
+                next: Some(crate::find_games::TournamentCursor {
+                    sort_key: 8,
+                    name: "Wijk aan Zee".into(),
+                }),
+            })
+        ));
+        assert!(state.has_more_tournaments());
+        assert_eq!(
+            state
+                .select_tournament("Tata Steel")
+                .map(|row| row.name.as_str()),
+            Some("Tata Steel")
+        );
+        let (generation, _) = state.begin_next_tournaments_page().expect("next page");
+        assert!(state.apply_tournaments_page(generation, Err(FindGamesError::Cancelled)));
+        assert!(state.tournaments_error().is_some());
+        assert!(!state.has_more_tournaments());
+        assert_eq!(
+            state.selected_tournament().map(|row| row.name.as_str()),
+            Some("Tata Steel")
+        );
     }
 }

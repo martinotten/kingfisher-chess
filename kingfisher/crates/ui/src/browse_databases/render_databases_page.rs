@@ -4,8 +4,8 @@ use gpui::{
 };
 
 use crate::apply_theme::Theme;
-use crate::report_problem::{Notice, Problem, render_notice};
-use crate::translate_text::{Language, tr, tr_args};
+use crate::report_problem::{Notice, render_notice};
+use crate::translate_text::{Language, tr};
 
 use super::{ManageDatabasesEvent, ManageDatabasesView};
 
@@ -19,58 +19,78 @@ impl Render for ManageDatabasesView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = Language::current(cx);
         let theme = Theme::current(cx);
-        let Some(state) = self.state.clone() else {
-            return div()
-                .id("manage-databases-view")
-                .flex()
-                .flex_col()
-                .size_full()
-                .bg(theme.palette.background);
+        let Some(snapshot) = self.state.clone() else {
+            return empty_page(theme);
         };
-        let mut page = div()
-            .id("manage-databases-view")
-            .debug_selector(|| "manage-databases-view".to_owned())
-            .flex()
-            .flex_col()
-            .gap(px(theme.spacing.sm))
-            .p(px(theme.spacing.lg))
-            .relative()
-            .size_full()
-            .min_h_0()
-            .min_w_0()
-            .overflow_hidden()
-            .bg(theme.palette.background)
-            .child(self.render_title(language, theme, &state))
-            .child(self.render_toolbar(language, &state, cx))
-            .child(
-                div()
-                    .id("manage-drop-hint")
-                    .debug_selector(|| "manage-drop-hint".to_owned())
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.muted_text)
-                    .child(tr!(language, "manage.drop.hint")),
-            );
-        if let Some(error) = state.error() {
-            page = page.child(catalogue_error(language, error, cx));
-        }
-        if let Some(question) = self.render_remove_question(language, &state, cx) {
-            page = page.child(question);
-        }
-        if let Some(form) = self.render_rename_form(language, &state, cx) {
-            page = page.child(form);
-        }
-        page = page
-            .child(self.create.clone())
-            .child(self.import.clone())
-            .child(self.export.clone())
-            .child(self.render_entries(language, &state, cx));
+        let state = &snapshot.catalog;
+        let page = base_page(theme)
+            .child(self.render_title(language, theme, state))
+            .child(self.render_toolbar(language, state, cx))
+            .child(drop_hint(language, theme));
+        let page = self.render_sections(page, state, cx);
         page.on_drop::<ExternalPaths>(cx.listener(|view, paths: &ExternalPaths, _, cx| {
             view.emit(ManageDatabasesEvent::DropImport(paths.paths().to_vec()), cx);
         }))
     }
 }
 
+fn empty_page(theme: Theme) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("manage-databases-view")
+        .flex()
+        .flex_col()
+        .size_full()
+        .bg(theme.palette.background)
+}
+
+fn base_page(theme: Theme) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("manage-databases-view")
+        .debug_selector(|| "manage-databases-view".to_owned())
+        .flex()
+        .flex_col()
+        .gap(px(theme.spacing.sm))
+        .p(px(theme.spacing.lg))
+        .relative()
+        .size_full()
+        .min_h_0()
+        .min_w_0()
+        .overflow_hidden()
+        .bg(theme.palette.background)
+}
+
+fn drop_hint(language: Language, theme: Theme) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("manage-drop-hint")
+        .debug_selector(|| "manage-drop-hint".to_owned())
+        .text_size(px(theme.text.xs))
+        .text_color(theme.palette.muted_text)
+        .child(tr!(language, "manage.drop.hint"))
+}
+
 impl ManageDatabasesView {
+    fn render_sections(
+        &mut self,
+        mut page: gpui::Stateful<gpui::Div>,
+        state: &kingfisher_app::browse_databases::ManageDatabasesState,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let language = Language::current(cx);
+        if let Some(error) = state.error() {
+            page = page.child(catalogue_error(language, error, cx));
+        }
+        if let Some(question) = self.render_remove_question(language, state, cx) {
+            page = page.child(question);
+        }
+        if let Some(form) = self.render_rename_form(language, state, cx) {
+            page = page.child(form);
+        }
+        page.child(self.create.clone())
+            .child(self.import.clone())
+            .child(self.export.clone())
+            .child(self.render_entries(language, state, cx))
+    }
+
     fn render_title(
         &self,
         language: Language,
@@ -108,10 +128,7 @@ fn catalogue_error(
     error: &kingfisher_app::browse_databases::ManageDatabasesError,
     cx: &mut Context<ManageDatabasesView>,
 ) -> gpui::Stateful<gpui::Div> {
-    let problem = Problem::new(
-        tr_args!(language, "manage.error.message", "detail" => error.to_string()),
-        tr!(language, "manage.error.action"),
-    );
+    let problem = super::translate_errors::error_problem(language, error);
     let dismiss = cx.listener(|view, _: &ClickEvent, _, cx| {
         view.emit(ManageDatabasesEvent::DismissError, cx);
     });

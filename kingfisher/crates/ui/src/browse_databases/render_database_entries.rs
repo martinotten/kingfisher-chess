@@ -74,9 +74,10 @@ impl ManageDatabasesView {
     pub(super) fn render_entry_item(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let Some(state) = self.state.clone() else {
+        let Some(snapshot) = self.state.clone() else {
             return div().id("manage-row-missing").into_any_element();
         };
+        let state = &snapshot.catalog;
         let Some(entry) = state.entries().get(index).cloned() else {
             return div().id("manage-row-missing").into_any_element();
         };
@@ -248,8 +249,9 @@ fn row_cells(
     entry: &DatabaseEntry,
     cells: EntryCells,
 ) -> Vec<gpui::Div> {
-    let detail = if let Some(problem) = &entry.problem {
-        tr_args!(language, "manage.row.problem", "detail" => problem.to_string())
+    let detail = if let Some(error) = &entry.problem {
+        let problem = super::translate_errors::error_problem(language, error);
+        format!("{} {}", problem.message, problem.action)
     } else {
         cells.path.clone()
     };

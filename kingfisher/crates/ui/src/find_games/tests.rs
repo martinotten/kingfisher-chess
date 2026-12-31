@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{Entity, Focusable, InputEvent, Modifiers, TestAppContext, VisualTestContext, px};
 use kingfisher_app::filter_games::{
@@ -122,7 +123,7 @@ fn open(cx: &mut TestAppContext, initial: FindGamesState) -> (Fixture, &mut Visu
     });
     let state = Rc::new(RefCell::new(initial));
     let reader = Rc::clone(&state);
-    let access = FindGamesAccess::new(move |_| Some(reader.borrow().clone()));
+    let access = FindGamesAccess::new(move |_| Some(Arc::new(reader.borrow().clone())));
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&events);
     let (view, visual) = cx.add_window_view(move |_, cx| {
@@ -950,7 +951,7 @@ async fn find_games_key_navigation_covers_games_players_and_tournaments(cx: &mut
         fixture
             .events
             .borrow()
-            .contains(&FindGamesEvent::SelectPlayer(0))
+            .contains(&FindGamesEvent::SelectPlayer("Carlsen, Magnus".into()))
     );
     press_tournament_key(&fixture, visual, "down");
     press_tournament_key(&fixture, visual, "home");
@@ -965,8 +966,8 @@ async fn find_games_key_navigation_covers_games_players_and_tournaments(cx: &mut
             .contains(&FindGamesEvent::FilterByTournament("Tata Steel".into()))
     );
 
-    fixture.state.borrow_mut().select_player(0);
-    fixture.state.borrow_mut().select_tournament(0);
+    fixture.state.borrow_mut().select_player("Carlsen, Magnus");
+    fixture.state.borrow_mut().select_tournament("Tata Steel");
     refresh(&fixture, visual);
     visual.update(|_, cx| {
         fixture.view.update(cx, |view, _| {
@@ -978,8 +979,8 @@ async fn find_games_key_navigation_covers_games_players_and_tournaments(cx: &mut
     press_tournament_key(&fixture, visual, "down");
     visual.update(|_, cx| {
         fixture.view.update(cx, |view, _| {
-            view.selected_player = Some(9);
-            view.selected_tournament = Some(9);
+            view.selected_player = Some("missing".into());
+            view.selected_tournament = Some("missing".into());
         });
     });
     press_player_key(&fixture, visual, "enter");
@@ -1115,7 +1116,7 @@ async fn find_games_lists_render_selected_rows_sorting_loading_and_search(cx: &m
             }),
         })
     ));
-    assert!(state.select_player(0).is_some());
+    assert!(state.select_player("Alice").is_some());
     let (tour_gen, _) = state.begin_tournaments(ListTournamentsRequest {
         sort: kingfisher_app::find_games::TournamentSort::Name,
         direction: SortDirection::Ascending,
@@ -1141,7 +1142,7 @@ async fn find_games_lists_render_selected_rows_sorting_loading_and_search(cx: &m
             }),
         })
     ));
-    assert!(state.select_tournament(0).is_some());
+    assert!(state.select_tournament("Alpha").is_some());
     let (fixture, visual) = open(cx, state);
     fixture.state.borrow_mut().set_tab(FindGamesTab::Players);
     refresh(&fixture, visual);
@@ -1203,7 +1204,7 @@ fn open_wired(
     });
     let state = Rc::new(RefCell::new(initial));
     let reader = Rc::clone(&state);
-    let access = FindGamesAccess::new(move |_| Some(reader.borrow().clone()));
+    let access = FindGamesAccess::new(move |_| Some(Arc::new(reader.borrow().clone())));
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&events);
     let state_for_handler = Rc::clone(&state);
@@ -1253,12 +1254,14 @@ fn open_wired(
 
 fn type_into(fixture: &Fixture, visual: &mut VisualTestContext, field: FilterField, text: &str) {
     focus_input(&fixture.view, visual, field);
-    visual.simulate_input(text);
-    visual.run_until_parked();
-    fixture.view.update(visual, |view, cx| {
-        view.refresh(cx);
-    });
-    visual.run_until_parked();
+    for character in text.chars() {
+        visual.simulate_input(&character.to_string());
+        visual.run_until_parked();
+        fixture.view.update(visual, |view, cx| {
+            view.refresh(cx);
+        });
+        visual.run_until_parked();
+    }
 }
 
 fn focus_input(view: &Entity<FindGamesView>, visual: &mut VisualTestContext, field: FilterField) {
@@ -1605,7 +1608,283 @@ async fn find_games_drawing_fifty_thousand_rows_costs_like_hundred_rows(cx: &mut
     let large_time = started.elapsed();
     let _ = large;
     assert!(
-        large_time < small_time * 4 + std::time::Duration::from_millis(500),
+        large_time < small_time * 3 + std::time::Duration::from_millis(150),
         "small {small_time:?}, large {large_time:?}"
     );
+}
+
+#[gpui::test]
+async fn filter_bar_is_only_shown_on_the_games_tab(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, ready_state());
+    assert!(visual.debug_bounds("find-filter-bar").is_some());
+    fixture.state.borrow_mut().set_tab(FindGamesTab::Players);
+    refresh(&fixture, visual);
+    assert!(visual.debug_bounds("find-filter-bar").is_none());
+    fixture
+        .state
+        .borrow_mut()
+        .set_tab(FindGamesTab::Tournaments);
+    refresh(&fixture, visual);
+    assert!(visual.debug_bounds("find-filter-bar").is_none());
+    fixture.state.borrow_mut().set_tab(FindGamesTab::Games);
+    refresh(&fixture, visual);
+    assert!(visual.debug_bounds("find-filter-bar").is_some());
+}
+
+#[gpui::test]
+async fn progress_slot_keeps_the_table_in_place_while_loading_and_failing(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, ready_state());
+    let idle_y = visual
+        .debug_bounds("find-game-row-0")
+        .expect("row")
+        .origin
+        .y;
+    let (generation, _) = fixture.state.borrow_mut().begin_games(request());
+    refresh(&fixture, visual);
+    assert!(visual.debug_bounds("find-progress").is_some());
+    let loading_y = visual
+        .debug_bounds("find-game-row-0")
+        .expect("stale row")
+        .origin
+        .y;
+    assert_eq!(idle_y, loading_y);
+    fixture.state.borrow_mut().apply_games_update(
+        generation,
+        FindGamesUpdate::Finished(Err(kingfisher_app::find_games::FindGamesError::Cancelled)),
+    );
+    refresh(&fixture, visual);
+    assert!(visual.debug_bounds("find-error-row").is_some());
+    let error_y = visual
+        .debug_bounds("find-game-row-0")
+        .expect("row after failure")
+        .origin
+        .y;
+    assert_eq!(idle_y, error_y);
+}
+
+fn player_list_with_failed_second_page() -> FindGamesState {
+    let mut state = FindGamesState::new(PathBuf::from("/tmp/games.duckdb"));
+    let (generation, _) = state.begin_players(ListPlayersRequest::new(PathBuf::new()));
+    state.apply_players_page(
+        generation,
+        Ok(PlayerPage {
+            rows: vec![
+                PlayerRow {
+                    name: "Alice".into(),
+                    highest_rating: Some(2500),
+                    games: 2,
+                },
+                PlayerRow {
+                    name: "Bob".into(),
+                    highest_rating: Some(2400),
+                    games: 1,
+                },
+            ],
+            total: 10,
+            next: Some(PlayerCursor {
+                sort_key: 2400,
+                name: "Bob".into(),
+            }),
+        }),
+    );
+    let (_, _) = state.begin_next_players_page().expect("next page");
+    state.apply_players_page(
+        generation,
+        Err(kingfisher_app::find_games::FindGamesError::Cancelled),
+    );
+    state.set_tab(FindGamesTab::Players);
+    state
+}
+
+#[gpui::test]
+async fn list_errors_show_retry_and_stop_automatic_page_loading(cx: &mut TestAppContext) {
+    let state = player_list_with_failed_second_page();
+    assert!(!state.has_more_players());
+    let (fixture, visual) = open(cx, state);
+    assert!(
+        !fixture
+            .events
+            .borrow()
+            .contains(&FindGamesEvent::LoadMorePlayers)
+    );
+    assert!(visual.debug_bounds("find-players-error").is_some());
+    assert!(visual.debug_bounds("find-player-row-0").is_some());
+    let dismiss = visual
+        .debug_bounds("find-players-error-dismiss")
+        .expect("players error dismiss");
+    visual.simulate_click(dismiss.center(), Modifiers::none());
+    assert_eq!(
+        fixture.events.borrow().last(),
+        Some(&FindGamesEvent::DismissError)
+    );
+    let retry = visual
+        .debug_bounds("find-players-retry")
+        .expect("players retry");
+    visual.simulate_click(retry.center(), Modifiers::none());
+    assert_eq!(
+        fixture.events.borrow().last(),
+        Some(&FindGamesEvent::RetryPlayers)
+    );
+}
+
+#[gpui::test]
+async fn tournament_errors_show_retry_and_stop_automatic_page_loading(cx: &mut TestAppContext) {
+    let mut state = FindGamesState::new(PathBuf::from("/tmp/games.duckdb"));
+    let (generation, _) = state.begin_tournaments(ListTournamentsRequest::new(PathBuf::new()));
+    state.apply_tournaments_page(
+        generation,
+        Ok(TournamentPage {
+            rows: vec![TournamentRow {
+                name: "Tata Steel".into(),
+                games: 10,
+            }],
+            total: 5,
+            next: Some(TournamentCursor {
+                sort_key: 10,
+                name: "Tata Steel".into(),
+            }),
+        }),
+    );
+    let _ = state.begin_next_tournaments_page().expect("next page");
+    state.apply_tournaments_page(
+        generation,
+        Err(kingfisher_app::find_games::FindGamesError::Cancelled),
+    );
+    state.set_tab(FindGamesTab::Tournaments);
+    assert!(!state.has_more_tournaments());
+    let (fixture, visual) = open(cx, state);
+    assert!(
+        !fixture
+            .events
+            .borrow()
+            .contains(&FindGamesEvent::LoadMoreTournaments)
+    );
+    assert!(visual.debug_bounds("find-tournaments-error").is_some());
+    let retry = visual
+        .debug_bounds("find-tournaments-retry")
+        .expect("tournaments retry");
+    visual.simulate_click(retry.center(), Modifiers::none());
+    assert_eq!(
+        fixture.events.borrow().last(),
+        Some(&FindGamesEvent::RetryTournaments)
+    );
+}
+
+#[gpui::test]
+async fn failed_second_game_page_keeps_rows_fresh(cx: &mut TestAppContext) {
+    let mut state = ready_state();
+    let (generation, _) = state.begin_next_games_page().expect("next page");
+    assert!(state.apply_games_update(
+        generation,
+        FindGamesUpdate::Finished(Err(kingfisher_app::find_games::FindGamesError::Cancelled))
+    ));
+    assert!(state.error().is_some());
+    assert!(!state.is_stale());
+    let (fixture, visual) = open(cx, state);
+    assert!(visual.debug_bounds("find-stale").is_none());
+    assert!(visual.debug_bounds("find-game-row-0").is_some());
+    let _ = fixture;
+}
+
+#[gpui::test]
+async fn list_selection_is_kept_by_name_when_rows_change(cx: &mut TestAppContext) {
+    let mut state = ready_state();
+    state.set_tab(FindGamesTab::Players);
+    assert!(state.select_player("Carlsen, Magnus").is_some());
+    let (fixture, visual) = open(cx, state);
+    let row = visual
+        .debug_bounds("find-player-row-0")
+        .expect("player row");
+    visual.simulate_click(row.center(), Modifiers::none());
+    assert!(
+        fixture
+            .events
+            .borrow()
+            .contains(&FindGamesEvent::SelectPlayer("Carlsen, Magnus".into()))
+    );
+    let mut updated = fixture.state.borrow().clone();
+    let (generation, _) = updated.begin_players(ListPlayersRequest::new(PathBuf::new()));
+    updated.apply_players_page(
+        generation,
+        Ok(PlayerPage {
+            rows: vec![PlayerRow {
+                name: "Carlsen, Magnus".into(),
+                highest_rating: Some(2850),
+                games: 100,
+            }],
+            total: 1,
+            next: None,
+        }),
+    );
+    assert_eq!(
+        updated.selected_player().map(|row| row.name.as_str()),
+        Some("Carlsen, Magnus")
+    );
+}
+
+#[gpui::test]
+async fn list_search_keeps_old_rows_visible_until_the_new_page_arrives(cx: &mut TestAppContext) {
+    let mut state = ready_state();
+    state.set_tab(FindGamesTab::Players);
+    let (fixture, visual) = open(cx, state);
+    let mut request = ListPlayersRequest::new(PathBuf::new());
+    request.text = Some("new".into());
+    let due = {
+        let mut state = fixture.state.borrow_mut();
+        let start = std::time::Instant::now();
+        state.schedule_players_search(request, start);
+        state
+            .take_due_players_search(start + kingfisher_app::find_games::FILTER_DELAY)
+            .expect("due player search")
+    };
+    let (generation, _) = fixture.state.borrow_mut().begin_players(due);
+    refresh(&fixture, visual);
+    assert!(visual.debug_bounds("find-player-row-0").is_some());
+    fixture.state.borrow_mut().apply_players_page(
+        generation,
+        Ok(PlayerPage {
+            rows: vec![PlayerRow {
+                name: "New Player".into(),
+                highest_rating: None,
+                games: 1,
+            }],
+            total: 1,
+            next: None,
+        }),
+    );
+    refresh(&fixture, visual);
+    assert!(visual.debug_bounds("find-player-row-0").is_some());
+    assert!(fixture.state.borrow().players()[0].name == "New Player");
+}
+
+#[gpui::test]
+async fn find_games_access_hands_out_shared_state_for_progress_updates(cx: &mut TestAppContext) {
+    let mut state = FindGamesState::new(PathBuf::from("/tmp/games.duckdb"));
+    let (generation, _) = state.begin_games(request());
+    let rows: Vec<GameRow> = (0..50_000_u64).map(row).collect();
+    assert!(state.apply_games_update(generation, FindGamesUpdate::Hits(rows)));
+    let shared = Arc::new(state);
+    let slot = Rc::new(RefCell::new(Arc::clone(&shared)));
+    let reader = Rc::clone(&slot);
+    let access = FindGamesAccess::new(move |_| Some(Arc::clone(&reader.borrow())));
+    let first = cx.update(|cx| access.read(cx).expect("state"));
+    assert!(Arc::ptr_eq(&first, &shared));
+    let started = std::time::Instant::now();
+    for step in 0..100_u64 {
+        let mut next = (*slot.borrow()).as_ref().clone();
+        next.apply_games_update(
+            generation,
+            FindGamesUpdate::Progress(FindGamesProgress {
+                scanned: step,
+                matched: 1,
+            }),
+        );
+        *slot.borrow_mut() = Arc::new(next);
+        let read = cx.update(|cx| access.read(cx).expect("state"));
+        let expected = Arc::clone(&slot.borrow());
+        assert!(Arc::ptr_eq(&read, &expected));
+    }
+    let elapsed = started.elapsed();
+    eprintln!("100 progress updates with 50,000 rows took {elapsed:?}");
+    assert!(elapsed < std::time::Duration::from_millis(500));
 }

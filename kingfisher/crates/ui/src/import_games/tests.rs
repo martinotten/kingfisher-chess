@@ -66,7 +66,7 @@ async fn import_view_renders_running_summary_damage_cancel_and_error(cx: &mut Te
     let (view, events, visual) = open(cx);
     assert!(view.read_with(visual, |view, _| !view.is_running()));
     let mut state = ImportGamesState::default();
-    let (generation, _) = state.begin(request());
+    let (generation, _) = state.begin(request(), Instant::now(), None);
     state.apply_update(
         generation,
         ImportUpdate::Progress(ImportProgress {
@@ -76,17 +76,29 @@ async fn import_view_renders_running_summary_damage_cancel_and_error(cx: &mut Te
             phase: ImportPhase::Reading,
         }),
     );
-    view.update(visual, |view, cx| {
-        view.set_state(state.clone(), cx);
-        view.started = None;
-    });
+    view.update(visual, |view, cx| view.set_state(state.clone(), cx));
     draw(visual);
     assert!(visual.debug_bounds("manage-import-progress").is_some());
-    view.update(visual, |view, cx| {
-        view.started = Some((generation, Instant::now() - Duration::from_secs(5)));
-        view.total_bytes = Some(10_000);
-        view.set_state(state.clone(), cx);
-    });
+    let started = visual.update(|_, cx| cx.background_executor().now() - Duration::from_secs(5));
+    let mut timed = ImportGamesState::default();
+    let (timed_generation, _) = timed.begin(
+        ImportRequest {
+            database: PathBuf::from("/tmp/db/a.duckdb"),
+            sources: vec![PathBuf::from("/tmp/a.pgn")],
+        },
+        started,
+        Some(10_000),
+    );
+    timed.apply_update(
+        timed_generation,
+        ImportUpdate::Progress(ImportProgress {
+            bytes_read: 100,
+            games: 10,
+            damaged_games: 1,
+            phase: ImportPhase::Reading,
+        }),
+    );
+    view.update(visual, |view, cx| view.set_state(timed.clone(), cx));
     draw(visual);
     let cancel = visual.debug_bounds("manage-cancel-import").expect("cancel");
     visual.simulate_click(cancel.center(), Modifiers::none());
@@ -121,7 +133,7 @@ async fn import_view_renders_running_summary_damage_cancel_and_error(cx: &mut Te
     draw(visual);
     assert!(visual.debug_bounds("manage-import-summary").is_some());
     let mut failed = ImportGamesState::default();
-    let (generation, _) = failed.begin(request());
+    let (generation, _) = failed.begin(request(), Instant::now(), None);
     failed.apply_update(
         generation,
         ImportUpdate::Finished(Err(ImportGamesError::Cancelled)),
@@ -146,4 +158,34 @@ fn import_remaining_time_and_duration_cover_branches() {
     assert!(remaining_time(Some(200), progress, 1.0, 2.0).is_some());
     assert!(format_duration(Language::English, Duration::from_secs(45)).contains("45"));
     assert!(format_duration(Language::English, Duration::from_secs(125)).contains("2"));
+}
+
+#[test]
+fn rebuilt_import_view_reads_elapsed_and_total_bytes_from_state() {
+    let started = Instant::now() - Duration::from_secs(5);
+    let now = started + Duration::from_secs(5);
+    let mut state = ImportGamesState::default();
+    let request = ImportRequest {
+        database: PathBuf::from("/tmp/db/a.duckdb"),
+        sources: vec![PathBuf::from("/tmp/a.pgn")],
+    };
+    let (generation, _) = state.begin(request, started, Some(10_000));
+    let progress = ImportProgress {
+        bytes_read: 100,
+        games: 50,
+        damaged_games: 0,
+        phase: ImportPhase::Reading,
+    };
+    state.apply_update(generation, ImportUpdate::Progress(progress));
+    let mut first = ImportGamesView::new();
+    let mut rebuilt = ImportGamesView::new();
+    first.state = state.clone();
+    rebuilt.state = state;
+    let (first_details, first_fraction) = first.progress_details(Language::English, progress, now);
+    let (rebuilt_details, rebuilt_fraction) =
+        rebuilt.progress_details(Language::English, progress, now);
+    assert_eq!(first_details, rebuilt_details);
+    assert_eq!(first_fraction, rebuilt_fraction);
+    assert!(rebuilt_details.contains("10"), "{rebuilt_details}");
+    assert!((rebuilt_fraction - 0.01).abs() < f32::EPSILON * 100.0);
 }

@@ -1,6 +1,7 @@
 use gpui::{AnyElement, ClickEvent, Context, Role, Stateful, div, list, prelude::*, px};
 use kingfisher_app::find_games::{FindGamesState, PlayerSort, SortDirection, TournamentSort};
 
+use super::render_progress::{ErrorRowSpec, render_error_row};
 use super::{FindGamesEvent, FindGamesView, ROW_HEIGHT};
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::translate_text::{Language, format_integer, tr};
@@ -30,7 +31,7 @@ impl FindGamesView {
             .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
             .on_key_down(cx.listener(Self::player_key))
             .child(list(self.players_list.clone(), rows).size_full());
-        div()
+        let mut page = div()
             .id("find-players-page")
             .flex()
             .flex_col()
@@ -38,10 +39,11 @@ impl FindGamesView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(self.players_search.clone())
-            .child(header)
-            .child(list_box)
-            .into_any_element()
+            .child(self.players_search.clone());
+        if let Some(error) = state.players_error() {
+            page = page.child(render_error_row(error, player_error_spec(), language, cx));
+        }
+        page.child(header).child(list_box).into_any_element()
     }
 
     fn sort_header_players(
@@ -106,12 +108,7 @@ impl FindGamesView {
         let Some(row) = state.players().get(index).cloned() else {
             return div().id("find-player-missing").into_any_element();
         };
-        if index + 3 >= state.players().len()
-            && state
-                .player_total()
-                .is_some_and(|total| total > state.players().len() as u64)
-            && !state.players_loading()
-        {
+        if index + 3 >= state.players().len() && state.has_more_players() {
             self.emit(FindGamesEvent::LoadMorePlayers, cx);
         }
         let selected = state
@@ -126,8 +123,8 @@ impl FindGamesView {
         let name = row.name.clone();
         list_row_box(debug_id, name.clone(), selected, theme)
             .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                view.selected_player = Some(index);
-                view.emit(FindGamesEvent::SelectPlayer(index), cx);
+                view.selected_player = Some(name.clone());
+                view.emit(FindGamesEvent::SelectPlayer(name.clone()), cx);
                 view.emit(FindGamesEvent::FilterByPlayer(name.clone()), cx);
             }))
             .child(div().flex_1().min_w_0().truncate().child(row.name))
@@ -160,7 +157,7 @@ impl FindGamesView {
             .focus(move |style| crate::apply_theme::apply_focus(style, &theme))
             .on_key_down(cx.listener(Self::tournament_key))
             .child(list(self.tournaments_list.clone(), rows).size_full());
-        div()
+        let mut page = div()
             .id("find-tournaments-page")
             .flex()
             .flex_col()
@@ -168,10 +165,16 @@ impl FindGamesView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(self.tournaments_search.clone())
-            .child(header)
-            .child(list_box)
-            .into_any_element()
+            .child(self.tournaments_search.clone());
+        if let Some(error) = state.tournaments_error() {
+            page = page.child(render_error_row(
+                error,
+                tournament_error_spec(),
+                language,
+                cx,
+            ));
+        }
+        page.child(header).child(list_box).into_any_element()
     }
 
     fn sort_header_tournaments(
@@ -235,12 +238,7 @@ impl FindGamesView {
         let Some(row) = state.tournaments().get(index).cloned() else {
             return div().id("find-tournament-missing").into_any_element();
         };
-        if index + 3 >= state.tournaments().len()
-            && state
-                .tournament_total()
-                .is_some_and(|total| total > state.tournaments().len() as u64)
-            && !state.tournaments_loading()
-        {
+        if index + 3 >= state.tournaments().len() && state.has_more_tournaments() {
             self.emit(FindGamesEvent::LoadMoreTournaments, cx);
         }
         let selected = state
@@ -251,13 +249,33 @@ impl FindGamesView {
         let name = row.name.clone();
         list_row_box(debug_id, name.clone(), selected, theme)
             .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                view.selected_tournament = Some(index);
-                view.emit(FindGamesEvent::SelectTournament(index), cx);
+                view.selected_tournament = Some(name.clone());
+                view.emit(FindGamesEvent::SelectTournament(name.clone()), cx);
                 view.emit(FindGamesEvent::FilterByTournament(name.clone()), cx);
             }))
             .child(div().flex_1().min_w_0().truncate().child(row.name))
             .child(div().w(px(80.0)).flex_none().child(games))
             .into_any_element()
+    }
+}
+
+fn player_error_spec() -> ErrorRowSpec {
+    ErrorRowSpec {
+        row_id: "find-players-error-row",
+        notice_id: "find-players-error",
+        dismiss_id: "find-players-error-dismiss",
+        retry_id: "find-players-retry",
+        retry: FindGamesEvent::RetryPlayers,
+    }
+}
+
+fn tournament_error_spec() -> ErrorRowSpec {
+    ErrorRowSpec {
+        row_id: "find-tournaments-error-row",
+        notice_id: "find-tournaments-error",
+        dismiss_id: "find-tournaments-error-dismiss",
+        retry_id: "find-tournaments-retry",
+        retry: FindGamesEvent::RetryTournaments,
     }
 }
 

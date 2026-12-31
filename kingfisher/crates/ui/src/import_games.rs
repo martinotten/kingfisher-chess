@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod tests;
 
+mod translate_errors;
+
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -30,13 +32,12 @@ type Handler = Rc<dyn Fn(ImportGamesEvent, &mut App)>;
 struct ViewLook {
     language: Language,
     theme: Theme,
+    now: Instant,
 }
 
 /// Displays the state of one import flow.
 pub struct ImportGamesView {
     state: ImportGamesState,
-    started: Option<(u64, Instant)>,
-    total_bytes: Option<u64>,
     handler: Option<Handler>,
 }
 
@@ -45,8 +46,6 @@ impl ImportGamesView {
     pub fn new() -> Self {
         Self {
             state: ImportGamesState::default(),
-            started: None,
-            total_bytes: None,
             handler: None,
         }
     }
@@ -58,18 +57,6 @@ impl ImportGamesView {
 
     /// Shows the current state of its import flow.
     pub fn set_state(&mut self, state: ImportGamesState, cx: &mut Context<Self>) {
-        let generation = state.generation();
-        if state.is_running() {
-            if self.started.is_none_or(|(old, _)| old != generation) {
-                self.started = Some((generation, Instant::now()));
-                self.total_bytes = source_total(&state);
-            }
-        } else if self.started.is_some_and(|(old, _)| old == generation) {
-            self.started = None;
-            if self.total_bytes == Some(0) {
-                self.total_bytes = None;
-            }
-        }
         self.state = state;
         cx.notify();
     }
@@ -118,7 +105,7 @@ impl ImportGamesView {
         progress: ImportProgress,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
-        let (details, fraction) = self.progress_details(look.language, progress);
+        let (details, fraction) = self.progress_details(look.language, progress, look.now);
         let theme = look.theme;
         let cancel = Button::new(
             "manage-cancel-import",
@@ -143,16 +130,20 @@ impl ImportGamesView {
             .child(cancel)
     }
 
-    fn progress_details(&self, language: Language, progress: ImportProgress) -> (String, f32) {
-        let elapsed = self
-            .started
-            .map_or(0.0, |(_, start)| start.elapsed().as_secs_f64());
+    fn progress_details(
+        &self,
+        language: Language,
+        progress: ImportProgress,
+        now: Instant,
+    ) -> (String, f32) {
+        let elapsed = self.state.elapsed(now).as_secs_f64();
         let rate = if elapsed > 0.0 {
             progress.games as f64 / elapsed
         } else {
             0.0
         };
-        let remaining = remaining_time(self.total_bytes, progress, elapsed, rate);
+        let total_bytes = self.state.total_bytes();
+        let remaining = remaining_time(total_bytes, progress, elapsed, rate);
         let mut details = progress_text(language, progress, rate);
         if let Some(remaining) = remaining {
             details = format!(
@@ -164,7 +155,7 @@ impl ImportGamesView {
                 )
             );
         }
-        let fraction = self.total_bytes.map_or(0.0, |total| {
+        let fraction = total_bytes.map_or(0.0, |total| {
             if total > 0 {
                 progress.bytes_read as f32 / total as f32
             } else {
@@ -186,6 +177,7 @@ impl Render for ImportGamesView {
         let look = ViewLook {
             language: Language::current(cx),
             theme: Theme::current(cx),
+            now: cx.background_executor().now(),
         };
         self.render_progress(look, cx)
             .unwrap_or_else(|| div().id("manage-import-idle"))
@@ -297,28 +289,18 @@ fn damage_line(language: Language, theme: Theme, damage: &Damage) -> gpui::Div {
 }
 
 fn error_block(language: Language, theme: Theme, error: &ImportGamesError) -> Stateful<gpui::Div> {
+    let problem = translate_errors::error_problem(language, error);
     div()
         .id("manage-import-error")
         .debug_selector(|| "manage-import-error".to_owned())
         .role(Role::Alert)
+        .flex()
+        .flex_col()
+        .gap(px(theme.spacing.xs))
         .text_size(px(theme.text.xs))
         .text_color(theme.palette.danger)
-        .child(tr_args!(
-            language,
-            "manage.import.error",
-            "detail" => error.to_string()
-        ))
-}
-
-fn source_total(state: &ImportGamesState) -> Option<u64> {
-    let request = state.request()?;
-    Some(
-        request
-            .sources
-            .iter()
-            .filter_map(|path| std::fs::metadata(path).ok().map(|meta| meta.len()))
-            .sum(),
-    )
+        .child(problem.message)
+        .child(problem.action)
 }
 
 fn format_duration(language: Language, duration: Duration) -> String {

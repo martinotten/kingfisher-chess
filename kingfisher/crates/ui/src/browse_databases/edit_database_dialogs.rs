@@ -156,13 +156,18 @@ fn remove_actions(language: Language, cx: &mut Context<ManageDatabasesView>) -> 
 fn rename_problem(
     language: Language,
     theme: Theme,
-    problem: &ManageDatabasesError,
+    error: &ManageDatabasesError,
 ) -> Stateful<gpui::Div> {
+    let problem = super::translate_errors::error_problem(language, error);
     div()
         .id("manage-rename-problem")
         .debug_selector(|| "manage-rename-problem".to_owned())
         .role(Role::Alert)
+        .flex()
+        .flex_col()
+        .gap(px(theme.spacing.xs))
         .text_size(px(theme.text.xs))
         .text_color(theme.palette.danger)
-        .child(tr_args!(language, "manage.rename.problem", "detail" => problem.to_string()))
+        .child(problem.message)
+        .child(problem.action)
 }

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use tokio::runtime::Handle;
 
+use crate::name_file;
 use crate::run_jobs::{JobSlot, Updates};
 
 pub use create_state::CreateDatabaseState;
@@ -61,15 +62,13 @@ impl CreateDatabaseFlow {
 }
 
 fn validate_request(request: &CreateDatabaseRequest) -> Result<(), CreateDatabaseError> {
-    if request
+    request
         .target
         .file_name()
-        .is_some_and(|name| !name.is_empty())
-    {
-        Ok(())
-    } else {
-        Err(CreateDatabaseError::InvalidTarget)
-    }
+        .and_then(|name| name.to_str())
+        .and_then(|name| name_file::validate_stem(name, ".duckdb").ok())
+        .map(|_| ())
+        .ok_or(CreateDatabaseError::InvalidTarget)
 }
 
 #[cfg(test)]

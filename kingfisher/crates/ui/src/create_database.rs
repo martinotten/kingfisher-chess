@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod tests;
 
+mod translate_errors;
+
 use std::rc::Rc;
 
 use gpui::{
@@ -340,6 +342,7 @@ fn create_error(
     error: &CreateDatabaseError,
     theme: Theme,
 ) -> Stateful<gpui::Div> {
+    let problem = translate_errors::error_problem(language, error);
     div()
         .id("manage-create-error")
         .debug_selector(|| "manage-create-error".to_owned())
@@ -349,10 +352,6 @@ fn create_error(
         .gap(px(theme.spacing.xs))
         .text_size(px(theme.text.xs))
         .text_color(theme.palette.danger)
-        .child(tr_args!(
-            language,
-            "manage.create.error",
-            "detail" => error.to_string()
-        ))
-        .child(tr!(language, "manage.create.error_action"))
+        .child(problem.message)
+        .child(problem.action)
 }

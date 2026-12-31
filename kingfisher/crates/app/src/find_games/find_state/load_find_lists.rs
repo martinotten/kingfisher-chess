@@ -1,5 +1,7 @@
 //! Player and tournament list actions on the find-games state.
 
+use std::time::Instant;
+
 use super::FindGamesState;
 use crate::find_games::describe_lists::{
     ListPlayersRequest, ListTournamentsRequest, PlayerPage, PlayerRow, TournamentPage,
@@ -20,12 +22,17 @@ impl FindGamesState {
 
     /// Player request.
     pub fn player_request(&self) -> Option<&ListPlayersRequest> {
-        self.players.request()
+        self.players.has_request().then_some(self.players.request())
     }
 
     /// Whether the player list is loading.
     pub fn players_loading(&self) -> bool {
         self.players.loading()
+    }
+
+    /// Whether another player page may be requested now.
+    pub fn has_more_players(&self) -> bool {
+        self.players.has_more()
     }
 
     /// Player list error.
@@ -35,14 +42,45 @@ impl FindGamesState {
 
     /// Selected player row.
     pub fn selected_player(&self) -> Option<&PlayerRow> {
-        self.players
-            .selected()
-            .and_then(|index| self.players.rows().get(index))
+        self.players.selected_row()
     }
 
-    /// Selects a player row.
-    pub fn select_player(&mut self, index: usize) -> Option<&PlayerRow> {
-        self.players.select(index)
+    /// Selects a player row by name.
+    pub fn select_player(&mut self, name: &str) -> Option<&PlayerRow> {
+        if self.players.select_key(&name.to_owned()) {
+            self.players.selected_row()
+        } else {
+            None
+        }
+    }
+
+    /// Records a typed player search and schedules it for the flow's delay.
+    pub fn schedule_players_search(
+        &mut self,
+        request: ListPlayersRequest,
+        now: Instant,
+    ) -> ListPlayersRequest {
+        self.players.schedule(request, &self.database, now)
+    }
+
+    /// Applies a player search immediately.
+    pub fn submit_players_search(&mut self, request: ListPlayersRequest) -> ListPlayersRequest {
+        self.players.submit(request, &self.database)
+    }
+
+    /// When the pending player search becomes due.
+    pub fn next_players_search_deadline(&self) -> Option<Instant> {
+        self.players.next_deadline()
+    }
+
+    /// Returns the pending player search once its deadline has passed.
+    pub fn take_due_players_search(&mut self, now: Instant) -> Option<ListPlayersRequest> {
+        self.players.take_due(now)
+    }
+
+    /// Drops a pending player search without starting a job.
+    pub fn cancel_pending_players_search(&mut self) {
+        self.players.cancel_pending();
     }
 
     /// Starts a fresh player list request.
@@ -79,12 +117,19 @@ impl FindGamesState {
 
     /// Tournament request.
     pub fn tournament_request(&self) -> Option<&ListTournamentsRequest> {
-        self.tournaments.request()
+        self.tournaments
+            .has_request()
+            .then(|| self.tournaments.request())
     }
 
     /// Whether the tournament list is loading.
     pub fn tournaments_loading(&self) -> bool {
         self.tournaments.loading()
+    }
+
+    /// Whether another tournament page may be requested now.
+    pub fn has_more_tournaments(&self) -> bool {
+        self.tournaments.has_more()
     }
 
     /// Tournament list error.
@@ -94,14 +139,48 @@ impl FindGamesState {
 
     /// Selected tournament row.
     pub fn selected_tournament(&self) -> Option<&TournamentRow> {
-        self.tournaments
-            .selected()
-            .and_then(|index| self.tournaments.rows().get(index))
+        self.tournaments.selected_row()
     }
 
-    /// Selects a tournament row.
-    pub fn select_tournament(&mut self, index: usize) -> Option<&TournamentRow> {
-        self.tournaments.select(index)
+    /// Selects a tournament row by name.
+    pub fn select_tournament(&mut self, name: &str) -> Option<&TournamentRow> {
+        if self.tournaments.select_key(&name.to_owned()) {
+            self.tournaments.selected_row()
+        } else {
+            None
+        }
+    }
+
+    /// Records a typed tournament search and schedules it for the flow's delay.
+    pub fn schedule_tournaments_search(
+        &mut self,
+        request: ListTournamentsRequest,
+        now: Instant,
+    ) -> ListTournamentsRequest {
+        self.tournaments.schedule(request, &self.database, now)
+    }
+
+    /// Applies a tournament search immediately.
+    pub fn submit_tournaments_search(
+        &mut self,
+        request: ListTournamentsRequest,
+    ) -> ListTournamentsRequest {
+        self.tournaments.submit(request, &self.database)
+    }
+
+    /// When the pending tournament search becomes due.
+    pub fn next_tournaments_search_deadline(&self) -> Option<Instant> {
+        self.tournaments.next_deadline()
+    }
+
+    /// Returns the pending tournament search once its deadline has passed.
+    pub fn take_due_tournaments_search(&mut self, now: Instant) -> Option<ListTournamentsRequest> {
+        self.tournaments.take_due(now)
+    }
+
+    /// Drops a pending tournament search without starting a job.
+    pub fn cancel_pending_tournaments_search(&mut self) {
+        self.tournaments.cancel_pending();
     }
 
     /// Starts a fresh tournament list request.

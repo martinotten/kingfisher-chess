@@ -1,7 +1,10 @@
 //! DuckDB file catalogue behind the databases page.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 use kingfisher_app::browse_databases::{
     DatabaseCatalogPort, DatabaseFile, DatabaseInfo, DatabaseRename, ManageDatabasesError,
@@ -14,8 +17,69 @@ use crate::open_database::open_read_only_for_search;
 use crate::open_database::store_schema::{self, HIGHEST_GAME_ID_KEY};
 
 /// Lists, inspects, renames and trashes database files on disk.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DuckDbCatalog;
+#[derive(Debug, Default)]
+pub struct DuckDbCatalog {
+    inspected: Mutex<HashMap<PathBuf, CachedInspection>>,
+}
+
+impl DuckDbCatalog {
+    /// Creates a catalogue with an empty metadata cache.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn cached(
+        &self,
+        path: &Path,
+        stamp: &FileStamp,
+    ) -> Option<Result<DatabaseInfo, ManageDatabasesError>> {
+        let cache = match self.inspected.lock() {
+            Ok(cache) => cache,
+            Err(_) => return None,
+        };
+        let entry = cache.get(path)?;
+        (entry.stamp == *stamp).then(|| entry.result.clone())
+    }
+
+    fn remember(
+        &self,
+        path: &Path,
+        stamp: FileStamp,
+        result: &Result<DatabaseInfo, ManageDatabasesError>,
+    ) {
+        let mut cache = match self.inspected.lock() {
+            Ok(cache) => cache,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        cache.insert(
+            path.to_path_buf(),
+            CachedInspection {
+                stamp,
+                result: result.clone(),
+            },
+        );
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+#[derive(Clone, Debug)]
+struct CachedInspection {
+    stamp: FileStamp,
+    result: Result<DatabaseInfo, ManageDatabasesError>,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let metadata = fs::metadata(path).ok()?;
+    Some(FileStamp {
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
 
 impl DatabaseCatalogPort for DuckDbCatalog {
     fn list(
@@ -54,14 +118,19 @@ impl DatabaseCatalogPort for DuckDbCatalog {
         if is_database_in_use(path) {
             return Err(ManageDatabasesError::InUse(path.to_path_buf()));
         }
-        let (connection, _lease) = open_read_only_for_search(path)
-            .map_err(|error| unreadable(path, &error.to_string()))?;
-        interruptible(
-            &connection,
-            cancel,
-            || read_metadata(path, &connection),
-            || ManageDatabasesError::Cancelled,
-        )
+        let stamp = file_stamp(path);
+        if let Some(stamp) = &stamp
+            && let Some(result) = self.cached(path, stamp)
+        {
+            return result;
+        }
+        let result = inspect_file(path, cancel);
+        if let Some(stamp) = stamp
+            && !matches!(result, Err(ManageDatabasesError::Cancelled))
+        {
+            self.remember(path, stamp, &result);
+        }
+        result
     }
 
     fn rename(&self, rename: &DatabaseRename) -> Result<(), ManageDatabasesError> {
@@ -96,6 +165,17 @@ impl DatabaseCatalogPort for DuckDbCatalog {
         trash::delete_all(&targets)
             .map_err(|error| ManageDatabasesError::TrashFailed(error.to_string()))
     }
+}
+
+fn inspect_file(path: &Path, cancel: &Cancel) -> Result<DatabaseInfo, ManageDatabasesError> {
+    let (connection, _lease) =
+        open_read_only_for_search(path).map_err(|error| unreadable(path, &error.to_string()))?;
+    interruptible(
+        &connection,
+        cancel,
+        || read_metadata(path, &connection),
+        || ManageDatabasesError::Cancelled,
+    )
 }
 
 fn validate_rename(rename: &DatabaseRename) -> Result<(), ManageDatabasesError> {
@@ -276,7 +356,7 @@ mod tests {
         create_database_with(&path, "My Games");
         import_two(&path);
         fs::write(dir.path().join("notes.txt"), "ignored").unwrap();
-        let catalog = DuckDbCatalog;
+        let catalog = DuckDbCatalog::new();
         let files = catalog.list(dir.path(), &Cancel::new()).unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].path, path);
@@ -311,7 +391,7 @@ mod tests {
             )
             .unwrap();
         drop(connection);
-        let catalog = DuckDbCatalog;
+        let catalog = DuckDbCatalog::new();
         let files = catalog.list(dir.path(), &Cancel::new()).unwrap();
         assert_eq!(files.len(), 3);
         assert!(catalog.inspect(&good, &Cancel::new()).is_ok());
@@ -346,7 +426,7 @@ mod tests {
         create_database_with(&path, "A");
         let wal = dir.path().join("a.duckdb.wal");
         fs::write(&wal, "wal").unwrap();
-        let catalog = DuckDbCatalog;
+        let catalog = DuckDbCatalog::new();
         let missing = DatabaseRename {
             from: dir.path().join("missing.duckdb"),
             to: dir.path().join("gone.duckdb"),
@@ -408,7 +488,7 @@ mod tests {
         create_database_with(&path, "A");
         let wal = dir.path().join("a.duckdb.wal");
         fs::write(&wal, "wal").unwrap();
-        let catalog = DuckDbCatalog;
+        let catalog = DuckDbCatalog::new();
         assert!(!crate::open_database::is_database_in_use(&path));
         assert!(!crate::open_database::is_database_in_use(
             &dir.path().join("missing.duckdb")
@@ -451,5 +531,63 @@ mod tests {
             catalog.remove(&folder),
             Err(ManageDatabasesError::File(_))
         ));
+    }
+
+    #[test]
+    fn inspect_remembers_results_per_path_size_and_modification_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.duckdb");
+        create_database_with(&path, "First");
+        import_two(&path);
+        let catalog = DuckDbCatalog::new();
+        let info = catalog.inspect(&path, &Cancel::new()).unwrap();
+        assert_eq!(info.title, "First");
+        let metadata = fs::metadata(&path).unwrap();
+        let len = metadata.len();
+        let modified = metadata.modified().unwrap();
+        fs::write(&path, vec![0_u8; len as usize]).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        assert_eq!(
+            catalog.inspect(&path, &Cancel::new()).unwrap().title,
+            "First",
+            "same size and modification time reuse the cached metadata"
+        );
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new().set_modified(modified + std::time::Duration::from_secs(1)),
+            )
+            .unwrap();
+        assert!(matches!(
+            catalog.inspect(&path, &Cancel::new()),
+            Err(ManageDatabasesError::DatabaseUnreadable { .. })
+        ));
+        fs::remove_file(&path).unwrap();
+        create_database_with(&path, "Replaced");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new().set_modified(modified + std::time::Duration::from_secs(2)),
+            )
+            .unwrap();
+        assert_eq!(
+            catalog.inspect(&path, &Cancel::new()).unwrap().title,
+            "Replaced"
+        );
+        let other = dir.path().join("b.duckdb");
+        create_database_with(&other, "Second");
+        assert_eq!(
+            catalog.inspect(&other, &Cancel::new()).unwrap().title,
+            "Second"
+        );
     }
 }

@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use gpui::{App, Context, Entity, ListOffset, Window, px};
 use kingfisher_app::find_games::FindGamesState;
 
@@ -51,8 +49,11 @@ impl FindGamesView {
         }
     }
 
-    pub(super) fn install_state(&mut self, state: FindGamesState, cx: &mut Context<Self>) {
-        let state = Arc::new(state);
+    pub(super) fn install_state(
+        &mut self,
+        state: std::sync::Arc<FindGamesState>,
+        cx: &mut Context<Self>,
+    ) {
         self.sync_filter(&state, cx);
         self.sync_search_fields(&state, cx);
         self.sync_result_select(&state, cx);
@@ -168,21 +169,11 @@ impl FindGamesView {
     }
 
     fn sync_selection(&mut self, state: &FindGamesState) {
-        if self.selected_player.is_none()
-            && let Some(selected) = state.selected_player()
-        {
-            self.selected_player = state
-                .players()
-                .iter()
-                .position(|row| row.name == selected.name);
+        if let Some(selected) = state.selected_player() {
+            self.selected_player = Some(selected.name.clone());
         }
-        if self.selected_tournament.is_none()
-            && let Some(selected) = state.selected_tournament()
-        {
-            self.selected_tournament = state
-                .tournaments()
-                .iter()
-                .position(|row| row.name == selected.name);
+        if let Some(selected) = state.selected_tournament() {
+            self.selected_tournament = Some(selected.name.clone());
         }
     }
 }

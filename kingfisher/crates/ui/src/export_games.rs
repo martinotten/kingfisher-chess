@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod tests;
 
+mod translate_errors;
+
 use std::rc::Rc;
 
 use gpui::{
@@ -162,17 +164,18 @@ fn summary_block(language: Language, theme: Theme, summary: ExportSummary) -> St
 }
 
 fn error_block(language: Language, theme: Theme, error: &ExportGamesError) -> Stateful<gpui::Div> {
+    let problem = translate_errors::error_problem(language, error);
     div()
         .id("manage-export-error")
         .debug_selector(|| "manage-export-error".to_owned())
         .role(Role::Alert)
+        .flex()
+        .flex_col()
+        .gap(px(theme.spacing.xs))
         .text_size(px(theme.text.xs))
         .text_color(theme.palette.danger)
-        .child(tr_args!(
-            language,
-            "manage.export.error",
-            "detail" => error.to_string()
-        ))
+        .child(problem.message)
+        .child(problem.action)
 }
 
 fn format_bytes(language: Language, bytes: u64) -> String {

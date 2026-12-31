@@ -127,10 +127,7 @@ impl FindGamesView {
 
     fn render_game_item(&mut self, item: &GameItem<'_>, cx: &mut Context<Self>) -> AnyElement {
         let language = Language::current(cx);
-        if item.index + 3 >= item.state.rows().len()
-            && item.state.has_more_games()
-            && !item.state.loading()
-        {
+        if item.index + 3 >= item.state.rows().len() && item.state.has_more_games() {
             self.emit(FindGamesEvent::LoadMore, cx);
         }
         let row = item.row;

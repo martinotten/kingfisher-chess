@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     Entity, ExternalPaths, FileDropEvent, Focusable, InputEvent, KeyDownEvent, Keystroke,
@@ -80,7 +81,7 @@ fn open(
     });
     let state = Rc::new(RefCell::new(initial));
     let reader = Rc::clone(&state);
-    let access = ManageDatabasesAccess::new(move |_| Some(reader.borrow().clone()));
+    let access = ManageDatabasesAccess::new(move |_| Some(Arc::new(reader.borrow().clone())));
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&events);
     let (view, visual) = cx.add_window_view(move |_, cx| {
@@ -207,7 +208,9 @@ async fn list_keys_mouse_select_open_and_toolbar_actions_work(cx: &mut TestAppCo
     let events = fixture.events.borrow().len();
     visual.update(|_, cx| {
         fixture.view.update(cx, |view, _| {
-            view.state.as_mut().expect("catalog").clear_selection();
+            Arc::make_mut(view.state.as_mut().expect("catalog"))
+                .catalog
+                .clear_selection();
         });
     });
     for id in [
@@ -403,7 +406,12 @@ async fn import_progress_cancel_damage_summary_and_error_render(cx: &mut TestApp
         database: PathBuf::from("/tmp/db/a.duckdb"),
         sources: Vec::new(),
     };
-    let (generation, _) = fixture.state.borrow_mut().import.begin(request);
+    let (generation, _) =
+        fixture
+            .state
+            .borrow_mut()
+            .import
+            .begin(request, std::time::Instant::now(), None);
     fixture.state.borrow_mut().import.apply_update(
         generation,
         kingfisher_app::import_games::ImportUpdate::Progress(ImportProgress {
@@ -454,10 +462,14 @@ async fn import_progress_cancel_damage_summary_and_error_render(cx: &mut TestApp
     refresh(&fixture, visual);
     assert!(visual.debug_bounds("manage-import-summary").is_some());
     let mut failed = fixture.state.borrow().import.clone();
-    let (generation, _) = failed.begin(kingfisher_app::import_games::ImportRequest {
-        database: PathBuf::from("/tmp/db/a.duckdb"),
-        sources: Vec::new(),
-    });
+    let (generation, _) = failed.begin(
+        kingfisher_app::import_games::ImportRequest {
+            database: PathBuf::from("/tmp/db/a.duckdb"),
+            sources: Vec::new(),
+        },
+        std::time::Instant::now(),
+        None,
+    );
     failed.apply_update(
         generation,
         kingfisher_app::import_games::ImportUpdate::Finished(Err(
@@ -707,4 +719,15 @@ async fn dropped_files_and_missing_state_are_handled(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
     });
     visual.run_until_parked();
+}
+
+#[gpui::test]
+async fn catalogue_access_hands_out_shared_state(cx: &mut TestAppContext) {
+    let shared = Arc::new(ready_state());
+    let held = Arc::clone(&shared);
+    let access = ManageDatabasesAccess::new(move |_| Some(Arc::clone(&held)));
+    let first = cx.update(|cx| access.read(cx).expect("state"));
+    let second = cx.update(|cx| access.read(cx).expect("state"));
+    assert!(Arc::ptr_eq(&first, &shared));
+    assert!(Arc::ptr_eq(&second, &shared));
 }

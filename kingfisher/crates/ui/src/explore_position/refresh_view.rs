@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{App, Context};
 use kingfisher_app::explore_position::ExplorePositionState;
@@ -40,7 +41,7 @@ impl ExplorePositionView {
 
     /// The state currently drawn by the view.
     pub fn displayed_state(&self) -> Option<&ExplorePositionState> {
-        self.displayed.as_ref()
+        self.displayed.as_deref()
     }
 
     /// The move row highlighted by keyboard navigation.
@@ -48,8 +49,8 @@ impl ExplorePositionView {
         self.active_move
     }
 
-    fn receive(&mut self, next: ExplorePositionState, cx: &mut Context<Self>) {
-        if self.displayed.as_ref() == Some(&next) {
+    fn receive(&mut self, next: Arc<ExplorePositionState>, cx: &mut Context<Self>) {
+        if self.displayed.as_deref() == Some(next.as_ref()) {
             self.pending = None;
             return;
         }
@@ -60,7 +61,7 @@ impl ExplorePositionView {
         self.show(next, cx);
     }
 
-    fn show(&mut self, next: ExplorePositionState, cx: &mut Context<Self>) {
+    fn show(&mut self, next: Arc<ExplorePositionState>, cx: &mut Context<Self>) {
         self.active_move = self.active_move.min(
             next.stats()
                 .map_or(0, |stats| stats.moves.len().saturating_sub(1)),

@@ -10,9 +10,11 @@ mod press_database_keys;
 mod render_database_entries;
 mod render_database_toolbar;
 mod render_databases_page;
+mod translate_errors;
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{App, Entity, FocusHandle, ListState};
 use kingfisher_app::browse_databases::ManageDatabasesState;
@@ -41,7 +43,7 @@ pub struct BrowseDatabasesState {
 }
 
 /// Closure that reads the composed state from its owner.
-pub(crate) type ManageReader = Rc<dyn Fn(&App) -> Option<BrowseDatabasesState>>;
+pub(crate) type ManageReader = Rc<dyn Fn(&App) -> Option<Arc<BrowseDatabasesState>>>;
 
 /// Read access from the view to the flows' database states.
 pub struct ManageDatabasesAccess {
@@ -50,13 +52,13 @@ pub struct ManageDatabasesAccess {
 
 impl ManageDatabasesAccess {
     /// Creates an access from a reader closure.
-    pub fn new(read: impl Fn(&App) -> Option<BrowseDatabasesState> + 'static) -> Self {
+    pub fn new(read: impl Fn(&App) -> Option<Arc<BrowseDatabasesState>> + 'static) -> Self {
         Self {
             read: Rc::new(read),
         }
     }
 
-    fn read(&self, cx: &App) -> Option<BrowseDatabasesState> {
+    fn read(&self, cx: &App) -> Option<Arc<BrowseDatabasesState>> {
         (self.read)(cx)
     }
 }
@@ -116,7 +118,7 @@ type EventHandler = Rc<dyn Fn(ManageDatabasesEvent, &mut App)>;
 /// The composed database management page.
 pub struct ManageDatabasesView {
     access: ManageDatabasesAccess,
-    state: Option<ManageDatabasesState>,
+    state: Option<Arc<BrowseDatabasesState>>,
     handler: Option<EventHandler>,
     create: Entity<CreateDatabaseView>,
     import: Entity<ImportGamesView>,

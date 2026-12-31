@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     Entity, Focusable, KeyDownEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, px,
@@ -84,7 +85,7 @@ fn open(
     });
     let state = Rc::new(RefCell::new(initial));
     let reader = Rc::clone(&state);
-    let access = ExploreAccess::new(move |_| Some(reader.borrow().clone()));
+    let access = ExploreAccess::new(move |_| Some(Arc::new(reader.borrow().clone())));
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&events);
     let (view, visual) = cx.add_window_view(move |_, cx| {
@@ -318,7 +319,7 @@ async fn explore_position_refresh_none_finishes_empty_cooldown_and_clears(cx: &m
     });
     let slot = Rc::new(RefCell::new(Some(ready_state())));
     let reader = Rc::clone(&slot);
-    let access = ExploreAccess::new(move |_| reader.borrow().clone());
+    let access = ExploreAccess::new(move |_| reader.borrow().clone().map(Arc::new));
     let (view, visual) = cx.add_window_view(move |_, cx| ExplorePositionView::new(access, cx));
     visual.simulate_resize(size(px(420.0), px(700.0)));
     draw(visual);
@@ -350,4 +351,15 @@ async fn explore_position_refresh_none_finishes_empty_cooldown_and_clears(cx: &m
             );
         });
     });
+}
+
+#[gpui::test]
+async fn explore_access_hands_out_shared_state(cx: &mut TestAppContext) {
+    let shared = Arc::new(ready_state());
+    let held = Arc::clone(&shared);
+    let access = ExploreAccess::new(move |_| Some(Arc::clone(&held)));
+    let first = cx.update(|cx| access.read(cx).expect("state"));
+    let second = cx.update(|cx| access.read(cx).expect("state"));
+    assert!(Arc::ptr_eq(&first, &shared));
+    assert!(Arc::ptr_eq(&second, &shared));
 }

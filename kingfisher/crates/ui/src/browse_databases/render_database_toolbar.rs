@@ -83,7 +83,8 @@ impl ManageDatabasesView {
     fn emit_selected(&self, event: fn(PathBuf) -> ManageDatabasesEvent, cx: &mut App) {
         if let Some(path) = self
             .state
-            .as_ref()
+            .as_deref()
+            .map(|snapshot| &snapshot.catalog)
             .filter(|state| {
                 state
                     .selected_entry()

@@ -35,6 +35,7 @@ fn render_field(language: Language, theme: Theme, spec: FieldSpec<'_>) -> Statef
 fn filter_bar_box(theme: Theme) -> Stateful<gpui::Div> {
     div()
         .id("find-filter-bar")
+        .debug_selector(|| "find-filter-bar".to_owned())
         .flex()
         .flex_row()
         .flex_wrap()

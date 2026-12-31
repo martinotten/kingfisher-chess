@@ -4,12 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::error::ManageDatabasesError;
 
-const RESERVED: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
-const INVALID_CHARS: [char; 9] = ['<', '>', ':', '"', '|', '?', '*', '/', '\\'];
-const MAX_NAME_BYTES: usize = 248;
+use crate::name_file;
 
 /// A validated database name without the `.duckdb` extension.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -18,27 +13,9 @@ pub struct DatabaseName(String);
 impl DatabaseName {
     /// Validates a database name, accepting an optional `.duckdb` suffix.
     pub fn new(name: &str) -> Result<Self, ManageDatabasesError> {
-        let trimmed = name.trim();
-        let stem = trimmed
-            .strip_suffix(".duckdb")
-            .or_else(|| trimmed.strip_suffix(".DUCKDB"))
-            .unwrap_or(trimmed)
-            .trim();
-        if stem.is_empty() || stem.len() > MAX_NAME_BYTES {
-            return Err(ManageDatabasesError::InvalidName);
-        }
-        if stem.ends_with('.')
-            || stem
-                .chars()
-                .any(|character| character.is_control() || INVALID_CHARS.contains(&character))
-        {
-            return Err(ManageDatabasesError::InvalidName);
-        }
-        let first = stem.split('.').next().unwrap_or_default().to_uppercase();
-        if RESERVED.contains(&first.as_str()) {
-            return Err(ManageDatabasesError::InvalidName);
-        }
-        Ok(Self(stem.to_owned()))
+        name_file::validate_stem(name, ".duckdb")
+            .map(Self)
+            .map_err(|_| ManageDatabasesError::InvalidName)
     }
 
     /// The validated name without extension.

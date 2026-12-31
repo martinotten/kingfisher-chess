@@ -1,5 +1,7 @@
 //! Window-independent state of one database import.
 
+use std::time::{Duration, Instant};
+
 use super::describe_request::{Damage, ImportProgress, ImportRequest, ImportSummary};
 use super::error::ImportGamesError;
 use super::report_update::ImportUpdate;
@@ -14,6 +16,8 @@ pub struct ImportGamesState {
     error: Option<ImportGamesError>,
     running: bool,
     generation: u64,
+    started: Option<Instant>,
+    total_bytes: Option<u64>,
 }
 
 impl ImportGamesState {
@@ -57,9 +61,33 @@ impl ImportGamesState {
         self.generation
     }
 
-    /// Starts a fresh import state. Old updates are ignored from now on.
-    pub fn begin(&mut self, request: ImportRequest) -> (u64, ImportRequest) {
+    /// When the current import started, as given by the caller.
+    pub fn started(&self) -> Option<Instant> {
+        self.started
+    }
+
+    /// Total size in bytes of all readable sources, once an import began.
+    pub fn total_bytes(&self) -> Option<u64> {
+        self.total_bytes
+    }
+
+    /// Time elapsed since the current import started.
+    pub fn elapsed(&self, now: Instant) -> Duration {
+        self.started.map_or(Duration::ZERO, |started| {
+            now.saturating_duration_since(started)
+        })
+    }
+
+    /// Starts a fresh import state at the caller's time `now` with total source bytes.
+    pub fn begin(
+        &mut self,
+        request: ImportRequest,
+        now: Instant,
+        total_bytes: Option<u64>,
+    ) -> (u64, ImportRequest) {
         self.generation = self.generation.wrapping_add(1);
+        self.started = Some(now);
+        self.total_bytes = total_bytes;
         self.request = Some(request.clone());
         self.progress = ImportProgress::default();
         self.damaged.clear();
@@ -110,7 +138,8 @@ impl ImportGamesState {
 #[cfg(test)]
 #[allow(
     clippy::cognitive_complexity,
-    reason = "state test covers the update sequence in one place"
+    clippy::disallowed_methods,
+    reason = "state test covers the update sequence in one place with explicit clock values"
 )]
 mod tests {
     use super::*;
@@ -127,9 +156,10 @@ mod tests {
     #[test]
     fn progress_damage_summary_and_stale_updates_are_handled() {
         let mut state = ImportGamesState::new();
-        let (old, first) = state.begin(request());
+        let started = Instant::now();
+        let (old, first) = state.begin(request(), started, None);
         assert_eq!(first, request());
-        let (new, _) = state.begin(request());
+        let (new, _) = state.begin(request(), started, None);
         assert_ne!(old, new);
         assert!(!state.apply_update(old, ImportUpdate::Progress(ImportProgress::default())));
         let progress = ImportProgress {
@@ -162,10 +192,10 @@ mod tests {
     #[test]
     fn cancel_and_failure_end_running_state() {
         let mut state = ImportGamesState::new();
-        let (generation, _) = state.begin(request());
+        let (generation, _) = state.begin(request(), Instant::now(), None);
         assert!(state.cancelled(generation));
         assert!(!state.is_running());
-        let (generation, _) = state.begin(request());
+        let (generation, _) = state.begin(request(), Instant::now(), None);
         assert!(state.apply_update(
             generation,
             ImportUpdate::Finished(Err(ImportGamesError::Cancelled))
@@ -181,7 +211,7 @@ mod tests {
         assert_eq!(state.progress(), ImportProgress::default());
         assert_eq!(state.generation(), 0);
         assert!(!state.cancelled(9));
-        let (generation, _) = state.begin(request());
+        let (generation, _) = state.begin(request(), Instant::now(), None);
         assert_eq!(state.request(), Some(&request()));
         assert_eq!(state.generation(), generation);
         for game in 0..1_001_u64 {
@@ -196,5 +226,25 @@ mod tests {
             ));
         }
         assert_eq!(state.damaged().len(), 1_000);
+    }
+
+    #[test]
+    fn start_time_and_source_bytes_are_stored_in_the_state() {
+        let mut state = ImportGamesState::new();
+        let started = Instant::now();
+        let (generation, _) = state.begin(request(), started, Some(8));
+        assert_eq!(state.generation(), generation);
+        assert_eq!(state.started(), Some(started));
+        assert_eq!(state.total_bytes(), Some(8));
+        assert_eq!(
+            state.elapsed(started + Duration::from_secs(2)),
+            Duration::from_secs(2)
+        );
+        let (_, _) = state.begin(request(), started, None);
+        assert_eq!(state.total_bytes(), None);
+        let idle = ImportGamesState::new();
+        assert_eq!(idle.started(), None);
+        assert_eq!(idle.total_bytes(), None);
+        assert_eq!(idle.elapsed(started), Duration::ZERO);
     }
 }

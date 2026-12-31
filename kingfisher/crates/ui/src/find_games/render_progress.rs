@@ -1,10 +1,19 @@
 use gpui::{ClickEvent, Context, Stateful, div, prelude::*, px};
-use kingfisher_app::find_games::FindGamesState;
+use kingfisher_app::find_games::{FindGamesError, FindGamesState};
 
+use super::translate_errors::error_problem;
 use super::{FindGamesEvent, FindGamesView};
 use crate::apply_theme::{Button, ButtonKind, Theme};
-use crate::report_problem::{Notice, Problem, render_notice};
+use crate::report_problem::{Notice, render_notice};
 use crate::translate_text::{Language, format_integer, tr, tr_args};
+
+pub(super) struct ErrorRowSpec {
+    pub(super) row_id: &'static str,
+    pub(super) notice_id: &'static str,
+    pub(super) dismiss_id: &'static str,
+    pub(super) retry_id: &'static str,
+    pub(super) retry: FindGamesEvent,
+}
 
 impl FindGamesView {
     pub(super) fn render_progress(
@@ -18,10 +27,61 @@ impl FindGamesView {
         }
         let theme = Theme::current(cx);
         if let Some(error) = state.error() {
-            return Some(render_error(language, error, theme, cx));
+            return Some(render_error_row(error, game_error_spec(), language, cx));
         }
         Some(render_loading(language, state, theme, cx))
     }
+}
+
+fn game_error_spec() -> ErrorRowSpec {
+    ErrorRowSpec {
+        row_id: "find-error-row",
+        notice_id: "find-error",
+        dismiss_id: "find-error-dismiss",
+        retry_id: "find-retry",
+        retry: FindGamesEvent::Retry,
+    }
+}
+
+pub(super) fn render_error_row(
+    error: &FindGamesError,
+    spec: ErrorRowSpec,
+    language: Language,
+    cx: &mut Context<FindGamesView>,
+) -> Stateful<gpui::Div> {
+    let theme = Theme::current(cx);
+    let problem = error_problem(language, error);
+    let dismiss = cx.listener(|view, _: &ClickEvent, _, cx| {
+        view.emit(FindGamesEvent::DismissError, cx);
+    });
+    let notice = render_notice(
+        cx,
+        Notice {
+            id: spec.notice_id,
+            dismiss_id: spec.dismiss_id,
+            problem: &problem,
+        },
+        dismiss,
+    );
+    let retry_event = spec.retry;
+    let retry_id = spec.retry_id;
+    let retry = Button::new(retry_id, tr!(language, "find.retry"), ButtonKind::Secondary)
+        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+            view.emit(retry_event.clone(), cx);
+        }))
+        .render(cx);
+    let row_id = spec.row_id;
+    div()
+        .id(row_id)
+        .debug_selector(move || row_id.to_owned())
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(theme.spacing.sm))
+        .w_full()
+        .min_w_0()
+        .child(notice)
+        .child(retry)
 }
 
 fn render_loading(
@@ -50,6 +110,7 @@ fn render_loading(
     .render(cx);
     div()
         .id("find-progress")
+        .debug_selector(|| "find-progress".to_owned())
         .flex()
         .flex_row()
         .items_center()
@@ -66,51 +127,4 @@ fn render_loading(
                 .child(label),
         )
         .child(cancel)
-}
-
-fn render_error(
-    language: Language,
-    error: &kingfisher_app::find_games::FindGamesError,
-    theme: Theme,
-    cx: &mut Context<FindGamesView>,
-) -> Stateful<gpui::Div> {
-    let problem = Problem::new(
-        tr_args!(
-            language,
-            "find.error.message",
-            "detail" => error.to_string()
-        ),
-        tr!(language, "find.error.action"),
-    );
-    let dismiss = cx.listener(|view, _: &ClickEvent, _, cx| {
-        view.emit(FindGamesEvent::DismissError, cx);
-    });
-    let notice = render_notice(
-        cx,
-        Notice {
-            id: "find-error",
-            dismiss_id: "find-error-dismiss",
-            problem: &problem,
-        },
-        dismiss,
-    );
-    let retry = Button::new(
-        "find-retry",
-        tr!(language, "find.retry"),
-        ButtonKind::Secondary,
-    )
-    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-        view.emit(FindGamesEvent::Retry, cx);
-    }))
-    .render(cx);
-    div()
-        .id("find-error-row")
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(theme.spacing.sm))
-        .w_full()
-        .min_w_0()
-        .child(notice)
-        .child(retry)
 }
