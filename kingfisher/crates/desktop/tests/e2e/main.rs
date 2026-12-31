@@ -13,6 +13,7 @@
 
 mod drive_program;
 mod files_and_engines;
+mod find_games;
 mod play_games;
 mod play_uci_engine;
 

@@ -18,6 +18,9 @@ const TOOLBAR: [CommandId; 5] = [
 
 impl EditGameView {
     pub(crate) fn render_notation_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        if self.panel == super::GamePanel::Explorer {
+            return self.render_explorer_panel(cx);
+        }
         let language = Language::current(cx);
         let theme = Theme::current(cx);
         let header = self.render_notation_header(language, cx);
@@ -53,6 +56,32 @@ impl EditGameView {
             .child(list);
         if self.comment.is_some() {
             panel = panel.child(self.render_comment_editor(language, theme, cx));
+        }
+        panel
+    }
+
+    fn render_explorer_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = Theme::current(cx);
+        let mut panel = div()
+            .id("edit-explorer-panel")
+            .debug_selector(|| "edit-explorer-panel".to_owned())
+            // The keys of the game keep working beside the explorer.
+            .track_focus(&self.list_focus)
+            .tab_index(0)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .w_full()
+            .rounded(px(theme.radius.md))
+            .border_1()
+            .border_color(theme.palette.border)
+            .bg(theme.palette.panel)
+            .overflow_hidden()
+            .children(self.render_edit_error(cx));
+        if let Some(view) = &self.explorer_panel {
+            panel = panel.child(view.clone());
         }
         panel
     }

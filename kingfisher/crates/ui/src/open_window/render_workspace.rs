@@ -1,8 +1,8 @@
 //! Rendering the workspace shell, toolbar, content and modal overlays.
 
 use gpui::{
-    AnyElement, Context, Div, ExternalPaths, IntoElement, Role, Stateful, Window, div, prelude::*,
-    px,
+    AnyElement, AnyView, Context, Div, ExternalPaths, IntoElement, Role, Stateful, Window, div,
+    prelude::*, px,
 };
 
 use super::Workspace;
@@ -184,21 +184,16 @@ impl Workspace {
     }
 
     fn render_content(&mut self, language: Language, cx: &mut Context<Self>) -> AnyElement {
-        match self.pages.page() {
-            super::Page::Files => {
-                return div()
-                    .size_full()
-                    .child(self.browse_view.clone())
-                    .into_any_element();
-            }
-            super::Page::Engines => {
-                return div()
-                    .size_full()
-                    .child(self.install_view.clone())
-                    .into_any_element();
-            }
-            super::Page::Board => {}
-        }
+        let page: AnyView = match self.pages.page() {
+            super::Page::Board => return self.render_board_page(language, cx),
+            super::Page::Files => self.browse_view.clone().into(),
+            super::Page::Databases => self.databases.view(),
+            super::Page::Engines => self.install_view.clone().into(),
+        };
+        div().size_full().child(page).into_any_element()
+    }
+
+    fn render_board_page(&self, language: Language, cx: &mut Context<Self>) -> AnyElement {
         if let Some((_, view)) = &self.active.view {
             let view = view.clone();
             return div().size_full().child(view).into_any_element();

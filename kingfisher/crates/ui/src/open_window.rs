@@ -4,12 +4,18 @@ mod analyse_engines;
 mod analyse_tab;
 mod arrange_window;
 mod arrange_workspace;
+mod browse_databases;
 mod browse_files;
 mod choose_save;
 mod close_activity;
 mod close_window;
+mod create_database;
 mod describe_activity;
 mod describe_tab;
+mod explore_position;
+mod export_games;
+mod find_games;
+mod import_games;
 mod install_engine;
 mod navigate_tabs;
 mod navigate_window;
@@ -24,6 +30,7 @@ mod restore_session;
 mod save_auto;
 mod save_ordered;
 mod save_tab;
+mod show_databases;
 mod show_page;
 mod start_environment;
 mod start_workspace;
@@ -54,9 +61,10 @@ use self::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
 pub use self::describe_activity::{Closing, ClosingQuestion, EngineListing, TabActivity};
 use self::save_ordered::OrderedSaves;
 pub use self::start_environment::{
-    AnalysisControl, AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
-    NewPathPrompt, OpenFileShelf, PlayPorts, PlayRequest, PlayRuntime, ProbeEngine, PromptError,
-    PromptPaths, Services, SpawnJobs, StartAnalysis, StartupProblem, WorkspacePorts,
+    AnalysisControl, AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts,
+    GamePorts, Launch, NewPathPrompt, OpenFileShelf, PlayPorts, PlayRequest, PlayRuntime,
+    ProbeEngine, PromptError, PromptPaths, Services, SpawnJobs, StartAnalysis, StartupProblem,
+    WorkspacePorts,
 };
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::arrange_tabs::TabBarView;
@@ -113,6 +121,7 @@ pub(super) enum DialogState {
     Activity(ActivityClose),
     CloseTab(TabId),
     Quit { changed: Vec<TabId> },
+    DatabaseRunning,
     SessionWriteFailed,
 }
 
@@ -140,6 +149,7 @@ pub struct Workspace {
     tab_bar: Entity<TabBarView>,
     decision_dialog: Entity<DecisionDialogView>,
     browse_view: Entity<BrowseFilesView>,
+    databases: show_databases::DatabasePage,
     install_view: Entity<InstallEngineView>,
     pages: Pages,
     files: FilesSession,

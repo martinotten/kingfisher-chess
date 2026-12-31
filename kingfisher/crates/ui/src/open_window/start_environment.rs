@@ -1,7 +1,13 @@
 //! Ports and runtime handles the workspace needs from the desktop layer.
 
 use kingfisher_app::allow_network::NetworkPermission;
+use kingfisher_app::browse_databases::DatabaseCatalogPort;
 use kingfisher_app::browse_files::{BrowseError, FileShelf};
+use kingfisher_app::create_database::CreateDatabasePort;
+use kingfisher_app::explore_position::ExplorePositionPort;
+use kingfisher_app::export_games::{ExportGamesPort, ExportTargetPort};
+use kingfisher_app::find_games::FindGamesPort;
+use kingfisher_app::import_games::ImportGamesPort;
 use kingfisher_app::install_engine::{
     DownloadedEngine, EngineEntry, EngineError as CatalogueError, EngineTarget,
 };
@@ -293,6 +299,26 @@ pub struct FilePorts {
     pub root: PathBuf,
 }
 
+/// Ports used by the databases pages and explorer.
+pub struct DatabasePorts {
+    /// Lists, inspects, renames and trashes database files.
+    pub catalog: Arc<dyn DatabaseCatalogPort>,
+    /// Creates empty database files.
+    pub create: Arc<dyn CreateDatabasePort>,
+    /// Imports PGN sources into a database.
+    pub import: Arc<dyn ImportGamesPort>,
+    /// Streams database games as PGN.
+    pub export: Arc<dyn ExportGamesPort>,
+    /// Atomically writes exported PGN files.
+    pub export_target: Arc<dyn ExportTargetPort>,
+    /// Searches, lists and loads games from databases.
+    pub find: Arc<dyn FindGamesPort>,
+    /// Explores moves after a position in a database.
+    pub explore: Arc<dyn ExplorePositionPort>,
+    /// Folder that contains the managed database files.
+    pub folder: PathBuf,
+}
+
 /// Ports and startup data shared by all routes.
 pub struct WorkspacePorts {
     /// Stores remembered choices.
@@ -319,6 +345,8 @@ pub struct Services {
     pub play: PlayPorts,
     /// Files page ports.
     pub files: FilePorts,
+    /// Database pages and explorer ports.
+    pub databases: DatabasePorts,
     /// Shared workspace runtime and startup data.
     pub workspace: WorkspacePorts,
 }

@@ -78,14 +78,11 @@ fn inspect_parent(parent: &Path, target: &Path) -> Result<(), ImportPuzzlesError
     }
 }
 
+/// The name does not repeat the target's, which may already be as long as allowed.
 fn reserve_temp(parent: &Path, target: &Path) -> Result<PathBuf, ImportPuzzlesError> {
-    let base = target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("puzzles");
     for _ in 0..MAX_ATTEMPTS {
         let count = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let path = parent.join(format!(".{base}.{}.{count}.tmp", std::process::id()));
+        let path = parent.join(format!(".puzzles.{}.{count}.tmp", std::process::id()));
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(file) => {
                 drop(file);

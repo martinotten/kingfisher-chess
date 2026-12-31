@@ -50,6 +50,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         if cycles_tabs(key, modifiers) {
+            self.show_tabs(cx);
             self.cycle_tab(modifiers.shift, cx);
             return true;
         }
@@ -57,6 +58,7 @@ impl Workspace {
         if let Some(digit) = digit_number(key) {
             let alt_digit = modifiers.alt && !modifiers.control && !modifiers.platform;
             if (primary || alt_digit) && !modifiers.shift {
+                self.show_tabs(cx);
                 self.activate_digit(digit, cx);
                 return true;
             }
@@ -87,12 +89,20 @@ impl Workspace {
             return true;
         }
         match key.as_str() {
-            "n" if !modifiers.shift => self.new_game(cx),
+            "n" if !modifiers.shift => {
+                self.show_tabs(cx);
+                self.new_game(cx);
+            }
+            "t" if !modifiers.shift => {
+                self.show_tabs(cx);
+                self.new_tab(cx);
+            }
             "o" if !modifiers.shift => self.prompt_open_files(cx),
+            "q" if !modifiers.shift => self.begin_quit(cx),
+            // The tab behind another page must not change unseen.
+            "s" | "w" if !self.tabs_shown() => {}
             "s" => self.save_active(modifiers.shift, cx),
             "w" if !modifiers.shift => self.close_active_tab(cx),
-            "q" if !modifiers.shift => self.begin_quit(cx),
-            "t" if !modifiers.shift => self.new_tab(cx),
             _ => return false,
         }
         true
@@ -103,8 +113,12 @@ impl Workspace {
             return false;
         }
         match key {
-            "t" => self.reopen_closed_tab(cx),
+            "t" => {
+                self.show_tabs(cx);
+                self.reopen_closed_tab(cx);
+            }
             "b" => self.toggle_sidebar(cx),
+            "left" | "right" if !self.tabs_shown() => {}
             "left" => self.nudge_active_tab(-1, cx),
             "right" => self.nudge_active_tab(1, cx),
             _ => match section_for_letter(key) {

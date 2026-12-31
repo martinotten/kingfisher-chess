@@ -11,16 +11,19 @@ use crate::translate_text::{Language, tr};
 pub enum GamePanel {
     /// Moves with the live analysis below them.
     Moves,
+    /// Position explorer from a database.
+    Explorer,
 }
 
 impl GamePanel {
     /// All panel tabs in display order.
-    pub const ALL: [Self; 1] = [Self::Moves];
+    pub const ALL: [Self; 2] = [Self::Moves, Self::Explorer];
 
     /// Translated panel tab name.
     pub fn title(self, language: Language) -> &'static str {
         match self {
             Self::Moves => tr!(language, "edit.panel.moves"),
+            Self::Explorer => tr!(language, "edit.panel.explorer"),
         }
     }
 
@@ -28,6 +31,7 @@ impl GamePanel {
     pub fn key(self) -> &'static str {
         match self {
             Self::Moves => "a",
+            Self::Explorer => "b",
         }
     }
 
@@ -35,6 +39,7 @@ impl GamePanel {
     pub fn slug(self) -> &'static str {
         match self {
             Self::Moves => "moves",
+            Self::Explorer => "explorer",
         }
     }
 
@@ -141,7 +146,16 @@ impl EditGameView {
 
     /// Selects one side panel and redraws the view.
     pub fn show_panel(&mut self, panel: GamePanel, cx: &mut Context<Self>) {
-        self.panel = panel;
+        if self.panel != panel {
+            self.panel = panel;
+            self.emit_event(super::EditGameEvent::PanelChanged(panel), cx);
+        }
+        cx.notify();
+    }
+
+    /// Places the database explorer view in the Explorer panel.
+    pub fn set_explorer_panel(&mut self, view: AnyView, cx: &mut Context<Self>) {
+        self.explorer_panel = Some(view);
         cx.notify();
     }
 

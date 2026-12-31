@@ -37,6 +37,7 @@ impl EditGameView {
         let blur = cx.on_blur(&handle, window, |view, _window, cx| {
             view.finish_comment(cx);
         });
+        self.show_panel(super::GamePanel::Moves, cx);
         self.context_menu = None;
         self.comment = Some(CommentEdit {
             node,

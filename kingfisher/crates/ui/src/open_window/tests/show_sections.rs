@@ -12,7 +12,9 @@ fn marked(visual: &mut VisualTestContext) -> Vec<String> {
         .values()
         .filter(|node| node["aria"]["role"] == "Button" && node["aria"]["selected"] == true)
         .filter_map(|node| node["aria"]["label"].as_str().map(str::to_owned))
-        .filter(|label| ["Board", "Play", "Files", "Engines"].contains(&label.as_str()))
+        .filter(|label| {
+            ["Board", "Play", "Files", "Databases", "Engines"].contains(&label.as_str())
+        })
         .collect()
 }
 
@@ -119,4 +121,44 @@ async fn another_page_takes_the_keyboard_from_an_activity_and_gives_it_back(
             assert!(play.contains_focused(window, cx), "comes back as left");
         })
         .expect("workspace open");
+}
+
+#[gpui::test]
+async fn tab_shortcuts_bring_the_tabs_back_from_every_page(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    for page_key in ["ctrl-shift-f", "ctrl-shift-d", "ctrl-shift-e"] {
+        for tab_key in ["ctrl-n", "ctrl-t", "ctrl-tab", "ctrl-shift-t", "ctrl-1"] {
+            visual.simulate_keystrokes(page_key);
+            settle(&mut visual, &harness);
+            draw(&mut visual);
+            assert!(!workspace_click(&handle, &mut visual, |ws, _| ws.tabs_shown()));
+            visual.simulate_keystrokes(tab_key);
+            settle(&mut visual, &harness);
+            draw(&mut visual);
+            assert!(
+                workspace_click(&handle, &mut visual, |ws, _| ws.tabs_shown()),
+                "{page_key} then {tab_key}"
+            );
+        }
+        // Nothing happens to a tab nobody can see.
+        visual.simulate_keystrokes(page_key);
+        settle(&mut visual, &harness);
+        let ids = |ws: &mut Workspace| {
+            ws.tabs
+                .tabs()
+                .iter()
+                .map(|tab| tab.id())
+                .collect::<Vec<_>>()
+        };
+        let before = workspace_click(&handle, &mut visual, |ws, _| ids(ws));
+        visual.simulate_keystrokes("ctrl-w ctrl-shift-right ctrl-shift-left ctrl-s");
+        settle(&mut visual, &harness);
+        assert_eq!(
+            workspace_click(&handle, &mut visual, |ws, _| ids(ws)),
+            before
+        );
+        assert!(!workspace_click(&handle, &mut visual, |ws, _| ws.tabs_shown()));
+    }
 }

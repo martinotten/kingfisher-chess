@@ -2,6 +2,7 @@
 
 mod describe_request;
 mod error;
+mod export_state;
 mod port;
 mod report_update;
 
@@ -10,10 +11,11 @@ use std::sync::Arc;
 
 use tokio::runtime::Handle;
 
-use crate::run_jobs::{JobSlot, Updates};
+use crate::run_jobs::{Cancel, JobSlot, Updates};
 
 pub use describe_request::{ExportProgress, ExportRequest, ExportSelection, ExportSummary, GameId};
 pub use error::ExportGamesError;
+pub use export_state::ExportGamesState;
 pub use port::{ExportGamesPort, ExportJob, ExportQuery, ExportTargetPort, PgnWriter};
 pub use report_update::ExportUpdate;
 
@@ -52,9 +54,30 @@ impl ExportGamesFlow {
                 games: port.as_ref(),
                 target: target.as_ref(),
             };
-            let result = run_export(&backends, &request, &cancel, &reporter);
+            let result = run_export(&backends, &request, &cancel, &mut |update| {
+                reporter.report_latest(update);
+            });
             reporter.report(ExportUpdate::Finished(result));
         }))
+    }
+
+    /// Validates and exports synchronously, reporting progress through `on_update`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation or database error.
+    pub fn run(
+        &self,
+        request: &ExportRequest,
+        cancel: &Cancel,
+        on_update: &mut dyn FnMut(ExportUpdate),
+    ) -> Result<ExportSummary, ExportGamesError> {
+        validate_request(request)?;
+        let backends = ExportBackends {
+            games: self.port.as_ref(),
+            target: self.target.as_ref(),
+        };
+        run_export(&backends, request, cancel, on_update)
     }
 
     /// Cancels the running job, if any.
@@ -88,8 +111,8 @@ struct ExportBackends<'a> {
 fn run_export(
     backends: &ExportBackends<'_>,
     request: &ExportRequest,
-    cancel: &crate::run_jobs::Cancel,
-    reporter: &crate::run_jobs::Reporter<ExportUpdate>,
+    cancel: &Cancel,
+    on_update: &mut dyn FnMut(ExportUpdate),
 ) -> Result<ExportSummary, ExportGamesError> {
     if cancel.is_cancelled() {
         return Err(ExportGamesError::Cancelled);
@@ -104,7 +127,7 @@ fn run_export(
             writer: writer.as_mut(),
             progress: ExportProgress::default(),
             cancel,
-            reporter,
+            on_update,
         };
         let written = stream_games(backends.games, &query, &mut sink);
         (written, sink.progress)
@@ -129,8 +152,8 @@ fn run_export(
 struct ExportSink<'a> {
     writer: &'a mut dyn PgnWriter,
     progress: ExportProgress,
-    cancel: &'a crate::run_jobs::Cancel,
-    reporter: &'a crate::run_jobs::Reporter<ExportUpdate>,
+    cancel: &'a Cancel,
+    on_update: &'a mut dyn FnMut(ExportUpdate),
 }
 
 impl ExportSink<'_> {
@@ -141,8 +164,7 @@ impl ExportSink<'_> {
         self.writer.write_all(pgn.as_bytes())?;
         self.progress.games = self.progress.games.saturating_add(1);
         self.progress.bytes = self.progress.bytes.saturating_add(pgn.len() as u64);
-        self.reporter
-            .report_latest(ExportUpdate::Progress(self.progress));
+        (self.on_update)(ExportUpdate::Progress(self.progress));
         Ok(())
     }
 }

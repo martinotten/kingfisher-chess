@@ -88,6 +88,7 @@ impl Workspace {
                 self.stop_current_analysis();
             }
         }
+        self.refresh_explorer(cx);
         cx.notify();
     }
 
@@ -128,6 +129,10 @@ impl Workspace {
                 defer_edit_event(event_weak.clone(), tab_id, event, cx);
             });
             view
+        });
+        let explorer = self.ensure_explorer_runtime(tab_id, cx);
+        view.update(cx, |view, cx| {
+            view.set_explorer_panel(explorer.into(), cx);
         });
         self.active.view = Some((tab_id, view));
     }
@@ -180,6 +185,9 @@ impl Workspace {
     ) {
         match event {
             EditGameEvent::PositionChanged => self.on_position_changed(tab_id, cx),
+            EditGameEvent::PanelChanged(panel) => {
+                self.on_game_panel_changed(tab_id, panel, cx);
+            }
             EditGameEvent::ContentChanged => {
                 if self.tabs.active() == Some(tab_id) {
                     self.refresh_analysis_at_active(cx);
@@ -233,6 +241,8 @@ impl Workspace {
             chooser.view.read(cx).focus_handle(cx)
         } else if self.pages.page() == super::Page::Files {
             self.browse_view.read(cx).focus_handle(cx)
+        } else if self.pages.page() == super::Page::Databases {
+            self.databases.focus(cx)
         } else if self.pages.page() == super::Page::Engines {
             self.install_view.read(cx).focus_handle(cx)
         } else if let Some(activity) = self.tabs.active().and_then(|id| self.activities.get(&id)) {
@@ -261,6 +271,7 @@ impl Workspace {
         let id = self
             .tabs
             .open(TabContent::game(EditedGame::from_opened(opened)));
+        self.show_tabs(cx);
         self.show_loaded_game(id, cx);
         self.start_check_tab(id, cx);
         id

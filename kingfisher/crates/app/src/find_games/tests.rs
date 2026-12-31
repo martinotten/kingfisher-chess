@@ -283,3 +283,29 @@ fn error_messages_name_the_problem() {
     }
     assert!(validate_request::validate_find(&request()).is_ok());
 }
+
+#[test]
+fn progress_event_converts_to_update() {
+    let progress = FindGamesProgress {
+        scanned: 3,
+        matched: 1,
+    };
+    assert_eq!(
+        FindGamesUpdate::from(FindGamesEvent::Progress(progress)),
+        FindGamesUpdate::Progress(progress)
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_running_search_stops_the_slot() {
+    let mut flow = FindGamesFlow::new(Arc::new(FakeFinder {
+        events: Vec::new(),
+        result: Ok(FindGamesResult::default()),
+        seen: Arc::new(Mutex::new(Vec::new())),
+    }));
+    let _updates = flow
+        .start(&tokio::runtime::Handle::current(), request())
+        .expect("valid request");
+    flow.cancel();
+    assert!(!flow.is_running());
+}

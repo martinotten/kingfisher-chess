@@ -11,8 +11,8 @@ use gpui::{
 mod choose_dialog;
 
 pub use choose_dialog::{
-    DialogChoice, DialogSpec, close_tab_spec, quit_spec, running_game_spec, save_error_spec,
-    session_write_failed_spec,
+    DialogChoice, DialogSpec, close_tab_spec, database_running_spec, quit_spec, running_game_spec,
+    save_error_spec, session_write_failed_spec,
 };
 
 type ChoiceHandler = Rc<dyn Fn(&'static str, &mut App)>;

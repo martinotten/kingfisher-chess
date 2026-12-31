@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
+    WindowHandle,
+};
 use kingfisher_app::install_engine::{EngineHttp, InstalledEngines};
 use kingfisher_app::run_engine::EngineBinary;
 use kingfisher_desktop::build_window::{build_services, build_services_with_engine_http};
@@ -180,6 +183,45 @@ impl<'a> Program<'a> {
         } else {
             "ctrl-s"
         });
+    }
+
+    /// Clicks an element twice, as a person opens a row.
+    pub(crate) fn double_click(&mut self, element: &str) {
+        self.wait_for(element);
+        let bounds = self.visual.debug_bounds(name(element)).expect("just seen");
+        for click_count in [1, 2] {
+            self.visual.simulate_event(MouseDownEvent {
+                position: bounds.center(),
+                button: MouseButton::Left,
+                click_count,
+                ..MouseDownEvent::default()
+            });
+            self.visual.simulate_event(MouseUpEvent {
+                position: bounds.center(),
+                button: MouseButton::Left,
+                click_count,
+                ..MouseUpEvent::default()
+            });
+        }
+        self.go_on();
+    }
+
+    /// Answers the open system dialog that asks for existing files.
+    pub(crate) fn choose_files(&mut self, paths: Vec<PathBuf>) {
+        self.wait_until("the file dialog", |program| {
+            program.visual.did_prompt_for_paths()
+        });
+        self.visual.simulate_path_prompt_response(|_| Some(paths));
+        self.go_on();
+    }
+
+    /// Answers the open system dialog that asks where to save.
+    pub(crate) fn choose_new_file(&mut self, path: PathBuf) {
+        self.wait_until("the save dialog", |program| {
+            program.visual.did_prompt_for_new_path()
+        });
+        self.visual.simulate_new_path_selection(|_| Some(path));
+        self.go_on();
     }
 
     /// Clicks one square of the play or game board.

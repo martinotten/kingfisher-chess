@@ -25,7 +25,7 @@ struct SidebarEntry {
 }
 
 /// All entries from top to bottom. The keys are dispatched from here too.
-const SIDEBAR: [SidebarEntry; 4] = [
+const SIDEBAR: [SidebarEntry; 5] = [
     SidebarEntry {
         section: Section::Page(Page::Board),
         slug: "board",
@@ -46,6 +46,13 @@ const SIDEBAR: [SidebarEntry; 4] = [
         icon: "▤",
         letter: "f",
         title: |language| tr!(language, "page.files"),
+    },
+    SidebarEntry {
+        section: Section::Page(Page::Databases),
+        slug: "databases",
+        icon: "▦",
+        letter: "d",
+        title: |language| tr!(language, "page.databases"),
     },
     SidebarEntry {
         section: Section::Page(Page::Engines),
@@ -118,6 +125,7 @@ impl Workspace {
         if self.pages.page() == Page::Board {
             self.finish_active_comment(cx);
             self.stop_current_analysis();
+            self.hide_explorer();
             if let Some((_, view)) = self.active.view.clone() {
                 view.update(cx, |view, cx| view.clear_analysis(cx));
             }
@@ -130,12 +138,27 @@ impl Workspace {
             Page::Files => {
                 self.refresh_files(cx);
             }
+            Page::Databases => {
+                self.show_databases_page(cx);
+            }
             Page::Engines => {
                 self.sync_install_engine(cx);
             }
         }
         self.focus_active(cx);
         cx.notify();
+    }
+
+    /// Whether the tabs are visible, not another page.
+    pub(super) fn tabs_shown(&self) -> bool {
+        self.pages.page() == Page::Board
+    }
+
+    /// Brings the tabs back when another page covers them.
+    pub(super) fn show_tabs(&mut self, cx: &mut Context<Self>) {
+        if !self.tabs_shown() {
+            self.show_page(Page::Board, cx);
+        }
     }
 
     /// Hides or shows the left bar.

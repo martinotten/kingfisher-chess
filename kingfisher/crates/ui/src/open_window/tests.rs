@@ -9,8 +9,10 @@ mod arrange_questions;
 mod close_activities;
 mod move_focus;
 mod play_games;
+mod show_databases;
 mod show_sections;
 mod start_restoring;
+mod store_databases;
 
 use play_games::FakePlay;
 
@@ -57,9 +59,9 @@ use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Move, Position};
 
 use super::start_environment::{
-    AnalysisPorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch, NewPathPrompt,
-    OpenFileShelf, PlayPorts, PlayRuntime, ProbeEngine, PromptError, PromptPaths, Services,
-    SpawnJobs, StartAnalysis, WorkspacePorts,
+    AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
+    NewPathPrompt, OpenFileShelf, PlayPorts, PlayRuntime, ProbeEngine, PromptError, PromptPaths,
+    Services, SpawnJobs, StartAnalysis, WorkspacePorts,
 };
 use super::{AnalysisControl, Workspace, open_window};
 use crate::apply_theme::{ThemeSettings, apply_theme};
@@ -1060,6 +1062,7 @@ struct Harness {
     play: Arc<FakePlay>,
     permission: Arc<NetworkPermission>,
     choices: Arc<MemoryStore>,
+    databases: Arc<store_databases::FakeDatabases>,
     clock: Clock,
     dir: PathBuf,
 }
@@ -1088,6 +1091,7 @@ impl Harness {
             play: FakePlay::new(),
             permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::new(MemoryStore::new()),
+            databases: Arc::new(store_databases::FakeDatabases::default()),
             clock: Clock::new(),
             dir,
         }
@@ -1115,6 +1119,7 @@ impl Harness {
             play: FakePlay::new(),
             permission: Arc::new(NetworkPermission::new(true)),
             choices: Arc::clone(&self.choices),
+            databases: Arc::clone(&self.databases),
             clock: Clock::new(),
             dir: self.dir.clone(),
         }
@@ -1154,6 +1159,23 @@ impl Harness {
                 shelf: Arc::clone(&self.shelf) as Arc<dyn FileShelf>,
                 opener: Arc::clone(&self.opener) as Arc<dyn OpenFileShelf>,
                 root: self.dir.join("games"),
+            },
+            databases: DatabasePorts {
+                catalog: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::browse_databases::DatabaseCatalogPort>,
+                create: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::create_database::CreateDatabasePort>,
+                import: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::import_games::ImportGamesPort>,
+                export: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::export_games::ExportGamesPort>,
+                export_target: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::export_games::ExportTargetPort>,
+                find: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::find_games::FindGamesPort>,
+                explore: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::explore_position::ExplorePositionPort>,
+                folder: self.dir.join("databases"),
             },
             workspace: WorkspacePorts {
                 choices,

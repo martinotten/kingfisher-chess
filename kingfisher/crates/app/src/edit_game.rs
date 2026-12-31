@@ -117,6 +117,11 @@ impl EditedGame {
         Self::from_parts(Editor::new(tree), GameOrigin::New, false)
     }
 
+    /// A clean game opened from a database game.
+    pub fn from_database(tree: GameTree, place: DatabasePlace) -> Self {
+        Self::from_parts(Editor::new(tree), GameOrigin::Database(place), false)
+    }
+
     /// A game restored from a session. `unsaved` marks the current revision
     /// as never saved, so closing asks before discarding it.
     pub fn from_restored(tree: GameTree, origin: GameOrigin, unsaved: bool) -> Self {

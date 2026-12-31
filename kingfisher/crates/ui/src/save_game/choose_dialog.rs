@@ -274,6 +274,18 @@ pub fn close_tab_spec(language: Language, tab_title: &str, issue: Option<&TabIss
     DialogSpec::new(title, message, vec![save, discard, cancel_choice(language)])
 }
 
+/// Builds the stop-and-quit / cancel dialog for running database jobs.
+pub fn database_running_spec(language: Language) -> DialogSpec {
+    let title = tr!(language, "close.database.title").to_owned();
+    let message = tr!(language, "close.database.message").to_owned();
+    let stop = choice(
+        "quit_database",
+        tr!(language, "close.database.stop").to_owned(),
+        ButtonKind::Danger,
+    );
+    DialogSpec::new(title, message, vec![stop, cancel_choice(language)]).preferred("cancel")
+}
+
 /// Builds the question for closing or quitting while a game is still running.
 pub fn running_game_spec(language: Language) -> DialogSpec {
     let title = tr!(language, "play.close.title").to_owned();

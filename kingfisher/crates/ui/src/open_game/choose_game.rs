@@ -215,7 +215,7 @@ impl GameChooserView {
     fn set_cursor(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.visible.len() {
             self.cursor = index;
-            self.list_state.scroll_to_reveal_item(index);
+            crate::navigate_rows::reveal_row(&self.list_state, index, px(ROW_HEIGHT));
             cx.notify();
         }
     }

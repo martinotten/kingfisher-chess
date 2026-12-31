@@ -49,6 +49,7 @@ impl Workspace {
     pub(super) fn after_tab_closed(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
         self.saving.clear_tab(tab_id);
         self.activating.remove(&tab_id);
+        self.forget_explorer_tab(tab_id);
         self.clear_panel_for(tab_id);
         self.sync_tabs(cx);
         self.schedule_session(cx);
@@ -100,6 +101,9 @@ impl Workspace {
             Some(DialogState::Activity(close)) => self.handle_activity_choice(&close, choice, cx),
             Some(DialogState::CloseTab(tab_id)) => self.handle_close_choice(tab_id, choice, cx),
             Some(DialogState::Quit { changed }) => self.handle_quit_choice(changed, choice, cx),
+            Some(DialogState::DatabaseRunning) => {
+                self.handle_database_quit_choice(choice, cx);
+            }
             Some(DialogState::SessionWriteFailed) => self.handle_session_failed_choice(choice, cx),
             None => {}
         }
@@ -173,6 +177,7 @@ impl Workspace {
             || !self.install_flow.save_settled()
             || !self.files.save_settled()
             || !self.files.changes_settled()
+            || self.databases.is_stopping()
     }
 
     pub(super) fn try_quit(&mut self, cx: &mut Context<Self>) -> bool {
@@ -181,6 +186,10 @@ impl Workspace {
             if ws.must_wait_to_close() {
                 ws.dialogs.push_pending_close(PendingClose::Quit);
                 cx.notify();
+                return false;
+            }
+            if ws.databases.busy() {
+                ws.show_database_quit_dialog(cx);
                 return false;
             }
             if !ws.resolve_activities_before_quit(cx) {

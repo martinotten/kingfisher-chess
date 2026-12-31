@@ -176,3 +176,18 @@ fn creating_twice_in_a_row_keeps_the_first_database() {
     );
     assert_eq!(fs::read(dir.path().join("once.duckdb")).unwrap(), before);
 }
+
+#[test]
+fn the_longest_allowed_name_can_be_created_and_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = "d".repeat(kingfisher_app::name_file::MAX_NAME_BYTES);
+    let path = dir.path().join(format!("{name}.duckdb"));
+    DuckDbCreator::new()
+        .create_database(&request(&path), &Cancel::new())
+        .unwrap();
+    // Writing opens a second file with a longer name beside it.
+    let connection = duckdb::Connection::open(&path).unwrap();
+    connection
+        .execute_batch("CREATE TABLE more (id INTEGER); INSERT INTO more VALUES (1)")
+        .unwrap();
+}
