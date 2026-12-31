@@ -1,6 +1,7 @@
 //! Debounced auto-save scheduling and results for game tabs.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::Context;
 use kingfisher_app::arrange_tabs::TabId;
@@ -51,24 +52,54 @@ impl Workspace {
             {
                 continue;
             }
-            let due = self
-                .saving
-                .auto_savers
-                .get(&tab_id)
-                .is_some_and(|auto| auto.is_due(now));
-            if !due {
-                continue;
-            }
-            let request = self.build_in_place_request(tab_id);
-            let taken = self
-                .saving
-                .auto_savers
-                .get_mut(&tab_id)
-                .and_then(|auto| auto.take_save_request(now, || request.clone()));
-            if let Some(request) = taken {
+            if let Some(request) = self.take_due_auto_request(tab_id, now) {
                 self.submit_auto_request(tab_id, request, cx);
             }
         }
+    }
+
+    fn take_due_auto_request(
+        &mut self,
+        tab_id: TabId,
+        now: Duration,
+    ) -> Option<kingfisher_app::save_game::AutoSaveRequest> {
+        let due = self
+            .saving
+            .auto_savers
+            .get(&tab_id)
+            .is_some_and(|auto| auto.is_due(now));
+        if !due {
+            return None;
+        }
+        let has_issue = self
+            .tabs
+            .tab(tab_id)
+            .is_some_and(|tab| tab.content().has_file_issue());
+        let request = (!has_issue)
+            .then(|| self.build_in_place_request(tab_id))
+            .flatten();
+        if request
+            .as_ref()
+            .is_none_or(|request| self.files.save_blocked(request.path()))
+        {
+            if request.is_none() {
+                self.skip_auto_request(tab_id, now);
+            }
+            return None;
+        }
+        self.saving
+            .auto_savers
+            .get_mut(&tab_id)
+            .and_then(|auto| auto.take_save_request(now, || request))
+    }
+
+    fn skip_auto_request(&mut self, tab_id: TabId, now: Duration) {
+        drop(
+            self.saving
+                .auto_savers
+                .get_mut(&tab_id)
+                .and_then(|auto| auto.take_save_request(now, || None)),
+        );
     }
 
     fn submit_auto_request(
@@ -78,6 +109,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let snapshot = request.request().clone();
+        self.files.begin_save(snapshot.path());
         self.saving.auto_inflight.insert(tab_id, snapshot);
         self.saving.begin_saving(tab_id);
         let service = Arc::clone(&self.services.game.save_service);
@@ -93,7 +125,9 @@ impl Workspace {
     }
 
     fn auto_save_job_failed(&mut self, tab_id: TabId, failure: JobFailure, cx: &mut Context<Self>) {
-        self.saving.auto_inflight.remove(&tab_id);
+        if let Some(request) = self.saving.auto_inflight.remove(&tab_id) {
+            self.files.finish_save_path(request.path());
+        }
         self.saving.finish_saving(tab_id);
         if let Some(auto) = self.saving.auto_savers.get_mut(&tab_id) {
             auto.pause();
@@ -112,7 +146,9 @@ impl Workspace {
         result: AutoSaveResult,
         cx: &mut Context<Self>,
     ) {
-        self.saving.auto_inflight.remove(&tab_id);
+        if let Some(request) = self.saving.auto_inflight.remove(&tab_id) {
+            self.files.finish_save_path(request.path());
+        }
         self.saving.finish_saving(tab_id);
         let Some(event) = self
             .saving

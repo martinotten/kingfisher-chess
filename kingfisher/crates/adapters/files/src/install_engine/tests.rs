@@ -185,11 +185,12 @@ fn zip_tar_and_tar_gz_install_the_catalogue_binary_and_remove_archives() {
             Cancel::new(),
         )
         .expect("install archive");
-        assert_eq!(binary, engines.join("top/bin/engine"));
+        assert_eq!(binary, engines.join("Engine-1/bin/engine"));
         assert!(binary.is_file());
         assert_executable(&binary);
         assert!(!archive.exists());
         assert_eq!(fs::read_dir(&engines).expect("engines").count(), 1);
+        assert!(engines.join("Engine-1/bin/engine").is_file());
         fs::remove_dir_all(&engines).expect("reset engines");
     }
 }
@@ -210,7 +211,7 @@ fn single_component_archive_installs_root_binary_and_removes_staging() {
         Cancel::new(),
     )
     .expect("install");
-    assert_eq!(binary, engines.join("engine"));
+    assert_eq!(binary, engines.join("Engine-1/engine"));
     assert_eq!(fs::read(&binary).expect("binary"), b"body");
     assert!(!archive.exists());
     assert_eq!(fs::read_dir(&engines).expect("engines").count(), 1);
@@ -228,12 +229,12 @@ fn plain_binary_installs_nested_path_sets_exec_bit_and_removes_archive() {
         Cancel::new(),
     )
     .expect("install plain");
-    assert_eq!(binary, engines.join("vendor/engine"));
+    assert_eq!(binary, engines.join("Engine-1/vendor/engine"));
     assert_eq!(fs::read(&binary).expect("binary"), b"plain body");
     assert_executable(&binary);
     assert!(!archive.exists());
     assert_eq!(
-        fs::read_dir(engines.join("vendor"))
+        fs::read_dir(engines.join("Engine-1/vendor"))
             .expect("vendor")
             .count(),
         1
@@ -425,8 +426,8 @@ fn cancellation_missing_binary_and_existing_target_leave_no_partial_files() {
     );
     assert!(!archive.exists());
     assert_no_leftovers(&engines);
-    fs::create_dir_all(engines.join("top")).expect("existing target");
-    fs::write(engines.join("top/keep"), b"keep").expect("keep");
+    fs::create_dir_all(engines.join("Engine-1")).expect("existing target");
+    fs::write(engines.join("Engine-1/keep"), b"keep").expect("keep");
     let archive = write_archive(
         work.path(),
         "exists.tar",
@@ -437,15 +438,16 @@ fn cancellation_missing_binary_and_existing_target_leave_no_partial_files() {
         &entry("top/engine", "https://example.test/exists.tar"),
         &engines,
         Cancel::new(),
-    );
+    )
+    .expect("install next to existing folder");
+    assert_eq!(result, engines.join("Engine-1-2/engine"));
     assert_eq!(
-        result.unwrap_err(),
-        EngineError::AlreadyInstalled(engines.join("top"))
+        fs::read(engines.join("Engine-1/keep")).expect("keep"),
+        b"keep"
     );
-    assert_eq!(fs::read(engines.join("top/keep")).expect("keep"), b"keep");
-    assert!(!engines.join("top/engine").exists());
+    assert_eq!(fs::read(&result).expect("new"), b"new");
     assert!(!archive.exists());
-    assert_eq!(fs::read_dir(&engines).expect("engines").count(), 1);
+    assert_eq!(fs::read_dir(&engines).expect("engines").count(), 2);
 }
 
 #[test]
@@ -487,48 +489,28 @@ fn a_reader_cancelled_mid_copy_stops_and_keeps_the_byte_budget() {
 }
 
 #[test]
-fn installed_cleanup_removes_the_archive_folder_but_only_the_plain_file() {
+fn installed_cleanup_names_the_install_folder_for_any_binary_below_it() {
     let engines = Path::new("/data/engines");
-    let binary = engines.join("top/bin/engine");
-    assert_eq!(
-        installed_cleanup(
-            &entry("top/bin/engine", "https://example.test/e.tar.gz"),
-            &binary,
-            engines,
-        ),
-        (engines.join("top"), true)
-    );
-    assert_eq!(
-        installed_cleanup(
-            &entry("engine", "https://example.test/e.zip"),
-            &engines.join("engine"),
-            engines,
-        ),
-        (engines.join("engine"), false)
-    );
+    for (entry_path, url) in [
+        ("top/bin/engine", "https://example.test/e.tar.gz"),
+        ("engine", "https://example.test/e.zip"),
+        ("top/engine", "https://example.test/e.bin"),
+        ("../engine", "https://example.test/e.tar"),
+    ] {
+        let binary = engines.join("Engine-1/bin/engine");
+        assert_eq!(
+            installed_cleanup(&entry(entry_path, url), &binary, engines),
+            (engines.join("Engine-1"), true)
+        );
+    }
+    let root_binary = engines.join("engine");
     assert_eq!(
         installed_cleanup(
             &entry("engine", "https://example.test/e.zip"),
-            &engines.join("engine"),
+            &root_binary,
             engines,
         ),
-        (engines.join("engine"), false)
-    );
-    assert_eq!(
-        installed_cleanup(
-            &entry("top/engine", "https://example.test/e.bin"),
-            &binary,
-            engines,
-        ),
-        (binary.clone(), false)
-    );
-    assert_eq!(
-        installed_cleanup(
-            &entry("../engine", "https://example.test/e.tar"),
-            &binary,
-            engines,
-        ),
-        (binary, false)
+        (root_binary, false)
     );
 }
 
@@ -686,22 +668,25 @@ fn budgets_and_plain_sources_cover_their_boundaries() {
 }
 
 #[test]
-fn plain_installs_reject_existing_targets_and_missing_sources() {
+fn plain_installs_use_fresh_folders_and_report_missing_sources_and_blockers() {
     let work = tempfile::tempdir().expect("tempdir");
     let engines = work.path().join("engines");
-    std::fs::create_dir_all(&engines).expect("engines");
-    std::fs::write(engines.join("engine"), b"old").expect("existing");
+    std::fs::create_dir_all(engines.join("Engine-1")).expect("engines");
+    std::fs::write(engines.join("Engine-1/old"), b"old").expect("existing");
     let archive = write_archive(work.path(), "engine", b"new");
+    let installed = install_archive(
+        &archive,
+        &entry("engine", "https://example.test/engine"),
+        &engines,
+        Cancel::new(),
+    )
+    .expect("second folder");
+    assert_eq!(installed, engines.join("Engine-1-2/engine"));
     assert_eq!(
-        install_archive(
-            &archive,
-            &entry("engine", "https://example.test/engine"),
-            &engines,
-            Cancel::new(),
-        ),
-        Err(EngineError::AlreadyInstalled(engines.join("engine")))
+        std::fs::read(engines.join("Engine-1/old")).expect("kept"),
+        b"old"
     );
-    assert_eq!(std::fs::read(engines.join("engine")).expect("kept"), b"old");
+    assert_eq!(std::fs::read(&installed).expect("new"), b"new");
     assert!(!archive.exists());
     let missing = work.path().join("missing-source");
     assert_eq!(
@@ -711,7 +696,7 @@ fn plain_installs_reject_existing_targets_and_missing_sources() {
             &engines,
             Cancel::new(),
         ),
-        Err(EngineError::AlreadyInstalled(engines.join("engine")))
+        Err(EngineError::Storage)
     );
     assert_eq!(
         install_archive(
@@ -733,6 +718,55 @@ fn plain_installs_reject_existing_targets_and_missing_sources() {
         ),
         Err(EngineError::Storage)
     );
+}
+
+#[test]
+fn installs_get_their_own_folder_per_version_and_preserve_archive_siblings() {
+    let work = tempfile::tempdir().expect("tempdir");
+    let engines = work.path().join("engines");
+    let mut manifest = entry("top/engine", "https://example.test/a.tar");
+    manifest.name = "Stock fish".to_owned();
+    manifest.version = "17.0".to_owned();
+    let bytes = tar_bytes(&[("top/engine", b"first"), ("top/libengine.so", b"library")]);
+    let archive = write_archive(work.path(), "one.tar", &bytes);
+    let first = install_archive(&archive, &manifest, &engines, Cancel::new()).expect("first");
+    assert_eq!(first, engines.join("Stock_fish-17.0/engine"));
+    assert_eq!(
+        fs::read(engines.join("Stock_fish-17.0/libengine.so")).expect("sibling"),
+        b"library"
+    );
+    let archive = write_archive(work.path(), "two.tar", &bytes);
+    let second = install_archive(&archive, &manifest, &engines, Cancel::new()).expect("second");
+    assert_eq!(second, engines.join("Stock_fish-17.0-2/engine"));
+    let mut next = manifest.clone();
+    next.version = "18".to_owned();
+    let archive = write_archive(work.path(), "three.tar", &bytes);
+    let new_version =
+        install_archive(&archive, &next, &engines, Cancel::new()).expect("new version");
+    assert_eq!(new_version, engines.join("Stock_fish-18/engine"));
+    fs::remove_dir_all(engines.join("Stock_fish-17.0")).expect("remove first");
+    let archive = write_archive(work.path(), "four.tar", &bytes);
+    let reinstalled =
+        install_archive(&archive, &manifest, &engines, Cancel::new()).expect("reinstalled");
+    assert_eq!(reinstalled, engines.join("Stock_fish-17.0/engine"));
+    fs::remove_dir_all(engines.join("Stock_fish-17.0")).expect("remove again");
+    let archive = write_archive(work.path(), "five.tar", &bytes);
+    let again = install_archive(&archive, &manifest, &engines, Cancel::new()).expect("again");
+    assert_eq!(again, engines.join("Stock_fish-17.0/engine"));
+}
+
+#[test]
+fn trash_installed_moves_an_existing_folder_away_and_accepts_missing_folders() {
+    let work = tempfile::tempdir().expect("tempdir");
+    assert_eq!(
+        super::trash_installed(&work.path().join("already-gone")),
+        Ok(())
+    );
+    let folder = work.path().join("installed-engine");
+    fs::create_dir_all(&folder).expect("folder");
+    fs::write(folder.join("engine"), b"binary").expect("binary");
+    assert_eq!(super::trash_installed(&folder), Ok(()));
+    assert!(!folder.exists());
 }
 
 #[test]

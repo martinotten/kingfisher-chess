@@ -53,17 +53,20 @@ fn overlay(panel: Stateful<gpui::Div>, paint: EnginePaint) -> Stateful<gpui::Div
 }
 
 impl InstallEngineView {
+    fn remove_row(&self) -> Option<&super::EngineRow> {
+        let id = self.remove_target.as_ref()?;
+        self.state.engines.iter().find(|row| row.engine.id() == id)
+    }
+
     fn remove_name(&self) -> String {
-        self.remove_target
-            .as_ref()
-            .and_then(|id| {
-                self.state
-                    .engines
-                    .iter()
-                    .find(|row| row.engine.id() == id)
-                    .map(|row| row.engine.name().to_owned())
-            })
+        self.remove_row()
+            .map(|row| row.engine.name().to_owned())
             .unwrap_or_default()
+    }
+
+    fn remove_managed(&self) -> bool {
+        self.remove_row()
+            .is_some_and(|row| row.engine.managed_folder().is_some())
     }
 
     fn render_remove_dialog(
@@ -72,11 +75,20 @@ impl InstallEngineView {
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
         let title = tr!(paint.language, "engines.remove.title").to_owned();
-        let question = tr_args!(
-            paint.language,
-            "engines.remove.question",
-            "name" => self.remove_name()
-        );
+        let name = self.remove_name();
+        let question = if self.remove_managed() {
+            tr_args!(
+                paint.language,
+                "engines.remove.question.managed",
+                "name" => name
+            )
+        } else {
+            tr_args!(
+                paint.language,
+                "engines.remove.question.external",
+                "name" => name
+            )
+        };
         let cancel = Button::new(
             "engine-remove-cancel",
             tr!(paint.language, "common.cancel"),

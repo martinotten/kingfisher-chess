@@ -72,3 +72,21 @@ pub fn discard_download(download: &DownloadedEngine) -> Result<(), EngineError> 
         Err(_) => Err(EngineError::Storage),
     }
 }
+
+/// Moves an installed engine folder to the operating system trash.
+///
+/// A missing folder is already removed.
+///
+/// # Errors
+///
+/// Returns [`EngineError::Trash`] when the system refuses to move an existing folder.
+pub fn trash_installed(folder: &Path) -> Result<(), EngineError> {
+    if std::fs::symlink_metadata(folder).is_err() {
+        return Ok(());
+    }
+    match trash::delete_all([folder]) {
+        Ok(()) => Ok(()),
+        Err(_) if std::fs::symlink_metadata(folder).is_err() => Ok(()),
+        Err(_) => Err(EngineError::Trash),
+    }
+}

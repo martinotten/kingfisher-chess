@@ -71,14 +71,14 @@ impl Workspace {
             .as_ref()
             .is_some_and(|(id, _)| Some(*id) == active);
         if !same {
-            self.active.clear();
+            self.clear_panel_analysis();
         }
         match active_kind(&self.tabs) {
             ActiveKind::Start => self.sync_start_page(cx),
             ActiveKind::Game(id) => self.ensure_game_content(id, cx),
             ActiveKind::Pending(id) => self.request_activation(id, cx),
             ActiveKind::Missing => {
-                self.active.analysis = None;
+                self.stop_current_analysis();
             }
         }
         cx.notify();

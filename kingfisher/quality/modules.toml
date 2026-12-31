@@ -227,6 +227,7 @@ users = [
     "app::review_game",
     "app::run_engine",
     "app::solve_puzzles",
+    "desktop::build_window",
     "desktop::start_analysis",
     "duckdb::create_database",
     "duckdb::explore_position",
@@ -345,10 +346,12 @@ users = [
     "app::explore_online",
     "app::install_engine",
     "app::probe_tablebase",
+    "desktop::build_window",
     "files::install_engine",
     "network::allow_network",
     "network::connect_account",
     "network::install_engine",
+    "ui::open_window",
 ]
 
 [[shared]]
@@ -359,6 +362,7 @@ users = [
     "app::install_engine",
     "app::play_engine",
     "app::review_game",
+    "desktop::build_window",
     "desktop::start_analysis",
     "engine::run_engine",
     "ui::analyse_position",
@@ -408,6 +412,7 @@ users = [
 module = "network::allow_network"
 rule = "Every request passes the permission check, limits and redirect rules."
 users = [
+    "desktop::build_window",
     "network::check_update",
     "network::connect_account",
     "network::explore_online",

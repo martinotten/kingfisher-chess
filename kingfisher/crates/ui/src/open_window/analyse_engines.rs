@@ -1,15 +1,17 @@
 //! Installed engine list, probing and restarting active analysis.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::Context;
 use kingfisher_app::analyse_position::{EngineConfig, SearchSettings};
+use kingfisher_app::arrange_tabs::TabId;
 use kingfisher_app::run_engine::{
     EngineBinary, EngineDescription, EngineError, MultiPv, OptionValue,
 };
 use kingfisher_app::run_jobs::Cancel;
 
-use super::report_problems::{job_failure_problem, prompt_problem};
+use super::report_problems::{catalogue_problem, job_failure_problem, prompt_problem};
 use super::{JobFailure, Workspace};
 use crate::translate_text::{Language, tr};
 
@@ -118,11 +120,101 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(super) fn stop_current_analysis(&mut self) {
+        if let Some(active) = self.active.analysis.take() {
+            let stopped = active.control.shutdown();
+            drop(active);
+            self.active.remember_analysis_stop(stopped);
+        }
+    }
+
+    pub(super) fn clear_panel_analysis(&mut self) {
+        if let Some(active) = self.active.clear() {
+            let stopped = active.control.shutdown();
+            drop(active);
+            self.active.remember_analysis_stop(stopped);
+        }
+    }
+
+    pub(super) fn clear_panel_for(&mut self, tab_id: TabId) {
+        if let Some(active) = self.active.clear_for(tab_id) {
+            let stopped = active.control.shutdown();
+            drop(active);
+            self.active.remember_analysis_stop(stopped);
+        }
+    }
+
     pub(super) fn restart_analysis_with_engines(&mut self, cx: &mut Context<Self>) {
-        self.active.analysis = None;
+        self.stop_current_analysis();
         if let Some(tab_id) = self.active.view_id() {
             self.start_active_analysis(tab_id, cx);
         }
+    }
+
+    pub(super) fn remove_engine(
+        &mut self,
+        id: &kingfisher_app::run_engine::EngineId,
+        cx: &mut Context<Self>,
+    ) {
+        let managed_folder = self
+            .install_flow
+            .engines()
+            .entries()
+            .iter()
+            .find(|engine| engine.id() == id)
+            .and_then(|engine| engine.managed_folder().map(Path::to_path_buf));
+        if !self.install_flow.engines_mut().remove(id) {
+            return;
+        }
+        self.persist_engines(cx);
+        self.stop_current_analysis();
+        let stopped = self.active.take_analysis_stops();
+        if let Some(tab_id) = self.active.view_id() {
+            self.start_active_analysis(tab_id, cx);
+        }
+        self.sync_install_engine(cx);
+        if let Some(folder) = managed_folder {
+            self.trash_engine_after_analysis(folder, stopped, cx);
+        }
+    }
+
+    fn trash_engine_after_analysis(
+        &mut self,
+        folder: PathBuf,
+        stopped: Option<futures_util::future::BoxFuture<'static, ()>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(stopped) = stopped else {
+            self.trash_engine_files(folder, cx);
+            return;
+        };
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            stopped.await;
+            drop(weak.update(cx, |workspace, cx| {
+                workspace.trash_engine_files(folder, cx);
+            }));
+        })
+        .detach();
+    }
+
+    fn trash_engine_files(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let downloads = Arc::clone(&self.services.engines.downloads);
+        self.spawn_job(
+            cx,
+            move || downloads.trash_engine_folder(&folder),
+            |workspace, result, cx| match result {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    let language = Language::current(cx);
+                    workspace.emit_problem(catalogue_problem(language, &error), cx);
+                }
+                Err(failure) => {
+                    let language = Language::current(cx);
+                    workspace.emit_problem(job_failure_problem(language, failure), cx);
+                }
+            },
+        );
     }
 
     fn engine_job_failed(&mut self, failure: JobFailure, cx: &mut Context<Self>) {

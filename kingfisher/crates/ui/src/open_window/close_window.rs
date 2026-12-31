@@ -46,7 +46,7 @@ impl Workspace {
     fn after_tab_closed(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
         self.saving.clear_tab(tab_id);
         self.activating.remove(&tab_id);
-        self.active.clear_for(tab_id);
+        self.clear_panel_for(tab_id);
         self.sync_tabs(cx);
         self.schedule_session(cx);
         self.refresh_active_view(cx);
@@ -162,10 +162,12 @@ impl Workspace {
 
     fn try_quit(&mut self, cx: &mut Context<Self>) -> bool {
         self.run_route(cx, |ws, cx| {
+            ws.retry_failed_saves(cx);
             if ws.saving.any_saving()
                 || !ws.saves.is_settled()
                 || !ws.install_flow.save_settled()
                 || !ws.files.save_settled()
+                || !ws.files.changes_settled()
             {
                 ws.dialogs.push_pending_close(PendingClose::Quit);
                 cx.notify();
@@ -297,7 +299,8 @@ impl Workspace {
             self.saving.any_saving()
                 || !self.saves.is_settled()
                 || !self.install_flow.save_settled()
-                || !self.files.save_settled(),
+                || !self.files.save_settled()
+                || !self.files.changes_settled(),
             self.chooser.is_some(),
         ) {
             return;

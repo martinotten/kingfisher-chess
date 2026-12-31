@@ -1,6 +1,6 @@
 //! Opening files from dialogs, drops, recent files and the command line.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::WeakEntity;
@@ -8,11 +8,8 @@ use gpui::WeakEntity;
 use gpui::{AppContext as _, Context, ExternalPaths};
 use kingfisher_app::locate_game::OpenedFile;
 use kingfisher_app::open_game::{GameFileReader, OpenGameError, filter_dropped, open_file};
-use kingfisher_app::remember_choice::StoreError;
 
-use super::report_problems::{
-    job_failure_problem, open_error_problem, prompt_problem, store_write_problem,
-};
+use super::report_problems::{job_failure_problem, open_error_problem, prompt_problem};
 use super::start_environment::PromptError;
 use super::{ChooserState, ChooserTarget, JobFailure, Workspace};
 use crate::open_game::{ChooserEvent, ChooserRow, GameChooserView};
@@ -259,44 +256,13 @@ impl Workspace {
     ) {
         let path = opened.place.path.clone();
         self.open_loaded_game(opened, cx);
-        self.record_recent(path, cx);
+        self.record_recent(&path, cx);
     }
 
-    pub(super) fn record_recent(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn record_recent(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.recent.remember(path);
         self.sync_start_page(cx);
-        self.start_recent_write(cx);
+        let recent = self.recent.recent.clone();
+        self.save_recent_in_order(recent, cx);
     }
-
-    fn start_recent_write(&mut self, cx: &mut Context<Self>) {
-        let Some((mut recent, path)) = self.recent.start_next_write() else {
-            return;
-        };
-        let choices = Arc::clone(&self.services.workspace.choices);
-        self.spawn_job(
-            cx,
-            move || recent.record(path, choices.as_ref()),
-            |workspace, result, cx| {
-                workspace.recent.finish_write();
-                match result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => report_store_error(workspace, &error, cx),
-                    Err(failure) => {
-                        let language = Language::current(cx);
-                        workspace.emit_problem(job_failure_problem(language, failure), cx);
-                    }
-                }
-                workspace.start_recent_write(cx);
-            },
-        );
-    }
-}
-
-pub(super) fn report_store_error(
-    workspace: &mut Workspace,
-    error: &StoreError,
-    cx: &mut Context<Workspace>,
-) {
-    let language = Language::current(cx);
-    workspace.emit_problem(store_write_problem(language, error), cx);
 }

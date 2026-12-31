@@ -181,6 +181,10 @@ impl DownloadEngines for LocalDownloads {
     fn discard_download(&self, download: &DownloadedEngine) -> Result<(), CatalogueError> {
         kingfisher_files::install_engine::discard_download(download)
     }
+
+    fn trash_engine_folder(&self, folder: &std::path::Path) -> Result<(), CatalogueError> {
+        kingfisher_files::install_engine::trash_installed(folder)
+    }
 }
 
 #[cfg(test)]
@@ -434,7 +438,10 @@ mod tests {
             )
             .expect("download");
         assert_eq!(downloaded.bytes, 19);
-        assert_eq!(downloaded.binary, dir.path().join("engines/vendor/engine"));
+        assert_eq!(
+            downloaded.binary,
+            dir.path().join("engines/Stock_fish_1-17.0/vendor/engine")
+        );
         assert_eq!(
             std::fs::read(&downloaded.binary).expect("binary"),
             b"chunk-one-chunk-two"
@@ -449,6 +456,10 @@ mod tests {
             .discard_download(&downloaded)
             .expect("discard installed engine");
         assert!(!downloaded.binary.exists());
+        assert!(!dir.path().join("engines/Stock_fish_1-17.0").exists());
+        downloads
+            .trash_engine_folder(&dir.path().join("engines/Stock_fish_1-17.0"))
+            .expect("missing folder is already trashed");
         let no_version =
             downloads.download_engine(&entry("Bare", ""), Arc::new(|_| {}), Cancel::new());
         assert_eq!(no_version, Err(CatalogueError::UnsafeArchive));

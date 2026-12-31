@@ -47,8 +47,6 @@ pub struct Tabs {
     next_id: u64,
     closed: Vec<ClosedTab>,
     file_orders: HashMap<std::path::PathBuf, WriteOrder>,
-    renamed: Vec<(std::path::PathBuf, std::path::PathBuf)>,
-    removed: Vec<std::path::PathBuf>,
 }
 
 impl Default for Tabs {
@@ -66,8 +64,6 @@ impl Tabs {
             next_id: 1,
             closed: Vec::new(),
             file_orders: HashMap::new(),
-            renamed: Vec::new(),
-            removed: Vec::new(),
         };
         tabs.open(TabContent::Start);
         tabs
@@ -175,8 +171,6 @@ impl Tabs {
         self.active = None;
         self.closed.clear();
         self.file_orders.clear();
-        self.renamed.clear();
-        self.removed.clear();
     }
 
     /// Activates an open tab.

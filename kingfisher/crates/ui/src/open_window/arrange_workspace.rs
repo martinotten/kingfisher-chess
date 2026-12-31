@@ -1,22 +1,25 @@
 //! Grouped per-window state: saving, active tab, dialogs and recent files.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, Shared};
 use gpui::Entity;
 use kingfisher_app::arrange_tabs::TabId;
 use kingfisher_app::open_game::{RECENT_LIMIT, RecentEntry, RecentFiles};
 use kingfisher_app::save_game::{AutoSave, AutoSaveSetting, SaveRequest};
 
-use super::PendingClose;
 use super::analyse_tab::ActiveAnalysis;
+use super::{PendingClose, SaveContinuation};
 use crate::edit_game::{EditGameView, GameSnapshot};
 
 pub(super) struct ActivePanel {
     pub(super) view: Option<(TabId, Entity<EditGameView>)>,
     pub(super) slot: Option<Rc<std::cell::RefCell<Option<GameSnapshot>>>>,
     pub(super) analysis: Option<ActiveAnalysis>,
+    closing: Vec<Shared<BoxFuture<'static, ()>>>,
 }
 
 impl ActivePanel {
@@ -25,19 +28,45 @@ impl ActivePanel {
             view: None,
             slot: None,
             analysis: None,
+            closing: Vec::new(),
         }
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(super) fn clear(&mut self) -> Option<ActiveAnalysis> {
         self.view = None;
         self.slot = None;
-        self.analysis = None;
+        self.analysis.take()
     }
 
-    pub(super) fn clear_for(&mut self, tab_id: TabId) {
+    pub(super) fn clear_for(&mut self, tab_id: TabId) -> Option<ActiveAnalysis> {
         if self.view.as_ref().is_some_and(|(id, _)| *id == tab_id) {
-            self.clear();
+            self.clear()
+        } else {
+            None
         }
+    }
+
+    pub(super) fn remember_analysis_stop(&mut self, stopped: BoxFuture<'static, ()>) {
+        self.prune_analysis_stops();
+        self.closing.push(stopped.shared());
+    }
+
+    pub(super) fn take_analysis_stops(&mut self) -> Option<BoxFuture<'static, ()>> {
+        self.prune_analysis_stops();
+        let pending = self.closing.clone();
+        if pending.is_empty() {
+            return None;
+        }
+        Some(Box::pin(async move {
+            for stopped in pending {
+                stopped.await;
+            }
+        }))
+    }
+
+    fn prune_analysis_stops(&mut self) {
+        self.closing
+            .retain(|stopped| stopped.clone().now_or_never().is_none());
     }
 
     pub(super) fn view_id(&self) -> Option<TabId> {
@@ -45,11 +74,23 @@ impl ActivePanel {
     }
 }
 
+pub(super) enum WaitingSaveKind {
+    InPlace,
+    Request(SaveRequest),
+}
+
+pub(super) struct WaitingSave {
+    pub(super) tab_id: TabId,
+    pub(super) continuation: SaveContinuation,
+    pub(super) kind: WaitingSaveKind,
+}
+
 pub(super) struct SaveState {
     pub(super) saving: HashMap<TabId, usize>,
     pub(super) auto_savers: HashMap<TabId, AutoSave>,
     pub(super) auto_save_setting: AutoSaveSetting,
     pub(super) auto_inflight: HashMap<TabId, SaveRequest>,
+    pub(super) waiting_saves: VecDeque<WaitingSave>,
 }
 
 impl SaveState {
@@ -59,15 +100,26 @@ impl SaveState {
             auto_savers: HashMap::new(),
             auto_save_setting: AutoSaveSetting::default(),
             auto_inflight: HashMap::new(),
+            waiting_saves: VecDeque::new(),
         }
     }
 
     pub(super) fn is_saving(&self, tab_id: TabId) -> bool {
-        self.saving.contains_key(&tab_id)
+        self.saving.contains_key(&tab_id) || self.waiting_saves.iter().any(|w| w.tab_id == tab_id)
     }
 
     pub(super) fn any_saving(&self) -> bool {
-        !self.saving.is_empty()
+        !self.saving.is_empty() || !self.waiting_saves.is_empty()
+    }
+
+    pub(super) fn queue_waiting(&mut self, save: WaitingSave) {
+        self.waiting_saves
+            .retain(|other| other.tab_id != save.tab_id);
+        self.waiting_saves.push_back(save);
+    }
+
+    pub(super) fn take_waiting_saves(&mut self) -> Vec<WaitingSave> {
+        self.waiting_saves.drain(..).collect()
     }
 
     pub(super) fn begin_saving(&mut self, tab_id: TabId) {
@@ -86,6 +138,7 @@ impl SaveState {
     pub(super) fn clear_tab(&mut self, tab_id: TabId) {
         self.auto_savers.remove(&tab_id);
         self.auto_inflight.remove(&tab_id);
+        self.waiting_saves.retain(|save| save.tab_id != tab_id);
     }
 
     pub(super) fn set_auto_enabled(&mut self, enabled: bool) {
@@ -165,8 +218,6 @@ impl Dialogs {
 pub(super) struct RecentState {
     pub(super) recent: RecentFiles,
     pub(super) entries: Vec<RecentEntry>,
-    pending_writes: VecDeque<PathBuf>,
-    writing: bool,
 }
 
 impl RecentState {
@@ -174,37 +225,20 @@ impl RecentState {
         Self {
             recent: RecentFiles::default(),
             entries: Vec::new(),
-            pending_writes: VecDeque::new(),
-            writing: false,
         }
     }
 
-    pub(super) fn remember(&mut self, path: PathBuf) {
-        self.recent.remember(path.clone());
+    pub(super) fn remember(&mut self, path: &Path) {
+        self.recent.remember(path.to_path_buf());
         self.entries.retain(|entry| entry.path != path);
         self.entries.insert(
             0,
             RecentEntry {
-                path: path.clone(),
+                path: path.to_path_buf(),
                 available: true,
             },
         );
         self.entries.truncate(RECENT_LIMIT);
-        self.pending_writes.push_back(path);
-    }
-
-    pub(super) fn start_next_write(&mut self) -> Option<(RecentFiles, PathBuf)> {
-        if self.writing {
-            return None;
-        }
-        let path = self.pending_writes.front()?.clone();
-        self.writing = true;
-        Some((self.recent.clone(), path))
-    }
-
-    pub(super) fn finish_write(&mut self) {
-        self.writing = false;
-        self.pending_writes.pop_front();
     }
 
     pub(super) fn restore(&mut self, recent: RecentFiles, entries: Vec<RecentEntry>) {
@@ -307,8 +341,8 @@ mod tests {
         let mut recent = RecentState::new();
         let first = PathBuf::from("/games/first.pgn");
         let second = PathBuf::from("/games/second.pgn");
-        recent.remember(first.clone());
-        recent.remember(second.clone());
+        recent.remember(&first);
+        recent.remember(&second);
         assert_eq!(
             recent
                 .entries
@@ -318,15 +352,8 @@ mod tests {
             vec![&second, &first]
         );
         assert!(recent.entries[0].available);
-        let (snapshot, path) = recent.start_next_write().expect("first write");
-        assert_eq!(path, first);
-        assert!(snapshot.paths().contains(&second));
-        assert!(recent.start_next_write().is_none());
-        recent.finish_write();
-        let (_, path) = recent.start_next_write().expect("second write");
-        assert_eq!(path, second);
-        recent.finish_write();
-        assert!(recent.start_next_write().is_none());
+        let snapshot = recent.recent.clone();
+        assert_eq!(snapshot.paths(), &[second, first]);
         let mut fresh = RecentState::new();
         fresh.restore(snapshot, Vec::new());
         assert_eq!(fresh.entries.len(), 0);

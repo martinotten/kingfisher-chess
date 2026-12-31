@@ -316,6 +316,7 @@ pub(super) fn catalogue_problem(language: Language, error: &CatalogueError) -> P
             "engines.error.missing_binary",
             "path" => path.clone()
         ),
+        CatalogueError::Trash => tr!(language, "engines.error.trash").to_owned(),
         CatalogueError::Interrupted => tr!(language, "engines.error.interrupted").to_owned(),
     };
     Problem::new(message, tr!(language, "engines.error.action"))
@@ -464,6 +465,7 @@ mod tests {
             Error::ArchiveTooLarge,
             Error::AlreadyInstalled(std::path::PathBuf::from("/engines/x")),
             Error::MissingEngineBinary("x".to_owned()),
+            Error::Trash,
             Error::Interrupted,
         ];
         for error in &cases {

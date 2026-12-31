@@ -71,7 +71,7 @@ fn sidebar_content(page: Page, title: &str, key: &str, theme: Theme) -> gpui::Di
         .child(
             div()
                 .whitespace_nowrap()
-                .text_size(px(9.0))
+                .text_size(px(theme.text.xs))
                 .text_color(theme.palette.muted_text)
                 .child(key.to_owned()),
         )
@@ -96,7 +96,7 @@ impl Workspace {
         }
         if self.pages.page() == Page::Board {
             self.finish_active_comment(cx);
-            self.active.analysis = None;
+            self.stop_current_analysis();
             if let Some((_, view)) = self.active.view.clone() {
                 view.update(cx, |view, cx| view.clear_analysis(cx));
             }

@@ -821,6 +821,65 @@ fn chosen_root_round_trips_and_invalid_values_fall_back() {
     assert!(replaced);
 }
 #[test]
+fn file_changes_wait_for_running_saves_below_the_changed_path() {
+    let mut files = FilesSession::new(
+        state_shelf(),
+        PathBuf::from("/games"),
+        PathBuf::from("/games"),
+    );
+    files.begin_save(Path::new("/games/books/a.pgn"));
+    let rename = FileChange::Rename {
+        root: PathBuf::from("/games"),
+        path: EntryPath::from_path(PathBuf::from("books")).expect("path"),
+        name: "library".to_owned(),
+        folder: true,
+    };
+    files.queue_change(rename.clone());
+    assert!(files.start_change().is_none());
+    assert!(files.save_blocked(Path::new("/games/books/a.pgn")));
+    assert!(!files.save_blocked(Path::new("/games/other.pgn")));
+    files.finish_save_path(Path::new("/games/books/a.pgn"));
+    assert_eq!(files.start_change(), Some(rename.clone()));
+    assert!(files.save_blocked(Path::new("/games/books/a.pgn")));
+    files.finish_change();
+    assert!(files.changes_settled());
+    assert!(!files.save_blocked(Path::new("/games/books/a.pgn")));
+
+    files.begin_save(Path::new("/games/elsewhere/a.pgn"));
+    files.queue_change(rename.clone());
+    assert_eq!(files.start_change(), Some(rename));
+    files.finish_change();
+    files.finish_save_path(Path::new("/games/elsewhere/a.pgn"));
+}
+
+#[test]
+fn saves_wait_for_queued_and_running_file_or_folder_changes_only_below_the_source() {
+    let mut files = FilesSession::new(
+        state_shelf(),
+        PathBuf::from("/games"),
+        PathBuf::from("/games"),
+    );
+    let rename = FileChange::Rename {
+        root: PathBuf::from("/games"),
+        path: EntryPath::from_path(PathBuf::from("books/a.pgn")).expect("path"),
+        name: "b".to_owned(),
+        folder: false,
+    };
+    files.queue_change(rename.clone());
+    assert!(files.save_blocked(Path::new("/games/books/a.pgn")));
+    assert!(!files.save_blocked(Path::new("/games/books/other.pgn")));
+    assert_eq!(files.start_change(), Some(rename));
+    assert!(files.save_blocked(Path::new("/games/books/a.pgn")));
+    files.finish_change();
+    files.queue_change(FileChange::Remove {
+        root: PathBuf::from("/games"),
+        path: EntryPath::from_path(PathBuf::from("books")).expect("path"),
+    });
+    assert!(files.save_blocked(Path::new("/games/books/sidecar/a.pgn")));
+    assert!(!files.save_blocked(Path::new("/games/books2/a.pgn")));
+}
+
+#[test]
 fn file_changes_run_one_at_a_time_in_request_order() {
     let mut files = FilesSession::new(
         state_shelf(),
@@ -871,16 +930,14 @@ fn root_save_retries_only_a_newer_failed_value() {
         .expect("ok")
         .expect("root");
     assert!(files.request_root_save().is_none());
-    let retried = files
-        .finish_save(false, first.value())
-        .expect("newer failed value retried");
-    assert_eq!(retried.value(), &PathBuf::from("/new"));
-    assert!(files.finish_save(false, retried.value()).is_none());
+    let next = files.save_finished(false);
+    assert!(matches!(next, Next::Write(write) if write.value() == &PathBuf::from("/new")));
+    assert!(matches!(files.save_finished(false), Next::Failed(root) if root == Path::new("/new")));
     let again = files.retry_save().expect("kept failed value retried again");
     assert_eq!(again.value(), &PathBuf::from("/new"));
-    assert!(files.finish_save(true, again.value()).is_none());
+    assert!(matches!(files.save_finished(true), Next::Done));
     assert!(files.save_settled());
-    let first = files.request_root_save().expect("first again");
+    files.request_root_save().expect("first again");
     let job = files.begin_folder();
     files
         .finish_folder::<()>(job, Ok(Ok((PathBuf::from("/third"), state_shelf()))))
@@ -888,9 +945,12 @@ fn root_save_retries_only_a_newer_failed_value() {
         .expect("ok")
         .expect("root");
     assert!(files.request_root_save().is_none());
-    let next = files
-        .finish_save(true, first.value())
-        .expect("waiting value written next");
-    assert_eq!(next.value(), &PathBuf::from("/third"));
+    let next = files.save_finished(false);
+    assert!(matches!(next, Next::Write(write) if write.value() == &PathBuf::from("/third")));
+    assert!(
+        matches!(files.save_finished(false), Next::Failed(root) if root == Path::new("/third"))
+    );
+    let retry = files.retry_save().expect("kept third root");
+    assert_eq!(retry.value(), &PathBuf::from("/third"));
     assert!(matches!(files.save_finished(true), Next::Done));
 }

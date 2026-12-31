@@ -835,40 +835,79 @@ fn removing_a_file_or_folder_marks_matching_open_and_closed_tabs_missing() {
 }
 
 #[test]
-fn late_saves_after_rename_follow_the_new_path_and_removed_paths_are_ignored() {
+fn renamed_and_removed_paths_do_not_pass_their_write_order_to_a_new_file() {
     let mut fixture = fixture();
-    let id = fixture.tabs.open_new(file_game("books/a.pgn", 0));
-    fixture.tabs.rename_path(
-        std::path::Path::new("books"),
-        std::path::Path::new("library"),
-    );
-    let saved = SavedUpdate {
+    let old = fixture.tabs.open_new(file_game("books/a.pgn", 0));
+    let order = SavedUpdate {
         revision: Revision::from(0),
         place: file_place("books/a.pgn", 0),
-        order: WriteOrder::new(1),
+        order: WriteOrder::new(5),
     };
-    fixture.tabs.apply_saved(id, &saved);
-    let game = fixture.tabs.tab(id).unwrap().content().as_game().unwrap();
-    let path = match game.origin() {
-        GameOrigin::File(place) => place.path.clone(),
-        _ => panic!("file origin"),
-    };
-    assert_eq!(path, PathBuf::from("library/a.pgn"));
-    assert!(!game.is_unsaved());
-    fixture.tabs.remove_path(std::path::Path::new("library"));
-    let later = SavedUpdate {
-        revision: Revision::from(2),
+    fixture.tabs.apply_saved(old, &order);
+    fixture.tabs.rename_path(
+        std::path::Path::new("books/a.pgn"),
+        std::path::Path::new("library/b.pgn"),
+    );
+    assert!(
+        !fixture
+            .tabs
+            .file_orders
+            .contains_key(std::path::Path::new("books/a.pgn"))
+    );
+    assert_eq!(
+        fixture
+            .tabs
+            .file_orders
+            .get(std::path::Path::new("library/b.pgn")),
+        Some(&WriteOrder::new(5))
+    );
+    let fresh = fixture.tabs.open_new(file_game("books/a.pgn", 0));
+    let stale_high_order = SavedUpdate {
+        revision: Revision::from(0),
         place: file_place("books/a.pgn", 0),
         order: WriteOrder::new(2),
     };
-    fixture.tabs.apply_saved(id, &later);
-    let game = fixture.tabs.tab(id).unwrap().content().as_game().unwrap();
-    assert!(matches!(
-        game.file_issue(),
-        Some(crate::locate_game::TabIssue::FileMissing { .. })
-    ));
+    fixture.tabs.apply_saved(fresh, &stale_high_order);
+    assert_eq!(
+        fixture
+            .tabs
+            .file_orders
+            .get(std::path::Path::new("books/a.pgn")),
+        Some(&WriteOrder::new(2))
+    );
     assert!(
-        matches!(game.origin(), GameOrigin::File(place) if place.path == std::path::Path::new("library/a.pgn"))
+        fixture
+            .tabs
+            .tab(fresh)
+            .unwrap()
+            .content()
+            .as_game()
+            .unwrap()
+            .saved_order()
+            == Some(WriteOrder::new(2))
+    );
+    fixture
+        .tabs
+        .remove_path(std::path::Path::new("books/a.pgn"));
+    assert!(
+        !fixture
+            .tabs
+            .file_orders
+            .contains_key(std::path::Path::new("books/a.pgn"))
+    );
+    let recreated = fixture.tabs.open_new(file_game("books/a.pgn", 0));
+    let later = SavedUpdate {
+        revision: Revision::from(0),
+        place: file_place("books/a.pgn", 0),
+        order: WriteOrder::new(3),
+    };
+    fixture.tabs.apply_saved(recreated, &later);
+    assert_eq!(
+        fixture
+            .tabs
+            .file_orders
+            .get(std::path::Path::new("books/a.pgn")),
+        Some(&WriteOrder::new(3))
     );
 }
 

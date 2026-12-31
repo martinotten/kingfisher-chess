@@ -1,21 +1,74 @@
 //! Ordered writes of remembered settings and the values they carry.
 
+use std::sync::Arc;
+
 use gpui::Context;
 use kingfisher_app::allow_network::save_enabled;
-use kingfisher_app::remember_choice::{Next, SaveInOrder, StoreError, Write};
-use kingfisher_app::remember_window::{WindowPlacement, save as save_window_placement};
+use kingfisher_app::install_engine::InstalledEngines;
+use kingfisher_app::open_game::RecentFiles;
+use kingfisher_app::remember_choice::{ChoiceStore, Next, SaveInOrder, StoreError, Write};
+use kingfisher_app::remember_window::{
+    WindowPlacement, save as save_window_placement, save_sidebar_visible,
+};
 use kingfisher_app::save_game::AutoSaveSetting;
 
 use super::report_problems::{job_failure_problem, store_write_problem};
 use super::{JobFailure, Workspace};
 use crate::translate_text::Language;
 
+trait StoredChoice: Clone + Send + 'static {
+    fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError>;
+}
+
+#[derive(Clone)]
+struct NetworkAllowed(bool);
+
+impl StoredChoice for NetworkAllowed {
+    fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        save_enabled(store, self.0)
+    }
+}
+
+#[derive(Clone)]
+struct SavedAutoSave(AutoSaveSetting);
+
+impl StoredChoice for SavedAutoSave {
+    fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        self.0.save(store)
+    }
+}
+
+#[derive(Clone)]
+struct SavedPlacement(WindowPlacement);
+
+impl StoredChoice for SavedPlacement {
+    fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        save_window_placement(store, self.0)
+    }
+}
+
+#[derive(Clone)]
+struct SidebarShown(bool);
+
+impl StoredChoice for SidebarShown {
+    fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        save_sidebar_visible(store, self.0)
+    }
+}
+
+impl StoredChoice for RecentFiles {
+    fn persist(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
+        self.save(store)
+    }
+}
+
 /// One ordered writer per stored value owned by the window shell.
 pub(super) struct OrderedSaves {
-    permission: SaveInOrder<bool>,
-    auto_save: SaveInOrder<AutoSaveSetting>,
-    placement: SaveInOrder<WindowPlacement>,
-    sidebar: SaveInOrder<bool>,
+    permission: SaveInOrder<NetworkAllowed>,
+    auto_save: SaveInOrder<SavedAutoSave>,
+    placement: SaveInOrder<SavedPlacement>,
+    sidebar: SaveInOrder<SidebarShown>,
+    recent: SaveInOrder<RecentFiles>,
 }
 
 impl OrderedSaves {
@@ -25,6 +78,7 @@ impl OrderedSaves {
             auto_save: SaveInOrder::new(),
             placement: SaveInOrder::new(),
             sidebar: SaveInOrder::new(),
+            recent: SaveInOrder::new(),
         }
     }
 
@@ -33,29 +87,14 @@ impl OrderedSaves {
             && self.auto_save.is_settled()
             && self.placement.is_settled()
             && self.sidebar.is_settled()
-    }
-
-    fn permission(&mut self) -> &mut SaveInOrder<bool> {
-        &mut self.permission
-    }
-
-    fn auto_save(&mut self) -> &mut SaveInOrder<AutoSaveSetting> {
-        &mut self.auto_save
-    }
-
-    fn placement(&mut self) -> &mut SaveInOrder<WindowPlacement> {
-        &mut self.placement
-    }
-
-    fn sidebar(&mut self) -> &mut SaveInOrder<bool> {
-        &mut self.sidebar
+            && self.recent.is_settled()
     }
 }
 
 impl Workspace {
     pub(super) fn save_permission_in_order(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if let Some(write) = self.saves.permission.save(enabled) {
-            self.start_permission_write(write, cx);
+        if let Some(write) = self.saves.permission.save(NetworkAllowed(enabled)) {
+            self.start_setting_write(|saves| &mut saves.permission, write, cx);
         }
     }
 
@@ -64,8 +103,8 @@ impl Workspace {
         setting: AutoSaveSetting,
         cx: &mut Context<Self>,
     ) {
-        if let Some(write) = self.saves.auto_save.save(setting) {
-            self.start_auto_save_write(write, cx);
+        if let Some(write) = self.saves.auto_save.save(SavedAutoSave(setting)) {
+            self.start_setting_write(|saves| &mut saves.auto_save, write, cx);
         }
     }
 
@@ -74,47 +113,87 @@ impl Workspace {
         placement: WindowPlacement,
         cx: &mut Context<Self>,
     ) {
-        if let Some(write) = self.saves.placement.save(placement) {
-            self.start_placement_write(write, cx);
+        if let Some(write) = self.saves.placement.save(SavedPlacement(placement)) {
+            self.start_setting_write(|saves| &mut saves.placement, write, cx);
         }
     }
 
     pub(super) fn save_sidebar_in_order(&mut self, visible: bool, cx: &mut Context<Self>) {
-        if let Some(write) = self.saves.sidebar.save(visible) {
-            self.start_sidebar_write(write, cx);
+        if let Some(write) = self.saves.sidebar.save(SidebarShown(visible)) {
+            self.start_setting_write(|saves| &mut saves.sidebar, write, cx);
+        }
+    }
+
+    pub(super) fn save_recent_in_order(&mut self, recent: RecentFiles, cx: &mut Context<Self>) {
+        if let Some(write) = self.saves.recent.save(recent) {
+            self.start_setting_write(|saves| &mut saves.recent, write, cx);
+        }
+    }
+
+    fn start_setting_write<T: StoredChoice>(
+        &mut self,
+        slot: fn(&mut OrderedSaves) -> &mut SaveInOrder<T>,
+        write: Write<T>,
+        cx: &mut Context<Self>,
+    ) {
+        let value = write.into_value();
+        let choices = self.choices();
+        self.spawn_job(
+            cx,
+            move || value.persist(choices.as_ref()),
+            move |workspace, result, cx| {
+                let succeeded = workspace.report_save_result(result, cx);
+                if let Next::Write(write) = slot(&mut workspace.saves).finished(succeeded) {
+                    workspace.start_setting_write(slot, write, cx);
+                }
+                workspace.drain_pending_closes(cx);
+            },
+        );
+    }
+
+    /// Retries failed stored values once when the window is closing.
+    pub(super) fn retry_failed_saves(&mut self, cx: &mut Context<Self>) {
+        if let Some(write) = self.saves.permission.retry_for_close() {
+            self.start_setting_write(|saves| &mut saves.permission, write, cx);
+        }
+        if let Some(write) = self.saves.auto_save.retry_for_close() {
+            self.start_setting_write(|saves| &mut saves.auto_save, write, cx);
+        }
+        if let Some(write) = self.saves.placement.retry_for_close() {
+            self.start_setting_write(|saves| &mut saves.placement, write, cx);
+        }
+        if let Some(write) = self.saves.sidebar.retry_for_close() {
+            self.start_setting_write(|saves| &mut saves.sidebar, write, cx);
+        }
+        if let Some(write) = self.saves.recent.retry_for_close() {
+            self.start_setting_write(|saves| &mut saves.recent, write, cx);
+        }
+        if let Some(write) = self.install_flow.retry_save_for_close() {
+            self.start_engine_write(write, cx);
+        }
+        if let Some(write) = self.files.retry_save_for_close() {
+            self.start_root_write(write, cx);
         }
     }
 
     pub(super) fn start_engine_write(
         &mut self,
-        write: kingfisher_app::remember_choice::Write<
-            kingfisher_app::install_engine::InstalledEngines,
-        >,
+        write: Write<InstalledEngines>,
         cx: &mut Context<Self>,
     ) {
-        let (attempted, value) = split_attempted(write);
+        let value = write.into_value();
         let choices = self.choices();
         self.spawn_job(
             cx,
             move || value.save(choices.as_ref()),
             move |workspace, result, cx| {
-                workspace.finish_engine_write(result, &attempted, cx);
+                let succeeded = workspace.report_save_result(result, cx);
+                if let Next::Write(write) = workspace.install_flow.save_finished(succeeded) {
+                    workspace.start_engine_write(write, cx);
+                }
+                workspace.drain_pending_closes(cx);
             },
         );
-    }
-
-    fn finish_engine_write(
-        &mut self,
-        result: Result<Result<(), StoreError>, JobFailure>,
-        attempted: &kingfisher_app::install_engine::InstalledEngines,
-        cx: &mut Context<Self>,
-    ) {
-        let succeeded = self.report_save_result(result, cx);
-        let next = self.install_flow.finish_save(succeeded, attempted);
-        if let Some(write) = next {
-            self.start_engine_write(write, cx);
-        }
-        self.drain_pending_closes(cx);
     }
 
     fn report_save_result(
@@ -137,129 +216,8 @@ impl Workspace {
         }
     }
 
-    fn start_permission_write(&mut self, write: Write<bool>, cx: &mut Context<Self>) {
-        let (attempted, value) = split_attempted(write);
-        let choices = self.choices();
-        self.spawn_job(
-            cx,
-            move || save_enabled(choices.as_ref(), value),
-            move |workspace, result, cx| {
-                workspace.finish_permission_write(result, attempted, cx);
-            },
-        );
-    }
-
-    fn start_auto_save_write(&mut self, write: Write<AutoSaveSetting>, cx: &mut Context<Self>) {
-        let (attempted, value) = split_attempted(write);
-        let choices = self.choices();
-        self.spawn_job(
-            cx,
-            move || value.save(choices.as_ref()),
-            move |workspace, result, cx| {
-                workspace.finish_auto_save_write(result, attempted, cx);
-            },
-        );
-    }
-
-    fn start_placement_write(&mut self, write: Write<WindowPlacement>, cx: &mut Context<Self>) {
-        let (attempted, value) = split_attempted(write);
-        let choices = self.choices();
-        self.spawn_job(
-            cx,
-            move || save_window_placement(choices.as_ref(), value),
-            move |workspace, result, cx| {
-                workspace.finish_placement_write(result, attempted, cx);
-            },
-        );
-    }
-
-    fn start_sidebar_write(&mut self, write: Write<bool>, cx: &mut Context<Self>) {
-        let (attempted, value) = split_attempted(write);
-        let choices = self.choices();
-        self.spawn_job(
-            cx,
-            move || kingfisher_app::remember_window::save_sidebar_visible(choices.as_ref(), value),
-            move |workspace, result, cx| {
-                workspace.finish_sidebar_write(result, attempted, cx);
-            },
-        );
-    }
-
-    fn finish_permission_write(
-        &mut self,
-        result: Result<Result<(), StoreError>, JobFailure>,
-        attempted: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let succeeded = self.report_save_result(result, cx);
-        let next = finish_slot(self.saves.permission(), succeeded, &attempted);
-        if let Some(write) = next {
-            self.start_permission_write(write, cx);
-        }
-        self.drain_pending_closes(cx);
-    }
-
-    fn finish_auto_save_write(
-        &mut self,
-        result: Result<Result<(), StoreError>, JobFailure>,
-        attempted: AutoSaveSetting,
-        cx: &mut Context<Self>,
-    ) {
-        let succeeded = self.report_save_result(result, cx);
-        let next = finish_slot(self.saves.auto_save(), succeeded, &attempted);
-        if let Some(write) = next {
-            self.start_auto_save_write(write, cx);
-        }
-        self.drain_pending_closes(cx);
-    }
-
-    fn finish_placement_write(
-        &mut self,
-        result: Result<Result<(), StoreError>, JobFailure>,
-        attempted: WindowPlacement,
-        cx: &mut Context<Self>,
-    ) {
-        let succeeded = self.report_save_result(result, cx);
-        let next = finish_slot(self.saves.placement(), succeeded, &attempted);
-        if let Some(write) = next {
-            self.start_placement_write(write, cx);
-        }
-        self.drain_pending_closes(cx);
-    }
-
-    fn finish_sidebar_write(
-        &mut self,
-        result: Result<Result<(), StoreError>, JobFailure>,
-        attempted: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let succeeded = self.report_save_result(result, cx);
-        let next = finish_slot(self.saves.sidebar(), succeeded, &attempted);
-        if let Some(write) = next {
-            self.start_sidebar_write(write, cx);
-        }
-        self.drain_pending_closes(cx);
-    }
-
-    fn choices(&self) -> std::sync::Arc<dyn kingfisher_app::remember_choice::ChoiceStore> {
-        std::sync::Arc::clone(&self.services.workspace.choices)
-    }
-}
-
-fn split_attempted<T: Clone>(write: Write<T>) -> (T, T) {
-    let value = write.into_value();
-    (value.clone(), value)
-}
-
-fn finish_slot<T: Clone + PartialEq>(
-    slot: &mut SaveInOrder<T>,
-    succeeded: bool,
-    attempted: &T,
-) -> Option<Write<T>> {
-    match slot.finished(succeeded) {
-        Next::Write(write) => Some(write),
-        Next::Failed(kept) if &kept != attempted => slot.retry(),
-        Next::Done | Next::Failed(_) => None,
+    fn choices(&self) -> Arc<dyn ChoiceStore> {
+        Arc::clone(&self.services.workspace.choices)
     }
 }
 
@@ -268,17 +226,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ordered_save_completion_retries_newer_failed_values_only() {
+    fn ordered_save_completion_hands_a_newer_waiting_value_straight_to_the_writer() {
         let mut slot: SaveInOrder<u8> = SaveInOrder::new();
-        let first = slot.save(1).expect("first");
+        assert!(slot.save(1).is_some());
         assert!(slot.save(2).is_none());
-        let retried = finish_slot(&mut slot, false, first.value()).expect("retry newer");
+        assert!(matches!(slot.finished(false), Next::Write(write) if write.value() == &2));
+        assert!(slot.finished(false).eq(&Next::Failed(2)));
+        let retried = slot.retry().expect("failed value is kept");
         assert_eq!(retried.value(), &2);
-        assert!(finish_slot(&mut slot, false, retried.value()).is_none());
-        assert_eq!(slot.retry().expect("kept retry").value(), &2);
-        assert!(finish_slot(&mut slot, true, &2).is_none());
+        assert!(slot.finished(true).eq(&Next::Done));
         assert!(slot.is_settled());
-        assert!(slot.save(3).is_some());
-        assert!(finish_slot(&mut slot, true, &3).is_none());
     }
 }

@@ -1,6 +1,6 @@
 //! Files page flow state: current folder, ordered list jobs and folder choice.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -31,6 +31,11 @@ pub enum FileChange {
 }
 
 impl FileChange {
+    /// Absolute path of the file or folder being changed.
+    pub fn source(&self) -> PathBuf {
+        self.root().join(self.path().as_path())
+    }
+
     /// Root folder the change applies to.
     pub fn root(&self) -> &Path {
         match self {
@@ -58,7 +63,8 @@ pub struct FilesSession {
     folder_job: Option<u64>,
     save: SaveInOrder<PathBuf>,
     changes: VecDeque<FileChange>,
-    change_running: bool,
+    running_change: Option<FileChange>,
+    active_saves: HashMap<PathBuf, usize>,
 }
 
 impl FilesSession {
@@ -73,7 +79,8 @@ impl FilesSession {
             folder_job: None,
             save: SaveInOrder::new(),
             changes: VecDeque::new(),
-            change_running: false,
+            running_change: None,
+            active_saves: HashMap::new(),
         }
     }
 
@@ -181,13 +188,9 @@ impl FilesSession {
         self.save.retry()
     }
 
-    /// Ends one write, retrying when the newest requested root differs from the failed one.
-    pub fn finish_save(&mut self, succeeded: bool, attempted: &Path) -> Option<Write<PathBuf>> {
-        match self.save.finished(succeeded) {
-            Next::Write(write) => Some(write),
-            Next::Failed(kept) if kept.as_path() != attempted => self.save.retry(),
-            Next::Done | Next::Failed(_) => None,
-        }
+    /// Retries a failed root write once during closing.
+    pub fn retry_save_for_close(&mut self) -> Option<Write<PathBuf>> {
+        self.save.retry_for_close()
     }
 
     /// Whether no root write is running or waiting.
@@ -205,23 +208,58 @@ impl FilesSession {
         self.changes.front()
     }
 
-    /// Removes the next queued change when no file change is running.
+    /// Removes the next queued change when no save below it and no other change runs.
     pub fn start_change(&mut self) -> Option<FileChange> {
-        if self.change_running {
+        if self.running_change.is_some() {
+            return None;
+        }
+        let change = self.changes.front()?;
+        let source = change.source();
+        if self
+            .active_saves
+            .keys()
+            .any(|path| path.starts_with(&source))
+        {
             return None;
         }
         let change = self.changes.pop_front()?;
-        self.change_running = true;
+        self.running_change = Some(change.clone());
         Some(change)
     }
 
-    /// Ends the running change so a queued one can start.
+    /// Ends the running change so queued changes and waiting saves can continue.
     pub fn finish_change(&mut self) {
-        self.change_running = false;
+        self.running_change = None;
     }
 
     /// Whether a rename or remove job is currently running.
     pub fn change_running(&self) -> bool {
-        self.change_running
+        self.running_change.is_some()
+    }
+
+    /// Whether every change job has ended and none waits.
+    pub fn changes_settled(&self) -> bool {
+        self.running_change.is_none() && self.changes.is_empty()
+    }
+
+    /// Marks that a save job writes `path` until [`Self::finish_save_path`] is called.
+    pub fn begin_save(&mut self, path: &Path) {
+        *self.active_saves.entry(path.to_path_buf()).or_insert(0) += 1;
+    }
+
+    /// Releases one active save job for `path`.
+    pub fn finish_save_path(&mut self, path: &Path) {
+        if let Some(count) = self.active_saves.get_mut(path) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.active_saves.remove(path);
+            }
+        }
+    }
+
+    /// Whether a running or queued change waits for or modifies `path`.
+    pub fn save_blocked(&self, path: &Path) -> bool {
+        let covered = |change: &FileChange| path.starts_with(change.source());
+        self.running_change.as_ref().is_some_and(covered) || self.changes.iter().any(covered)
     }
 }

@@ -17,70 +17,47 @@ use read_archive::{ArchiveKind, ArchiveSource, set_executable, validate_entry_pa
 /// Validated destination of an installed engine below the engines root.
 pub(super) struct EngineLayout {
     pub(super) root: PathBuf,
+    pub(super) entry: EngineEntry,
     pub(super) parts: Vec<String>,
 }
 
 impl EngineLayout {
-    fn new(root: &Path, parts: Vec<String>) -> Self {
+    fn new(root: &Path, entry: &EngineEntry, parts: Vec<String>) -> Self {
         Self {
             root: root.to_path_buf(),
+            entry: entry.clone(),
             parts,
         }
+    }
+
+    fn nested(&self) -> bool {
+        self.parts.len() > 1
     }
 
     fn top(&self) -> Option<&str> {
         self.parts.first().map(String::as_str)
     }
 
-    fn rest(&self) -> &[String] {
-        self.parts.get(1..).unwrap_or_default()
+    /// Relative binary path inside an installed archive folder.
+    fn archive_binary(&self) -> PathBuf {
+        let rest = if self.nested() {
+            self.parts.get(1..).unwrap_or_default()
+        } else {
+            &self.parts[..]
+        };
+        PathBuf::from_iter(rest)
     }
 
-    fn joined(&self) -> PathBuf {
-        let mut target = self.root.clone();
-        for part in &self.parts {
-            target.push(part);
-        }
-        target
-    }
-}
-
-struct StagedArchive<'a> {
-    entry: &'a EngineEntry,
-    layout: &'a EngineLayout,
-    staging: &'a Path,
-    top_target: Option<PathBuf>,
-}
-
-impl StagedArchive<'_> {
-    fn finish(self) -> Result<PathBuf, EngineError> {
-        let (top, rest) = self
-            .layout
-            .parts
-            .split_first()
-            .ok_or(EngineError::Storage)?;
-        if rest.is_empty() {
-            let staged = self.staging.join(top);
-            verify_binary(&staged, &self.entry.path)?;
-            set_executable(&staged)?;
-            let target = self.layout.root.join(top);
-            ensure_fresh_target(&target)?;
-            fs::rename(&staged, &target).map_err(|_| EngineError::Storage)?;
-            return Ok(target);
-        }
-        let relative = PathBuf::from_iter(rest);
-        let staged = self.staging.join(&relative);
-        verify_binary(&staged, &self.entry.path)?;
-        set_executable(&staged)?;
-        let target_dir = self.top_target.ok_or(EngineError::Storage)?;
-        ensure_fresh_target(&target_dir)?;
-        fs::rename(self.staging, &target_dir).map_err(|_| EngineError::Storage)?;
-        Ok(target_dir.join(relative))
+    /// Relative binary path inside a plain install folder.
+    fn plain_binary(&self) -> PathBuf {
+        PathBuf::from_iter(&self.parts)
     }
 }
 
 /// Installs a downloaded engine archive or binary and returns its executable path.
 ///
+/// Every install gets its own folder below `engines_root` named after the
+/// catalogue engine and version, with a numeric suffix when that name is taken.
 /// The archive is always removed, and any partial staging folder is deleted.
 ///
 /// # Errors
@@ -99,30 +76,75 @@ pub fn install_archive(
     let parts = validate_entry_path(&entry.path)?;
     fs::create_dir_all(engines_root).map_err(|_| EngineError::Storage)?;
     let source = ArchiveSource::new(archive, entry);
-    let layout = EngineLayout::new(engines_root, parts);
+    let layout = EngineLayout::new(engines_root, entry, parts);
     if source.kind() == ArchiveKind::Plain {
         return install_plain(&source, &layout, &mut budget, &mut guard);
-    }
-    let nested = !layout.rest().is_empty();
-    let top_target = nested
-        .then(|| layout.top().map(|top| layout.root.join(top)))
-        .flatten();
-    if let Some(target) = top_target.as_deref() {
-        ensure_fresh_target(target)?;
     }
     let staging = unique_temp(&layout.root, "engine-extract");
     fs::create_dir(&staging).map_err(|_| EngineError::Storage)?;
     guard.staging = Some(staging.clone());
-    let strip_top = nested.then(|| layout.top()).flatten();
+    let strip_top = layout.nested().then(|| layout.top()).flatten();
     source.unpack(&staging, strip_top, &mut budget)?;
     budget.check_cancel()?;
-    StagedArchive {
-        entry,
-        layout: &layout,
-        staging: &staging,
-        top_target,
+    let relative = layout.archive_binary();
+    let staged_binary = staging.join(&relative);
+    verify_binary(&staged_binary, &entry.path)?;
+    set_executable(&staged_binary)?;
+    finish_install(&layout, &staging, &relative, &mut guard)
+}
+
+fn finish_install(
+    layout: &EngineLayout,
+    staging: &Path,
+    relative: &Path,
+    guard: &mut InstallGuard,
+) -> Result<PathBuf, EngineError> {
+    let folder = choose_install_folder(&layout.root, &install_folder_name(&layout.entry))?;
+    ensure_fresh_target(&folder)?;
+    fs::rename(staging, &folder).map_err(|_| EngineError::Storage)?;
+    guard.staging = None;
+    Ok(folder.join(relative))
+}
+
+fn install_folder_name(entry: &EngineEntry) -> String {
+    let name: String = entry
+        .name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let version: String = entry
+        .version
+        .chars()
+        .filter(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
+        })
+        .collect();
+    if version.is_empty() {
+        name
+    } else {
+        format!("{name}-{version}")
     }
-    .finish()
+}
+
+fn choose_install_folder(root: &Path, base: &str) -> Result<PathBuf, EngineError> {
+    for attempt in 1..10_000 {
+        let name = if attempt == 1 {
+            base.to_owned()
+        } else {
+            format!("{base}-{attempt}")
+        };
+        let candidate = root.join(name);
+        if fs::symlink_metadata(&candidate).is_err() {
+            return Ok(candidate);
+        }
+    }
+    Err(EngineError::Storage)
 }
 
 fn verify_binary(path: &Path, entry_path: &str) -> Result<(), EngineError> {
@@ -136,17 +158,17 @@ fn verify_binary(path: &Path, entry_path: &str) -> Result<(), EngineError> {
 
 /// Where a successfully installed engine lives and what to remove with it.
 pub fn installed_cleanup(
-    entry: &EngineEntry,
+    _entry: &EngineEntry,
     binary: &Path,
     engines_root: &Path,
 ) -> (PathBuf, bool) {
-    let parts = validate_entry_path(&entry.path).ok();
-    let archive = ArchiveSource::kind_for_url(&entry.download_url) != ArchiveKind::Plain;
-    match parts.as_deref().and_then(|parts| {
-        let (top, rest) = parts.split_first()?;
-        (!rest.is_empty()).then_some(top)
-    }) {
-        Some(top) if archive => (engines_root.join(top), true),
-        _ => (binary.to_path_buf(), false),
+    if let Ok(relative) = binary.strip_prefix(engines_root)
+        && let Some(first) = relative.components().next()
+    {
+        let folder = engines_root.join(first.as_os_str());
+        if folder != binary {
+            return (folder, true);
+        }
     }
+    (binary.to_path_buf(), false)
 }

@@ -440,6 +440,7 @@ fn error_messages_describe_engine_failures() {
             GOOD_HASH,
         ),
         (EngineError::Storage, "written"),
+        (EngineError::Trash, "trash"),
     ];
     for (error, needle) in cases {
         assert!(error.to_string().contains(needle), "{error}");
@@ -748,6 +749,13 @@ fn installed_engines_store_describe_configure_rename_reset_and_validation() {
     let raw = r#"[{"id":"engine-x","name":"X","binary":{"path":"/x","arguments":[]},"options":[{"Spin":{"name":"Hash","default":1,"min":1,"max":8}}],"values":[{"Spin":{"name":"Hash","value":9}}]}]"#;
     store.write(INSTALLED_ENGINES_KEY, raw).expect("seed");
     assert!(InstalledEngines::load(&store).1);
+    let legacy = r#"[{"id":"engine-x","name":"X","binary":{"path":"/x","arguments":[]},"options":[],"values":[]}]"#;
+    store
+        .write(INSTALLED_ENGINES_KEY, legacy)
+        .expect("seed legacy");
+    let (loaded, replaced) = InstalledEngines::load(&store);
+    assert!(!replaced);
+    assert_eq!(loaded.entries()[0].managed_folder(), None);
     let duplicate = r#"[{"id":"engine-x","name":"X","binary":{"path":"/x","arguments":[]},"options":[{"Button":{"name":"A"}},{"Button":{"name":"A"}}],"values":[]}]"#;
     store.write(INSTALLED_ENGINES_KEY, duplicate).expect("seed");
     assert!(InstalledEngines::load(&store).1);

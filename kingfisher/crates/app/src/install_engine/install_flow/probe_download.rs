@@ -128,10 +128,13 @@ impl InstallEngineFlow {
         description: &crate::run_engine::EngineDescription,
     ) -> Option<ProbeResult> {
         let downloaded = downloaded?;
-        let added = self.engines.add_described(
-            crate::run_engine::EngineBinary::new(&downloaded.binary),
-            description,
-        );
+        let binary = crate::run_engine::EngineBinary::new(&downloaded.binary);
+        let added = if downloaded.cleanup_is_dir() {
+            self.engines
+                .add_managed(binary, description, downloaded.cleanup_path().to_path_buf())
+        } else {
+            self.engines.add_described(binary, description)
+        };
         match added {
             Ok(engine) => {
                 self.report = Some(DownloadReport {

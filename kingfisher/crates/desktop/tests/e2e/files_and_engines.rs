@@ -138,7 +138,7 @@ async fn a_catalogue_engine_archive_is_installed_analysed_and_listed_after_resta
     program.click("engine-catalogue-load");
     program.wait_for("engine-catalogue-entry-0");
     program.click("engine-download-0");
-    let binary = profile.path().join("engines/journey-engine/engine");
+    let binary = profile.path().join("engines/Archive_Engine-1/engine");
     let id = stable_engine_id(&binary).as_str().to_owned();
     program.wait_for(&format!("engine-row-{id}"));
     let archive = profile
@@ -149,7 +149,7 @@ async fn a_catalogue_engine_archive_is_installed_analysed_and_listed_after_resta
     });
     program.wait_until("the engine list is stored", |_| {
         std::fs::read_to_string(profile.path().join("choices.json"))
-            .map(|text| text.contains("journey-engine"))
+            .map(|text| text.contains("Archive_Engine-1"))
             .unwrap_or(false)
     });
     let leftovers: Vec<_> = std::fs::read_dir(profile.path().join("engines"))
@@ -163,6 +163,7 @@ async fn a_catalogue_engine_archive_is_installed_analysed_and_listed_after_resta
     program.wait_for("edit-game-view");
     program.click(&format!("analysis-switch-{id}"));
     program.wait_for(&format!("analysis-line-{id}-0"));
+    remove_and_reinstall_catalogue_engine(&mut program, profile.path(), &binary, &id);
     program.ask_to_quit();
     program.wait_for_end();
 
@@ -172,6 +173,28 @@ async fn a_catalogue_engine_archive_is_installed_analysed_and_listed_after_resta
     program.wait_for(&format!("engine-row-{id}"));
     program.ask_to_quit();
     program.wait_for_end();
+}
+
+fn remove_and_reinstall_catalogue_engine(
+    program: &mut Program<'_>,
+    profile: &std::path::Path,
+    binary: &std::path::Path,
+    id: &str,
+) {
+    program.click("sidebar-engines");
+    program.wait_for("engines-page");
+    program.wait_for(&format!("engine-row-{id}"));
+    program.click("engine-remove");
+    program.wait_for("engines-dialog");
+    program.click("engine-remove-confirm");
+    let folder = profile.join("engines/Archive_Engine-1");
+    program.wait_until("the engine folder moved to the trash", |_| !folder.exists());
+    program.wait_for("engines-empty");
+    program.click("engine-catalogue-load");
+    program.wait_for("engine-catalogue-entry-0");
+    program.click("engine-download-0");
+    program.wait_until("the reinstalled engine", |_| binary.is_file());
+    program.wait_for(&format!("engine-row-{id}"));
 }
 
 struct LocalEngineSource {

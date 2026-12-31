@@ -312,18 +312,47 @@ fn stale_download_and_probe_results_are_dropped_after_cancel_and_restart() {
 #[test]
 fn finished_engine_saves_retry_only_when_a_newer_value_was_waiting() {
     let mut flow = InstallEngineFlow::new(InstalledEngines::default());
-    let first = flow.request_save().expect("first");
+    flow.request_save().expect("first");
     flow.engines_mut()
         .add(EngineBinary::new("/engines/a"), "A")
         .expect("add");
     assert!(flow.request_save().is_none());
-    let retried = flow
-        .finish_save(false, first.value())
-        .expect("newer value retried");
-    assert_eq!(retried.value().entries().len(), 1);
-    assert!(flow.finish_save(false, retried.value()).is_none());
+    let next = flow.save_finished(false);
+    assert!(matches!(next, Next::Write(write) if write.value().entries().len() == 1));
+    assert!(
+        matches!(flow.save_finished(false), Next::Failed(engines) if engines.entries().len() == 1)
+    );
     let kept = flow.retry_save().expect("kept value retried");
     assert_eq!(kept.value().entries().len(), 1);
-    assert!(flow.finish_save(true, kept.value()).is_none());
+    assert!(matches!(flow.save_finished(true), Next::Done));
     assert!(flow.save_settled());
+}
+
+#[test]
+fn catalogue_installs_store_their_managed_folder_and_user_choices_do_not() {
+    let mut flow = loaded_flow(vec![entry("Engine", "top/engine")]);
+    let job = flow.start_download(true, 0).expect("start");
+    let folder = PathBuf::from("/engines/Engine-1");
+    let binary = folder.join("engine");
+    flow.finish_download(
+        job.id,
+        Ok(DownloadedEngine::with_cleanup(
+            binary.clone(),
+            5,
+            folder.clone(),
+            true,
+        )),
+    );
+    let outcome = flow
+        .finish_probe(job.id, Ok(description("Managed")))
+        .expect("probe");
+    let managed = outcome.result.expect("installed");
+    assert_eq!(managed.managed_folder(), Some(folder.as_path()));
+    flow.engines_mut()
+        .add(EngineBinary::new("/chosen/engine"), "Chosen")
+        .expect("user engine");
+    assert_eq!(flow.engines().entries()[1].managed_folder(), None);
+    assert!(flow.engines_mut().remove(managed.id()));
+    assert_eq!(flow.engines().entries().len(), 1);
+    assert_eq!(flow.engines().entries()[0].managed_folder(), None);
 }

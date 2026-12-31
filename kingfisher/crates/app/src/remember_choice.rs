@@ -150,6 +150,7 @@ pub struct SaveInOrder<T> {
     in_flight: Option<T>,
     waiting: Option<T>,
     failed: Option<T>,
+    close_retried: bool,
 }
 
 impl<T: Clone> SaveInOrder<T> {
@@ -159,6 +160,7 @@ impl<T: Clone> SaveInOrder<T> {
             in_flight: None,
             waiting: None,
             failed: None,
+            close_retried: false,
         }
     }
 
@@ -172,6 +174,7 @@ impl<T: Clone> SaveInOrder<T> {
             return None;
         }
         self.failed = None;
+        self.close_retried = false;
         self.in_flight = Some(value.clone());
         Some(Write { value })
     }
@@ -186,27 +189,38 @@ impl<T: Clone> SaveInOrder<T> {
         Some(Write { value })
     }
 
+    /// Retries a failed value once while the window is closing.
+    ///
+    /// A later failure of this retry waits for a new save request instead of
+    /// repeating the close attempt.
+    pub fn retry_for_close(&mut self) -> Option<Write<T>> {
+        if self.close_retried || self.failed.is_none() {
+            return None;
+        }
+        let write = self.retry()?;
+        self.close_retried = true;
+        Some(write)
+    }
+
     /// Ends the running write and selects what to do next.
     ///
     /// On success the newest waiting value is returned for writing, or [`Next::Done`].
-    /// On failure the newest requested value is kept and returned as [`Next::Failed`];
-    /// a waiting value is never lost and supersedes the failed older one.
+    /// On failure a waiting newer value is returned for writing; only when nothing newer
+    /// waits is the failed value kept and returned as [`Next::Failed`].
     pub fn finished(&mut self, succeeded: bool) -> Next<T> {
         let Some(active) = self.in_flight.take() else {
             return Next::Done;
         };
-        if succeeded {
-            return match self.waiting.take() {
-                Some(next) => {
-                    self.in_flight = Some(next.clone());
-                    Next::Write(Write { value: next })
-                }
-                None => Next::Done,
-            };
+        if let Some(next) = self.waiting.take() {
+            self.in_flight = Some(next.clone());
+            self.failed = None;
+            return Next::Write(Write { value: next });
         }
-        let kept = self.waiting.take().unwrap_or(active);
-        self.failed = Some(kept.clone());
-        Next::Failed(kept)
+        if succeeded {
+            return Next::Done;
+        }
+        self.failed = Some(active.clone());
+        Next::Failed(active)
     }
 
     /// Whether no write is running and no newer value waits.
@@ -437,12 +451,31 @@ mod tests {
         let mut saves = SaveInOrder::new();
         assert!(saves.save("A".to_owned()).is_some());
         assert!(saves.save("B".to_owned()).is_none());
-        assert_eq!(saves.finished(false), Next::Failed("B".to_owned()));
-        assert!(saves.is_settled());
-        let retried = saves.retry().expect("retry newest");
-        assert_eq!(retried.value(), "B");
+        assert_eq!(
+            saves.finished(false),
+            Next::Write(Write {
+                value: "B".to_owned()
+            })
+        );
+        assert!(!saves.is_settled());
         assert_eq!(saves.finished(true), Next::Done);
+        assert!(saves.is_settled());
         assert!(saves.retry().is_none());
+    }
+
+    #[test]
+    fn close_retries_a_failed_value_only_once_until_a_new_save_arrives() {
+        let mut saves = SaveInOrder::new();
+        assert!(saves.save(1).is_some());
+        assert_eq!(saves.finished(false), Next::Failed(1));
+        let retried = saves.retry_for_close().expect("first close retry");
+        assert_eq!(retried.value(), &1);
+        assert_eq!(saves.finished(false), Next::Failed(1));
+        assert!(saves.retry_for_close().is_none());
+        assert!(saves.save(2).is_some());
+        assert_eq!(saves.finished(false), Next::Failed(2));
+        let retried = saves.retry_for_close().expect("new failure retries again");
+        assert_eq!(retried.value(), &2);
     }
 
     #[test]

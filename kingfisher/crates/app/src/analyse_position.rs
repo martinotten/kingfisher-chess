@@ -14,6 +14,7 @@ mod store_results;
 mod tests;
 
 use crate::run_engine::EngineId;
+use futures_util::future::BoxFuture;
 use std::sync::Arc;
 
 use tokio::runtime::Handle;
@@ -120,6 +121,13 @@ impl Analysis {
         self.send(Command::SetPermission(allowed));
     }
 
+    /// Stops every engine process and resolves when all have exited.
+    pub fn shutdown(&self) -> BoxFuture<'static, ()> {
+        self.shared.mark_closed();
+        let shared = Arc::clone(&self.shared);
+        Box::pin(wait_for_actors(shared))
+    }
+
     fn require_engine(&self, id: &EngineId) -> Result<(), AnalyseError> {
         let decision = self.shared.lock_decision();
         if decision.engine(id).is_some() {
@@ -138,6 +146,15 @@ impl Drop for Analysis {
     fn drop(&mut self) {
         self.shared.mark_closed();
         drop(self.commands.send(DriverCommand::Shutdown));
+    }
+}
+
+async fn wait_for_actors(shared: Arc<run_driver::Shared>) {
+    let mut finished = shared.subscribe_actors();
+    while *finished.borrow_and_update() != 0 {
+        if finished.changed().await.is_err() {
+            break;
+        }
     }
 }
 

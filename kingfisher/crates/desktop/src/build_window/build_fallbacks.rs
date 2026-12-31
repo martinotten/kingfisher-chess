@@ -86,6 +86,10 @@ impl DownloadEngines for UnavailableDownloads {
     fn discard_download(&self, _download: &DownloadedEngine) -> Result<(), EngineError> {
         Err(EngineError::Storage)
     }
+
+    fn trash_engine_folder(&self, _folder: &Path) -> Result<(), EngineError> {
+        Err(EngineError::Trash)
+    }
 }
 
 #[cfg(test)]
@@ -169,6 +173,10 @@ mod tests {
         assert_eq!(
             downloads.discard_download(&DownloadedEngine::new(std::path::PathBuf::from("/x"), 0)),
             Err(EngineError::Storage)
+        );
+        assert_eq!(
+            downloads.trash_engine_folder(std::path::Path::new("/x")),
+            Err(EngineError::Trash)
         );
     }
 }

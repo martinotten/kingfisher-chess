@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Task, WeakEntity};
+use kingfisher_app::browse_files::FilesSession;
 use kingfisher_app::remember_window::WindowPlacement;
 use kingfisher_app::restore_session::WriteSession;
 
@@ -68,7 +69,7 @@ impl Workspace {
         let launch_paths = services.workspace.launch.paths.clone();
         let launch_errors = launch_error_texts(&services);
         let startup_problems = services.workspace.startup_problems.clone();
-        let files = kingfisher_app::browse_files::FilesSession::new(
+        let files = FilesSession::new(
             Arc::clone(&services.files.shelf),
             services.files.root.clone(),
             services.files.root.clone(),

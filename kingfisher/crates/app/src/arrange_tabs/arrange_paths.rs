@@ -7,9 +7,6 @@ impl Tabs {
     /// the new place and save point, all other open and closed tabs of the
     /// same path only get the new file stamp so their game keeps its place.
     pub fn apply_saved(&mut self, tab_id: TabId, saved: &crate::locate_game::SavedUpdate) {
-        let Some(saved) = self.resolve_saved(saved) else {
-            return;
-        };
         let newest = self
             .file_orders
             .get(&saved.place.path)
@@ -20,37 +17,16 @@ impl Tabs {
         }
         for tab in &mut self.tabs {
             if tab.id == tab_id {
-                tab.content.apply_saved(&saved, true);
+                tab.content.apply_saved(saved, true);
             } else if newest {
-                tab.content.apply_saved(&saved, false);
+                tab.content.apply_saved(saved, false);
             }
         }
         if newest {
             for closed in &mut self.closed {
-                closed.content.apply_saved(&saved, false);
+                closed.content.apply_saved(saved, false);
             }
         }
-    }
-
-    fn resolve_saved(
-        &self,
-        saved: &crate::locate_game::SavedUpdate,
-    ) -> Option<crate::locate_game::SavedUpdate> {
-        let mut path = saved.place.path.clone();
-        for (from, to) in &self.renamed {
-            if let Some(remapped) = crate::locate_game::remap_path(&path, from, to) {
-                path = remapped;
-            }
-        }
-        if self.removed.iter().any(|removed| path.starts_with(removed)) {
-            return None;
-        }
-        if path == saved.place.path {
-            return Some(saved.clone());
-        }
-        let mut resolved = saved.clone();
-        resolved.place.path = path;
-        Some(resolved)
     }
 
     /// Rewrites every open, closed and ordered file path after a file or folder rename.
@@ -69,7 +45,6 @@ impl Tabs {
                 *slot = order;
             }
         }
-        self.renamed.push((from.to_path_buf(), to.to_path_buf()));
     }
 
     /// Marks every open and closed tab whose file lies below `removed` as missing.
@@ -80,6 +55,11 @@ impl Tabs {
         for closed in &mut self.closed {
             closed.content.mark_missing(removed);
         }
-        self.removed.push(removed.to_path_buf());
+        let orders = std::mem::take(&mut self.file_orders);
+        for (path, order) in orders {
+            if !path.starts_with(removed) {
+                self.file_orders.insert(path, order);
+            }
+        }
     }
 }

@@ -48,6 +48,9 @@ pub enum EngineError {
     /// The archive did not contain the catalogue's engine binary.
     #[error("the engine binary {0} is missing from the archive")]
     MissingEngineBinary(String),
+    /// Installed engine files could not be moved to the trash.
+    #[error("the engine files could not be moved to the trash")]
+    Trash,
     /// The background job ended without a result.
     #[error("the background engine task failed")]
     Interrupted,

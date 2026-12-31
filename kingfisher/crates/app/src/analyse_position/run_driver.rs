@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::run_engine::{EngineBinary, EngineError, EngineLauncher};
@@ -42,6 +43,7 @@ struct ActorHandle {
 struct ActorRegistry {
     closed: bool,
     next_actor: u64,
+    live_actors: usize,
     actors: BTreeMap<EngineId, ActorHandle>,
 }
 
@@ -49,6 +51,7 @@ pub(super) struct Shared {
     decision: Mutex<Decision>,
     pub(super) changes: Notifier,
     actors: Mutex<ActorRegistry>,
+    actors_done: watch::Sender<usize>,
 }
 
 impl Shared {
@@ -59,8 +62,10 @@ impl Shared {
             actors: Mutex::new(ActorRegistry {
                 closed: false,
                 next_actor: 0,
+                live_actors: 0,
                 actors: BTreeMap::new(),
             }),
+            actors_done: watch::channel(0).0,
         }
     }
 
@@ -97,6 +102,17 @@ impl Shared {
         // Drop the handles after releasing the actor map lock so cancelling
         // their job slots never runs while the map is locked.
         drop(actors);
+    }
+
+    pub(super) fn subscribe_actors(&self) -> watch::Receiver<usize> {
+        self.actors_done.subscribe()
+    }
+
+    fn actor_finished(&self) {
+        let mut registry = self.lock_actors();
+        registry.live_actors = registry.live_actors.saturating_sub(1);
+        let live = registry.live_actors;
+        self.actors_done.send_replace(live);
     }
 
     fn remove_actor(&self, id: &EngineId) {
@@ -298,6 +314,11 @@ fn create_actor(
         return;
     }
     registry.next_actor = registry.next_actor.wrapping_add(1);
+    registry.live_actors = registry.live_actors.saturating_add(1);
+    context
+        .shared
+        .actors_done
+        .send_replace(registry.live_actors);
     let actor_id = ActorId(registry.next_actor);
     let control = Arc::new(ActorControl::new());
     control.set_desired(command.token);
@@ -305,6 +326,7 @@ fn create_actor(
     let mut slot = JobSlot::new();
     let launcher = Arc::clone(&context.launcher);
     let actor_control = Arc::clone(&control);
+    let shared = Arc::clone(&context.shared);
     let updates = slot.start(&context.runtime, move |cancel, reporter| {
         let job = EngineJob {
             binary,
@@ -314,7 +336,10 @@ fn create_actor(
             commands: receiver,
             control: actor_control,
         };
-        run_engine_job(job)
+        async move {
+            run_engine_job(job).await;
+            shared.actor_finished();
+        }
     });
     registry.actors.insert(
         engine.clone(),

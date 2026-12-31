@@ -56,6 +56,8 @@ pub struct InstalledEngine {
     options: Vec<EngineOption>,
     #[serde(default)]
     values: Vec<OptionValue>,
+    #[serde(default)]
+    managed_folder: Option<std::path::PathBuf>,
 }
 
 impl InstalledEngine {
@@ -72,6 +74,13 @@ impl InstalledEngine {
     /// Binary and arguments started for this engine.
     pub fn binary(&self) -> &EngineBinary {
         &self.binary
+    }
+
+    /// Folder Kingfisher installed for this engine, moved to the trash on removal.
+    ///
+    /// Engines chosen from a file have no managed folder and only leave the list.
+    pub fn managed_folder(&self) -> Option<&Path> {
+        self.managed_folder.as_deref()
     }
 
     /// Whether the binary path is missing according to `is_file`.
@@ -149,6 +158,25 @@ impl InstalledEngines {
         binary: EngineBinary,
         description: &EngineDescription,
     ) -> Result<InstalledEngine, InstalledEngineError> {
+        self.add_with_folder(binary, description, None)
+    }
+
+    /// Adds an engine unpacked into a Kingfisher-managed install folder.
+    pub(crate) fn add_managed(
+        &mut self,
+        binary: EngineBinary,
+        description: &EngineDescription,
+        folder: std::path::PathBuf,
+    ) -> Result<InstalledEngine, InstalledEngineError> {
+        self.add_with_folder(binary, description, Some(folder))
+    }
+
+    fn add_with_folder(
+        &mut self,
+        binary: EngineBinary,
+        description: &EngineDescription,
+        managed_folder: Option<std::path::PathBuf>,
+    ) -> Result<InstalledEngine, InstalledEngineError> {
         if binary.path.as_os_str().is_empty() {
             return Err(InstalledEngineError::EmptyPath);
         }
@@ -165,6 +193,7 @@ impl InstalledEngines {
             binary,
             options: description.options.clone(),
             values: Vec::new(),
+            managed_folder,
         };
         self.entries.push(entry.clone());
         Ok(entry)
@@ -255,6 +284,13 @@ pub async fn press_option(
 }
 
 fn engine_is_valid(engine: &InstalledEngine) -> bool {
+    if engine
+        .managed_folder
+        .as_ref()
+        .is_some_and(|folder| folder.as_os_str().is_empty())
+    {
+        return false;
+    }
     let option_names: Vec<&str> = engine.options.iter().map(EngineOption::name).collect();
     let unique_options = option_names.iter().enumerate().all(|(index, name)| {
         !name.is_empty()

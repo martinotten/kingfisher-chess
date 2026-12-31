@@ -128,11 +128,7 @@ impl Workspace {
         match event {
             InstallEngineEvent::AddFromFile => self.prompt_install_engine(cx),
             InstallEngineEvent::Refresh => self.sync_install_engine(cx),
-            InstallEngineEvent::Remove(id) => {
-                if self.install_flow.engines_mut().remove(&id) {
-                    self.engines_changed(cx);
-                }
-            }
+            InstallEngineEvent::Remove(id) => self.remove_engine(&id, cx),
             InstallEngineEvent::Rename { id, name } => {
                 let result = self.install_flow.engines_mut().rename(&id, &name);
                 self.apply_engine_change(result, cx);

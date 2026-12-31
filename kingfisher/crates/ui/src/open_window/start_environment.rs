@@ -105,6 +105,8 @@ pub trait AnalysisControl {
     fn set_engine_enabled(&self, engine: &EngineId, enabled: bool) -> Result<(), AnalyseError>;
     /// Resolves when the visible state changes.
     fn changed(&self) -> BoxFuture<'_, ()>;
+    /// Stops every engine process and resolves when all have exited.
+    fn shutdown(&self) -> BoxFuture<'static, ()>;
 }
 
 impl AnalysisControl for Analysis {
@@ -126,6 +128,10 @@ impl AnalysisControl for Analysis {
 
     fn changed(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move { Analysis::changed(self).await })
+    }
+
+    fn shutdown(&self) -> BoxFuture<'static, ()> {
+        Analysis::shutdown(self)
     }
 }
 
@@ -188,6 +194,9 @@ pub trait DownloadEngines: Send + Sync {
 
     /// Removes an installed engine after a failed probe or a discarded download.
     fn discard_download(&self, download: &DownloadedEngine) -> Result<(), CatalogueError>;
+
+    /// Moves a Kingfisher-installed engine folder to the system trash.
+    fn trash_engine_folder(&self, folder: &Path) -> Result<(), CatalogueError>;
 }
 
 /// Opens another root folder for the Files page.
