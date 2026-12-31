@@ -185,12 +185,10 @@ fn parse_player(
     else {
         return (SidePlayer::Person, PlayerSetting::Human);
     };
-    match (binary, engines) {
-        (None, _) => errors.push(SetupError::new(field, SetupProblem::EmptyEnginePath)),
-        (Some(binary), Some(list)) if !list.iter().any(|choice| &choice.binary == binary) => {
-            errors.push(SetupError::new(field, SetupProblem::EngineNotInstalled));
-        }
-        _ => {}
+    if let (Some(binary), Some(list)) = (binary, engines)
+        && !list.iter().any(|choice| &choice.binary == binary)
+    {
+        errors.push(SetupError::new(field, SetupProblem::EngineNotInstalled));
     }
     let binary = binary
         .clone()

@@ -350,6 +350,22 @@ fn a11y(visual: &mut VisualTestContext) -> String {
         .expect("a11y tree")
 }
 
+fn aria_selected(visual: &mut VisualTestContext, id: &str) -> Option<bool> {
+    let tree = a11y(visual);
+    let value: serde_json::Value = serde_json::from_str(&tree).ok()?;
+    let nodes = value.get("nodes")?.as_object()?;
+    for node in nodes.values() {
+        let element = node
+            .get("element_id")
+            .and_then(|item| item.as_str())
+            .unwrap_or("");
+        if element.contains(&format!("\"{id}\"")) {
+            return node.get("aria")?.get("selected")?.as_bool();
+        }
+    }
+    None
+}
+
 fn assert_contains(tree: &str, expected: &[&str]) {
     for text in expected {
         assert!(tree.contains(text), "missing {text} in {tree}");

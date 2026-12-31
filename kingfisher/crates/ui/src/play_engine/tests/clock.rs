@@ -163,3 +163,37 @@ async fn clock_tick_keeps_400_ply_notation_and_is_fast(cx: &mut TestAppContext) 
     visual_advance(fixture.visual, Duration::from_millis(100));
     assert_eq!(tick_count(&tab), 21);
 }
+
+#[gpui::test]
+async fn clock_tick_that_ends_the_game_installs_the_finished_snapshot(cx: &mut TestAppContext) {
+    let tab = Rc::new(RefCell::new(TabState::new(Some(running_game()))));
+    {
+        let mut state = tab.borrow_mut();
+        state.tick = Some(Box::new(|snapshot| {
+            if let PlayScreen::Game(game) = &mut snapshot.screen {
+                game.state = GameState::Over(GameResult::BlackWins(WinReason::Timeout));
+                game.next_clock_change = None;
+                game.resign_side = None;
+            }
+        }));
+    }
+    let fixture = open_existing(cx, Rc::clone(&tab), OpenOptions::default());
+    fixture.visual.update(|_, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.clock_due(PlaySessionId::new(1), cx);
+        });
+    });
+    draw(fixture.visual);
+    fixture.view.read_with(fixture.visual, |view, cx| {
+        let state = view.board_state.as_ref().expect("board state");
+        assert!(state.read_only);
+        assert!(
+            view.white_clock
+                .read(cx)
+                .face()
+                .is_some_and(|face| face.text == "00:12.3")
+        );
+    });
+    let tree = a11y(fixture.visual);
+    assert_contains(&tree, &["Black wins", "Timeout"]);
+}

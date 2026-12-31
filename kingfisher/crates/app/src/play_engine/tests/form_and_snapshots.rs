@@ -541,6 +541,7 @@ async fn snapshot_of_person_against_engine_uses_person_bottom_and_premove() {
     );
     assert_eq!(snap.bottom, Color::Black);
     assert!(snap.premove_allowed);
+    assert!(!snap.can_offer_draw);
     assert_eq!(snap.resign_side, Some(Color::Black));
     let white = snap.white_clock.unwrap();
     assert_eq!(white.remaining, Millis(58_500));
@@ -593,6 +594,7 @@ async fn snapshot_of_two_engines_is_white_bottom_and_rejects_premoves() {
     assert_eq!(snap.bottom, Color::White);
     assert!(!snap.premove_allowed);
     assert_eq!(snap.resign_side, Some(Color::White));
+    assert!(!snap.can_offer_draw);
     game.close().await;
 }
 
@@ -824,6 +826,7 @@ async fn snapshot_of_prepared_game_is_still_in_setup() {
     assert_eq!(snap.state, GameState::SettingUp);
     assert_eq!(snap.next_clock_change, None);
     assert_eq!(snap.resign_side, None);
+    assert!(!snap.can_offer_draw);
     assert!(!snap.can_take_back);
     assert!(!snap.white_clock.unwrap().active);
     assert!(snap.moves.is_empty());
@@ -895,4 +898,151 @@ fn setup_form_fills_custom_and_stem_engine_names_and_rejects_zero_move_time() {
         form.problems_with(&choices)[0].problem,
         SetupProblem::ZeroStrength
     );
+}
+
+#[test]
+fn form_edits_keep_custom_strength_and_clock_choices() {
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/engine")),
+    });
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::Depth,
+    ));
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "12".into()));
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::Nodes,
+    ));
+    let PlayerForm::Engine { strength, .. } = &form.first.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::Nodes);
+    assert_eq!(strength.value, "12");
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::TimeControl,
+    ));
+    let PlayerForm::Engine { strength, .. } = &form.first.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::TimeControl);
+    assert_eq!(strength.value, "12");
+
+    form.apply(SetupEdit::SetClockPreset {
+        side: SideSlot::First,
+        preset: Some(ClockPreset::TenFive),
+    });
+    form.apply(SetupEdit::SetClockMode(SideSlot::First, ClockMode::Timed));
+    assert_eq!(
+        form.first.clock,
+        ClockForm::Timed {
+            initial_minutes: "10".into(),
+            increment_seconds: "5".into()
+        }
+    );
+    let PlayerForm::Engine { strength, .. } = &form.first.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::TimeControl);
+    assert_eq!(strength.value, "12");
+
+    form.apply(SetupEdit::SetClockPreset {
+        side: SideSlot::First,
+        preset: None,
+    });
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::MoveTime,
+    ));
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "5".into()));
+    let PlayerForm::Engine { strength, .. } = &form.first.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::MoveTime);
+    assert_eq!(strength.value, "5");
+    form.apply(SetupEdit::SetClockMode(
+        SideSlot::First,
+        ClockMode::Unlimited,
+    ));
+    let PlayerForm::Engine { strength, .. } = &form.first.player else {
+        panic!("engine expected");
+    };
+    assert_eq!(strength.kind, StrengthKind::MoveTime);
+    assert_eq!(strength.value, "5");
+}
+
+#[tokio::test]
+async fn snapshot_offer_draw_and_resign_follow_the_person_side() {
+    let mut game = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
+    let start = game.snapshot(Timestamp(0), false);
+    assert!(start.white_clock.as_ref().is_some_and(|clock| clock.active));
+    assert!(!start.black_clock.as_ref().is_some_and(|clock| clock.active));
+    game.offer_draw(Color::White, Timestamp(0)).unwrap();
+    assert!(!game.snapshot(Timestamp(0), false).can_offer_draw);
+    game.close().await;
+
+    let engine = FakeEngine::new();
+    let (_tx, rx) = tokio::sync::oneshot::channel();
+    engine.push_search(FakeSearch::Wait(rx));
+    let setup = game_setup(
+        human_side("Alice", timed(60_000, 0)),
+        engine_side("Stockfish", Strength::Depth(5), timed(60_000, 0)),
+    );
+    let mut game = TestGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    play(&mut game, "e2e4", Timestamp(100));
+    engine.wait_searches(1).await;
+    let snap = game.snapshot(Timestamp(500), false);
+    assert!(matches!(
+        snap.state,
+        GameState::EngineThinking {
+            side: Color::Black,
+            paused: None
+        }
+    ));
+    assert_eq!(snap.resign_side, Some(Color::White));
+    assert!(!snap.can_offer_draw);
+    game.close().await;
+
+    let engine = FakeEngine::new();
+    let (_tx, rx) = tokio::sync::oneshot::channel();
+    engine.push_search(FakeSearch::Wait(rx));
+    let setup = game_setup(
+        engine_side("Stockfish", Strength::Depth(5), timed(60_000, 0)),
+        human_side("Alice", timed(60_000, 0)),
+    );
+    let game = TestGame::start(
+        setup,
+        engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
+        Timestamp(0),
+    )
+    .await
+    .unwrap();
+    engine.wait_searches(1).await;
+    let snap = game.snapshot(Timestamp(500), false);
+    assert_eq!(snap.resign_side, Some(Color::Black));
+    assert!(!snap.can_offer_draw);
+    assert_eq!(snap.bottom, Color::Black);
+    game.close().await;
+}
+
+#[tokio::test]
+async fn snapshot_abort_question_needs_two_plies_and_active_state() {
+    let mut game = hvh_game(hvh_setup(timed(60_000, 0)), Timestamp(0)).await;
+    assert!(!game.snapshot(Timestamp(0), false).abort_asks);
+    play(&mut game, "e2e4", Timestamp(0));
+    assert!(!game.snapshot(Timestamp(0), false).abort_asks);
+    play(&mut game, "e7e5", Timestamp(0));
+    assert!(game.snapshot(Timestamp(0), false).abort_asks);
+    game.resign(Color::White, Timestamp(0)).unwrap();
+    assert!(!game.snapshot(Timestamp(0), false).abort_asks);
+    game.close().await;
 }

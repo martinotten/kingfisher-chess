@@ -193,3 +193,265 @@ fn error_translation_covers_play_errors_failures_and_results() {
         Some(&paused_game())
     ));
 }
+
+fn assert_play_problem(error: &PlayError, message: &str, action: &str) {
+    let problem = play_error_problem(Language::English, error);
+    assert_eq!(problem.message, message);
+    assert_eq!(problem.action, action);
+}
+
+#[test]
+fn book_failure_messages_are_exact() {
+    use kingfisher_app::play_engine::{BookError, BookFault, EngineFailure, PlayError};
+    let path = std::path::PathBuf::from("book.bin");
+    let faults = [
+        (
+            BookFault::Missing(path.clone()),
+            "The opening book is missing: book.bin",
+        ),
+        (
+            BookFault::Empty(path.clone()),
+            "The opening book is empty: book.bin",
+        ),
+        (
+            BookFault::Broken {
+                path: path.clone(),
+                entry: 2,
+            },
+            "The opening book book.bin has a broken entry at 2.",
+        ),
+        (
+            BookFault::IllegalMove {
+                path: path.clone(),
+                entry: 3,
+            },
+            "The opening book book.bin has an illegal move at entry 3.",
+        ),
+        (
+            BookFault::Unreadable(path.clone()),
+            "The opening book book.bin cannot be read.",
+        ),
+    ];
+    for (fault, expected) in &faults {
+        assert_eq!(
+            engine_failure_text(Language::English, &EngineFailure::Book(fault.clone())),
+            *expected
+        );
+        assert_eq!(
+            setup_failure_text(Language::English, &StartFailureReason::Book(fault.clone())),
+            *expected
+        );
+    }
+    let unreadable = "The opening book book.bin cannot be read.";
+    let book_errors = [
+        (BookError::NotFound(path.clone()), faults[0].1),
+        (BookError::Empty(path.clone()), faults[1].1),
+        (
+            BookError::BrokenEntry {
+                path: path.clone(),
+                entry: 1,
+                problem: kingfisher_app::play_engine::BookEntryProblem::InvalidGame,
+            },
+            "The opening book book.bin has a broken entry at 1.",
+        ),
+        (
+            BookError::IllegalMove {
+                path: path.clone(),
+                entry: 2,
+            },
+            "The opening book book.bin has an illegal move at entry 2.",
+        ),
+        (BookError::IsDirectory(path.clone()), unreadable),
+        (BookError::NotAFile(path.clone()), unreadable),
+        (BookError::PermissionDenied(path.clone()), unreadable),
+        (
+            BookError::Io {
+                path: path.clone(),
+                source: std::io::Error::other("x"),
+            },
+            unreadable,
+        ),
+        (BookError::NotUtf8(path.clone()), unreadable),
+        (BookError::UnsupportedFormat(path.clone()), unreadable),
+        (
+            BookError::PolyglotSize {
+                path: path.clone(),
+                size: 17,
+            },
+            unreadable,
+        ),
+        (BookError::NotPolyglot(path.clone()), unreadable),
+        (BookError::NoStartPosition(path), unreadable),
+    ];
+    for (book, expected) in book_errors {
+        assert_play_problem(
+            &PlayError::Book(book),
+            expected,
+            "Check the opening book file and try again.",
+        );
+    }
+}
+
+#[test]
+fn setup_start_clock_and_edit_error_messages_are_exact() {
+    use kingfisher_app::play_engine::{PlayError, SetupError};
+    let setup = SetupError {
+        field: SetupField::FirstPlayer,
+        problem: SetupProblem::NameTooLong,
+    };
+    let cases: [(PlayError, &str, &str); 7] = [
+        (
+            PlayError::Setup(setup),
+            "The game could not start: First side: The name may have at most 256 characters.",
+            "Check the highlighted fields and try again.",
+        ),
+        (
+            PlayError::EngineStart {
+                side: Color::White,
+                source: EngineError::Silent,
+            },
+            "The White engine could not start: The engine did not answer in time.",
+            "Install an engine or choose another one.",
+        ),
+        (
+            PlayError::Clock(kingfisher_app::play_engine::ClockError::InvalidControl),
+            "The clock rejected that action.",
+            "Continue playing.",
+        ),
+        (
+            PlayError::Edit(kingfisher_domain::edit_tree::EditError::RootNotRemovable),
+            "The game could not be changed.",
+            "Try again.",
+        ),
+        (
+            PlayError::StartCancelled,
+            "Starting the game was cancelled.",
+            "Try again.",
+        ),
+        (
+            PlayError::NotStarted,
+            "The game has not started yet.",
+            "Try again.",
+        ),
+        (
+            PlayError::AlreadyStarted,
+            "The game has already started.",
+            "Continue playing.",
+        ),
+    ];
+    for (error, message, action) in cases {
+        assert_play_problem(&error, message, action);
+    }
+}
+
+#[test]
+fn state_premove_and_draw_error_messages_are_exact() {
+    use kingfisher_app::play_engine::PlayError;
+    let stale = PlayError::StaleBackground {
+        token: kingfisher_app::play_engine::SearchToken::new(3),
+    };
+    let cases: [(PlayError, &str, &str); 15] = [
+        (
+            PlayError::GameOver,
+            "The game is already over.",
+            "Continue playing.",
+        ),
+        (
+            PlayError::NotPlayersTurn,
+            "It is not your turn.",
+            "Continue playing.",
+        ),
+        (
+            PlayError::NotEngineTurn,
+            "It is not the engine's turn.",
+            "Continue playing.",
+        ),
+        (
+            PlayError::EnginePaused,
+            "Restart or end the failed engine first.",
+            "Restart the engine or end the game.",
+        ),
+        (
+            PlayError::IllegalMove,
+            "That move is not legal.",
+            "Try again.",
+        ),
+        (
+            PlayError::InvalidPremove,
+            "A premove must be a normal move.",
+            "Try again.",
+        ),
+        (
+            PlayError::PremoveNotAllowed,
+            "A premove is only possible while the engine is thinking.",
+            "Continue playing.",
+        ),
+        (
+            PlayError::NoPremove,
+            "There is no premove to cancel.",
+            "Continue playing.",
+        ),
+        (
+            PlayError::NoEngineFailure,
+            "No engine failure needs a decision.",
+            "Continue playing.",
+        ),
+        (
+            stale,
+            "An outdated engine reply was ignored.",
+            "Continue playing.",
+        ),
+        (
+            PlayError::DrawOfferNotAllowed,
+            "A draw offer needs two people at the board.",
+            "Continue playing.",
+        ),
+        (
+            PlayError::DrawOfferPending,
+            "A draw offer is already pending.",
+            "Continue playing.",
+        ),
+        (
+            PlayError::NoDrawOffer,
+            "There is no draw offer to accept.",
+            "Continue playing.",
+        ),
+        (
+            PlayError::CannotAcceptOwnDrawOffer,
+            "You cannot accept your own draw offer.",
+            "Continue playing.",
+        ),
+        (
+            PlayError::NothingToTakeBack,
+            "There is nothing to take back.",
+            "Continue playing.",
+        ),
+    ];
+    for (error, message, action) in cases {
+        assert_play_problem(&error, message, action);
+    }
+    let more: [(PlayError, &str); 4] = [
+        (
+            PlayError::TakebackOutOfRange {
+                target: 1,
+                moves: 2,
+                minimum: 0,
+            },
+            "That takeback is not possible.",
+        ),
+        (
+            PlayError::NotSideToMove { side: Color::White },
+            "Only the side to move can claim a draw.",
+        ),
+        (PlayError::DrawNotClaimable, "No draw can be claimed here."),
+        (PlayError::History, "The game history is inconsistent."),
+    ];
+    for (error, message) in more {
+        let action = if matches!(error, PlayError::History) {
+            "Try again."
+        } else {
+            "Continue playing."
+        };
+        assert_play_problem(&error, message, action);
+    }
+}

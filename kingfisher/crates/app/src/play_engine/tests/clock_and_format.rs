@@ -184,7 +184,7 @@ fn seconds_text_parses_exactly_and_formats_without_trailing_zeros() {
         assert_eq!(parse_seconds(text), Ok(Millis(millis)));
     }
     for bad in [
-        "", " ", "abc", "1.", ".5", "1.2345", "1,5", "-1", "1.2.3", "1 2",
+        "", " ", "abc", "1.", ".5", "1.2345", "1,5", "-1", "1.2.3", "1 2", "é", "1.é",
     ] {
         assert_eq!(parse_seconds(bad), Err(SetupProblem::NotANumber), "{bad}");
     }
@@ -325,4 +325,29 @@ fn minute_clock_parsing_formatting_presets_and_swaps_cover_units() {
     assert_eq!(ClockPreset::TenFive.increment_seconds(), 5);
     assert_eq!(ClockPreset::FifteenTen.minutes(), 15);
     assert_eq!(ClockPreset::FifteenTen.increment_seconds(), 10);
+}
+
+#[test]
+fn clock_next_change_keeps_the_minute_boundary_and_rejects_other_scripts() {
+    use super::super::describe_clock::next_clock_change;
+    assert_eq!(next_clock_change(Millis(0)), Millis(0));
+    assert_eq!(next_clock_change(Millis(59_999)), Millis(100));
+    assert_eq!(next_clock_change(Millis(60_000)), Millis(1));
+    assert_eq!(next_clock_change(Millis(60_999)), Millis(1_000));
+    assert_eq!(
+        super::super::describe_clock::parse_seconds("٢"),
+        Err(SetupProblem::NotANumber)
+    );
+    assert_eq!(
+        super::super::describe_clock::parse_seconds("1.٢"),
+        Err(SetupProblem::NotANumber)
+    );
+    assert_eq!(
+        super::super::describe_clock::parse_minutes("٢"),
+        Err(SetupProblem::NotANumber)
+    );
+    assert_eq!(
+        super::super::describe_clock::parse_minutes("1.٢"),
+        Err(SetupProblem::NotANumber)
+    );
 }

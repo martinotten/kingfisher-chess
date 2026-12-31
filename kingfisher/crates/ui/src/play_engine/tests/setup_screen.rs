@@ -274,6 +274,7 @@ async fn setup_unsupported_engine_binary_is_a_field_problem(cx: &mut TestAppCont
     let (fixture, visual) = open(cx, Some(setup_snapshot(form)), OpenOptions::default());
     let tree = a11y(visual);
     assert_contains(&tree, &["This engine is not installed any more."]);
+    assert!(visual.debug_bounds("play-start-summary").is_none());
     click(visual, "play-start-game");
     assert!(visual.debug_bounds("play-start-summary").is_some());
     assert!(visual.debug_bounds("play-failure-first-player").is_some());
@@ -806,4 +807,179 @@ async fn clock_presets_shared_different_and_engine_strength_defaults(cx: &mut Te
             .debug_bounds("play-clock-second-preset-none")
             .is_some()
     );
+}
+
+#[gpui::test]
+async fn setup_choices_mark_the_selected_option_and_errors_stay_on_their_field(
+    cx: &mut TestAppContext,
+) {
+    let (_fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    for (id, selected) in [
+        ("play-first-person", true),
+        ("play-first-engine", false),
+        ("play-second-person", true),
+        ("play-second-engine", false),
+        ("play-start-standard", true),
+        ("play-start-fen", false),
+        ("play-start-book", false),
+        ("play-clock-first-preset-3-2", true),
+        ("play-clock-first-preset-1-0", false),
+        ("play-clock-first-preset-none", false),
+    ] {
+        assert_eq!(aria_selected(visual, id), Some(selected), "{id}");
+    }
+    click(visual, "play-first-engine");
+    assert_eq!(aria_selected(visual, "play-first-person"), Some(false));
+    assert_eq!(aria_selected(visual, "play-first-engine"), Some(true));
+    assert_eq!(aria_selected(visual, "play-first-engine-0"), Some(true));
+    assert_eq!(aria_selected(visual, "play-first-engine-1"), Some(false));
+    let tree = a11y(visual);
+    assert_contains(&tree, &["Game clock", "Depth", "Nodes", "Time per move"]);
+    click(visual, "play-first-engine-1");
+    assert_eq!(aria_selected(visual, "play-first-engine-0"), Some(false));
+    assert_eq!(aria_selected(visual, "play-first-engine-1"), Some(true));
+    for (id, selected) in [
+        ("play-first-strength-time", true),
+        ("play-first-strength-depth", false),
+        ("play-first-strength-nodes", false),
+        ("play-first-strength-time-per-move", false),
+    ] {
+        assert_eq!(aria_selected(visual, id), Some(selected), "{id}");
+    }
+    click(visual, "play-first-strength-depth");
+    assert_eq!(
+        aria_selected(visual, "play-first-strength-depth"),
+        Some(true)
+    );
+    assert_eq!(
+        aria_selected(visual, "play-first-strength-time"),
+        Some(false)
+    );
+    click(visual, "play-start-fen");
+    assert_eq!(aria_selected(visual, "play-start-fen"), Some(true));
+    assert_eq!(aria_selected(visual, "play-start-standard"), Some(false));
+    click(visual, "play-start-book");
+    assert_eq!(aria_selected(visual, "play-start-book"), Some(true));
+    for (slug, id) in [
+        ("1-0", "play-clock-first-preset-1-0"),
+        ("3-2", "play-clock-first-preset-3-2"),
+        ("5-0", "play-clock-first-preset-5-0"),
+        ("10-5", "play-clock-first-preset-10-5"),
+        ("15-10", "play-clock-first-preset-15-10"),
+    ] {
+        click(visual, &format!("play-clock-first-preset-{slug}"));
+        assert_eq!(aria_selected(visual, id), Some(true), "{id}");
+        for other in [
+            "play-clock-first-preset-none",
+            "play-clock-first-preset-1-0",
+            "play-clock-first-preset-3-2",
+            "play-clock-first-preset-5-0",
+            "play-clock-first-preset-10-5",
+            "play-clock-first-preset-15-10",
+        ] {
+            if other != id {
+                assert_eq!(aria_selected(visual, other), Some(false), "{other}");
+            }
+        }
+    }
+    click(visual, "play-clock-first-preset-none");
+    assert_eq!(
+        aria_selected(visual, "play-clock-first-preset-none"),
+        Some(true)
+    );
+    assert_eq!(
+        aria_selected(visual, "play-clock-first-preset-15-10"),
+        Some(false)
+    );
+    click(visual, "play-clock-first-preset-3-2");
+    type_into(visual, "play-first-clock-increment-wrap", "5");
+    assert_eq!(
+        aria_selected(visual, "play-clock-first-preset-3-2"),
+        Some(false)
+    );
+    click(visual, "play-clock-first-preset-3-2");
+    type_into(visual, "play-first-clock-initial-wrap", "4");
+    assert_eq!(
+        aria_selected(visual, "play-clock-first-preset-3-2"),
+        Some(false)
+    );
+
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/missing")),
+    });
+    let (fixture, visual) = open(cx, Some(setup_snapshot(form)), OpenOptions::default());
+    assert!(visual.debug_bounds("play-error-first-player").is_some());
+    assert!(visual.debug_bounds("play-error-second-player").is_none());
+    let mut snapshot = fixture.tab.borrow().snapshot.clone().unwrap();
+    if let PlayScreen::Setup(view) = &mut snapshot.screen {
+        view.failure = Some(StartFailure {
+            field: SetupField::SecondPlayer,
+            reason: StartFailureReason::Setup(SetupProblem::NameTooLong),
+        });
+    }
+    fixture.tab.borrow_mut().snapshot = Some(snapshot);
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    draw(visual);
+    assert!(visual.debug_bounds("play-failure-second-player").is_some());
+    assert!(visual.debug_bounds("play-failure-first-player").is_none());
+}
+
+#[gpui::test]
+async fn setup_start_summary_appears_only_after_attempt_with_problems(cx: &mut TestAppContext) {
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::SetClockInitial(SideSlot::First, "x".into()));
+    let (fixture, visual) = open(cx, Some(setup_snapshot(form)), OpenOptions::default());
+    assert!(visual.debug_bounds("play-start-summary").is_none());
+    assert!(visual.debug_bounds("play-error-first-clock").is_some());
+    click(visual, "play-start-game");
+    assert!(visual.debug_bounds("play-start-summary").is_some());
+    let tree = a11y(visual);
+    assert_contains(
+        &tree,
+        &["Cannot start yet:", "First clock: Enter a number."],
+    );
+    let (fixture2, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    visual.update(|_, cx| {
+        fixture2.view.update(cx, |view, cx| {
+            view.show_start_summary = true;
+            cx.notify();
+        });
+    });
+    draw(visual);
+    assert!(visual.debug_bounds("play-start-summary").is_none());
+    let _ = fixture;
+}
+
+#[gpui::test]
+async fn external_form_sync_fills_strength_and_clock_text_fields(cx: &mut TestAppContext) {
+    let mut form = SetupForm::default();
+    form.apply(SetupEdit::UseEngine {
+        side: SideSlot::First,
+        binary: Some(EngineBinary::new("/engines/stockfish")),
+    });
+    form.apply(SetupEdit::SetStrengthKind(
+        SideSlot::First,
+        StrengthKind::Nodes,
+    ));
+    form.apply(SetupEdit::SetStrengthValue(SideSlot::First, "42".into()));
+    form.apply(SetupEdit::SetClockInitial(SideSlot::First, "7".into()));
+    form.apply(SetupEdit::SetClockIncrement(SideSlot::First, "9".into()));
+    let (fixture, visual) = open(cx, Some(setup_snapshot(form)), OpenOptions::default());
+    fixture.view.read_with(visual, |view, cx| {
+        assert_eq!(view.inputs.text(FieldInput::FirstStrength, cx), "42");
+        assert_eq!(view.inputs.text(FieldInput::FirstClockInitial, cx), "7");
+        assert_eq!(view.inputs.text(FieldInput::FirstClockIncrement, cx), "9");
+    });
+    let mut changed = setup_form(&fixture);
+    changed.apply(SetupEdit::SetStrengthValue(SideSlot::First, "77".into()));
+    changed.apply(SetupEdit::SetClockIncrement(SideSlot::First, "11".into()));
+    fixture.tab.borrow_mut().snapshot = Some(setup_snapshot(changed));
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    draw(visual);
+    fixture.view.read_with(visual, |view, cx| {
+        assert_eq!(view.inputs.text(FieldInput::FirstStrength, cx), "77");
+        assert_eq!(view.inputs.text(FieldInput::FirstClockIncrement, cx), "11");
+    });
 }

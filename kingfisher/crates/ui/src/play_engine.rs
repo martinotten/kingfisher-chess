@@ -112,7 +112,6 @@ impl PlayEngineView {
             Some(PlayScreen::Game(game)) => game.position.clone(),
             _ => shakmaty::Chess::new(),
         };
-        let (initial_white, initial_black) = clock_faces(snapshot.as_ref());
         let weak = cx.weak_entity();
         let board_weak = weak.clone();
         let board = cx.new(|cx| {
@@ -120,8 +119,8 @@ impl PlayEngineView {
                 request_intent(&board_weak, *intent, window, cx);
             })
         });
-        let white_clock = cx.new(|cx| PlayClockView::new(Color::White, initial_white, cx));
-        let black_clock = cx.new(|cx| PlayClockView::new(Color::Black, initial_black, cx));
+        let white_clock = cx.new(|cx| PlayClockView::new(Color::White, None, cx));
+        let black_clock = cx.new(|cx| PlayClockView::new(Color::Black, None, cx));
         let inputs = build_inputs(cx, &weak);
         let mut view = Self {
             access,
@@ -190,7 +189,16 @@ impl PlayEngineView {
         self.snapshot = Some(next.clone());
         match &next.screen {
             PlayScreen::Setup(setup) => self.install_setup(&setup.form, cx),
-            PlayScreen::Starting => self.install_starting(cx),
+            PlayScreen::Starting => {
+                self.dialog = None;
+                self.list_len = 0;
+                self.list_state.reset(0);
+                self.moves_source = None;
+                self.move_rows.clear();
+                self.update_clocks(None, None, cx);
+                self.board_state = None;
+                self.clock_task = None;
+            }
             PlayScreen::Game(game) => {
                 if game.resign_side.is_none() {
                     self.dialog = None;
@@ -223,25 +231,13 @@ impl PlayEngineView {
     ) {
         self.dialog = None;
         sync_inputs(self, form, cx);
-        self.reset_moves();
-        self.update_clocks(None, None, cx);
-        self.board_state = None;
-        self.clock_task = None;
-    }
-
-    fn install_starting(&mut self, cx: &mut Context<Self>) {
-        self.dialog = None;
-        self.reset_moves();
-        self.update_clocks(None, None, cx);
-        self.board_state = None;
-        self.clock_task = None;
-    }
-
-    fn reset_moves(&mut self) {
         self.list_len = 0;
         self.list_state.reset(0);
         self.moves_source = None;
         self.move_rows.clear();
+        self.update_clocks(None, None, cx);
+        self.board_state = None;
+        self.clock_task = None;
     }
 
     fn install_game_moves(
@@ -258,25 +254,28 @@ impl PlayEngineView {
         self.moves_source = Some(std::sync::Arc::clone(moves));
         self.move_rows = group_moves(moves);
         let row_count = self.move_rows.len();
-        if row_count == self.list_len {
-            return;
-        }
-        if row_count > self.list_len {
-            self.list_state
-                .splice(self.list_len..self.list_len, row_count - self.list_len);
-        } else {
-            self.list_state.reset(row_count);
+        match row_count.cmp(&self.list_len) {
+            std::cmp::Ordering::Greater => {
+                if let Some(added) = row_count.checked_sub(self.list_len) {
+                    self.list_state.splice(self.list_len..self.list_len, added);
+                }
+            }
+            std::cmp::Ordering::Less => self.list_state.reset(row_count),
+            std::cmp::Ordering::Equal => {}
         }
         self.list_len = row_count;
-        if row_count > 0 {
-            self.list_state.scroll_to_reveal_item(row_count - 1);
+        if let Some(last) = row_count.checked_sub(1) {
+            self.list_state.scroll_to_reveal_item(last);
         }
     }
 
     pub(super) fn clear_snapshot(&mut self, cx: &mut Context<Self>) {
         self.snapshot = None;
         self.dialog = None;
-        self.reset_moves();
+        self.list_len = 0;
+        self.list_state.reset(0);
+        self.moves_source = None;
+        self.move_rows.clear();
         self.update_clocks(None, None, cx);
         self.board_state = None;
         self.clock_task = None;
@@ -380,12 +379,5 @@ impl Render for PlayEngineView {
             window.focus(&handle, cx);
         }
         root
-    }
-}
-
-fn clock_faces(snapshot: Option<&PlaySnapshot>) -> (Option<ClockFace>, Option<ClockFace>) {
-    match snapshot.map(|item| &item.screen) {
-        Some(PlayScreen::Game(game)) => (game.white_clock.clone(), game.black_clock.clone()),
-        _ => (None, None),
     }
 }

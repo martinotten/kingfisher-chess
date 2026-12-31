@@ -62,6 +62,7 @@ pub(super) fn edit_choice(
             view.apply_edit(edit.clone(), cx);
         }))
         .render(cx)
+        .aria_selected(choice.selected)
 }
 
 /// A labelled text input with a stable debug wrapper.
@@ -133,26 +134,28 @@ impl PlayEngineView {
         let colours = self.render_colours(state.form, &weak, cx);
         let sides = self.render_sides(state, cx);
         let clock = self.render_clock_section(state, &weak, cx);
+        let narrow = self.own_layout().width < 960.0;
         let start = self.render_start_position(state, cx);
         let book = self.render_book(state, &weak, cx);
         let right = self.render_right_column((start, book), state, cx);
+        let mut left = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .child(sides)
+            .child(clock);
+        if narrow {
+            left = left.w_full();
+        }
         let body = div()
             .id("play-setup-body")
             .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_start()
+            .when(narrow, |row| row.flex_col())
+            .when(!narrow, |row| row.flex_row().flex_wrap().items_start())
             .gap(px(theme.spacing.sm))
             .w_full()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(560.0))
-                    .child(sides)
-                    .child(clock),
-            )
+            .child(left)
             .child(right);
         div()
             .id("play-setup")
@@ -203,6 +206,7 @@ impl PlayEngineView {
         cx: &mut Context<Self>,
     ) -> Div {
         let (start, book) = pieces;
+        let narrow = self.own_layout().width < 960.0;
         let theme = Theme::current(cx);
         let language = Language::current(cx);
         let mut column = div()
@@ -210,7 +214,8 @@ impl PlayEngineView {
             .flex_col()
             .gap(px(theme.spacing.sm))
             .flex_1()
-            .min_w(px(320.0))
+            .min_w(px(if narrow { 0.0 } else { 280.0 }))
+            .when(narrow, |column| column.w_full())
             .child(start)
             .child(book);
         if let Some(error) = &self.action_error {

@@ -282,6 +282,33 @@ async fn keyboard_f_flips_the_board_and_is_ignored_in_setup(cx: &mut TestAppCont
             .iter()
             .any(|action| matches!(action, PlayAction::Flip))
     );
+    let wrapper = bounds(visual, "play-first-name-wrap");
+    let target = point(
+        wrapper.origin.x + wrapper.size.width / 2.0,
+        wrapper.origin.y + wrapper.size.height - px(24.0),
+    );
+    visual.simulate_click(target, Modifiers::none());
+    draw(visual);
+    visual.simulate_keystrokes("f");
+    draw(visual);
+    assert_eq!(setup_form(&fixture).first.name, "f");
+    let (fixture, visual) = open(cx, Some(active_game()), OpenOptions::default());
+    for stroke in ["x", "ctrl-f", "alt-f", "shift-f", "cmd-f", "fn-f"] {
+        visual.simulate_keystrokes(stroke);
+        draw(visual);
+    }
+    visual.simulate_keystrokes("space");
+    draw(visual);
+    visual.simulate_keystrokes("f");
+    draw(visual);
+    assert!(
+        !fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::Flip))
+    );
 }
 
 #[gpui::test]
@@ -739,6 +766,8 @@ async fn moves_are_paired_and_black_start_shows_ellipsis(cx: &mut TestAppContext
     assert!(visual.debug_bounds("play-move-0").is_some());
     assert!(visual.debug_bounds("play-move-1").is_some());
     assert!(visual.debug_bounds("play-move-2").is_some());
+    assert_eq!(aria_selected(visual, "play-move-2"), Some(true));
+    assert_eq!(aria_selected(visual, "play-move-1"), Some(false));
     fixture.view.update(visual, |view, cx| {
         view.move_rows.push(MoveRow {
             number: 9,
@@ -776,4 +805,146 @@ async fn moves_are_paired_and_black_start_shows_ellipsis(cx: &mut TestAppContext
         .view
         .update(visual, |view, cx| view.install_snapshot(&updated, cx));
     draw(visual);
+}
+
+#[gpui::test]
+async fn material_zero_shows_no_advantage_badge(cx: &mut TestAppContext) {
+    let snapshot = active_game();
+    let (_fixture, visual) = open(cx, Some(snapshot), OpenOptions::default());
+    assert!(visual.debug_bounds("play-material-white").is_none());
+    assert!(visual.debug_bounds("play-material-black").is_none());
+    let tree = a11y(visual);
+    assert!(!tree.contains("leads by"));
+}
+
+#[gpui::test]
+async fn game_session_changes_request_board_focus_and_same_session_reload_does_not(
+    cx: &mut TestAppContext,
+) {
+    use gpui::AppContext as _;
+    install(cx, false);
+    let initial_tab = Rc::new(RefCell::new(TabState::new(Some(active_game()))));
+    let initial_access = access(Rc::clone(&initial_tab));
+    let empty = cx.add_empty_window();
+    let initial_view = empty.update(|_, cx| cx.new(|cx| PlayEngineView::new(initial_access, cx)));
+    assert!(
+        initial_view.read_with(empty, |view, _| view.pending_focus_board),
+        "initial game snapshot must focus the board"
+    );
+
+    let (fixture, visual) = open(cx, Some(active_game()), OpenOptions::default());
+    assert!(focused_is_board(&fixture.view, visual));
+    let other = fixture
+        .view
+        .read_with(visual, |view, _| view.view_focus.clone());
+    visual.update(|window, cx| window.focus(&other, cx));
+    assert!(!focused_is_board(&fixture.view, visual));
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    assert!(
+        !focused_is_board(&fixture.view, visual),
+        "same session reload must not steal focus"
+    );
+    let mut next = active_game();
+    next.session = PlaySessionId::new(2);
+    fixture.tab.borrow_mut().snapshot = Some(next);
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    assert!(
+        focused_is_board(&fixture.view, visual),
+        "new game session must focus the board"
+    );
+}
+
+#[gpui::test]
+async fn move_rows_update_when_moves_grow_shrink_and_change(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(running_game()), OpenOptions::default());
+    assert_eq!(fixture.view.read_with(visual, |view, _| view.list_len), 1);
+    let mut grown = running_game();
+    if let PlayScreen::Game(game) = &mut grown.screen {
+        game.moves = Arc::new(ply_moves(4));
+    }
+    fixture.tab.borrow_mut().snapshot = Some(grown);
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    draw(visual);
+    assert_eq!(fixture.view.read_with(visual, |view, _| view.list_len), 2);
+    let tree = a11y(visual);
+    assert_contains(&tree, &["1. Nf3 Nf3", "2. Nf3 Nf3"]);
+    let mut changed = running_game();
+    if let PlayScreen::Game(game) = &mut changed.screen {
+        game.moves = Arc::new(vec![
+            MoveSnapshot {
+                side: Color::White,
+                number: 1,
+                san: "d4".into(),
+            },
+            MoveSnapshot {
+                side: Color::Black,
+                number: 1,
+                san: "d5".into(),
+            },
+        ]);
+    }
+    fixture.tab.borrow_mut().snapshot = Some(changed);
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    draw(visual);
+    let tree = a11y(visual);
+    assert_contains(&tree, &["1. d4 d5"]);
+    let mut shrunk = running_game();
+    if let PlayScreen::Game(game) = &mut shrunk.screen {
+        game.moves = Arc::new(Vec::new());
+    }
+    fixture.tab.borrow_mut().snapshot = Some(shrunk);
+    fixture.view.update(visual, |view, cx| view.reload(cx));
+    draw(visual);
+    assert_eq!(fixture.view.read_with(visual, |view, _| view.list_len), 0);
+    assert!(visual.debug_bounds("play-move-0").is_none());
+}
+
+#[gpui::test]
+async fn premove_snapshot_draws_shapes_on_the_board(cx: &mut TestAppContext) {
+    use crate::draw_board::ShapeColor;
+    let mut snapshot = active_game();
+    if let PlayScreen::Game(game) = &mut snapshot.screen {
+        game.state = GameState::EngineThinking {
+            side: Color::White,
+            paused: None,
+        };
+        game.premove_allowed = true;
+        game.premove = Some("e7e5".parse().expect("uci"));
+        game.bottom = Color::Black;
+    }
+    let (fixture, _visual) = open(cx, Some(snapshot), OpenOptions::default());
+    fixture.view.read_with(_visual, |view, _| {
+        let state = view.board_state.as_ref().expect("board state");
+        assert_eq!(state.circles.len(), 2);
+        assert_eq!(state.arrows.len(), 1);
+        assert_eq!(state.circles[0].square, Square::E7);
+        assert_eq!(state.circles[1].square, Square::E5);
+        assert_eq!(state.arrows[0].from, Square::E7);
+        assert_eq!(state.arrows[0].to, Square::E5);
+        assert_eq!(state.circles[0].color, ShapeColor::Yellow);
+        assert_eq!(state.orientation, BoardOrientation::BlackBottom);
+        assert!(!state.read_only);
+    });
+}
+
+#[gpui::test]
+async fn move_entry_keeps_f_from_flipping_the_board(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(active_game()), OpenOptions::default());
+    visual.simulate_keystrokes("space");
+    draw(visual);
+    assert!(
+        fixture
+            .view
+            .read_with(visual, |view, cx| view.board.read(cx).is_entering())
+    );
+    visual.simulate_keystrokes("f");
+    draw(visual);
+    assert!(
+        !fixture
+            .tab
+            .borrow()
+            .actions
+            .iter()
+            .any(|action| matches!(action, PlayAction::Flip))
+    );
 }

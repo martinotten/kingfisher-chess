@@ -51,17 +51,13 @@ impl PlayEngineView {
             return;
         }
         let previous_state = game.state.clone();
-        let previous_resign = game.resign_side;
         match self.access.update(cx, &PlayAction::Tick) {
             Ok(Some(next)) => {
                 self.action_error = None;
-                let same_game = next.session == session
-                    && matches!(
-                        &next.screen,
-                        PlayScreen::Game(game)
-                            if game.state == previous_state
-                                && game.resign_side == previous_resign
-                    );
+                let same_game = matches!(
+                    &next.screen,
+                    PlayScreen::Game(game) if game.state == previous_state
+                );
                 if same_game {
                     self.clock_tick_snapshot(next, cx);
                 } else {

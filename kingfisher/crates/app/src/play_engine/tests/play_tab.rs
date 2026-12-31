@@ -482,6 +482,13 @@ async fn play_tab_applies_game_actions_background_events_and_errors() {
         tab.apply(&PlayAction::AcceptDraw, Timestamp(500), "2026.12.30")
             .is_ok()
     );
+    let PlayScreen::Game(game) = tab.snapshot(Timestamp(500)).screen else {
+        panic!("game expected");
+    };
+    assert_eq!(
+        game.state,
+        GameState::Over(GameResult::Draw(DrawReason::Agreement))
+    );
     tab.close().await;
 
     let mut setup = hvh_setup(timed(600_000, 0));
@@ -733,5 +740,129 @@ async fn finished_game_is_handed_over_before_rematch_and_running_close_asks() {
     if let Some(old) = effects.close_game {
         old.close().await;
     }
+    tab.close().await;
+}
+
+#[tokio::test]
+async fn play_tab_reports_changed_settings_and_applies_tick_and_takeback() {
+    let mut settings = PlaySettings::default();
+    settings.first.clock = ClockSetting::Timed {
+        initial_millis: 60_000,
+        increment_millis: 0,
+    };
+    settings.second.clock = settings.first.clock;
+    let mut tab = PlayTab::new(settings, Vec::new());
+    let unchanged = tab
+        .apply(
+            &PlayAction::EditSetup(SetupEdit::SetSideName(SideSlot::First, String::new())),
+            Timestamp(0),
+            "2026.12.30",
+        )
+        .unwrap();
+    assert!(unchanged.settings.is_none());
+    let changed = tab
+        .apply(
+            &PlayAction::EditSetup(SetupEdit::SetSideName(SideSlot::First, "Alice".into())),
+            Timestamp(0),
+            "2026.12.30",
+        )
+        .unwrap();
+    assert_eq!(
+        changed.settings.expect("changed settings").first.name,
+        "Alice"
+    );
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    let deps = PlayDeps::new(
+        Arc::new(NoopLauncher),
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    let (game, events) =
+        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
+            .await
+            .unwrap();
+    tab.finish_start(
+        start.session,
+        Ok(StartedGame { game, events }),
+        Timestamp(0),
+    );
+    tab.apply(
+        &PlayAction::PlayMove(start_move("e2e4")),
+        Timestamp(1_000),
+        "2026.12.30",
+    )
+    .unwrap();
+    tab.apply(
+        &PlayAction::PlayMove(move_at(
+            "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 1 1",
+            "e7e5",
+        )),
+        Timestamp(2_000),
+        "2026.12.30",
+    )
+    .unwrap();
+    tab.apply(&PlayAction::Tick, Timestamp(3_500), "2026.12.30")
+        .unwrap();
+    let PlayScreen::Game(game) = tab.snapshot(Timestamp(3_500)).screen else {
+        panic!("game expected");
+    };
+    assert_eq!(
+        game.white_clock.as_ref().map(|clock| clock.remaining),
+        Some(Millis(57_500))
+    );
+    assert_eq!(game.moves.len(), 2);
+    tab.apply(&PlayAction::TakeBack, Timestamp(3_500), "2026.12.30")
+        .unwrap();
+    let PlayScreen::Game(game) = tab.snapshot(Timestamp(3_500)).screen else {
+        panic!("game expected");
+    };
+    assert_eq!(game.moves.len(), 1);
+    assert_eq!(game.resign_side, Some(Color::Black));
+    tab.close().await;
+}
+
+#[tokio::test]
+async fn play_tab_tick_ends_the_game_when_the_flag_falls() {
+    let mut settings = PlaySettings::default();
+    settings.first.clock = ClockSetting::Timed {
+        initial_millis: 60_000,
+        increment_millis: 0,
+    };
+    settings.second.clock = settings.first.clock;
+    let mut tab = PlayTab::new(settings, Vec::new());
+    let effects = tab
+        .apply(&PlayAction::StartGame, Timestamp(0), "2026.12.30")
+        .unwrap();
+    let start = effects.start.unwrap();
+    let deps = PlayDeps::new(
+        Arc::new(NoopLauncher),
+        Arc::new(FakeBooks::default()),
+        tokio::runtime::Handle::current(),
+        RandomSource::seeded(7),
+    );
+    let (game, events) =
+        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
+            .await
+            .unwrap();
+    tab.finish_start(
+        start.session,
+        Ok(StartedGame { game, events }),
+        Timestamp(0),
+    );
+    tab.apply(&PlayAction::Tick, Timestamp(60_001), "2026.12.30")
+        .unwrap();
+    let PlayScreen::Game(game) = tab.snapshot(Timestamp(60_001)).screen else {
+        panic!("game expected");
+    };
+    assert_eq!(
+        game.state,
+        GameState::Over(GameResult::BlackWins(WinReason::Timeout))
+    );
+    tab.apply(&PlayAction::Tick, Timestamp(61_000), "2026.12.30")
+        .unwrap();
     tab.close().await;
 }
