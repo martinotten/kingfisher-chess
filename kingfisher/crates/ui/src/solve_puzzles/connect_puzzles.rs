@@ -23,8 +23,8 @@ pub enum SolvePuzzlesEvent {
 
 /// One snapshot plus any game the action asks to open.
 pub struct PuzzleUpdate {
-    /// The updated snapshot, or `None` when the tab is gone.
-    pub snapshot: Option<Arc<PuzzleSnapshot>>,
+    /// The updated snapshot.
+    pub snapshot: Arc<PuzzleSnapshot>,
     /// PGN produced by the analyse action, when one is requested.
     pub open_game: Option<String>,
 }
@@ -35,6 +35,7 @@ pub(crate) type PuzzleUpdater =
     Rc<dyn Fn(&mut App, PuzzleAction, Duration) -> Option<PuzzleUpdate>>;
 
 /// The read, clock and update closures that connect the view to its owner.
+#[derive(Clone)]
 pub struct PuzzleAccess {
     read: PuzzleReader,
     now: PuzzleClock,
@@ -65,7 +66,8 @@ impl PuzzleAccess {
         (self.now)(cx)
     }
 
-    /// Applies one action and returns the new snapshot and any game to open.
+    /// Applies one action and returns the new snapshot and any game to open,
+    /// or `None` when the tab is gone.
     pub(crate) fn update(
         &self,
         cx: &mut App,

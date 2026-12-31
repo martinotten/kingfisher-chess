@@ -6,11 +6,13 @@ mod describe_board_state;
 mod press_puzzles;
 mod render_actions;
 mod render_board_area;
+mod render_clock;
 mod render_exhausted;
 mod render_filter;
 mod render_notices;
 mod render_puzzles;
 mod render_side_panel;
+mod render_solution;
 mod render_stats;
 mod schedule_timers;
 mod translate_problems;
@@ -46,6 +48,7 @@ type EventHandler = Rc<dyn Fn(SolvePuzzlesEvent, &mut App)>;
 pub struct SolvePuzzlesView {
     access: PuzzleAccess,
     pub(super) snapshot: Option<Arc<PuzzleSnapshot>>,
+    clock: Entity<render_clock::SolveClockView>,
     pub(super) board: Entity<EnterMoveView>,
     pub(super) bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     pub(super) board_side: f32,
@@ -85,9 +88,11 @@ impl SolvePuzzlesView {
         let max_input = create_max_input(cx, weak.clone(), range, language);
         let theme_search = create_theme_search(cx, weak.clone(), language);
         let board = create_board(cx, weak, &initial_position);
+        let clock = cx.new(|cx| render_clock::SolveClockView::new(access.clone(), cx));
         let mut view = Self {
             access,
             snapshot: None,
+            clock,
             board,
             bounds: Rc::new(RefCell::new(None)),
             board_side: 420.0,
@@ -100,7 +105,7 @@ impl SolvePuzzlesView {
             last_synced_themes: Some(themes.clone()),
             selected_themes: themes,
             filter_error: None,
-            filter_open: true,
+            filter_open: false,
             theme_query: String::new(),
             timer_generation: 0,
             _timer: None,
@@ -129,6 +134,8 @@ impl SolvePuzzlesView {
                 self.snapshot = None;
                 self.timer_generation = self.timer_generation.wrapping_add(1);
                 self._timer = None;
+                self.clock
+                    .update(cx, |clock, cx| clock.set_snapshot(None, cx));
                 cx.notify();
             }
         }
@@ -157,7 +164,9 @@ impl SolvePuzzlesView {
     }
 
     pub(super) fn install_snapshot(&mut self, next: Arc<PuzzleSnapshot>, cx: &mut Context<Self>) {
-        self.snapshot = Some(next);
+        self.snapshot = Some(Arc::clone(&next));
+        self.clock
+            .update(cx, |clock, cx| clock.set_snapshot(Some(next), cx));
         self.sync_filter_fields(cx);
         self.sync_board(cx);
         self.schedule_next_timer(cx);
@@ -174,27 +183,24 @@ impl SolvePuzzlesView {
             if let Some(pgn) = update.open_game {
                 self.emit_event(SolvePuzzlesEvent::OpenGame { pgn }, cx);
             }
-            if let Some(next) = update.snapshot {
-                self.install_snapshot(next, cx);
-            } else {
-                self.snapshot = None;
-                cx.notify();
-            }
+            self.install_snapshot(update.snapshot, cx);
         } else {
             self.snapshot = None;
+            self.clock
+                .update(cx, |clock, cx| clock.set_snapshot(None, cx));
             cx.notify();
         }
     }
 
+    #[cfg(test)]
     pub(super) fn current_elapsed_ms(&self, snapshot: &PuzzleSnapshot, cx: &App) -> u64 {
-        if !snapshot.clock_running {
-            return snapshot.elapsed_ms;
-        }
-        let elapsed = self.access.now(cx).as_millis();
-        let now = u64::try_from(elapsed).unwrap_or(u64::MAX);
-        snapshot
-            .elapsed_ms
-            .saturating_add(now.saturating_sub(snapshot.now_ms))
+        render_clock::elapsed_ms(&self.access, snapshot, cx)
+    }
+
+    #[cfg(test)]
+    pub(super) fn clock_text(&self, cx: &App) -> String {
+        let _ = cx;
+        self.clock.read(cx).text()
     }
 
     fn sync_filter_fields(&mut self, cx: &mut Context<Self>) {

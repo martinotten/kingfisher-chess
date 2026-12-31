@@ -290,7 +290,7 @@ impl Harness {
                 let effects = guard.apply(action, now);
                 let pgns = pump_effects(&mut guard, effects, now);
                 Some(PuzzleUpdate {
-                    snapshot: Some(guard.snapshot()),
+                    snapshot: guard.snapshot(),
                     open_game: pgns.into_iter().next(),
                 })
             },
@@ -503,7 +503,7 @@ fn keyboard_only_journey_opens_solves_hints_replays_analyses_and_continues(
     );
     let solution_tree = a11y(visual);
     assert!(solution_tree.contains("Solution shown"));
-    assert!(solution_tree.contains("Solution: d2d4 d7d5"));
+    assert!(solution_tree.contains("Solution: 1. d4 d5"));
     // Arrow keys replay the solution.
     visual.simulate_keystrokes("left");
     settle(&view, visual);
@@ -551,7 +551,7 @@ fn keyboard_only_journey_opens_solves_hints_replays_analyses_and_continues(
     let exhausted = a11y(visual);
     assert!(exhausted.contains("All matching puzzles shown"));
     assert!(exhausted.contains("Start over"));
-    assert!(exhausted.contains("Change filter"));
+    assert!(exhausted.contains("Filter"));
 }
 
 fn fen_puzzle(id: &str, fen: &str, moves: &str, rating: u16, themes: &[&str]) -> Puzzle {
@@ -691,6 +691,13 @@ fn filter_fields_own_their_draft_and_themes_search_and_apply_together(cx: &mut T
     let flow = Rc::clone(&harness.flow);
     let (view, visual) = open_view(cx, &harness);
     resize(&view, visual, 1100.0, 1400.0);
+    let initial = a11y(visual);
+    assert!(initial.contains("1000-1500, all themes"), "{initial}");
+    assert!(visual.debug_bounds("solve-rating-inputs").is_none());
+    assert!(visual.debug_bounds("solve-setting-hide").is_none());
+    click(visual, "solve-filter-toggle");
+    settle(&view, visual);
+    assert!(view.read_with(visual, |view, _| view.filter_open));
     let before = flow
         .borrow()
         .snapshot()
@@ -746,12 +753,12 @@ fn filter_fields_own_their_draft_and_themes_search_and_apply_together(cx: &mut T
     );
     let tree = a11y(visual);
     assert!(tree.contains("No puzzles match this filter"));
-    assert!(tree.contains("Rating 10–20"));
+    assert!(tree.contains("10-20, Mate, Fork"), "{tree}");
     assert!(tree.contains("Fork"), "{tree}");
     assert!(tree.contains("Mate"), "{tree}");
     assert!(tree.contains("Start over"));
-    assert!(tree.contains("Change filter"));
-    // Change filter brings focus back to the rating field.
+    assert!(tree.contains("Filter"));
+    // The exhausted filter button reveals the filter and focuses the rating field.
     click(visual, "solve-change-filter");
     settle(&view, visual);
     assert!(visual.update(|window, cx| {
@@ -774,6 +781,8 @@ fn hidden_metadata_toggle_history_click_and_save_retry_are_visible(cx: &mut Test
     let clock = Rc::clone(&harness.clock);
     let (view, visual) = open_view(cx, &harness);
     resize(&view, visual, 1100.0, 1400.0);
+    click(visual, "solve-filter-toggle");
+    settle(&view, visual);
     click(visual, "solve-setting-hide");
     settle(&view, visual);
     assert!(flow.borrow().snapshot().settings.hide_rating);
@@ -1083,7 +1092,7 @@ fn puzzle_problem_messages_cover_every_error_variant_in_both_languages() {
         SolvePuzzlesError::Locked(path.clone()),
         SolvePuzzlesError::ReadOnlyFolder(path.clone()),
         SolvePuzzlesError::DiskFull(path.clone()),
-        SolvePuzzlesError::SessionStorage(path.clone()),
+        SolvePuzzlesError::SessionStorage(path),
         SolvePuzzlesError::NoDatabase,
         SolvePuzzlesError::InvalidSettings,
         SolvePuzzlesError::NewerDatabase { version: 3 },
@@ -1114,6 +1123,195 @@ fn puzzle_problem_messages_cover_every_error_variant_in_both_languages() {
 }
 
 #[gpui::test]
+async fn current_time_cell_ticks_once_per_second_and_stops_when_paused(cx: &mut TestAppContext) {
+    let harness = Harness::new(cx, vec![standard("clock", "e2e4 e7e5")], true);
+    let clock = Rc::clone(&harness.clock);
+    let flow = Rc::clone(&harness.flow);
+    let (view, visual) = open_view(cx, &harness);
+    advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
+    settle(&view, visual);
+    advance(&view, visual, &clock, 80);
+    settle(&view, visual);
+    assert_eq!(flow.borrow().next_deadline(), None);
+    assert_eq!(
+        view.read_with(visual, |view, cx| view.clock_text(cx)),
+        "0.3s"
+    );
+    advance(&view, visual, &clock, 699);
+    settle(&view, visual);
+    assert_eq!(
+        view.read_with(visual, |view, cx| view.clock_text(cx)),
+        "0.3s"
+    );
+    advance(&view, visual, &clock, 1);
+    settle(&view, visual);
+    assert_eq!(
+        view.read_with(visual, |view, cx| view.clock_text(cx)),
+        "1.0s"
+    );
+    advance(&view, visual, &clock, 1000);
+    settle(&view, visual);
+    assert_eq!(
+        view.read_with(visual, |view, cx| view.clock_text(cx)),
+        "2.0s"
+    );
+    view.update(visual, |view, cx| {
+        view.dispatch(PuzzleAction::Pause, cx);
+    });
+    settle(&view, visual);
+    let paused = view.read_with(visual, |view, cx| view.clock_text(cx));
+    assert_eq!(paused, "2.0s");
+    advance(&view, visual, &clock, 2000);
+    settle(&view, visual);
+    assert_eq!(
+        view.read_with(visual, |view, cx| view.clock_text(cx)),
+        paused
+    );
+}
+
+#[gpui::test]
+fn solution_uses_san_with_numbers_and_marks_the_played_part(cx: &mut TestAppContext) {
+    let harness = Harness::new(
+        cx,
+        vec![fen_puzzle(
+            "scholar",
+            "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 3",
+            "g8f6 h5f7",
+            1200,
+            &["mate"],
+        )],
+        true,
+    );
+    let flow = Rc::clone(&harness.flow);
+    let clock = Rc::clone(&harness.clock);
+    let (view, visual) = open_view(cx, &harness);
+    advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
+    settle(&view, visual);
+    let snapshot = flow.borrow().snapshot();
+    let board = snapshot.board.as_ref().expect("board");
+    assert_eq!(
+        board.solution_san.as_slice(),
+        &["3... Nf6".to_owned(), "4. Qxf7#".to_owned()]
+    );
+    let tokens = super::render_solution::solution_tokens(board);
+    assert_eq!(
+        tokens
+            .iter()
+            .map(|token| (token.text.as_str(), token.played))
+            .collect::<Vec<_>>(),
+        vec![("3... Nf6", true), ("4. Qxf7#", false)]
+    );
+    view.update(visual, |view, cx| {
+        view.dispatch(PuzzleAction::SubmitMove("h5f7".into()), cx);
+    });
+    settle(&view, visual);
+    let solved = flow.borrow().snapshot();
+    let solved_board = solved.board.as_ref().expect("solved board");
+    assert!(
+        super::render_solution::solution_tokens(solved_board)
+            .iter()
+            .all(|token| token.played)
+    );
+    let tree = a11y(visual);
+    assert!(tree.contains("Solution: 3... Nf6 4. Qxf7#"), "{tree}");
+}
+
+#[gpui::test]
+fn solution_status_and_controls_stay_inside_every_window_size(cx: &mut TestAppContext) {
+    let harness = Harness::new(cx, vec![standard("long", "e2e4 e7e5 g1f3 b8c6")], true);
+    let flow = Rc::clone(&harness.flow);
+    let clock = Rc::clone(&harness.clock);
+    let (view, visual) = open_view(cx, &harness);
+    advance(&view, visual, &clock, OPPONENT_ANIMATION_MS);
+    settle(&view, visual);
+    view.update(visual, |view, cx| {
+        view.dispatch(PuzzleAction::SubmitMove("e7e5".into()), cx);
+        view.dispatch(PuzzleAction::SubmitMove("b8c6".into()), cx);
+    });
+    settle(&view, visual);
+    assert_eq!(flow.borrow().snapshot().progress.solved, 1);
+    for (width, height) in [
+        (1280.0, 800.0),
+        (1000.0, 650.0),
+        (640.0, 480.0),
+        (420.0, 780.0),
+    ] {
+        resize(&view, visual, width, height);
+        let window = visual
+            .debug_bounds("solve-puzzles-view")
+            .unwrap_or_else(|| panic!("view bounds at {width}x{height}"));
+        for id in [
+            "solve-side-to-move",
+            "solve-result",
+            "solve-solution-line",
+            "solve-solution-controls",
+        ] {
+            let bounds = visual
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id} at {width}x{height}"));
+            assert!(
+                f32::from(bounds.origin.x) >= f32::from(window.origin.x),
+                "{id} left at {width}x{height}: {bounds:?} in {window:?}"
+            );
+            assert!(
+                f32::from(bounds.origin.y) >= f32::from(window.origin.y),
+                "{id} top at {width}x{height}: {bounds:?} in {window:?}"
+            );
+            assert!(
+                bounds.origin.x + bounds.size.width
+                    <= window.origin.x + window.size.width + px(1.0),
+                "{id} right at {width}x{height}: {bounds:?} in {window:?}"
+            );
+            assert!(
+                bounds.origin.y + bounds.size.height
+                    <= window.origin.y + window.size.height + px(1.0),
+                "{id} bottom at {width}x{height}: {bounds:?} in {window:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn command_key_hints_live_in_tooltips_and_accessible_descriptions(cx: &mut TestAppContext) {
+    let harness = Harness::new(cx, vec![standard("p1", "e2e4 e7e5")], true);
+    let (view, visual) = open_view(cx, &harness);
+    let tree = a11y(visual);
+    assert!(!tree.contains("Next puzzle (N)"), "{tree}");
+    assert!(!tree.contains("Hint (H)"), "{tree}");
+    let parsed: serde_json::Value = serde_json::from_str(&tree).expect("a11y json");
+    let nodes = parsed
+        .get("nodes")
+        .and_then(|value| value.as_object())
+        .expect("nodes");
+    let mut next_description = None;
+    let mut hint_description = None;
+    for node in nodes.values() {
+        let Some(aria) = node.get("aria") else {
+            continue;
+        };
+        let label = aria.get("label").and_then(|value| value.as_str());
+        let description = aria
+            .get("description")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        match label {
+            Some("Next puzzle") => next_description = description,
+            Some("Hint") => hint_description = description,
+            _ => {}
+        }
+    }
+    assert_eq!(next_description.as_deref(), Some("N"));
+    assert_eq!(hint_description.as_deref(), Some("H"));
+    let bounds = visual.debug_bounds("solve-next").expect("next button");
+    visual.simulate_mouse_move(bounds.center(), None, Modifiers::none());
+    visual.executor().advance_clock(Duration::from_millis(500));
+    settle(&view, visual);
+    let hovered = a11y(visual);
+    assert!(hovered.contains("\"role\": \"Tooltip\""), "{hovered}");
+    assert!(hovered.contains("\"label\": \"N\""), "{hovered}");
+}
+
+#[gpui::test]
 fn missing_snapshot_and_view_helpers_are_safe(cx: &mut TestAppContext) {
     cx.update(|cx| {
         apply_theme(cx, ThemeSettings::default(), false);
@@ -1137,7 +1335,7 @@ fn missing_snapshot_and_view_helpers_are_safe(cx: &mut TestAppContext) {
             let effects = guard.apply(action, now);
             let open_game = pump_effects(&mut guard, effects, now).into_iter().next();
             Some(PuzzleUpdate {
-                snapshot: Some(guard.snapshot()),
+                snapshot: guard.snapshot(),
                 open_game,
             })
         },

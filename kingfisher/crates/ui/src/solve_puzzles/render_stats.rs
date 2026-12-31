@@ -20,15 +20,15 @@ impl SolvePuzzlesView {
             .id("solve-stats")
             .role(Role::Group)
             .aria_label(stats_aria(language, snapshot))
-            .flex()
-            .flex_wrap()
+            .grid()
+            .grid_cols(3)
             .gap(px(theme.spacing.xs))
             .w_full()
             .min_w_0();
-        let elapsed = self.current_elapsed_ms(snapshot, cx);
-        for cell in stat_cells(language, snapshot, elapsed) {
+        for cell in stat_cells(language, snapshot) {
             grid = grid.child(stat_cell(cell, theme));
         }
+        grid = grid.child(self.clock.clone());
         let meta = self.render_metadata(snapshot, language, theme);
         div()
             .flex()
@@ -153,7 +153,7 @@ struct StatCell {
     id: &'static str,
 }
 
-fn stat_cells(language: Language, snapshot: &PuzzleSnapshot, elapsed_ms: u64) -> Vec<StatCell> {
+fn stat_cells(language: Language, snapshot: &PuzzleSnapshot) -> Vec<StatCell> {
     let progress = snapshot.progress;
     vec![
         StatCell {
@@ -176,12 +176,22 @@ fn stat_cells(language: Language, snapshot: &PuzzleSnapshot, elapsed_ms: u64) ->
             value: format_elapsed(progress.total_time_ms),
             id: "solve-stat-time",
         },
+    ]
+}
+
+pub(super) fn stat_time_cell(
+    language: Language,
+    value: String,
+    theme: Theme,
+) -> Stateful<gpui::Div> {
+    stat_cell(
         StatCell {
             label: tr!(language, "solve.stats.current").to_owned(),
-            value: format_elapsed(elapsed_ms),
+            value,
             id: "solve-stat-current",
         },
-    ]
+        theme,
+    )
 }
 
 fn stat_cell(cell: StatCell, theme: Theme) -> Stateful<gpui::Div> {
@@ -194,7 +204,8 @@ fn stat_cell(cell: StatCell, theme: Theme) -> Stateful<gpui::Div> {
         .p(px(theme.spacing.xs))
         .rounded(px(theme.radius.xs))
         .bg(theme.palette.background)
-        .min_w(px(74.0))
+        .w_full()
+        .min_w(px(0.0))
         .child(
             div()
                 .text_size(px(theme.text.xs))

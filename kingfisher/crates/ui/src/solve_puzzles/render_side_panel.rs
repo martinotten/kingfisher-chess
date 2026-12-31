@@ -17,7 +17,7 @@ impl SolvePuzzlesView {
         let language = Language::current(cx);
         let database = self.render_database_label(snapshot, cx);
         let stats = self.render_stats(snapshot, cx);
-        let actions = self.render_actions(snapshot, cx);
+        let actions = self.render_actions(cx);
         let filter = self.render_filter(snapshot, cx);
         let history = self.render_history(snapshot, cx);
         div()

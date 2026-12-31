@@ -54,14 +54,12 @@ impl SolvePuzzlesView {
             view.dispatch(kingfisher_app::solve_puzzles::PuzzleAction::StartOver, cx)
         }))
         .render(cx);
-        let change_filter = Button::new(
+        let filter = Button::new(
             "solve-change-filter",
-            tr!(language, "solve.exhausted.change_filter"),
+            super::command_name(CommandId::ToggleFilter, language),
             ButtonKind::Secondary,
         )
-        .on_click(cx.listener(|view, _, window, cx| {
-            view.execute_command(CommandId::ChangeFilter, window, cx);
-        }))
+        .on_click(cx.listener(|view, _, window, cx| view.show_filter(window, cx)))
         .render(cx);
         div()
             .id("solve-exhausted-actions")
@@ -69,7 +67,7 @@ impl SolvePuzzlesView {
             .items_center()
             .gap(px(theme.spacing.sm))
             .child(start_over)
-            .child(change_filter)
+            .child(filter)
     }
 }
 
@@ -98,9 +96,9 @@ fn exhausted_text(
 }
 
 pub(super) fn describe_filter(language: Language, filter: &PuzzleFilter) -> String {
-    let range = format!("{}–{}", filter.range.min.value(), filter.range.max.value());
+    let range = format!("{}-{}", filter.range.min.value(), filter.range.max.value());
     let themes = if filter.themes.is_empty() {
-        tr!(language, "solve.filter.no_themes").to_owned()
+        tr!(language, "solve.filter.all_themes").to_owned()
     } else {
         filter
             .themes

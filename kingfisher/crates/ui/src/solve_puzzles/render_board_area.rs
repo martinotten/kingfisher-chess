@@ -147,6 +147,7 @@ impl SolvePuzzlesView {
         .render(cx);
         div()
             .id("solve-solution-controls")
+            .debug_selector(|| "solve-solution-controls".to_owned())
             .flex()
             .items_center()
             .gap(px(theme.spacing.xs))
@@ -171,6 +172,7 @@ fn status_lines(
     let mut lines = vec![
         div()
             .id("solve-side-to-move")
+            .debug_selector(|| "solve-side-to-move".to_owned())
             .text_size(px(theme.text.md))
             .text_color(theme.palette.text)
             .child(side_text(language, board.turn))
@@ -232,16 +234,8 @@ fn append_outcome_lines(
                 .into_any_element(),
         );
     }
-    if let Some(solution) = solution_text(language, board) {
-        lines.push(
-            div()
-                .id("solve-solution-line")
-                .debug_selector(|| "solve-solution-line".to_owned())
-                .text_size(px(theme.text.sm))
-                .text_color(theme.palette.muted_text)
-                .child(solution)
-                .into_any_element(),
-        );
+    if let Some(solution) = super::render_solution::solution_element(language, board, theme) {
+        lines.push(solution.into_any_element());
     }
 }
 
@@ -294,18 +288,6 @@ fn hint_text(language: Language, board: &PuzzleBoardSnapshot) -> Option<String> 
     }
 }
 
-fn solution_text(language: Language, board: &PuzzleBoardSnapshot) -> Option<String> {
-    let show = matches!(
-        board.outcome,
-        Some(PuzzleOutcome::Solved | PuzzleOutcome::SolvedWithHelp)
-    ) || board.hint == HintStep::Solution;
-    if !show {
-        return None;
-    }
-    let moves = board.solution.join(" ");
-    Some(tr_args!(language, "solve.solution.line", "moves" => moves))
-}
-
 fn board_aria(
     language: Language,
     snapshot: &PuzzleSnapshot,
@@ -349,7 +331,7 @@ fn board_description(
     if let Some(hint) = hint_text(language, board) {
         parts.push(hint);
     }
-    if let Some(solution) = solution_text(language, board) {
+    if let Some(solution) = super::render_solution::solution_text(language, board) {
         parts.push(solution);
     }
     if parts.is_empty() {

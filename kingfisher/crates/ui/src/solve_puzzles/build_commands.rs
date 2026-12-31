@@ -20,8 +20,6 @@ pub enum CommandId {
     Analyse,
     /// Start the session over from the beginning.
     StartOver,
-    /// Reveal and focus the filter controls.
-    ChangeFilter,
     /// Toggle the filter panel.
     ToggleFilter,
     /// Step one move back in the solution.
@@ -61,7 +59,7 @@ struct CommandSpec {
     name: fn(Language) -> &'static str,
 }
 
-const COMMAND_TABLE: [CommandSpec; 16] = [
+const COMMAND_TABLE: [CommandSpec; 15] = [
     CommandSpec {
         id: CommandId::Next,
         key: "N",
@@ -91,11 +89,6 @@ const COMMAND_TABLE: [CommandSpec; 16] = [
         id: CommandId::StartOver,
         key: "",
         name: |language| tr!(language, "solve.command.start_over"),
-    },
-    CommandSpec {
-        id: CommandId::ChangeFilter,
-        key: "",
-        name: |language| tr!(language, "solve.command.change_filter"),
     },
     CommandSpec {
         id: CommandId::ToggleFilter,
@@ -188,7 +181,6 @@ pub(crate) fn command_enabled(id: CommandId, snapshot: Option<&PuzzleSnapshot>) 
         CommandId::Replay => snapshot.can_replay,
         CommandId::Analyse => snapshot.can_analyse,
         CommandId::StartOver => snapshot.can_start_over,
-        CommandId::ChangeFilter => snapshot.can_change_filter,
         CommandId::ToggleFilter => snapshot.can_toggle_filter,
         CommandId::ReplayBack => snapshot.can_step_back,
         CommandId::ReplayForward => snapshot.can_step_forward,

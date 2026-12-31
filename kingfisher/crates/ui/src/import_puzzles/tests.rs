@@ -230,6 +230,31 @@ fn import_view_reports_choices_progress_mb_cancel_finish_and_errors(cx: &mut Tes
         harness.flow.borrow().snapshot().phase,
         ImportTabPhase::Failed(ImportPuzzlesError::DiskFull(_))
     ));
+
+    visual.simulate_resize(size(px(900.0), px(700.0)));
+    settle(&view, visual);
+    let column = visual
+        .debug_bounds("import-puzzles-view")
+        .expect("centered column");
+    assert!(f32::from(column.size.width) <= 560.0);
+    let window = visual.debug_bounds("import-scroll").expect("import page");
+    let left_gap = f32::from(column.origin.x) - f32::from(window.origin.x);
+    let right_gap = f32::from(window.origin.x + window.size.width)
+        - f32::from(column.origin.x + column.size.width);
+    assert!(
+        (left_gap - right_gap).abs() < 2.0,
+        "{left_gap} vs {right_gap}"
+    );
+    for (row_id, button_id) in [
+        ("import-picker-true", "import-choose-source"),
+        ("import-picker-false", "import-choose-target"),
+    ] {
+        let row = visual.debug_bounds(row_id).expect("picker row");
+        let button = visual.debug_bounds(button_id).expect("picker button");
+        assert!(f32::from(button.size.width) < f32::from(row.size.width));
+    }
+    let start = visual.debug_bounds("import-start").expect("start button");
+    assert!(f32::from(start.size.width) < f32::from(column.size.width));
 }
 
 #[test]
@@ -243,7 +268,7 @@ fn import_error_descriptions_cover_every_failure_in_both_languages() {
         ImportPuzzlesError::AlreadyExists(path.clone()),
         ImportPuzzlesError::MissingFolder(path.clone()),
         ImportPuzzlesError::ReadOnlyFolder(path.clone()),
-        ImportPuzzlesError::DiskFull(path.clone()),
+        ImportPuzzlesError::DiskFull(path),
         ImportPuzzlesError::Cancelled,
         ImportPuzzlesError::DatabaseFailed("broken".into()),
     ];

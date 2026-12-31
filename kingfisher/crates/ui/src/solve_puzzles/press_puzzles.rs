@@ -79,6 +79,13 @@ impl SolvePuzzlesView {
         self.execute_command(id, window, cx);
     }
 
+    pub(super) fn show_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter_open = true;
+        let handle = self.min_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
     pub(super) fn execute_command(
         &mut self,
         id: CommandId,
@@ -98,14 +105,12 @@ impl SolvePuzzlesView {
             CommandId::DismissError => self.dispatch(PuzzleAction::DismissError, cx),
             CommandId::RetrySave => self.dispatch(PuzzleAction::RetrySave, cx),
             CommandId::ToggleFilter => {
-                self.filter_open = !self.filter_open;
-                cx.notify();
-            }
-            CommandId::ChangeFilter => {
-                self.filter_open = true;
-                let handle = self.min_input.read(cx).focus_handle(cx);
-                window.focus(&handle, cx);
-                cx.notify();
+                if self.filter_open {
+                    self.filter_open = false;
+                    cx.notify();
+                } else {
+                    self.show_filter(window, cx);
+                }
             }
             CommandId::Analyse => self.dispatch(PuzzleAction::Analyse, cx),
             CommandId::ImportList => self.emit_event(SolvePuzzlesEvent::ImportList, cx),

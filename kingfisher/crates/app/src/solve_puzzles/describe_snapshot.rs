@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use shakmaty::san::SanPlus;
 use shakmaty::{Color, Move, Position, Square};
 
 use super::SolvePuzzles;
@@ -227,6 +228,7 @@ impl SolvePuzzles {
                 attempt.puzzle().themes.clone()
             },
             solution: Arc::new(attempt.line().ucis().to_vec()),
+            solution_san: Arc::new(solution_san_tokens(attempt)),
             replaying: shown.replaying,
         }
     }
@@ -296,6 +298,38 @@ impl SolvePuzzles {
 
 fn move_squares(mv: Move) -> Option<(Square, Square)> {
     Some((mv.from()?, mv.to()))
+}
+
+fn solution_san_tokens(attempt: &Attempt) -> Vec<String> {
+    let line = attempt.line();
+    let mut position = line.start_position().clone();
+    let mut side = position.turn();
+    let mut number = position.fullmoves().get();
+    let mut tokens = Vec::with_capacity(line.len());
+    for index in 0..line.len() {
+        let Some(mv) = line.move_at(index) else {
+            break;
+        };
+        let san = SanPlus::from_move(position.clone(), mv).to_string();
+        let token = match side {
+            Color::White => format!("{number}. {san}"),
+            Color::Black if index == 0 => format!("{number}... {san}"),
+            Color::Black => san,
+        };
+        tokens.push(token);
+        let Ok(next) = position.clone().play(mv) else {
+            break;
+        };
+        position = next;
+        if side == Color::Black {
+            number = number.saturating_add(1);
+        }
+        side = match side {
+            Color::White => Color::Black,
+            Color::Black => Color::White,
+        };
+    }
+    tokens
 }
 
 pub(super) fn uci_squares(uci: &str) -> Option<(Square, Square)> {

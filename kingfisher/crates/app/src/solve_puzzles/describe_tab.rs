@@ -148,6 +148,8 @@ pub struct PuzzleBoardSnapshot {
     pub themes: Vec<String>,
     /// Full solution moves in UCI notation.
     pub solution: Arc<Vec<String>>,
+    /// Full solution moves as SAN tokens with move numbers where needed.
+    pub solution_san: Arc<Vec<String>>,
     /// Position in the solution line during replay.
     pub replaying: Option<usize>,
 }

@@ -32,19 +32,22 @@ impl SolvePuzzlesView {
             .rounded(px(theme.radius.sm))
             .border_1()
             .border_color(theme.palette.border)
-            .bg(theme.palette.background)
-            .child(
+            .bg(theme.palette.background);
+        if self.filter_open {
+            panel = panel.child(
                 div()
                     .text_size(px(theme.text.sm))
                     .text_color(theme.palette.text)
                     .child(tr!(language, "solve.filter.title")),
-            )
-            .child(
-                div()
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.muted_text)
-                    .child(summary),
             );
+        }
+        panel = panel.child(
+            div()
+                .id("solve-filter-summary")
+                .text_size(px(theme.text.xs))
+                .text_color(theme.palette.muted_text)
+                .child(summary),
+        );
         if !self.filter_open {
             return panel;
         }
@@ -52,6 +55,7 @@ impl SolvePuzzlesView {
             .child(self.render_rating_inputs(language, cx))
             .child(self.theme_search.clone())
             .child(self.render_theme_list(snapshot, language, cx))
+            .child(self.render_options(language, snapshot, cx))
             .child(self.render_filter_footer(snapshot, language, cx));
         panel
     }

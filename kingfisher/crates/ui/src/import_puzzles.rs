@@ -1,6 +1,7 @@
 //! The puzzle list import view: source and target, progress in puzzles and MB, cancel and result.
 
 mod connect_import;
+mod render_result;
 mod translate_errors;
 
 #[cfg(test)]
@@ -12,8 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Context, FocusHandle, Focusable, IntoElement, Render, Role, Task, Window, div, prelude::*,
-    px,
+    App, Context, FocusHandle, Focusable, IntoElement, Render, Role, Stateful, Task, Window, div,
+    prelude::*, px,
 };
 use kingfisher_app::import_puzzles::{ImportAction, ImportRequest, ImportSnapshot, ImportTabPhase};
 
@@ -132,6 +133,7 @@ impl ImportPuzzlesView {
             .id("import-form")
             .flex()
             .flex_col()
+            .items_start()
             .gap(px(theme.spacing.xs))
             .w_full()
             .min_w_0()
@@ -140,7 +142,12 @@ impl ImportPuzzlesView {
             .child(start)
     }
 
-    fn picker_row(&self, language: Language, source: bool, cx: &mut Context<Self>) -> gpui::Div {
+    fn picker_row(
+        &self,
+        language: Language,
+        source: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
         let path = if source { &self.source } else { &self.target };
         let fallback = if source {
@@ -172,13 +179,20 @@ impl ImportPuzzlesView {
                 view.emit(event, cx);
             }))
             .render(cx);
+        let row_id = format!("import-picker-{source}");
+        let debug_id = row_id.clone();
         div()
+            .id(row_id)
+            .debug_selector(move || debug_id)
             .flex()
-            .flex_col()
-            .gap(px(theme.spacing.xs))
+            .items_center()
+            .gap(px(theme.spacing.sm))
             .w_full()
+            .min_w_0()
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .text_size(px(theme.text.xs))
                     .text_color(theme.palette.muted_text)
                     .child(label),
@@ -217,8 +231,10 @@ impl ImportPuzzlesView {
             .id("import-running")
             .flex()
             .flex_col()
+            .items_start()
             .gap(px(theme.spacing.xs))
             .w_full()
+            .min_w_0()
             .child(progress_bar(cx, "import-progress", label, 0.0))
             .child(
                 div()
@@ -239,7 +255,7 @@ impl ImportPuzzlesView {
     fn render_result(&self, language: Language, cx: &mut Context<Self>) -> impl IntoElement {
         let phase = self.phase();
         let theme = Theme::current(cx);
-        let message = result_message(language, &phase);
+        let message = render_result::result_message(language, &phase);
         let mut column = div()
             .id("import-result")
             .role(Role::Group)
@@ -258,7 +274,7 @@ impl ImportPuzzlesView {
                     })
                     .child(message),
             );
-        if let Some(detail) = result_detail(language, &phase, theme) {
+        if let Some(detail) = render_result::result_detail(language, &phase, theme) {
             column = column.child(detail);
         }
         column
@@ -297,61 +313,6 @@ impl ImportPuzzlesView {
     }
 }
 
-fn result_message(language: Language, phase: &ImportTabPhase) -> String {
-    match phase {
-        ImportTabPhase::Cancelled => tr!(language, "import.cancelled").to_owned(),
-        ImportTabPhase::Succeeded(summary) => tr_args!(
-            language,
-            "import.finished",
-            "puzzles" => summary.puzzles.to_string(),
-            "invalid" => summary.invalid_lines.to_string()
-        ),
-        ImportTabPhase::Failed(error) => {
-            let problem = translate_errors::import_problem(language, error);
-            format!("{} {}", problem.message, problem.action)
-        }
-        _ => String::new(),
-    }
-}
-
-fn result_detail(
-    language: Language,
-    phase: &ImportTabPhase,
-    theme: Theme,
-) -> Option<gpui::Stateful<gpui::Div>> {
-    match phase {
-        ImportTabPhase::Succeeded(summary) => {
-            let opening = tr_args!(
-                language,
-                "import.opening",
-                "puzzles" => summary.puzzles.to_string()
-            );
-            Some(
-                div()
-                    .id("import-finished")
-                    .role(Role::Group)
-                    .aria_label(opening.clone())
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.muted_text)
-                    .child(opening),
-            )
-        }
-        ImportTabPhase::Failed(error) => {
-            let problem = translate_errors::import_problem(language, error);
-            Some(
-                div()
-                    .id("import-error-action")
-                    .role(Role::Group)
-                    .aria_label(problem.action)
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.text)
-                    .child(problem.action),
-            )
-        }
-        _ => None,
-    }
-}
-
 impl Focusable for ImportPuzzlesView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.root_focus.clone()
@@ -365,33 +326,44 @@ impl Render for ImportPuzzlesView {
         let heading = tr!(language, "import.title").to_owned();
         let body = self.render_phase_body(language, cx);
         div()
-            .id("import-puzzles-view")
-            .debug_selector(|| "import-puzzles-view".to_owned())
-            .role(Role::Group)
-            .aria_label(heading)
-            .flex()
-            .flex_col()
-            .gap(px(theme.spacing.sm))
+            .id("import-scroll")
+            .debug_selector(|| "import-scroll".to_owned())
             .size_full()
-            .min_w_0()
-            .p(px(theme.spacing.sm))
+            .overflow_y_scroll()
             .bg(theme.palette.background)
-            .track_focus(&self.root_focus)
-            .rounded(px(theme.radius.md))
-            .border_1()
-            .border_color(theme.palette.border)
             .child(
                 div()
-                    .text_size(px(theme.text.lg))
-                    .text_color(theme.palette.text)
-                    .child(tr!(language, "import.title")),
+                    .flex()
+                    .justify_center()
+                    .w_full()
+                    .p(px(theme.spacing.md))
+                    .child(
+                        div()
+                            .id("import-puzzles-view")
+                            .debug_selector(|| "import-puzzles-view".to_owned())
+                            .role(Role::Group)
+                            .aria_label(heading)
+                            .flex()
+                            .flex_col()
+                            .gap(px(theme.spacing.sm))
+                            .w_full()
+                            .max_w(px(560.0))
+                            .min_w_0()
+                            .track_focus(&self.root_focus)
+                            .child(
+                                div()
+                                    .text_size(px(theme.text.lg))
+                                    .text_color(theme.palette.text)
+                                    .child(tr!(language, "import.title")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(theme.text.sm))
+                                    .text_color(theme.palette.muted_text)
+                                    .child(tr!(language, "import.description")),
+                            )
+                            .child(body),
+                    ),
             )
-            .child(
-                div()
-                    .text_size(px(theme.text.sm))
-                    .text_color(theme.palette.muted_text)
-                    .child(tr!(language, "import.description")),
-            )
-            .child(body)
     }
 }
