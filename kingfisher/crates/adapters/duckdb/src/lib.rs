@@ -1,6 +1,7 @@
 //! DuckDB-backed game databases.
 
 pub mod browse_databases;
+mod build_index;
 pub mod clean_database;
 pub mod create_database;
 pub mod explore_position;

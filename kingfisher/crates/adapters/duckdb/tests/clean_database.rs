@@ -161,3 +161,25 @@ fn a_cancelled_cleaning_keeps_the_database_and_leaves_nothing_behind() {
     assert_eq!(content(&path), before);
     assert_eq!(names(&folder), ["mine.duckdb"]);
 }
+
+#[test]
+fn cleaning_up_completes_an_index_that_an_import_left_behind() {
+    let (_folder, path) = database("mine.duckdb", &many_games(3));
+    let before = content(&path);
+    let connection = duckdb::Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "DELETE FROM positions WHERE game_id > 1;
+             UPDATE db_info SET value = '1' WHERE name = 'positions_through_game';",
+        )
+        .unwrap();
+    connection.close().unwrap();
+    let rows = |[info, games, mut positions]: [Vec<String>; 3]| {
+        positions.sort();
+        [info, games, positions]
+    };
+    let before = rows(before);
+    assert_ne!(rows(content(&path)), before);
+    DuckDbCleaner.clean_up(&path, &Cancel::new()).unwrap();
+    assert_eq!(rows(content(&path)), before);
+}

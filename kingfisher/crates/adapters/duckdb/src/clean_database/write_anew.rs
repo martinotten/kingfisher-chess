@@ -8,9 +8,10 @@ use kingfisher_app::clean_database::{CleanDatabaseError, CleanReport};
 use kingfisher_app::run_jobs::Cancel;
 
 use super::delete_games::delete_empty;
-use super::{map_engine, map_open_error, open_writable};
+use super::{map_open_error, open_writable};
+use crate::build_index::{IndexError, build_missing};
 use crate::filter_games::interruptible;
-use crate::open_database::check_source::map_io;
+use crate::open_database::check_source::{map_engine_error, map_io};
 use crate::open_database::{replace_closed_file, wait_until_unused};
 
 pub(super) fn clean_up(path: &Path, cancel: &Cancel) -> Result<CleanReport, CleanDatabaseError> {
@@ -43,7 +44,7 @@ pub(super) fn clean_up(path: &Path, cancel: &Cancel) -> Result<CleanReport, Clea
     })
 }
 
-/// Deletes empty games and copies the rest. The original is closed again afterwards.
+/// Deletes empty games, completes the index and copies the rest. The original is closed again afterwards.
 fn write_copy(path: &Path, copy: &Path, cancel: &Cancel) -> Result<u64, CleanDatabaseError> {
     let database = open_writable(path)?;
     let session = database
@@ -55,17 +56,15 @@ fn write_copy(path: &Path, copy: &Path, cancel: &Cancel) -> Result<u64, CleanDat
         cancel,
         || {
             let deleted = delete_empty(connection)?;
+            build_missing(connection, cancel)?;
             copy_all(connection, copy)?;
             Ok(deleted)
         },
-        || duckdb::Error::InvalidQuery,
+        || IndexError::Cancelled,
     )
-    .map_err(|error: duckdb::Error| {
-        if cancel.is_cancelled() {
-            CleanDatabaseError::Cancelled
-        } else {
-            map_engine(path, &error)
-        }
+    .map_err(|error| match error {
+        IndexError::Cancelled => CleanDatabaseError::Cancelled,
+        IndexError::Failed(text) => map_open_error(&map_engine_error(path, &text)),
     })
 }
 

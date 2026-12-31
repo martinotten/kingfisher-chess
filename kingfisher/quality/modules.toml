@@ -251,6 +251,7 @@ users = [
     "desktop::start_analysis",
     "desktop::start_puzzles",
     "duckdb::browse_databases",
+    "duckdb::build_index",
     "duckdb::clean_database",
     "duckdb::create_database",
     "duckdb::explore_position",
@@ -584,6 +585,7 @@ module = "duckdb::open_database"
 rule = "A database is opened, locked and version-checked in one way."
 users = [
     "duckdb::browse_databases",
+    "duckdb::build_index",
     "duckdb::clean_database",
     "duckdb::create_database",
     "duckdb::explore_position",
@@ -597,9 +599,18 @@ users = [
 ]
 
 [[shared]]
+module = "duckdb::build_index"
+rule = "The position index grows in one way, whoever completes it."
+users = [
+    "duckdb::clean_database",
+    "duckdb::import_games",
+]
+
+[[shared]]
 module = "duckdb::store_game"
 rule = "A game read back equals the game written."
 users = [
+    "duckdb::build_index",
     "duckdb::explore_position",
     "duckdb::export_games",
     "duckdb::find_games",

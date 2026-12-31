@@ -10,7 +10,6 @@
 //! import repeatable; two really identical games inside one source are stored
 //! only once, because they share the same fingerprint.
 
-mod build_index;
 mod open_source;
 mod parse_batch;
 mod read_games;
@@ -20,5 +19,4 @@ mod write_batch;
 #[cfg(test)]
 mod tests;
 
-pub use build_index::complete_position_index;
 pub use run_import::DuckDbImporter;

@@ -14,6 +14,7 @@ use kingfisher_domain::parse_pgn::parse_game;
 use tempfile::tempdir;
 
 use super::DuckDbImporter;
+use crate::build_index::{IndexError, build_missing};
 use crate::open_database::store_schema;
 use crate::open_database::{OpenOutcome, open_database};
 use crate::store_game;
@@ -126,6 +127,13 @@ fn damage_events(events: &[ImportEvent]) -> Vec<Damage> {
             _ => None,
         })
         .collect()
+}
+
+/// Completes the index the way cleaning up does.
+fn complete_index(path: &Path, cancel: &Cancel) -> Result<(), IndexError> {
+    let outcome = open_database(path).unwrap();
+    let session = outcome.database().write_session().unwrap();
+    build_missing(session.connection(), cancel)
 }
 
 #[test]
@@ -428,7 +436,7 @@ fn a_missing_index_is_completed_by_the_public_function_without_reimporting() {
     let outcome = open_database(&db).unwrap();
     assert_eq!(outcome.database().position_index_boundary().unwrap(), 1);
     drop(outcome);
-    super::complete_position_index(&db, &Cancel::new()).unwrap();
+    complete_index(&db, &Cancel::new()).unwrap();
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM positions;"), 2);
     let outcome = open_database(&db).unwrap();
     assert_eq!(outcome.database().position_index_boundary().unwrap(), 2);
@@ -1047,10 +1055,10 @@ fn completing_the_index_reports_boundary_and_rejects_cancelled_job() {
     let cancel = Cancel::new();
     cancel.cancel();
     assert!(matches!(
-        super::complete_position_index(&db, &cancel),
-        Err(ImportGamesError::Cancelled)
+        complete_index(&db, &cancel),
+        Err(IndexError::Cancelled)
     ));
-    super::complete_position_index(&db, &Cancel::new()).unwrap();
+    complete_index(&db, &Cancel::new()).unwrap();
     let outcome = open_database(&db).unwrap();
     assert_eq!(outcome.database().position_index_boundary().unwrap(), 2);
 }
@@ -1087,17 +1095,17 @@ fn disk_full_during_index_phase_keeps_games_and_index_completes_later() {
     );
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM games;"), 2);
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM positions;"), 0);
-    super::build_index::fail_next_index_append_for_test();
+    crate::build_index::fail_next_index_append_for_test();
     assert_eq!(
-        super::complete_position_index(&db, &Cancel::new()),
-        Err(ImportGamesError::DiskFull(db.clone()))
+        complete_index(&db, &Cancel::new()),
+        Err(IndexError::Failed("No space left on device".to_owned()))
     );
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM games;"), 2);
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM positions;"), 0);
     let outcome = open_database(&db).unwrap();
     assert_eq!(outcome.database().position_index_boundary().unwrap(), 0);
     drop(outcome);
-    super::complete_position_index(&db, &Cancel::new()).unwrap();
+    complete_index(&db, &Cancel::new()).unwrap();
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM positions;"), 6);
     let outcome = open_database(&db).unwrap();
     assert_eq!(outcome.database().position_index_boundary().unwrap(), 2);
@@ -1112,56 +1120,20 @@ fn cancelled_replay_and_append_leave_the_index_unchanged() {
     let cancel = Cancel::new();
     cancel.cancel();
     assert_eq!(
-        super::build_index::replay_chunk_for_test(&cancel),
-        Err(ImportGamesError::Cancelled)
+        crate::build_index::replay_chunk_for_test(&cancel),
+        Err(IndexError::Cancelled)
     );
     connection.execute_batch("BEGIN TRANSACTION;").unwrap();
     let rows = [(0_u32, 0_u8, 1_u32)];
     assert_eq!(
-        super::build_index::append_rows_for_test(&connection, &db, &rows, &cancel),
-        Err(ImportGamesError::Cancelled)
+        crate::build_index::append_rows_for_test(&connection, &rows, &cancel),
+        Err(IndexError::Cancelled)
     );
     connection.execute_batch("ROLLBACK;").unwrap();
     let count: i64 = connection
         .query_row("SELECT COUNT(*) FROM positions;", [], |row| row.get(0))
         .unwrap();
     assert_eq!(count, 0);
-}
-
-#[test]
-fn complete_index_reports_open_newer_and_layout_errors() {
-    let dir = tempdir().unwrap();
-    let missing = dir.path().join("missing.duckdb");
-    assert_eq!(
-        super::complete_position_index(&missing, &Cancel::new()),
-        Err(ImportGamesError::DatabaseNotFound(missing.clone()))
-    );
-    let newer = dir.path().join("newer.duckdb");
-    create_database(&newer);
-    {
-        let connection = Connection::open(&newer).unwrap();
-        connection
-            .execute_batch(
-                "UPDATE db_info SET value = '2' WHERE name = 'format_version'; CHECKPOINT;",
-            )
-            .unwrap();
-    }
-    assert_eq!(
-        super::complete_position_index(&newer, &Cancel::new()),
-        Err(ImportGamesError::NewerFormat { version: 2 })
-    );
-    let malformed = dir.path().join("malformed.duckdb");
-    create_database(&malformed);
-    {
-        let connection = Connection::open(&malformed).unwrap();
-        connection
-            .execute_batch("DROP TABLE games; CREATE TABLE games (id UINTEGER); CHECKPOINT;")
-            .unwrap();
-    }
-    assert!(matches!(
-        super::complete_position_index(&malformed, &Cancel::new()),
-        Err(ImportGamesError::DatabaseFailed(_))
-    ));
 }
 
 #[test]
@@ -1237,7 +1209,7 @@ fn a_cancel_requested_after_replay_rolls_back_the_index_run() {
     let db = dir.path().join("late-index-cancel.duckdb");
     create_database(&db);
     let file = source(dir.path(), "one.pgn", "[White \"A\"]\n\n1. e4 *");
-    super::build_index::cancel_after_replay_for_test();
+    crate::build_index::cancel_after_replay_for_test();
     let mut events = Vec::new();
     assert_eq!(
         import(&db, &[file], &Cancel::new(), &mut events),
@@ -1245,7 +1217,7 @@ fn a_cancel_requested_after_replay_rolls_back_the_index_run() {
     );
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM games;"), 1);
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM positions;"), 0);
-    super::complete_position_index(&db, &Cancel::new()).unwrap();
+    complete_index(&db, &Cancel::new()).unwrap();
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM positions;"), 2);
 }
 

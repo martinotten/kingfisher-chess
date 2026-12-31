@@ -1,6 +1,8 @@
 //! Builds the derived position index from the games table.
+//!
+//! Every game up to a stored boundary is in the index. An import that was stopped leaves the
+//! boundary behind; searches then read the remaining games one by one.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use duckdb::arrow::array::{UInt8Array, UInt32Array};
@@ -8,11 +10,9 @@ use duckdb::arrow::datatypes::{DataType, Field, Schema};
 use duckdb::arrow::record_batch::RecordBatch;
 use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 use duckdb::{Connection, params};
-use kingfisher_app::import_games::ImportGamesError;
 use kingfisher_app::run_jobs::Cancel;
 
-use super::run_import::{map_database_error, map_open_error};
-use crate::open_database::{OpenOutcome, open_database, store_schema};
+use crate::open_database::store_schema;
 use crate::store_game::{IndexReplay, NO_MOVE_BYTE, ReplayScratch};
 
 const GAMES_PER_RUN: i64 = 50_000;
@@ -51,9 +51,7 @@ struct IndexGame {
 }
 
 #[cfg(test)]
-pub(crate) fn replay_chunk_for_test(
-    cancel: &Cancel,
-) -> Result<Vec<(u32, u8, u32)>, ImportGamesError> {
+pub(crate) fn replay_chunk_for_test(cancel: &Cancel) -> Result<Vec<(u32, u8, u32)>, IndexError> {
     let game = IndexGame {
         id: 1,
         moves: vec![0],
@@ -67,60 +65,37 @@ pub(crate) fn replay_chunk_for_test(
 #[cfg(test)]
 pub(crate) fn append_rows_for_test(
     connection: &Connection,
-    database: &Path,
     rows: &[(u32, u8, u32)],
     cancel: &Cancel,
-) -> Result<(), ImportGamesError> {
-    append_rows(connection, database, rows, cancel)
+) -> Result<(), IndexError> {
+    append_rows(connection, rows, cancel)
 }
 
-/// Completes the position index of a database after a crash or cancellation.
-///
-/// # Errors
-///
-/// Returns a typed import error when the database cannot be opened, cancelled,
-/// or written.
-pub fn complete_position_index(
-    database_path: &Path,
-    cancel: &Cancel,
-) -> Result<(), ImportGamesError> {
-    let outcome =
-        open_database(database_path).map_err(|error| map_open_error(database_path, &error))?;
-    let database = match outcome {
-        OpenOutcome::Writable(database) => database,
-        OpenOutcome::NewerFormat(newer) => {
-            return Err(ImportGamesError::NewerFormat {
-                version: newer.version(),
-            });
-        }
-        OpenOutcome::ReadOnlyPlace(_) => {
-            return Err(ImportGamesError::ReadOnlyFolder(
-                database_path.to_path_buf(),
-            ));
-        }
-    };
-    let session = database
-        .write_session()
-        .map_err(|error| map_open_error(database_path, &error))?;
-    build_missing(session.connection(), database_path, cancel)?;
-    super::write_batch::checkpoint(session.connection(), database_path)
+/// Why the index was not completed. Games already in the index stay there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum IndexError {
+    /// The work was cancelled.
+    Cancelled,
+    /// The database or a stored game could not be used; the text comes from there.
+    Failed(String),
+}
+
+impl From<duckdb::Error> for IndexError {
+    fn from(error: duckdb::Error) -> Self {
+        Self::Failed(error.to_string())
+    }
 }
 
 /// Builds all missing index rows above the stored boundary.
-pub(crate) fn build_missing(
-    connection: &Connection,
-    database: &Path,
-    cancel: &Cancel,
-) -> Result<(), ImportGamesError> {
+pub(crate) fn build_missing(connection: &Connection, cancel: &Cancel) -> Result<(), IndexError> {
     loop {
-        let through = store_schema::read_counter(connection, store_schema::POSITIONS_THROUGH_KEY)
-            .map_err(|error| map_database_error(database, &error))?;
-        let games = next_games(connection, database, through)?;
+        let through = store_schema::read_counter(connection, store_schema::POSITIONS_THROUGH_KEY)?;
+        let games = next_games(connection, through)?;
         let Some(last_id) = games.last().map(|game| game.id) else {
             return Ok(());
         };
         if cancel.is_cancelled() {
-            return Err(ImportGamesError::Cancelled);
+            return Err(IndexError::Cancelled);
         }
         let mut rows = replay_games(&games, cancel)?;
         #[cfg(test)]
@@ -128,46 +103,35 @@ pub(crate) fn build_missing(
             cancel.cancel();
         }
         if cancel.is_cancelled() {
-            return Err(ImportGamesError::Cancelled);
+            return Err(IndexError::Cancelled);
         }
         rows.sort_unstable();
-        write_run(connection, database, (&rows, last_id), cancel)?;
+        write_run(connection, (&rows, last_id), cancel)?;
     }
 }
 
-fn next_games(
-    connection: &Connection,
-    database: &Path,
-    through: u32,
-) -> Result<Vec<IndexGame>, ImportGamesError> {
-    let mut statement = connection
-        .prepare(
-            "SELECT id, moves, start_fen, tag_names, tag_values
+fn next_games(connection: &Connection, through: u32) -> Result<Vec<IndexGame>, IndexError> {
+    let mut statement = connection.prepare(
+        "SELECT id, moves, start_fen, tag_names, tag_values
              FROM games WHERE id > ? ORDER BY id LIMIT ?;",
-        )
-        .map_err(|error| map_database_error(database, &error))?;
-    let rows = statement
-        .query_map(params![through, GAMES_PER_RUN], |row| {
-            Ok(IndexGame {
-                id: row.get(0)?,
-                moves: row.get(1)?,
-                start_fen: row.get(2)?,
-                tag_names: row.get(3)?,
-                tag_values: row.get(4)?,
-            })
+    )?;
+    let rows = statement.query_map(params![through, GAMES_PER_RUN], |row| {
+        Ok(IndexGame {
+            id: row.get(0)?,
+            moves: row.get(1)?,
+            start_fen: row.get(2)?,
+            tag_names: row.get(3)?,
+            tag_values: row.get(4)?,
         })
-        .map_err(|error| map_database_error(database, &error))?;
+    })?;
     let mut games = Vec::new();
     for row in rows {
-        games.push(row.map_err(|error| map_database_error(database, &error))?);
+        games.push(row?);
     }
     Ok(games)
 }
 
-fn replay_games(
-    games: &[IndexGame],
-    cancel: &Cancel,
-) -> Result<Vec<PositionRow>, ImportGamesError> {
+fn replay_games(games: &[IndexGame], cancel: &Cancel) -> Result<Vec<PositionRow>, IndexError> {
     let workers = std::thread::available_parallelism().map_or(1, |value| value.get().min(8));
     if workers <= 1 || games.len() < 32 {
         return replay_chunk(games, cancel);
@@ -183,9 +147,9 @@ fn replay_games(
         let mut combined = Vec::new();
         let mut parts = Vec::new();
         for handle in handles {
-            let part = handle.join().map_err(|_| {
-                ImportGamesError::DatabaseFailed("replay worker panicked".to_owned())
-            })??;
+            let part = handle
+                .join()
+                .map_err(|_| IndexError::Failed("replay worker panicked".to_owned()))??;
             parts.push(part);
         }
         parts.sort_by_key(|(start, _)| *start);
@@ -196,15 +160,12 @@ fn replay_games(
     })
 }
 
-fn replay_chunk(
-    games: &[IndexGame],
-    cancel: &Cancel,
-) -> Result<Vec<PositionRow>, ImportGamesError> {
+fn replay_chunk(games: &[IndexGame], cancel: &Cancel) -> Result<Vec<PositionRow>, IndexError> {
     let mut rows = Vec::new();
     let mut scratch = ReplayScratch::default();
     for game in games {
         if cancel.is_cancelled() {
-            return Err(ImportGamesError::Cancelled);
+            return Err(IndexError::Cancelled);
         }
         let positions = scratch
             .replay_index_game(IndexReplay {
@@ -213,7 +174,7 @@ fn replay_chunk(
                 tag_names: &game.tag_names,
                 tag_values: &game.tag_values,
             })
-            .map_err(|error| ImportGamesError::DatabaseFailed(error.to_string()))?;
+            .map_err(|error| IndexError::Failed(error.to_string()))?;
         rows.extend(
             positions
                 .iter()
@@ -225,45 +186,39 @@ fn replay_chunk(
 
 fn write_run(
     connection: &Connection,
-    database: &Path,
     run: (&[PositionRow], u32),
     cancel: &Cancel,
-) -> Result<(), ImportGamesError> {
+) -> Result<(), IndexError> {
     let (rows, last_id) = run;
-    connection
-        .execute_batch("BEGIN TRANSACTION;")
-        .map_err(|error| map_database_error(database, &error))?;
-    let result = append_rows(connection, database, rows, cancel).and_then(|()| {
+    connection.execute_batch("BEGIN TRANSACTION;")?;
+    let result = append_rows(connection, rows, cancel).and_then(|()| {
         store_schema::write_info(
             connection,
             store_schema::POSITIONS_THROUGH_KEY,
             &last_id.to_string(),
         )
-        .map_err(|error| map_database_error(database, &error))
+        .map_err(IndexError::from)
     });
     match result.and_then(|()| {
         connection
             .execute_batch("COMMIT;")
-            .map_err(|error| map_database_error(database, &error))
+            .map_err(IndexError::from)
     }) {
         Ok(()) => Ok(()),
-        Err(error) => Err(abort(connection, database, error)),
+        Err(error) => Err(abort(connection, error)),
     }
 }
 
 fn append_rows(
     connection: &Connection,
-    database: &Path,
     rows: &[PositionRow],
     cancel: &Cancel,
-) -> Result<(), ImportGamesError> {
+) -> Result<(), IndexError> {
     #[cfg(test)]
     if FAIL_NEXT_APPEND.with(|flag| flag.replace(false)) {
-        return Err(ImportGamesError::DiskFull(database.to_path_buf()));
+        return Err(IndexError::Failed("No space left on device".to_owned()));
     }
-    connection
-        .register_table_function::<ArrowVTab>("arrow")
-        .map_err(|error| map_database_error(database, &error))?;
+    connection.register_table_function::<ArrowVTab>("arrow")?;
     let schema = Arc::new(Schema::new(vec![
         Field::new("hash", DataType::UInt32, false),
         Field::new("next_move", DataType::UInt8, true),
@@ -271,7 +226,7 @@ fn append_rows(
     ]));
     for chunk in rows.chunks(ARROW_BATCH_ROWS) {
         if cancel.is_cancelled() {
-            return Err(ImportGamesError::Cancelled);
+            return Err(IndexError::Cancelled);
         }
         let hashes = UInt32Array::from(chunk.iter().map(|row| row.0).collect::<Vec<_>>());
         let moves = UInt8Array::from(
@@ -285,27 +240,27 @@ fn append_rows(
             schema.clone(),
             vec![Arc::new(hashes), Arc::new(moves), Arc::new(games)],
         )
-        .map_err(|error| ImportGamesError::DatabaseFailed(error.to_string()))?;
+        .map_err(|error| IndexError::Failed(error.to_string()))?;
         let registration = ArrowBatchRegistration::new(batch);
-        connection
-            .execute(
-                "INSERT INTO positions SELECT hash, next_move, game_id FROM arrow(?);",
-                [&registration],
-            )
-            .map_err(|error| map_database_error(database, &error))?;
+        connection.execute(
+            "INSERT INTO positions SELECT hash, next_move, game_id FROM arrow(?);",
+            [&registration],
+        )?;
     }
     Ok(())
 }
 
-fn abort(connection: &Connection, database: &Path, error: ImportGamesError) -> ImportGamesError {
+fn abort(connection: &Connection, error: IndexError) -> IndexError {
     match connection.execute_batch("ROLLBACK;") {
         Ok(()) => error,
-        Err(rollback_error) => map_database_error(database, &rollback_error),
+        Err(rollback_error) => rollback_error.into(),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::open_database::store_schema;
     use tempfile::tempdir;
@@ -323,8 +278,8 @@ mod tests {
         let path = dir.path().join("broken-index.duckdb");
         let connection = Connection::open(&path).unwrap();
         assert!(matches!(
-            next_games(&connection, &path, 0),
-            Err(ImportGamesError::DatabaseFailed(_))
+            next_games(&connection, 0),
+            Err(IndexError::Failed(_))
         ));
         drop(connection);
 
@@ -333,8 +288,8 @@ mod tests {
         connection.execute_batch("DROP TABLE positions;").unwrap();
         let rows = [(1_u32, 0_u8, 1_u32)];
         assert!(matches!(
-            append_rows(&connection, &path, &rows, &Cancel::new()),
-            Err(ImportGamesError::DatabaseFailed(_))
+            append_rows(&connection, &rows, &Cancel::new()),
+            Err(IndexError::Failed(_))
         ));
     }
 
@@ -350,18 +305,18 @@ mod tests {
         };
         assert!(matches!(
             replay_chunk(&[bad], &cancel),
-            Err(ImportGamesError::DatabaseFailed(_))
+            Err(IndexError::Failed(_))
         ));
 
         let dir = tempdir().unwrap();
         let path = dir.path().join("rollback.duckdb");
         let connection = connection_with_schema(&path);
-        let error = abort(&connection, &path, ImportGamesError::Cancelled);
-        assert!(matches!(error, ImportGamesError::DatabaseFailed(_)));
+        let error = abort(&connection, IndexError::Cancelled);
+        assert!(matches!(error, IndexError::Failed(_)));
         connection.execute_batch("BEGIN TRANSACTION;").unwrap();
         assert!(matches!(
-            write_run(&connection, &path, (&[], 1), &cancel),
-            Err(ImportGamesError::DatabaseFailed(_))
+            write_run(&connection, (&[], 1), &cancel),
+            Err(IndexError::Failed(_))
         ));
     }
 
@@ -373,12 +328,12 @@ mod tests {
         connection.execute_batch("DROP TABLE db_info;").unwrap();
         let cancel = Cancel::new();
         assert!(matches!(
-            build_missing(&connection, &path, &cancel),
-            Err(ImportGamesError::DatabaseFailed(_))
+            build_missing(&connection, &cancel),
+            Err(IndexError::Failed(_))
         ));
         assert!(matches!(
-            write_run(&connection, &path, (&[(1, 0, 1)], 1), &cancel),
-            Err(ImportGamesError::DatabaseFailed(_))
+            write_run(&connection, (&[(1, 0, 1)], 1), &cancel),
+            Err(IndexError::Failed(_))
         ));
         let count: i64 = connection
             .query_row("SELECT COUNT(*) FROM positions;", [], |row| row.get(0))
@@ -402,13 +357,10 @@ mod tests {
                 tag_values: Vec::new(),
             })
             .collect();
+        assert_eq!(replay_games(&games, &cancel), Err(IndexError::Cancelled));
         assert_eq!(
-            replay_games(&games, &cancel),
-            Err(ImportGamesError::Cancelled)
-        );
-        assert_eq!(
-            append_rows(&connection, &path, &[(1, 0, 1)], &cancel),
-            Err(ImportGamesError::Cancelled)
+            append_rows(&connection, &[(1, 0, 1)], &cancel),
+            Err(IndexError::Cancelled)
         );
         let count: i64 = connection
             .query_row("SELECT COUNT(*) FROM positions;", [], |row| row.get(0))

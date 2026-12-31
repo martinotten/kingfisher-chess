@@ -15,13 +15,15 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use kingfisher_app::clean_database::CleanDatabasePort;
 use kingfisher_app::create_database::{CreateDatabasePort, CreateDatabaseRequest};
 use kingfisher_app::import_games::{
     ImportEvent, ImportGamesError, ImportGamesPort, ImportJob, ImportRequest, ImportSummary,
 };
 use kingfisher_app::run_jobs::Cancel;
+use kingfisher_duckdb::clean_database::DuckDbCleaner;
 use kingfisher_duckdb::create_database::DuckDbCreator;
-use kingfisher_duckdb::import_games::{DuckDbImporter, complete_position_index};
+use kingfisher_duckdb::import_games::DuckDbImporter;
 use kingfisher_duckdb::open_database::open_database;
 
 const GAMES: usize = 6000;
@@ -198,7 +200,7 @@ fn importing_killed_during_index_keeps_all_games_and_index_completes_later() {
     let outcome = open_database(&db).unwrap();
     assert_eq!(outcome.database().position_index_boundary().unwrap(), 0);
     drop(outcome);
-    complete_position_index(&db, &Cancel::new()).unwrap();
+    DuckDbCleaner.clean_up(&db, &Cancel::new()).unwrap();
     assert_eq!(count(&db, "games"), INDEX_GAMES as i64);
     assert_eq!(count(&db, "positions"), INDEX_GAMES as i64 * 4);
     let outcome = open_database(&db).unwrap();

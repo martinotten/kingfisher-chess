@@ -12,6 +12,7 @@ use kingfisher_app::run_jobs::Cancel;
 use super::parse_batch::{PreparedGame, parse_batch};
 use super::read_games::GameStream;
 use super::write_batch::{self, BatchWriter, ImportStats};
+use crate::build_index::{IndexError, build_missing};
 use crate::open_database::{OpenError, OpenOutcome, open_database};
 
 const MAX_DAMAGE_EVENTS: u64 = 1000;
@@ -94,7 +95,8 @@ fn run_sources(
         }
     }
     state.report_sorting();
-    super::build_index::build_missing(connection, &request.database, state.cancel)?;
+    build_missing(connection, state.cancel)
+        .map_err(|error| map_index_error(&request.database, error))?;
     write_batch::checkpoint(connection, &request.database)?;
     state.finish_progress();
     Ok(ImportSummary {
@@ -217,12 +219,23 @@ pub(crate) fn map_open_error(path: &Path, error: &OpenError) -> ImportGamesError
     }
 }
 
+fn map_index_error(database: &Path, error: IndexError) -> ImportGamesError {
+    match error {
+        IndexError::Cancelled => ImportGamesError::Cancelled,
+        IndexError::Failed(text) => map_database_text(database, text),
+    }
+}
+
 pub(crate) fn map_database_error(database: &Path, error: &duckdb::Error) -> ImportGamesError {
-    let mapped = crate::open_database::check_source::map_engine_error(database, &error.to_string());
+    map_database_text(database, error.to_string())
+}
+
+fn map_database_text(database: &Path, text: String) -> ImportGamesError {
+    let mapped = crate::open_database::check_source::map_engine_error(database, &text);
     match mapped {
         OpenError::DiskFull(_) => ImportGamesError::DiskFull(database.to_path_buf()),
         OpenError::Locked(_) => ImportGamesError::Locked(database.to_path_buf()),
         OpenError::ReadOnlyFolder(_) => ImportGamesError::ReadOnlyFolder(database.to_path_buf()),
-        _ => ImportGamesError::DatabaseFailed(error.to_string()),
+        _ => ImportGamesError::DatabaseFailed(text),
     }
 }
