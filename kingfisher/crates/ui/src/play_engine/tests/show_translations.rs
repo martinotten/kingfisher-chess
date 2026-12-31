@@ -201,19 +201,6 @@ fn assert_play_problem(error: &PlayError, message: &str, action: &str) {
 }
 
 #[test]
-fn stale_background_reply_has_its_own_message() {
-    use kingfisher_app::play_engine::{PlayError, SearchToken};
-    let error = PlayError::StaleBackground {
-        token: SearchToken::new(7),
-    };
-    assert_play_problem(
-        &error,
-        "An outdated engine reply was ignored.",
-        "Continue playing.",
-    );
-}
-
-#[test]
 fn book_failure_messages_are_exact() {
     use kingfisher_app::play_engine::{BookError, BookFault, EngineFailure, PlayError};
     let path = std::path::PathBuf::from("book.bin");

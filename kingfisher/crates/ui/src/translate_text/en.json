@@ -760,7 +760,6 @@
   "play.error.takeback_out_of_range": "That takeback is not possible.",
   "play.error.not_side_to_move": "Only the side to move can claim a draw.",
   "play.error.draw_not_claimable": "No draw can be claimed here.",
-  "play.error.stale": "An outdated engine reply was ignored.",
   "play.error.history": "The game history is inconsistent.",
   "play.error.clock": "The clock rejected that action.",
   "play.error.edit": "The game could not be changed.",
