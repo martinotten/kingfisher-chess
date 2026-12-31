@@ -163,7 +163,7 @@ impl Workspace {
         self.publish_databases(cx);
     }
 
-    fn open_catalogue_database(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn open_catalogue_database(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.databases.browse.state.catalog.select(&path) {
             self.publish_databases(cx);
         }

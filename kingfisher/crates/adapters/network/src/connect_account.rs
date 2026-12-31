@@ -11,7 +11,7 @@ use std::fmt;
 
 use crate::allow_network::HttpClient;
 
-pub use store_token::{DEFAULT_SERVICE, KeyringVault};
+pub use store_token::KeyringVault;
 pub use wait_callback::LoopbackServer;
 
 /// Account transport backed by the shared HTTP client.

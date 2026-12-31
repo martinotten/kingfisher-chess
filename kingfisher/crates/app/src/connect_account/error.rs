@@ -8,6 +8,9 @@ pub enum AccountError {
     /// An account name is empty or contains unsupported characters.
     #[error("the account name is not valid")]
     InvalidUsername,
+    /// The server knows nobody with this name.
+    #[error("there is no player with this name")]
+    UnknownPlayer,
     /// An access token is empty.
     #[error("the access token is empty")]
     InvalidToken,

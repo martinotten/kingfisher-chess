@@ -22,6 +22,7 @@ const ENDGAME: &str = r#"{"category": "win", "dtm": 1, "moves": [
 #[derive(Default)]
 pub(super) struct FakeOnline {
     asked: Mutex<Vec<String>>,
+    tokens: Mutex<Vec<String>>,
     pub(super) failure: Mutex<Option<RequestError>>,
 }
 
@@ -36,6 +37,11 @@ impl FakeOnline {
     /// Takes the paths asked for since the last call.
     pub(super) fn take_asked(&self) -> Vec<String> {
         std::mem::take(&mut lock(&self.asked))
+    }
+
+    /// Takes the authorizations sent since the last call.
+    pub(super) fn take_tokens(&self) -> Vec<String> {
+        std::mem::take(&mut lock(&self.tokens))
     }
 
     fn answer(&self, url: &str) -> Result<Vec<u8>, RequestError> {
@@ -59,6 +65,8 @@ impl ExplorerHttp for FakeOnline {
         request: ExplorerRequest,
         _: Cancel,
     ) -> BoxFuture<'static, Result<Vec<u8>, ExplorerError>> {
+        let authorization = request.token.and_then(|token| token.authorization_header());
+        lock(&self.tokens).extend(authorization);
         Box::pin(ready(
             self.answer(&request.url).map_err(ExplorerError::from),
         ))

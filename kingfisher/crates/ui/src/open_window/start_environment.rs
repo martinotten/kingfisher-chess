@@ -5,6 +5,7 @@ mod choose_paths;
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_databases::DatabaseCatalogPort;
 use kingfisher_app::browse_files::{BrowseError, FileShelf};
+use kingfisher_app::connect_account::{AccountFlow, GameInbox};
 use kingfisher_app::create_database::CreateDatabasePort;
 use kingfisher_app::explore_online::Explorer;
 use kingfisher_app::explore_position::ExplorePositionPort;
@@ -321,6 +322,14 @@ pub struct DatabasePorts {
     pub folder: PathBuf,
 }
 
+/// Ports used by the accounts page.
+pub struct AccountPorts {
+    /// Signs in, finds players and downloads their games.
+    pub flow: Arc<AccountFlow>,
+    /// Keeps received games until they are in a database.
+    pub inbox: Arc<dyn GameInbox>,
+}
+
 /// Ports used by the online part of the explorer panel.
 pub struct OnlinePorts {
     /// Asks Lichess what was played in a position.
@@ -363,6 +372,8 @@ pub struct Services {
     pub files: FilePorts,
     /// Database pages and explorer ports.
     pub databases: DatabasePorts,
+    /// Accounts page ports.
+    pub accounts: AccountPorts,
     /// Online explorer and tablebase ports.
     pub online: OnlinePorts,
     /// Shared workspace runtime and startup data.

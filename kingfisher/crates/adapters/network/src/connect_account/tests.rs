@@ -28,7 +28,7 @@ use kingfisher_app::run_jobs::Cancel;
 
 use super::store_token::{delete_token, load_token, store_token};
 use super::wait_callback::{CallbackQuery, parse_callback};
-use super::{ConnectAccountClient, DEFAULT_SERVICE, KeyringVault, LoopbackServer};
+use super::{ConnectAccountClient, KeyringVault, LoopbackServer};
 use crate::allow_network::tests::{Reply, TestServer};
 
 #[derive(Default)]
@@ -190,25 +190,12 @@ async fn permission_off_makes_zero_connections_for_all_account_functions() {
         pending.complete(&Cancel::new()).await,
         Err(AccountError::Request(RequestError::NotAllowed))
     );
-    assert_eq!(
-        flow.sign_in_with_token(AccessToken::new("token"), &Cancel::new())
-            .await,
-        Err(AccountError::Request(RequestError::NotAllowed))
-    );
-    assert_eq!(
-        flow.sign_in_chess_com("Alice", &Cancel::new()).await,
-        Err(AccountError::Request(RequestError::NotAllowed))
-    );
-    assert_eq!(
-        flow.load_session(Provider::Lichess, "Alice", &Cancel::new())
-            .await,
-        Err(AccountError::Request(RequestError::NotAllowed))
-    );
-    assert_eq!(
-        flow.load_session(Provider::ChessCom, "Alice", &Cancel::new())
-            .await,
-        Err(AccountError::Request(RequestError::NotAllowed))
-    );
+    for provider in [Provider::Lichess, Provider::ChessCom] {
+        assert_eq!(
+            flow.look_up(provider, "Alice", &Cancel::new()).await,
+            Err(AccountError::Request(RequestError::NotAllowed))
+        );
+    }
     let session = kingfisher_app::connect_account::AccountSession::new(
         Provider::Lichess,
         AccountProfile {
@@ -749,6 +736,14 @@ fn callback_parser_reads_code_state_and_error_queries() {
     assert_eq!(parse_callback(&[0xff, 0xfe]), None);
 }
 
+/// All tests share one store in memory.
+fn use_mock_keys() {
+    static STORE: std::sync::Once = std::sync::Once::new();
+    STORE.call_once(|| {
+        keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
+    });
+}
+
 fn mock_entry(service: &str, user: &str) -> keyring::Entry {
     keyring::Entry {
         inner: keyring_core::Entry::new(service, user).unwrap(),
@@ -757,7 +752,7 @@ fn mock_entry(service: &str, user: &str) -> keyring::Entry {
 
 #[tokio::test]
 async fn keyring_helpers_and_async_vault_cover_success_and_degradation() {
-    keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
+    use_mock_keys();
     let entry = mock_entry("service", "lichess:alice");
     let token = AccessToken::new("secret-token");
     assert_eq!(store_token(Ok(entry), &token), TokenStorage::Persisted);
@@ -821,14 +816,8 @@ async fn keyring_helpers_and_async_vault_cover_success_and_degradation() {
     ));
     assert_eq!(delete_token(Ok(delete_error)), Err(AccountError::KeyStore));
 
-    let vault = KeyringVault::new();
-    assert_eq!(vault.service(), DEFAULT_SERVICE);
-    assert_eq!(KeyringVault::default().service(), DEFAULT_SERVICE);
-    let custom = KeyringVault::with_service("other-service");
-    assert_eq!(custom.service(), "other-service");
-    assert!(format!("{custom:?}").contains("other-service"));
     let mock_vault =
-        KeyringVault::with_entry_factory("svc", |key| Ok(mock_entry("svc", &key.storage_key())));
+        KeyringVault::with_entry_factory(|key| Ok(mock_entry("svc", &key.storage_key())));
     let key = AccountKey::new(Provider::Lichess, "MockUser");
     assert_eq!(
         mock_vault.save(key.clone(), token.clone()).await,
@@ -847,7 +836,7 @@ async fn keyring_helpers_and_async_vault_cover_success_and_degradation() {
     assert_eq!(mock_vault.load(key.clone()).await, Ok(None));
     mock_vault.delete(key).await.unwrap();
 
-    let broken_vault = KeyringVault::with_entry_factory("svc", |_| {
+    let broken_vault = KeyringVault::with_entry_factory(|_| {
         Err(keyring::Error::Invalid(
             "test".to_owned(),
             "broken".to_owned(),
@@ -863,4 +852,50 @@ async fn keyring_helpers_and_async_vault_cover_success_and_degradation() {
         Err(AccountError::KeyStore)
     );
     assert_eq!(broken_vault.delete(key).await, Err(AccountError::KeyStore));
+}
+
+#[test]
+fn a_window_outside_of_the_runtime_signs_in_and_streams_games() {
+    use_mock_keys();
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    let runtime = builder.worker_threads(1).enable_all().build().unwrap();
+    let handle = runtime.handle().clone();
+    // The window has neither sockets nor timers of its own.
+    let window = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+
+    let callback = LoopbackServer::new()
+        .on_runtime(handle.clone())
+        .bind()
+        .unwrap();
+    let address = address_of(callback.redirect_uri());
+    let browser = runtime.spawn(async move {
+        let raw = "GET /callback?code=c&state=expected HTTP/1.1\r\n\r\n";
+        send_raw(address, raw.as_bytes()).await
+    });
+    let params = window.block_on(callback.wait(valid_request("expected"), Cancel::new()));
+    assert_eq!(params.unwrap().code, "c");
+    assert!(runtime.block_on(browser).unwrap().contains("200 OK"));
+
+    let vault =
+        KeyringVault::with_entry_factory(|key| Ok(mock_entry("window", &key.storage_key())))
+            .on_runtime(handle.clone());
+    let key = AccountKey::new(Provider::Lichess, "Window");
+    let saved = window.block_on(vault.save(key.clone(), AccessToken::new("kept")));
+    assert_eq!(saved, Ok(TokenStorage::Persisted));
+    let loaded = window.block_on(vault.load(key)).unwrap();
+    assert_eq!(loaded.unwrap().secret(), "kept");
+
+    let server = runtime.block_on(TestServer::start(|_, _| Reply::ok("1. e4 *")));
+    let http = server.client(NetworkPermission::new(true));
+    let client = ConnectAccountClient::new(http.on_runtime(handle));
+    let sink = Arc::new(RecordingSink::default());
+    let request = LichessGamesRequest {
+        url: "https://lichess.org/api/games/user/Alice".to_owned(),
+        token: None,
+    };
+    let streamed = client.stream_lichess_games(request, Cancel::new(), sink.clone());
+    window.block_on(streamed).unwrap();
+    assert_eq!(sink.writes.lock().unwrap().concat(), b"1. e4 *");
 }

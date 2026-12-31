@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_files::{self, FileShelf};
+use kingfisher_app::connect_account::AccountFlow;
 use kingfisher_app::explore_online::{Explorer, ExplorerHttp};
 use kingfisher_app::install_engine::{EngineCatalogue, EngineTarget};
 use kingfisher_app::play_engine::format_date;
@@ -27,6 +28,7 @@ use kingfisher_duckdb::import_puzzles::DuckDbPuzzleImporter;
 use kingfisher_duckdb::solve_puzzles::DuckDbPuzzleDatabase;
 use kingfisher_engine::run_engine::UciEngineLauncher;
 use kingfisher_files::browse_files::DiskShelf;
+use kingfisher_files::connect_account::InboxFolder;
 use kingfisher_files::create_profile_dir::create_profile_dir;
 use kingfisher_files::export_games::FileExportTarget;
 use kingfisher_files::open_game::FileGameReader;
@@ -38,8 +40,9 @@ use kingfisher_files::save_game::FileSavePort;
 use kingfisher_files::solve_puzzles::PuzzleSessionFiles;
 use kingfisher_sound::play_sound::SoundOutput;
 use kingfisher_ui::open_window::{
-    AnalysisPorts, DatabasePorts, EnginePorts, FilePorts, GamePorts, Launch, OnlinePorts,
-    PlayPorts, PracticePorts, PuzzlePorts, ReviewPorts, Services, StartupProblem, WorkspacePorts,
+    AccountPorts, AnalysisPorts, DatabasePorts, EnginePorts, FilePorts, GamePorts, Launch,
+    OnlinePorts, PlayPorts, PracticePorts, PuzzlePorts, ReviewPorts, Services, StartupProblem,
+    WorkspacePorts,
 };
 use tokio::runtime::Handle;
 
@@ -81,6 +84,7 @@ pub fn build_services_with(
     Services {
         puzzles: puzzle_ports(&runtime, &data_dir),
         practice: practice_ports(&data_dir),
+        accounts: account_ports(servers.accounts, &data_dir),
         game: game_ports(data_dir),
         analysis: AnalysisPorts {
             start: Arc::new(LocalAnalysis::new(runtime.clone(), launcher.clone())),
@@ -108,6 +112,13 @@ pub fn build_services_with(
             startup_problems: problems,
         },
         sound: Arc::new(SoundOutput::new()),
+    }
+}
+
+fn account_ports(flow: AccountFlow, data_dir: &Path) -> AccountPorts {
+    AccountPorts {
+        flow: Arc::new(flow),
+        inbox: Arc::new(InboxFolder::new(data_dir.join("inbox"))),
     }
 }
 

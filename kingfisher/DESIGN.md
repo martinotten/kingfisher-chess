@@ -206,7 +206,7 @@ yields `EngineError::Silent`. Dropping a session kills the process and its child
 | Crate | Modules |
 | --- | --- |
 | `engine` | `run_engine` |
-| `files` | `write_atomically` (shared), `remember_choice`, `open_game`, `save_game`, `browse_files`, `restore_session`, `practice_openings`, `play_engine` (opening books), `install_engine` |
+| `files` | `write_atomically` (shared), `connect_account` (received games on their way into a database), `remember_choice`, `open_game`, `save_game`, `browse_files`, `restore_session`, `practice_openings`, `play_engine` (opening books), `install_engine` |
 | `duckdb` | `open_database` (shared), `store_game` (shared: a game read back equals the game written), then one module per database flow and `solve_puzzles` |
 | `network` | `allow_network` (the only HTTP client), `connect_account`, `explore_online`, `probe_tablebase`, `install_engine`, `check_update` |
 | `sound` | `play_sound` |
@@ -398,4 +398,4 @@ The window has three places for a flow, and each flow has exactly one of them:
 | `solve_puzzles` | filter; board, hints, solution, session result | open the puzzle's game position |
 | `browse_files` | folder tree, search, create, rename, remove | open a file |
 | `install_engine` | installed engines with options; add from file or catalogue | – |
-| `connect_account` | accounts, ratings, download with progress | import into a database |
+| `connect_account` | accounts, ratings, sign-in, download with progress | open the browser; load games into the database of the account; show them |

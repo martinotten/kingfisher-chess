@@ -1,12 +1,12 @@
 //! Wire formats and ratings of account profiles and game downloads.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::error::AccountError;
 use super::port::{AccessToken, Provider};
 
 /// Ratings by time control.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ratings {
     /// Bullet rating.
     pub bullet: Option<u32>,
@@ -23,7 +23,7 @@ pub struct Ratings {
 }
 
 /// Public profile and ratings of an account.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountProfile {
     /// Account username.
     pub username: String,

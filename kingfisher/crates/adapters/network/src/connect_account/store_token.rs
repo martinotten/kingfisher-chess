@@ -9,9 +9,12 @@ use futures_util::future::BoxFuture;
 use kingfisher_app::connect_account::{
     AccessToken, AccountError, AccountKey, TokenStorage, TokenVault,
 };
+use tokio::runtime::Handle;
 
-/// Default keyring service used for account tokens.
-pub const DEFAULT_SERVICE: &str = "io.github.martinotten.kingfisher-chess.accounts";
+use crate::allow_network::run_inside;
+
+/// Name under which the system key store lists the tokens.
+const SERVICE: &str = "io.github.martinotten.kingfisher-chess.accounts";
 
 #[cfg(test)]
 type EntryFactory = dyn Fn(&AccountKey) -> Result<keyring::Entry, keyring::Error> + Send + Sync;
@@ -19,40 +22,46 @@ type EntryFactory = dyn Fn(&AccountKey) -> Result<keyring::Entry, keyring::Error
 /// Stores account tokens in the system key store.
 #[derive(Clone)]
 pub struct KeyringVault {
-    service: String,
+    runtime: Option<Handle>,
     #[cfg(test)]
     test_entry: Option<Arc<EntryFactory>>,
 }
 
 impl KeyringVault {
-    /// Creates a vault using the default service name.
+    /// Creates a vault for the accounts of this program.
     pub fn new() -> Self {
-        Self::with_service(DEFAULT_SERVICE)
-    }
-
-    /// Creates a vault using a custom service name.
-    pub fn with_service(service: impl Into<String>) -> Self {
         Self {
-            service: service.into(),
+            runtime: None,
             #[cfg(test)]
             test_entry: None,
         }
     }
 
+    /// Asks the key store on `runtime`, for callers that wait outside of it.
+    pub fn on_runtime(mut self, runtime: Handle) -> Self {
+        self.runtime = Some(runtime);
+        self
+    }
+
+    async fn ask<T: Send + 'static>(
+        self,
+        question: impl FnOnce(&Self) -> T + Send + 'static,
+    ) -> Result<T, AccountError> {
+        let runtime = self.runtime.clone();
+        let asking = async { tokio::task::spawn_blocking(move || question(&self)).await };
+        let answer = run_inside(runtime.as_ref(), asking).await;
+        answer.map_err(|_| AccountError::KeyStore)
+    }
+
     #[cfg(test)]
-    pub(crate) fn with_entry_factory<F>(service: &str, factory: F) -> Self
+    pub(crate) fn with_entry_factory<F>(factory: F) -> Self
     where
         F: Fn(&AccountKey) -> Result<keyring::Entry, keyring::Error> + Send + Sync + 'static,
     {
         Self {
-            service: service.to_owned(),
+            runtime: None,
             test_entry: Some(Arc::new(factory)),
         }
-    }
-
-    /// Returns the keyring service name.
-    pub fn service(&self) -> &str {
-        &self.service
     }
 
     fn entry(&self, key: &AccountKey) -> Result<keyring::Entry, keyring::Error> {
@@ -60,7 +69,7 @@ impl KeyringVault {
         if let Some(factory) = &self.test_entry {
             return factory(key);
         }
-        keyring::Entry::new(&self.service, &key.storage_key())
+        keyring::Entry::new(SERVICE, &key.storage_key())
     }
 }
 
@@ -72,10 +81,7 @@ impl Default for KeyringVault {
 
 impl fmt::Debug for KeyringVault {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("KeyringVault")
-            .field("service", &self.service)
-            .finish()
+        formatter.write_str("KeyringVault")
     }
 }
 
@@ -85,12 +91,8 @@ impl TokenVault for KeyringVault {
         key: AccountKey,
         token: AccessToken,
     ) -> BoxFuture<'static, Result<TokenStorage, AccountError>> {
-        let vault = self.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || store_token(vault.entry(&key), &token))
-                .await
-                .map_err(|_| AccountError::KeyStore)
-        })
+        let store = move |vault: &Self| store_token(vault.entry(&key), &token);
+        Box::pin(self.clone().ask(store))
     }
 
     fn load(
@@ -99,18 +101,18 @@ impl TokenVault for KeyringVault {
     ) -> BoxFuture<'static, Result<Option<AccessToken>, AccountError>> {
         let vault = self.clone();
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || load_token(vault.entry(&key)))
-                .await
-                .map_err(|_| AccountError::KeyStore)?
+            vault
+                .ask(move |vault| load_token(vault.entry(&key)))
+                .await?
         })
     }
 
     fn delete(&self, key: AccountKey) -> BoxFuture<'static, Result<(), AccountError>> {
         let vault = self.clone();
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || delete_token(vault.entry(&key)))
-                .await
-                .map_err(|_| AccountError::KeyStore)?
+            vault
+                .ask(move |vault| delete_token(vault.entry(&key)))
+                .await?
         })
     }
 }

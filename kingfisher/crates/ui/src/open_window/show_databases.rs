@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures_util::StreamExt;
-use gpui::{AnyView, Context, FocusHandle, Focusable, WeakEntity};
+use gpui::{AnyView, App, Context, FocusHandle, Focusable, WeakEntity};
 
 use kingfisher_app::browse_databases::ManageDatabasesState;
 use kingfisher_app::create_database::CreateDatabaseState;
@@ -82,18 +82,13 @@ impl DatabasePage {
         }
     }
 
-    /// Whether cancelled jobs still have to put their files in order.
-    pub(super) fn is_stopping(&self) -> bool {
-        self.stopping && self.busy()
-    }
-
-    pub(super) fn busy(&self) -> bool {
+    fn busy(&self) -> bool {
         self.browse.state.create.is_running()
             || self.browse.state.import.is_running()
             || self.browse.state.export.is_running()
     }
 
-    pub(super) fn focus(&self, cx: &Context<Workspace>) -> FocusHandle {
+    pub(super) fn focus(&self, cx: &App) -> FocusHandle {
         match self.route {
             DatabaseRoute::Catalogue => self.browse.view.read(cx).focus_handle(cx),
             DatabaseRoute::Find(_) => self.find.view.read(cx).focus_handle(cx),
@@ -110,6 +105,16 @@ impl DatabasePage {
 }
 
 impl Workspace {
+    /// Whether something is still being written into a database.
+    pub(super) fn is_filling_databases(&self) -> bool {
+        self.databases.busy() || self.accounts.state.download().is_some()
+    }
+
+    /// Whether stopped jobs still have to put their files in order.
+    pub(super) fn is_stopping_jobs(&self) -> bool {
+        self.databases.stopping && self.is_filling_databases()
+    }
+
     pub(super) fn show_databases_page(&mut self, cx: &mut Context<Self>) {
         if !self.databases.started {
             self.databases.started = true;
@@ -158,6 +163,7 @@ impl Workspace {
             self.cancel_database_create();
             self.cancel_database_import();
             self.cancel_database_export();
+            self.stop_receiving();
             // Asks about unsaved games once the jobs have ended.
             self.begin_quit(cx);
         } else {
@@ -168,7 +174,7 @@ impl Workspace {
 
     /// Continues a waiting quit when the last database job is over.
     pub(super) fn database_job_ended(&mut self, cx: &mut Context<Self>) {
-        if !self.databases.busy() {
+        if !self.is_filling_databases() {
             self.databases.stopping = false;
             self.drain_pending_closes(cx);
         }
@@ -190,6 +196,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.close_find_games(database);
+        self.move_account_database(database, renamed, cx);
         if self.databases.explorer.database.as_deref() == Some(database) {
             self.set_explorer_database(renamed.map(Path::to_path_buf), cx);
         }

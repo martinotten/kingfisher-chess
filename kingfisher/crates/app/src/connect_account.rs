@@ -1,12 +1,16 @@
 //! Lichess and Chess.com accounts, sign-in and incremental game downloads.
 
 mod build_urls;
+mod count_games;
 mod error;
 mod fetch_games;
 mod parse_account;
 mod port;
+mod remember_accounts;
 mod resume_download;
+mod show_accounts;
 mod start_sign_in;
+mod wait_callback;
 
 #[cfg(test)]
 mod tests;
@@ -20,16 +24,22 @@ pub use build_urls::{
     MIN_LICHESS_SINCE_MS, archive_month, authorization_url, chess_com_archives_url,
     chess_com_stats_url, lichess_games_url, lichess_user_url, validate_username,
 };
+pub use count_games::{CountedGames, Received};
 pub use error::AccountError;
 pub use parse_account::{
     AccountProfile, DownloadedGame, Ratings, parse_access_token, parse_archives,
     parse_chess_com_games, parse_profile,
 };
 pub use port::{
-    AccessToken, AccountHttp, AccountKey, ArchiveRequest, ArchivesRequest, CallbackPage,
-    CallbackParams, CallbackRequest, DownloadCursor, GameFilter, LichessGamesRequest,
-    LoopbackListener, OAuthCallback, PerfType, PgnSink, ProfileRequest, Provider, RevokeRequest,
-    TokenExchangeRequest, TokenStorage, TokenVault,
+    AccessToken, AccountHttp, AccountKey, ArchiveRequest, ArchivesRequest, DownloadCursor,
+    GameFilter, GameInbox, LichessGamesRequest, PerfType, PgnSink, ProfileRequest, Provider,
+    RevokeRequest, TokenExchangeRequest, TokenStorage, TokenVault,
+};
+
+pub use remember_accounts::{ACCOUNTS_KEY, AccountGames, KnownAccount, KnownAccounts};
+pub use show_accounts::{AccountsState, Contact, Download, DownloadPhase, DownloadResult};
+pub use wait_callback::{
+    CallbackPage, CallbackParams, CallbackRequest, LoopbackListener, OAuthCallback,
 };
 
 use crate::allow_network::RequestError;
@@ -63,6 +73,16 @@ impl AccountSession {
     /// Returns the session token, if the provider uses one.
     pub fn token(&self) -> Option<&AccessToken> {
         self.token.as_ref()
+    }
+
+    /// The server and name of the account.
+    pub fn key(&self) -> AccountKey {
+        AccountKey::new(self.provider, self.profile.username.clone())
+    }
+
+    /// A session that sees only what everybody sees.
+    pub fn public(provider: Provider, profile: AccountProfile) -> Self {
+        Self::new(provider, profile, None, TokenStorage::NotApplicable)
     }
 
     /// Creates a session from an already loaded profile.
@@ -248,86 +268,38 @@ impl AccountFlow {
         })
     }
 
-    /// Signs in to Lichess with an existing access token.
-    pub async fn sign_in_with_token(
-        &self,
-        token: AccessToken,
-        cancel: &Cancel,
-    ) -> Result<AccountSession, AccountError> {
-        finish_token_sign_in(self.http.as_ref(), self.vault.as_ref(), token, cancel).await
-    }
-
-    /// Looks up a Chess.com profile and starts a token-less session.
-    pub async fn sign_in_chess_com(
-        &self,
-        username: &str,
-        cancel: &Cancel,
-    ) -> Result<AccountSession, AccountError> {
-        let url = chess_com_stats_url(username)?;
-        let request = ProfileRequest {
-            provider: Provider::ChessCom,
-            url,
-            username: Some(username.to_owned()),
-            token: None,
-        };
-        let profile = self
-            .http
-            .fetch_profile(request, cancel.clone())
-            .await
-            .map_err(map_signed_out)?;
-        Ok(AccountSession::new(
-            Provider::ChessCom,
-            profile,
-            None,
-            TokenStorage::NotApplicable,
-        ))
-    }
-
-    /// Loads a stored Lichess token or refreshes a Chess.com profile.
-    pub async fn load_session(
+    /// Finds a player by name; everybody may see the profile.
+    pub async fn look_up(
         &self,
         provider: Provider,
         username: &str,
         cancel: &Cancel,
-    ) -> Result<Option<AccountSession>, AccountError> {
-        validate_username(username)?;
-        match provider {
-            Provider::Lichess => self.load_lichess_session(username, cancel).await,
-            Provider::ChessCom => self.sign_in_chess_com(username, cancel).await.map(Some),
-        }
-    }
-
-    async fn load_lichess_session(
-        &self,
-        username: &str,
-        cancel: &Cancel,
-    ) -> Result<Option<AccountSession>, AccountError> {
-        let key = AccountKey::new(Provider::Lichess, username);
-        let Some(token) = self
-            .vault
-            .load(key)
-            .await?
-            .filter(|token| !token.is_empty())
-        else {
-            return Ok(None);
+    ) -> Result<AccountSession, AccountError> {
+        let url = match provider {
+            Provider::Lichess => lichess_user_url(username)?,
+            Provider::ChessCom => chess_com_stats_url(username)?,
         };
         let request = ProfileRequest {
-            provider: Provider::Lichess,
-            url: LICHESS_ACCOUNT_URL.to_owned(),
-            username: None,
-            token: Some(token.clone()),
+            provider,
+            url,
+            username: Some(username.to_owned()),
+            token: None,
         };
-        let profile = self
-            .http
-            .fetch_profile(request, cancel.clone())
-            .await
-            .map_err(map_signed_out)?;
-        Ok(Some(AccountSession::new(
-            Provider::Lichess,
-            profile,
-            Some(token),
-            TokenStorage::Persisted,
-        )))
+        let profile = self.http.fetch_profile(request, cancel.clone()).await;
+        let profile = profile.map_err(|error| match error {
+            AccountError::Request(RequestError::Status(404)) => AccountError::UnknownPlayer,
+            other => other,
+        })?;
+        Ok(AccountSession::public(provider, profile))
+    }
+
+    /// The token the key store holds for `account`.
+    pub async fn stored_token(
+        &self,
+        account: AccountKey,
+    ) -> Result<Option<AccessToken>, AccountError> {
+        let token = self.vault.load(account).await?;
+        Ok(token.filter(|token| !token.is_empty()))
     }
 
     /// Signs out and revokes the Lichess token when one exists.
@@ -339,17 +311,13 @@ impl AccountFlow {
         if cancel.is_cancelled() {
             return Err(RequestError::Cancelled.into());
         }
-        let key = AccountKey::new(session.provider, session.profile.username.clone());
+        let key = session.key();
         if session.provider == Provider::ChessCom {
             return Ok(());
         }
         let token = match session.token.clone().filter(|token| !token.is_empty()) {
             Some(token) => Some(token),
-            None => self
-                .vault
-                .load(key.clone())
-                .await?
-                .filter(|token| !token.is_empty()),
+            None => self.stored_token(key.clone()).await?,
         };
         let result = match token {
             Some(token) => match self

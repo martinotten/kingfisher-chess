@@ -12,8 +12,11 @@ use kingfisher_app::restore_session::WriteSession;
 
 use super::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
 use super::change_settings::SettingsState;
+use super::connect_account::AccountsPage;
 use super::practice_openings::PracticeShared;
 use super::review_game::Reviews;
+use super::show_databases::DatabasePage;
+use super::show_explorer::Explorers;
 use super::{JobFailure, Services, Workspace};
 use crate::arrange_tabs::{TabBarItem, TabBarState, TabBarView, TabEvent};
 use crate::browse_files::BrowseFilesEvent;
@@ -37,8 +40,6 @@ pub(super) fn defer_start_event(weak: WeakEntity<Workspace>, event: StartEvent, 
         workspace.on_start_event(event, cx);
     });
 }
-
-use super::show_explorer::Explorers;
 
 fn defer_tab_event(weak: WeakEntity<Workspace>, event: TabEvent, cx: &mut App) {
     defer_update(cx, weak, move |workspace, cx| {
@@ -72,16 +73,14 @@ impl Workspace {
         let decision_dialog = cx.new(DecisionDialogView::new);
         let browse_view = cx.new(crate::browse_files::BrowseFilesView::new);
         let install_view = cx.new(crate::install_engine::InstallEngineView::new);
-        let databases = super::show_databases::DatabasePage::new(
-            &services.databases,
-            services.workspace.choices.as_ref(),
-            &cx.weak_entity(),
-            cx,
-        );
+        let choices = services.workspace.choices.as_ref();
+        let weak = cx.weak_entity();
+        let databases = DatabasePage::new(&services.databases, choices, &weak, cx);
         Self {
-            explorer: Explorers::load(services.workspace.choices.as_ref()),
-            practice: PracticeShared::load(services.workspace.choices.as_ref()),
-            reviews: Reviews::load(services.workspace.choices.as_ref()),
+            accounts: AccountsPage::load(choices, cx),
+            explorer: Explorers::load(choices),
+            practice: PracticeShared::load(choices),
+            reviews: Reviews::load(choices),
             files: files_session(&services),
             launch_paths: services.workspace.launch.paths.clone(),
             services,
@@ -126,6 +125,8 @@ impl Workspace {
         self.report_replaced_settings(cx);
         self.sync_tabs(cx);
         self.sync_start_page(cx);
+        self.publish_accounts(cx);
+        self.load_stored_tokens(cx);
         self.start_restore(cx);
         self
     }

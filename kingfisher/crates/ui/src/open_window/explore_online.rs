@@ -4,10 +4,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::Context;
-use kingfisher_app::arrange_tabs::TabId;
+use kingfisher_app::arrange_tabs::{Page, TabId};
 use kingfisher_app::edit_game::EditedGame;
 use kingfisher_app::explore_online::{
-    ExplorerError, OnlinePosition, OnlineQuery, OnlineSettings, OnlineSource, SETTINGS_KEY,
+    ExplorerError, ExplorerToken, OnlinePosition, OnlineQuery, OnlineSettings, OnlineSource,
+    SETTINGS_KEY,
 };
 use kingfisher_app::remember_choice::ChoiceStore;
 use kingfisher_app::run_jobs::Cancel;
@@ -79,7 +80,9 @@ impl Workspace {
             self.explorer.online.question.finish(number, Ok(known));
         } else {
             let asked = query.clone();
-            let answer = async move { explorer.explore(&asked, None, &cancel).await };
+            let token = self.accounts.state.lichess_token();
+            let token = token.map(|token| ExplorerToken::new(token.secret()));
+            let answer = async move { explorer.explore(&asked, token, &cancel).await };
             let take = move |workspace: &mut Self, result, cx: &mut Context<Self>| {
                 workspace.remember_online(&query, &result);
                 workspace.finish_online(number, result, cx);
@@ -96,6 +99,10 @@ impl Workspace {
         result: Result<OnlinePosition, ExplorerError>,
         cx: &mut Context<Self>,
     ) {
+        if matches!(&result, Err(error) if error.needs_sign_in()) {
+            self.accounts.state.reject_lichess_token();
+            self.accounts_changed(cx);
+        }
         if self.explorer.online.question.finish(number, result) {
             self.publish_online(cx);
         }
@@ -126,6 +133,7 @@ impl Workspace {
             ExploreOnlineEvent::ChangeFilter(filter) => {
                 self.change_online_settings(|settings| settings.filter = filter, cx);
             }
+            ExploreOnlineEvent::SignIn => self.show_page(Page::Accounts, cx),
             ExploreOnlineEvent::Retry => {
                 self.explorer.online.question.stop();
                 self.refresh_online(cx);

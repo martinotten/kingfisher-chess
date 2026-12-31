@@ -59,15 +59,19 @@ impl ExploreOnlineView {
     }
 
     fn render_problem(&self, language: Language, cx: &mut Context<Self>) -> Option<Div> {
-        let problem = explorer_problem(language, self.state.error()?);
+        let error = self.state.error()?;
+        let problem = explorer_problem(language, error);
         let theme = Theme::current(cx);
-        let retry = Button::new(
-            "online-retry",
-            tr!(language, "online.retry"),
-            ButtonKind::Secondary,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.emit(ExploreOnlineEvent::Retry, cx)))
-        .render(cx);
+        let (id, label, event) = if error.needs_sign_in() {
+            let label = tr!(language, "online.sign_in");
+            ("online-sign-in", label, ExploreOnlineEvent::SignIn)
+        } else {
+            let label = tr!(language, "online.retry");
+            ("online-retry", label, ExploreOnlineEvent::Retry)
+        };
+        let help = Button::new(id, label, ButtonKind::Secondary)
+            .on_click(cx.listener(move |view, _, _, cx| view.emit(event.clone(), cx)))
+            .render(cx);
         let notice = div()
             .flex()
             .flex_col()
@@ -75,7 +79,7 @@ impl ExploreOnlineView {
             .gap(px(theme.spacing.xs))
             .w_full()
             .child(problem_box(cx, "online-problem", &problem))
-            .child(retry);
+            .child(help);
         Some(notice)
     }
 }

@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use super::build_urls::{authorization_url, validate_username};
 use super::error::AccountError;
-use super::port::{LoopbackListener, OAuthCallback};
+use super::wait_callback::{LoopbackListener, OAuthCallback};
 
 pub(crate) struct OAuthStart {
     pub(crate) state: String,

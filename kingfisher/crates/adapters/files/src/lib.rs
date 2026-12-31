@@ -1,6 +1,7 @@
 //! PGN files and stored choices.
 
 pub mod browse_files;
+pub mod connect_account;
 pub mod create_profile_dir;
 pub mod export_games;
 pub mod install_engine;

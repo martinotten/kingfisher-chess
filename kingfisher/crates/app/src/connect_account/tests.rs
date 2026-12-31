@@ -711,76 +711,65 @@ fn challenge_for_hashes_the_verifier_and_state_matches_constant_time() {
     assert!(start_sign_in::state_matches("", ""));
 }
 
+/// Signs in through the browser; the user allows it at once.
+async fn sign_in(
+    http: &Arc<FakeHttp>,
+    vault: &Arc<FakeVault>,
+) -> Result<AccountSession, AccountError> {
+    let loopback = FakeLoopback::new();
+    let flow = make_flow(http.clone(), vault.clone(), loopback.clone());
+    let pending = flow.start_lichess_sign_in(None, page())?;
+    let state = query_value(pending.auth_url(), "state").unwrap();
+    loopback.set_params(Ok(CallbackParams {
+        code: "code".to_owned(),
+        state,
+    }));
+    pending.complete(&Cancel::new()).await
+}
+
 #[tokio::test]
-async fn sign_in_with_token_fetches_profile_stores_and_maps_401() {
+async fn a_sign_in_loads_the_profile_and_keeps_the_token() {
     let http = FakeHttp::new();
     http.push_profile(Ok(profile("Alice")));
     let vault = FakeVault::new(TokenStorage::Persisted);
-    let flow = make_flow(http.clone(), vault.clone(), FakeLoopback::new());
-    let session = flow
-        .sign_in_with_token(token("secret-token"), &Cancel::new())
-        .await
-        .unwrap();
-    assert_eq!(session.provider(), Provider::Lichess);
+    let session = sign_in(&http, &vault).await.unwrap();
+    assert_eq!(session.key(), AccountKey::new(Provider::Lichess, "Alice"));
     assert_eq!(session.token_storage(), TokenStorage::Persisted);
     {
         let requests = http.profile_requests.lock().unwrap();
         assert_eq!(requests[0].url, LICHESS_ACCOUNT_URL);
-        assert_eq!(
-            requests[0].token.as_ref().map(AccessToken::secret),
-            Some("secret-token")
-        );
+        let sent = requests[0].token.as_ref().map(AccessToken::secret);
+        assert_eq!(sent, Some("oauth-token"));
     }
     assert_eq!(
         vault.saved.lock().unwrap().as_slice(),
         &[AccountKey::new(Provider::Lichess, "Alice")]
     );
-    let session_only = make_flow(
-        http.clone(),
-        FakeVault::new(TokenStorage::SessionOnly),
-        FakeLoopback::new(),
-    );
-    let session = session_only
-        .sign_in_with_token(token("secret-token"), &Cancel::new())
-        .await
-        .unwrap();
+    let forgetful = FakeVault::new(TokenStorage::SessionOnly);
+    let session = sign_in(&http, &forgetful).await.unwrap();
     assert_eq!(session.token_storage(), TokenStorage::SessionOnly);
-    assert_eq!(
-        session.token().map(AccessToken::secret),
-        Some("secret-token")
-    );
+    let kept = session.token().map(AccessToken::secret);
+    assert_eq!(kept, Some("oauth-token"));
 }
 
 #[tokio::test]
-async fn invalid_and_failed_token_sign_ins_are_reported() {
+async fn a_failed_sign_in_keeps_nothing() {
     let http = FakeHttp::new();
+    let vault = FakeVault::new(TokenStorage::Persisted);
+    http.push_exchange(Ok(token("")));
+    let empty = sign_in(&http, &vault).await;
+    assert_eq!(empty, Err(AccountError::InvalidToken));
+    assert!(http.profile_requests.lock().unwrap().is_empty());
     http.push_profile(Err(AccountError::Request(RequestError::Offline)));
     http.push_profile(Err(AccountError::Request(RequestError::Status(401))));
-    let vault = FakeVault::new(TokenStorage::Persisted);
-    let flow = make_flow(http.clone(), vault.clone(), FakeLoopback::new());
-    assert_eq!(
-        flow.sign_in_with_token(token(""), &Cancel::new()).await,
-        Err(AccountError::InvalidToken)
-    );
-    assert!(http.profile_requests.lock().unwrap().is_empty());
-    assert_eq!(
-        flow.sign_in_with_token(token("x"), &Cancel::new()).await,
-        Err(AccountError::Request(RequestError::Offline))
-    );
-    assert_eq!(
-        flow.sign_in_with_token(token("x"), &Cancel::new()).await,
-        Err(AccountError::SignedOut)
-    );
+    let offline = sign_in(&http, &vault).await;
+    assert_eq!(offline, Err(RequestError::Offline.into()));
+    let refused = sign_in(&http, &vault).await;
+    assert_eq!(refused, Err(AccountError::SignedOut));
     assert!(vault.saved.lock().unwrap().is_empty());
-    let failing = make_flow(
-        http,
-        FakeVault::failing(AccountError::Storage),
-        FakeLoopback::new(),
-    );
-    assert_eq!(
-        failing.sign_in_with_token(token("x"), &Cancel::new()).await,
-        Err(AccountError::Storage)
-    );
+    let failing = FakeVault::failing(AccountError::Storage);
+    let unsaved = sign_in(&http, &failing).await;
+    assert_eq!(unsaved, Err(AccountError::Storage));
 }
 
 #[tokio::test]
@@ -892,69 +881,63 @@ async fn pending_sign_in_reports_denial_mismatch_cancel_and_callback_failures() 
 }
 
 #[tokio::test]
-async fn chess_com_sign_in_and_load_session_refresh_profiles() {
+async fn players_are_found_by_name_on_both_servers() {
     let http = FakeHttp::new();
-    http.push_profile(Ok(profile("Alice")));
     let vault = FakeVault::new(TokenStorage::Persisted);
     let flow = make_flow(http.clone(), vault.clone(), FakeLoopback::new());
-    let session = flow
-        .sign_in_chess_com("Alice", &Cancel::new())
-        .await
-        .unwrap();
-    assert_eq!(session.provider(), Provider::ChessCom);
-    assert_eq!(session.token_storage(), TokenStorage::NotApplicable);
-    assert_eq!(session.token(), None);
-    {
-        let requests = http.profile_requests.lock().unwrap();
-        assert_eq!(requests[0].provider, Provider::ChessCom);
-        assert_eq!(
-            requests[0].url,
-            "https://api.chess.com/pub/player/alice/stats"
-        );
+    let addresses = [
+        (Provider::Lichess, "https://lichess.org/api/user/Alice"),
+        (
+            Provider::ChessCom,
+            "https://api.chess.com/pub/player/alice/stats",
+        ),
+    ];
+    for (provider, url) in addresses {
+        http.push_profile(Ok(profile("Alice")));
+        let session = flow.look_up(provider, "Alice", &Cancel::new()).await;
+        let public = AccountSession::public(provider, profile("Alice"));
+        assert_eq!(session, Ok(public));
+        let request = http.profile_requests.lock().unwrap().pop().unwrap();
+        assert_eq!((request.provider, request.url.as_str()), (provider, url));
+        assert_eq!(request.username.as_deref(), Some("Alice"));
+        assert!(request.token.is_none());
+        let invalid = flow.look_up(provider, "a b", &Cancel::new()).await;
+        assert_eq!(invalid, Err(AccountError::InvalidUsername));
     }
-    assert_eq!(
-        flow.sign_in_chess_com("a b", &Cancel::new()).await,
-        Err(AccountError::InvalidUsername)
-    );
+    assert!(vault.saved.lock().unwrap().is_empty());
+    let failures = [
+        (RequestError::Status(404), AccountError::UnknownPlayer),
+        (RequestError::Status(500), RequestError::Status(500).into()),
+        (RequestError::Offline, RequestError::Offline.into()),
+    ];
+    for (failure, reported) in failures {
+        http.push_profile(Err(failure.into()));
+        let result = flow
+            .look_up(Provider::Lichess, "Alice", &Cancel::new())
+            .await;
+        assert_eq!(result, Err(reported));
+    }
+}
 
-    let key = AccountKey::new(Provider::Lichess, "Alice");
-    let empty_vault = FakeVault::new(TokenStorage::Persisted)
-        .with_token(AccountKey::new(Provider::Lichess, "Empty"), token(""));
-    let empty_flow = make_flow(http.clone(), empty_vault, FakeLoopback::new());
+#[tokio::test]
+async fn a_stored_token_is_read_without_asking_the_server() {
+    let key = |name: &str| AccountKey::new(Provider::Lichess, name);
+    let http = FakeHttp::new();
+    let vault = FakeVault::new(TokenStorage::Persisted)
+        .with_token(key("Empty"), token(""))
+        .with_token(key("Alice"), token("tok"));
+    let flow = make_flow(http.clone(), vault, FakeLoopback::new());
     assert_eq!(
-        empty_flow
-            .load_session(Provider::Lichess, "Empty", &Cancel::new())
-            .await,
-        Ok(None)
+        flow.stored_token(key("Alice")).await,
+        Ok(Some(token("tok")))
     );
-    let vault_with_token = FakeVault::new(TokenStorage::Persisted).with_token(key, token("tok"));
-    let flow = make_flow(http.clone(), vault_with_token, FakeLoopback::new());
-    http.push_profile(Ok(profile("Alice")));
-    let loaded = flow
-        .load_session(Provider::Lichess, "Alice", &Cancel::new())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(loaded.token_storage(), TokenStorage::Persisted);
-    assert_eq!(loaded.token().map(AccessToken::secret), Some("tok"));
-    http.push_profile(Ok(profile("Alice")));
-    let chess = flow
-        .load_session(Provider::ChessCom, "Alice", &Cancel::new())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(chess.provider(), Provider::ChessCom);
-    let failing = make_flow(
-        http,
-        FakeVault::failing(AccountError::Storage),
-        FakeLoopback::new(),
-    );
-    assert_eq!(
-        failing
-            .load_session(Provider::Lichess, "Alice", &Cancel::new())
-            .await,
-        Err(AccountError::Storage)
-    );
+    assert_eq!(flow.stored_token(key("Empty")).await, Ok(None));
+    assert_eq!(flow.stored_token(key("Nobody")).await, Ok(None));
+    assert!(http.profile_requests.lock().unwrap().is_empty());
+    let failing = FakeVault::failing(AccountError::KeyStore);
+    let flow = make_flow(http, failing, FakeLoopback::new());
+    let failed = flow.stored_token(key("Alice")).await;
+    assert_eq!(failed, Err(AccountError::KeyStore));
 }
 
 #[tokio::test]

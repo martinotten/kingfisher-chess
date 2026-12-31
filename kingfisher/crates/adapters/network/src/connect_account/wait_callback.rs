@@ -8,6 +8,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::runtime::Handle;
 use tokio::task::JoinSet;
 use url::Url;
 
@@ -16,6 +17,8 @@ use kingfisher_app::connect_account::{
     AccountError, CallbackParams, CallbackRequest, LoopbackListener, OAuthCallback,
 };
 use kingfisher_app::run_jobs::Cancel;
+
+use crate::allow_network::run_inside;
 
 const MAX_HEADER_BYTES: usize = 16_384;
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -26,6 +29,7 @@ const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(50);
 pub struct LoopbackServer {
     connection_timeout: Duration,
     overall_timeout: Duration,
+    runtime: Option<Handle>,
 }
 
 impl LoopbackServer {
@@ -34,7 +38,14 @@ impl LoopbackServer {
         Self {
             connection_timeout: CONNECTION_TIMEOUT,
             overall_timeout: SIGN_IN_TIMEOUT,
+            runtime: None,
         }
+    }
+
+    /// Listens on `runtime`, for callers that wait outside of it.
+    pub fn on_runtime(mut self, runtime: Handle) -> Self {
+        self.runtime = Some(runtime);
+        self
     }
 
     #[cfg(test)]
@@ -42,6 +53,7 @@ impl LoopbackServer {
         Self {
             connection_timeout,
             overall_timeout,
+            runtime: None,
         }
     }
 }
@@ -73,6 +85,7 @@ impl LoopbackListener for LoopbackServer {
             redirect_uri: format!("http://127.0.0.1:{}/callback", address.port()),
             connection_timeout: self.connection_timeout,
             overall_timeout: self.overall_timeout,
+            runtime: self.runtime.clone(),
         }))
     }
 }
@@ -82,6 +95,7 @@ struct BoundCallback {
     redirect_uri: String,
     connection_timeout: Duration,
     overall_timeout: Duration,
+    runtime: Option<Handle>,
 }
 
 impl OAuthCallback for BoundCallback {
@@ -94,15 +108,14 @@ impl OAuthCallback for BoundCallback {
         request: CallbackRequest,
         cancel: Cancel,
     ) -> BoxFuture<'static, Result<CallbackParams, AccountError>> {
-        Box::pin(serve(
-            self.listener,
-            request,
-            cancel,
-            CallbackTimeouts {
-                connection: self.connection_timeout,
-                overall: self.overall_timeout,
-            },
-        ))
+        let timeouts = CallbackTimeouts {
+            connection: self.connection_timeout,
+            overall: self.overall_timeout,
+        };
+        Box::pin(async move {
+            let serving = serve(self.listener, request, cancel, timeouts);
+            run_inside(self.runtime.as_ref(), serving).await
+        })
     }
 }
 

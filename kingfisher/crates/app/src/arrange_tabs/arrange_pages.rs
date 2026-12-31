@@ -9,6 +9,8 @@ pub enum Page {
     Files,
     /// The databases page with catalogue and game search.
     Databases,
+    /// The accounts on chess servers.
+    Accounts,
     /// The Engines page.
     Engines,
     /// The Settings page.
@@ -17,10 +19,11 @@ pub enum Page {
 
 impl Page {
     /// All places shown in the left bar in display order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Board,
         Self::Files,
         Self::Databases,
+        Self::Accounts,
         Self::Engines,
         Self::Settings,
     ];
@@ -102,6 +105,6 @@ mod tests {
             assert!(pages.show(page), "{page:?}");
             assert_eq!(pages.page(), page);
         }
-        assert_eq!(Page::ALL.len(), 5);
+        assert_eq!(Page::ALL.len(), 6);
     }
 }
