@@ -28,6 +28,7 @@ use kingfisher_app::analyse_position::{
 use kingfisher_app::open_game::{GameFileReader, OpenGameError};
 use kingfisher_app::play_engine::{GameSetup, PlayError, PlayGame, PlayTab, StartedGame};
 use kingfisher_app::play_sound::port::SoundPlayer;
+use kingfisher_app::practice_openings::{PracticeStore, PracticeTime};
 use kingfisher_app::remember_choice::ChoiceStore;
 use kingfisher_app::restore_session::SessionFilePort;
 use kingfisher_app::review_game::GameReview;
@@ -235,6 +236,14 @@ pub struct PlayPorts {
     pub today: Arc<dyn Fn() -> String + Send + Sync>,
 }
 
+/// Ports used by the opening practice activity.
+pub struct PracticePorts {
+    /// Reads repertoires and keeps their progress.
+    pub store: Arc<dyn PracticeStore>,
+    /// The time of day that decides which cards are due.
+    pub now: Arc<dyn Fn() -> PracticeTime + Send + Sync>,
+}
+
 /// A stream of updates from one running puzzle import job.
 pub trait ImportUpdates: Send {
     /// Waits for the next update, or returns `None` when the job ended.
@@ -338,6 +347,8 @@ pub struct Services {
     pub play: PlayPorts,
     /// Puzzle solving and import ports.
     pub puzzles: PuzzlePorts,
+    /// Opening practice ports.
+    pub practice: PracticePorts,
     /// Files page ports.
     pub files: FilePorts,
     /// Database pages and explorer ports.

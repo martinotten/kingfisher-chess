@@ -94,7 +94,7 @@ pub(super) fn position_context(language: Language, card: &CardView, theme: Theme
         .child(line_label)
 }
 
-fn line_text(language: Language, line: &[String]) -> String {
+pub(super) fn line_text(language: Language, line: &[String]) -> String {
     if line.is_empty() {
         return tr!(language, "practice.line.empty").to_owned();
     }

@@ -195,6 +195,8 @@ fn overview_with_lists() -> PracticeViewState {
                 games: Some(1_234),
             }],
         }),
+        next_due_in: None,
+        auto_next: true,
         notice: None,
         save: PracticeSaveState::Idle,
         open_error: None,
@@ -206,6 +208,8 @@ fn overview_without_lists() -> PracticeViewState {
     let mut state = overview_with_lists();
     let stats = Arc::make_mut(&mut state.stats);
     stats.total = 0;
+    stats.due_today = 0;
+    stats.new_available = 0;
     stats.difficult_lines.clear();
     Arc::make_mut(&mut state.gaps).gaps.clear();
     state
@@ -333,5 +337,6 @@ fn right_circle(visual: &mut VisualTestContext, orientation: BoardOrientation, n
 }
 
 mod apply_actions;
+mod choose_repertoire;
 mod run_training;
 mod show_overview;

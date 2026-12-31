@@ -3,6 +3,7 @@
 use gpui::{AnyElement, Context, Div, Role, Stateful, div, list, prelude::*, px};
 use kingfisher_app::practice_openings::{CoverageGap, DifficultLine};
 
+use super::render_feedback::line_text;
 use super::{DIFFICULT_ROW_HEIGHT, GAP_ROW_HEIGHT, PracticeOpeningsEvent, PracticeOpeningsView};
 use crate::apply_theme::{ListRow, Theme};
 use crate::translate_text::{Language, format_integer, format_number, tr, tr_args};
@@ -81,24 +82,14 @@ impl PracticeOpeningsView {
         let language = Language::current(cx);
         let data = self.state.as_ref().and_then(|state| {
             let item = state.stats.difficult_lines.get(row)?;
-            Some((
-                difficult_label(language, item),
-                item.line.clone(),
-                state.color,
-            ))
+            Some((difficult_label(language, item), item.card.clone()))
         });
-        let Some((label, line, color)) = data else {
+        let Some((label, position)) = data else {
             return div().id("practice-difficult-missing").into_any_element();
         };
         ListRow::new(format!("practice-difficult-{row}"), label, false)
             .on_click(cx.listener(move |view, _, _, cx| {
-                view.emit_event(
-                    PracticeOpeningsEvent::OpenLine {
-                        line: line.clone(),
-                        color,
-                    },
-                    cx,
-                );
+                view.emit_event(PracticeOpeningsEvent::OpenPosition(position.clone()), cx);
             }))
             .render(cx)
             .into_any_element()
@@ -147,20 +138,14 @@ impl PracticeOpeningsView {
         let language = Language::current(cx);
         let data = self.state.as_ref().and_then(|state| {
             let gap = state.gaps.gaps.get(row)?;
-            Some((gap_label(language, gap), gap.line.clone(), state.color))
+            Some((gap_label(language, gap), gap.position.clone()))
         });
-        let Some((label, moves, color)) = data else {
+        let Some((label, position)) = data else {
             return div().id("practice-gap-missing").into_any_element();
         };
         ListRow::new(format!("practice-gap-{row}"), label, false)
             .on_click(cx.listener(move |view, _, _, cx| {
-                view.emit_event(
-                    PracticeOpeningsEvent::OpenLine {
-                        line: moves.clone(),
-                        color,
-                    },
-                    cx,
-                );
+                view.emit_event(PracticeOpeningsEvent::OpenPosition(position.clone()), cx);
             }))
             .render(cx)
             .into_any_element()
@@ -168,12 +153,7 @@ impl PracticeOpeningsView {
 }
 
 fn gap_label(language: Language, gap: &CoverageGap) -> String {
-    let line = gap.line.join(" ");
-    let line = if line.is_empty() {
-        tr!(language, "practice.line.empty").to_owned()
-    } else {
-        line
-    };
+    let line = line_text(language, &gap.line);
     if let Some(games) = gap.games {
         tr_args!(
             language,
@@ -187,12 +167,7 @@ fn gap_label(language: Language, gap: &CoverageGap) -> String {
 }
 
 fn difficult_label(language: Language, item: &DifficultLine) -> String {
-    let line = item.line.join(" ");
-    let line = if line.is_empty() {
-        tr!(language, "practice.line.empty").to_owned()
-    } else {
-        line
-    };
+    let line = line_text(language, &item.line);
     let difficulty = format_number(language, item.difficulty, 1);
     tr_args!(
         language,

@@ -1,17 +1,28 @@
 //! Opening, selecting and revealing activity tabs.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, Context};
 use kingfisher_app::arrange_tabs::{ActivityKind, TabContent, TabId};
 
 use super::Workspace;
 use super::play_games::PlayActivity;
+use super::practice_openings::PracticeActivity;
 use super::solve_puzzles::PuzzleActivity;
 
 struct NewActivity {
     kind: ActivityKind,
-    initial: Option<String>,
+    start: ActivityStart,
+}
+
+/// What a new activity begins with.
+enum ActivityStart {
+    /// The setup or file used last.
+    Remembered,
+    /// A game from this position.
+    Position(String),
+    /// This repertoire file.
+    Repertoire(PathBuf),
 }
 
 impl Workspace {
@@ -32,12 +43,24 @@ impl Workspace {
         }
         match activity.kind {
             ActivityKind::PlayEngine => {
-                let play = PlayActivity::open(tab_id, self, activity.initial, cx);
+                let position = match activity.start {
+                    ActivityStart::Position(fen) => Some(fen),
+                    ActivityStart::Remembered | ActivityStart::Repertoire(_) => None,
+                };
+                let play = PlayActivity::open(tab_id, self, position, cx);
                 self.activities.insert(tab_id, Box::new(play));
             }
             ActivityKind::SolvePuzzles => {
                 let puzzles = PuzzleActivity::open(tab_id, self, cx);
                 self.activities.insert(tab_id, Box::new(puzzles));
+            }
+            ActivityKind::PracticeOpenings => {
+                let repertoire = match activity.start {
+                    ActivityStart::Repertoire(path) => Some(path),
+                    ActivityStart::Remembered | ActivityStart::Position(_) => None,
+                };
+                let practice = PracticeActivity::open(tab_id, self, repertoire, cx);
+                self.activities.insert(tab_id, Box::new(practice));
             }
         }
     }
@@ -59,7 +82,7 @@ impl Workspace {
                 tab_id,
                 NewActivity {
                     kind,
-                    initial: None,
+                    start: ActivityStart::Remembered,
                 },
                 cx,
             );
@@ -93,12 +116,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn open_activity(
-        &mut self,
-        kind: ActivityKind,
-        initial: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_activity(&mut self, kind: ActivityKind, start: ActivityStart, cx: &mut Context<Self>) {
         let tab_id = match self.active_start_tab() {
             Some(id) => {
                 drop(self.tabs.replace_content(id, TabContent::Activity(kind)));
@@ -106,7 +124,7 @@ impl Workspace {
             }
             None => self.tabs.open_new(TabContent::Activity(kind)),
         };
-        self.create_activity(tab_id, NewActivity { kind, initial }, cx);
+        self.create_activity(tab_id, NewActivity { kind, start }, cx);
         self.reveal_activity(tab_id, cx);
     }
 
@@ -147,18 +165,38 @@ impl Workspace {
             self.reveal_activity(id, cx);
             return;
         }
-        self.open_activity(kind, None, cx);
+        self.open_activity(kind, ActivityStart::Remembered, cx);
     }
 
     pub(in crate::open_window) fn open_solve_puzzles(&mut self, cx: &mut Context<Self>) {
-        self.open_activity(ActivityKind::SolvePuzzles, None, cx);
+        self.open_activity(ActivityKind::SolvePuzzles, ActivityStart::Remembered, cx);
+    }
+
+    pub(in crate::open_window) fn open_practice(&mut self, cx: &mut Context<Self>) {
+        self.open_activity(
+            ActivityKind::PracticeOpenings,
+            ActivityStart::Remembered,
+            cx,
+        );
+    }
+
+    /// Practises the repertoire at `path`, in the tab that already does so if there is one.
+    pub(in crate::open_window) fn practice_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        match self.activity_using(&path) {
+            Some(tab_id) => self.reveal_activity(tab_id, cx),
+            None => self.open_activity(
+                ActivityKind::PracticeOpenings,
+                ActivityStart::Repertoire(path),
+                cx,
+            ),
+        }
     }
 
     pub(in crate::open_window) fn open_play_engine(&mut self, cx: &mut Context<Self>) {
-        self.open_activity(ActivityKind::PlayEngine, None, cx);
+        self.open_activity(ActivityKind::PlayEngine, ActivityStart::Remembered, cx);
     }
 
     pub(in crate::open_window) fn play_from_here(&mut self, fen: String, cx: &mut Context<Self>) {
-        self.open_activity(ActivityKind::PlayEngine, Some(fen), cx);
+        self.open_activity(ActivityKind::PlayEngine, ActivityStart::Position(fen), cx);
     }
 }

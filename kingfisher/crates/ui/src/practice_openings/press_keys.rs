@@ -6,11 +6,16 @@ use super::build_commands::CommandId;
 use super::{PracticeOpeningsEvent, PracticeOpeningsView};
 
 fn command_for_event(event: &KeyDownEvent) -> Option<CommandId> {
-    let key = event.keystroke.key.as_str();
-    if key.eq_ignore_ascii_case("p") && !event.keystroke.modifiers.modified() {
-        Some(CommandId::Practice)
-    } else {
-        None
+    if event.keystroke.modifiers.modified() {
+        return None;
+    }
+    match event.keystroke.key.as_str() {
+        "p" => Some(CommandId::Practice),
+        "h" => Some(CommandId::RevealHint),
+        "s" => Some(CommandId::ShowAnswer),
+        "n" => Some(CommandId::Next),
+        "escape" => Some(CommandId::BackToOverview),
+        _ => None,
     }
 }
 
@@ -18,15 +23,20 @@ impl PracticeOpeningsView {
     pub(super) fn on_key_capture(
         &mut self,
         event: &KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The letters belong to a move that is being typed.
+        if self.board.read(cx).is_entering() {
+            return;
+        }
         let Some(id) = command_for_event(event) else {
             return;
         };
         if !self.command_enabled(id, cx) {
             return;
         }
+        window.prevent_default();
         cx.stop_propagation();
         self.execute_command(id, cx);
     }

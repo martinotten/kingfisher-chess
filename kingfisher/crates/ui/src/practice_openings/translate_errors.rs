@@ -6,7 +6,7 @@ use crate::report_problem::Problem;
 use crate::translate_text::{Language, tr, tr_args};
 
 /// Describes a practice error with one concrete next step.
-pub(super) fn practice_error_problem(language: Language, error: &PracticeError) -> Problem {
+pub(crate) fn practice_error_problem(language: Language, error: &PracticeError) -> Problem {
     match error {
         PracticeError::Read { path, source } => {
             let path = path.display().to_string();
@@ -42,6 +42,10 @@ pub(super) fn practice_error_problem(language: Language, error: &PracticeError) 
         PracticeError::Encode(_) => Problem::new(
             tr!(language, "practice.error.encode").to_owned(),
             tr!(language, "practice.error.action.check_write"),
+        ),
+        PracticeError::Stopped => Problem::new(
+            tr!(language, "practice.error.stopped").to_owned(),
+            tr!(language, "practice.error.action.retry"),
         ),
         PracticeError::NoCurrentCard => Problem::new(
             tr!(language, "practice.error.no_card").to_owned(),

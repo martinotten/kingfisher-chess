@@ -85,6 +85,7 @@ impl Workspace {
                 let to_abs = root.join(to.as_path());
                 self.tabs.rename_path(&from_abs, &to_abs);
                 self.recent.rename_path(&from_abs, &to_abs);
+                self.rename_practised(&from_abs, &to_abs, cx);
                 self.browse_view.update(cx, |view, cx| {
                     view.replace_path(&from, &to, cx);
                     view.close_dialog(cx);

@@ -153,6 +153,13 @@ pub struct PracticeStats {
     pub difficult_lines: Vec<DifficultLine>,
 }
 
+impl PracticeStats {
+    /// Whether a session would have something to ask now.
+    pub const fn has_cards_now(&self) -> bool {
+        self.due_today > 0 || self.new_available > 0
+    }
+}
+
 impl RepertoireProgress {
     /// Empty progress before any card was seen.
     pub fn new() -> Self {

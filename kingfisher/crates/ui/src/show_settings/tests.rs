@@ -219,3 +219,18 @@ fn the_key_list_names_only_commands_with_a_key(cx: &mut TestAppContext) {
         assert!(found("puzzles") > 3);
     });
 }
+
+#[gpui::test]
+fn the_key_list_covers_reports_and_opening_practice(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Language::English.apply(cx);
+        let sections = sections(&SoundSettings::default(), cx);
+        let keys = sections.last().expect("keys");
+        let shown = |area: &str| {
+            let rows = keys.rows.iter().filter(|row| row.id.contains(area));
+            rows.map(|row| row.title).collect::<Vec<_>>()
+        };
+        assert_eq!(shown("key-review-"), ["Cancel review"]);
+        assert_eq!(shown("key-practice-").len(), 5);
+    });
+}

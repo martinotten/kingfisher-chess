@@ -684,25 +684,34 @@ async fn analysis_line_context_keeps_arrows_from_the_game_view(cx: &mut TestAppC
     assert_eq!(keys, vec!["left".to_owned(), "right".to_owned()]);
 }
 
-#[gpui::test]
-async fn the_explorer_list_keeps_its_keys_from_the_game_view(cx: &mut TestAppContext) {
+/// Focuses a panel content with `context`, presses `keys` and expects it to get them all.
+fn assert_panel_keeps(cx: &mut TestAppContext, context: &'static str, keys: &str) {
     let (fixture, visual) = open(cx, GAME);
     let stub = fixture.view.update(visual, |view, cx| {
-        let stub = cx.new(|cx| KeyClaimLine::new("explorer_moves", cx));
-        view.set_explorer_panel(stub.clone().into(), cx);
-        view.show_panel(super::GamePanel::Explorer, cx);
+        let stub = cx.new(|cx| KeyClaimLine::new(context, cx));
+        view.set_report_panel(stub.clone().into(), cx);
+        view.show_panel(super::GamePanel::Report, cx);
         stub
     });
     draw(visual);
     let handle = stub.read_with(visual, |line, cx| line.focus_handle(cx));
     visual.update(|window, cx| window.focus(&handle, cx));
     let before = fixture.game.borrow().selected();
-    visual.simulate_keystrokes("down up end home");
-    assert_eq!(fixture.game.borrow().selected(), before);
-    let keys = stub.read_with(visual, |line, _| line.keys.borrow().clone());
-    assert_eq!(keys, ["down", "up", "end", "home"]);
-    visual.simulate_keystrokes("right");
-    assert_ne!(fixture.game.borrow().selected(), before);
+    visual.simulate_keystrokes(keys);
+    assert_eq!(fixture.game.borrow().selected(), before, "{context}");
+    let received = stub.read_with(visual, |line, _| line.keys.borrow().join(" "));
+    assert_eq!(received, keys, "{context}");
+    visual.simulate_keystrokes("f12");
+    let received = stub.read_with(visual, |line, _| line.keys.borrow().join(" "));
+    assert_eq!(received, keys, "{context} leaves F12 to the game");
+}
+
+#[gpui::test]
+async fn focused_lists_keep_their_keys_from_the_game_view(cx: &mut TestAppContext) {
+    assert_panel_keeps(cx, "explorer_moves", "down up end home");
+    assert_panel_keeps(cx, "review_chart", "left right end home");
+    assert_panel_keeps(cx, "review_mistakes", "down up pagedown pageup end home");
+    assert_panel_keeps(cx, "text_input", "left 1 f x");
 }
 
 #[gpui::test]

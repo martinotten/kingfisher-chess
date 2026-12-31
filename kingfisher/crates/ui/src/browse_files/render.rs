@@ -84,12 +84,31 @@ impl BrowseFilesView {
         }
     }
 
+    fn practice_button(&self, paint: ViewPaint, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        let row = self.selected_row();
+        let path = row
+            .filter(|row| row.kind == FileKind::Repertoire)
+            .map(|row| row.path.clone());
+        let label = tr!(paint.language, "files.action.practice");
+        let button = Button::new("files-practice", label, ButtonKind::Secondary);
+        let Some(path) = path else {
+            let hint = tr!(paint.language, "files.practice_hint");
+            return button.disabled(true).hint(hint).render(cx);
+        };
+        button
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.emit(BrowseFilesEvent::PracticeFile { path: path.clone() }, cx);
+            }))
+            .render(cx)
+    }
+
     fn render_toolbar(&self, paint: ViewPaint, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
         let theme = paint.theme;
         let new_file = self.toolbar_action(ToolbarAction::CreateFile, paint, cx);
         let new_folder = self.toolbar_action(ToolbarAction::CreateFolder, paint, cx);
         let rename = self.toolbar_action(ToolbarAction::Rename, paint, cx);
         let remove = self.toolbar_action(ToolbarAction::Remove, paint, cx);
+        let practice = self.practice_button(paint, cx);
         div()
             .id("files-toolbar")
             .debug_selector(|| "files-toolbar".to_owned())
@@ -109,6 +128,7 @@ impl BrowseFilesView {
             )
             .child(new_file)
             .child(new_folder)
+            .child(practice)
             .child(rename)
             .child(remove)
             .when(self.selected_row().is_none(), |row| {

@@ -22,6 +22,8 @@ pub enum CommandId {
     BackToOverview,
     /// Retry a failed progress write.
     RetrySave,
+    /// Choose another repertoire.
+    ChooseRepertoire,
 }
 
 /// One command with its translated name, default key and enabled state.
@@ -48,6 +50,7 @@ pub(super) fn build_commands(
         command(CommandId::Next, language, can_next(state)),
         command(CommandId::BackToOverview, language, can_overview(state)),
         command(CommandId::RetrySave, language, can_retry_save(state)),
+        command(CommandId::ChooseRepertoire, language, can_choose(state)),
     ]
 }
 
@@ -68,18 +71,19 @@ fn command_name(id: CommandId, language: Language) -> &'static str {
         CommandId::Next => tr!(language, "practice.command.next"),
         CommandId::BackToOverview => tr!(language, "practice.command.overview"),
         CommandId::RetrySave => tr!(language, "practice.command.retry_save"),
+        CommandId::ChooseRepertoire => tr!(language, "practice.command.choose"),
     }
 }
 
-/// The default key of a practice command in the old app.
+/// The default key of a practice command.
 pub(super) fn command_key(id: CommandId) -> &'static str {
     match id {
         CommandId::Practice => "P",
-        CommandId::RevealHint
-        | CommandId::ShowAnswer
-        | CommandId::Next
-        | CommandId::BackToOverview
-        | CommandId::RetrySave => "",
+        CommandId::RevealHint => "H",
+        CommandId::ShowAnswer => "S",
+        CommandId::Next => "N",
+        CommandId::BackToOverview => "Escape",
+        CommandId::RetrySave | CommandId::ChooseRepertoire => "",
     }
 }
 
@@ -88,7 +92,7 @@ fn can_start(state: Option<&PracticeViewState>) -> bool {
         matches!(
             state.screen,
             PracticeScreen::Overview | PracticeScreen::Result(_)
-        ) && state.stats.total > 0
+        ) && state.stats.has_cards_now()
     })
 }
 
@@ -124,12 +128,22 @@ fn can_next(state: Option<&PracticeViewState>) -> bool {
 
 fn can_overview(state: Option<&PracticeViewState>) -> bool {
     state.is_some_and(|state| match state.screen {
-        PracticeScreen::Training(ref training) => training.feedback.is_none(),
-        PracticeScreen::Result(_) => true,
+        PracticeScreen::Training(_) | PracticeScreen::Result(_) => true,
         PracticeScreen::Overview | PracticeScreen::Loading(_) => false,
     })
 }
 
 fn can_retry_save(state: Option<&PracticeViewState>) -> bool {
     state.is_some_and(|state| matches!(state.save, PracticeSaveState::Failed(_)))
+}
+
+/// Answers that are not written yet would be lost with the repertoire.
+fn can_choose(state: Option<&PracticeViewState>) -> bool {
+    state.is_some_and(|state| {
+        matches!(state.screen, PracticeScreen::Overview)
+            && matches!(
+                state.save,
+                PracticeSaveState::Idle | PracticeSaveState::Saved
+            )
+    })
 }

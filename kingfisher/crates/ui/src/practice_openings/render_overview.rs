@@ -1,11 +1,13 @@
 //! Repertoire overview: counts, settings, difficult lines and gaps.
 
+use std::time::Duration;
+
 use gpui::{Context, Div, Role, Stateful, Window, div, prelude::*, px};
 use kingfisher_app::practice_openings::{PracticeAction, PracticeViewState, SessionMode};
 use shakmaty::Color;
 
 use super::{CommandId, PracticeOpeningsView};
-use crate::apply_theme::{Button, ButtonKind, Theme};
+use crate::apply_theme::{Button, ButtonKind, Checkbox, Theme};
 use crate::translate_text::{Language, format_integer, tr, tr_args};
 
 impl PracticeOpeningsView {
@@ -21,6 +23,7 @@ impl PracticeOpeningsView {
         let controls = self.render_overview_controls(state, language, cx);
         let stats = self.render_stats(state, narrow, cx);
         let lists = self.render_lists(narrow, cx);
+        let choose = self.render_action_button(CommandId::ChooseRepertoire, ButtonKind::Quiet, cx);
         div()
             .id("practice-overview")
             .debug_selector(|| "practice-overview".to_owned())
@@ -32,9 +35,19 @@ impl PracticeOpeningsView {
             .gap(px(theme.spacing.md))
             .p(px(theme.spacing.lg))
             .overflow_y_scroll()
-            .child(title_line(state, language, theme))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(theme.spacing.sm))
+                    .child(title_line(state, language, theme))
+                    .child(choose),
+            )
             .child(controls)
             .child(stats)
+            .children(nothing_due(state, language, theme))
             .child(lists)
     }
 
@@ -47,6 +60,17 @@ impl PracticeOpeningsView {
         let theme = Theme::current(cx);
         let color = color_controls(state.color, language, cx);
         let mode = mode_controls(state.mode, language, cx);
+        let weak = cx.weak_entity();
+        let auto_next = Checkbox::new(
+            "practice-auto-next",
+            tr!(language, "practice.setting.auto_next"),
+            state.auto_next,
+        )
+        .on_toggle(move |enabled, _, app| {
+            let action = PracticeAction::SetAutoNext(enabled);
+            drop(weak.update(app, |view, cx| view.dispatch_action(action, cx)));
+        })
+        .render(cx);
         let start = self.render_action_button(CommandId::Practice, ButtonKind::Primary, cx);
         div()
             .id("practice-overview-controls")
@@ -59,6 +83,7 @@ impl PracticeOpeningsView {
             .min_w_0()
             .child(color)
             .child(mode)
+            .child(auto_next)
             .child(start)
     }
 
@@ -105,6 +130,46 @@ impl PracticeOpeningsView {
             row = row.child(stat_card(cx, id, label, value));
         }
         row
+    }
+}
+
+/// Says when there is something to practise again.
+fn nothing_due(
+    state: &PracticeViewState,
+    language: Language,
+    theme: Theme,
+) -> Option<Stateful<Div>> {
+    let text = match state.next_due_in {
+        Some(wait) => {
+            let wait = wait_text(language, wait);
+            tr_args!(language, "practice.nothing_due.wait", "time" => wait)
+        }
+        None if state.stats.total == 0 => tr!(language, "practice.nothing_due.empty").to_owned(),
+        None => return None,
+    };
+    let label = div()
+        .id("practice-nothing-due")
+        .debug_selector(|| "practice-nothing-due".to_owned())
+        .role(Role::Status)
+        .aria_label(text.clone())
+        .text_size(px(theme.text.sm))
+        .text_color(theme.palette.text)
+        .child(text);
+    Some(label)
+}
+
+/// A rounded waiting time in the largest fitting unit, never less than a minute.
+pub(super) fn wait_text(language: Language, wait: Duration) -> String {
+    const HOUR: u64 = 60;
+    const DAY: u64 = 24 * HOUR;
+    let minutes = wait.as_secs().div_ceil(60).max(1);
+    let count = |unit: u64| minutes.div_ceil(unit).to_string();
+    if minutes < HOUR {
+        tr_args!(language, "practice.wait.minutes", "count" => count(1))
+    } else if minutes < DAY {
+        tr_args!(language, "practice.wait.hours", "count" => count(HOUR))
+    } else {
+        tr_args!(language, "practice.wait.days", "count" => count(DAY))
     }
 }
 

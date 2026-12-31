@@ -1,6 +1,8 @@
 //! One opening practice flow: session, screen, feedback, hints and saving.
 
+use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use shakmaty::Move;
 
@@ -13,7 +15,7 @@ use super::play_session::{
 use super::port::PracticeNotice;
 use super::schedule_progress::{PracticeStats, PracticeTime, RepertoireProgress};
 
-mod open_progress;
+pub(super) mod open_progress;
 mod run_session;
 mod save_progress;
 
@@ -31,8 +33,12 @@ pub struct PracticeViewState {
     pub color: shakmaty::Color,
     /// Card presentation mode.
     pub mode: SessionMode,
+    /// Whether the next card follows a correct answer without a key press.
+    pub auto_next: bool,
     /// Current repertoire statistics.
     pub stats: Arc<PracticeStats>,
+    /// How long until the next card is due, while nothing can be practised.
+    pub next_due_in: Option<Duration>,
     /// Opponent replies without a repertoire answer.
     pub gaps: Arc<CoverageReport>,
     /// Notice about an unreadable or newer progress file.
@@ -126,6 +132,8 @@ pub enum PracticeAction {
     SetColor(shakmaty::Color),
     /// Choose single positions or whole lines.
     SetMode(SessionMode),
+    /// Go on after a correct answer without waiting for the user.
+    SetAutoNext(bool),
     /// Start a new training session from the overview or result.
     StartSession,
     /// Reveal the next hint level.
@@ -181,7 +189,9 @@ impl PracticeFlow {
                 repertoire_name: repertoire_name.into(),
                 color,
                 mode: options.mode,
+                auto_next: false,
                 stats,
+                next_due_in: None,
                 gaps,
                 notice,
                 save: PracticeSaveState::Idle,
@@ -202,9 +212,47 @@ impl PracticeFlow {
         }
     }
 
+    /// Presents cards as remembered from the last session.
+    pub(super) fn restore_options(&mut self, mode: SessionMode, auto_next: bool) {
+        self.view.mode = mode;
+        self.view.auto_next = auto_next;
+    }
+
+    /// How cards are presented: the mode and whether they follow by themselves.
+    pub(super) const fn options(&self) -> (SessionMode, bool) {
+        (self.view.mode, self.view.auto_next)
+    }
+
+    /// The side being trained.
+    pub(super) const fn color(&self) -> shakmaty::Color {
+        self.view.color
+    }
+
+    /// The repertoire file.
+    pub fn path(&self) -> &Path {
+        self.opened.path()
+    }
+
+    /// How long until a waiting card is due, unless a session is running.
+    pub(super) fn next_due_in(&self, now: PracticeTime) -> Option<Duration> {
+        let due = self.view.stats.next_due?;
+        let idle = !matches!(self.view.screen, PracticeScreen::Training(_));
+        idle.then(|| Duration::from_millis(due.0.saturating_sub(now.now.0).max(0).unsigned_abs()))
+    }
+
+    /// Whether the last answer was correct and the next card may follow by itself.
+    pub fn goes_on_alone(&self) -> bool {
+        let PracticeScreen::Training(training) = &self.view.screen else {
+            return false;
+        };
+        self.view.auto_next && matches!(training.feedback, Some(PracticeFeedback::Correct { .. }))
+    }
+
     /// The current display state at `now`.
     pub fn snapshot(&mut self, now: PracticeTime) -> PracticeViewState {
         self.ensure_stats(now);
+        let nothing = !self.view.stats.has_cards_now();
+        self.view.next_due_in = self.next_due_in(now).filter(|_| nothing);
         self.view.clone()
     }
 
@@ -238,6 +286,7 @@ impl PracticeFlow {
         match action {
             PracticeAction::SetColor(color) => self.change_color(color),
             PracticeAction::SetMode(mode) => self.view.mode = mode,
+            PracticeAction::SetAutoNext(enabled) => self.view.auto_next = enabled,
             PracticeAction::StartSession => self.start_session(now),
             PracticeAction::RevealHint => self.reveal_hint(),
             PracticeAction::ShowAnswer => self.show_answer(now)?,
@@ -250,7 +299,8 @@ impl PracticeFlow {
     }
 
     fn ensure_stats(&mut self, now: PracticeTime) {
-        if !self.stats_dirty && self.stats_day == now.day() {
+        let due = self.view.stats.next_due.is_some_and(|due| due <= now.now);
+        if !self.stats_dirty && !due && self.stats_day == now.day() {
             return;
         }
         let stats = Arc::new(self.opened.progress.stats(
@@ -267,9 +317,13 @@ impl PracticeFlow {
     }
 
     fn start_session(&mut self, now: PracticeTime) {
+        // The session goes on with the cards it started with.
+        self.desired_open = None;
         self.ensure_stats(now);
         let options = SessionOptions {
             mode: self.view.mode,
+            // Every session meets other opponent replies.
+            random_seed: now.now.0.unsigned_abs(),
             ..SessionOptions::default()
         };
         let session = self.opened.start_session(options, now);
@@ -289,76 +343,6 @@ impl PracticeFlow {
                 stats: Arc::clone(&self.view.stats),
             }),
         };
-    }
-
-    fn reveal_hint(&mut self) {
-        let Some(session) = self.session.as_mut() else {
-            return;
-        };
-        let PracticeScreen::Training(training) = &mut self.view.screen else {
-            return;
-        };
-        if training.card.is_none() || training.feedback.is_some() {
-            return;
-        }
-        let hint = session.next_hint();
-        let hint_level = session.hint_level();
-        training.hint = hint;
-        training.hint_level = hint_level;
-        training.totals = session.totals();
-    }
-
-    fn show_answer(&mut self, now: PracticeTime) -> Result<(), PracticeError> {
-        let Some(session) = self.session.as_ref() else {
-            return Ok(());
-        };
-        let (card_key, show_before_answer, show_after_wrong) = match &self.view.screen {
-            PracticeScreen::Training(training) => {
-                let Some(card) = training.card.as_ref() else {
-                    return Ok(());
-                };
-                (
-                    card.key.clone(),
-                    training.feedback.is_none() && training.hint_level != Some(HintLevel::Three),
-                    matches!(
-                        training.feedback,
-                        Some(PracticeFeedback::Wrong { answer: None, .. })
-                    ),
-                )
-            }
-            PracticeScreen::Overview | PracticeScreen::Loading(_) | PracticeScreen::Result(_) => {
-                return Ok(());
-            }
-        };
-        if !show_before_answer && !show_after_wrong {
-            return Ok(());
-        }
-        let moves: Vec<String> = session
-            .repertoire()
-            .expected_moves(&card_key)
-            .into_iter()
-            .map(|item| item.san)
-            .collect();
-        if show_before_answer {
-            let Some(session) = self.session.as_mut() else {
-                return Ok(());
-            };
-            session.reveal_answer(now)?;
-            self.opened.progress = session.progress().clone();
-            let totals = session.totals();
-            if let PracticeScreen::Training(training) = &mut self.view.screen {
-                training.totals = totals;
-                training.hint = None;
-                training.hint_level = None;
-                training.feedback = Some(PracticeFeedback::AnswerShown { moves });
-            }
-            self.mark_progress_changed();
-        } else if let PracticeScreen::Training(training) = &mut self.view.screen
-            && let Some(PracticeFeedback::Wrong { answer, .. }) = &mut training.feedback
-        {
-            *answer = Some(moves);
-        }
-        Ok(())
     }
 }
 

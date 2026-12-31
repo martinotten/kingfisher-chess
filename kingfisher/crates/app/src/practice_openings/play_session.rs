@@ -4,6 +4,7 @@ mod apply_answer;
 mod describe_hint;
 mod select_cards;
 
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
 
 use kingfisher_domain::practice_openings::schedule_review::ReviewGrade;
@@ -19,7 +20,8 @@ use super::schedule_progress::{
 pub use self::describe_hint::{Hint, HintLevel};
 
 /// How cards are presented in a session.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SessionMode {
     /// Show each due or new card as a single position.
     #[default]

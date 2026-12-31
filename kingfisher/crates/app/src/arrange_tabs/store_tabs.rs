@@ -37,6 +37,8 @@ pub enum ActivityKind {
     PlayEngine,
     /// Solving puzzles from a puzzle database.
     SolvePuzzles,
+    /// Practising the moves of an opening repertoire.
+    PracticeOpenings,
 }
 
 impl ActivityKind {
@@ -45,6 +47,7 @@ impl ActivityKind {
         match self {
             Self::PlayEngine => "play_engine",
             Self::SolvePuzzles => "solve_puzzles",
+            Self::PracticeOpenings => "practice_openings",
         }
     }
 
@@ -53,6 +56,7 @@ impl ActivityKind {
         match key {
             "play_engine" => Some(Self::PlayEngine),
             "solve_puzzles" => Some(Self::SolvePuzzles),
+            "practice_openings" => Some(Self::PracticeOpenings),
             _ => None,
         }
     }

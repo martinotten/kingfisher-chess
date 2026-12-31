@@ -70,6 +70,11 @@ impl PracticeFlow {
         self.build_save_request()
     }
 
+    /// Whether new answers wait to be written.
+    pub const fn is_save_due(&self) -> bool {
+        self.unsaved && matches!(self.view.save, PracticeSaveState::Saving)
+    }
+
     /// Takes one explicit save attempt for closing a tab or the window.
     pub fn take_closing_save_request(&mut self) -> Option<PracticeSaveRequest> {
         self.build_save_request()
@@ -90,6 +95,14 @@ impl PracticeFlow {
             repertoire: self.opened.clone(),
             progress: self.opened.progress.clone(),
         })
+    }
+
+    /// Why the last answers could not be written.
+    pub const fn save_error(&self) -> Option<&Arc<PracticeError>> {
+        match &self.view.save {
+            PracticeSaveState::Failed(error) => Some(error),
+            PracticeSaveState::Idle | PracticeSaveState::Saving | PracticeSaveState::Saved => None,
+        }
     }
 
     /// Takes in a finished write; stale orders and superseded snapshots are ignored.
@@ -114,6 +127,14 @@ impl PracticeFlow {
                 self.view.save = PracticeSaveState::Failed(error);
                 self.cancel_after_save_failure();
             }
+        }
+    }
+
+    /// Gives up a write whose background work ended without a result.
+    pub fn save_stopped(&mut self) {
+        if self.in_flight.take().is_some() {
+            self.view.save = PracticeSaveState::Failed(Arc::new(PracticeError::Stopped));
+            self.cancel_after_save_failure();
         }
     }
 

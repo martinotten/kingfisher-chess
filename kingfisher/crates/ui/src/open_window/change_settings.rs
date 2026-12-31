@@ -16,6 +16,7 @@ use crate::draw_board::BoardDisplay;
 use crate::play_sound::SoundChange;
 use crate::show_settings::{SettingChange, SettingValues, ShowSettingsView, collect_sections};
 use crate::translate_text::{Language, LanguageSetting, tr};
+use kingfisher_app::practice_openings::PracticeSettings;
 
 const THEME_KEY: &str = "apply_theme";
 const LANGUAGE_KEY: &str = "translate_text.language";
@@ -43,12 +44,13 @@ impl SettingsState {
         let (language, language_replaced) = LanguageSetting::load(choices);
         let (board, board_replaced) = BoardDisplay::load(choices);
         let (sound, sound_replaced) = PlaySound::load(choices);
+        let (_, practice_replaced) = PracticeSettings::load(choices);
         let (_, network_replaced) = NetworkPermission::load(choices);
         let (_, folder_replaced) = kingfisher_app::browse_files::load_root(choices);
         language.apply(cx);
         show_theme(theme, cx);
         board.apply(cx);
-        let names: [(bool, SettingName); 6] = [
+        let names: [(bool, SettingName); 7] = [
             (theme_replaced, |language| {
                 tr!(language, "store.name.appearance")
             }),
@@ -57,6 +59,9 @@ impl SettingsState {
             }),
             (board_replaced, |language| tr!(language, "store.name.board")),
             (sound_replaced, |language| tr!(language, "store.name.sound")),
+            (practice_replaced, |language| {
+                tr!(language, "store.name.practice_settings")
+            }),
             (network_replaced, |language| {
                 tr!(language, "store.name.network")
             }),

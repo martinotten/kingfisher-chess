@@ -17,6 +17,7 @@ mod files_and_engines;
 mod find_games;
 mod play_games;
 mod play_uci_engine;
+mod practice_openings;
 
 mod keep_changes_from_outside;
 mod keep_work_when_saving_fails;

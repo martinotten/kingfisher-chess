@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use kingfisher_domain::parse_pgn::read_tags;
 use shakmaty::Color;
 
 use super::error::PracticeError;
@@ -9,6 +10,15 @@ use super::play_session::{PracticeSession, SessionOptions};
 use super::port::{PracticeNotice, PracticeStore, RepertoireRef};
 use super::read_repertoire::{PositionKey, Repertoire};
 use super::schedule_progress::{PracticeTime, RepertoireProgress};
+
+/// The side a repertoire is written for: the one shown at the bottom of its
+/// first game, White when the file does not say.
+fn trained_color(pgn: &str) -> Color {
+    let black = read_tags(pgn)
+        .iter()
+        .any(|tag| tag.name == "Orientation" && tag.value.eq_ignore_ascii_case("black"));
+    if black { Color::Black } else { Color::White }
+}
 
 /// A repertoire loaded with its stored progress and any storage notice.
 #[derive(Clone, Debug)]
@@ -26,17 +36,19 @@ pub struct OpenedRepertoire {
 
 impl OpenedRepertoire {
     /// Reads `path`, parses the PGN for `color`, loads and synchronises progress.
+    /// Without a colour the file decides, see [`trained_color`].
     ///
     /// # Errors
     ///
     /// Returns [`PracticeError`] when the PGN or progress file cannot be read.
     pub fn open(
         path: &Path,
-        color: Color,
+        color: impl Into<Option<Color>>,
         store: &dyn PracticeStore,
         time: PracticeTime,
     ) -> Result<Self, PracticeError> {
         let pgn = store.read_repertoire(path)?;
+        let color = color.into().unwrap_or_else(|| trained_color(&pgn));
         let repertoire = Repertoire::from_pgn(&pgn, color);
         let keys: Vec<PositionKey> = repertoire
             .cards()
@@ -65,6 +77,11 @@ impl OpenedRepertoire {
     /// The path the repertoire was opened from.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Points to the same repertoire after its file was renamed.
+    pub(super) fn set_path(&mut self, path: PathBuf) {
+        self.path = path;
     }
 
     /// The PGN text the repertoire was parsed from.

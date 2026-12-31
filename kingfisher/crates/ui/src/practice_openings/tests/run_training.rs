@@ -192,7 +192,7 @@ async fn wrong_feedback_offers_show_answer_without_leaking_and_reveals_on_reques
 }
 
 #[gpui::test]
-async fn show_answer_before_answering_and_saving_statuses(cx: &mut TestAppContext) {
+async fn a_shown_answer_goes_on_and_only_failed_saves_are_mentioned(cx: &mut TestAppContext) {
     let mut state = training_state(Some(card(Chess::default(), &[], None)));
     training_mut(&mut state).feedback = Some(PracticeFeedback::AnswerShown {
         moves: vec!["e4".to_owned()],
@@ -200,24 +200,18 @@ async fn show_answer_before_answering_and_saving_statuses(cx: &mut TestAppContex
     state.save = PracticeSaveState::Saving;
     let (fixture, visual) = open(cx, state);
     draw(visual);
+    assert!(visual.debug_bounds("practice-save-error").is_none());
     let tree = a11y(visual);
     assert!(tree.contains("Answer: e4."), "{tree}");
     assert!(
         tree.contains("The card will be asked again later."),
         "{tree}"
     );
-    assert!(tree.contains("Saving progress…"), "{tree}");
     let commands = fixture
         .view
         .read_with(visual, |view, _| view.commands(Language::English));
     assert!(command(&commands, CommandId::Next).enabled);
     assert!(!command(&commands, CommandId::ShowAnswer).enabled);
-
-    let mut saved = fixture.state.borrow().clone().expect("state");
-    saved.save = PracticeSaveState::Saved;
-    set_state(&fixture, visual, Some(saved));
-    assert!(visual.debug_bounds("practice-save-status").is_some());
-    assert!(a11y(visual).contains("Progress saved."));
 
     let mut failed = fixture.state.borrow().clone().expect("state");
     failed.save = PracticeSaveState::Failed(Arc::new(PracticeError::Write {

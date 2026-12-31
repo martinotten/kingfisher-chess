@@ -26,8 +26,11 @@ struct SidebarEntry {
     title: fn(Language) -> &'static str,
 }
 
+/// The width of the bar on the left in multiples of its text size.
+const SIDEBAR_WIDTH: f32 = 104.0 / 12.0;
+
 /// All entries from top to bottom. The keys are dispatched from here too.
-const SIDEBAR: [SidebarEntry; 7] = [
+const SIDEBAR: [SidebarEntry; 8] = [
     SidebarEntry {
         section: Section::Page(Page::Board),
         slug: "board",
@@ -51,6 +54,14 @@ const SIDEBAR: [SidebarEntry; 7] = [
         key: "u",
         shift: true,
         title: |language| tr!(language, "page.puzzles"),
+    },
+    SidebarEntry {
+        section: Section::Activity(ActivityKind::PracticeOpenings),
+        slug: "practice",
+        icon: "♝",
+        key: "o",
+        shift: true,
+        title: |language| tr!(language, "page.practice"),
     },
     SidebarEntry {
         section: Section::Page(Page::Files),
@@ -344,7 +355,8 @@ impl Workspace {
             .flex_col()
             .items_center()
             .gap(px(theme.spacing.xs))
-            .w(px(104.0))
+            // Wide enough for the longest page name at every text size.
+            .w(px(theme.text.xs * SIDEBAR_WIDTH))
             .flex_none()
             .h_full()
             .p(px(theme.spacing.xs))
