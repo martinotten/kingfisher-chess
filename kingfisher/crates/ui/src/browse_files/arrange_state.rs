@@ -60,6 +60,11 @@ pub enum BrowseFilesEvent {
         /// Entry to remove.
         path: EntryPath,
     },
+    /// Practise an opening repertoire.
+    PracticeFile {
+        /// Relative path of the file in the shelf.
+        path: EntryPath,
+    },
     /// Open a PGN file from the tree.
     OpenFile {
         /// Relative path of the file in the shelf.

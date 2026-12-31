@@ -10,6 +10,7 @@ mod change_settings;
 mod close_activities;
 mod move_focus;
 mod play_games;
+mod practice_openings;
 mod review_games;
 mod set_up_position;
 mod show_databases;
@@ -19,6 +20,7 @@ mod start_restoring;
 mod store_databases;
 
 use play_games::FakePlay;
+use practice_openings::FakePractice;
 use solve_puzzles::FakePuzzles;
 
 use kingfisher_app::run_engine::EngineId;
@@ -48,6 +50,7 @@ use kingfisher_app::install_engine::{
 use kingfisher_app::locate_game::FileStamp;
 use kingfisher_app::open_game::{FileBytes, GameFileReader, OpenGameError};
 use kingfisher_app::play_sound::port::{PlayRequest, SoundPlayer};
+use kingfisher_app::practice_openings::PracticeStore;
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore, StoreError};
 use kingfisher_app::restore_session::{
     FileMeta, QuarantineReason, RestoreSessionError, SessionFilePort,
@@ -66,8 +69,8 @@ use shakmaty::{Chess, Move, Position};
 
 use super::start_environment::{
     AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
-    NewPathPrompt, OpenFileShelf, PlayPorts, PlayRuntime, ProbeEngine, PromptError, PromptPaths,
-    PuzzlePorts, ReviewPorts, Services, SpawnJobs, StartAnalysis, WorkspacePorts,
+    NewPathPrompt, OpenFileShelf, PlayPorts, PlayRuntime, PracticePorts, ProbeEngine, PromptError,
+    PromptPaths, PuzzlePorts, ReviewPorts, Services, SpawnJobs, StartAnalysis, WorkspacePorts,
 };
 use super::{AnalysisControl, Workspace, open_window};
 use crate::apply_theme::{ThemeSettings, apply_theme};
@@ -1078,6 +1081,7 @@ struct Harness {
     downloads: Arc<FakeDownloads>,
     play: Arc<FakePlay>,
     puzzles: Arc<FakePuzzles>,
+    practice: Arc<FakePractice>,
     permission: Arc<NetworkPermission>,
     sound: Arc<RecordingSound>,
     choices: Arc<MemoryStore>,
@@ -1094,8 +1098,10 @@ impl Harness {
             unique_number()
         ));
         let shelf = Arc::new(FakeShelf::default());
+        let fs = Arc::new(MemoryFs::default());
         Self {
-            fs: Arc::new(MemoryFs::default()),
+            practice: Arc::new(FakePractice::new(Arc::clone(&fs))),
+            fs,
             jobs: Arc::new(QueueJobs::default()),
             prompts: Arc::new(FakePrompts::new()),
             analysis: Arc::new(FakeAnalysis::default()),
@@ -1139,6 +1145,7 @@ impl Harness {
             downloads: FakeDownloads::new(),
             play: FakePlay::new(),
             puzzles: Arc::clone(&self.puzzles),
+            practice: Arc::clone(&self.practice),
             permission: Arc::new(NetworkPermission::new(true)),
             sound: Arc::new(RecordingSound::default()),
             choices: Arc::clone(&self.choices),
@@ -1190,6 +1197,10 @@ impl Harness {
                     as Arc<dyn kingfisher_app::import_puzzles::ImportPuzzlesPort>,
                 runtime: Arc::clone(&self.puzzles)
                     as Arc<dyn super::start_environment::PuzzleRuntime>,
+            },
+            practice: PracticePorts {
+                store: Arc::clone(&self.practice) as Arc<dyn PracticeStore>,
+                now: self.practice.time(),
             },
             files: FilePorts {
                 shelf: Arc::clone(&self.shelf) as Arc<dyn FileShelf>,

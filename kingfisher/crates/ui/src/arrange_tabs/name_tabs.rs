@@ -17,6 +17,9 @@ pub(crate) fn title_label(language: Language, title: &TabTitle) -> String {
         TabTitle::Activity(ActivityKind::SolvePuzzles) => {
             tr!(language, "tabs.solve_puzzles").to_owned()
         }
+        TabTitle::Activity(ActivityKind::PracticeOpenings) => {
+            tr!(language, "tabs.practice_openings").to_owned()
+        }
         TabTitle::File { path, index } => file_title(language, path, *index),
         TabTitle::Database {
             players: Some([white, black]),

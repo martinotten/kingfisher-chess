@@ -10,6 +10,7 @@ use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_files::{self, FileShelf};
 use kingfisher_app::install_engine::{EngineCatalogue, EngineHttp, EngineTarget};
 use kingfisher_app::play_engine::format_date;
+use kingfisher_app::practice_openings::{PracticeTime, Timestamp, UtcOffset};
 use kingfisher_app::remember_choice::{ChoiceStore, MemoryStore};
 use kingfisher_app::review_game::GameReview;
 use kingfisher_app::run_engine::EngineLauncher;
@@ -28,6 +29,7 @@ use kingfisher_files::create_profile_dir::create_profile_dir;
 use kingfisher_files::export_games::FileExportTarget;
 use kingfisher_files::open_game::FileGameReader;
 use kingfisher_files::play_engine::FileOpeningBook;
+use kingfisher_files::practice_openings::FilePracticeStore;
 use kingfisher_files::remember_choice::{self, StoreNotice};
 use kingfisher_files::restore_session::FileSessionPort;
 use kingfisher_files::save_game::FileSavePort;
@@ -37,7 +39,7 @@ use kingfisher_network::install_engine::EngineClient;
 use kingfisher_sound::play_sound::SoundOutput;
 use kingfisher_ui::open_window::{
     AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts, GamePorts, Launch,
-    PlayPorts, PuzzlePorts, ReviewPorts, Services, StartupProblem, WorkspacePorts,
+    PlayPorts, PracticePorts, PuzzlePorts, ReviewPorts, Services, StartupProblem, WorkspacePorts,
 };
 use tokio::runtime::Handle;
 
@@ -84,6 +86,7 @@ fn build_services_with_downloads(
     let downloads = downloads_port(&data_dir, &runtime, &permission, engine_http);
     Services {
         puzzles: puzzle_ports(&runtime, &data_dir),
+        practice: practice_ports(&data_dir),
         game: GamePorts {
             reader: Arc::new(FileGameReader),
             save_port: Arc::new(FileSavePort),
@@ -134,6 +137,23 @@ fn puzzle_ports(runtime: &Handle, data_dir: &Path) -> PuzzlePorts {
         importer: Arc::new(DuckDbPuzzleImporter::new()),
         runtime: Arc::new(LocalPuzzleRuntime::new(runtime.clone())),
     }
+}
+
+fn practice_ports(data_dir: &Path) -> PracticePorts {
+    PracticePorts {
+        store: Arc::new(FilePracticeStore::new(data_dir)),
+        now: Arc::new(local_time),
+    }
+}
+
+/// The time and the distance to UTC that cuts days at local midnight.
+fn local_time() -> PracticeTime {
+    let now = jiff::Zoned::now();
+    let offset = UtcOffset::from_minutes(now.offset().seconds() / 60);
+    PracticeTime::new(
+        Timestamp(now.timestamp().as_millisecond()),
+        offset.unwrap_or_else(UtcOffset::utc),
+    )
 }
 
 fn local_today() -> String {

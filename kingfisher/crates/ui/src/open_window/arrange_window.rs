@@ -312,7 +312,7 @@ impl Workspace {
         self.schedule_session(cx);
     }
 
-    fn start_check_tab(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
+    pub(super) fn start_check_tab(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
         let Ok(Some(check)) = take_check(&self.tabs, tab_id) else {
             return;
         };

@@ -27,7 +27,7 @@ struct SidebarEntry {
 }
 
 /// All entries from top to bottom. The keys are dispatched from here too.
-const SIDEBAR: [SidebarEntry; 7] = [
+const SIDEBAR: [SidebarEntry; 8] = [
     SidebarEntry {
         section: Section::Page(Page::Board),
         slug: "board",
@@ -51,6 +51,14 @@ const SIDEBAR: [SidebarEntry; 7] = [
         key: "u",
         shift: true,
         title: |language| tr!(language, "page.puzzles"),
+    },
+    SidebarEntry {
+        section: Section::Activity(ActivityKind::PracticeOpenings),
+        slug: "practice",
+        icon: "♝",
+        key: "o",
+        shift: true,
+        title: |language| tr!(language, "page.practice"),
     },
     SidebarEntry {
         section: Section::Page(Page::Files),

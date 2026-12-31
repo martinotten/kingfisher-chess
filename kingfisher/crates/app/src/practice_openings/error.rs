@@ -39,6 +39,9 @@ pub enum PracticeError {
     /// The progress file could not be encoded.
     #[error("the progress could not be encoded: {0}")]
     Encode(#[from] serde_json::Error),
+    /// A background read or write ended without an answer.
+    #[error("the background work stopped unexpectedly")]
+    Stopped,
     /// There is no card waiting for an answer.
     #[error("there is no card waiting for an answer")]
     NoCurrentCard,

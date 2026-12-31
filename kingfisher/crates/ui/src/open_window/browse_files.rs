@@ -101,6 +101,10 @@ impl Workspace {
                 };
                 self.queue_file_change(change, cx);
             }
+            BrowseFilesEvent::PracticeFile { path } => {
+                let absolute = self.files.root().join(path.as_path());
+                self.practice_file(absolute, cx);
+            }
             BrowseFilesEvent::OpenFile { path } => {
                 let absolute = self.files.root().join(path.as_path());
                 self.show_page(Page::Board, cx);

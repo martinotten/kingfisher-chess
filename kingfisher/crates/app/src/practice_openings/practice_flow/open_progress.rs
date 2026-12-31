@@ -1,6 +1,6 @@
 //! Opening another colour as an ordered background request.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use shakmaty::Color;
@@ -11,6 +11,7 @@ use super::super::play_session::SessionOptions;
 use super::super::port::PracticeStore;
 use super::super::schedule_progress::PracticeTime;
 use super::{PracticeFlow, PracticeSaveState, PracticeScreen};
+use crate::locate_game::remap_path;
 
 /// A sendable request to open the repertoire for another colour.
 pub struct PracticeOpenRequest {
@@ -60,6 +61,12 @@ impl PracticeOpenResult {
     pub const fn color(&self) -> Color {
         self.color
     }
+}
+
+/// The name shown for a repertoire file.
+pub(in crate::practice_openings) fn repertoire_name(path: &Path) -> String {
+    let name = path.file_stem().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
 }
 
 pub(super) struct OpenTarget {
@@ -129,6 +136,38 @@ impl PracticeFlow {
         }
     }
 
+    /// Reads the file again, because it may have been edited meanwhile.
+    ///
+    /// Only the overview follows the file; a running session keeps its cards.
+    pub fn reload(&mut self) {
+        if matches!(self.view.screen, PracticeScreen::Overview) && self.desired_open.is_none() {
+            let color = self.opened.repertoire.color();
+            self.request_open(color);
+        }
+    }
+
+    /// Follows a renamed repertoire file or folder.
+    pub fn rename_path(&mut self, from: &Path, to: &Path) {
+        if let Some(path) = remap_path(self.opened.path(), from, to) {
+            self.view.repertoire_name = repertoire_name(&path);
+            self.opened.set_path(path);
+        }
+    }
+
+    /// Gives up a colour open whose background work ended without a result.
+    pub fn open_stopped(&mut self) {
+        self.open_in_flight = None;
+        if self.desired_open.is_some() {
+            self.open_failed(Arc::new(PracticeError::Stopped));
+        }
+    }
+
+    fn request_open(&mut self, color: Color) {
+        let order = self.next_open_order;
+        self.next_open_order = self.next_open_order.saturating_add(1);
+        self.desired_open = Some(OpenTarget { order, color });
+    }
+
     pub(super) fn change_color(&mut self, color: Color) {
         let already_loading = matches!(self.view.screen, PracticeScreen::Loading(_));
         if color == self.opened.repertoire.color() {
@@ -145,9 +184,7 @@ impl PracticeFlow {
         if !already_loading {
             self.previous_view = Some(self.view.clone());
         }
-        let order = self.next_open_order;
-        self.next_open_order = self.next_open_order.saturating_add(1);
-        self.desired_open = Some(OpenTarget { order, color });
+        self.request_open(color);
         self.view.open_error = None;
         self.view.screen = PracticeScreen::Loading(color);
     }
@@ -166,8 +203,11 @@ impl PracticeFlow {
         self.stats_dirty = false;
         self.stats_day = now.day();
         self.in_flight = None;
+        // Reading the same progress again no longer reports what was wrong with it.
+        if color != self.view.color || self.opened.notice.is_some() {
+            self.view.notice.clone_from(&self.opened.notice);
+        }
         self.view.color = color;
-        self.view.notice = self.opened.notice.clone();
         self.view.stats = stats;
         self.view.gaps = gaps;
         self.view.open_error = None;

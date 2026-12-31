@@ -1,6 +1,7 @@
 //! The opening practice view: overview, training board and session result.
 
 mod build_commands;
+mod choose_repertoire;
 mod press_keys;
 mod read_state;
 mod render_actions;
@@ -25,34 +26,40 @@ use gpui::{
     ListAlignment, ListState, Pixels, Render, WeakEntity, Window, div, prelude::*, px,
 };
 use kingfisher_app::practice_openings::{
-    PracticeAction, PracticeError, PracticeFeedback, PracticeScreen, PracticeViewState,
-    SessionTotals,
+    PositionKey, PracticeAction, PracticeError, PracticeFeedback, PracticeScreen,
+    PracticeViewState, SessionTotals,
 };
-use shakmaty::{Chess, Color};
+use shakmaty::Chess;
 
-use crate::apply_theme::{Theme, panel_header};
+use crate::apply_theme::Theme;
 pub(super) use crate::enter_move::{BoardState, EnterMoveView, Intent, square_name};
 use crate::translate_text::{Language, format_integer, tr};
 
 pub use self::build_commands::{Command, CommandId};
+pub use self::choose_repertoire::{
+    ChooseRepertoireEvent, ChooseRepertoireState, ChooseRepertoireView,
+};
+pub(crate) use self::translate_errors::practice_error_problem;
 
 pub use self::read_state::PracticeAccess;
 
 const DIFFICULT_ROW_HEIGHT: f32 = 48.0;
 const GAP_ROW_HEIGHT: f32 = 48.0;
 
+/// The commands of this view for the list of keys.
+pub(crate) fn shortcut_commands(language: Language) -> Vec<Command> {
+    build_commands::build_commands(None, language)
+}
+
 type PracticeEventHandler = Rc<dyn Fn(PracticeOpeningsEvent, &mut App)>;
 
 /// Events the practice view reports to its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PracticeOpeningsEvent {
-    /// Open a line from the repertoire as a game.
-    OpenLine {
-        /// SAN moves from the repertoire root.
-        line: Vec<String>,
-        /// Colour of the repertoire.
-        color: Color,
-    },
+    /// Show a position in the repertoire file, to work on it there.
+    OpenPosition(PositionKey),
+    /// Choose another repertoire for this tab.
+    ChooseRepertoire,
     /// A correct answer move was played on the practice board.
     MovePlayed {
         /// Standard algebraic notation of the played move.
@@ -188,6 +195,10 @@ impl PracticeOpeningsView {
             CommandId::Next => PracticeAction::Next,
             CommandId::BackToOverview => PracticeAction::BackToOverview,
             CommandId::RetrySave => PracticeAction::RetrySave,
+            CommandId::ChooseRepertoire => {
+                self.emit_event(PracticeOpeningsEvent::ChooseRepertoire, cx);
+                return;
+            }
         };
         self.dispatch_action(action, cx);
     }
@@ -259,7 +270,6 @@ impl Render for PracticeOpeningsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = Language::current(cx);
         let theme = Theme::current(cx);
-        let header = panel_header(cx, "practice-title", tr!(language, "practice.panel.title"));
         let notices = self.render_notices(cx);
         let body = self.render_body(window, cx);
         div()
@@ -278,20 +288,14 @@ impl Render for PracticeOpeningsView {
             .child(self.bounds_probe(cx.weak_entity()))
             .bg(theme.palette.background)
             .text_color(theme.palette.text)
-            .child(
-                div()
+            .when(!notices.is_empty(), |view| {
+                let notices = div()
                     .flex()
                     .flex_col()
                     .gap(px(theme.spacing.sm))
-                    .w_full()
-                    .min_w_0()
-                    .p(px(theme.spacing.md))
-                    .border_b_1()
-                    .border_color(theme.palette.border)
-                    .bg(theme.palette.panel)
-                    .child(header)
-                    .children(notices),
-            )
+                    .children(notices);
+                view.child(notices.w_full().p(px(theme.spacing.md)))
+            })
             .child(
                 div()
                     .id("practice-body")

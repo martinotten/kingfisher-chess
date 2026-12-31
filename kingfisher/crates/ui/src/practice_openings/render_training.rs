@@ -92,6 +92,9 @@ impl PracticeOpeningsView {
             let show = self.render_action_button(CommandId::ShowAnswer, ButtonKind::Secondary, cx);
             actions = actions.child(show);
         }
+        let overview =
+            self.render_action_button(CommandId::BackToOverview, ButtonKind::Secondary, cx);
+        actions = actions.child(overview);
         vec![
             feedback_box(language, feedback, theme).into_any_element(),
             actions.into_any_element(),

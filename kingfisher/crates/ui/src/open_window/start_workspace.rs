@@ -12,6 +12,7 @@ use kingfisher_app::restore_session::WriteSession;
 
 use super::arrange_workspace::{ActivePanel, Dialogs, RecentState, SaveState};
 use super::change_settings::SettingsState;
+use super::practice_openings::PracticeShared;
 use super::review_game::Reviews;
 use super::{JobFailure, Services, Workspace};
 use crate::arrange_tabs::{TabBarItem, TabBarState, TabBarView, TabEvent};
@@ -63,7 +64,6 @@ fn defer_install_event(weak: WeakEntity<Workspace>, event: InstallEngineEvent, c
 
 impl Workspace {
     pub(super) fn new(cx: &mut Context<Self>, services: Services) -> Self {
-        let focus_handle = cx.focus_handle();
         let settings = SettingsState::load(&services, cx);
         let start_page = cx.new(StartPageView::new);
         let tab_bar = cx.new(TabBarView::new);
@@ -77,12 +77,13 @@ impl Workspace {
             cx,
         );
         let mut workspace = Self {
+            practice: PracticeShared::load(services.workspace.choices.as_ref()),
             reviews: Reviews::load(services.workspace.choices.as_ref()),
             files: files_session(&services),
             launch_paths: services.workspace.launch.paths.clone(),
             services,
             tabs: kingfisher_app::arrange_tabs::Tabs::new(),
-            focus_handle,
+            focus_handle: cx.focus_handle(),
             start_page,
             tab_bar,
             decision_dialog,
@@ -333,6 +334,7 @@ impl Workspace {
         match event {
             StartEvent::PlayEngine => self.open_play_engine(cx),
             StartEvent::SolvePuzzles => self.open_solve_puzzles(cx),
+            StartEvent::PracticeOpenings => self.open_practice(cx),
             StartEvent::NewGame => self.new_game(cx),
             StartEvent::SetUpPosition => self.set_up_new_game(cx),
             StartEvent::OpenFile => self.prompt_open_files(cx),

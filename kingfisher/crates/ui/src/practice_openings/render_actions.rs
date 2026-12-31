@@ -9,9 +9,9 @@ use super::PracticeOpeningsView;
 use super::build_commands::{Command, CommandId, command_key};
 use super::render_problem::problem_box;
 use super::translate_errors::{notice_problem, practice_error_problem};
-use crate::apply_theme::{Button, ButtonKind, Theme};
+use crate::apply_theme::{Button, ButtonKind, TextTooltip, Theme};
 use crate::report_problem::{Notice, render_notice};
-use crate::translate_text::{Language, tr};
+use crate::translate_text::Language;
 
 impl PracticeOpeningsView {
     pub(super) fn command_entry(&self, id: CommandId, language: Language, _cx: &App) -> Command {
@@ -38,10 +38,16 @@ impl PracticeOpeningsView {
     ) -> gpui::Stateful<gpui::Div> {
         let language = Language::current(cx);
         let entry = self.command_entry(id, language, cx);
-        Button::new(format!("practice-button-{id:?}"), entry.name, kind)
+        let button = Button::new(format!("practice-button-{id:?}"), entry.name, kind)
             .disabled(!entry.enabled)
             .on_click(cx.listener(move |view, _, _, cx| view.execute_command(id, cx)))
-            .render(cx)
+            .render(cx);
+        if entry.key.is_empty() {
+            return button;
+        }
+        button
+            .aria_description(entry.key)
+            .tooltip(move |_, cx| cx.new(|_| TextTooltip::new(entry.key)).into())
     }
 
     pub(super) fn render_notices(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
@@ -81,30 +87,8 @@ impl PracticeOpeningsView {
         }
         if let Some(error) = self.save_failure() {
             notices.push(self.render_save_failure(&error, cx).into_any_element());
-        } else if let Some(status) = self.render_save_status(cx) {
-            notices.push(status.into_any_element());
         }
         notices
-    }
-
-    fn render_save_status(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
-        let state = self.state.as_ref()?;
-        let text = match state.save {
-            PracticeSaveState::Saving => tr!(Language::current(cx), "practice.save.saving"),
-            PracticeSaveState::Saved => tr!(Language::current(cx), "practice.save.saved"),
-            PracticeSaveState::Idle | PracticeSaveState::Failed(_) => return None,
-        };
-        let theme = Theme::current(cx);
-        Some(
-            div()
-                .id("practice-save-status")
-                .debug_selector(|| "practice-save-status".to_owned())
-                .role(gpui::Role::Status)
-                .aria_label(text)
-                .text_size(px(theme.text.xs))
-                .text_color(theme.palette.muted_text)
-                .child(text),
-        )
     }
 
     fn save_failure(&self) -> Option<Arc<PracticeError>> {

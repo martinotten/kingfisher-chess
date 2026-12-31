@@ -4,7 +4,10 @@ use super::*;
 async fn overview_shows_stats_lists_controls_opens_lines_and_emits_actions(
     cx: &mut TestAppContext,
 ) {
-    let (fixture, visual) = open(cx, overview_with_lists());
+    let after_d5 = PositionKey::of(&after_moves(&["d4", "d5"]));
+    let mut state = overview_with_lists();
+    Arc::make_mut(&mut state.gaps).gaps[0].position = after_d5.clone();
+    let (fixture, visual) = open(cx, state);
     assert!(
         fixture
             .view
@@ -40,8 +43,8 @@ async fn overview_shows_stats_lists_controls_opens_lines_and_emits_actions(
         "\"label\": \"Start practice\"",
         "\"label\": \"Difficult lines\"",
         "\"label\": \"Gaps\"",
-        "e4 e5 Nf3 — mistakes 2, lapses 1, difficulty 6.5",
-        "d4 d5 — 1,234 games",
+        "1. e4 e5 2. Nf3 — mistakes 2, lapses 1, difficulty 6.5",
+        "1. d4 d5 — 1,234 games",
     ] {
         assert!(tree.contains(expected), "missing {expected} in {tree}");
     }
@@ -56,19 +59,13 @@ async fn overview_shows_stats_lists_controls_opens_lines_and_emits_actions(
     click_debug(visual, "practice-difficult-0");
     assert_eq!(
         fixture.events.borrow().as_slice(),
-        &[PracticeOpeningsEvent::OpenLine {
-            line: vec!["e4".to_owned(), "e5".to_owned(), "Nf3".to_owned()],
-            color: Color::White,
-        }]
+        &[PracticeOpeningsEvent::OpenPosition(key())]
     );
     fixture.events.borrow_mut().clear();
     click_debug(visual, "practice-gap-0");
     assert_eq!(
         fixture.events.borrow().as_slice(),
-        &[PracticeOpeningsEvent::OpenLine {
-            line: vec!["d4".to_owned(), "d5".to_owned()],
-            color: Color::White,
-        }]
+        &[PracticeOpeningsEvent::OpenPosition(after_d5)]
     );
     click_debug(visual, "practice-color-black");
     assert_eq!(

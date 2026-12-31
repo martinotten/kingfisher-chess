@@ -35,6 +35,8 @@ pub enum StartEvent {
     PlayEngine,
     /// Open the puzzle solving tab.
     SolvePuzzles,
+    /// Open the opening practice tab.
+    PracticeOpenings,
     /// Open an empty new game.
     NewGame,
     /// Set up a position and start a game from it.
@@ -46,6 +48,42 @@ pub enum StartEvent {
     /// Change the auto-save setting.
     ToggleAutoSave(bool),
 }
+
+type StartAction = (&'static str, fn(Language) -> &'static str, StartEvent);
+
+/// The buttons of the start page in their order.
+static ACTIONS: [StartAction; 6] = [
+    (
+        "start-play-engine",
+        |language| tr!(language, "start.play_engine"),
+        StartEvent::PlayEngine,
+    ),
+    (
+        "start-puzzles",
+        |language| tr!(language, "start.puzzles"),
+        StartEvent::SolvePuzzles,
+    ),
+    (
+        "start-practice",
+        |language| tr!(language, "start.practice"),
+        StartEvent::PracticeOpenings,
+    ),
+    (
+        "start-new-game",
+        |language| tr!(language, "start.new_game"),
+        StartEvent::NewGame,
+    ),
+    (
+        "start-set-up-position",
+        |language| tr!(language, "start.set_up_position"),
+        StartEvent::SetUpPosition,
+    ),
+    (
+        "start-open-file",
+        |language| tr!(language, "start.open_file"),
+        StartEvent::OpenFile,
+    ),
+];
 
 type EventHandler = Rc<dyn Fn(StartEvent, &mut App)>;
 
@@ -137,59 +175,23 @@ impl StartPageView {
 
 impl StartPageView {
     fn render_action(
-        spec: (&'static str, &'static str, ButtonKind),
-        event: StartEvent,
+        action: &'static StartAction,
+        language: Language,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
-        let (id, label, kind) = spec;
-        Button::new(id, label, kind)
+        let (id, title, event) = action;
+        // Playing is what most people come for.
+        let kind = match event {
+            StartEvent::PlayEngine => ButtonKind::Primary,
+            _ => ButtonKind::Secondary,
+        };
+        Button::new(*id, title(language), kind)
             .on_click(cx.listener(move |view, _, _, cx| view.emit(event.clone(), cx)))
             .render(cx)
     }
 
     fn render_actions(&self, language: Language, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
-        let actions = [
-            (
-                (
-                    "start-play-engine",
-                    tr!(language, "start.play_engine"),
-                    ButtonKind::Primary,
-                ),
-                StartEvent::PlayEngine,
-            ),
-            (
-                (
-                    "start-puzzles",
-                    tr!(language, "start.puzzles"),
-                    ButtonKind::Secondary,
-                ),
-                StartEvent::SolvePuzzles,
-            ),
-            (
-                (
-                    "start-new-game",
-                    tr!(language, "start.new_game"),
-                    ButtonKind::Secondary,
-                ),
-                StartEvent::NewGame,
-            ),
-            (
-                (
-                    "start-set-up-position",
-                    tr!(language, "start.set_up_position"),
-                    ButtonKind::Secondary,
-                ),
-                StartEvent::SetUpPosition,
-            ),
-            (
-                (
-                    "start-open-file",
-                    tr!(language, "start.open_file"),
-                    ButtonKind::Secondary,
-                ),
-                StartEvent::OpenFile,
-            ),
-        ];
+        let actions = ACTIONS.iter();
         div()
             .id("start-actions")
             .flex()
@@ -197,7 +199,7 @@ impl StartPageView {
             .items_center()
             .justify_center()
             .gap(px(8.0))
-            .children(actions.map(|(spec, event)| Self::render_action(spec, event, cx)))
+            .children(actions.map(|action| Self::render_action(action, language, cx)))
     }
 
     fn render_settings(

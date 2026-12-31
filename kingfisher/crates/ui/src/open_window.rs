@@ -24,6 +24,7 @@ mod navigate_window;
 mod open_activity;
 mod open_files;
 mod play_games;
+mod practice_openings;
 mod press_shortcuts;
 mod render_workspace;
 mod report_problems;
@@ -72,8 +73,8 @@ use self::save_ordered::OrderedSaves;
 pub use self::start_environment::{
     AnalysisControl, AnalysisPorts, DatabasePorts, DownloadEngines, EnginePorts, FilePorts,
     GamePorts, ImportUpdates, Launch, NewPathPrompt, OpenFileShelf, PlayPorts, PlayRequest,
-    PlayRuntime, ProbeEngine, PromptError, PromptPaths, PuzzlePorts, PuzzleRuntime, ReviewPorts,
-    Services, SpawnJobs, StartAnalysis, StartupProblem, WorkspacePorts,
+    PlayRuntime, PracticePorts, ProbeEngine, PromptError, PromptPaths, PuzzlePorts, PuzzleRuntime,
+    ReviewPorts, Services, SpawnJobs, StartAnalysis, StartupProblem, WorkspacePorts,
 };
 use crate::arrange_tabs::TabBarView;
 use crate::open_game::{GameChooserView, StartPageView};
@@ -170,6 +171,7 @@ pub struct Workspace {
     activities: HashMap<TabId, Box<dyn TabActivity>>,
     setups: HashMap<TabId, Entity<SetupPositionView>>,
     reviews: review_game::Reviews,
+    practice: practice_openings::PracticeShared,
     /// The side panel each game tab shows.
     panels: HashMap<TabId, GamePanel>,
     activating: HashSet<TabId>,

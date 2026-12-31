@@ -25,6 +25,9 @@ pub(super) fn shortcut_rows<C>(window: Vec<Shortcut>, language: Language, cx: &A
     let puzzles = crate::solve_puzzles::shortcut_commands(language, cx)
         .into_iter()
         .map(|command| (command.name, command.key.to_owned()));
+    let practice = crate::practice_openings::shortcut_commands(language)
+        .into_iter()
+        .map(|command| (command.name, command.key.to_owned()));
     let review = crate::review_game::shortcut_commands(language)
         .into_iter()
         .map(|command| (command.name, command.key.to_owned()));
@@ -34,6 +37,11 @@ pub(super) fn shortcut_rows<C>(window: Vec<Shortcut>, language: Language, cx: &A
         .chain(area("review", tr!(language, "review.view.label"), review))
         .chain(area("play", tr!(language, "page.play"), play))
         .chain(area("puzzles", tr!(language, "page.puzzles"), puzzles))
+        .chain(area(
+            "practice",
+            tr!(language, "practice.view.label"),
+            practice,
+        ))
         .collect()
 }
 

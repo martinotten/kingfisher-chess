@@ -814,6 +814,25 @@ fn settings_round_trip_per_key_and_report_invalid_values() {
     assert_eq!(loaded.settings, settings);
 }
 
+#[test]
+fn a_removed_engine_gives_way_to_the_first_installed_one() {
+    let installed = [EngineId::new("a"), EngineId::new("b")];
+    let choose = |remembered: Option<&str>, installed: &[EngineId]| {
+        let settings = ReviewSettings {
+            engine: remembered.map(EngineId::new),
+            limit: ReviewLimit::Nodes { nodes: 7 },
+            ..ReviewSettings::default()
+        };
+        let chosen = settings.for_installed(installed.iter());
+        assert_eq!(chosen.limit, ReviewLimit::Nodes { nodes: 7 });
+        chosen.engine
+    };
+    assert_eq!(choose(Some("b"), &installed), Some(EngineId::new("b")));
+    assert_eq!(choose(Some("gone"), &installed), Some(EngineId::new("a")));
+    assert_eq!(choose(None, &installed), Some(EngineId::new("a")));
+    assert_eq!(choose(Some("b"), &[]), None);
+}
+
 fn assert_all_keys_present(store: &MemoryStore) {
     for key in [
         super::ENGINE_KEY,

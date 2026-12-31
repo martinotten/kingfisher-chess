@@ -365,6 +365,9 @@ The window has three places for a flow, and each flow has exactly one of them:
 
 - The bar on the left shows "Board" (the tabs) and the pages, each with icon, name and key. Showing a page
   hides the tabs, it does not close or stop anything except the analysis of the active tab.
+- One practice tab belongs to one repertoire, and no two tabs practise the same file: they would
+  overwrite each other's progress. The overview reads the file again whenever it is shown; a running
+  session keeps its cards. Progress is written after every answer, one write at a time.
 - A tab for playing, practising or puzzles is opened from the start page or from a page, never by turning
   an existing game tab into something else. A finished game is opened as a new game tab ("Analyse").
 - `ui::<flow>` holds the view of one flow and knows only its app flow, `domain` and shared `ui` modules. It
@@ -380,7 +383,7 @@ The window has three places for a flow, and each flow has exactly one of them:
 | `play_engine` | setup form; board, clocks, moves, takeback, resign, draw reason, engine failure choice | open the finished game for analysis |
 | `set_up_position` | position editor: drawing board, palette, side, castling, en passant, clocks, FEN and opening search, validation and loss question | apply the position; cancel |
 | `review_game` | start form; progress; accuracy, average loss, phases, chart, list of mistakes, opening exit | show a node; open the Engines page |
-| `practice_openings` | repertoire overview with due cards, gaps and difficult lines; training board with hints | open a line as a game |
+| `practice_openings` | choice of the repertoire; overview with due cards, gaps and difficult lines; training board with hints | show a position in the repertoire file; choose another repertoire |
 | `find_games` | game, player and tournament lists with filters, sorting and endless scrolling | open a game |
 | `explore_position` | moves played in the shown position with counts and results; games below | play a move; open a game |
 | `manage_databases` | databases with size and counts; create, import, export, remove, each with progress | show the games of a database |

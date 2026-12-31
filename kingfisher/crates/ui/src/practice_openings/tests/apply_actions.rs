@@ -91,7 +91,7 @@ async fn command_table_and_defensive_rows_cover_unavailable_states(cx: &mut Test
     let commands = build_commands(Some(&state), Language::English);
     assert!(command(&commands, CommandId::ShowAnswer).enabled);
     assert!(command(&commands, CommandId::Next).enabled);
-    assert!(!command(&commands, CommandId::BackToOverview).enabled);
+    assert!(command(&commands, CommandId::BackToOverview).enabled);
 
     fixture.view.update(visual, |view, cx| {
         drop(view.render_difficult_row(999, cx));
@@ -132,10 +132,13 @@ async fn loading_screen_and_open_failure_are_visible_and_loading_has_no_actions(
     assert!(visual.debug_bounds("practice-open-error").is_some());
     let tree = a11y(visual);
     assert!(
-        tree.contains("Could not read progress from /data/repertoire.pgn: missing"),
+        tree.contains("Could not read /data/repertoire.pgn: missing"),
         "{tree}"
     );
-    assert!(tree.contains("Reload the repertoire."), "{tree}");
+    assert!(
+        tree.contains("Check that the file exists and can be read."),
+        "{tree}"
+    );
 }
 
 #[gpui::test]
@@ -144,7 +147,6 @@ async fn result_screen_shows_summary_actions_and_list_counts_follow_state(cx: &m
     draw(visual);
     for id in [
         "practice-result",
-        "practice-save-status",
         "practice-button-Practice",
         "practice-button-BackToOverview",
     ] {
@@ -159,7 +161,6 @@ async fn result_screen_shows_summary_actions_and_list_counts_follow_state(cx: &m
         "Streak: 4",
         "Best streak: 6",
         "Remaining: 0",
-        "Progress saved.",
     ] {
         assert!(tree.contains(expected), "missing {expected} in {tree}");
     }
@@ -208,8 +209,8 @@ fn every_practice_error_and_notice_has_a_message_and_next_step() {
                 path: PathBuf::from("/r.pgn"),
                 source: io::Error::new(io::ErrorKind::NotFound, "missing"),
             },
-            "Could not read progress from /r.pgn: missing",
-            "Reload the repertoire.",
+            "Could not read /r.pgn: missing",
+            "Check that the file exists and can be read.",
         ),
         (
             PracticeError::Write {
@@ -238,6 +239,11 @@ fn every_practice_error_and_notice_has_a_message_and_next_step() {
             ),
             "The progress could not be encoded.",
             "Check the progress file and retry.",
+        ),
+        (
+            PracticeError::Stopped,
+            "Reading or saving stopped unexpectedly.",
+            "Try it again.",
         ),
         (
             PracticeError::NoCurrentCard,

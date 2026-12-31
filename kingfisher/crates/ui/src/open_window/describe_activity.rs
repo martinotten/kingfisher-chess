@@ -109,6 +109,9 @@ pub trait TabActivity {
         false
     }
 
+    /// Follows a renamed file or folder.
+    fn file_renamed(&mut self, _from: &Path, _to: &Path, _cx: &mut App) {}
+
     /// Tells the activity that the installed engines changed.
     fn engines_changed(&mut self, engines: &[EngineListing], cx: &mut App);
 
