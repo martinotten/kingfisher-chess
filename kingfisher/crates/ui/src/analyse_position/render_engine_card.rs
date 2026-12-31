@@ -285,6 +285,7 @@ impl AnalysisView {
         let speed = best.map_or_else(|| "—".to_owned(), |line| format_speed(language, line.nps));
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(theme.spacing.sm))
             .w_full()

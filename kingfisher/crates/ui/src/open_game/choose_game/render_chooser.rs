@@ -30,9 +30,17 @@ fn row_contents(row: &super::ChooserRow, theme: Theme) -> Div {
         .child(div().flex_1().min_w_0().truncate().child(row.label.clone()))
         .child(
             div()
-                .flex_none()
+                .flex_1()
+                .min_w_0()
                 .truncate()
-                .child(format!("{} · {} · {}", row.event, row.date, row.result)),
+                .text_right()
+                .text_color(theme.palette.muted_text)
+                .child(row.event.clone()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .child(format!("{} · {}", row.date, row.result)),
         )
 }
 

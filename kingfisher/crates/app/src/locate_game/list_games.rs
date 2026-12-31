@@ -280,6 +280,10 @@ pub(super) fn summarize_game(text: &str, range: &Range<usize>, index: usize) -> 
 }
 
 fn apply_header(summary: &mut GameSummary, name: &str, value: &str) {
+    // An empty value says as little as a missing one.
+    if value.trim().is_empty() {
+        return;
+    }
     let text = value.to_owned();
     match name {
         "White" => summary.white = text,
@@ -289,5 +293,20 @@ fn apply_header(summary: &mut GameSummary, name: &str, value: &str) {
         "Round" => summary.round = text,
         "Result" => summary.result = Outcome::from_token(value).unwrap_or(Outcome::Unknown),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_name_is_shown_like_a_missing_one() {
+        let tag = |name: &str, value: &str| Tag {
+            name: name.to_owned(),
+            value: value.to_owned(),
+        };
+        let summary = GameSummary::of_tags(1, &[tag("White", " "), tag("Black", "Jo")]);
+        assert_eq!(summary.label(), "2. ? – Jo");
     }
 }

@@ -82,7 +82,10 @@ fn render_detail(detail: SharedString, theme: Theme) -> Div {
     div()
         .flex_1()
         .min_w_0()
-        .truncate()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        // Paths differ at their end.
+        .text_ellipsis_start()
         .text_right()
         .text_size(px(theme.text.xs))
         .text_color(theme.palette.muted_text)

@@ -14,6 +14,8 @@ use kingfisher_app::edit_game::Orientation;
 
 const STACK_BREAKPOINT: f32 = 840.0;
 const PANEL_MIN_WIDTH: f32 = 320.0;
+/// Room for a few moves above their buttons. In a lower window the column scrolls.
+const MOVES_MIN_HEIGHT: f32 = 240.0;
 const PLAYER_ROW_HEIGHT: f32 = 72.0;
 
 struct BoardLayout {
@@ -181,6 +183,8 @@ impl EditGameView {
         let theme = Theme::current(cx);
         let analysis = self.analysis_panel.clone();
         let mut panel = div()
+            .id("edit-game-side")
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .flex_1()
@@ -193,7 +197,7 @@ impl EditGameView {
                 div()
                     .flex()
                     .flex_1()
-                    .min_h_0()
+                    .min_h(px(MOVES_MIN_HEIGHT))
                     .min_w_0()
                     .child(parts.notation),
             );

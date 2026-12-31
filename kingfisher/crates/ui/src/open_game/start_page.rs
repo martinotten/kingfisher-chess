@@ -225,12 +225,12 @@ impl StartPageView {
     fn render_actions(language: Language, cx: &Context<Self>) -> Stateful<gpui::Div> {
         let activities = ACTIVITIES.iter().map(|(icon, action)| {
             let button = Self::action_button(action, language, cx).picture(*icon);
-            button.render(cx).h(px(48.0)).flex_1()
+            button.render(cx).h(px(48.0)).flex_grow(1.0)
         });
         let games = GAMES.iter().map(|action| {
             Self::action_button(action, language, cx)
                 .render(cx)
-                .flex_1()
+                .flex_grow(1.0)
         });
         let row = || div().flex().flex_wrap().gap(px(8.0));
         div()

@@ -2687,3 +2687,26 @@ async fn starting_position_shows_no_opening_text_and_keeps_row_height(cx: &mut T
     assert!(text.origin.x >= filled_slot.origin.x);
     let _ = fixture;
 }
+
+#[gpui::test]
+async fn a_low_window_still_shows_some_moves_beside_the_analysis(cx: &mut TestAppContext) {
+    struct Tall;
+    impl gpui::Render for Tall {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::div().h(gpui::px(300.0)).flex_none()
+        }
+    }
+    let (fixture, visual) = open(cx, GAME);
+    let tall = visual.new(|_| Tall);
+    fixture
+        .view
+        .update(visual, |view, cx| view.set_analysis_panel(tall.into(), cx));
+    visual.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(420.0)));
+    visual.run_until_parked();
+    let list = visual.debug_bounds("edit-notation-list-box").expect("list");
+    assert!(list.size.height > gpui::px(100.0), "{:?}", list.size);
+}

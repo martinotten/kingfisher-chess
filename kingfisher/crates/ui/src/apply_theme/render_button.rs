@@ -124,7 +124,7 @@ fn button_frame(shape: ButtonShape) -> Stateful<Div> {
         .h(px(32.0_f32.max(MIN_HIT_SIZE)))
         .min_w(px(width))
         .flex_none()
-        .whitespace_nowrap()
+        .max_w_full()
         .px(px(padding))
         .rounded(px(theme.radius.sm))
         .border_1()
@@ -149,7 +149,7 @@ fn style_button(
         shape.colors.text
     };
     let picture = shape.picture;
-    let body = (!shape.is_icon).then(|| shape.label.clone());
+    let body = (!shape.is_icon).then(|| div().min_w_0().truncate().child(shape.label.clone()));
     let button = button_frame(shape).text_color(text);
     let button = if disabled {
         button
