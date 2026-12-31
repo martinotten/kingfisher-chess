@@ -23,7 +23,11 @@ impl ManageDatabasesView {
     ) -> Stateful<gpui::Div> {
         let busy = self.create.read(cx).is_running()
             || self.import.read(cx).is_running()
-            || self.export.read(cx).is_running();
+            || self.export.read(cx).is_running()
+            || self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.clean.is_running());
         let spec = ToolbarState {
             language,
             theme: Theme::current(cx),
@@ -115,7 +119,7 @@ impl ManageDatabasesView {
     }
 }
 
-fn action_specs(language: Language, unavailable: bool, busy: bool) -> [ActionSpec; 5] {
+fn action_specs(language: Language, unavailable: bool, busy: bool) -> [ActionSpec; 6] {
     [
         ActionSpec {
             id: "open",
@@ -144,6 +148,13 @@ fn action_specs(language: Language, unavailable: bool, busy: bool) -> [ActionSpe
             kind: ButtonKind::Secondary,
             disabled: unavailable || busy,
             event: ManageDatabasesEvent::AskRename,
+        },
+        ActionSpec {
+            id: "clean",
+            label: tr!(language, "clean.button").to_owned(),
+            kind: ButtonKind::Secondary,
+            disabled: unavailable || busy,
+            event: ManageDatabasesEvent::AskCleanUp,
         },
         ActionSpec {
             id: "remove",

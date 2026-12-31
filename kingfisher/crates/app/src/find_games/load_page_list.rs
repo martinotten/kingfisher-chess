@@ -156,6 +156,20 @@ impl<Q: PagedRequest, R: RowKey> PageList<Q, R> {
         }
     }
 
+    /// Drops one row that no longer exists. Its neighbour takes over the selection.
+    pub(super) fn remove_key(&mut self, key: &R::Key) -> bool {
+        let Some(index) = self.rows.iter().position(|row| &row.key() == key) else {
+            return false;
+        };
+        Arc::make_mut(&mut self.rows).remove(index);
+        self.total = self.total.map(|total| total.saturating_sub(1));
+        if self.selected.as_ref() == Some(key) {
+            let neighbour = self.rows.get(index).or_else(|| self.rows.last());
+            self.selected = neighbour.map(RowKey::key);
+        }
+        true
+    }
+
     /// Clears the last error.
     pub(super) fn dismiss_error(&mut self) {
         self.error = None;

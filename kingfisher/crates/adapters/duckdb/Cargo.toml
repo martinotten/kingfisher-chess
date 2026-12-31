@@ -20,9 +20,9 @@ shakmaty.workspace = true
 thiserror.workspace = true
 trash.workspace = true
 zstd.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 tokio.workspace = true

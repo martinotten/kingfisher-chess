@@ -6,6 +6,7 @@ mod connect_servers;
 use kingfisher_app::allow_network::NetworkPermission;
 use kingfisher_app::browse_databases::DatabaseCatalogPort;
 use kingfisher_app::browse_files::{BrowseError, FileShelf};
+use kingfisher_app::clean_database::CleanDatabasePort;
 use kingfisher_app::create_database::CreateDatabasePort;
 use kingfisher_app::explore_position::ExplorePositionPort;
 use kingfisher_app::export_games::{ExportGamesPort, ExportTargetPort};
@@ -313,6 +314,8 @@ pub struct DatabasePorts {
     pub export: Arc<dyn ExportGamesPort>,
     /// Atomically writes exported PGN files.
     pub export_target: Arc<dyn ExportTargetPort>,
+    /// Deletes games and frees space.
+    pub clean: Arc<dyn CleanDatabasePort>,
     /// Searches, lists and loads games from databases.
     pub find: Arc<dyn FindGamesPort>,
     /// Explores moves after a position in a database.

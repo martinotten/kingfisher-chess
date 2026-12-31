@@ -7,6 +7,7 @@ use futures_util::StreamExt;
 use gpui::{AnyView, App, Context, FocusHandle, Focusable, WeakEntity};
 
 use kingfisher_app::browse_databases::ManageDatabasesState;
+use kingfisher_app::clean_database::{CleanDatabasePort, CleanDatabaseState};
 use kingfisher_app::create_database::CreateDatabaseState;
 use kingfisher_app::export_games::ExportGamesState;
 use kingfisher_app::import_games::ImportGamesState;
@@ -42,6 +43,7 @@ pub(super) struct DatabasePage {
     pub(super) create: CreateDatabasePage,
     pub(super) import: ImportGamesPage,
     pub(super) export: ExportGamesPage,
+    pub(super) clean: Arc<dyn CleanDatabasePort>,
     pub(super) route: DatabaseRoute,
     pub(super) started: bool,
     /// The user chose to stop the running jobs and quit.
@@ -60,6 +62,7 @@ impl DatabasePage {
             create: CreateDatabaseState::default(),
             import: ImportGamesState::default(),
             export: ExportGamesState::default(),
+            clean: CleanDatabaseState::default(),
         };
         let browse =
             BrowseDatabasesPage::new(Arc::clone(&ports.catalog), initial, weak.clone(), cx);
@@ -76,6 +79,7 @@ impl DatabasePage {
             create,
             import,
             export,
+            clean: Arc::clone(&ports.clean),
             route: DatabaseRoute::Catalogue,
             started: false,
             stopping: false,
@@ -86,6 +90,7 @@ impl DatabasePage {
         self.browse.state.create.is_running()
             || self.browse.state.import.is_running()
             || self.browse.state.export.is_running()
+            || self.browse.state.clean.is_running()
     }
 
     pub(super) fn focus(&self, cx: &App) -> FocusHandle {
@@ -163,6 +168,7 @@ impl Workspace {
             self.cancel_database_create();
             self.cancel_database_import();
             self.cancel_database_export();
+            self.databases.browse.state.clean.cancel();
             self.stop_receiving();
             // Asks about unsaved games once the jobs have ended.
             self.begin_quit(cx);
@@ -183,6 +189,11 @@ impl Workspace {
     /// Lists and statistics of `database` are out of date.
     pub(super) fn database_changed(&mut self, database: &Path, cx: &mut Context<Self>) {
         self.renew_find_games(database, cx);
+        self.explored_database_changed(database, cx);
+    }
+
+    /// The statistics of `database` are out of date.
+    pub(super) fn explored_database_changed(&mut self, database: &Path, cx: &mut Context<Self>) {
         if self.databases.explorer.database.as_deref() == Some(database) {
             self.renew_explorer(cx);
         }

@@ -12,8 +12,8 @@ mod choose_dialog;
 mod describe_auto_save;
 
 pub use choose_dialog::{
-    DialogChoice, DialogSpec, close_tab_spec, database_running_spec, quit_spec, running_game_spec,
-    save_error_spec, session_write_failed_spec,
+    DialogChoice, DialogSpec, clean_database_spec, close_tab_spec, database_running_spec,
+    delete_game_spec, quit_spec, running_game_spec, save_error_spec, session_write_failed_spec,
 };
 pub use describe_auto_save::rows as auto_save_rows;
 

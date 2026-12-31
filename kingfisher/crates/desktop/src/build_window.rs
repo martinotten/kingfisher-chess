@@ -21,6 +21,7 @@ use kingfisher_app::review_game::GameReview;
 use kingfisher_app::run_engine::EngineLauncher;
 use kingfisher_app::save_game::SaveService;
 use kingfisher_duckdb::browse_databases::DuckDbCatalog;
+use kingfisher_duckdb::clean_database::DuckDbCleaner;
 use kingfisher_duckdb::create_database::DuckDbCreator;
 use kingfisher_duckdb::explore_position::DuckDbExplorer;
 use kingfisher_duckdb::export_games::DuckDbExporter;
@@ -213,6 +214,7 @@ fn database_ports(folder: PathBuf, problems: &mut Vec<StartupProblem>) -> Databa
         import: Arc::new(DuckDbImporter::new()),
         export: Arc::new(DuckDbExporter::new()),
         export_target: Arc::new(FileExportTarget::new()),
+        clean: Arc::new(DuckDbCleaner),
         find: Arc::new(DuckDbFinder::new()),
         explore: Arc::new(DuckDbExplorer::new()),
         folder,

@@ -136,6 +136,7 @@ impl Workspace {
             FindGamesEvent::LoadMore => self.load_more_find_games(cx),
             FindGamesEvent::Select(id) => self.select_find_game(id, cx),
             FindGamesEvent::OpenGame(id) => self.open_find_game(id, cx),
+            FindGamesEvent::AskDelete(id) => self.ask_delete_game(id, cx),
             FindGamesEvent::Sort(sort, direction) => self.sort_find_games(sort, direction, cx),
             FindGamesEvent::PlayerSearch(text) => self.search_find_players(text, cx),
             FindGamesEvent::TournamentSearch(text) => self.search_find_tournaments(text, cx),
@@ -156,11 +157,11 @@ impl Workspace {
         }
     }
 
-    fn find_state(&self) -> Option<FindGamesState> {
+    pub(super) fn find_state(&self) -> Option<FindGamesState> {
         self.databases.find.state.as_deref().cloned()
     }
 
-    fn replace_find_state(&mut self, state: FindGamesState, cx: &mut Context<Self>) {
+    pub(super) fn replace_find_state(&mut self, state: FindGamesState, cx: &mut Context<Self>) {
         self.databases.find.state = Some(Arc::new(state));
         self.publish_find_games(cx);
     }
@@ -282,7 +283,7 @@ impl Workspace {
         self.replace_find_state(state, cx);
     }
 
-    fn cancel_find_jobs(&mut self) {
+    pub(super) fn cancel_find_jobs(&mut self) {
         for slot in [
             &mut self.databases.find.games_cancel,
             &mut self.databases.find.players_cancel,

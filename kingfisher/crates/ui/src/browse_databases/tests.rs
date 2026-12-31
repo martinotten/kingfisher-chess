@@ -68,6 +68,7 @@ fn ready_state() -> BrowseDatabasesState {
         create: Default::default(),
         import: Default::default(),
         export: Default::default(),
+        clean: Default::default(),
     }
 }
 
@@ -617,6 +618,7 @@ async fn empty_list_keys_variants_problems_and_catalogue_error_render(cx: &mut T
         create: Default::default(),
         import: Default::default(),
         export: Default::default(),
+        clean: Default::default(),
     };
     let generation = empty.catalog.begin_list();
     empty.catalog.finish_list(generation, Ok(vec![]));

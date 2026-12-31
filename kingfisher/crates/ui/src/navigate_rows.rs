@@ -13,13 +13,14 @@ pub(crate) struct ShownRows {
 /// Tells `list` about its new rows.
 ///
 /// More rows of the same search join at the end and leave the place alone;
-/// the rows of another search start at the top.
+/// rows that went away leave from the end, because all rows are equally high.
+/// The rows of another search start at the top.
 pub(crate) fn show_rows(list: &ListState, shown: &mut ShownRows, next: ShownRows) {
-    let added = next.count.checked_sub(shown.count);
-    match added.filter(|_| next.search == shown.search) {
-        Some(0) => {}
-        Some(added) => list.splice(shown.count..shown.count, added),
-        None => list.reset(next.count),
+    if next.search != shown.search {
+        list.reset(next.count);
+    } else if next.count != shown.count {
+        let kept = next.count.min(shown.count);
+        list.splice(kept..shown.count, next.count - kept);
     }
     *shown = next;
 }
@@ -129,7 +130,9 @@ mod tests {
         assert_eq!(show(1, 200), (200, place));
         assert_eq!(show(2, 200), (200, 0));
         reveal_row(&state, 99, HEIGHT);
-        assert_eq!(show(2, 150), (150, 0));
+        let place = show(2, 200).1;
+        assert_eq!(show(2, 199), (199, place), "a row went away");
+        assert_eq!(show(2, 0), (0, 0));
     }
 
     #[gpui::test]

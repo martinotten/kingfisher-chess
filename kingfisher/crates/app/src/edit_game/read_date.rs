@@ -10,7 +10,7 @@ fn pgn_date(text: &str) -> Option<String> {
     let mut parts: Vec<&str> = text.split(['.', '-', '/']).collect();
     // Day first, as in German; a slash means month first in English, so
     // only a point is clear.
-    let day_first = parts.first()?.len() <= 2 && parts.last()?.len() == 4;
+    let day_first = parts.len() > 1 && parts.last()?.len() == 4;
     if day_first && text.contains(['-', '/']) {
         return None;
     }
@@ -58,6 +58,7 @@ mod tests {
             ("2024.05", "2024.05.??"),
             ("2024.??.??", "2024.??.??"),
             ("????.??.??", "????.??.??"),
+            ("????-5-3", "????.05.03"),
         ] {
             assert_eq!(read_date(typed), date, "{typed}");
         }
@@ -75,6 +76,8 @@ mod tests {
             "05/03/2024",
             "3-5-2024",
             "2024.1.1.1",
+            "2024.0003",
+            "20??.5.3",
             "20x4.01.01",
             "99",
         ] {

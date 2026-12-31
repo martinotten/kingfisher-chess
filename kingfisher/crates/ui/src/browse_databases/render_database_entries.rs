@@ -4,9 +4,10 @@ use gpui::{
 use kingfisher_app::browse_databases::{DatabaseEntry, ManageDatabasesState};
 
 use crate::apply_theme::{EmptyState, Theme};
-use crate::translate_text::{Language, format_integer, format_plain_integer, tr, tr_args};
+use crate::translate_text::{
+    Language, format_bytes, format_integer, format_plain_integer, tr, tr_args,
+};
 
-use super::format_database_labels::format_bytes;
 use super::{ManageDatabasesEvent, ManageDatabasesView, ROW_HEIGHT};
 
 struct EntryCells {

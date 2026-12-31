@@ -400,3 +400,16 @@ fn plain_numbers_keep_ids_years_and_ratings_unseparated() {
     assert_eq!(format_plain_rating(10_500.0), "10500");
     assert_eq!(format_plain_rating(f64::INFINITY), "inf");
 }
+
+#[test]
+fn file_sizes_use_the_larger_unit_from_one_mebibyte_on() {
+    let mebibyte = 1024 * 1024;
+    for (language, bytes, text) in [
+        (Language::English, 512, "0.5 KiB"),
+        (Language::English, mebibyte - 1024, "1,023.0 KiB"),
+        (Language::English, mebibyte, "1.0 MiB"),
+        (Language::German, 5 * mebibyte / 2, "2,5 MiB"),
+    ] {
+        assert_eq!(format_bytes(language, bytes), text);
+    }
+}

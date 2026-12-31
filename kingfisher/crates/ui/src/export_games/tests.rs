@@ -15,7 +15,7 @@ use kingfisher_app::export_games::{
     ExportSummary, ExportUpdate,
 };
 
-use super::{ExportGamesEvent, ExportGamesView, format_bytes};
+use super::{ExportGamesEvent, ExportGamesView};
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::translate_text::Language;
 
@@ -102,10 +102,4 @@ async fn export_view_renders_running_done_cancel_and_error(cx: &mut TestAppConte
     draw(visual);
     assert!(visual.debug_bounds("manage-export-error").is_some());
     assert!(!view.read_with(visual, |view, _| view.is_running()));
-}
-
-#[test]
-fn export_bytes_format_units() {
-    assert!(format_bytes(Language::English, 512).contains("KiB"));
-    assert!(format_bytes(Language::English, 2 * 1024 * 1024).contains("MiB"));
 }

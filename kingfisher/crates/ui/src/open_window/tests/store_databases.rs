@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use kingfisher_app::browse_databases::{
     DatabaseCatalogPort, DatabaseFile, DatabaseInfo, DatabaseRename, ManageDatabasesError,
 };
+use kingfisher_app::clean_database::{CleanDatabaseError, CleanDatabasePort, CleanReport};
 use kingfisher_app::create_database::{
     CreateDatabaseError, CreateDatabasePort, CreateDatabaseRequest, CreatedDatabase,
 };
@@ -45,6 +46,8 @@ struct DatabaseState {
     export_files: HashMap<PathBuf, Vec<u8>>,
     removed: Vec<PathBuf>,
     renamed: Vec<DatabaseRename>,
+    cleaned: Vec<PathBuf>,
+    clean_error: Option<CleanDatabaseError>,
 }
 
 pub(super) fn default_info(title: &str, games: u64) -> DatabaseInfo {
@@ -74,6 +77,8 @@ impl Default for FakeDatabases {
                 export_files: HashMap::new(),
                 removed: Vec::new(),
                 renamed: Vec::new(),
+                cleaned: Vec::new(),
+                clean_error: None,
             })),
         }
     }
@@ -114,6 +119,15 @@ impl FakeDatabases {
             .iter()
             .map(|(database, _)| database.clone())
             .collect()
+    }
+
+    /// The next change of a database fails.
+    pub(super) fn fail_change(&self, error: CleanDatabaseError) {
+        lock(&self.state).clean_error = Some(error);
+    }
+
+    pub(super) fn cleaned(&self) -> Vec<PathBuf> {
+        lock(&self.state).cleaned.clone()
     }
 
     pub(super) fn create_calls(&self) -> Vec<CreateDatabaseRequest> {
@@ -174,6 +188,39 @@ impl DatabaseCatalogPort for FakeDatabases {
         state.infos.remove(path);
         state.rows.remove(path);
         Ok(())
+    }
+}
+
+impl CleanDatabasePort for FakeDatabases {
+    fn delete_games(&self, database: &Path, games: &[u64]) -> Result<u64, CleanDatabaseError> {
+        let mut state = lock(&self.state);
+        if let Some(error) = state.clean_error.take() {
+            return Err(error);
+        }
+        let rows = state.rows.entry(database.to_path_buf()).or_default();
+        let before = rows.len();
+        rows.retain(|row| !games.contains(&row.id.0));
+        Ok((before - rows.len()) as u64)
+    }
+
+    fn clean_up(
+        &self,
+        database: &Path,
+        cancel: &Cancel,
+    ) -> Result<CleanReport, CleanDatabaseError> {
+        let mut state = lock(&self.state);
+        if cancel.is_cancelled() {
+            return Err(CleanDatabaseError::Cancelled);
+        }
+        if let Some(error) = state.clean_error.take() {
+            return Err(error);
+        }
+        state.cleaned.push(database.to_path_buf());
+        Ok(CleanReport {
+            empty_games: 1,
+            bytes_before: 8192,
+            bytes_after: 4096,
+        })
     }
 }
 

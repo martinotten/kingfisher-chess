@@ -1,6 +1,7 @@
 //! The databases page and the explorer panel in the window.
 
 use gpui::InputEvent;
+use kingfisher_app::clean_database::CleanDatabaseError;
 use kingfisher_app::edit_game::GameOrigin;
 use kingfisher_app::explore_position::PositionStats;
 use kingfisher_app::find_games::{GameId, GameRow};
@@ -525,4 +526,107 @@ async fn late_hits_of_the_previous_database_are_dropped(cx: &mut TestAppContext)
     assert!(loaded_players(&handle, &mut visual).is_empty());
     settle(&mut visual, &harness);
     assert_eq!(loaded_players(&handle, &mut visual), ["Judit"]);
+}
+
+#[gpui::test]
+async fn a_game_is_deleted_only_after_a_question_and_the_next_one_is_selected(
+    cx: &mut TestAppContext,
+) {
+    let (harness, _) = seeded_harness();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    select_first_database(&mut visual, &harness);
+    click_debug(&mut visual, "manage-open");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    // Nothing is selected yet.
+    click_debug(&mut visual, "find-delete");
+    assert!(visual.debug_bounds("dialog-choice-delete_game").is_none());
+    click_debug(&mut visual, "find-game-row-0");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    click_debug(&mut visual, "find-delete");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(a11y(&mut visual).contains("Delete Magnus – Hikaru?"));
+    click_debug(&mut visual, "dialog-choice-cancel");
+    settle(&mut visual, &harness);
+    assert_eq!(loaded_players(&handle, &mut visual), ["Magnus", "Fabiano"]);
+
+    let delete = |visual: &mut VisualTestContext, key: &str| {
+        visual.simulate_keystrokes(key);
+        settle(visual, &harness);
+        draw(visual);
+        click_debug(visual, "dialog-choice-delete_game");
+        settle(visual, &harness);
+        draw(visual);
+    };
+    delete(&mut visual, "delete");
+    assert_eq!(loaded_players(&handle, &mut visual), ["Fabiano"]);
+    // The neighbour is selected and the list still has the keyboard.
+    harness.databases.fail_change(CleanDatabaseError::InUse);
+    delete(&mut visual, "backspace");
+    assert!(a11y(&mut visual).contains("The database is open in"));
+    assert_eq!(loaded_players(&handle, &mut visual), ["Fabiano"]);
+    delete(&mut visual, "backspace");
+    assert!(loaded_players(&handle, &mut visual).is_empty());
+}
+
+#[gpui::test]
+async fn cleaning_up_asks_first_and_reports_what_it_did(cx: &mut TestAppContext) {
+    let (harness, database) = seeded_harness();
+    let (_, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    select_first_database(&mut visual, &harness);
+    let clean = |visual: &mut VisualTestContext, choice: &str| {
+        click_debug(visual, "manage-clean");
+        settle(visual, &harness);
+        draw(visual);
+        click_debug(visual, choice);
+        settle(visual, &harness);
+        draw(visual);
+    };
+    clean(&mut visual, "dialog-choice-cancel");
+    assert!(harness.databases.cleaned().is_empty());
+    clean(&mut visual, "dialog-choice-clean");
+    assert_eq!(harness.databases.cleaned(), [database]);
+    let shown = a11y(&mut visual);
+    assert!(shown.contains("1 empty game deleted. The file shrank from 8.0 KiB to 4.0 KiB."));
+    click_debug(&mut visual, "clean-dismiss");
+    draw(&mut visual);
+    assert!(visual.debug_bounds("clean-done").is_none());
+    harness.databases.fail_change(CleanDatabaseError::DiskFull);
+    clean(&mut visual, "dialog-choice-clean");
+    assert!(visual.debug_bounds("clean-error").is_some());
+}
+
+#[gpui::test]
+async fn a_running_cleaning_can_be_stopped_and_holds_back_other_work(cx: &mut TestAppContext) {
+    let (harness, database) = seeded_harness();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    select_first_database(&mut visual, &harness);
+    let start = |visual: &mut VisualTestContext| {
+        workspace_click(&handle, visual, |ws, cx| {
+            ws.handle_clean_choice(&database, "clean", cx);
+        });
+        draw(visual);
+    };
+    start(&mut visual);
+    assert!(visual.debug_bounds("clean-running").is_some());
+    click_debug(&mut visual, "manage-remove");
+    assert!(visual.debug_bounds("manage-remove-confirm").is_none());
+    click_debug(&mut visual, "clean-cancel");
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("clean-running").is_none());
+    assert!(harness.databases.cleaned().is_empty());
+
+    start(&mut visual);
+    assert!(!visual.simulate_close());
+    draw(&mut visual);
+    click_debug(&mut visual, "dialog-choice-quit_database");
+    settle(&mut visual, &harness);
+    assert!(harness.databases.cleaned().is_empty());
+    assert!(handle.root(cx).is_err(), "the window is closed");
 }

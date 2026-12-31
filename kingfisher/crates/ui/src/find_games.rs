@@ -80,6 +80,8 @@ pub enum FindGamesEvent {
     Select(GameId),
     /// Open a game from the list.
     OpenGame(GameId),
+    /// Ask before deleting a game from the database.
+    AskDelete(GameId),
     /// Sort the game table.
     Sort(GameSort, SortDirection),
     /// Change the player-list search text.

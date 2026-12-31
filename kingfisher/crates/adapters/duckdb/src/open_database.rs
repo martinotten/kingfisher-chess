@@ -22,5 +22,7 @@ pub use error::OpenError;
 pub use open_connections::{
     Database, NewerFormat, OpenOutcome, open_database, position_index_boundary,
 };
-pub(crate) use open_connections::{ReadOnlyLease, is_database_in_use, open_read_only_for_search};
+pub(crate) use open_connections::{
+    ReadOnlyLease, is_database_in_use, open_read_only_for_search, replace_closed_file,
+};
 pub use store_schema::CURRENT_FORMAT_VERSION;

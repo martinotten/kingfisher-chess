@@ -147,6 +147,8 @@ impl Workspace {
             }
             ManageDatabasesEvent::CancelImport => self.cancel_database_import(),
             ManageDatabasesEvent::CancelExport => self.cancel_database_export(),
+            ManageDatabasesEvent::AskCleanUp(path) => self.ask_clean_database(path, cx),
+            ManageDatabasesEvent::EndCleanUp => self.end_cleaning(cx),
             ManageDatabasesEvent::AskRemove(path) => self.ask_remove_database(&path, cx),
             ManageDatabasesEvent::ConfirmRemove => self.confirm_remove_database(cx),
             ManageDatabasesEvent::CancelRemove => self.cancel_remove_database(cx),

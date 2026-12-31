@@ -286,6 +286,24 @@ pub fn database_running_spec(language: Language) -> DialogSpec {
     DialogSpec::new(title, message, vec![stop, cancel_choice(language)]).preferred("cancel")
 }
 
+/// Asks before empty games are deleted and a database is written anew.
+pub fn clean_database_spec(language: Language, title: &str) -> DialogSpec {
+    let title = tr_args!(language, "clean.ask.title", "title" => title);
+    let message = tr!(language, "clean.ask.message").to_owned();
+    let confirm = tr!(language, "clean.ask.confirm").to_owned();
+    let clean = choice("clean", confirm, ButtonKind::Danger);
+    DialogSpec::new(title, message, vec![clean, cancel_choice(language)]).preferred("cancel")
+}
+
+/// Asks before one game is deleted from a database.
+pub fn delete_game_spec(language: Language, white: &str, black: &str) -> DialogSpec {
+    let title = tr_args!(language, "clean.game.title", "white" => white, "black" => black);
+    let message = tr!(language, "clean.game.message").to_owned();
+    let confirm = tr!(language, "clean.game.confirm").to_owned();
+    let delete = choice("delete_game", confirm, ButtonKind::Danger);
+    DialogSpec::new(title, message, vec![delete, cancel_choice(language)]).preferred("cancel")
+}
+
 /// Builds the question for closing or quitting while a game is still running.
 pub fn running_game_spec(language: Language) -> DialogSpec {
     let title = tr!(language, "play.close.title").to_owned();

@@ -1,4 +1,5 @@
 use gpui::{Context, KeyDownEvent, Window, px};
+use kingfisher_app::find_games::GameId;
 
 use super::{FindGamesEvent, FindGamesView, ROW_HEIGHT};
 use crate::navigate_rows::{reveal_row, target_row};
@@ -28,10 +29,14 @@ impl FindGamesView {
         };
         let selected = state.selected();
         let key = event.keystroke.key.as_str();
-        if key == "enter" {
-            let row = selected.and_then(|index| state.rows().nth(index));
-            if let Some(id) = row.map(|row| row.id) {
-                self.emit(FindGamesEvent::OpenGame(id), cx);
+        let wanted: Option<fn(GameId) -> FindGamesEvent> = match key {
+            "enter" => Some(FindGamesEvent::OpenGame),
+            "delete" | "backspace" => Some(FindGamesEvent::AskDelete),
+            _ => None,
+        };
+        if let Some(event) = wanted {
+            if let Some(id) = state.selected_game() {
+                self.emit(event(id), cx);
             }
             return;
         }

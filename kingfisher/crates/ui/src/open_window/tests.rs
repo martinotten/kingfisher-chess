@@ -1230,6 +1230,8 @@ impl Harness {
                     as Arc<dyn kingfisher_app::import_games::ImportGamesPort>,
                 export: Arc::clone(&self.databases)
                     as Arc<dyn kingfisher_app::export_games::ExportGamesPort>,
+                clean: Arc::clone(&self.databases)
+                    as Arc<dyn kingfisher_app::clean_database::CleanDatabasePort>,
                 export_target: Arc::clone(&self.databases)
                     as Arc<dyn kingfisher_app::export_games::ExportTargetPort>,
                 find: Arc::clone(&self.databases)

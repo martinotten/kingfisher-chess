@@ -175,6 +175,11 @@ impl FindGamesState {
         self.games.select_key(&id)
     }
 
+    /// Drops a deleted game from the loaded rows, without searching again.
+    pub fn remove_game(&mut self, id: GameId) -> bool {
+        self.games.remove_key(&id)
+    }
+
     /// Records a typed filter draft and schedules it for [`FILTER_DELAY`].
     pub fn schedule_filter(&mut self, request: FindGamesRequest, now: Instant) -> FindGamesRequest {
         self.games.schedule(request, &self.database, now)
@@ -290,6 +295,40 @@ mod tests {
     #[test]
     fn row_limit_is_within_twenty_megabytes() {
         assert!(size_of::<GameRow>() * MAX_LOADED_ROWS <= 20 * 1024 * 1024);
+    }
+
+    #[test]
+    fn a_deleted_game_leaves_the_list_and_its_neighbour_is_selected() {
+        let mut state = FindGamesState::new(PathBuf::from("/tmp/a.duckdb"));
+        let (search, _) = state.begin_games(request());
+        state.apply_games_update(search, FindGamesUpdate::Hits(vec![row(7), row(8), row(9)]));
+        state.apply_games_update(search, FindGamesUpdate::Count(3));
+        assert!(state.select_game(GameId(8)));
+        assert!(!state.remove_game(GameId(1)));
+        assert_eq!(state.total(), Some(3));
+        assert!(state.remove_game(GameId(8)));
+        assert_eq!(state.selected_game(), Some(GameId(9)));
+        assert_eq!((state.loaded_rows(), state.total()), (2, Some(2)));
+        assert!(state.remove_game(GameId(9)));
+        assert_eq!(
+            state.selected_game(),
+            Some(GameId(7)),
+            "the last row went away"
+        );
+        assert!(state.select_game(GameId(7)));
+        assert!(state.remove_game(GameId(7)));
+        assert_eq!((state.selected_game(), state.total()), (None, Some(0)));
+    }
+
+    #[test]
+    fn deleting_another_game_keeps_the_selection() {
+        let mut state = FindGamesState::new(PathBuf::from("/tmp/a.duckdb"));
+        let (search, _) = state.begin_games(request());
+        state.apply_games_update(search, FindGamesUpdate::Hits(vec![row(7), row(8)]));
+        assert!(state.select_game(GameId(8)));
+        assert!(state.remove_game(GameId(7)));
+        assert_eq!(state.selected_game(), Some(GameId(8)));
+        assert_eq!(state.total(), None, "not counted yet");
     }
 
     #[test]

@@ -111,6 +111,8 @@ impl Workspace {
             Some(DialogState::DatabaseRunning) => {
                 self.handle_database_quit_choice(choice, cx);
             }
+            Some(DialogState::CleanDatabase(path)) => self.handle_clean_choice(&path, choice, cx),
+            Some(DialogState::DeleteGame(game)) => self.handle_delete_choice(game, choice, cx),
             Some(DialogState::SessionWriteFailed) => self.handle_session_failed_choice(choice, cx),
             None => {}
         }

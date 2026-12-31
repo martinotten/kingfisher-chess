@@ -203,6 +203,19 @@ pub(crate) fn open_read_only_for_search(
     Ok((connection, lease))
 }
 
+/// Puts `new` in the place of a database file nobody uses. Returns false when it is in use.
+///
+/// Openings wait meanwhile, so none of them can write into the file that goes away.
+pub(crate) fn replace_closed_file(path: &Path, new: &Path) -> std::io::Result<bool> {
+    let slot = slot_for(path);
+    let _opening = lock(&slot.open_lock);
+    if Arc::strong_count(&slot) > 1 {
+        return Ok(false);
+    }
+    std::fs::rename(new, path)?;
+    Ok(true)
+}
+
 fn slot_for(path: &Path) -> Arc<PathSlot> {
     let mut registry = lock(registry());
     registry.retain(|_, weak| weak.strong_count() > 0);

@@ -132,6 +132,38 @@ fn title_with_back(
         )
 }
 
+fn count_label(count: String, theme: Theme) -> Stateful<gpui::Div> {
+    div()
+        .id("find-count")
+        .debug_selector(|| "find-count".to_owned())
+        .role(Role::Status)
+        .aria_label(count.clone())
+        .text_size(px(theme.text.sm))
+        .text_color(theme.palette.muted_text)
+        .child(count)
+}
+
+/// Deletes the selected game, so it is only there while the games are shown.
+fn delete_button(
+    language: Language,
+    state: &FindGamesState,
+    cx: &mut Context<FindGamesView>,
+) -> Option<Stateful<gpui::Div>> {
+    if state.tab() != FindGamesTab::Games {
+        return None;
+    }
+    let selected = state.selected_game();
+    let label = tr!(language, "clean.game.button");
+    let button = Button::new("find-delete", label, ButtonKind::DangerQuiet)
+        .disabled(selected.is_none())
+        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+            if let Some(id) = selected {
+                view.emit(FindGamesEvent::AskDelete(id), cx);
+            }
+        }));
+    Some(button.render(cx))
+}
+
 fn header_line(
     language: Language,
     state: &FindGamesState,
@@ -141,18 +173,15 @@ fn header_line(
     let loading = state.loading() || state.progress().is_some();
     let right = if loading {
         render_header_progress(language, state, cx).into_any_element()
-    } else if let Some(count) = tab_count(language, state) {
-        div()
-            .id("find-count")
-            .debug_selector(|| "find-count".to_owned())
-            .role(Role::Status)
-            .aria_label(count.clone())
-            .text_size(px(theme.text.sm))
-            .text_color(theme.palette.muted_text)
-            .child(count)
-            .into_any_element()
     } else {
-        div().into_any_element()
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(theme.spacing.sm))
+            .children(tab_count(language, state).map(|count| count_label(count, theme)))
+            .children(delete_button(language, state, cx))
+            .into_any_element()
     };
     div()
         .id("find-header-line")

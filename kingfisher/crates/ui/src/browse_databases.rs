@@ -5,7 +5,6 @@ mod tests;
 
 mod create_databases_view;
 mod edit_database_dialogs;
-mod format_database_labels;
 mod press_database_keys;
 mod render_database_entries;
 mod render_database_toolbar;
@@ -18,6 +17,7 @@ use std::sync::Arc;
 
 use gpui::{App, Entity, FocusHandle, ListState};
 use kingfisher_app::browse_databases::ManageDatabasesState;
+use kingfisher_app::clean_database::CleanDatabaseState;
 use kingfisher_app::create_database::{CreateDatabaseRequest, CreateDatabaseState};
 use kingfisher_app::export_games::ExportGamesState;
 use kingfisher_app::import_games::ImportGamesState;
@@ -41,6 +41,8 @@ pub struct BrowseDatabasesState {
     pub import: ImportGamesState,
     /// Export-games flow state.
     pub export: ExportGamesState,
+    /// Clean-database flow state.
+    pub clean: CleanDatabaseState,
 }
 
 /// Closure that reads the composed state from its owner.
@@ -96,6 +98,10 @@ pub enum ManageDatabasesEvent {
     CancelImport,
     /// Cancel the running export.
     CancelExport,
+    /// Ask before cleaning up this database.
+    AskCleanUp(PathBuf),
+    /// Stop the running cleaning or dismiss its result.
+    EndCleanUp,
     /// Ask for confirmation before removing a database.
     AskRemove(PathBuf),
     /// Confirm the pending removal.

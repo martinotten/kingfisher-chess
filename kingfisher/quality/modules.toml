@@ -225,6 +225,7 @@ users = [
     "app::analyse_position",
     "app::browse_databases",
     "app::check_update",
+    "app::clean_database",
     "app::connect_account",
     "app::create_database",
     "app::explore_online",
@@ -244,6 +245,7 @@ users = [
     "desktop::start_analysis",
     "desktop::start_puzzles",
     "duckdb::browse_databases",
+    "duckdb::clean_database",
     "duckdb::create_database",
     "duckdb::explore_position",
     "duckdb::export_games",
@@ -272,6 +274,7 @@ users = [
     "ui::arrange_tabs",
     "ui::browse_databases",
     "ui::browse_files",
+    "ui::clean_database",
     "ui::connect_account",
     "ui::create_database",
     "ui::draw_board",
@@ -313,6 +316,7 @@ users = [
     "ui::browse_databases",
     "ui::browse_files",
     "ui::check_update",
+    "ui::clean_database",
     "ui::connect_account",
     "ui::create_database",
     "ui::draw_board",
@@ -517,6 +521,7 @@ users = [
     "ui::browse_databases",
     "ui::browse_files",
     "ui::check_update",
+    "ui::clean_database",
     "ui::connect_account",
     "ui::create_database",
     "ui::edit_game",
@@ -555,6 +560,7 @@ module = "duckdb::open_database"
 rule = "A database is opened, locked and version-checked in one way."
 users = [
     "duckdb::browse_databases",
+    "duckdb::clean_database",
     "duckdb::create_database",
     "duckdb::explore_position",
     "duckdb::export_games",
@@ -647,6 +653,7 @@ module = "duckdb::filter_games"
 rule = "Every database search binds game filters into one SQL predicate."
 users = [
     "duckdb::browse_databases",
+    "duckdb::clean_database",
     "duckdb::explore_position",
     "duckdb::find_games",
     "duckdb::import_games",

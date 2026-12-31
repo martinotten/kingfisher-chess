@@ -292,3 +292,25 @@ async fn every_side_panel_has_its_own_key_and_name(cx: &mut TestAppContext) {
         );
     }
 }
+
+#[gpui::test]
+async fn the_labels_follow_the_language_and_only_the_date_shows_how_to_write_it(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, visual) = open_info(cx, GAME);
+    let texts = |visual: &mut VisualTestContext, name: &str| {
+        draw(visual);
+        fixture.view.read_with(visual, |view, cx| {
+            let tags = view.tags.as_ref().expect("fields");
+            let field = tags.fields.iter().find(|field| field.name == name);
+            field.expect("field").input.read(cx).hints()
+        })
+    };
+    let english = texts(visual, "Date");
+    assert!(!english.1.is_empty());
+    assert!(texts(visual, "White").1.is_empty());
+    visual.update(|_, cx| Language::German.apply(cx));
+    fixture.view.update(visual, |_, cx| cx.notify());
+    let german = texts(visual, "Date");
+    assert_ne!(english, german);
+}

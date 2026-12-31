@@ -6,23 +6,13 @@ use kingfisher_app::install_engine::EngineEntry;
 use super::view_state::EnginePaint;
 use super::{DownloadView, InstallEngineEvent, InstallEngineView};
 use crate::apply_theme::{Button, ButtonKind, Checkbox, progress_bar};
-use crate::translate_text::{Language, tr, tr_args};
+use crate::translate_text::{Language, format_bytes, tr, tr_args};
 
 fn entry_title(entry: &EngineEntry) -> String {
     if entry.version.is_empty() {
         entry.name.clone()
     } else {
         format!("{} {}", entry.name, entry.version)
-    }
-}
-
-fn format_bytes(bytes: u64) -> String {
-    let mib = bytes as f64 / (1024.0 * 1024.0);
-    if mib >= 1.0 {
-        format!("{mib:.1} MB")
-    } else {
-        let kib = bytes as f64 / 1024.0;
-        format!("{kib:.1} KB")
     }
 }
 
@@ -39,7 +29,7 @@ fn entry_meta(entry: &EngineEntry, language: Language) -> String {
         parts.push(tr_args!(
             language,
             "engines.catalogue.size",
-            "size" => format_bytes(size)
+            "size" => format_bytes(language, size)
         ));
     }
     parts.join(" · ")
@@ -136,13 +126,13 @@ impl InstallEngineView {
         let theme = paint.theme;
         let total = download
             .total
-            .map(format_bytes)
+            .map(|bytes| format_bytes(paint.language, bytes))
             .unwrap_or_else(|| "?".to_owned());
         let label = tr_args!(
             paint.language,
             "engines.download.progress",
             "name" => download.name.clone(),
-            "received" => format_bytes(download.received),
+            "received" => format_bytes(paint.language, download.received),
             "total" => total
         );
         let mut boxed = div()

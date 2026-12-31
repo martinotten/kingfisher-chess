@@ -4,10 +4,11 @@ use gpui::{
 };
 
 use crate::apply_theme::Theme;
+use crate::clean_database::render_cleaning;
 use crate::report_problem::{Notice, render_notice};
 use crate::translate_text::{Language, tr};
 
-use super::{ManageDatabasesEvent, ManageDatabasesView};
+use super::{BrowseDatabasesState, ManageDatabasesEvent, ManageDatabasesView};
 
 impl Focusable for ManageDatabasesView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -27,7 +28,7 @@ impl Render for ManageDatabasesView {
             .child(self.render_title(language, theme, state))
             .child(self.render_toolbar(language, state, cx))
             .child(drop_hint(language, theme));
-        let page = self.render_sections(page, state, cx);
+        let page = self.render_sections(page, &snapshot, cx);
         page.on_drop::<ExternalPaths>(cx.listener(|view, paths: &ExternalPaths, _, cx| {
             cx.stop_propagation();
             view.emit(ManageDatabasesEvent::DropImport(paths.paths().to_vec()), cx);
@@ -73,10 +74,14 @@ impl ManageDatabasesView {
     fn render_sections(
         &mut self,
         mut page: gpui::Stateful<gpui::Div>,
-        state: &kingfisher_app::browse_databases::ManageDatabasesState,
+        snapshot: &BrowseDatabasesState,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let language = Language::current(cx);
+        let state = &snapshot.catalog;
+        let end_cleaning = cx.listener(|view, _: &ClickEvent, _, cx| {
+            view.emit(ManageDatabasesEvent::EndCleanUp, cx);
+        });
         if let Some(error) = state.error() {
             page = page.child(catalogue_error(language, error, cx));
         }
@@ -89,6 +94,7 @@ impl ManageDatabasesView {
         page = page
             .child(self.import.clone())
             .child(self.export.clone())
+            .children(render_cleaning(&snapshot.clean, end_cleaning, cx))
             .child(self.render_entries(language, state, cx));
         if self.create_open {
             page = page.child(

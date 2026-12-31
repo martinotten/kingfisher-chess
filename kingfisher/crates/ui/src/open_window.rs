@@ -11,6 +11,7 @@ mod change_settings;
 mod check_update;
 mod choose_games;
 mod choose_save;
+mod clean_database;
 mod close_activity;
 mod close_window;
 mod connect_account;
@@ -72,6 +73,7 @@ use gpui::{
 use kingfisher_app::arrange_tabs::{Page, Pages, TabId, Tabs};
 use kingfisher_app::browse_files::FilesSession;
 use kingfisher_app::edit_game::EditedGame;
+use kingfisher_app::find_games::GameId;
 use kingfisher_app::install_engine::InstallEngineFlow;
 use kingfisher_app::remember_window::WindowPlacement;
 use kingfisher_app::restore_session::WriteSession;
@@ -127,12 +129,20 @@ pub(super) struct ActivityClose {
     pub(super) quit: bool,
 }
 
+/// A game the user was asked to delete.
+pub(super) struct DeleteGame {
+    pub(super) database: PathBuf,
+    pub(super) id: GameId,
+}
+
 pub(super) enum DialogState {
     Save(SaveQuestion),
     Activity(ActivityClose),
     CloseTab(TabId),
     Quit { changed: Vec<TabId> },
     DatabaseRunning,
+    CleanDatabase(PathBuf),
+    DeleteGame(DeleteGame),
     SessionWriteFailed,
 }
 

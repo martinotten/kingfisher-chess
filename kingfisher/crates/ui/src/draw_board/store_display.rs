@@ -328,11 +328,11 @@ mod tests {
             store.write(key, "\"unknown\"").unwrap();
             assert_eq!(BoardDisplay::load(&store), (BoardDisplay::default(), true));
         }
-        let store = MemoryStore::new();
-        store.write(LEGAL_MOVES_KEY, "\"yes\"").unwrap();
-        let (loaded, replaced) = BoardDisplay::load(&store);
-        assert!(replaced);
-        assert!(loaded.legal_moves);
+        for key in [LEGAL_MOVES_KEY, LAST_MOVE_KEY, ARROWS_KEY, EVALUATION_KEY] {
+            let store = MemoryStore::new();
+            store.write(key, "\"yes\"").unwrap();
+            assert_eq!(BoardDisplay::load(&store), (BoardDisplay::default(), true));
+        }
     }
 
     #[gpui::test]

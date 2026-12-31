@@ -6,6 +6,7 @@ pub mod arrange_tabs;
 pub mod browse_databases;
 pub mod browse_files;
 pub mod check_update;
+pub mod clean_database;
 pub mod connect_account;
 pub mod create_database;
 pub mod edit_game;

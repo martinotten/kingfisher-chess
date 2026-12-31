@@ -1116,5 +1116,7 @@ fn restored_games_and_start_pages_can_be_duplicated_but_activities_cannot() {
     assert_eq!(tabs.tab(copy).unwrap().title(), TabTitle::Start);
     let activity = tabs.open_new(TabContent::Activity(ActivityKind::PlayEngine));
     assert_eq!(tabs.duplicate(activity), None);
+    let can_copy = |id| tabs.tab(id).unwrap().content().can_copy();
+    assert!(can_copy(copy) && !can_copy(activity));
     assert_eq!(tabs.duplicate(ghost_id()), None);
 }

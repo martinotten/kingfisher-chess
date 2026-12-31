@@ -33,6 +33,12 @@ pub struct TextInputView {
 }
 
 impl TextInputView {
+    /// The accessible label and the text shown while the field is empty.
+    #[cfg(test)]
+    pub(crate) fn hints(&self) -> (String, String) {
+        (self.aria_label.to_string(), self.placeholder.to_string())
+    }
+
     /// Creates an empty input for a placeholder and accessible label.
     pub fn new(
         cx: &mut Context<Self>,
