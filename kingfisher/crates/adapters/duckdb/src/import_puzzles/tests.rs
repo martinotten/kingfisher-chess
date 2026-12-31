@@ -26,12 +26,11 @@ use super::describe_schema::{MapDatabase, MapIo};
 use super::parse_batch::parse_record;
 use super::read_csv::{CsvStream, RawCsvRecord, parse_fields};
 
-const HEADER: &str =
-    "PuzzleId,FEN,Moves,Rating,RatingDeviation,Popularity,NbPlays,Themes,GameUrl,OpeningTags";
+const HEADER: &str = "PuzzleId,FEN,Moves,Rating,RatingDeviation,Popularity,NbPlays,Themes,GameUrl,OpeningTags,DailyDate";
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 fn line(id: &str, fen: &str, moves: &str, rating: u16, themes: &str) -> String {
-    format!("{id},{fen},{moves},{rating},50,80,100,{themes},https://example.org,opening")
+    format!("{id},{fen},{moves},{rating},50,80,100,{themes},https://example.org,opening,")
 }
 
 fn sample_csv() -> String {
@@ -172,24 +171,38 @@ fn compressed_bom_quotes_missing_header_and_cut_lines_work() {
 }
 
 #[test]
-fn empty_source_creates_an_empty_database() {
+fn a_list_without_puzzles_leaves_no_database() {
     let dir = tempdir().unwrap();
-    let source = dir.path().join("empty.csv");
-    let target = dir.path().join("empty.duckdb");
-    fs::write(&source, "").unwrap();
-    let mut events = Vec::new();
-    let summary = import(&source, &target, &Cancel::new(), &mut events).unwrap();
-    assert_eq!(summary.puzzles, 0);
-    assert!(target.exists());
-    let connection = Connection::open(&target).unwrap();
-    let count: i64 = connection
-        .query_row("SELECT COUNT(*) FROM puzzles;", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(count, 0);
-    let themes: i64 = connection
-        .query_row("SELECT COUNT(*) FROM themes;", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(themes, 0);
+    let source = dir.path().join("list.csv");
+    let target = dir.path().join("list.duckdb");
+    for text in ["", HEADER, "White,Black,Result\nAnna,Ben,1-0\n"] {
+        fs::write(&source, text).unwrap();
+        let result = import(&source, &target, &Cancel::new(), &mut Vec::new());
+        assert_eq!(
+            result.unwrap_err(),
+            ImportPuzzlesError::NoPuzzles(source.clone())
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn lists_with_more_or_fewer_unused_columns_are_read() {
+    // The first line of the list of Lichess of December 2026.
+    let current = "00008,r6k/pp2r2p/4Rp1Q/3p4/8/1N1P2R1/PqP2bPP/7K b - - 0 24,\
+        f2g3 e6e7 b2b1 b3c1 b1c1 h6c1,1866,76,95,10675,\
+        crushing hangingPiece long middlegame,https://lichess.org/game/787zsVup/black#48,,";
+    let row = parse_record(current.as_bytes()).unwrap();
+    assert_eq!((row.key.as_str(), row.rating), ("00008", 1866));
+    assert_eq!(row.themes.len(), 4);
+    let (up_to_themes, _) = current.split_once(",https").unwrap();
+    assert_eq!(parse_record(up_to_themes.as_bytes()).unwrap(), row);
+    assert_eq!(
+        parse_record(format!("{current},,").as_bytes()).unwrap(),
+        row
+    );
+    let (up_to_plays, _) = up_to_themes.rsplit_once(',').unwrap();
+    assert!(parse_record(up_to_plays.as_bytes()).is_err());
 }
 
 #[test]
@@ -396,10 +409,11 @@ fn only_the_first_thousand_invalid_lines_are_reported_but_all_are_counted() {
     for _ in 0..1005 {
         text.push_str("bad,line\n");
     }
+    text.push_str(&line("p1", START, "e2e4 e7e5", 1200, "mate"));
     fs::write(&source, text).unwrap();
     let mut events = Vec::new();
     let summary = import(&source, &target, &Cancel::new(), &mut events).unwrap();
-    assert_eq!(summary.puzzles, 0);
+    assert_eq!(summary.puzzles, 1);
     assert_eq!(summary.invalid_lines, 1005);
     let invalid: Vec<_> = events
         .iter()

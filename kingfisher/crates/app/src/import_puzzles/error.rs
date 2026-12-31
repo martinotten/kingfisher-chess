@@ -19,6 +19,9 @@ pub enum ImportPuzzlesError {
     /// The compressed source is damaged or not a zstd stream.
     #[error("the compressed source is damaged: {}", .0.display())]
     DamagedSource(PathBuf),
+    /// The source holds no line this program can read as a puzzle.
+    #[error("the source holds no puzzles: {}", .0.display())]
+    NoPuzzles(PathBuf),
     /// A file with the target name already exists.
     #[error("a file with this name already exists: {}", .0.display())]
     AlreadyExists(PathBuf),

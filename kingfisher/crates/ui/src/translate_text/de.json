@@ -1214,6 +1214,7 @@
   "import.choose_source": "Liste wählen…",
   "import.choose_target": "Datenbankpfad wählen…",
   "import.error.cancelled": "Der Import wurde abgebrochen.",
+  "import.error.no_puzzles": "Diese Datei enthält keine Aufgaben im Format von Lichess: {path}",
   "import.error.damaged": "Die komprimierte Liste ist beschädigt: {path}",
   "import.error.database": "Die Datenbank konnte nicht erstellt werden: {detail}",
   "import.error.disk_full": "Der Speicher ist voll: {path}",

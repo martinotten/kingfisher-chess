@@ -338,6 +338,7 @@ fn import_error_descriptions_cover_every_failure_in_both_languages() {
         ImportPuzzlesError::SourceNotFound(path.clone()),
         ImportPuzzlesError::SourceUnreadable(path.clone()),
         ImportPuzzlesError::DamagedSource(path.clone()),
+        ImportPuzzlesError::NoPuzzles(path.clone()),
         ImportPuzzlesError::AlreadyExists(path.clone()),
         ImportPuzzlesError::MissingFolder(path.clone()),
         ImportPuzzlesError::ReadOnlyFolder(path.clone()),

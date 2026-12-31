@@ -6,17 +6,19 @@ use super::error::PasteError;
 
 /// Letters of a Lichess game, and of the same game as one player sees it.
 const LICHESS_LENGTHS: [usize; 2] = [8, 12];
+/// Lengths of the five groups in the name of a newer game on Chess.com.
+const CHESS_COM_GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
 /// Parts of a Lichess address that name no game.
 const LICHESS_WORDS: [&str; 5] = ["game", "export", "embed", "white", "black"];
 
-/// A game that a server knows, named by letters and digits only.
+/// A game that a server knows, named by letters, digits and hyphens only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GameLink {
     /// A game on Lichess.
     Lichess(String),
     /// A game on Chess.com.
     ChessCom {
-        /// The number of the game.
+        /// The number of the game, or the longer name of newer games.
         id: String,
         /// Whether it was played over days; such games are numbered separately.
         daily: bool,
@@ -89,10 +91,16 @@ fn lichess_game(parts: &[&str]) -> Option<GameLink> {
 }
 
 fn chess_com_game(parts: &[&str]) -> Option<GameLink> {
-    let is_number = |part: &&&str| part.chars().all(|digit| digit.is_ascii_digit());
-    let id = parts.iter().find(is_number)?;
+    let id = parts.iter().find(|part| is_chess_com_name(part))?;
     parts.contains(&"game").then(|| GameLink::ChessCom {
         id: (*id).to_owned(),
         daily: parts.contains(&"daily"),
     })
+}
+
+fn is_chess_com_name(part: &str) -> bool {
+    let is_number = part.chars().all(|digit| digit.is_ascii_digit());
+    let is_hexadecimal = |group: &str| group.chars().all(|digit| digit.is_ascii_hexdigit());
+    is_number
+        || part.split('-').map(str::len).eq(CHESS_COM_GROUPS) && part.split('-').all(is_hexadecimal)
 }

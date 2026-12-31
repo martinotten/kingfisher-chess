@@ -76,6 +76,7 @@ impl ImportRun<'_> {
 fn blame_download(error: ImportPuzzlesError) -> ImportPuzzlesError {
     match error {
         ImportPuzzlesError::DamagedSource(_)
+        | ImportPuzzlesError::NoPuzzles(_)
         | ImportPuzzlesError::SourceNotFound(_)
         | ImportPuzzlesError::SourceUnreadable(_) => {
             ImportPuzzlesError::Download(RequestError::Malformed)

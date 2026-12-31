@@ -13,6 +13,9 @@ use shakmaty::{CastlingMode, Chess, Position};
 use super::read_csv::{RawCsvRecord, parse_fields};
 
 const PARALLEL_MIN_RECORDS: usize = 16;
+/// Everything up to the themes. Lichess appends further columns from time to
+/// time, such as `DailyDate`; they must not make the list unreadable.
+const USED_COLUMNS: usize = 8;
 
 /// One valid puzzle parsed from a CSV line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,7 +104,7 @@ pub(crate) fn parse_chunk(
 /// Parses and validates one CSV record.
 pub(crate) fn parse_record(bytes: &[u8]) -> Result<PuzzleRow, InvalidLineReason> {
     let fields = parse_fields(bytes).ok_or(InvalidLineReason::BadLine)?;
-    if fields.len() != 10 {
+    if fields.len() < USED_COLUMNS {
         return Err(InvalidLineReason::BadLine);
     }
     let key = field(&fields, 0).trim();

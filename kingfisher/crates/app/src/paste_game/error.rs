@@ -29,6 +29,8 @@ impl From<RequestError> for PasteError {
     fn from(error: RequestError) -> Self {
         match error {
             RequestError::Status(404) => Self::GameNotFound,
+            // Chess.com sometimes shows its games to browsers only.
+            RequestError::Status(403) => Self::UnreadableAnswer,
             other => Self::Request(other),
         }
     }

@@ -95,7 +95,10 @@ sections supplied by the modules that own each setting; it owns none of the valu
 
 - Changed code needs at least 98 % line coverage and a mutation score of at least 99 %. **[check]**
 - Use cases are tested without GPUI. Adapters pass the same contract tests as the fakes.
-- Tests never use the real network.
+- Tests never use the real network, with one exception outside the normal run: fakes repeat what we
+  believe a server sends, `desktop/tests/live_servers.rs` asks the real ones. Run it before a release
+  and after changing a request or a parser:
+  `cargo test --release -p kingfisher-desktop --test live_servers -- --ignored`.
 - A pin tests the real caller, not a helper.
 - A flow counts as built in when a journey in `desktop/tests/e2e` uses it: the whole program with real
   files, databases, jobs and engine processes, driven by keys and clicks, checked by what is on disk.

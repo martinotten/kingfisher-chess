@@ -50,6 +50,9 @@ fn run_import(job: ImportJob<'_>) -> Result<ImportSummary, ImportPuzzlesError> {
     if cancel.is_cancelled() {
         return Err(ImportPuzzlesError::Cancelled);
     }
+    if summary.puzzles == 0 {
+        return Err(ImportPuzzlesError::NoPuzzles(source.to_path_buf()));
+    }
     target.publish()?;
     Ok(summary)
 }

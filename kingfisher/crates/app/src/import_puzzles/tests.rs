@@ -229,6 +229,7 @@ fn error_messages_name_the_failure() {
         ImportPuzzlesError::SourceNotFound(path.clone()),
         ImportPuzzlesError::SourceUnreadable(path.clone()),
         ImportPuzzlesError::DamagedSource(path.clone()),
+        ImportPuzzlesError::NoPuzzles(path.clone()),
         ImportPuzzlesError::AlreadyExists(path.clone()),
         ImportPuzzlesError::MissingFolder(path.clone()),
         ImportPuzzlesError::ReadOnlyFolder(path.clone()),
@@ -604,6 +605,7 @@ async fn a_damaged_download_is_deleted_and_blamed_on_the_download() {
     let full = ImportPuzzlesError::DiskFull(PathBuf::from("/tmp"));
     for (stored, told) in [
         (ImportPuzzlesError::DamagedSource(list()), unusable.clone()),
+        (ImportPuzzlesError::NoPuzzles(list()), unusable.clone()),
         (ImportPuzzlesError::SourceNotFound(list()), unusable.clone()),
         (ImportPuzzlesError::SourceUnreadable(list()), unusable),
         (full.clone(), full),

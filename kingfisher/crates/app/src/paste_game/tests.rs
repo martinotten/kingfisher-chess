@@ -125,6 +125,12 @@ fn chess_com_games_are_known_by_every_address_they_have() {
     ] {
         assert_eq!(link(address), game(daily), "{address}");
     }
+    let newer = "https://www.chess.com/game/live/fbaa35aa-ffdc-11f1-85d9-c8405601000f";
+    let GameLink::ChessCom { id, daily } = link(newer) else {
+        panic!("a game of Chess.com");
+    };
+    assert_eq!(id, "fbaa35aa-ffdc-11f1-85d9-c8405601000f");
+    assert!(!daily);
 }
 
 #[test]
@@ -140,6 +146,10 @@ fn other_addresses_are_refused() {
         "lichess.org/broadcast",
         "https://www.chess.com/events/123",
         "https://www.chess.com/game/live/12a",
+        "https://www.chess.com/game/live/fbaa35aa",
+        "https://www.chess.com/game/live/fbaa35aa-ffdc-11f1-85d9-c8405601000f-1",
+        "https://www.chess.com/game/live/fbaa35aaffdc-11f1-85d9-c840-5601000f",
+        "https://www.chess.com/game/live/gbaa35aa-ffdc-11f1-85d9-c8405601000f",
         "https://",
     ] {
         assert_eq!(refusal(address), PasteError::UnknownLink, "{address}");
@@ -312,6 +322,8 @@ fn a_server_that_has_no_game_says_why() {
         );
         let missing = fetch(address, Err(RequestError::Status(404))).0;
         assert_eq!(missing.unwrap_err(), PasteError::GameNotFound);
+        let refused = fetch(address, Err(RequestError::Status(403))).0;
+        assert_eq!(refused.unwrap_err(), PasteError::UnreadableAnswer);
         let offline = fetch(address, Err(RequestError::Offline)).0;
         assert_eq!(offline.unwrap_err(), RequestError::Offline.into());
     }

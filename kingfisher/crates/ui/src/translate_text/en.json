@@ -1214,6 +1214,7 @@
   "import.choose_source": "Choose list…",
   "import.choose_target": "Choose database path…",
   "import.error.cancelled": "The import was cancelled.",
+  "import.error.no_puzzles": "This file holds no puzzles in the format of Lichess: {path}",
   "import.error.damaged": "The compressed list is damaged: {path}",
   "import.error.database": "The database could not be created: {detail}",
   "import.error.disk_full": "The disk is full: {path}",

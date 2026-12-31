@@ -1,8 +1,9 @@
 //! Translates puzzle import failures into what happened and what to do next.
 
+use kingfisher_app::allow_network::RequestError;
 use kingfisher_app::import_puzzles::ImportPuzzlesError;
 
-use crate::report_problem::request_problem;
+use crate::report_problem::{Problem, request_problem};
 use crate::translate_text::{Language, tr, tr_args};
 
 pub(crate) struct ImportProblem {
@@ -28,6 +29,10 @@ pub(crate) fn import_problem(language: Language, error: &ImportPuzzlesError) -> 
             tr_args!(language, "import.error.damaged", "path" => path.display().to_string()),
             tr!(language, "import.action.choose_source"),
         ),
+        ImportPuzzlesError::NoPuzzles(path) => (
+            tr_args!(language, "import.error.no_puzzles", "path" => path.display().to_string()),
+            tr!(language, "import.action.choose_source"),
+        ),
         ImportPuzzlesError::AlreadyExists(path) => (
             tr_args!(language, "import.error.exists", "path" => path.display().to_string()),
             tr!(language, "import.action.choose_other"),
@@ -44,10 +49,7 @@ pub(crate) fn import_problem(language: Language, error: &ImportPuzzlesError) -> 
             tr_args!(language, "import.error.disk_full", "path" => path.display().to_string()),
             tr!(language, "import.action.free_space"),
         ),
-        ImportPuzzlesError::Download(error) => {
-            let problem = request_problem(language, error);
-            (problem.message, problem.action)
-        }
+        ImportPuzzlesError::Download(error) => return download_problem(language, error),
         ImportPuzzlesError::Cancelled => (
             tr!(language, "import.error.cancelled").to_owned(),
             tr!(language, "import.action.retry"),
@@ -57,5 +59,12 @@ pub(crate) fn import_problem(language: Language, error: &ImportPuzzlesError) -> 
             tr!(language, "import.action.retry"),
         ),
     };
+    ImportProblem { message, action }
+}
+
+fn download_problem(language: Language, error: &RequestError) -> ImportProblem {
+    let Problem {
+        message, action, ..
+    } = request_problem(language, error);
     ImportProblem { message, action }
 }
