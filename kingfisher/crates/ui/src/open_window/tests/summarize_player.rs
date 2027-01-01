@@ -82,6 +82,33 @@ async fn the_arrow_keys_go_through_the_profiles(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn a_profile_is_read_again_when_its_games_change(cx: &mut TestAppContext) {
+    let (harness, database) = show_databases::seeded_harness();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    for id in ["sidebar-databases", "manage-row-0", "manage-open"] {
+        click(&harness, &mut visual, id);
+    }
+    let renew = |visual: &mut VisualTestContext, database: &Path| {
+        workspace_click(&handle, visual, |ws, cx| {
+            ws.renew_find_games(database, cx);
+        });
+        settle(visual, &harness);
+        harness.databases.read_players()
+    };
+    assert!(
+        renew(&mut visual, &database).is_empty(),
+        "nobody is shown yet"
+    );
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.describe_find_player("Ding", cx);
+    });
+    settle(&mut visual, &harness);
+    assert_eq!(renew(&mut visual, Path::new("/other.duckdb")), ["Ding"]);
+    assert_eq!(renew(&mut visual, &database), ["Ding", "Ding"]);
+}
+
+#[gpui::test]
 async fn a_profile_that_failed_is_closed_and_chosen_again(cx: &mut TestAppContext) {
     let (harness, mut visual) = open_players(cx).await;
     let error = SummarizePlayerError::Failed("why".into());

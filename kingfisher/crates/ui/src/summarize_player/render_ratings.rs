@@ -3,7 +3,7 @@
 use gpui::{App, Div, Role, Stateful, canvas, div, prelude::*, px};
 use kingfisher_app::summarize_player::{PlayerSummary, RatingPoint};
 
-use super::draw_ratings::{RatingCurve, paint_curve};
+use super::draw_ratings::{RatingCurve, curve_line};
 use super::{note, section};
 use crate::apply_theme::Theme;
 use crate::translate_text::{DateParts, Language, format_date, format_plain_integer, tr, tr_args};
@@ -53,7 +53,11 @@ fn render_curve(curve: RatingCurve, label: String, theme: Theme) -> Stateful<Div
     };
     let paint = canvas(
         |_, _, _| (),
-        move |bounds, (), window, _| paint_curve(&curve, bounds, window, theme),
+        move |bounds, (), window, _| {
+            if let Some(line) = curve_line(&curve, bounds) {
+                window.paint_path(line, theme.palette.accent_foreground);
+            }
+        },
     );
     div()
         .id("player-rating-curve")

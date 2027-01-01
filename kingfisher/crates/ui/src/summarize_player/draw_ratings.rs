@@ -1,9 +1,7 @@
 //! Geometry and painting of the rating curve.
 
-use gpui::{Bounds, PathBuilder, Pixels, Point, Window, point, px};
+use gpui::{Bounds, Path, PathBuilder, Pixels, Point, point, px};
 use kingfisher_app::summarize_player::RatingPoint;
-
-use crate::apply_theme::Theme;
 
 /// The curve is a line through at most this many points.
 const MOST_POINTS: usize = 300;
@@ -76,24 +74,16 @@ fn days_between(first: &RatingPoint, last: &RatingPoint) -> Option<f32> {
     (days > 0).then_some(days as f32)
 }
 
-pub(super) fn paint_curve(
-    curve: &RatingCurve,
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-    theme: Theme,
-) {
+/// The line of `curve` within `bounds`.
+pub(super) fn curve_line(curve: &RatingCurve, bounds: Bounds<Pixels>) -> Option<Path> {
     let mut line = PathBuilder::stroke(px(1.5));
     let points = curve.place(bounds);
-    let Some((&first, rest)) = points.split_first() else {
-        return;
-    };
+    let (&first, rest) = points.split_first()?;
     line.move_to(first);
     for &point in rest {
         line.line_to(point);
     }
-    if let Ok(path) = line.build() {
-        window.paint_path(path, theme.palette.accent_foreground);
-    }
+    line.build().ok()
 }
 
 #[cfg(test)]
@@ -127,6 +117,13 @@ mod tests {
                 point(px(112.0), px(47.0)),
             ]
         );
+    }
+
+    #[test]
+    fn a_curve_is_drawn_as_a_line() {
+        let curve = RatingCurve::new(&[at(20_230_101, 2000), at(20_240_101, 2100)]).unwrap();
+        let bounds = Bounds::new(point(px(10.0), px(20.0)), size(px(104.0), px(54.0)));
+        assert!(curve_line(&curve, bounds).is_some());
     }
 
     #[test]

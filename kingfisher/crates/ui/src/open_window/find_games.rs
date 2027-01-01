@@ -111,7 +111,7 @@ impl Workspace {
             && let Some(state) = self.find_state()
         {
             self.start_find_search(state.request().clone(), cx);
-            self.renew_player(database, cx);
+            self.renew_player(cx);
             if let Some(request) = self.player_request() {
                 self.start_find_players(request, cx);
             }

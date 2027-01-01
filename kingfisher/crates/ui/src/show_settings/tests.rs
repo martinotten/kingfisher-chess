@@ -105,6 +105,23 @@ impl Page {
         self.draw();
     }
 
+    fn marked_sections(&mut self) -> Vec<String> {
+        self.visual.simulate_accessibility_activation();
+        self.draw();
+        let tree = self
+            .visual
+            .update(|window, _| window.debug_a11y_tree_json());
+        let tree: serde_json::Value = serde_json::from_str(&tree.expect("a tree")).expect("json");
+        let nodes = tree["nodes"].as_object().expect("nodes").values();
+        nodes
+            .filter(|node| {
+                let id = node["element_id"].as_str().unwrap_or_default();
+                id.contains("settings-section-") && node["aria"]["selected"] == true
+            })
+            .filter_map(|node| node["aria"]["label"].as_str().map(str::to_owned))
+            .collect()
+    }
+
     fn search(&mut self, text: &str) {
         let view = self.view.clone();
         self.visual.update(|window, cx| {
@@ -128,6 +145,7 @@ async fn each_kind_of_control_asks_its_owner_for_a_change(cx: &mut TestAppContex
     page.click("settings-font-size-increase");
     page.click("settings-language-en");
     page.click("settings-section-board");
+    assert_eq!(page.marked_sections(), ["Board"]);
     page.click("settings-legal-moves");
     page.click("settings-coordinates-outside");
     page.click("settings-section-files");

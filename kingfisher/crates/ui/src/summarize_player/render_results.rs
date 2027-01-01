@@ -70,14 +70,9 @@ fn render_side(id: &'static str, side: &'static str, tally: Tally, cx: &App) -> 
 
 fn render_bar(tally: Tally, theme: Theme) -> Div {
     let palette = theme.palette;
-    let parts = [
-        (tally.wins, palette.success),
-        (tally.draws, palette.result_draw),
-        (tally.losses, palette.danger),
-    ];
-    let total = tally.games().max(1) as f32;
-    let parts =
-        parts.map(|(count, colour)| div().h_full().w(relative(count as f32 / total)).bg(colour));
+    let colours = [palette.success, palette.result_draw, palette.danger];
+    let parts = shares(tally).into_iter().zip(colours);
+    let parts = parts.map(|(share, colour)| div().h_full().w(relative(share)).bg(colour));
     div()
         .h(px(8.0))
         .w_full()
@@ -86,6 +81,12 @@ fn render_bar(tally: Tally, theme: Theme) -> Div {
         .rounded(px(theme.radius.full))
         .bg(palette.panel_hover)
         .children(parts)
+}
+
+/// Which part of the games was won, drawn and lost.
+fn shares(tally: Tally) -> [f32; 3] {
+    let total = tally.games().max(1) as f32;
+    [tally.wins, tally.draws, tally.losses].map(|count| count as f32 / total)
 }
 
 fn results_text(language: Language, tally: Tally) -> String {
@@ -117,4 +118,24 @@ pub(super) fn score_text(language: Language, tally: Tally) -> String {
     };
     let percent = format_number(language, score * 100.0, 0);
     tr_args!(language, "player.score", "percent" => percent)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bar_and_its_caption_show_each_result() {
+        let tally = Tally {
+            wins: 1200,
+            draws: 300,
+            losses: 900,
+        };
+        assert_eq!(shares(tally), [0.5, 0.125, 0.375]);
+        assert_eq!(
+            short_results(Language::English, tally),
+            "+1,200 =300 \u{2212}900"
+        );
+        assert_eq!(shares(Tally::default()), [0.0; 3]);
+    }
 }

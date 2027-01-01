@@ -97,11 +97,10 @@ impl Workspace {
         }
     }
 
-    /// Reads the shown profile again after the games of `database` changed.
-    pub(super) fn renew_player(&mut self, database: &Path, cx: &mut Context<Self>) {
-        let state = self.databases.player.state.as_ref();
-        if let Some(state) = state.filter(|state| state.database() == database) {
-            self.read_player(state.clone(), cx);
+    /// Reads the shown profile again after the games of its database changed.
+    pub(super) fn renew_player(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = self.databases.player.state.clone() {
+            self.read_player(state, cx);
         }
     }
 

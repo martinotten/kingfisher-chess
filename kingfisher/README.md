@@ -15,5 +15,6 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 cargo run -p kingfisher-checks                 # the rules of ARCHITECTURE.md
+../scripts/quality/kingfisher-mutants.sh       # changes no test notices; takes days
 cargo run --release -p kingfisher-desktop      # the app; KINGFISHER_DATA_DIR sets another profile
 ```

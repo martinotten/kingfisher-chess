@@ -51,6 +51,16 @@ impl<'a> Profile<'a> {
         self.draw();
     }
 
+    /// Labels of the buttons marked as chosen.
+    fn marked(&mut self) -> Vec<String> {
+        let tree: serde_json::Value = serde_json::from_str(&self.tree()).expect("json");
+        let nodes = tree["nodes"].as_object().expect("nodes").values();
+        nodes
+            .filter(|node| node["aria"]["selected"] == true)
+            .filter_map(|node| node["aria"]["label"].as_str().map(str::to_owned))
+            .collect()
+    }
+
     fn tree(&mut self) -> String {
         self.visual
             .update(|window, _| window.debug_a11y_tree_json())
@@ -173,6 +183,13 @@ async fn the_speed_is_chosen_when_there_are_several(cx: &mut TestAppContext) {
         let event = SummarizePlayerEvent::ChooseSpeed(Some(speed));
         assert_eq!(profile.events.borrow_mut().pop(), Some(event));
     }
+    // With two speeds there is a choice too, and the shown one is marked.
+    let mut two = state(games[..2].to_vec());
+    two.choose_speed(Some(Speed::Blitz));
+    let view = profile.view.clone();
+    view.update(profile.visual, |view, cx| view.set_state(Some(two), cx));
+    profile.draw();
+    assert_eq!(profile.marked(), ["Blitz"]);
     profile.click("player-speed-all");
     let event = SummarizePlayerEvent::ChooseSpeed(None);
     assert_eq!(profile.events.borrow_mut().pop(), Some(event));
