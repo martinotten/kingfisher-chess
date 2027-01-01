@@ -33,8 +33,9 @@ Which modules exist, what each one owns, and the contracts between them. The rul
 | `rate_moves` | Win chance, accuracy, centipawn loss, move quality, game phases, chart series. |
 | `count_material` | Material difference and captured pieces. |
 | `name_opening` | ECO code and opening name for a position. |
+| `compare_position` (shared) | One key that says when two positions are the same. |
+| `position_score` (shared) | A score is always meant from White's point of view. |
 | `practice_openings` | FSRS schedule of a training card (`schedule_review`). |
-| `build_repertoire` | Cards, coverage and gaps of a repertoire tree. |
 | `set_up_position` | An editable, not necessarily legal position: pieces, turn, castling incl. Chess960, en passant, clocks, FEN and precise validation. |
 
 ### `game_tree`
@@ -100,13 +101,20 @@ impl Editor {
 | `edit_game` | flow | The editor of one tab, navigation, board setup. |
 | `set_up_position` | flow | Editing a starting position for a new game or for the shown position of a game, validation and loss confirmation. |
 | `save_game` | flow | Save, save as, auto-save, detect foreign changes. |
+| `locate_game` | shared | A game in a file is found again by its content, not only by its number. |
+| `name_file` | shared | A file name is accepted only when it is safe on every supported platform. |
+| `save_image` | flow | The shown board as a picture. |
 | `browse_files` | flow | Folder tree of PGN files, create, rename, delete. |
 | `arrange_tabs` | composer | `TabContent`, order, active tab, closing. |
 | `restore_session` | composer | Tabs after a restart. |
+| `remember_window` | flow | Place and size of the window. |
 | `analyse_position` | flow | Live analysis per tab, several engines and lines. |
 | `review_game` | flow | Whole-game report. |
 | `install_engine` | flow | Engine list, detection of options, catalogue download. |
-| `create_database`, `import_games`, `find_games`, `explore_position`, `compare_players`, `export_games`, `clean_database` | flows | Game databases. |
+| `browse_databases`, `create_database`, `import_games`, `insert_game`, `find_games`, `explore_position`, `export_games`, `clean_database` | flows | Game databases. |
+| `filter_games` | shared | A typed game filter and board condition mean the same in every search. |
+| `summarize_player` | flow | Results, ratings and openings of one player. |
+| `find_fide_player` | flow | The entry of a player in the rating list of FIDE, asked for only on request. |
 | `practice_openings` | flow | Repertoire training. |
 | `import_puzzles` | flow | A puzzle list becomes a puzzle database. |
 | `solve_puzzles` | flow | Puzzle databases and sessions. |
@@ -124,7 +132,7 @@ for (`ThemeChange`, `BoardChange`, `SoundChange`, …); `ui::describe_settings` 
 at its owner and no text identifiers. The window applies a change at once and writes it through the
 ordered writer, one key per value; there is no central settings struct. Resetting a section sends the
 default of every owner in it. Search covers everything visible in a row. The key list reads the command
-tables of the views; editing keys is a later package.
+tables of the views; `ui::assign_keys` holds the changed keys.
 
 ### `review_game` in the window
 
@@ -207,9 +215,9 @@ yields `EngineError::Silent`. Dropping a session kills the process and its child
 | Crate | Modules |
 | --- | --- |
 | `engine` | `run_engine` |
-| `files` | `write_atomically` (shared), `connect_account` (received games on their way into a database), `remember_choice`, `open_game`, `save_game`, `browse_files`, `restore_session`, `practice_openings`, `play_engine` (opening books), `install_engine` |
+| `files` | `write_atomically` (shared), `connect_account` (received games on their way into a database), `remember_choice`, `open_game`, `save_game`, `save_image`, `export_games`, `browse_files`, `restore_session`, `practice_openings`, `solve_puzzles` (sessions), `play_engine` (opening books), `install_engine`, `record_panics` |
 | `duckdb` | `open_database` (shared), `store_game` (shared: a game read back equals the game written), then one module per database flow and `solve_puzzles` |
-| `network` | `allow_network` (the only HTTP client), `connect_account`, `explore_online`, `probe_tablebase`, `install_engine`, `check_update` |
+| `network` | `allow_network` (the only HTTP client), `connect_account`, `explore_online`, `probe_tablebase`, `find_fide_player`, `paste_game`, `import_puzzles`, `install_engine`, `check_update`, `forward_launch` (between two starts on this computer) |
 | `sound` | `play_sound` |
 
 ### Database format
@@ -296,6 +304,9 @@ content hash) detects foreign changes before the rename.
 | `draw_board` | shared | A position with pieces, highlights, arrows and coordinates. |
 | `enter_move` | shared | Click, drag, keyboard entry, promotion, premove. |
 | `enter_text` | shared | Text input with IME, selection, clipboard. |
+| `assign_keys` | shared | A command names its default key once; labels, menus and changed keys follow from it. |
+| `report_problem` | shared | Every failure says what happened and what to do next. |
+| `write_moves` | shared | Every list of moves writes the pieces the way the person chose. |
 | `search_opening` | shared | Opening-name field with suggestions, keyboard navigation and choice. |
 | `open_window` | composer | The window and what it shows. |
 | one view module per app flow | flow | – |
@@ -357,7 +368,8 @@ content hash) detects foreign changes before the rename.
 
 Tab bar on top; below it the board on the left with the evaluation bar and both players' names, and one
 panel on the right with the moves and, under it, the live analysis. The board takes the height that is
-left and stays square. Under 900 px width the panel moves below the board. All parts are reachable by
+left and stays square. In a narrow window the panel moves below the board when the
+board stays larger that way. All parts are reachable by
 F6 / Shift+F6, every control by Tab.
 
 ### One program for each profile
@@ -406,11 +418,15 @@ The window has three places for a flow, and each flow has exactly one of them:
 | `explore_position` | moves played in the shown position in a database, with counts and results | play a move |
 | `explore_online` | the same from master games or Lichess, with a filter and notable games | play a move; open a game; ask again |
 | `probe_tablebase` | who wins an endgame with up to seven pieces, and where each move leads | play a move; ask again |
-| `manage_databases` | databases with size and counts; create, import, export, remove, each with progress | show the games of a database |
+| `browse_databases` | databases with size and counts; create, import, export, remove, each with progress | show the games of a database |
+| `insert_game` | dialog that asks for the database a game is saved into | save; cancel |
+| `summarize_player` | results, ratings and openings of a player, beside the list of players | show the games; choose a speed |
+| `find_fide_player` | entries of the rating list with the name of that player | ask; open the page at FIDE |
 | `solve_puzzles` | filter; board, hints, solution, session result | open the puzzle's game position |
 | `browse_files` | folder tree, search, create, rename, remove | open a file |
 | `install_engine` | installed engines with options; add from file or catalogue | – |
 | `paste_game` | dialog for PGN text, a FEN or a link, with the reason if nothing can be opened | open the text; cancel |
+| `find_help` | rows on the settings page: where the data lies and where questions are answered | open the folder or the page |
 | `check_update` | a row on the settings page: the running version and a newer one, asked for only on request | open the release page |
 | `connect_account` | accounts, ratings, sign-in, download with progress | open the browser; load games into the database of the account; show them |
 
@@ -429,5 +445,10 @@ Kingfisher looks like the bird over the water. The rules behind the tokens in
   moves; every icon names itself and its key in a hint.
 - **Focus rings belong to the keyboard** (`focus_visible`), pressing answers at once
   (`active`), and controls never move because another one appears.
+- **Everything grows with the chosen text size.** Text takes its size from `theme.text`; a height or
+  width that holds text goes through `theme.grow`. Controls move below their text when there is no
+  room beside it.
+- **Failures speak the language of the window.** They name the cause and what helps, never the text
+  of a system error alone.
 - **Bars wrap, names are cut, numbers are not.** Paths are cut at their start, because they
   differ at their end.
