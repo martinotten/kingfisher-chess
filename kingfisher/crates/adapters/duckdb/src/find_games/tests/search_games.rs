@@ -368,13 +368,15 @@ fn cancellation_interrupts_a_running_condition_search() {
     let mut req = request(&db);
     req.condition = Some(BoardCondition::Exact(never));
     let cancel = Cancel::new();
-    let started = std::time::Instant::now();
     let mut cancelled = false;
+    let mut later = Vec::new();
     let outcome = DuckDbFinder::new().find_games(FindGamesJob {
         request: &req,
         cancel: &cancel,
         on_event: &mut |event| {
-            if matches!(event, FindGamesEvent::Progress(_)) && !cancelled {
+            if cancelled {
+                later.push(event);
+            } else if matches!(event, FindGamesEvent::Progress(_)) {
                 cancelled = true;
                 cancel.cancel();
             }
@@ -382,7 +384,7 @@ fn cancellation_interrupts_a_running_condition_search() {
     });
     assert!(cancelled);
     assert_eq!(outcome, Err(FindGamesError::Cancelled));
-    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert!(later.is_empty(), "work after the cancel: {later:?}");
 }
 
 fn damaged_database(path: &Path, with_games: bool) {
