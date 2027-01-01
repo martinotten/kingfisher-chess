@@ -5,7 +5,6 @@ journey or a window test uses the feature.
 
 ## Occasional use
 - FIDE profile of a player.
-- French and Spanish, once the texts no longer change.
 
 ## Decided against
 - Reading databases of En Croissant: games come in as PGN.
