@@ -92,30 +92,22 @@ impl PlayEngineView {
         ))
     }
 
-    pub(super) fn render_start_area(
-        &self,
-        problems: &[SetupError],
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let entry = self.command_entry(CommandId::StartGame, language, cx);
-        let start = Button::new("play-start-game", entry.name, ButtonKind::Primary)
+    pub(super) fn render_start_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let entry = self.command_entry(CommandId::StartGame, Language::current(cx), cx);
+        Button::new("play-start-game", entry.name, ButtonKind::Primary)
             .disabled(!entry.enabled)
             .on_click(cx.listener(|view, _, window, cx| view.start_game(window, cx)))
-            .render(cx);
-        let mut area = div()
-            .id("play-start-area")
-            .debug_selector(|| "play-start-area".to_owned())
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(px(theme.spacing.sm))
-            .w_full();
-        if self.show_start_summary && !problems.is_empty() {
-            area = area.child(start_summary(problems, language, theme));
-        }
-        area.child(start)
+            .render(cx)
+    }
+
+    /// What is missing, once the start was tried.
+    pub(super) fn render_start_summary(
+        &self,
+        problems: &[SetupError],
+        cx: &App,
+    ) -> Option<Stateful<Div>> {
+        let wanted = self.show_start_summary && !problems.is_empty();
+        wanted.then(|| start_summary(problems, Language::current(cx), Theme::current(cx)))
     }
 }
 

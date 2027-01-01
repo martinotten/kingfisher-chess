@@ -125,7 +125,15 @@ impl ConnectAccountView {
             .border_1()
             .border_color(theme.palette.border)
             .bg(theme.palette.panel)
-            .child(div().text_size(px(theme.text.md)).child(title))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(theme.spacing.sm))
+                    .child(div().min_w_0().text_size(px(theme.text.md)).child(title))
+                    .child(render_action(card.remove_action(), cx)),
+            )
             .child(muted(origin))
             .child(div().text_size(px(theme.text.sm)).child(ratings))
             .children(self.render_games(card, cx))
@@ -191,16 +199,11 @@ impl ConnectAccountView {
             card.show_action(),
             card.profile_action(),
             self.sign_action(card),
-            Some(card.remove_action()),
         ];
         let buttons: Vec<_> = actions
             .into_iter()
             .flatten()
-            .map(|action| {
-                let Action { button, event } = action;
-                let emit = cx.listener(move |view, _, _, cx| view.emit(event.clone(), cx));
-                button.on_click(emit).render(cx)
-            })
+            .map(|action| render_action(action, cx))
             .collect();
         div()
             .flex()
@@ -247,6 +250,12 @@ impl ConnectAccountView {
             event: ConnectAccountEvent::SignIn(Some(key.username)),
         })
     }
+}
+
+fn render_action(action: Action, cx: &mut Context<ConnectAccountView>) -> Stateful<Div> {
+    let Action { button, event } = action;
+    let emit = cx.listener(move |view, _, _, cx| view.emit(event.clone(), cx));
+    button.on_click(emit).render(cx)
 }
 
 impl Card<'_> {

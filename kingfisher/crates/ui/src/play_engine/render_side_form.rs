@@ -120,11 +120,7 @@ impl PlayEngineView {
                     .child(none),
             );
         }
-        let mut chips = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(theme.spacing.xs))
-            .child(field_label(theme, tr!(language, "play.setup.engine")));
+        let mut chips = div().flex().flex_wrap().gap(px(theme.spacing.xs));
         for (index, choice) in view.state.engines.iter().enumerate() {
             chips = chips.child(edit_choice(
                 cx,
@@ -139,7 +135,12 @@ impl PlayEngineView {
                 },
             ));
         }
-        chips
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing.xs))
+            .child(field_label(theme, tr!(language, "play.setup.engine")))
+            .child(chips)
     }
 
     fn side_strength(

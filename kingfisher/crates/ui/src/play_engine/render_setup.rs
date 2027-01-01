@@ -15,6 +15,9 @@ use crate::enter_text::TextInputView;
 use crate::report_problem::{Notice, render_notice};
 use crate::translate_text::{Language, tr};
 
+/// Wider rows would be hard to follow.
+const PAGE_WIDTH: f32 = 1180.0;
+
 /// One selectable button in the setup form.
 pub(super) struct Choice {
     /// Stable element id.
@@ -107,19 +110,63 @@ impl PlayEngineView {
             failure: setup.failure.as_ref(),
             engines,
         };
+        let centred = |part: Stateful<Div>| {
+            let row = div().flex().justify_center().w_full();
+            row.px(px(theme.spacing.md)).child(part)
+        };
         div()
-            .id("play-setup-scroll")
-            .debug_selector(|| "play-setup-scroll".to_owned())
+            .id("play-setup-page")
+            .flex()
+            .flex_col()
             .size_full()
-            .overflow_y_scroll()
+            .child(centred(self.render_setup_head(&state, cx)).py(px(theme.spacing.sm)))
             .child(
                 div()
-                    .flex()
-                    .justify_center()
-                    .w_full()
-                    .p(px(theme.spacing.md))
-                    .child(self.render_setup_page(&state, cx)),
+                    .id("play-setup-scroll")
+                    .debug_selector(|| "play-setup-scroll".to_owned())
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(centred(self.render_setup_page(&state, cx)).pb(px(theme.spacing.md))),
             )
+    }
+
+    /// The title and the start of the game stay in sight while the choices scroll.
+    fn render_setup_head(&self, state: &SetupState<'_>, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = Theme::current(cx);
+        let language = Language::current(cx);
+        let title = tr!(language, "play.setup.title");
+        let problem = self.action_error.as_ref();
+        let problem = problem.map(|error| play_error_problem(language, error));
+        let notice = problem.map(|problem| {
+            let notice = Notice {
+                id: "play-action-error",
+                dismiss_id: "play-action-error-dismiss",
+                problem: &problem,
+            };
+            let dismiss = cx.listener(|view: &mut Self, _, _, cx| {
+                view.action_error = None;
+                cx.notify();
+            });
+            render_notice(cx, notice, dismiss)
+        });
+        let row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(theme.spacing.sm))
+            .child(panel_header(cx, "play-setup-title", title))
+            .child(self.render_start_button(cx));
+        div()
+            .id("play-setup-head")
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing.sm))
+            .w_full()
+            .max_w(px(PAGE_WIDTH))
+            .child(row)
+            .children(self.render_start_summary(state.problems, cx))
+            .children(notice)
     }
 
     fn render_setup_page(
@@ -137,17 +184,22 @@ impl PlayEngineView {
         let narrow = self.own_layout().width < 960.0;
         let start = self.render_start_position(state, cx);
         let book = self.render_book(state, &weak, cx);
-        let right = self.render_right_column((start, book), state, cx);
-        let mut left = div()
+        let right = div()
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing.sm))
+            .flex_1()
+            .min_w(px(0.0))
+            .child(start)
+            .child(book);
+        let left = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w(px(0.0))
+            .when(narrow, |left| left.w_full())
             .child(sides)
             .child(clock);
-        if narrow {
-            left = left.w_full();
-        }
         let body = div()
             .id("play-setup-body")
             .debug_selector(|| "play-setup-body".to_owned())
@@ -167,13 +219,8 @@ impl PlayEngineView {
             .flex_col()
             .gap(px(theme.spacing.sm))
             .w_full()
-            .max_w(px(1180.0))
+            .max_w(px(PAGE_WIDTH))
             .min_w(px(0.0))
-            .child(panel_header(
-                cx,
-                "play-setup-title",
-                tr!(language, "play.setup.title"),
-            ))
             .children(install)
             .child(colours)
             .child(body)
@@ -199,41 +246,6 @@ impl PlayEngineView {
             .mb(px(theme.spacing.sm))
             .child(self.render_side_form(sides(SideSlot::First), cx))
             .child(self.render_side_form(sides(SideSlot::Second), cx))
-    }
-
-    fn render_right_column(
-        &self,
-        pieces: (Stateful<Div>, Stateful<Div>),
-        state: &SetupState<'_>,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let (start, book) = pieces;
-        let theme = Theme::current(cx);
-        let language = Language::current(cx);
-        let mut column = div()
-            .flex()
-            .flex_col()
-            .gap(px(theme.spacing.sm))
-            .flex_1()
-            .min_w(px(0.0))
-            .child(start)
-            .child(book);
-        if let Some(error) = &self.action_error {
-            let problem = play_error_problem(language, error);
-            column = column.child(render_notice(
-                cx,
-                Notice {
-                    id: "play-action-error",
-                    dismiss_id: "play-action-error-dismiss",
-                    problem: &problem,
-                },
-                cx.listener(|view, _, _, cx| {
-                    view.action_error = None;
-                    cx.notify();
-                }),
-            ));
-        }
-        column.child(self.render_start_area(state.problems, cx))
     }
 
     fn render_colours(

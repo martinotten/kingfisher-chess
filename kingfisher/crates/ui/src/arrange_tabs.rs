@@ -315,7 +315,7 @@ fn tab_colors(theme: Theme, selected: bool) -> (gpui::Rgba, gpui::Rgba, gpui::Rg
 impl TabBarView {
     fn render_buttons(&self, cx: &mut Context<Self>) -> (Stateful<Div>, Stateful<Div>) {
         let language = Language::current(cx);
-        let new_button = Button::new("tab-new", tr!(language, "tabs.new"), ButtonKind::Primary)
+        let new_button = Button::new("tab-new", tr!(language, "tabs.new"), ButtonKind::Secondary)
             .on_click(cx.listener(|view, _, _, cx| view.emit(TabEvent::NewTab, cx)))
             .render(cx);
         let reopen = Button::new(
