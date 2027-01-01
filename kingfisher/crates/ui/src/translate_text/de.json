@@ -1080,7 +1080,7 @@
   "play.result.aria": "{outcome}: {reason}",
   "play.reason.checkmate": "Matt",
   "play.reason.timeout": "Zeitüberschreitung",
-  "play.reason.resignation": "Aufgabe",
+  "play.reason.resignation": "Aufgegeben",
   "play.reason.abandonment": "Engine-Ausfall",
   "play.reason.illegal_move": "Illegaler Engine-Zug",
   "play.reason.stalemate": "Patt",

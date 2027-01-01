@@ -716,7 +716,10 @@ async fn engine_crash_keeps_partial_results_and_resume_continues() {
     assert_eq!(failed.progress.total, 3);
     assert!(failed.can_continue());
     assert!(failed.report.is_none());
-    assert!(!failed.partial.moves.is_empty());
+    assert!(
+        failed.partial.moves.is_empty(),
+        "one position says nothing about a move"
+    );
     review.resume().unwrap();
     wait_finished(&review).await;
     let done = review.snapshot();
@@ -729,6 +732,25 @@ async fn engine_crash_keeps_partial_results_and_resume_continues() {
         review.resume(),
         Err(ReviewError::NothingToContinue)
     ));
+}
+
+#[tokio::test]
+async fn partial_results_hold_only_the_moves_already_judged() {
+    let tree = parsed_tree("1. e4 e5 2. Nf3 *");
+    let engine = FakeEngine::new();
+    engine.push(Behavior::Reply(vec![line(-500, &["b8c6"])]));
+    engine.push(Behavior::Reply(vec![line(-500, &["g1f3"])]));
+    engine.push(Behavior::Fail(EngineError::Crashed {
+        stderr: Vec::new(),
+        stdout: Vec::new(),
+    }));
+    let mut review = GameReview::new(engine.launcher(), &Handle::current());
+    review.start(review_request(&tree)).unwrap();
+    wait_finished(&review).await;
+    let failed = review.snapshot();
+    assert_eq!(failed.progress.completed, 2);
+    assert_eq!(failed.partial.moves.len(), 1);
+    assert!(failed.partial.moves[0].accuracy.is_some());
 }
 
 #[tokio::test]

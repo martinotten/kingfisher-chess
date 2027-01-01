@@ -41,7 +41,12 @@ impl PartialTracker {
     pub(crate) fn snapshot(&self) -> PartialReview {
         PartialReview {
             rating: aggregate_rating(&self.moves),
-            moves: self.moves.clone(),
+            moves: self.judged().cloned().collect(),
         }
+    }
+
+    /// A move is judged once the positions before and after it are known.
+    fn judged(&self) -> impl Iterator<Item = &MoveReport> {
+        self.moves.iter().filter(|report| report.accuracy.is_some())
     }
 }
