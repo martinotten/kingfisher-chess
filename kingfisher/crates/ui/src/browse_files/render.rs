@@ -123,7 +123,7 @@ impl BrowseFilesView {
                     .id("files-search-field")
                     .debug_selector(|| "files-search-field".to_owned())
                     .flex_1()
-                    .min_w(px(160.0))
+                    .min_w(px(theme.grow(200.0)))
                     .child(self.search.clone()),
             )
             .child(new_file)
