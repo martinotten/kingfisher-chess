@@ -79,14 +79,14 @@ mod tests {
                 Language::English,
                 &TabTitle::Activity(ActivityKind::PlayEngine)
             ),
-            "Engine game"
+            "Play"
         );
         assert_eq!(
             title_label(
                 Language::German,
                 &TabTitle::Activity(ActivityKind::PlayEngine)
             ),
-            "Engine-Partie"
+            "Spielen"
         );
         assert_eq!(
             title_label(Language::German, &TabTitle::NewGame),

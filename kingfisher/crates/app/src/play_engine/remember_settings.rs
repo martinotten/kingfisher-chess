@@ -24,6 +24,9 @@ pub const START_KEY: &str = "play_engine.start";
 /// Key of the opening book choice.
 pub const BOOK_KEY: &str = "play_engine.opening_book";
 
+/// Key of whether the board turns between two people.
+pub const TURNS_BOARD_KEY: &str = "play_engine.turns_board";
+
 /// A clock value in the stored settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -156,6 +159,8 @@ pub struct PlaySettings {
     pub start: StartChoice,
     /// The opening book.
     pub book: BookSettings,
+    /// Whether the board turns to the side to move when two people play.
+    pub turns_board: bool,
 }
 
 impl Default for PlaySettings {
@@ -166,6 +171,7 @@ impl Default for PlaySettings {
             second: SideSettings::default(),
             start: StartChoice::Standard,
             book: BookSettings::Disabled,
+            turns_board: false,
         }
     }
 }
@@ -183,6 +189,8 @@ pub enum SettingName {
     StartPosition,
     /// The opening book.
     OpeningBook,
+    /// Whether the board turns.
+    TurnsBoard,
 }
 
 /// The result of loading remembered settings.
@@ -205,6 +213,7 @@ impl PlaySettings {
             SECOND_PLAYER_KEY,
             START_KEY,
             BOOK_KEY,
+            TURNS_BOARD_KEY,
         ]
         .iter()
         .any(|key| store.read(key).is_some());
@@ -219,6 +228,8 @@ impl PlaySettings {
         record(&mut replaced, SettingName::StartPosition, start_replaced);
         let (book, book_replaced) = book_choice().read(store);
         record(&mut replaced, SettingName::OpeningBook, book_replaced);
+        let (turns_board, turns_replaced) = turns_board_choice().read(store);
+        record(&mut replaced, SettingName::TurnsBoard, turns_replaced);
         SettingsLoad {
             settings: Self {
                 colours,
@@ -226,6 +237,7 @@ impl PlaySettings {
                 second,
                 start,
                 book,
+                turns_board,
             },
             replaced,
             stored,
@@ -243,6 +255,7 @@ impl PlaySettings {
         second_choice().write(store, &self.second)?;
         start_choice().write(store, &self.start)?;
         book_choice().write(store, &self.book)?;
+        turns_board_choice().write(store, &self.turns_board)?;
         Ok(())
     }
 }
@@ -271,6 +284,10 @@ fn start_choice() -> Choice<StartChoice> {
 
 fn book_choice() -> Choice<BookSettings> {
     Choice::new(BOOK_KEY, book_settings_valid)
+}
+
+fn turns_board_choice() -> Choice<bool> {
+    Choice::new(TURNS_BOARD_KEY, |_: &bool| true)
 }
 
 fn side_settings_valid(settings: &SideSettings) -> bool {

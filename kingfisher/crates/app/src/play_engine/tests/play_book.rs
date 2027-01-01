@@ -166,6 +166,7 @@ async fn prepare_start_reports_missing_book_and_panicking_reader() {
         book: None,
         colours: ColourChoice::FirstWhite,
         first_was_white: true,
+        turns_board: false,
     };
     let mut random = RandomSource::seeded(1);
     let cancel = Cancel::new();

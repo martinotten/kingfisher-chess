@@ -34,6 +34,8 @@ pub struct GameSetup {
     pub book: Option<BookSetup>,
     /// The date written into the PGN Date tag, exactly as passed in.
     pub date: String,
+    /// Whether the board turns to the side to move when two people play.
+    pub turns_board: bool,
 }
 
 impl GameSetup {

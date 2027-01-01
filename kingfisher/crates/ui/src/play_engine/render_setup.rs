@@ -4,7 +4,8 @@ use gpui::{
     App, Context, Div, Entity, Role, SharedString, Stateful, WeakEntity, div, prelude::*, px,
 };
 use kingfisher_app::play_engine::{
-    ColourChoice, EngineChoice, SetupEdit, SetupError, SetupForm, SideSlot, StartFailure,
+    ColourChoice, EngineChoice, PlayerForm, SetupEdit, SetupError, SetupForm, SideSlot,
+    StartFailure,
 };
 
 use super::PlayEngineView;
@@ -296,11 +297,39 @@ impl PlayEngineView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(theme.spacing.sm))
+                    .children(turns_board_toggle(form, weak, cx))
                     .child(toggle)
                     .child(swap),
             )
+    }
+}
+
+/// Only two people at one computer look at the board in turns.
+fn turns_board_toggle(
+    form: &SetupForm,
+    weak: &WeakEntity<PlayEngineView>,
+    cx: &mut App,
+) -> Option<Stateful<Div>> {
+    let people = [&form.first, &form.second]
+        .into_iter()
+        .all(|side| matches!(side.player, PlayerForm::Person));
+    let label = tr!(Language::current(cx), "play.setup.turns_board");
+    let weak = weak.clone();
+    people.then(|| {
+        Checkbox::new("play-turns-board", label, form.turns_board)
+            .on_toggle(move |next, _, app| set_turns_board(&weak, next, app))
+            .render(cx)
+    })
+}
+
+fn set_turns_board(weak: &WeakEntity<PlayEngineView>, next: bool, app: &mut App) {
+    if let Some(view) = weak.upgrade() {
+        view.update(app, |view, cx| {
+            view.apply_edit(SetupEdit::SetTurnsBoard(next), cx);
+        });
     }
 }
 

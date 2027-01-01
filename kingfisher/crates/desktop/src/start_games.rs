@@ -228,6 +228,7 @@ mod tests {
             },
             start: kingfisher_app::play_engine::StartChoice::Standard,
             book: kingfisher_app::play_engine::BookSettings::Disabled,
+            turns_board: false,
         };
         kingfisher_app::play_engine::SetupForm::from_settings(&settings)
             .setup("2026.12.30".into())

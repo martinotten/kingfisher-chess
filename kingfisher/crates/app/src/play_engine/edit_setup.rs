@@ -1,18 +1,15 @@
 //! Edits and conversions of the editable setup form.
 
 use super::create_start;
-use super::describe_clock::format_minutes;
 use super::describe_form::{
     BookForm, ClockForm, ClockMode, ClockPreset, PlayerForm, SetupEdit, SetupForm, SideForm,
     SideSlot, StartForm, StartKind, StrengthForm, StrengthKind,
 };
-use super::describe_setup::{ColourChoice, GameSetup, StartChoice};
+use super::describe_setup::{ColourChoice, GameSetup};
 use super::describe_snapshot::EngineChoice;
 use super::error::SetupError;
-use super::remember_settings::{
-    BookSettings, ClockSetting, PlaySettings, PlayerSetting, SideSettings, StrengthSetting,
-};
-use super::run_clock::Millis;
+use super::read_settings::{book_from_settings, side_from_settings, start_from_settings};
+use super::remember_settings::PlaySettings;
 use crate::run_engine::EngineBinary;
 
 impl Default for SetupForm {
@@ -31,6 +28,7 @@ impl SetupForm {
             start: start_from_settings(&settings.start),
             book: book_from_settings(&settings.book),
             different_clocks: settings.first.clock != settings.second.clock,
+            turns_board: settings.turns_board,
         }
     }
 
@@ -52,6 +50,7 @@ impl SetupForm {
         match edit {
             SetupEdit::SetColours(colours) => self.colours = colours,
             SetupEdit::SwapSides => self.swap_sides(),
+            SetupEdit::SetTurnsBoard(turns) => self.turns_board = turns,
             SetupEdit::SetSideName(slot, name) => self.side_mut(slot).name = name,
             SetupEdit::UsePerson(slot) => self.side_mut(slot).player = PlayerForm::Person,
             SetupEdit::UseEngine { side, binary } => self.use_engine(side, binary),
@@ -321,79 +320,5 @@ fn default_strength_value(kind: StrengthKind) -> &'static str {
         StrengthKind::TimeControl | StrengthKind::Depth => "24",
         StrengthKind::Nodes => "1000000",
         StrengthKind::MoveTime => "1",
-    }
-}
-
-fn side_from_settings(settings: &SideSettings) -> SideForm {
-    SideForm {
-        name: settings.name.clone(),
-        player: match &settings.player {
-            PlayerSetting::Human => PlayerForm::Person,
-            PlayerSetting::Engine {
-                binary,
-                options,
-                strength,
-            } => PlayerForm::Engine {
-                binary: Some(binary.clone()),
-                options: options.clone(),
-                strength: strength_form(*strength),
-            },
-        },
-        clock: clock_from_settings(settings.clock),
-    }
-}
-
-fn strength_form(strength: StrengthSetting) -> StrengthForm {
-    match strength {
-        StrengthSetting::TimeControl => StrengthForm {
-            kind: StrengthKind::TimeControl,
-            value: String::new(),
-        },
-        StrengthSetting::Depth(depth) => StrengthForm {
-            kind: StrengthKind::Depth,
-            value: depth.to_string(),
-        },
-        StrengthSetting::Nodes(nodes) => StrengthForm {
-            kind: StrengthKind::Nodes,
-            value: nodes.to_string(),
-        },
-        StrengthSetting::MoveTimeMillis(millis) => StrengthForm {
-            kind: StrengthKind::MoveTime,
-            value: super::describe_clock::format_seconds(Millis(millis)),
-        },
-    }
-}
-
-fn clock_from_settings(clock: ClockSetting) -> ClockForm {
-    match clock {
-        ClockSetting::Unlimited => ClockForm::Unlimited,
-        ClockSetting::Timed {
-            initial_millis,
-            increment_millis,
-        } => ClockForm::Timed {
-            initial_minutes: format_minutes(Millis(initial_millis)),
-            increment_seconds: super::describe_clock::format_seconds(Millis(increment_millis)),
-        },
-    }
-}
-
-fn start_from_settings(start: &StartChoice) -> StartForm {
-    match start {
-        StartChoice::Standard => StartForm::Standard,
-        StartChoice::Fen(text) => StartForm::Fen(text.clone()),
-        StartChoice::Chess960(number) => {
-            StartForm::Fen(create_start::chess960_fen(*number).unwrap_or_default())
-        }
-        StartChoice::OpeningBook => StartForm::OpeningBook,
-    }
-}
-
-fn book_from_settings(book: &BookSettings) -> BookForm {
-    match book {
-        BookSettings::Disabled => BookForm::Disabled,
-        BookSettings::Enabled { path, max_plies } => BookForm::Enabled {
-            path: path.to_string_lossy().into_owned(),
-            max_plies: max_plies.to_string(),
-        },
     }
 }

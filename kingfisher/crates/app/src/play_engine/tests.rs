@@ -162,6 +162,7 @@ fn game_setup(first: SideSetup, second: SideSetup) -> GameSetup {
         start: StartChoice::Standard,
         book: None,
         date: "2026.12.30".into(),
+        turns_board: false,
     }
 }
 

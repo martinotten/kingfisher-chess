@@ -55,6 +55,7 @@ fn setup_form_round_trips_settings_and_applies_every_edit() {
             path: PathBuf::from("lines.bin"),
             max_plies: 12,
         },
+        turns_board: false,
     };
     let mut form = SetupForm::from_settings(&settings);
     assert_eq!(form.first.name, "Stockfish");
@@ -1079,4 +1080,32 @@ fn opening_edit_sets_fen_start_and_handles_lossy_setup() {
     };
     form.apply(SetupEdit::UseOpening(lossy));
     assert!(matches!(form.start, StartForm::Fen(_)));
+}
+
+#[tokio::test]
+async fn the_board_turns_to_the_side_to_move_only_between_two_people() {
+    let engine = FakeEngine::new();
+    let clock = || timed(60_000, 0);
+    let people = (human_side("A", clock()), human_side("B", clock()));
+    let robot = engine_side("E", Strength::Depth(5), clock());
+    for ((first, second), turns_board, after_one_move) in [
+        (people.clone(), true, Color::Black),
+        (people.clone(), false, Color::White),
+        ((people.0, robot), true, Color::White),
+    ] {
+        engine.push_search(FakeSearch::WaitCancel(Ok(search_end(None))));
+        let setup = GameSetup {
+            turns_board,
+            ..game_setup(first, second)
+        };
+        let deps = engine_deps(&engine, Arc::new(FakeBooks::default()), 7);
+        let mut game = TestGame::start(setup, deps, Timestamp(0)).await.unwrap();
+        assert_eq!(game.snapshot(Timestamp(0), false).bottom, Color::White);
+        play(&mut game, "e2e4", Timestamp(100));
+        let shown = |flipped| game.snapshot(Timestamp(100), flipped).bottom;
+        assert_eq!(shown(false), after_one_move);
+        assert_eq!(shown(true), !after_one_move, "turned by hand");
+        assert_eq!(game.rematch_setup(String::new()).turns_board, turns_board);
+        game.close().await;
+    }
 }

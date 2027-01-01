@@ -47,6 +47,7 @@ mod play_draw;
 mod play_game;
 mod play_move;
 mod port;
+mod read_settings;
 mod remember_settings;
 mod resolve_setup;
 mod run_clock;
@@ -90,7 +91,7 @@ pub use port::OpeningBookFiles;
 pub use remember_settings::{
     BOOK_KEY, BookSettings, COLOURS_KEY, ClockSetting, FIRST_PLAYER_KEY, PlaySettings,
     PlayerSetting, SECOND_PLAYER_KEY, START_KEY, SettingName, SettingsLoad, SideSettings,
-    StrengthSetting,
+    StrengthSetting, TURNS_BOARD_KEY,
 };
 pub use run_clock::{ChessClock, ClockError, ClockTimes, Millis, Period, TimeControl, Timestamp};
 pub use run_tab::PlayTab;

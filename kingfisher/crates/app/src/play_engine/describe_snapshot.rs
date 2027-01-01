@@ -227,7 +227,7 @@ impl PlayGame {
             next_clock_change,
             premove: self.core.premove(),
             premove_allowed: premove_allowed(&state, &self.core.setup, self.core.position.turn()),
-            bottom: bottom_color(&self.core.setup, flipped),
+            bottom: bottom_color(&self.core.setup, self.core.position.turn(), flipped),
             can_take_back: self.core.can_take_back(),
             resign_side: self.resign_side(),
             claimable_draw: self.core.claimable_draw(),
@@ -264,6 +264,7 @@ impl PlayGame {
             start: setup.start.clone(),
             book: setup.book.clone(),
             date,
+            turns_board: setup.turns_board,
         }
     }
 
@@ -371,11 +372,13 @@ fn resign_side(state: &GameState, setup: &super::resolve_setup::ResolvedSetup) -
     }
 }
 
-fn bottom_color(setup: &super::resolve_setup::ResolvedSetup, flipped: bool) -> Color {
+fn bottom_color(setup: &super::resolve_setup::ResolvedSetup, turn: Color, flipped: bool) -> Color {
     let white_engine = matches!(setup.white.player, SidePlayer::Engine(_));
     let black_engine = matches!(setup.black.player, SidePlayer::Engine(_));
     let base = if white_engine && !black_engine {
         Color::Black
+    } else if setup.turns_board && !white_engine && !black_engine {
+        turn
     } else {
         Color::White
     };

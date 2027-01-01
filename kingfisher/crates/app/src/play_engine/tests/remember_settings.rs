@@ -50,6 +50,7 @@ fn settings_round_trip_uses_one_key_per_meaning() {
             path: PathBuf::from("book.bin"),
             max_plies: 12,
         },
+        turns_board: true,
     };
     let store = MemoryStore::new();
     settings.save(&store).unwrap();
@@ -59,6 +60,7 @@ fn settings_round_trip_uses_one_key_per_meaning() {
         SECOND_PLAYER_KEY,
         START_KEY,
         BOOK_KEY,
+        TURNS_BOARD_KEY,
     ] {
         assert!(store.read(key).is_some(), "{key}");
     }

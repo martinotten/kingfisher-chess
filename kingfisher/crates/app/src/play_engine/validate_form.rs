@@ -132,6 +132,7 @@ fn parse_form(form: &SetupForm, engines: Option<&[EngineChoice]>) -> ParsedForm 
         start: start.clone(),
         book,
         date: PLACEHOLDER_DATE.into(),
+        turns_board: form.turns_board,
     };
     let settings = PlaySettings {
         colours: form.colours,
@@ -139,6 +140,7 @@ fn parse_form(form: &SetupForm, engines: Option<&[EngineChoice]>) -> ParsedForm 
         second: second_settings,
         start,
         book: book_settings,
+        turns_board: form.turns_board,
     };
     ParsedForm {
         setup,

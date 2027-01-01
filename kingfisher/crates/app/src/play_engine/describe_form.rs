@@ -207,6 +207,8 @@ pub struct SetupForm {
     pub book: BookForm,
     /// Whether the two sides have different clocks.
     pub different_clocks: bool,
+    /// Whether the board turns to the side to move between two people.
+    pub turns_board: bool,
 }
 
 /// One change of a setup form field.
@@ -216,6 +218,8 @@ pub enum SetupEdit {
     SetColours(ColourChoice),
     /// Swap the two sides or their colours.
     SwapSides,
+    /// Choose whether the board turns to the side to move.
+    SetTurnsBoard(bool),
     /// Change a side's name.
     SetSideName(SideSlot, String),
     /// Make a side a person.

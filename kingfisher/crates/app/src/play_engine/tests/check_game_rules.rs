@@ -648,6 +648,7 @@ async fn invalid_core_setup_and_prefix_moves_are_reported() {
         book: None,
         colours: ColourChoice::FirstWhite,
         first_was_white: true,
+        turns_board: false,
     };
     assert!(matches!(
         GameCore::new(
@@ -677,6 +678,7 @@ async fn invalid_core_setup_and_prefix_moves_are_reported() {
         book: None,
         colours: ColourChoice::FirstWhite,
         first_was_white: true,
+        turns_board: false,
     };
     let content = StartContent {
         start: create_start::build_start(&StartChoice::Standard)

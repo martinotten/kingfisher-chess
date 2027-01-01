@@ -1261,3 +1261,17 @@ async fn opening_keys_are_ignored_while_another_field_has_focus(cx: &mut TestApp
     }
     assert_eq!(setup_form(&fixture).start, StartForm::Standard);
 }
+
+#[gpui::test]
+async fn two_people_can_let_the_board_turn(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, Some(default_setup()), OpenOptions::default());
+    click(visual, "play-second-person");
+    click(visual, "play-turns-board");
+    assert!(setup_form(&fixture).turns_board);
+    click(visual, "play-second-engine");
+    draw(visual);
+    assert!(visual.debug_bounds("play-turns-board").is_none());
+    click(visual, "play-second-person");
+    click(visual, "play-turns-board");
+    assert!(!setup_form(&fixture).turns_board);
+}
