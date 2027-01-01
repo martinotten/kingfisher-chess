@@ -429,7 +429,7 @@
   "find.position.exact": "Genaue Stellung",
   "find.position.contained": "Enthaltene Stellung",
   "find.column.average_elo": "Durchschnitts-Elo",
-  "manage.row.loading": "Wird gelesen…",
+  "manage.row.loading": "{title}: wird gelesen…",
   "page.board": "Brett",
   "page.files": "Dateien",
   "page.engines": "Engines",

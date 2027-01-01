@@ -544,6 +544,37 @@ async fn a_new_database_is_named_at_once_and_its_form_follows_the_language(
 }
 
 #[gpui::test]
+async fn a_database_being_read_says_so_until_its_numbers_arrive(cx: &mut TestAppContext) {
+    let mut state = ready_state();
+    let mut catalog = ManageDatabasesState::new(PathBuf::from("/tmp/db"));
+    let generation = catalog.begin_list();
+    assert!(catalog.finish_list(generation, Ok(vec![file("/tmp/db/club.duckdb")])));
+    state.catalog = catalog;
+    let (fixture, visual) = open(cx, state);
+    visual.simulate_accessibility_activation();
+    draw(visual);
+    let tree = |visual: &mut VisualTestContext| {
+        let tree = visual.update(|window, _| window.debug_a11y_tree_json());
+        tree.expect("accessibility")
+    };
+    assert!(tree(visual).contains("club: reading…"));
+    for result in [
+        Err(ManageDatabasesError::NotFound(PathBuf::from("/tmp/db"))),
+        Ok(info("Club", 10)),
+    ] {
+        let mut state = fixture.state.borrow().clone();
+        let generation = state.catalog.begin_list();
+        let files = vec![file("/tmp/db/club.duckdb")];
+        assert!(state.catalog.finish_list(generation, Ok(files)));
+        let inspection = state.catalog.next_inspection().expect("inspection");
+        state.catalog.finish_inspection(&inspection, result);
+        *fixture.state.borrow_mut() = state;
+        refresh(&fixture, visual);
+        assert!(!tree(visual).contains("reading…"));
+    }
+}
+
+#[gpui::test]
 async fn import_progress_cancel_damage_summary_and_error_render(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, ready_state());
     let request = kingfisher_app::import_games::ImportRequest {

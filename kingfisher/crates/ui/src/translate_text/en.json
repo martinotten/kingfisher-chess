@@ -429,7 +429,7 @@
   "find.position.exact": "Exact position",
   "find.position.contained": "Contained position",
   "find.column.average_elo": "Average Elo",
-  "manage.row.loading": "Reading…",
+  "manage.row.loading": "{title}: reading…",
   "page.board": "Board",
   "page.files": "Files",
   "page.engines": "Engines",

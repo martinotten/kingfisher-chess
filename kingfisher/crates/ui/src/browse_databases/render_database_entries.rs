@@ -88,11 +88,7 @@ impl ManageDatabasesView {
             .selected()
             .is_some_and(|selected| selected == entry.path.as_path());
         let cells = entry_cells(language, &entry);
-        let aria = tr_args!(
-            language, "manage.row.aria",
-            "title" => cells.title.clone(), "games" => cells.games.clone(),
-            "players" => cells.players.clone(), "size" => cells.size
-        );
+        let aria = spoken_row(language, &entry, &cells);
         let path = entry.path.clone();
         let path_for_open = path.clone();
         let usable = entry.is_usable();
@@ -205,6 +201,23 @@ fn header_row(language: Language, theme: Theme) -> gpui::Stateful<gpui::Div> {
     row
 }
 
+fn spoken_row(language: Language, entry: &DatabaseEntry, cells: &EntryCells) -> String {
+    if is_reading(entry) {
+        let title = cells.title.clone();
+        return tr_args!(language, "manage.row.loading", "title" => title);
+    }
+    tr_args!(
+        language, "manage.row.aria",
+        "title" => cells.title.clone(), "games" => cells.games.clone(),
+        "players" => cells.players.clone(), "size" => cells.size.clone()
+    )
+}
+
+/// What the file holds is not known yet.
+fn is_reading(entry: &DatabaseEntry) -> bool {
+    entry.info.is_none() && entry.problem.is_none()
+}
+
 fn entry_cells(language: Language, entry: &DatabaseEntry) -> EntryCells {
     let title = entry.title();
     // The folder is shown once above the list.
@@ -233,11 +246,7 @@ fn entry_cells(language: Language, entry: &DatabaseEntry) -> EntryCells {
             title,
             detail,
             size,
-            games: if entry.problem.is_some() {
-                "—".into()
-            } else {
-                tr!(language, "manage.row.loading").to_owned()
-            },
+            games: if is_reading(entry) { "…" } else { "—" }.to_owned(),
             players: String::new(),
             dates: String::new(),
         },
