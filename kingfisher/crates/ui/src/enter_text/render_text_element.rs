@@ -211,7 +211,7 @@ impl Element for TextInputElement {
         let is_multiline = input.editor.is_multiline();
         let is_placeholder = input.editor.text().is_empty();
         let display_text = if is_placeholder {
-            input.placeholder.clone()
+            input.placeholder.text(cx)
         } else {
             SharedString::from(input.editor.text())
         };

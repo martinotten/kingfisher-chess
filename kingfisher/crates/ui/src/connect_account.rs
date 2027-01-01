@@ -17,7 +17,7 @@ use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable};
 use kingfisher_app::connect_account::{AccountKey, AccountsState};
 
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::words;
 
 /// What the user decided.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,12 +58,11 @@ impl ConnectAccountView {
         handler: impl Fn(ConnectAccountEvent, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        let language = Language::current(cx);
         let changed = cx.weak_entity();
         let entered = cx.weak_entity();
-        let label = tr!(language, "accounts.name.label");
+        let label = words!("accounts.name.label");
         let name = cx.new(|cx| {
-            TextInputView::new(cx, tr!(language, "accounts.name.placeholder"), label, false)
+            TextInputView::new(cx, words!("accounts.name.placeholder"), label, false)
                 .on_change(move |_, cx| {
                     let _gone = changed.update(cx, |_, cx| cx.notify());
                 })

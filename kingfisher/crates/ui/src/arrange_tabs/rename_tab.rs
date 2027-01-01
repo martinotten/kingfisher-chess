@@ -9,7 +9,7 @@ use gpui::{
 
 use crate::apply_theme::{Button, ButtonKind, Dialog, Theme};
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, tr, words};
 
 /// Longest name; a tab shows only its beginning anyway.
 const NAME_LENGTH: usize = 80;
@@ -39,12 +39,11 @@ impl RenameTabView {
         handler: impl Fn(RenameEvent, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        let language = Language::current(cx);
         let handler: EventHandler = Rc::new(handler);
         let submit = Rc::clone(&handler);
         let input = cx.new(|cx| {
-            let label = tr!(language, "tabs.rename.name");
-            let mut input = TextInputView::new(cx, label, label, false)
+            let label = words!("tabs.rename.name");
+            let mut input = TextInputView::new(cx, label.clone(), label, false)
                 .with_max_length(NAME_LENGTH)
                 .on_submit(move |name, _, app| submit(RenameEvent::Rename(name), app));
             input.set_text(name, cx);
@@ -53,7 +52,7 @@ impl RenameTabView {
         });
         let (view, close) = (cx.weak_entity(), Rc::clone(&handler));
         let dialog = cx.new(|cx| {
-            Dialog::new(cx, "rename-tab", tr!(language, "tabs.rename.title"))
+            Dialog::new(cx, "rename-tab", words!("tabs.rename.title"))
                 .content(move |_, app| {
                     let body = view.update(app, |view, cx| view.render_body(cx));
                     body.unwrap_or_else(|_| div().into_any_element())

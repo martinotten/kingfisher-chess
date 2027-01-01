@@ -7,7 +7,7 @@ use kingfisher_app::set_up_position::{AppliedSetup, SetupAction, SetupEffects, S
 
 use super::SetupPositionView;
 use crate::search_opening::{OpeningSearchLabels, OpeningSearchView};
-use crate::translate_text::{Language, tr};
+use crate::translate_text::words;
 
 /// What the setup view reports back to the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,15 +36,12 @@ pub struct SetupAccess {
     update: SetupUpdater,
 }
 
-pub(super) fn build_opening(
-    cx: &mut Context<SetupPositionView>,
-    language: Language,
-) -> Entity<OpeningSearchView> {
+pub(super) fn build_opening(cx: &mut Context<SetupPositionView>) -> Entity<OpeningSearchView> {
     let weak = cx.weak_entity();
     cx.new(|cx| {
         let labels = OpeningSearchLabels::new(
-            tr!(language, "play.setup.start.opening_placeholder"),
-            tr!(language, "play.setup.start.opening_label"),
+            words!("play.setup.start.opening_placeholder"),
+            words!("play.setup.start.opening_label"),
             "setup",
         );
         OpeningSearchView::new(cx, labels, move |suggestion, app| {

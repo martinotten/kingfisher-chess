@@ -1,7 +1,7 @@
 //! Translations for every visible text.
 //!
 //! Keys are stable ids. The catalogues of all languages live in JSON files embedded at
-//! compile time. Views call the [`tr!`], [`tr_args!`] and [`tr_plural!`] macros so
+//! compile time. Views call the [`tr!`], [`tr_args!`], [`tr_plural!`] and [`words!`] macros so
 //! the key scanner test can prove that every used key exists in every language and
 //! that no catalogue entry is unused.
 
@@ -11,6 +11,7 @@ mod render_date;
 mod render_number;
 mod render_plural;
 mod render_shortcut;
+mod render_words;
 
 pub use choose_language::{LANGUAGE_KEY, LanguageSetting};
 pub use render_date::{DateError, DateParts, format_date};
@@ -20,6 +21,7 @@ pub use render_number::{
 };
 pub use render_plural::translate_plural;
 pub use render_shortcut::{shift_name, shortcut_modifier, shortcut_text};
+pub use render_words::Words;
 
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
@@ -140,6 +142,15 @@ macro_rules! tr {
     };
 }
 
+/// The translation of a key as [`Words`] that a view can keep.
+macro_rules! words {
+    ($key:literal) => {
+        $crate::translate_text::Words::new(|language| {
+            $crate::translate_text::translate(language, $key)
+        })
+    };
+}
+
 /// Translates a key with placeholder pairs, for example `"square" => square`.
 macro_rules! tr_args {
     ($language:expr, $key:literal $(, $name:literal => $value:expr)* $(,)?) => {{
@@ -164,6 +175,7 @@ macro_rules! tr_plural {
 pub(crate) use tr;
 pub(crate) use tr_args;
 pub(crate) use tr_plural;
+pub(crate) use words;
 
 #[cfg(test)]
 mod tests;

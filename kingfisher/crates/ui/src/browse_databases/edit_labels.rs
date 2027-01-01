@@ -11,7 +11,7 @@ use kingfisher_app::browse_databases::{
 use super::{ManageDatabasesEvent, ManageDatabasesView};
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr, tr_args};
+use crate::translate_text::{Language, Words, tr, tr_args, words};
 
 /// The text fields of the form.
 pub(super) struct RenameFields {
@@ -26,7 +26,6 @@ type Label = fn(&mut DatabaseLabels) -> &mut String;
 impl RenameFields {
     pub(super) fn new(
         view: &WeakEntity<ManageDatabasesView>,
-        language: Language,
         cx: &mut Context<ManageDatabasesView>,
     ) -> Self {
         let mut field = |placeholder, label, value| {
@@ -34,18 +33,18 @@ impl RenameFields {
         };
         Self {
             title: field(
-                tr!(language, "manage.create.title_placeholder"),
-                tr!(language, "manage.create.title"),
+                words!("manage.create.title_placeholder"),
+                words!("manage.create.title"),
                 |labels| &mut labels.title,
             ),
             name: field(
-                tr!(language, "manage.rename.placeholder"),
-                tr!(language, "manage.rename.label"),
+                words!("manage.rename.placeholder"),
+                words!("manage.rename.label"),
                 |labels| &mut labels.name,
             ),
             description: field(
-                tr!(language, "manage.create.description_placeholder"),
-                tr!(language, "manage.create.description"),
+                words!("manage.create.description_placeholder"),
+                words!("manage.create.description"),
                 |labels| &mut labels.description,
             ),
         }
@@ -85,7 +84,7 @@ fn show_text(field: &Entity<TextInputView>, text: &str, cx: &mut App) {
 
 fn label_field(
     view: &WeakEntity<ManageDatabasesView>,
-    [placeholder, label]: [&'static str; 2],
+    [placeholder, label]: [Words; 2],
     value: Label,
     cx: &mut Context<TextInputView>,
 ) -> TextInputView {

@@ -12,7 +12,7 @@ use gpui::{
 
 use crate::apply_theme::{Theme, move_focus_inside};
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::words;
 
 /// Height of one chooser row in pixels.
 pub(super) const ROW_HEIGHT: f32 = 32.0;
@@ -75,9 +75,8 @@ impl GameChooserView {
     pub fn new(rows: Vec<ChooserRow>, cx: &mut Context<Self>) -> Self {
         let visible: Vec<usize> = (0..rows.len()).collect();
         let list_state = ListState::new(visible.len(), ListAlignment::Top, px(ROW_HEIGHT));
-        let language = Language::current(cx);
-        let placeholder = tr!(language, "choose.filter.placeholder");
-        let filter_label = tr!(language, "choose.filter.label");
+        let placeholder = words!("choose.filter.placeholder");
+        let filter_label = words!("choose.filter.label");
         let weak = cx.weak_entity();
         let submit_weak = weak.clone();
         let filter = cx.new(move |cx| {
@@ -314,7 +313,7 @@ mod tests {
     ) {
         cx.update(|cx| {
             apply_theme(cx, ThemeSettings::default(), false);
-            Language::English.apply(cx);
+            crate::translate_text::Language::English.apply(cx);
         });
         let events = Arc::new(Mutex::new(Vec::<ChooserEvent>::new()));
         let handler_events = Arc::clone(&events);

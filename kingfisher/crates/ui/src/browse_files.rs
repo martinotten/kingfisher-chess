@@ -25,7 +25,7 @@ use kingfisher_app::browse_files::{EntryPath, FileBrowser, FileEntry, FileKind};
 use crate::apply_theme::Theme;
 use crate::enter_text::TextInputView;
 use crate::report_problem::Problem;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, tr, words};
 
 /// Height of one virtualised file row in pixels.
 pub(crate) const ROW_HEIGHT: f32 = 32.0;
@@ -69,9 +69,8 @@ pub struct BrowseFilesView {
 impl BrowseFilesView {
     /// Creates an empty Files page.
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let language = Language::current(cx);
-        let search_placeholder = tr!(language, "files.search.placeholder");
-        let search_label = tr!(language, "files.search.label");
+        let search_placeholder = words!("files.search.placeholder");
+        let search_label = words!("files.search.label");
         let weak = cx.weak_entity();
         let search = cx.new(move |cx| {
             let change_weak = weak.clone();
@@ -84,8 +83,8 @@ impl BrowseFilesView {
                 drop(submit_weak.update(cx, |view, cx| view.open_selected(cx)));
             })
         });
-        let dialog_placeholder = tr!(language, "files.dialog.name_placeholder");
-        let dialog_label = tr!(language, "files.dialog.name_label");
+        let dialog_placeholder = words!("files.dialog.name_placeholder");
+        let dialog_label = words!("files.dialog.name_label");
         let dialog_weak = cx.weak_entity();
         let dialog_input = cx.new(move |cx| {
             let submit_weak = dialog_weak;
@@ -290,15 +289,14 @@ impl BrowseFilesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let language = Language::current(cx);
         let placeholder = match &dialog {
-            FilesDialog::CreateFile => tr!(language, "files.dialog.file_placeholder"),
-            FilesDialog::CreateFolder => tr!(language, "files.dialog.folder_placeholder"),
+            FilesDialog::CreateFile => words!("files.dialog.file_placeholder"),
+            FilesDialog::CreateFolder => words!("files.dialog.folder_placeholder"),
             FilesDialog::Rename { folder: true, .. } => {
-                tr!(language, "files.dialog.folder_placeholder")
+                words!("files.dialog.folder_placeholder")
             }
-            FilesDialog::Rename { .. } => tr!(language, "files.dialog.file_placeholder"),
-            FilesDialog::Remove { .. } => tr!(language, "files.dialog.name_placeholder"),
+            FilesDialog::Rename { .. } => words!("files.dialog.file_placeholder"),
+            FilesDialog::Remove { .. } => words!("files.dialog.name_placeholder"),
         };
         self.dialog_kind = FileKind::Game;
         let initial = match &dialog {

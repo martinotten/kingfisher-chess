@@ -7,7 +7,7 @@ use kingfisher_app::play_engine::{
 
 use super::PlayEngineView;
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Words, words};
 
 /// Identifies one text field of the setup form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,10 +101,9 @@ impl SetupInputs {
     }
 }
 
-#[derive(Clone, Copy)]
 struct InputText {
-    placeholder: &'static str,
-    label: &'static str,
+    placeholder: Words,
+    label: Words,
 }
 
 /// Builds all setup text inputs and wires their change handlers.
@@ -112,17 +111,16 @@ pub(super) fn build_inputs(
     cx: &mut Context<PlayEngineView>,
     weak: &WeakEntity<PlayEngineView>,
 ) -> SetupInputs {
-    let language = Language::current(cx);
     SetupInputs {
-        first: build_side(cx, weak, language, SideSlot::First),
-        second: build_side(cx, weak, language, SideSlot::Second),
+        first: build_side(cx, weak, SideSlot::First),
+        second: build_side(cx, weak, SideSlot::Second),
         fen: make_input(
             cx,
             weak,
             FieldInput::Fen,
             InputText {
-                placeholder: tr!(language, "play.setup.start.fen_placeholder"),
-                label: tr!(language, "play.setup.start.fen_label"),
+                placeholder: words!("play.setup.start.fen_placeholder"),
+                label: words!("play.setup.start.fen_label"),
             },
         ),
         book_path: make_input(
@@ -130,8 +128,8 @@ pub(super) fn build_inputs(
             weak,
             FieldInput::BookPath,
             InputText {
-                placeholder: tr!(language, "play.setup.book.path_placeholder"),
-                label: tr!(language, "play.setup.book.path_label"),
+                placeholder: words!("play.setup.book.path_placeholder"),
+                label: words!("play.setup.book.path_label"),
             },
         ),
         book_max_plies: make_input(
@@ -139,8 +137,8 @@ pub(super) fn build_inputs(
             weak,
             FieldInput::BookMaxPlies,
             InputText {
-                placeholder: tr!(language, "play.setup.book.max_plies_placeholder"),
-                label: tr!(language, "play.setup.book.max_plies_label"),
+                placeholder: words!("play.setup.book.max_plies_placeholder"),
+                label: words!("play.setup.book.max_plies_label"),
             },
         ),
     }
@@ -149,39 +147,31 @@ pub(super) fn build_inputs(
 fn build_side(
     cx: &mut Context<PlayEngineView>,
     weak: &WeakEntity<PlayEngineView>,
-    language: Language,
     slot: SideSlot,
 ) -> SideInputs {
     SideInputs {
-        name: name_input(cx, weak, language, slot),
-        strength: strength_input(cx, weak, language, slot),
-        clock_initial: clock_initial_input(cx, weak, language, slot),
-        clock_increment: clock_increment_input(cx, weak, language, slot),
+        name: name_input(cx, weak, slot),
+        strength: strength_input(cx, weak, slot),
+        clock_initial: clock_initial_input(cx, weak, slot),
+        clock_increment: clock_increment_input(cx, weak, slot),
     }
 }
 
 fn name_input(
     cx: &mut Context<PlayEngineView>,
     weak: &WeakEntity<PlayEngineView>,
-    language: Language,
     slot: SideSlot,
 ) -> Entity<TextInputView> {
     let (field, label) = match slot {
-        SideSlot::First => (
-            FieldInput::FirstName,
-            tr!(language, "play.setup.first_name"),
-        ),
-        SideSlot::Second => (
-            FieldInput::SecondName,
-            tr!(language, "play.setup.second_name"),
-        ),
+        SideSlot::First => (FieldInput::FirstName, words!("play.setup.first_name")),
+        SideSlot::Second => (FieldInput::SecondName, words!("play.setup.second_name")),
     };
     make_input(
         cx,
         weak,
         field,
         InputText {
-            placeholder: tr!(language, "play.setup.name.placeholder"),
+            placeholder: words!("play.setup.name.placeholder"),
             label,
         },
     )
@@ -190,17 +180,16 @@ fn name_input(
 fn strength_input(
     cx: &mut Context<PlayEngineView>,
     weak: &WeakEntity<PlayEngineView>,
-    language: Language,
     slot: SideSlot,
 ) -> Entity<TextInputView> {
     let (field, label) = match slot {
         SideSlot::First => (
             FieldInput::FirstStrength,
-            tr!(language, "play.setup.first_strength"),
+            words!("play.setup.first_strength"),
         ),
         SideSlot::Second => (
             FieldInput::SecondStrength,
-            tr!(language, "play.setup.second_strength"),
+            words!("play.setup.second_strength"),
         ),
     };
     make_input(
@@ -208,7 +197,7 @@ fn strength_input(
         weak,
         field,
         InputText {
-            placeholder: tr!(language, "play.setup.strength.value_placeholder"),
+            placeholder: words!("play.setup.strength.value_placeholder"),
             label,
         },
     )
@@ -217,17 +206,16 @@ fn strength_input(
 fn clock_initial_input(
     cx: &mut Context<PlayEngineView>,
     weak: &WeakEntity<PlayEngineView>,
-    language: Language,
     slot: SideSlot,
 ) -> Entity<TextInputView> {
     let (field, label) = match slot {
         SideSlot::First => (
             FieldInput::FirstClockInitial,
-            tr!(language, "play.setup.first_clock_minutes"),
+            words!("play.setup.first_clock_minutes"),
         ),
         SideSlot::Second => (
             FieldInput::SecondClockInitial,
-            tr!(language, "play.setup.second_clock_minutes"),
+            words!("play.setup.second_clock_minutes"),
         ),
     };
     make_input(
@@ -235,7 +223,7 @@ fn clock_initial_input(
         weak,
         field,
         InputText {
-            placeholder: tr!(language, "play.setup.clock.minutes_placeholder"),
+            placeholder: words!("play.setup.clock.minutes_placeholder"),
             label,
         },
     )
@@ -244,17 +232,16 @@ fn clock_initial_input(
 fn clock_increment_input(
     cx: &mut Context<PlayEngineView>,
     weak: &WeakEntity<PlayEngineView>,
-    language: Language,
     slot: SideSlot,
 ) -> Entity<TextInputView> {
     let (field, label) = match slot {
         SideSlot::First => (
             FieldInput::FirstClockIncrement,
-            tr!(language, "play.setup.first_clock_increment_seconds"),
+            words!("play.setup.first_clock_increment_seconds"),
         ),
         SideSlot::Second => (
             FieldInput::SecondClockIncrement,
-            tr!(language, "play.setup.second_clock_increment_seconds"),
+            words!("play.setup.second_clock_increment_seconds"),
         ),
     };
     make_input(
@@ -262,7 +249,7 @@ fn clock_increment_input(
         weak,
         field,
         InputText {
-            placeholder: tr!(language, "play.setup.clock.seconds_placeholder"),
+            placeholder: words!("play.setup.clock.seconds_placeholder"),
             label,
         },
     )

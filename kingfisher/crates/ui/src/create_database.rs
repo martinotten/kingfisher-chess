@@ -20,7 +20,7 @@ use self::render_parts::{create_error, field_box, file_field};
 
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, tr, words};
 
 /// Events the create-database form reports to its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,12 +64,11 @@ impl CreateDatabaseView {
     /// Creates the empty form.
     pub fn new(cx: &mut Context<Self>) -> Self {
         let weak = cx.weak_entity();
-        let language = Language::current(cx);
         let state = CreateDatabaseState::default();
         Self {
-            path: make_input(cx, weak.clone(), Field::Path, language),
-            title: make_input(cx, weak.clone(), Field::Title, language),
-            description: make_input(cx, weak, Field::Description, language),
+            path: make_input(cx, weak.clone(), Field::Path),
+            title: make_input(cx, weak.clone(), Field::Title),
+            description: make_input(cx, weak, Field::Description),
             folder: PathBuf::new(),
             file_edited: false,
             last_request: state.request().clone(),
@@ -159,6 +158,11 @@ impl CreateDatabaseView {
         self.emit_edited(cx);
     }
 
+    /// Moves the keyboard to the first field.
+    pub fn focus_title(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.title.update(cx, |input, cx| input.focus(window, cx));
+    }
+
     fn emit(&self, event: CreateDatabaseEvent, cx: &mut App) {
         if let Some(handler) = &self.handler {
             handler(event, cx);
@@ -192,8 +196,9 @@ impl CreateDatabaseView {
         div()
             .flex()
             .flex_col()
-            .gap(px(theme.spacing.sm))
-            .w_full()
+            .gap(px(theme.spacing.md))
+            .w(px(420.0))
+            .max_w_full()
             .min_w_0()
             .child(field_box(
                 theme,
@@ -279,20 +284,19 @@ fn make_input(
     cx: &mut Context<CreateDatabaseView>,
     weak: WeakEntity<CreateDatabaseView>,
     field: Field,
-    language: Language,
 ) -> Entity<TextInputView> {
     let (placeholder, label) = match field {
         Field::Path => (
-            tr!(language, "manage.create.path_placeholder"),
-            tr!(language, "manage.create.path"),
+            words!("manage.create.path_placeholder"),
+            words!("manage.create.path"),
         ),
         Field::Title => (
-            tr!(language, "manage.create.title_placeholder"),
-            tr!(language, "manage.create.title"),
+            words!("manage.create.title_placeholder"),
+            words!("manage.create.title"),
         ),
         Field::Description => (
-            tr!(language, "manage.create.description_placeholder"),
-            tr!(language, "manage.create.description"),
+            words!("manage.create.description_placeholder"),
+            words!("manage.create.description"),
         ),
     };
     cx.new(move |cx| {

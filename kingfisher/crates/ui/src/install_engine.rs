@@ -25,7 +25,7 @@ use gpui::{
 use kingfisher_app::run_engine::{EngineId, OptionValue};
 
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, tr, words};
 
 type EventHandler = Rc<dyn Fn(InstallEngineEvent, &mut App)>;
 
@@ -48,9 +48,8 @@ pub struct InstallEngineView {
 impl InstallEngineView {
     /// Creates an empty Engines page.
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let language = Language::current(cx);
-        let name_placeholder = tr!(language, "engines.name.placeholder");
-        let name_label = tr!(language, "engines.name.label");
+        let name_placeholder = words!("engines.name.placeholder");
+        let name_label = words!("engines.name.label");
         let name_weak = cx.weak_entity();
         let name_input = cx.new(move |cx| {
             let weak = name_weak;
@@ -60,8 +59,8 @@ impl InstallEngineView {
                 },
             )
         });
-        let edit_placeholder = tr!(language, "engines.option.string_placeholder");
-        let edit_label = tr!(language, "engines.option.string_label");
+        let edit_placeholder = words!("engines.option.string_placeholder");
+        let edit_label = words!("engines.option.string_label");
         let edit_weak = cx.weak_entity();
         let edit_input = cx.new(move |cx| {
             let weak = edit_weak;

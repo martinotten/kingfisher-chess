@@ -14,6 +14,7 @@ use kingfisher_domain::name_opening::{OpeningSuggestion, search_by_name};
 
 use crate::apply_theme::Theme;
 use crate::enter_text::TextInputView;
+use crate::translate_text::Words;
 
 const MAX_SUGGESTIONS: usize = 8;
 
@@ -21,16 +22,16 @@ type ChooseHandler = Rc<dyn Fn(OpeningSuggestion, &mut App)>;
 
 /// Visible labels and stable debug prefix of an opening search field.
 pub struct OpeningSearchLabels {
-    placeholder: SharedString,
-    label: SharedString,
+    placeholder: Words,
+    label: Words,
     prefix: &'static str,
 }
 
 impl OpeningSearchLabels {
     /// Creates the labels and stable element id prefix.
     pub fn new(
-        placeholder: impl Into<SharedString>,
-        label: impl Into<SharedString>,
+        placeholder: impl Into<Words>,
+        label: impl Into<Words>,
         prefix: &'static str,
     ) -> Self {
         Self {
@@ -54,7 +55,7 @@ pub struct OpeningSearchView {
     selected: Option<usize>,
     open: bool,
     prefix: &'static str,
-    label: SharedString,
+    label: Words,
     on_choose: ChooseHandler,
 }
 
@@ -188,7 +189,7 @@ impl OpeningSearchView {
         cx.defer(move |app| on_choose(suggestion, app));
     }
 
-    fn render_field(&self, theme: Theme) -> Stateful<Div> {
+    fn render_field(&self, theme: Theme, cx: &App) -> Stateful<Div> {
         let debug_id = format!("{}-opening-wrap", self.prefix);
         div()
             .id(format!("{}-opening-wrap", self.prefix))
@@ -202,10 +203,10 @@ impl OpeningSearchView {
                 div()
                     .id(format!("{}-opening-label", self.prefix))
                     .role(Role::Label)
-                    .aria_label(self.label.clone())
+                    .aria_label(self.label.text(cx))
                     .text_size(px(theme.text.xs))
                     .text_color(theme.palette.muted_text)
-                    .child(self.label.clone()),
+                    .child(self.label.text(cx)),
             )
             .child(self.input.clone())
     }
@@ -219,7 +220,7 @@ impl OpeningSearchView {
             .id(debug_id.clone())
             .debug_selector(move || debug_id)
             .role(Role::Menu)
-            .aria_label(self.label.clone())
+            .aria_label(self.label.text(cx))
             .flex()
             .flex_col()
             .gap(px(theme.spacing.xs))
@@ -281,7 +282,7 @@ impl Render for OpeningSearchView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let debug_id = format!("{}-opening-section", self.prefix);
-        let field = self.render_field(theme);
+        let field = self.render_field(theme, cx);
         let options = self.render_options(theme, cx);
         div()
             .id(debug_id.clone())

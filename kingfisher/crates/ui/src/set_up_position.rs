@@ -63,10 +63,9 @@ pub struct SetupPositionView {
 impl SetupPositionView {
     /// Creates the editor from its tab access.
     pub fn new(access: SetupAccess, cx: &mut Context<Self>) -> Self {
-        let language = Language::current(cx);
         let weak = cx.weak_entity();
-        let inputs = build_inputs(cx, &weak, language);
-        let opening = build_opening(cx, language);
+        let inputs = build_inputs(cx, &weak);
+        let opening = build_opening(cx);
         let initial = access.read(cx);
         let mut view = Self {
             access,

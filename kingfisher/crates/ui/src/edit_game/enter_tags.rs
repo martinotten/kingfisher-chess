@@ -13,7 +13,7 @@ use kingfisher_domain::game_tree::GameTree;
 
 use super::{EditGameView, GamePanel};
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, Words, tr, words};
 
 /// The tags every game offers, even when they are empty.
 pub(super) const COMMON_TAGS: [&str; 8] = [
@@ -50,7 +50,6 @@ pub(super) struct TagFields {
     pub(super) fields: Vec<TagField>,
     pub(super) new_name: Entity<TextInputView>,
     pub(super) new_value: Entity<TextInputView>,
-    language: Language,
 }
 
 /// The visible name of a tag; tags of other programs keep their own.
@@ -92,8 +91,8 @@ fn field_names(tree: &GameTree) -> Vec<String> {
 type Submit = fn(&mut EditGameView, &mut Context<EditGameView>);
 
 fn text_input(
-    label: String,
-    placeholder: &'static str,
+    label: Words,
+    placeholder: Words,
     submit: Submit,
     cx: &mut Context<EditGameView>,
 ) -> Entity<TextInputView> {
@@ -115,25 +114,23 @@ impl EditGameView {
         let Some(tree) = self.snapshot.as_ref().map(|snapshot| snapshot.tree.clone()) else {
             return;
         };
-        let language = Language::current(cx);
         let names = field_names(&tree);
         let mut tags = match self.tags.take() {
-            Some(tags) if tags.language == language => tags,
-            _ => TagFields {
+            Some(tags) => tags,
+            None => TagFields {
                 fields: Vec::new(),
                 new_name: text_input(
-                    tr!(language, "edit.tag.new_name").to_owned(),
-                    tr!(language, "edit.tag.new_name"),
+                    words!("edit.tag.new_name"),
+                    words!("edit.tag.new_name"),
                     Self::add_tag,
                     cx,
                 ),
                 new_value: text_input(
-                    tr!(language, "edit.tag.new_value").to_owned(),
-                    tr!(language, "edit.tag.new_value"),
+                    words!("edit.tag.new_value"),
+                    words!("edit.tag.new_value"),
                     Self::add_tag,
                     cx,
                 ),
-                language,
             },
         };
         let mut old = std::mem::take(&mut tags.fields);
@@ -151,12 +148,14 @@ impl EditGameView {
     }
 
     fn create_tag_field(name: String, window: &mut Window, cx: &mut Context<Self>) -> TagField {
-        let language = Language::current(cx);
-        let label = tag_label(language, &name).map_or_else(|| name.clone(), str::to_owned);
+        let tag = name.clone();
+        let label = Words::new(move |language| {
+            tag_label(language, &tag).map_or_else(|| tag.clone(), str::to_owned)
+        });
         let placeholder = if name == "Date" {
-            tr!(language, "edit.tag.date.placeholder")
+            words!("edit.tag.date.placeholder")
         } else {
-            ""
+            Words::from("")
         };
         let input = text_input(label, placeholder, Self::finish_tags, cx);
         let focus = input.read(cx).focus_handle(cx);

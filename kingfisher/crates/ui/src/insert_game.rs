@@ -12,7 +12,7 @@ use gpui::{
 
 pub(crate) use self::translate_errors::error_problem;
 use crate::apply_theme::{Button, ButtonKind, Dialog, ListRow, Theme};
-use crate::translate_text::{Language, tr, tr_plural};
+use crate::translate_text::{Language, Words, tr, tr_plural};
 
 /// Height at which many databases start to scroll.
 const LIST_HEIGHT: f32 = 320.0;
@@ -92,7 +92,7 @@ impl InsertGameView {
     ) -> Self {
         let handler: EventHandler = Rc::new(handler);
         let (view, close) = (cx.weak_entity(), Rc::clone(&handler));
-        let title = inserted.title(Language::current(cx));
+        let title = Words::new(move |language| inserted.title(language));
         let dialog = cx.new(|cx| {
             Dialog::new(cx, "insert-game", title)
                 .content(move |_, app| {

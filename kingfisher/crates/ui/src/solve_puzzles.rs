@@ -36,7 +36,7 @@ use shakmaty::{CastlingMode, Chess, Move};
 use crate::apply_theme::Theme;
 use crate::enter_move::{EnterMoveView, Intent};
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, tr, words};
 
 pub(crate) use self::build_commands::key_commands;
 pub use self::build_commands::{Command, CommandId, command_key, command_name};
@@ -84,10 +84,9 @@ impl SolvePuzzlesView {
             .map(|board| board.position.clone())
             .unwrap_or_default();
         let weak = cx.weak_entity();
-        let language = Language::current(cx);
-        let min_input = create_min_input(cx, weak.clone(), range, language);
-        let max_input = create_max_input(cx, weak.clone(), range, language);
-        let theme_search = create_theme_search(cx, weak.clone(), language);
+        let min_input = create_min_input(cx, weak.clone(), range);
+        let max_input = create_max_input(cx, weak.clone(), range);
+        let theme_search = create_theme_search(cx, weak.clone());
         let board = create_board(cx, weak, &initial_position);
         let clock = cx.new(|cx| render_clock::SolveClockView::new(access.clone(), cx));
         let mut view = Self {
@@ -287,13 +286,12 @@ fn create_min_input(
     cx: &mut Context<SolvePuzzlesView>,
     weak: WeakEntity<SolvePuzzlesView>,
     range: (u16, u16),
-    language: Language,
 ) -> Entity<TextInputView> {
     cx.new(move |cx| {
         let mut input = TextInputView::new(
             cx,
-            tr!(language, "solve.filter.min.placeholder"),
-            tr!(language, "solve.filter.min.label"),
+            words!("solve.filter.min.placeholder"),
+            words!("solve.filter.min.label"),
             false,
         );
         input.set_text(&range.0.to_string(), cx);
@@ -307,13 +305,12 @@ fn create_max_input(
     cx: &mut Context<SolvePuzzlesView>,
     weak: WeakEntity<SolvePuzzlesView>,
     range: (u16, u16),
-    language: Language,
 ) -> Entity<TextInputView> {
     cx.new(move |cx| {
         let mut input = TextInputView::new(
             cx,
-            tr!(language, "solve.filter.max.placeholder"),
-            tr!(language, "solve.filter.max.label"),
+            words!("solve.filter.max.placeholder"),
+            words!("solve.filter.max.label"),
             false,
         );
         input.set_text(&range.1.to_string(), cx);
@@ -326,13 +323,12 @@ fn create_max_input(
 fn create_theme_search(
     cx: &mut Context<SolvePuzzlesView>,
     weak: WeakEntity<SolvePuzzlesView>,
-    language: Language,
 ) -> Entity<TextInputView> {
     cx.new(move |cx| {
         TextInputView::new(
             cx,
-            tr!(language, "solve.filter.theme_search.placeholder"),
-            tr!(language, "solve.filter.theme_search.label"),
+            words!("solve.filter.theme_search.placeholder"),
+            words!("solve.filter.theme_search.label"),
             false,
         )
         .on_change(move |text, app| update_theme_query(&weak, text, app))

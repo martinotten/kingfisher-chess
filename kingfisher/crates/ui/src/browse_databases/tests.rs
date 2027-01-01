@@ -512,6 +512,38 @@ async fn create_form_edit_submit_progress_result_and_error_render(cx: &mut TestA
 }
 
 #[gpui::test]
+async fn a_new_database_is_named_at_once_and_its_form_follows_the_language(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, visual) = open(cx, ready_state());
+    visual.simulate_accessibility_activation();
+    let open = visual.debug_bounds("manage-new-database").expect("button");
+    visual.simulate_click(open.center(), Modifiers::none());
+    draw(visual);
+    for (language, heading, placeholder) in [
+        (Language::German, "Neue Datenbank", "Meine Partien"),
+        (Language::English, "New database", "My games"),
+    ] {
+        visual.update(|window, cx| {
+            language.apply(cx);
+            window.refresh();
+        });
+        draw(visual);
+        let tree = visual.update(|window, _| window.debug_a11y_tree_json());
+        let tree = tree.expect("accessibility");
+        assert!(tree.contains(heading), "{language:?}: {tree}");
+        assert!(tree.contains(placeholder), "{language:?}: {tree}");
+    }
+    visual.simulate_input("Club");
+    visual.run_until_parked();
+    assert!(matches!(
+        fixture.events.borrow().last(),
+        Some(ManageDatabasesEvent::EditCreate(CreateDatabaseRequest { title, .. }))
+            if title == "Club"
+    ));
+}
+
+#[gpui::test]
 async fn import_progress_cancel_damage_summary_and_error_render(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, ready_state());
     let request = kingfisher_app::import_games::ImportRequest {

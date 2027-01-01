@@ -16,18 +16,17 @@ use crate::apply_theme::Dialog;
 use crate::create_database::{CreateDatabaseEvent, CreateDatabaseView};
 use crate::export_games::{ExportGamesEvent, ExportGamesView};
 use crate::import_games::{ImportGamesEvent, ImportGamesView};
-use crate::translate_text::{Language, tr};
+use crate::translate_text::words;
 
 impl ManageDatabasesView {
     /// Creates the page from its access.
     pub fn new(access: ManageDatabasesAccess, cx: &mut Context<Self>) -> Self {
         let weak = cx.weak_entity();
-        let language = Language::current(cx);
         let create = make_create(cx, weak.clone());
-        let create_dialog = make_create_dialog(cx, weak.clone(), create.clone(), language);
+        let create_dialog = make_create_dialog(cx, weak.clone(), create.clone());
         let import = make_import(cx, weak.clone());
         let export = make_export(cx, weak.clone());
-        let rename = RenameFields::new(&weak, language, cx);
+        let rename = RenameFields::new(&weak, cx);
         let initial = access.read(cx);
         let mut view = Self {
             access,
@@ -103,6 +102,8 @@ impl ManageDatabasesView {
         self.create_open = true;
         self.create_dialog
             .update(cx, |dialog, cx| dialog.focus(window, cx));
+        self.create
+            .update(cx, |create, cx| create.focus_title(window, cx));
         cx.notify();
     }
 
@@ -193,19 +194,14 @@ fn make_create_dialog(
     cx: &mut Context<ManageDatabasesView>,
     weak: WeakEntity<ManageDatabasesView>,
     create: Entity<CreateDatabaseView>,
-    language: Language,
 ) -> Entity<Dialog> {
     cx.new(move |cx| {
         let close_weak = weak;
-        Dialog::new(
-            cx,
-            "manage-create-dialog",
-            tr!(language, "manage.create.heading"),
-        )
-        .content(move |_, _| create.clone().into_any_element())
-        .on_close(move |_, cx| {
-            drop(close_weak.update(cx, |view, cx| view.close_create(cx)));
-        })
+        Dialog::new(cx, "manage-create-dialog", words!("manage.create.heading"))
+            .content(move |_, _| create.clone().into_any_element())
+            .on_close(move |_, cx| {
+                drop(close_weak.update(cx, |view, cx| view.close_create(cx)));
+            })
     })
 }
 

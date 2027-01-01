@@ -38,7 +38,7 @@ pub use self::read_state::{ReviewAccess, ReviewAction, ReviewEngineChoice, Revie
 use crate::apply_theme::Theme;
 use crate::assign_keys::NamedCommand;
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, tr, words};
 
 /// The commands with keys of their own; the game editor starts a review with its own command.
 pub(crate) fn key_commands(language: Language) -> Vec<NamedCommand> {
@@ -95,9 +95,8 @@ impl ReviewGameView {
             |state| limit_text(state.settings.limit),
         );
         let weak = cx.weak_entity();
-        let language = Language::current(cx);
-        let placeholder = tr!(language, "review.limit.placeholder");
-        let aria = tr!(language, "review.limit.input");
+        let placeholder = words!("review.limit.placeholder");
+        let aria = words!("review.limit.input");
         let limit_input = cx.new(|cx| {
             let change_weak = weak.clone();
             let submit_weak = weak;

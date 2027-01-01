@@ -13,7 +13,7 @@ use kingfisher_app::paste_game::PasteError;
 use crate::apply_theme::{Button, ButtonKind, Dialog, Theme};
 use crate::enter_text::TextInputView;
 use crate::report_problem::{Problem, problem_box};
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, tr, words};
 
 /// Height at which a long text starts to scroll.
 const TEXT_HEIGHT: f32 = 220.0;
@@ -47,12 +47,11 @@ pub struct PasteGameView {
 impl PasteGameView {
     /// Creates the empty dialog, which tells `handler` what the user does.
     pub fn new(handler: impl Fn(PasteEvent, &mut App) + 'static, cx: &mut Context<Self>) -> Self {
-        let language = Language::current(cx);
         let view = cx.weak_entity();
         let submit = view.clone();
         let text = cx.new(|cx| {
-            let placeholder = tr!(language, "paste.text.placeholder");
-            TextInputView::new(cx, placeholder, tr!(language, "paste.text"), true)
+            let placeholder = words!("paste.text.placeholder");
+            TextInputView::new(cx, placeholder, words!("paste.text"), true)
                 .on_change(move |_, app| {
                     drop(view.update(app, |view, cx| view.set_progress(Progress::Waiting, cx)));
                 })
@@ -64,7 +63,7 @@ impl PasteGameView {
         let handler: EventHandler = Rc::new(handler);
         let (view, close) = (cx.weak_entity(), Rc::clone(&handler));
         let dialog = cx.new(|cx| {
-            Dialog::new(cx, "paste-game", tr!(language, "paste.title"))
+            Dialog::new(cx, "paste-game", words!("paste.title"))
                 .content(move |_, app| {
                     let body = view.update(app, |view, cx| view.render_body(cx));
                     body.unwrap_or_else(|_| div().into_any_element())

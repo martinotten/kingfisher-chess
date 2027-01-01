@@ -12,6 +12,7 @@ use super::edit_field::TextEditor;
 use super::read_positions::clamp_offset;
 use super::render_text_element::{CachedLayout, TextInputElement};
 use crate::apply_theme::Theme;
+use crate::translate_text::Words;
 
 type ChangeHandler = Rc<dyn Fn(String, &mut App)>;
 type SubmitHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -20,12 +21,12 @@ type SubmitHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub struct TextInputView {
     pub(super) editor: TextEditor,
     pub(super) focus_handle: FocusHandle,
-    pub(super) placeholder: SharedString,
+    pub(super) placeholder: Words,
     pub(super) last_layout: Option<CachedLayout>,
     pub(super) last_bounds: Option<Bounds<Pixels>>,
     pub(super) scroll_x: f32,
     pub(super) prefix: SharedString,
-    pub(super) aria_label: SharedString,
+    pub(super) aria_label: Words,
     pub(super) validation: Option<SharedString>,
     pub(super) on_change: Option<ChangeHandler>,
     pub(super) on_submit: Option<SubmitHandler>,
@@ -36,15 +37,16 @@ pub struct TextInputView {
 impl TextInputView {
     /// The accessible label and the text shown while the field is empty.
     #[cfg(test)]
-    pub(crate) fn hints(&self) -> (String, String) {
-        (self.aria_label.to_string(), self.placeholder.to_string())
+    pub(crate) fn hints(&self, cx: &App) -> (String, String) {
+        let [label, placeholder] = [&self.aria_label, &self.placeholder];
+        (label.text(cx).to_string(), placeholder.text(cx).to_string())
     }
 
     /// Creates an empty input for a placeholder and accessible label.
     pub fn new(
         cx: &mut Context<Self>,
-        placeholder: impl Into<SharedString>,
-        aria_label: impl Into<SharedString>,
+        placeholder: impl Into<Words>,
+        aria_label: impl Into<Words>,
         multiline: bool,
     ) -> Self {
         Self {
@@ -124,18 +126,8 @@ impl TextInputView {
         window.focus(&self.focus_handle, cx);
     }
 
-    /// Replaces the accessible label and uses it as the placeholder too.
-    pub fn set_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.aria_label = label.into();
-        self.set_placeholder(self.aria_label.clone(), cx);
-    }
-
     /// Replaces the placeholder text.
-    pub fn set_placeholder(
-        &mut self,
-        placeholder: impl Into<SharedString>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_placeholder(&mut self, placeholder: impl Into<Words>, cx: &mut Context<Self>) {
         self.placeholder = placeholder.into();
         cx.notify();
     }
@@ -355,8 +347,8 @@ impl Render for TextInputView {
             .debug_selector(|| "text-input-root".to_owned())
             .role(role)
             .key_context("text_input")
-            .aria_label(self.aria_label.clone())
-            .aria_placeholder(self.placeholder.clone())
+            .aria_label(self.aria_label.text(cx))
+            .aria_placeholder(self.placeholder.text(cx))
             .aria_value(self.editor.text().to_owned())
             .flex()
             .flex_col()

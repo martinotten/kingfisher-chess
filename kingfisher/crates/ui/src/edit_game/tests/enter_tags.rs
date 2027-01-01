@@ -313,7 +313,7 @@ async fn the_labels_follow_the_language_and_only_the_date_shows_how_to_write_it(
         fixture.view.read_with(visual, |view, cx| {
             let tags = view.tags.as_ref().expect("fields");
             let field = tags.fields.iter().find(|field| field.name == name);
-            field.expect("field").input.read(cx).hints()
+            field.expect("field").input.read(cx).hints(cx)
         })
     };
     let english = texts(visual, "Date");

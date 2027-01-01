@@ -11,7 +11,7 @@ use kingfisher_app::run_engine::{EngineId, EngineOption, OptionValue};
 use super::render_options::option_label;
 use super::{InstallEngineEvent, InstallEngineView};
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr_args};
+use crate::translate_text::{Language, Words, tr_args};
 
 /// Room for the longest number, a negative one of 64 bits.
 const LONGEST: usize = 20;
@@ -158,13 +158,15 @@ fn create_field(
     cx: &mut Context<InstallEngineView>,
 ) -> NumberField {
     let (min, max) = number.limits;
-    let label = tr_args!(
-        number.language,
-        "engines.option.number",
-        "name" => option_label(number.language, &number.name),
-        "min" => min.to_string(),
-        "max" => max.to_string()
-    );
+    let name = number.name.clone();
+    let label = Words::new(move |language| {
+        tr_args!(language,
+               "engines.option.number",
+               "name" => option_label(language, &name),
+               "min" => min.to_string(),
+               "max" => max.to_string()
+        )
+    });
     let view: WeakEntity<InstallEngineView> = cx.weak_entity();
     let input = cx.new(|cx| {
         TextInputView::new(cx, "", label, false)

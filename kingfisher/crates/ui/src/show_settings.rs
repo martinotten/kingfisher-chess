@@ -18,7 +18,7 @@ use gpui::{
 use crate::apply_theme::Theme;
 use crate::describe_settings::Section;
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, tr, words};
 
 pub use self::collect_sections::{SettingChange, SettingValues, collect_sections};
 pub use self::list_shortcuts::all_commands;
@@ -54,10 +54,6 @@ impl ShowSettingsView {
     /// Replaces everything shown, after any value or the language changed.
     pub fn show(&mut self, sections: Vec<Section<SettingChange>>, cx: &mut Context<Self>) {
         self.sections = sections;
-        let language = Language::current(cx);
-        self.search.update(cx, |input, cx| {
-            input.set_label(tr!(language, "settings.search"), cx);
-        });
         cx.notify();
     }
 
@@ -99,11 +95,10 @@ impl ShowSettingsView {
 }
 
 fn search_field(cx: &mut Context<ShowSettingsView>) -> Entity<TextInputView> {
-    let language = Language::current(cx);
-    let label = tr!(language, "settings.search");
+    let label = words!("settings.search");
     let weak = cx.weak_entity();
     cx.new(|cx| {
-        TextInputView::new(cx, label, label, false).on_change(move |text, cx| {
+        TextInputView::new(cx, label.clone(), label, false).on_change(move |text, cx| {
             drop(weak.update(cx, |view, cx| view.search_for(&text, cx)));
         })
     })

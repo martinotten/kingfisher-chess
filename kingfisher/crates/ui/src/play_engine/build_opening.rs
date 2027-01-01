@@ -5,15 +5,14 @@ use kingfisher_app::play_engine::SetupEdit;
 
 use super::PlayEngineView;
 use crate::search_opening::{OpeningSearchLabels, OpeningSearchView};
-use crate::translate_text::{Language, tr};
+use crate::translate_text::words;
 
 pub(super) fn build_opening(cx: &mut Context<PlayEngineView>) -> Entity<OpeningSearchView> {
-    let language = Language::current(cx);
     let weak = cx.weak_entity();
     cx.new(|cx| {
         let labels = OpeningSearchLabels::new(
-            tr!(language, "play.setup.start.opening_placeholder"),
-            tr!(language, "play.setup.start.opening_label"),
+            words!("play.setup.start.opening_placeholder"),
+            words!("play.setup.start.opening_label"),
             "play",
         );
         OpeningSearchView::new(cx, labels, move |suggestion, app| {

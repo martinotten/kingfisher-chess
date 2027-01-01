@@ -1,7 +1,7 @@
 //! Text fields of the setup editor and their synchronization with the flow.
 
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Words, words};
 use gpui::{App, AppContext as _, Context, Entity, WeakEntity};
 use kingfisher_app::set_up_position::{SetupAction, SetupSnapshot};
 
@@ -21,11 +21,10 @@ pub(super) struct FieldInputs {
     pub(super) fullmove: Entity<TextInputView>,
 }
 
-#[derive(Clone, Copy)]
 struct FieldSpec {
     kind: FieldKind,
-    placeholder: &'static str,
-    label: &'static str,
+    placeholder: Words,
+    label: Words,
 }
 
 fn defer_field(weak: &WeakEntity<SetupPositionView>, kind: FieldKind, text: String, app: &mut App) {
@@ -40,15 +39,14 @@ fn defer_field(weak: &WeakEntity<SetupPositionView>, kind: FieldKind, text: Stri
 pub(super) fn build_inputs(
     cx: &mut Context<SetupPositionView>,
     weak: &WeakEntity<SetupPositionView>,
-    language: Language,
 ) -> FieldInputs {
     let fen = build_field(
         cx,
         weak,
         FieldSpec {
             kind: FieldKind::Fen,
-            placeholder: tr!(language, "setup.fen.placeholder"),
-            label: tr!(language, "setup.fen.label"),
+            placeholder: words!("setup.fen.placeholder"),
+            label: words!("setup.fen.label"),
         },
     );
     let halfmove = build_field(
@@ -56,8 +54,8 @@ pub(super) fn build_inputs(
         weak,
         FieldSpec {
             kind: FieldKind::Halfmove,
-            placeholder: "0",
-            label: tr!(language, "setup.halfmove.label"),
+            placeholder: "0".into(),
+            label: words!("setup.halfmove.label"),
         },
     );
     let fullmove = build_field(
@@ -65,8 +63,8 @@ pub(super) fn build_inputs(
         weak,
         FieldSpec {
             kind: FieldKind::Fullmove,
-            placeholder: "1",
-            label: tr!(language, "setup.fullmove.label"),
+            placeholder: "1".into(),
+            label: words!("setup.fullmove.label"),
         },
     );
     FieldInputs {

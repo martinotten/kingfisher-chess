@@ -6,7 +6,7 @@ use kingfisher_app::explore_online::{ExplorerError, FilterField, OnlineFilter};
 use super::translate_errors::field_problem;
 use super::{ExploreOnlineEvent, ExploreOnlineView};
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, Words, words};
 
 pub(super) struct FilterFields {
     pub(super) from_year: Entity<TextInputView>,
@@ -16,38 +16,26 @@ pub(super) struct FilterFields {
 
 impl FilterFields {
     pub(super) fn new(filter: &OnlineFilter, cx: &mut Context<ExploreOnlineView>) -> Self {
-        let language = Language::current(cx);
         let year = |year: Option<u16>| year.map(|year| year.to_string()).unwrap_or_default();
-        let from = tr!(language, "online.filter.from_year");
-        let to = tr!(language, "online.filter.to_year");
-        let player = tr!(language, "online.filter.player");
+        let from = words!("online.filter.from_year");
+        let to = words!("online.filter.to_year");
+        let player = words!("online.filter.player");
         Self {
             from_year: create_field(from, &year(filter.from_year), cx),
             to_year: create_field(to, &year(filter.to_year), cx),
             player: create_field(player, &filter.player, cx),
         }
     }
-
-    /// Takes over the current language.
-    pub(super) fn translate(&self, language: Language, cx: &mut Context<ExploreOnlineView>) {
-        for (field, label) in [
-            (&self.from_year, tr!(language, "online.filter.from_year")),
-            (&self.to_year, tr!(language, "online.filter.to_year")),
-            (&self.player, tr!(language, "online.filter.player")),
-        ] {
-            field.update(cx, |field, cx| field.set_label(label, cx));
-        }
-    }
 }
 
 fn create_field(
-    label: &'static str,
+    label: Words,
     text: &str,
     cx: &mut Context<ExploreOnlineView>,
 ) -> Entity<TextInputView> {
     let weak = cx.weak_entity();
     cx.new(|cx| {
-        let mut field = TextInputView::new(cx, label, label, false).with_max_length(30);
+        let mut field = TextInputView::new(cx, label.clone(), label, false).with_max_length(30);
         field.set_text(text, cx);
         field.on_change(move |_, app| {
             // The field is still being changed and cannot be read yet.

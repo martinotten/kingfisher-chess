@@ -14,7 +14,6 @@ impl Render for ConnectAccountView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        self.translate(language, cx);
         let title = tr!(language, "accounts.title");
         let accounts = self.state.known().list();
         let cards = accounts.iter().enumerate();
@@ -62,14 +61,5 @@ impl Render for ConnectAccountView {
             .bg(theme.palette.background)
             .text_color(theme.palette.text)
             .child(page)
-    }
-}
-
-impl ConnectAccountView {
-    fn translate(&self, language: Language, cx: &mut Context<Self>) {
-        self.name.update(cx, |name, cx| {
-            name.set_label(tr!(language, "accounts.name.label"), cx);
-            name.set_placeholder(tr!(language, "accounts.name.placeholder"), cx);
-        });
     }
 }

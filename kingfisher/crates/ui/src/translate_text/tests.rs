@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::TestAppContext;
@@ -93,7 +94,8 @@ fn string_literal(text: &str) -> Option<String> {
     Some(inner.to_owned())
 }
 
-fn keys_in_call(pattern: &str, source: &str, key_count: usize) -> Vec<String> {
+/// The keys among the arguments at `places` of every call.
+fn keys_in_call(pattern: &str, source: &str, places: Range<usize>) -> Vec<String> {
     let mut keys = Vec::new();
     for (index, _) in source.match_indices(pattern) {
         let after = source.get(index + pattern.len()..).unwrap_or_default();
@@ -101,7 +103,7 @@ fn keys_in_call(pattern: &str, source: &str, key_count: usize) -> Vec<String> {
             continue;
         };
         let parts = split_arguments(body);
-        for part in parts.iter().skip(1).take(key_count) {
+        for part in parts.iter().take(places.end).skip(places.start) {
             if let Some(key) = string_literal(part) {
                 keys.push(key);
             }
@@ -112,12 +114,13 @@ fn keys_in_call(pattern: &str, source: &str, key_count: usize) -> Vec<String> {
 
 fn broad_scan(source: &str) -> Vec<(String, String)> {
     let mut keys = Vec::new();
-    for (macro_name, pattern, count) in [
-        ("tr!", "tr!(", 1usize),
-        ("tr_args!", "tr_args!(", 1usize),
-        ("tr_plural!", "tr_plural!(", 2usize),
+    for (macro_name, pattern, places) in [
+        ("words!", "words!(", 0..1),
+        ("tr!", "tr!(", 1..2),
+        ("tr_args!", "tr_args!(", 1..2),
+        ("tr_plural!", "tr_plural!(", 1..3),
     ] {
-        for key in keys_in_call(pattern, source, count) {
+        for key in keys_in_call(pattern, source, places) {
             keys.push((macro_name.to_owned(), key));
         }
     }
@@ -213,14 +216,18 @@ fn source_scanner_ignores_text_without_a_complete_call() {
 }
 
 #[test]
-fn source_scanner_reads_all_three_macro_forms() {
+fn source_scanner_reads_all_macro_forms() {
     let source = r#"
         tr!(lang, "one.key");
         tr_args!(lang, "two.key", "name" => value);
         tr_plural!(lang, "three.one", "three.other", count);
+        words!("four.key");
     "#;
     let keys: Vec<String> = broad_scan(source).into_iter().map(|(_, key)| key).collect();
-    assert_eq!(keys, vec!["one.key", "two.key", "three.one", "three.other"]);
+    assert_eq!(
+        keys,
+        vec!["four.key", "one.key", "two.key", "three.one", "three.other"]
+    );
 }
 
 #[test]

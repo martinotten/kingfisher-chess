@@ -8,41 +8,41 @@ use super::{FilterField, FindGamesAccess, FindGamesEvent, FindGamesView, ROW_HEI
 use crate::apply_theme::{Select, SelectOption};
 use crate::enter_text::TextInputView;
 use crate::navigate_rows::ShownRows;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Words, words};
 
-fn field_labels(language: Language, field: FilterField) -> (String, String) {
+fn field_labels(field: FilterField) -> (Words, Words) {
     match field {
         FilterField::Player => (
-            tr!(language, "find.filter.player_placeholder").to_owned(),
-            tr!(language, "find.filter.player").to_owned(),
+            words!("find.filter.player_placeholder"),
+            words!("find.filter.player"),
         ),
         FilterField::MinElo => (
-            tr!(language, "find.filter.min_elo_placeholder").to_owned(),
-            tr!(language, "find.filter.min_elo").to_owned(),
+            words!("find.filter.min_elo_placeholder"),
+            words!("find.filter.min_elo"),
         ),
         FilterField::MaxElo => (
-            tr!(language, "find.filter.max_elo_placeholder").to_owned(),
-            tr!(language, "find.filter.max_elo").to_owned(),
+            words!("find.filter.max_elo_placeholder"),
+            words!("find.filter.max_elo"),
         ),
         FilterField::DateFrom => (
-            tr!(language, "find.filter.date_from_placeholder").to_owned(),
-            tr!(language, "find.filter.date_from").to_owned(),
+            words!("find.filter.date_from_placeholder"),
+            words!("find.filter.date_from"),
         ),
         FilterField::DateTo => (
-            tr!(language, "find.filter.date_to_placeholder").to_owned(),
-            tr!(language, "find.filter.date_to").to_owned(),
+            words!("find.filter.date_to_placeholder"),
+            words!("find.filter.date_to"),
         ),
         FilterField::Event => (
-            tr!(language, "find.filter.event_placeholder").to_owned(),
-            tr!(language, "find.filter.event").to_owned(),
+            words!("find.filter.event_placeholder"),
+            words!("find.filter.event"),
         ),
         FilterField::Text => (
-            tr!(language, "find.filter.text_placeholder").to_owned(),
-            tr!(language, "find.filter.text").to_owned(),
+            words!("find.filter.text_placeholder"),
+            words!("find.filter.text"),
         ),
         FilterField::Condition => (
-            tr!(language, "find.filter.condition_placeholder").to_owned(),
-            tr!(language, "find.filter.condition").to_owned(),
+            words!("find.filter.condition_placeholder"),
+            words!("find.filter.condition"),
         ),
     }
 }
@@ -51,9 +51,8 @@ fn make_input(
     cx: &mut Context<FindGamesView>,
     weak: WeakEntity<FindGamesView>,
     field: FilterField,
-    language: Language,
 ) -> Entity<TextInputView> {
-    let (placeholder, label) = field_labels(language, field);
+    let (placeholder, label) = field_labels(field);
     cx.new(move |cx| {
         let change_weak = weak.clone();
         let submit_weak = weak;
@@ -93,27 +92,26 @@ pub(super) fn choice_for_result(index: usize) -> Option<Outcome> {
     }
 }
 
-fn result_options(language: Language) -> Vec<SelectOption> {
+fn result_options() -> Vec<SelectOption> {
     vec![
-        SelectOption::new("any", tr!(language, "find.result.any")),
-        SelectOption::new("white", tr!(language, "find.result.white")),
-        SelectOption::new("black", tr!(language, "find.result.black")),
-        SelectOption::new("draw", tr!(language, "find.result.draw")),
-        SelectOption::new("unknown", tr!(language, "find.result.unknown_label")),
+        SelectOption::new("any", words!("find.result.any")),
+        SelectOption::new("white", words!("find.result.white")),
+        SelectOption::new("black", words!("find.result.black")),
+        SelectOption::new("draw", words!("find.result.draw")),
+        SelectOption::new("unknown", words!("find.result.unknown_label")),
     ]
 }
 
-fn position_options(language: Language) -> Vec<SelectOption> {
+fn position_options() -> Vec<SelectOption> {
     vec![
-        SelectOption::new("exact", tr!(language, "find.position.exact")),
-        SelectOption::new("contained", tr!(language, "find.position.contained")),
+        SelectOption::new("exact", words!("find.position.exact")),
+        SelectOption::new("contained", words!("find.position.contained")),
     ]
 }
 
 pub(super) fn build_result_select(
     cx: &mut Context<FindGamesView>,
     weak: WeakEntity<FindGamesView>,
-    language: Language,
     selected: Option<Outcome>,
 ) -> Entity<Select> {
     let index = result_index(selected);
@@ -121,8 +119,8 @@ pub(super) fn build_result_select(
         Select::new(
             cx,
             "find-result-select",
-            tr!(language, "find.filter.result"),
-            result_options(language),
+            words!("find.filter.result"),
+            result_options(),
         )
         .selected(Some(index))
         .on_select(move |index, _, cx| {
@@ -134,7 +132,6 @@ pub(super) fn build_result_select(
 pub(super) fn build_position_select(
     cx: &mut Context<FindGamesView>,
     weak: WeakEntity<FindGamesView>,
-    language: Language,
     selected: PositionMatch,
 ) -> Entity<Select> {
     let index = usize::from(selected == PositionMatch::Contained);
@@ -142,8 +139,8 @@ pub(super) fn build_position_select(
         Select::new(
             cx,
             "find-position-select",
-            tr!(language, "find.filter.position_match"),
-            position_options(language),
+            words!("find.filter.position_match"),
+            position_options(),
         )
         .selected(Some(index))
         .on_select(move |index, _, cx| {
@@ -166,17 +163,16 @@ struct FilterInputs {
 fn make_filter_inputs(
     cx: &mut Context<FindGamesView>,
     weak: WeakEntity<FindGamesView>,
-    language: Language,
 ) -> FilterInputs {
     FilterInputs {
-        player: make_input(cx, weak.clone(), FilterField::Player, language),
-        min_elo: make_input(cx, weak.clone(), FilterField::MinElo, language),
-        max_elo: make_input(cx, weak.clone(), FilterField::MaxElo, language),
-        date_from: make_input(cx, weak.clone(), FilterField::DateFrom, language),
-        date_to: make_input(cx, weak.clone(), FilterField::DateTo, language),
-        event: make_input(cx, weak.clone(), FilterField::Event, language),
-        text: make_input(cx, weak.clone(), FilterField::Text, language),
-        condition: make_input(cx, weak, FilterField::Condition, language),
+        player: make_input(cx, weak.clone(), FilterField::Player),
+        min_elo: make_input(cx, weak.clone(), FilterField::MinElo),
+        max_elo: make_input(cx, weak.clone(), FilterField::MaxElo),
+        date_from: make_input(cx, weak.clone(), FilterField::DateFrom),
+        date_to: make_input(cx, weak.clone(), FilterField::DateTo),
+        event: make_input(cx, weak.clone(), FilterField::Event),
+        text: make_input(cx, weak.clone(), FilterField::Text),
+        condition: make_input(cx, weak, FilterField::Condition),
     }
 }
 
@@ -185,12 +181,10 @@ impl FindGamesView {
     pub fn new(access: FindGamesAccess, cx: &mut Context<Self>) -> Self {
         let state = access.read(cx);
         let weak = cx.weak_entity();
-        let language = Language::current(cx);
-        let inputs = make_filter_inputs(cx, weak.clone(), language);
-        let players_search = make_search_input(cx, weak.clone(), language, SearchKind::Players);
-        let tournaments_search =
-            make_search_input(cx, weak.clone(), language, SearchKind::Tournaments);
-        let (result_select, position_select) = make_selects(cx, weak, language);
+        let inputs = make_filter_inputs(cx, weak.clone());
+        let players_search = make_search_input(cx, weak.clone(), SearchKind::Players);
+        let tournaments_search = make_search_input(cx, weak.clone(), SearchKind::Tournaments);
+        let (result_select, position_select) = make_selects(cx, weak);
         let mut view = Self {
             access,
             state: None,
@@ -249,27 +243,25 @@ enum SearchKind {
 fn make_selects(
     cx: &mut Context<FindGamesView>,
     weak: WeakEntity<FindGamesView>,
-    language: Language,
 ) -> (Entity<Select>, Entity<Select>) {
-    let result = build_result_select(cx, weak.clone(), language, None);
-    let position = build_position_select(cx, weak, language, PositionMatch::default());
+    let result = build_result_select(cx, weak.clone(), None);
+    let position = build_position_select(cx, weak, PositionMatch::default());
     (result, position)
 }
 
 fn make_search_input(
     cx: &mut Context<FindGamesView>,
     weak: WeakEntity<FindGamesView>,
-    language: Language,
     kind: SearchKind,
 ) -> Entity<TextInputView> {
     let (placeholder, label) = match kind {
         SearchKind::Players => (
-            tr!(language, "find.players.search_placeholder"),
-            tr!(language, "find.players.search"),
+            words!("find.players.search_placeholder"),
+            words!("find.players.search"),
         ),
         SearchKind::Tournaments => (
-            tr!(language, "find.tournaments.search_placeholder"),
-            tr!(language, "find.tournaments.search"),
+            words!("find.tournaments.search_placeholder"),
+            words!("find.tournaments.search"),
         ),
     };
     cx.new(move |cx| {

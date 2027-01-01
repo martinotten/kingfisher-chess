@@ -6,7 +6,7 @@ use kingfisher_domain::read_comment::comment_text;
 
 use super::{CommentEdit, EditGameView, PendingScroll};
 use crate::enter_text::TextInputView;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::words;
 
 impl EditGameView {
     pub(super) fn start_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -27,9 +27,8 @@ impl EditGameView {
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
-        let language = Language::current(cx);
-        let placeholder = tr!(language, "edit.comment.placeholder");
-        let label = tr!(language, "edit.comment.label");
+        let placeholder = words!("edit.comment.placeholder");
+        let label = words!("edit.comment.label");
         let input = cx.new(|cx| TextInputView::new(cx, placeholder, label, true));
         input.update(cx, |input, cx| input.set_text(&existing, cx));
         let initial = input.read(cx).text();

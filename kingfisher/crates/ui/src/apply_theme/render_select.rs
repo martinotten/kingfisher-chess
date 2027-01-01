@@ -10,20 +10,20 @@ use gpui::{
 use super::Theme;
 use super::render_button::BUTTON_HEIGHT;
 use super::render_control::focus_ring;
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, Words, tr};
 
 /// One option in a select menu.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct SelectOption {
     /// Stable value of the option.
     pub value: SharedString,
     /// Visible and announced label.
-    pub label: SharedString,
+    pub label: Words,
 }
 
 impl SelectOption {
     /// Creates an option.
-    pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+    pub fn new(value: impl Into<SharedString>, label: impl Into<Words>) -> Self {
         Self {
             value: value.into(),
             label: label.into(),
@@ -36,7 +36,7 @@ type SelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 /// A select control backed by a focusable entity.
 pub struct Select {
     id: SharedString,
-    label: SharedString,
+    label: Words,
     options: Vec<SelectOption>,
     selected: Option<usize>,
     active: usize,
@@ -50,7 +50,7 @@ impl Select {
     pub fn new(
         cx: &mut Context<Self>,
         id: impl Into<SharedString>,
-        label: impl Into<SharedString>,
+        label: impl Into<Words>,
         options: Vec<SelectOption>,
     ) -> Self {
         Self {
@@ -148,11 +148,11 @@ impl Select {
             .is_some_and(|index| index < self.options.len())
     }
 
-    fn current_label(&self, language: Language) -> SharedString {
+    fn current_label(&self, cx: &App) -> SharedString {
         self.selected
             .and_then(|index| self.options.get(index))
-            .map(|option| option.label.clone())
-            .unwrap_or_else(|| SharedString::from(tr!(language, "select.placeholder")))
+            .map(|option| option.label.text(cx))
+            .unwrap_or_else(|| SharedString::from(tr!(Language::current(cx), "select.placeholder")))
     }
 
     fn render_option(&self, index: usize, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -160,7 +160,7 @@ impl Select {
         let debug_id = format!("{}-option-{index}", self.id);
         let label = option
             .as_ref()
-            .map(|value| value.label.clone())
+            .map(|value| value.label.text(cx))
             .unwrap_or_default();
         let background = if index == self.active {
             theme.palette.panel_hover
@@ -195,12 +195,12 @@ impl Select {
 }
 
 impl Select {
-    fn render_trigger(&self, theme: Theme, language: Language) -> Stateful<Div> {
-        let label = self.current_label(language);
+    fn render_trigger(&self, theme: Theme, cx: &App) -> Stateful<Div> {
+        let label = self.current_label(cx);
         div()
             .id((ElementId::from(self.id.clone()), "trigger"))
             .role(Role::Button)
-            .aria_label(self.label.clone())
+            .aria_label(self.label.text(cx))
             .aria_value(label.clone())
             .flex()
             .items_center()
@@ -250,13 +250,12 @@ impl Focusable for Select {
 impl Render for Select {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
-        let language = Language::current(cx);
         let debug_id = self.id.to_string();
         let mut root = div()
             .id(self.id.clone())
             .debug_selector(move || debug_id)
             .role(Role::ComboBox)
-            .aria_label(self.label.clone())
+            .aria_label(self.label.text(cx))
             .aria_expanded(self.open)
             .flex()
             .flex_col()
@@ -266,7 +265,7 @@ impl Render for Select {
             .rounded(px(theme.radius.sm))
             .focus_visible(focus_ring(theme))
             .cursor_pointer()
-            .child(self.render_trigger(theme, language))
+            .child(self.render_trigger(theme, cx))
             .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)))
             .on_key_down(cx.listener(Self::on_key_down));
         if self.open {

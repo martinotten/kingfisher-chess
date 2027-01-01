@@ -10,6 +10,7 @@ use kingfisher_app::connect_account::{
 use super::translate_errors::account_problem;
 use super::*;
 use crate::apply_theme::{ThemeSettings, apply_theme};
+use crate::translate_text::Language;
 
 type Events = Rc<RefCell<Vec<ConnectAccountEvent>>>;
 

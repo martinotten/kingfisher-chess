@@ -12,7 +12,6 @@ impl Render for ExploreOnlineView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        self.fields.translate(language, cx);
         let answered = self.state.visible_answer().is_some();
         let waiting = self.state.is_running() && !answered;
         div()

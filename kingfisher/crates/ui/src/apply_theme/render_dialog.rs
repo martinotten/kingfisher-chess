@@ -11,7 +11,7 @@ use super::move_focus::move_focus_inside;
 use super::render_button::Button;
 use super::render_control::focus_ring;
 use super::{Icon, Theme};
-use crate::translate_text::Language;
+use crate::translate_text::{Language, Words};
 
 type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 type ContentBuilder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -34,7 +34,7 @@ pub(crate) fn dialog_backdrop(id: impl Into<ElementId>, cx: &App) -> Stateful<Di
 /// A modal frame that rebuilds its content each frame, traps focus and closes on Escape.
 pub struct Dialog {
     id: SharedString,
-    title: SharedString,
+    title: Words,
     focus_handle: FocusHandle,
     on_close: Option<CloseHandler>,
     content: Option<ContentBuilder>,
@@ -46,7 +46,7 @@ impl Dialog {
     pub fn new(
         cx: &mut Context<Self>,
         id: impl Into<SharedString>,
-        title: impl Into<SharedString>,
+        title: impl Into<Words>,
     ) -> Self {
         Self {
             id: id.into(),
@@ -132,7 +132,7 @@ impl Dialog {
                     .aria_level(2)
                     .text_size(px(theme.text.lg))
                     .text_color(theme.palette.text)
-                    .child(self.title.clone()),
+                    .child(self.title.text(cx)),
             )
             .child(close)
     }
@@ -153,11 +153,11 @@ impl Render for Dialog {
             div()
                 .id(self.id.clone())
                 .role(Role::Dialog)
-                .aria_label(self.title.clone())
+                .aria_label(self.title.text(cx))
                 .flex()
                 .flex_col()
                 .gap(px(theme.spacing.md))
-                .min_w(px(280.0))
+                .min_w(px(360.0))
                 .max_w(px(560.0))
                 .max_h(relative(0.9))
                 .p(px(theme.spacing.lg))

@@ -6,7 +6,6 @@ use super::parse_filters::format_date;
 use super::{FilterKey, FindGamesEvent, FindGamesView};
 use crate::enter_text::TextInputView;
 use crate::navigate_rows::{ShownRows, show_rows};
-use crate::translate_text::Language;
 
 impl FindGamesView {
     /// Reads the access again and updates the visible state.
@@ -130,7 +129,7 @@ impl FindGamesView {
         }
         self.result_choice = result;
         let weak = cx.weak_entity();
-        self.result_select = build_result_select(cx, weak, Language::current(cx), result);
+        self.result_select = build_result_select(cx, weak, result);
     }
 
     fn sync_lists(&mut self, state: &FindGamesState) {
