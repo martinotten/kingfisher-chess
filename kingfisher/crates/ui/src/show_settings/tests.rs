@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
 use kingfisher_app::check_update::UpdateState;
 use kingfisher_app::play_sound::{SoundSettings, Volume};
 use kingfisher_app::save_game::AutoSaveSetting;
@@ -272,4 +272,30 @@ fn a_command_shows_its_key_or_that_it_has_none(cx: &mut TestAppContext) {
         assert!(keys.find("flip board").len() >= 2, "games and play");
         assert!(keys.find("ctrl+z").len() == 1);
     });
+}
+
+#[gpui::test]
+async fn controls_go_below_their_text_when_there_is_no_room_beside(cx: &mut TestAppContext) {
+    let mut page = open_page(cx, &SoundSettings::default());
+    let mut places = |width: f32| {
+        page.visual.simulate_resize(size(px(width), px(900.0)));
+        page.draw();
+        let mut bounds = |id| page.visual.debug_bounds(id).expect("visible");
+        let content = bounds("settings-content");
+        for last in [
+            "settings-theme-dark",
+            "settings-language-es",
+            "settings-reset-appearance",
+        ] {
+            assert!(bounds(last).right() <= content.right(), "{last} at {width}");
+        }
+        (
+            bounds("settings-row-theme"),
+            bounds("settings-theme-system"),
+        )
+    };
+    let (row, control) = places(1100.0);
+    assert!(control.left() > row.center().x && control.top() < row.center().y);
+    let (row, control) = places(520.0);
+    assert!(control.left() < row.center().x && control.top() > row.center().y);
 }

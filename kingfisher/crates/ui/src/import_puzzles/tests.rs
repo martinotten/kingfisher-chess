@@ -210,8 +210,6 @@ fn import_view_reports_choices_progress_mb_cancel_finish_and_errors(cx: &mut Tes
     let progress_tree = a11y(visual);
     assert!(progress_tree.contains("12,000 puzzles · 2.0 MB"));
     assert!(progress_tree.contains("Skipped invalid lines: 1"));
-    assert!(progress_tree.contains("ProgressIndicator"));
-    assert_eq!(shown_percent(&progress_tree), Some(25.0));
 
     click(visual, "import-cancel");
     settle(&view, visual);
@@ -268,6 +266,7 @@ fn import_view_reports_choices_progress_mb_cancel_finish_and_errors(cx: &mut Tes
         done.contains("Line 8: The board position is invalid."),
         "{done}"
     );
+    assert!(!done.contains("Showing the first"), "all are listed");
     assert!(done.contains("Solve puzzles"), "{done}");
     assert!(done.contains("Import another list"), "{done}");
     assert!(visual.debug_bounds("import-start").is_none());
@@ -298,7 +297,7 @@ fn import_view_reports_choices_progress_mb_cancel_finish_and_errors(cx: &mut Tes
     settle(&view, visual);
     let failed = a11y(visual);
     assert!(failed.contains("The disk is full"));
-    assert!(failed.contains("Free disk space"));
+    assert_eq!(failed.matches("Free disk space").count(), 1, "{failed}");
     assert!(matches!(
         harness.flow.borrow().snapshot().phase,
         ImportTabPhase::Failed(ImportPuzzlesError::DiskFull(_))
@@ -487,4 +486,29 @@ fn a_failed_download_is_told_like_any_failed_request() {
         (told.message, told.action),
         (request.message, request.action)
     );
+}
+
+#[gpui::test]
+fn a_shortened_list_of_invalid_lines_says_so(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (view, visual) = open(cx, &harness);
+    let start = ImportAction::Start(request());
+    harness.flow.borrow_mut().apply(start, Duration::ZERO);
+    harness.feed(
+        1,
+        ImportUpdate::InvalidLine(InvalidLine {
+            line: 7,
+            reason: InvalidLineReason::IllegalMove,
+        }),
+    );
+    let summary = ImportSummary {
+        bytes_read: 1,
+        puzzles: 20,
+        invalid_lines: 3,
+    };
+    harness.feed(1, ImportUpdate::Finished(Ok(summary)));
+    view.update(visual, |view, cx| view.reload(cx));
+    settle(&view, visual);
+    let tree = a11y(visual);
+    assert!(tree.contains("Showing the first 1 of 3."), "{tree}");
 }

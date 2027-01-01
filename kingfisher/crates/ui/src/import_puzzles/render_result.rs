@@ -49,18 +49,6 @@ pub(super) fn result_detail(
                     .child(opening),
             )
         }
-        ImportTabPhase::Failed(error) => {
-            let problem = translate_errors::import_problem(language, error);
-            Some(
-                div()
-                    .id("import-error-action")
-                    .role(gpui::Role::Group)
-                    .aria_label(problem.action)
-                    .text_size(px(theme.text.xs))
-                    .text_color(theme.palette.text)
-                    .child(problem.action),
-            )
-        }
         _ => None,
     }
 }
@@ -104,6 +92,9 @@ pub(super) fn render_invalid_lines(
         );
         list = list.child(
             div()
+                .id("import-invalid-truncated")
+                .role(Role::Status)
+                .aria_label(note.clone())
                 .text_size(px(theme.text.xs))
                 .text_color(theme.palette.muted_text)
                 .child(note),

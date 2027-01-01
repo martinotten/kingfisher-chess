@@ -96,6 +96,9 @@ impl ShowSettingsView {
     }
 }
 
+/// Room a title and its explanation need; with less, the controls go below them.
+const NARROWEST_TEXT: f32 = 180.0;
+
 fn body(theme: Theme) -> Div {
     div()
         .flex()
@@ -127,6 +130,7 @@ fn heading(section: &ShownSection, theme: Theme) -> Div {
     div()
         .flex()
         .flex_col()
+        .max_w_full()
         .gap(px(theme.spacing.xs))
         .child(div().text_size(px(theme.text.lg)).child(section.title))
         .child(
@@ -150,15 +154,17 @@ fn render_row(
         .aria_label(row.title)
         .flex()
         .flex_none()
+        .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(theme.spacing.lg))
+        .gap_x(px(theme.spacing.lg))
+        .gap_y(px(theme.spacing.xs))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(theme.grow(NARROWEST_TEXT)))
                 .child(row.title)
                 .child(
                     div()

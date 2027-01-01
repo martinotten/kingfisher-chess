@@ -18,7 +18,7 @@ pub(super) fn render_control(
     let area = div()
         .flex()
         .flex_wrap()
-        .flex_none()
+        .min_w_0()
         .items_center()
         .justify_end()
         .gap(px(theme.spacing.sm))
