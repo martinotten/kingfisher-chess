@@ -78,3 +78,24 @@ fn a_sentence_that_contains_a_name_does_not_use_it() {
 fn log() { info!(\"start the {game}\"); }\n";
     assert_eq!(unused(&[("crates/app/src/lib.rs", lib)]), ["start"]);
 }
+
+#[test]
+fn an_item_of_any_kind_that_is_only_built_for_tests_is_not_a_user() {
+    for user in [
+        "const FIRST: fn() = start;",
+        "static FIRST: fn() = start;",
+        "enum Choice { One = start() }",
+        "fn run() { start(); }",
+        "impl Unit { fn run() { start(); } }",
+        "call! { start }",
+        "mod inner { fn run() { start(); } }",
+        "struct Unit(start);",
+        "trait Act { const RUN: fn() = start; }",
+        "type Alias = start;",
+    ] {
+        let lib = |mark| format!("pub fn start() {{}}\n{mark}\n{user}\n");
+        let found = |mark| unused(&[("crates/app/src/lib.rs", lib(mark).as_str())]);
+        assert_eq!(found(""), [""; 0], "{user}");
+        assert_eq!(found("#[cfg(test)]"), ["start"], "{user}");
+    }
+}
