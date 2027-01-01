@@ -81,6 +81,7 @@ impl Workspace {
             .relative()
             .bg(theme.palette.background)
             .text_color(theme.palette.text)
+            .text_size(px(theme.text.md))
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::on_key_capture))
             .on_action(cx.listener(Self::on_command))

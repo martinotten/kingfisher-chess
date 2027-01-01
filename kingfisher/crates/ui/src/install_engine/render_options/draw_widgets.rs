@@ -195,7 +195,7 @@ pub(super) fn render_spin(
         .child(
             div()
                 .debug_selector(move || debug_id)
-                .w(px(NUMBER_WIDTH))
+                .w(px(theme.grow(NUMBER_WIDTH)))
                 .on_key_down(cx.listener(InstallEngineView::handle_number_key))
                 .children(input),
         )

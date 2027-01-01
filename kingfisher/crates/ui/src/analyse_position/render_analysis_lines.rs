@@ -282,7 +282,7 @@ fn line_score(item: LineRowRef<'_>, language: Language, theme: Theme) -> Statefu
         .role(Role::Group)
         .aria_label(score_aria)
         .flex_none()
-        .w(px(62.0))
+        .w(px(theme.grow(62.0)))
         .text_size(px(theme.text.sm))
         .text_color(theme.palette.text)
         .child(score)

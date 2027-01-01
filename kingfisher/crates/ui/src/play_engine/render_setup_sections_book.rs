@@ -23,10 +23,15 @@ pub(super) fn render_book_fields(view: &PlayEngineView, cx: &mut Context<PlayEng
             tr!(language, "play.setup.book.path_label"),
             view.inputs.book_path.clone(),
         ))
-        .child(div().w(px(150.0)).min_w(px(110.0)).child(input_wrap(
-            theme,
-            "play-book-max-plies",
-            tr!(language, "play.setup.book.max_plies_label"),
-            view.inputs.book_max_plies.clone(),
-        )))
+        .child(
+            div()
+                .w(px(theme.grow(150.0)))
+                .min_w(px(110.0))
+                .child(input_wrap(
+                    theme,
+                    "play-book-max-plies",
+                    tr!(language, "play.setup.book.max_plies_label"),
+                    view.inputs.book_max_plies.clone(),
+                )),
+        )
 }

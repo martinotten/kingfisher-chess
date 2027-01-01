@@ -63,7 +63,7 @@ impl ShowSettingsView {
             .flex_col()
             .flex_none()
             .gap(px(theme.spacing.xs))
-            .w(px(200.0))
+            .w(px(Theme::current(cx).grow(200.0)))
             .children(entries)
     }
 

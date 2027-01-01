@@ -228,7 +228,7 @@ impl SetupPositionView {
             .flex()
             .flex_col()
             .gap(px(theme.spacing.xs))
-            .w(px(110.0))
+            .w(px(theme.grow(110.0)))
             .child(section_title(
                 theme,
                 "en-passant",

@@ -44,7 +44,7 @@ fn render_side(id: &'static str, side: &'static str, tally: Tally, cx: &App) -> 
         .items_center()
         .gap(px(theme.spacing.sm))
         .text_size(px(theme.text.sm))
-        .child(div().w(px(SIDE_WIDTH)).flex_none().child(side))
+        .child(div().w(px(theme.grow(SIDE_WIDTH))).flex_none().child(side))
         .child(
             div()
                 .flex_1()
@@ -61,7 +61,7 @@ fn render_side(id: &'static str, side: &'static str, tally: Tally, cx: &App) -> 
         )
         .child(
             div()
-                .w(px(SCORE_WIDTH))
+                .w(px(theme.grow(SCORE_WIDTH)))
                 .flex_none()
                 .text_right()
                 .child(score_text(language, tally)),

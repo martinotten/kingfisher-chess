@@ -209,7 +209,11 @@ impl ReviewGameView {
                     .text_color(theme.palette.muted_text)
                     .child(label),
             )
-            .child(div().w(px(104.0)).child(self.limit_input.clone()))
+            .child(
+                div()
+                    .w(px(theme.grow(104.0)))
+                    .child(self.limit_input.clone()),
+            )
             .child(
                 div()
                     .id("review-limit-unit")

@@ -22,7 +22,7 @@ fn render_field(theme: Theme, spec: FieldSpec<'_>) -> Stateful<gpui::Div> {
         .flex()
         .flex_col()
         .gap(px(theme.spacing.xs))
-        .w(px(124.0))
+        .w(px(theme.grow(124.0)))
         .flex_none()
         .child(
             div()

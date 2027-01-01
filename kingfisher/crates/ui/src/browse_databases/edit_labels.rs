@@ -186,7 +186,7 @@ fn labelled_field(
         .child(
             div()
                 .flex_none()
-                .w(px(LABEL_WIDTH))
+                .w(px(theme.grow(LABEL_WIDTH)))
                 .text_color(theme.palette.muted_text)
                 .child(label),
         )

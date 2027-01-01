@@ -271,3 +271,23 @@ async fn an_unreadable_setting_is_reported_by_its_own_name(cx: &mut TestAppConte
         assert!(problems[0].contains(name), "{key}: {problems:?}");
     }
 }
+
+#[gpui::test]
+async fn all_text_grows_with_the_chosen_size(cx: &mut TestAppContext) {
+    let harness = Harness::new();
+    let (_handle, mut visual) = settings_page(cx, &harness).await;
+    let mut row_height = |base_font_size: f32| {
+        visual.update(|_, cx| {
+            let settings = ThemeSettings {
+                base_font_size,
+                ..ThemeSettings::default()
+            };
+            apply_theme(cx, settings, false);
+        });
+        show(&mut visual, &harness);
+        let row = visual.debug_bounds("settings-row-theme").expect("a row");
+        f32::from(row.size.height)
+    };
+    let (small, large) = (row_height(12.0), row_height(24.0));
+    assert!(large > small * 1.8, "{small} {large}");
+}

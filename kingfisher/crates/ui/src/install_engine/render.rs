@@ -178,7 +178,7 @@ impl InstallEngineView {
             .flex()
             .flex_col()
             .gap(px(theme.spacing.xs))
-            .w(px(250.0))
+            .w(px(theme.grow(250.0)))
             .flex_none()
             .min_h_0()
             .overflow_y_scroll()

@@ -36,7 +36,7 @@ fn render_opening(side: &'static str, row: &OpeningTally, cx: &App) -> Stateful<
     let score = score_text(language, row.tally);
     let number = |text: String| {
         div()
-            .w(px(COUNT_WIDTH))
+            .w(px(theme.grow(COUNT_WIDTH)))
             .flex_none()
             .text_right()
             .child(text)
