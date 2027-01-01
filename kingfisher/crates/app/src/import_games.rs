@@ -8,9 +8,7 @@ mod report_update;
 
 use std::sync::Arc;
 
-use tokio::runtime::Handle;
-
-use crate::run_jobs::{Cancel, JobSlot, Updates};
+use crate::run_jobs::Cancel;
 
 pub use describe_request::{
     Damage, DamageKind, ImportPhase, ImportProgress, ImportRequest, ImportSummary,
@@ -20,47 +18,18 @@ pub use import_state::ImportGamesState;
 pub use port::{ImportEvent, ImportGamesPort, ImportJob};
 pub use report_update::ImportUpdate;
 
-/// Starts import jobs and owns their state.
+/// Checks import requests before the port works on them.
 pub struct ImportGamesFlow {
     port: Arc<dyn ImportGamesPort>,
-    slot: JobSlot<ImportUpdate>,
 }
 
 impl ImportGamesFlow {
     /// Creates a flow over `port`.
     pub fn new(port: Arc<dyn ImportGamesPort>) -> Self {
-        Self {
-            port,
-            slot: JobSlot::new(),
-        }
+        Self { port }
     }
 
-    /// Checks `request` and starts importing in a blocking job.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error without starting work when the request is invalid.
-    pub fn start(
-        &mut self,
-        runtime: &Handle,
-        request: ImportRequest,
-    ) -> Result<Updates<ImportUpdate>, ImportGamesError> {
-        validate_request(&request)?;
-        let port = Arc::clone(&self.port);
-        Ok(self.slot.start_blocking(runtime, move |cancel, reporter| {
-            let result = {
-                let mut on_event = |event| report_event(event, &reporter);
-                port.import_games(ImportJob {
-                    request: &request,
-                    cancel: &cancel,
-                    on_event: &mut on_event,
-                })
-            };
-            reporter.report(ImportUpdate::Finished(result));
-        }))
-    }
-
-    /// Validates and imports synchronously, reporting progress and damage through `on_event`.
+    /// Validates and imports and reports progress and damage through `on_event`.
     ///
     /// # Errors
     ///
@@ -77,22 +46,6 @@ impl ImportGamesFlow {
             cancel,
             on_event,
         })
-    }
-
-    /// Cancels the running job, if any.
-    pub fn cancel(&mut self) {
-        self.slot.cancel();
-    }
-}
-
-fn report_event(event: ImportEvent, reporter: &crate::run_jobs::Reporter<ImportUpdate>) {
-    match event {
-        ImportEvent::Progress(progress) => {
-            reporter.report_latest(ImportUpdate::Progress(progress));
-        }
-        ImportEvent::Damaged(damage) => {
-            reporter.report(ImportUpdate::Damaged(damage));
-        }
     }
 }
 

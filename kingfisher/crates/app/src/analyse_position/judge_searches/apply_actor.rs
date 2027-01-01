@@ -114,9 +114,6 @@ impl Decision {
         error: EngineError,
         out: &mut Outcome,
     ) {
-        if !self.allowed {
-            return;
-        }
         let Some(engine) = self.engine_mut(id) else {
             return;
         };

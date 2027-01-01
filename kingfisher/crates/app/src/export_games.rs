@@ -9,9 +9,7 @@ mod report_update;
 use std::path::Path;
 use std::sync::Arc;
 
-use tokio::runtime::Handle;
-
-use crate::run_jobs::{Cancel, JobSlot, Updates};
+use crate::run_jobs::Cancel;
 
 pub use describe_request::{ExportProgress, ExportRequest, ExportSelection, ExportSummary, GameId};
 pub use error::ExportGamesError;
@@ -19,49 +17,19 @@ pub use export_state::ExportGamesState;
 pub use port::{ExportGamesPort, ExportJob, ExportQuery, ExportTargetPort, PgnWriter};
 pub use report_update::ExportUpdate;
 
-/// Starts export jobs and owns their state.
+/// Checks export requests before the port works on them.
 pub struct ExportGamesFlow {
     port: Arc<dyn ExportGamesPort>,
     target: Arc<dyn ExportTargetPort>,
-    slot: JobSlot<ExportUpdate>,
 }
 
 impl ExportGamesFlow {
     /// Creates a flow over the games `port` and the file `target`.
     pub fn new(port: Arc<dyn ExportGamesPort>, target: Arc<dyn ExportTargetPort>) -> Self {
-        Self {
-            port,
-            target,
-            slot: JobSlot::new(),
-        }
+        Self { port, target }
     }
 
-    /// Checks `request` and starts exporting in a blocking job.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error without starting work when the request is invalid.
-    pub fn start(
-        &mut self,
-        runtime: &Handle,
-        request: ExportRequest,
-    ) -> Result<Updates<ExportUpdate>, ExportGamesError> {
-        validate_request(&request)?;
-        let port = Arc::clone(&self.port);
-        let target = Arc::clone(&self.target);
-        Ok(self.slot.start_blocking(runtime, move |cancel, reporter| {
-            let backends = ExportBackends {
-                games: port.as_ref(),
-                target: target.as_ref(),
-            };
-            let result = run_export(&backends, &request, &cancel, &mut |update| {
-                reporter.report_latest(update);
-            });
-            reporter.report(ExportUpdate::Finished(result));
-        }))
-    }
-
-    /// Validates and exports synchronously, reporting progress through `on_update`.
+    /// Validates and exports and reports progress through `on_update`.
     ///
     /// # Errors
     ///
@@ -83,11 +51,6 @@ impl ExportGamesFlow {
     /// Removes an exported file that was only needed for a while.
     pub fn discard(&self, target: &Path) {
         self.target.discard(target);
-    }
-
-    /// Cancels the running job, if any.
-    pub fn cancel(&mut self) {
-        self.slot.cancel();
     }
 }
 

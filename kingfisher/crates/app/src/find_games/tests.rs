@@ -1,17 +1,14 @@
 #![allow(
-    clippy::disallowed_methods,
-    clippy::disallowed_types,
     clippy::too_many_lines,
     clippy::too_many_arguments,
     clippy::cognitive_complexity,
     clippy::field_reassign_with_default,
     clippy::redundant_clone,
-    reason = "tests drive a Tokio job slot and assert request shapes in one place"
+    reason = "tests assert request shapes in one place"
 )]
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use kingfisher_domain::game_tree::GameTree;
 
@@ -86,14 +83,8 @@ fn request() -> FindGamesRequest {
     }
 }
 
-async fn next(updates: &mut Updates<FindGamesUpdate>) -> Option<FindGamesUpdate> {
-    tokio::time::timeout(Duration::from_secs(1), updates.next())
-        .await
-        .expect("updates timed out")
-}
-
-#[tokio::test]
-async fn hits_progress_count_and_result_are_reported_in_order() {
+#[test]
+fn hits_progress_count_and_result_are_reported_in_order() {
     let row = GameRow {
         id: GameId(4),
         white: Some("A".into()),
@@ -119,39 +110,25 @@ async fn hits_progress_count_and_result_are_reported_in_order() {
             id: GameId(4),
         }),
     };
+    let expected = vec![
+        FindGamesEvent::Progress(FindGamesProgress {
+            scanned: 10,
+            matched: 1,
+        }),
+        FindGamesEvent::Hits(vec![row.clone()]),
+        FindGamesEvent::Count(1),
+    ];
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let mut flow = FindGamesFlow::new(Arc::new(FakeFinder {
-        events: vec![
-            FindGamesEvent::Progress(FindGamesProgress {
-                scanned: 10,
-                matched: 1,
-            }),
-            FindGamesEvent::Hits(vec![row.clone()]),
-            FindGamesEvent::Count(1),
-        ],
+    let flow = FindGamesFlow::new(Arc::new(FakeFinder {
+        events: expected.clone(),
         result: Ok(result),
         seen: Arc::clone(&seen),
     }));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .expect("valid request");
-    assert_eq!(
-        next(&mut updates).await,
-        Some(FindGamesUpdate::Progress(FindGamesProgress {
-            scanned: 10,
-            matched: 1,
-        }))
-    );
-    assert_eq!(
-        next(&mut updates).await,
-        Some(FindGamesUpdate::Hits(vec![row]))
-    );
-    assert_eq!(next(&mut updates).await, Some(FindGamesUpdate::Count(1)));
-    assert_eq!(
-        next(&mut updates).await,
-        Some(FindGamesUpdate::Finished(Ok(result)))
-    );
-    assert_eq!(next(&mut updates).await, None);
+    let mut events = Vec::new();
+    let cancel = crate::run_jobs::Cancel::new();
+    let found = flow.search(&request(), &cancel, &mut |event| events.push(event));
+    assert_eq!(found, Ok(result));
+    assert_eq!(events, expected);
     assert_eq!(seen.lock().unwrap().as_slice(), ["find"]);
 }
 
@@ -184,9 +161,9 @@ fn list_and_load_validate_requests_and_call_the_port() {
     assert_eq!(loaded.main_line().count(), 1);
 }
 
-#[tokio::test]
-async fn invalid_requests_are_rejected_before_work() {
-    let mut flow = FindGamesFlow::new(Arc::new(FakeFinder {
+#[test]
+fn invalid_requests_are_rejected_before_work() {
+    let flow = FindGamesFlow::new(Arc::new(FakeFinder {
         events: Vec::new(),
         result: Ok(FindGamesResult::default()),
         seen: Arc::new(Mutex::new(Vec::new())),
@@ -195,20 +172,20 @@ async fn invalid_requests_are_rejected_before_work() {
     let mut bad = request();
     bad.database = PathBuf::new();
     assert_eq!(
-        flow.start(&tokio::runtime::Handle::current(), bad).err(),
-        Some(FindGamesError::InvalidTarget)
+        flow.search(&bad, &cancel, &mut |_| {}),
+        Err(FindGamesError::InvalidTarget)
     );
     let mut bad = request();
     bad.limit = 0;
     assert_eq!(
-        flow.start(&tokio::runtime::Handle::current(), bad).err(),
-        Some(FindGamesError::InvalidPageSize { max: MAX_PAGE_SIZE })
+        flow.search(&bad, &cancel, &mut |_| {}),
+        Err(FindGamesError::InvalidPageSize { max: MAX_PAGE_SIZE })
     );
     let mut bad = request();
     bad.filter.players.push(PlayerFilter::default());
     assert_eq!(
-        flow.start(&tokio::runtime::Handle::current(), bad).err(),
-        Some(FindGamesError::InvalidFilter(
+        flow.search(&bad, &cancel, &mut |_| {}),
+        Err(FindGamesError::InvalidFilter(
             FilterError::EmptyPlayerFilter
         ))
     );
@@ -218,8 +195,8 @@ async fn invalid_requests_are_rejected_before_work() {
         steps: Vec::new(),
     });
     assert_eq!(
-        flow.start(&tokio::runtime::Handle::current(), bad).err(),
-        Some(FindGamesError::InvalidCondition(FilterError::EmptySteps))
+        flow.search(&bad, &cancel, &mut |_| {}),
+        Err(FindGamesError::InvalidCondition(FilterError::EmptySteps))
     );
     let mut bad_players = ListPlayersRequest::new(PathBuf::from("/tmp/games.duckdb"));
     bad_players.limit = MAX_PAGE_SIZE + 1;
@@ -302,19 +279,6 @@ fn progress_event_converts_to_update() {
         FindGamesUpdate::from(FindGamesEvent::Progress(progress)),
         FindGamesUpdate::Progress(progress)
     );
-}
-
-#[tokio::test]
-async fn cancelling_a_running_search_stops_the_slot() {
-    let mut flow = FindGamesFlow::new(Arc::new(FakeFinder {
-        events: Vec::new(),
-        result: Ok(FindGamesResult::default()),
-        seen: Arc::new(Mutex::new(Vec::new())),
-    }));
-    let _updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .expect("valid request");
-    flow.cancel();
 }
 
 #[test]

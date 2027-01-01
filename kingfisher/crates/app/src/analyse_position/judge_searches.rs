@@ -67,7 +67,6 @@ pub(super) struct Outcome {
 pub(super) struct Decision {
     pub(super) engines: Vec<EngineState>,
     pub(super) shown: PositionPath,
-    pub(super) allowed: bool,
     pub(super) cache: ResultCache,
     pub(super) next_token: u64,
 }
@@ -77,7 +76,6 @@ impl Decision {
         Self {
             engines: configs.into_iter().map(EngineState::new).collect(),
             shown: position,
-            allowed: true,
             cache: ResultCache::new(),
             next_token: 0,
         }

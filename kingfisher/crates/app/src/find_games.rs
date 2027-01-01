@@ -15,10 +15,6 @@ mod tests;
 
 use std::sync::Arc;
 
-use tokio::runtime::Handle;
-
-use crate::run_jobs::{JobSlot, Reporter, Updates};
-
 pub use build_position_condition::PositionMatch;
 pub use describe_game::{
     FindGamesEvent, FindGamesProgress, FindGamesRequest, FindGamesResult, GameCursor, GameId,
@@ -37,47 +33,18 @@ pub use report_update::FindGamesUpdate;
 
 use kingfisher_domain::game_tree::GameTree;
 
-/// Starts game searches and owns their state.
+/// Checks game searches before the port works on them.
 pub struct FindGamesFlow {
     port: Arc<dyn FindGamesPort>,
-    slot: JobSlot<FindGamesUpdate>,
 }
 
 impl FindGamesFlow {
     /// Creates a flow over `port`.
     pub fn new(port: Arc<dyn FindGamesPort>) -> Self {
-        Self {
-            port,
-            slot: JobSlot::new(),
-        }
+        Self { port }
     }
 
-    /// Checks `request` and starts a blocking game search job.
-    ///
-    /// The first page (`after` is `None`) counts every matching game and
-    /// reports that total in [`FindGamesUpdate::Count`] after the rows. Later
-    /// pages only search until the page is full, report no count, and return
-    /// `total: None`. Each page opens a fresh snapshot: if an import finishes
-    /// between pages, newly imported games can appear on a later page when
-    /// they sort after the cursor, while the games of the first page's order
-    /// are neither duplicated nor skipped.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error without starting work.
-    pub fn start(
-        &mut self,
-        runtime: &Handle,
-        request: FindGamesRequest,
-    ) -> Result<Updates<FindGamesUpdate>, FindGamesError> {
-        validate_request::validate_find(&request)?;
-        let port = Arc::clone(&self.port);
-        Ok(self.slot.start_blocking(runtime, move |cancel, reporter| {
-            run_search(&*port, &request, &cancel, &reporter);
-        }))
-    }
-
-    /// Validates and runs one game page search synchronously, reporting page events.
+    /// Validates and runs one game page search and reports page events.
     ///
     /// # Errors
     ///
@@ -108,11 +75,6 @@ impl FindGamesFlow {
     ) -> Result<Vec<GameId>, FindGamesError> {
         validate_request::validate_find(request)?;
         self.port.collect_games(CollectGamesJob { request, cancel })
-    }
-
-    /// Cancels the running job, if any.
-    pub fn cancel(&mut self) {
-        self.slot.cancel();
     }
 
     /// Lists players matching a text filter.
@@ -156,28 +118,5 @@ impl FindGamesFlow {
     ) -> Result<GameTree, FindGamesError> {
         validate_request::validate_load(request)?;
         self.port.load_game(LoadGameJob { request, cancel })
-    }
-}
-
-fn run_search(
-    port: &dyn FindGamesPort,
-    request: &FindGamesRequest,
-    cancel: &crate::run_jobs::Cancel,
-    reporter: &Reporter<FindGamesUpdate>,
-) {
-    let mut on_event = |event| report_event(event, reporter);
-    let result = port.find_games(FindGamesJob {
-        request,
-        cancel,
-        on_event: &mut on_event,
-    });
-    reporter.report(FindGamesUpdate::Finished(result));
-}
-
-fn report_event(event: FindGamesEvent, reporter: &Reporter<FindGamesUpdate>) {
-    if let FindGamesEvent::Progress(progress) = event {
-        reporter.report_latest(FindGamesUpdate::Progress(progress));
-    } else {
-        reporter.report(FindGamesUpdate::from(event));
     }
 }

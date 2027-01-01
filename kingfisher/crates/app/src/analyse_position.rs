@@ -1,6 +1,5 @@
 //! Live analysis of one tab's position with several engines and cached lines.
 
-mod apply_options;
 mod build_arrows;
 mod error;
 mod evaluate_bar;
@@ -86,42 +85,6 @@ impl Analysis {
             enabled,
         });
         Ok(())
-    }
-
-    /// Toggles one engine on or off.
-    pub fn toggle_engine(&self, id: &EngineId) -> Result<(), AnalyseError> {
-        self.require_engine(id)?;
-        self.send(Command::Toggle { engine: id.clone() });
-        Ok(())
-    }
-
-    /// Turns all chosen engines on or off.
-    pub fn set_all_enabled(&self, enabled: bool) {
-        self.send(Command::SetAllEnabled(enabled));
-    }
-
-    /// Turns all on unless all are already on, then all off.
-    pub fn toggle_all(&self) {
-        self.send(Command::ToggleAll);
-    }
-
-    /// Changes one engine's settings and applies them to its running work.
-    pub fn set_settings(
-        &self,
-        id: &EngineId,
-        settings: SearchSettings,
-    ) -> Result<(), AnalyseError> {
-        self.require_engine(id)?;
-        self.send(Command::SetSettings {
-            engine: id.clone(),
-            settings,
-        });
-        Ok(())
-    }
-
-    /// Grants or withdraws permission to run engine processes.
-    pub fn set_permission(&self, allowed: bool) {
-        self.send(Command::SetPermission(allowed));
     }
 
     /// The last lines exchanged with an engine, also when it failed since.

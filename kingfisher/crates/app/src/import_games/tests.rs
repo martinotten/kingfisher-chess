@@ -1,15 +1,8 @@
-#![allow(
-    clippy::disallowed_methods,
-    clippy::disallowed_types,
-    reason = "tests drive a Tokio job slot; production runtimes belong to desktop"
-)]
-
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use super::{
     Damage, DamageKind, ImportEvent, ImportGamesError, ImportGamesFlow, ImportGamesPort, ImportJob,
-    ImportPhase, ImportProgress, ImportRequest, ImportSummary, ImportUpdate,
+    ImportPhase, ImportProgress, ImportRequest, ImportSummary,
 };
 
 struct FakeImporter {
@@ -25,12 +18,6 @@ impl ImportGamesPort for FakeImporter {
             (job.on_event)(event.clone());
         }
         self.result.clone()
-    }
-}
-
-fn wait_for_cancel(cancel: &crate::run_jobs::Cancel) {
-    while !cancel.is_cancelled() {
-        std::thread::yield_now();
     }
 }
 
@@ -50,128 +37,72 @@ fn damage() -> Damage {
     }
 }
 
-async fn next(updates: &mut crate::run_jobs::Updates<ImportUpdate>) -> Option<ImportUpdate> {
-    tokio::time::timeout(Duration::from_secs(1), updates.next())
-        .await
-        .expect("updates timed out")
-}
-
-#[tokio::test]
-async fn progress_damage_and_summary_arrive_in_order() {
+#[test]
+fn progress_damage_and_summary_arrive_in_order() {
     let summary = ImportSummary {
         bytes_read: 10,
         games: 2,
         skipped_games: 1,
         damaged_games: 1,
     };
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let mut flow = ImportGamesFlow::new(Arc::new(FakeImporter {
-        result: Ok(summary),
-        events: vec![
-            ImportEvent::Progress(ImportProgress {
-                bytes_read: 10,
-                bytes_total: 20,
-                games: 2,
-                damaged_games: 1,
-                phase: ImportPhase::Reading,
-            }),
-            ImportEvent::Damaged(damage()),
-        ],
-        seen: Arc::clone(&seen),
-    }));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .expect("valid request");
-    assert!(matches!(
-        next(&mut updates).await,
-        Some(ImportUpdate::Progress(ImportProgress {
+    let expected = vec![
+        ImportEvent::Progress(ImportProgress {
             bytes_read: 10,
             bytes_total: 20,
             games: 2,
             damaged_games: 1,
             phase: ImportPhase::Reading,
-        }))
-    ));
-    assert_eq!(
-        next(&mut updates).await,
-        Some(ImportUpdate::Damaged(damage()))
-    );
-    assert_eq!(
-        next(&mut updates).await,
-        Some(ImportUpdate::Finished(Ok(summary)))
-    );
-    assert_eq!(next(&mut updates).await, None);
+        }),
+        ImportEvent::Damaged(damage()),
+    ];
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let flow = ImportGamesFlow::new(Arc::new(FakeImporter {
+        result: Ok(summary),
+        events: expected.clone(),
+        seen: Arc::clone(&seen),
+    }));
+    let mut events = Vec::new();
+    let result = flow.run(&request(), &crate::run_jobs::Cancel::new(), &mut |event| {
+        events.push(event);
+    });
+    assert_eq!(result, Ok(summary));
+    assert_eq!(events, expected);
     assert_eq!(*seen.lock().unwrap(), vec![request()]);
 }
 
-#[tokio::test]
-async fn port_errors_are_reported_as_finished() {
-    let mut flow = ImportGamesFlow::new(Arc::new(FakeImporter {
+#[test]
+fn port_errors_are_returned() {
+    let flow = ImportGamesFlow::new(Arc::new(FakeImporter {
         result: Err(ImportGamesError::Locked("/tmp/games.duckdb".into())),
         events: Vec::new(),
         seen: Arc::new(Mutex::new(Vec::new())),
     }));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .expect("valid request");
     assert_eq!(
-        next(&mut updates).await,
-        Some(ImportUpdate::Finished(Err(ImportGamesError::Locked(
-            "/tmp/games.duckdb".into()
-        ))))
+        flow.run(&request(), &crate::run_jobs::Cancel::new(), &mut |_| {}),
+        Err(ImportGamesError::Locked("/tmp/games.duckdb".into()))
     );
-    assert_eq!(next(&mut updates).await, None);
 }
 
-#[tokio::test]
-async fn invalid_requests_never_start_a_job() {
-    let mut flow = ImportGamesFlow::new(Arc::new(FakeImporter {
+#[test]
+fn invalid_requests_never_start_work() {
+    let flow = ImportGamesFlow::new(Arc::new(FakeImporter {
         result: Ok(ImportSummary::default()),
         events: Vec::new(),
         seen: Arc::new(Mutex::new(Vec::new())),
     }));
-    let runtime = tokio::runtime::Handle::current();
+    let cancel = crate::run_jobs::Cancel::new();
     let mut no_sources = request();
     no_sources.sources.clear();
     assert_eq!(
-        flow.start(&runtime, no_sources).err(),
-        Some(ImportGamesError::NoSources)
+        flow.run(&no_sources, &cancel, &mut |_| {}),
+        Err(ImportGamesError::NoSources)
     );
     let mut no_database = request();
     no_database.database = std::path::PathBuf::new();
     assert_eq!(
-        flow.start(&runtime, no_database).err(),
-        Some(ImportGamesError::InvalidTarget)
+        flow.run(&no_database, &cancel, &mut |_| {}),
+        Err(ImportGamesError::InvalidTarget)
     );
-}
-
-#[tokio::test]
-async fn cancelling_an_import_job_ends_without_a_finished_update() {
-    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
-    let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
-    struct WaitingImporter {
-        entered: std::sync::mpsc::SyncSender<()>,
-        done: std::sync::mpsc::SyncSender<()>,
-    }
-    impl ImportGamesPort for WaitingImporter {
-        fn import_games(&self, job: ImportJob<'_>) -> Result<ImportSummary, ImportGamesError> {
-            self.entered.send(()).unwrap();
-            wait_for_cancel(job.cancel);
-            self.done.send(()).unwrap();
-            Err(ImportGamesError::Cancelled)
-        }
-    }
-    let mut flow = ImportGamesFlow::new(Arc::new(WaitingImporter {
-        entered: entered_tx,
-        done: done_tx,
-    }));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .expect("valid request");
-    entered_rx.recv().unwrap();
-    flow.cancel();
-    done_rx.recv().unwrap();
-    assert_eq!(next(&mut updates).await, None);
 }
 
 #[test]

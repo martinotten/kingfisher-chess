@@ -12,7 +12,6 @@ use crate::run_engine::EngineBinary;
 struct TickContext {
     at: Duration,
     legal: bool,
-    allowed: bool,
     position: PositionPath,
 }
 
@@ -28,7 +27,6 @@ impl Decision {
         let context = TickContext {
             at,
             legal: self.has_legal_moves(),
-            allowed: self.allowed,
             position: self.shown.clone(),
         };
         for engine in &mut self.engines {
@@ -118,7 +116,6 @@ impl Decision {
 
 fn can_start(engine: &EngineState, context: &TickContext) -> bool {
     engine.enabled
-        && context.allowed
         && context.legal
         && !matches!(engine.status, EngineStatus::Failed(_))
         && engine.active.is_none()

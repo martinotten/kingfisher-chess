@@ -12,7 +12,6 @@ use crate::run_engine::{
 };
 use crate::run_jobs::{Cancel, Reporter};
 
-use super::apply_options::SentOptions;
 use super::record_logs::SessionLogs;
 use super::send_commands::{ActorCommand, ActorControl, ActorEvent, SearchToken};
 
@@ -45,7 +44,6 @@ enum JobStep {
 struct SearchAttempt<'a> {
     job: &'a EngineJob,
     session: &'a mut Option<Box<dyn EngineSession>>,
-    options: &'a mut SentOptions,
     token: SearchToken,
     cancel: Cancel,
 }
@@ -57,7 +55,8 @@ impl SearchAttempt<'_> {
             && !self.job.cancel.is_cancelled()
     }
 
-    async fn launch(&mut self) -> Phase {
+    /// Starts the engine unless it runs. Its options never change while it does.
+    async fn launch(&mut self, options: &[OptionValue]) -> Phase {
         if self.session.is_some() {
             return Phase::Ready;
         }
@@ -76,21 +75,14 @@ impl SearchAttempt<'_> {
             Ok(session) => {
                 self.job.logs.keep(self.job.id.clone(), session.log());
                 *self.session = Some(session);
-                Phase::Ready
+                self.configure(options).await
             }
             Err(error) => Phase::Failed(error),
         }
     }
 
     async fn configure(&mut self, options: &[OptionValue]) -> Phase {
-        let plan = {
-            let Some(session) = self.session.as_ref() else {
-                return Phase::Aborted;
-            };
-            self.options.plan(session.description(), options)
-        };
-        if plan.commands.is_empty() {
-            self.options.commit(plan);
+        if options.is_empty() {
             return Phase::Ready;
         }
         let cancel = self.job.cancel.clone();
@@ -98,7 +90,7 @@ impl SearchAttempt<'_> {
             let Some(session) = self.session.as_mut() else {
                 return Phase::Aborted;
             };
-            let configure = session.configure(&plan.commands);
+            let configure = session.configure(options);
             tokio::pin!(configure);
             tokio::select! {
                 biased;
@@ -111,10 +103,7 @@ impl SearchAttempt<'_> {
                 close_session(self.session.take()).await;
                 Phase::Aborted
             }
-            Some(Ok(())) => {
-                self.options.commit(plan);
-                Phase::Ready
-            }
+            Some(Ok(())) => Phase::Ready,
             Some(Err(error)) => Phase::Failed(error),
         }
     }
@@ -161,7 +150,6 @@ impl SearchAttempt<'_> {
 /// Runs one engine actor until it is cancelled or fails.
 pub(super) async fn run_engine_job(mut job: EngineJob) {
     let mut session = None;
-    let mut options = SentOptions::default();
     loop {
         let command = tokio::select! {
             biased;
@@ -171,7 +159,7 @@ pub(super) async fn run_engine_job(mut job: EngineJob) {
         let Some(command) = command else {
             break;
         };
-        match handle_command(&job, &mut session, &mut options, command).await {
+        match handle_command(&job, &mut session, command).await {
             JobStep::Continue => {}
             JobStep::Exit => break,
             JobStep::Failed(error) => {
@@ -186,7 +174,6 @@ pub(super) async fn run_engine_job(mut job: EngineJob) {
 async fn handle_command(
     job: &EngineJob,
     session: &mut Option<Box<dyn EngineSession>>,
-    options: &mut SentOptions,
     command: ActorCommand,
 ) -> JobStep {
     let token = command.token;
@@ -194,24 +181,19 @@ async fn handle_command(
     let mut attempt = SearchAttempt {
         job,
         session,
-        options,
         token,
         cancel,
     };
-    let step = match attempt.launch().await {
+    let step = match attempt.launch(&command.options).await {
         Phase::Aborted => JobStep::Continue,
         Phase::Failed(error) => JobStep::Failed(error),
-        Phase::Ready => match attempt.configure(&command.options).await {
-            Phase::Aborted => JobStep::Continue,
-            Phase::Failed(error) => JobStep::Failed(error),
-            Phase::Ready => {
-                if !job.control.begin(token, attempt.cancel.clone()) {
-                    JobStep::Continue
-                } else {
-                    attempt.search(command.request).await
-                }
+        Phase::Ready => {
+            if !job.control.begin(token, attempt.cancel.clone()) {
+                JobStep::Continue
+            } else {
+                attempt.search(command.request).await
             }
-        },
+        }
     };
     job.control.finish(token);
     step

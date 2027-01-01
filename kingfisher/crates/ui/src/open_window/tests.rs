@@ -1048,7 +1048,6 @@ impl StartAnalysis for FakeAnalysis {
             .collect();
         let snapshot = Arc::new(Mutex::new(AnalysisSnapshot {
             position: position.position().clone(),
-            allowed: true,
             engines: analyses,
         }));
         lock(&self.starts).push((position, engines.clone()));
@@ -5100,7 +5099,6 @@ async fn analysis_guards_position_and_event_failures_are_handled(cx: &mut TestAp
     let harness = Harness::new();
     let start = AnalysisSnapshot {
         position: Chess::new(),
-        allowed: true,
         engines: Vec::new(),
     };
     let path = prepare_single(&harness, "analysis-guards.pgn");

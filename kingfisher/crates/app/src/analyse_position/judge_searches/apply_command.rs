@@ -3,9 +3,9 @@
 use crate::run_engine::EngineId;
 use std::time::Duration;
 
-use super::super::publish_analysis::{EngineStatus, PositionPath, SearchSettings};
+use super::super::publish_analysis::{EngineStatus, PositionPath};
 use super::super::send_commands::{Command, Effect};
-use super::{Decision, EngineState, Outcome};
+use super::{Decision, Outcome};
 
 impl Decision {
     pub(super) fn apply_command(&mut self, at: Duration, command: Command, out: &mut Outcome) {
@@ -21,20 +21,6 @@ impl Decision {
                     out,
                 );
             }
-            Command::Toggle { engine } => self.toggle(at, &engine, out),
-            Command::SetAllEnabled(enabled) => self.set_all_enabled(at, enabled, out),
-            Command::ToggleAll => self.toggle_all(at, out),
-            Command::SetSettings { engine, settings } => {
-                self.set_settings(
-                    at,
-                    SettingsChange {
-                        id: &engine,
-                        settings,
-                    },
-                    out,
-                );
-            }
-            Command::SetPermission(allowed) => self.set_permission(at, allowed, out),
         }
     }
 
@@ -99,87 +85,10 @@ impl Decision {
         self.reload_engine(id, at, &mut out.effects);
         out.effects.push(Effect::CloseActor { engine: id.clone() });
     }
-
-    fn toggle(&mut self, at: Duration, id: &EngineId, out: &mut Outcome) {
-        let Some(engine) = self.engine(id) else {
-            return;
-        };
-        let enabled = !engine.enabled;
-        self.set_enabled(at, EnableChange { id, enabled }, out);
-    }
-
-    fn set_all_enabled(&mut self, at: Duration, enabled: bool, out: &mut Outcome) {
-        for id in self.engine_ids() {
-            self.set_enabled(at, EnableChange { id: &id, enabled }, out);
-        }
-    }
-
-    fn toggle_all(&mut self, at: Duration, out: &mut Outcome) {
-        let all_enabled = self.engines.iter().all(|engine| engine.enabled);
-        self.set_all_enabled(at, !all_enabled, out);
-    }
-
-    fn set_settings(&mut self, at: Duration, change: SettingsChange, out: &mut Outcome) {
-        let id = change.id;
-        {
-            let Some(engine) = self.engine_mut(id) else {
-                return;
-            };
-            if engine.config.settings == change.settings {
-                return;
-            }
-            engine.config.settings = change.settings;
-        }
-        out.changed = true;
-        self.reload_engine(id, at, &mut out.effects);
-    }
-
-    fn set_permission(&mut self, at: Duration, allowed: bool, out: &mut Outcome) {
-        if self.allowed == allowed {
-            return;
-        }
-        self.allowed = allowed;
-        out.changed = true;
-        if allowed {
-            for id in self.engine_ids() {
-                self.reload_engine(&id, at, &mut out.effects);
-            }
-        } else {
-            for engine in &mut self.engines {
-                stop_for_permission(engine, out);
-            }
-        }
-    }
-}
-
-fn stop_for_permission(engine: &mut EngineState, out: &mut Outcome) {
-    let id = engine.config.id.clone();
-    engine.pending_start = None;
-    engine.pending_flush = None;
-    engine.lines_dirty = false;
-    engine.last_flush = None;
-    if let Some(active) = engine.active.take() {
-        out.effects.push(Effect::CancelSearch {
-            engine: id,
-            token: active.token,
-        });
-    }
-    engine.shown_lines = engine.known.clone();
-    if !matches!(engine.status, EngineStatus::Off) {
-        engine.status = EngineStatus::Off;
-    }
-    out.effects.push(Effect::CloseActor {
-        engine: engine.config.id.clone(),
-    });
 }
 
 #[derive(Clone, Copy)]
 struct EnableChange<'a> {
     id: &'a EngineId,
     enabled: bool,
-}
-
-struct SettingsChange<'a> {
-    id: &'a EngineId,
-    settings: SearchSettings,
 }

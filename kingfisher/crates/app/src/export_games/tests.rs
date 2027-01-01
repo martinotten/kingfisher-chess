@@ -6,7 +6,6 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use super::{
     ExportGamesError, ExportGamesFlow, ExportGamesPort, ExportJob, ExportProgress, ExportRequest,
@@ -126,12 +125,6 @@ impl ExportGamesPort for CommitFailingExporter {
     }
 }
 
-fn wait_for_cancel(cancel: &crate::run_jobs::Cancel) {
-    while !cancel.is_cancelled() {
-        std::thread::yield_now();
-    }
-}
-
 fn request() -> ExportRequest {
     ExportRequest {
         database: "/tmp/games.duckdb".into(),
@@ -158,49 +151,39 @@ where
     ExportGamesFlow::new(port, target)
 }
 
-async fn next(updates: &mut crate::run_jobs::Updates<ExportUpdate>) -> Option<ExportUpdate> {
-    tokio::time::timeout(Duration::from_secs(1), updates.next())
-        .await
-        .expect("updates timed out")
+fn finished(flow: &ExportGamesFlow) -> Result<ExportSummary, ExportGamesError> {
+    flow.run(&request(), &crate::run_jobs::Cancel::new(), &mut |_| {})
 }
 
-#[tokio::test]
-async fn games_are_written_committed_and_summarised() {
+#[test]
+fn games_are_written_committed_and_summarised() {
     let target = FakeTarget::new();
-    let mut flow = flow(exporter(&target, vec!["1. e4 *\n\n", "1. d4 *\n\n"]));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .expect("valid request");
-    let mut progress = None;
-    let mut finished = None;
-    while let Some(update) = next(&mut updates).await {
-        match update {
-            ExportUpdate::Progress(value) => progress = Some(value),
-            ExportUpdate::Finished(result) => finished = Some(result),
-        }
-    }
+    let flow = flow(exporter(&target, vec!["1. e4 *\n\n", "1. d4 *\n\n"]));
+    let mut updates = Vec::new();
+    let summary = flow.run(&request(), &crate::run_jobs::Cancel::new(), &mut |update| {
+        updates.push(update);
+    });
     assert_eq!(
-        finished,
-        Some(Ok(ExportSummary {
-            games: 2,
-            bytes: 18
-        }))
-    );
-    assert_eq!(
-        progress,
-        Some(ExportProgress {
+        summary,
+        Ok(ExportSummary {
             games: 2,
             bytes: 18
         })
     );
+    assert_eq!(
+        updates.last(),
+        Some(&ExportUpdate::Progress(ExportProgress {
+            games: 2,
+            bytes: 18
+        }))
+    );
     assert_eq!(&*target.bytes.lock().unwrap(), b"1. e4 *\n\n1. d4 *\n\n");
     assert!(*target.committed.lock().unwrap());
     assert!(!*target.aborted.lock().unwrap());
-    flow.cancel();
 }
 
-#[tokio::test]
-async fn a_streaming_error_aborts_the_temporary_file() {
+#[test]
+fn a_streaming_error_aborts_the_temporary_file() {
     let target = FakeTarget::new();
     let mut fake = FakeExporter {
         target: Arc::clone(&target),
@@ -210,26 +193,17 @@ async fn a_streaming_error_aborts_the_temporary_file() {
         writer_error: None,
     };
     fake.error = Some(ExportGamesError::Failed("detail".into()));
-    let mut flow = flow(Arc::new(fake));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .expect("valid request");
-    let mut finished = None;
-    while let Some(update) = next(&mut updates).await {
-        if let ExportUpdate::Finished(result) = update {
-            finished = Some(result);
-        }
-    }
+    let flow = flow(Arc::new(fake));
     assert_eq!(
-        finished,
-        Some(Err(ExportGamesError::Failed("detail".into())))
+        finished(&flow),
+        Err(ExportGamesError::Failed("detail".into()))
     );
     assert!(*target.aborted.lock().unwrap());
     assert!(!*target.committed.lock().unwrap());
 }
 
-#[tokio::test]
-async fn cancelling_during_streaming_aborts_instead_of_committing() {
+#[test]
+fn cancelling_during_streaming_aborts_instead_of_committing() {
     let target = FakeTarget::new();
     let fake = FakeExporter {
         target: Arc::clone(&target),
@@ -238,23 +212,14 @@ async fn cancelling_during_streaming_aborts_instead_of_committing() {
         cancel_itself: true,
         writer_error: None,
     };
-    let mut flow = flow(Arc::new(fake));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .expect("valid request");
-    let mut finished = None;
-    while let Some(update) = next(&mut updates).await {
-        if let ExportUpdate::Finished(result) = update {
-            finished = Some(result);
-        }
-    }
-    assert_eq!(finished, Some(Err(ExportGamesError::Cancelled)));
+    let flow = flow(Arc::new(fake));
+    assert_eq!(finished(&flow), Err(ExportGamesError::Cancelled));
     assert!(*target.aborted.lock().unwrap());
     assert!(!*target.committed.lock().unwrap());
 }
 
-#[tokio::test]
-async fn a_writer_open_error_is_reported_without_writing() {
+#[test]
+fn a_writer_open_error_is_reported_without_writing() {
     let target = FakeTarget::new();
     let fake = FakeExporter {
         target: Arc::clone(&target),
@@ -263,66 +228,48 @@ async fn a_writer_open_error_is_reported_without_writing() {
         cancel_itself: false,
         writer_error: Some(ExportGamesError::TargetReadOnly("/tmp/out.pgn".into())),
     };
-    let mut flow = flow(Arc::new(fake));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .expect("valid request");
-    let mut finished = None;
-    while let Some(update) = next(&mut updates).await {
-        if let ExportUpdate::Finished(result) = update {
-            finished = Some(result);
-        }
-    }
+    let flow = flow(Arc::new(fake));
     assert_eq!(
-        finished,
-        Some(Err(ExportGamesError::TargetReadOnly("/tmp/out.pgn".into())))
+        finished(&flow),
+        Err(ExportGamesError::TargetReadOnly("/tmp/out.pgn".into()))
     );
     assert!(!*target.committed.lock().unwrap());
     assert!(!*target.aborted.lock().unwrap());
 }
 
-#[tokio::test]
-async fn a_commit_error_is_reported() {
+#[test]
+fn a_commit_error_is_reported() {
     let target = FakeTarget::new();
-    let mut flow = flow(Arc::new(CommitFailingExporter {
+    let flow = flow(Arc::new(CommitFailingExporter {
         target: Arc::clone(&target),
     }));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .expect("valid request");
-    let mut finished = None;
-    while let Some(update) = next(&mut updates).await {
-        if let ExportUpdate::Finished(result) = update {
-            finished = Some(result);
-        }
-    }
     assert_eq!(
-        finished,
-        Some(Err(ExportGamesError::DiskFull("/tmp/out.pgn".into())))
+        finished(&flow),
+        Err(ExportGamesError::DiskFull("/tmp/out.pgn".into()))
     );
 }
 
-#[tokio::test]
-async fn invalid_requests_never_start_a_job() {
+#[test]
+fn invalid_requests_never_start_work() {
     let target = FakeTarget::new();
-    let mut flow = flow(exporter(&target, Vec::new()));
-    let runtime = tokio::runtime::Handle::current();
+    let flow = flow(exporter(&target, Vec::new()));
+    let cancel = crate::run_jobs::Cancel::new();
     let mut bad_database = request();
     bad_database.database = std::path::PathBuf::new();
     assert_eq!(
-        flow.start(&runtime, bad_database).err(),
-        Some(ExportGamesError::InvalidTarget)
+        flow.run(&bad_database, &cancel, &mut |_| {}),
+        Err(ExportGamesError::InvalidTarget)
     );
     let mut bad_target = request();
     bad_target.target = std::path::PathBuf::new();
     assert_eq!(
-        flow.start(&runtime, bad_target).err(),
-        Some(ExportGamesError::InvalidTarget)
+        flow.run(&bad_target, &cancel, &mut |_| {}),
+        Err(ExportGamesError::InvalidTarget)
     );
 }
 
-#[tokio::test]
-async fn a_pre_cancelled_job_returns_cancelled_without_opening_a_writer() {
+#[test]
+fn a_pre_cancelled_job_returns_cancelled_without_opening_a_writer() {
     struct CancelBeforeExport(Arc<FakeTarget>);
     impl ExportTargetPort for CancelBeforeExport {
         fn open_writer(&self, _target: &Path) -> Result<Box<dyn PgnWriter>, ExportGamesError> {
@@ -340,17 +287,8 @@ async fn a_pre_cancelled_job_returns_cancelled_without_opening_a_writer() {
         }
     }
     let target = FakeTarget::new();
-    let mut flow = flow(Arc::new(CancelBeforeExport(Arc::clone(&target))));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .expect("valid request");
-    let mut finished = None;
-    while let Some(update) = next(&mut updates).await {
-        if let ExportUpdate::Finished(result) = update {
-            finished = Some(result);
-        }
-    }
-    assert_eq!(finished, Some(Err(ExportGamesError::Cancelled)));
+    let flow = flow(Arc::new(CancelBeforeExport(Arc::clone(&target))));
+    assert_eq!(finished(&flow), Err(ExportGamesError::Cancelled));
     assert!(*target.aborted.lock().unwrap());
 }
 
@@ -386,52 +324,6 @@ fn error_messages_name_the_failure() {
     for (message, needle) in messages.iter().zip(expected) {
         assert!(message.contains(needle), "{message} lacks {needle}");
     }
-}
-
-#[tokio::test]
-async fn cancelling_a_running_export_job_ends_without_a_finished_update() {
-    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
-    let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
-    struct NoopWriter;
-    struct WaitingWriterExporter {
-        entered: std::sync::mpsc::SyncSender<()>,
-        done: std::sync::mpsc::SyncSender<()>,
-    }
-    impl ExportTargetPort for WaitingWriterExporter {
-        fn open_writer(&self, _target: &Path) -> Result<Box<dyn PgnWriter>, ExportGamesError> {
-            Ok(Box::new(NoopWriter))
-        }
-
-        fn discard(&self, _target: &Path) {}
-    }
-    impl ExportGamesPort for WaitingWriterExporter {
-        fn export_games(&self, job: ExportJob<'_>) -> Result<(), ExportGamesError> {
-            self.entered.send(()).unwrap();
-            wait_for_cancel(job.cancel);
-            self.done.send(()).unwrap();
-            Err(ExportGamesError::Cancelled)
-        }
-    }
-    impl PgnWriter for NoopWriter {
-        fn write_all(&mut self, _bytes: &[u8]) -> Result<(), ExportGamesError> {
-            Ok(())
-        }
-        fn commit(self: Box<Self>) -> Result<(), ExportGamesError> {
-            Ok(())
-        }
-        fn abort(self: Box<Self>) {}
-    }
-    let mut flow = flow(Arc::new(WaitingWriterExporter {
-        entered: entered_tx,
-        done: done_tx,
-    }));
-    let mut updates = flow
-        .start(&tokio::runtime::Handle::current(), request())
-        .expect("valid request");
-    entered_rx.recv().unwrap();
-    flow.cancel();
-    done_rx.recv().unwrap();
-    assert_eq!(next(&mut updates).await, None);
 }
 
 #[test]

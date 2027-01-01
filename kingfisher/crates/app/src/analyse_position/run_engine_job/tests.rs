@@ -120,11 +120,9 @@ async fn test_job(
 #[tokio::test]
 async fn closed_commands_and_stale_commands_are_ignored() {
     let (job, commands, _slot) = test_job(None).await;
-    let mut options = SentOptions::default();
     let step = handle_command(
         &job,
         &mut None,
-        &mut options,
         ActorCommand {
             token: SearchToken(1),
             request: request(),
@@ -141,27 +139,26 @@ async fn closed_commands_and_stale_commands_are_ignored() {
 async fn missing_session_and_unwanted_work_abort_cleanly() {
     let (job, _commands, _slot) = test_job(Some(SearchToken(1))).await;
     let mut session = None;
-    let mut options = SentOptions::default();
     let mut attempt = SearchAttempt {
         job: &job,
         session: &mut session,
-        options: &mut options,
         token: SearchToken(1),
         cancel: Cancel::new(),
     };
-    assert!(matches!(attempt.configure(&[]).await, Phase::Aborted));
+    let hash = OptionValue::Button {
+        name: "Clear".into(),
+    };
+    assert!(matches!(attempt.configure(&[hash]).await, Phase::Aborted));
     assert!(matches!(attempt.search(request()).await, JobStep::Continue));
     let (unwanted, _commands2, _slot2) = test_job(None).await;
     let mut session2 = None;
-    let mut options2 = SentOptions::default();
     let mut attempt2 = SearchAttempt {
         job: &unwanted,
         session: &mut session2,
-        options: &mut options2,
         token: SearchToken(2),
         cancel: Cancel::new(),
     };
-    assert!(matches!(attempt2.launch().await, Phase::Ready));
+    assert!(matches!(attempt2.launch(&[]).await, Phase::Ready));
     assert!(matches!(
         attempt2.search(request()).await,
         JobStep::Continue
@@ -174,15 +171,13 @@ async fn cancelling_outer_work_after_launch_closes_the_new_session() {
     let (job, _commands, _slot) = test_job(Some(SearchToken(1))).await;
     job.cancel.cancel();
     let mut session = None;
-    let mut options = SentOptions::default();
     let mut attempt = SearchAttempt {
         job: &job,
         session: &mut session,
-        options: &mut options,
         token: SearchToken(1),
         cancel: Cancel::new(),
     };
-    assert!(matches!(attempt.launch().await, Phase::Aborted));
+    assert!(matches!(attempt.launch(&[]).await, Phase::Aborted));
     assert!(session.is_none());
 }
 
@@ -193,11 +188,9 @@ async fn cancelled_search_result_is_ignored() {
         description: EngineDescription::default(),
         cancel_search: true,
     }) as Box<dyn EngineSession>);
-    let mut options = SentOptions::default();
     let mut attempt = SearchAttempt {
         job: &job,
         session: &mut session,
-        options: &mut options,
         token: SearchToken(1),
         cancel: Cancel::new(),
     };
@@ -208,35 +201,29 @@ async fn cancelled_search_result_is_ignored() {
 async fn wanted_requires_desired_token_and_neither_cancel() {
     let (job, _commands, _slot) = test_job(Some(SearchToken(1))).await;
     let mut session = None;
-    let mut options = SentOptions::default();
     let attempt = SearchAttempt {
         job: &job,
         session: &mut session,
-        options: &mut options,
         token: SearchToken(1),
         cancel: Cancel::new(),
     };
     assert!(attempt.wanted());
     let (cancelled_search, _commands2, _slot2) = test_job(Some(SearchToken(2))).await;
     let mut session2 = None;
-    let mut options2 = SentOptions::default();
     let cancel = Cancel::new();
     cancel.cancel();
     let attempt2 = SearchAttempt {
         job: &cancelled_search,
         session: &mut session2,
-        options: &mut options2,
         token: SearchToken(2),
         cancel,
     };
     assert!(!attempt2.wanted());
     let (unwanted, _commands3, _slot3) = test_job(None).await;
     let mut session3 = None;
-    let mut options3 = SentOptions::default();
     let attempt3 = SearchAttempt {
         job: &unwanted,
         session: &mut session3,
-        options: &mut options3,
         token: SearchToken(3),
         cancel: Cancel::new(),
     };
@@ -244,11 +231,9 @@ async fn wanted_requires_desired_token_and_neither_cancel() {
     let (cancelled_job, _commands4, _slot4) = test_job(Some(SearchToken(4))).await;
     cancelled_job.cancel.cancel();
     let mut session4 = None;
-    let mut options4 = SentOptions::default();
     let attempt4 = SearchAttempt {
         job: &cancelled_job,
         session: &mut session4,
-        options: &mut options4,
         token: SearchToken(4),
         cancel: Cancel::new(),
     };

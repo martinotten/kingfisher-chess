@@ -329,7 +329,6 @@ fn mixed_snapshot() -> AnalysisSnapshot {
     ];
     AnalysisSnapshot {
         position: start,
-        allowed: true,
         engines,
     }
 }
@@ -431,7 +430,6 @@ fn format_speed_and_checkmate_mate_zero_are_resolved() {
 async fn no_engines_empty_state_button_reports_install_event(cx: &mut TestAppContext) {
     let snapshot = AnalysisSnapshot {
         position: start(),
-        allowed: true,
         engines: Vec::new(),
     };
     let (fixture, visual) = open(cx, snapshot);
@@ -460,7 +458,6 @@ async fn clicking_and_keyboard_activate_line_moves_with_prefix_moves(cx: &mut Te
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![ready_engine(&start)],
     };
     let (fixture, visual) = open(cx, snapshot);
@@ -482,7 +479,6 @@ async fn line_is_one_stop_and_arrow_keys_choose_then_enter_plays(cx: &mut TestAp
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![ready_engine(&start)],
     };
     let (fixture, visual) = open(cx, snapshot);
@@ -521,7 +517,6 @@ async fn keyboard_toggles_engine_switches_and_ignores_other_keys(cx: &mut TestAp
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![ready_engine(&start)],
     };
     let (fixture, visual) = open(cx, snapshot);
@@ -577,7 +572,6 @@ async fn emit_event_without_handler_and_missing_update_are_harmless(cx: &mut Tes
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![ready_engine(&start)],
     };
     let state = Rc::new(RefCell::new(snapshot));
@@ -617,7 +611,6 @@ async fn empty_pv_line_ignores_unhandled_and_modified_keys(cx: &mut TestAppConte
     }];
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![engine(
             "Empty Line",
             true,
@@ -675,7 +668,6 @@ async fn token_choice_is_only_visible_on_the_focused_line(cx: &mut TestAppContex
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![ready_engine(&start)],
     };
     let (fixture, visual) = open(cx, snapshot);
@@ -711,7 +703,6 @@ async fn click_uses_the_move_pressed_even_when_the_line_changes_before_release(
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![ready_engine(&start)],
     };
     let (fixture, visual) = open(cx, snapshot);
@@ -744,7 +735,6 @@ async fn position_change_resets_the_cursor(cx: &mut TestAppContext) {
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![ready_engine(&start)],
     };
     let (fixture, visual) = open(cx, snapshot);
@@ -770,7 +760,6 @@ async fn stale_line_focus_and_cursors_are_dropped(cx: &mut TestAppContext) {
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![ready_engine(&start)],
     };
     let (fixture, visual) = open(cx, snapshot);
@@ -826,7 +815,6 @@ async fn switches_toggle_engines_and_action_errors_show_messages(cx: &mut TestAp
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![ready_engine(&start)],
     };
     let (fixture, visual) = open(cx, snapshot);
@@ -860,13 +848,11 @@ async fn updates_are_throttled_and_unchanged_state_does_nothing(cx: &mut TestApp
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![ready_engine(&start)],
     };
     let (fixture, visual) = open(cx, snapshot);
     let empty = AnalysisSnapshot {
         position: Chess::new(),
-        allowed: true,
         engines: Vec::new(),
     };
     fixture
@@ -904,14 +890,12 @@ fn snapshot_variants() -> (AnalysisSnapshot, AnalysisSnapshot, AnalysisSnapshot)
     let start = start();
     let a = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![ready_engine(&start)],
     };
     let mut b = a.clone();
     b.allowed = false;
     let c = AnalysisSnapshot {
         position: start,
-        allowed: true,
         engines: Vec::new(),
     };
     (a, b, c)
@@ -1041,7 +1025,6 @@ async fn fixed_widths_and_reserved_line_slots_do_not_shift(cx: &mut TestAppConte
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![ready_engine(&start), waiting_engine(&start, "Lc0 0.31.0")],
     };
     let (fixture, visual) = open(cx, snapshot);
@@ -1064,7 +1047,6 @@ async fn line_area_height_matches_the_reserved_slots_and_gaps(cx: &mut TestAppCo
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![
             engine(
                 "One Slot",
@@ -1343,7 +1325,6 @@ fn empty_snapshot_has_no_top_score_and_none_engine_is_skipped() {
     let off = off_engine(&start);
     let snapshot = AnalysisSnapshot {
         position: start,
-        allowed: true,
         engines: vec![off],
     };
     assert_eq!(top_score(&snapshot), None);
@@ -1372,7 +1353,6 @@ async fn long_captions_stay_on_one_line(cx: &mut TestAppContext) {
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![waiting_engine(&start, "Any")],
     };
     let (_fixture, visual) = open(cx, snapshot);
@@ -1400,7 +1380,6 @@ async fn resting_on_a_move_of_a_line_shows_where_it_leads(cx: &mut TestAppContex
     let start = start();
     let snapshot = AnalysisSnapshot {
         position: start.clone(),
-        allowed: true,
         engines: vec![ready_engine(&start)],
     };
     let (fixture, visual) = open(cx, snapshot);

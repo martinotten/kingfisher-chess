@@ -24,7 +24,7 @@ impl Decision {
         let Some((mode, settings)) = self.engines.get(index).map(|engine| {
             let mode = ReloadMode {
                 legal: self.has_legal_moves(),
-                running: engine.enabled && self.allowed,
+                running: engine.enabled,
                 was_failed: matches!(engine.status, EngineStatus::Failed(_)),
             };
             (mode, engine.config.settings.clone())

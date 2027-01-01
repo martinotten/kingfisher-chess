@@ -217,8 +217,6 @@ pub struct EngineAnalysis {
 pub struct AnalysisSnapshot {
     /// The position the analysis is shown for.
     pub position: Chess,
-    /// Whether running engines is currently permitted.
-    pub allowed: bool,
     /// One entry per engine, in the order the engines were chosen.
     pub engines: Vec<EngineAnalysis>,
 }

@@ -7,50 +7,26 @@ mod port;
 
 use std::sync::Arc;
 
-use tokio::runtime::Handle;
-
 use crate::name_file;
-use crate::run_jobs::{Cancel, JobSlot, Updates};
+use crate::run_jobs::Cancel;
 
 pub use create_state::CreateDatabaseState;
 pub use describe_request::{CreateDatabaseRequest, CreatedDatabase};
 pub use error::CreateDatabaseError;
 pub use port::CreateDatabasePort;
 
-/// Starts database creation jobs and owns their state.
+/// Checks database creation requests before the port works on them.
 pub struct CreateDatabaseFlow {
     port: Arc<dyn CreateDatabasePort>,
-    slot: JobSlot<Result<CreatedDatabase, CreateDatabaseError>>,
 }
 
 impl CreateDatabaseFlow {
     /// Creates a flow over `port`.
     pub fn new(port: Arc<dyn CreateDatabasePort>) -> Self {
-        Self {
-            port,
-            slot: JobSlot::new(),
-        }
+        Self { port }
     }
 
-    /// Checks `request` and starts creating the database in a blocking job.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error without starting work when the request is invalid.
-    pub fn start(
-        &mut self,
-        runtime: &Handle,
-        request: CreateDatabaseRequest,
-    ) -> Result<Updates<Result<CreatedDatabase, CreateDatabaseError>>, CreateDatabaseError> {
-        validate_request(&request)?;
-        let port = Arc::clone(&self.port);
-        Ok(self.slot.start_blocking(runtime, move |cancel, reporter| {
-            let result = port.create_database(&request, &cancel);
-            reporter.report(result);
-        }))
-    }
-
-    /// Validates and creates the database synchronously for a caller that owns its job runner.
+    /// Validates and creates the database while the caller waits.
     ///
     /// # Errors
     ///
@@ -62,11 +38,6 @@ impl CreateDatabaseFlow {
     ) -> Result<CreatedDatabase, CreateDatabaseError> {
         validate_request(request)?;
         self.port.create_database(request, cancel)
-    }
-
-    /// Cancels the running job, if any.
-    pub fn cancel(&mut self) {
-        self.slot.cancel();
     }
 }
 

@@ -10,7 +10,6 @@ impl Decision {
         let legal = self.has_legal_moves();
         AnalysisSnapshot {
             position: self.shown.position().clone(),
-            allowed: self.allowed,
             engines: self
                 .engines
                 .iter()
@@ -52,7 +51,6 @@ impl Decision {
 
     fn waiting(&self, engine: &EngineState) -> bool {
         engine.enabled
-            && self.allowed
             && matches!(
                 engine.status,
                 EngineStatus::Starting | EngineStatus::Running
