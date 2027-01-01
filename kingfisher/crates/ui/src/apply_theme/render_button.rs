@@ -112,7 +112,8 @@ fn colours(theme: &Theme, kind: ButtonKind) -> ButtonColors {
     }
 }
 
-const BUTTON_HEIGHT: f32 = 32.0;
+/// Height of buttons, selects and list rows at the normal text size.
+pub(super) const BUTTON_HEIGHT: f32 = 32.0;
 
 fn button_frame(shape: ButtonShape) -> Stateful<Div> {
     let theme = shape.theme;

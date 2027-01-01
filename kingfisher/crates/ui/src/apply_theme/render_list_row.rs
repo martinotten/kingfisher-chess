@@ -5,7 +5,8 @@ use std::rc::Rc;
 use gpui::{App, ClickEvent, Div, Role, SharedString, Stateful, Window, div, prelude::*, px};
 
 use super::Theme;
-use super::render_control::{MIN_HIT_SIZE, focus_ring, is_activation};
+use super::render_button::BUTTON_HEIGHT;
+use super::render_control::{focus_ring, is_activation};
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -53,7 +54,7 @@ fn style_row(shape: RowShape) -> Stateful<Div> {
         .flex()
         .items_center()
         .w_full()
-        .min_h(px(32.0_f32.max(MIN_HIT_SIZE)))
+        .min_h(px(theme.grow(BUTTON_HEIGHT)))
         .min_w_0()
         .py(px(theme.spacing.xs))
         .px(px(theme.spacing.md))

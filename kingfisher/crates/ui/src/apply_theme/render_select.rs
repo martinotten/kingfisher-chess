@@ -8,7 +8,8 @@ use gpui::{
 };
 
 use super::Theme;
-use super::render_control::{MIN_HIT_SIZE, focus_ring};
+use super::render_button::BUTTON_HEIGHT;
+use super::render_control::focus_ring;
 use crate::translate_text::{Language, tr};
 
 /// One option in a select menu.
@@ -174,7 +175,7 @@ impl Select {
             .aria_selected(self.selected == Some(index))
             .flex()
             .items_center()
-            .min_h(px(32.0_f32.max(MIN_HIT_SIZE)))
+            .min_h(px(theme.grow(BUTTON_HEIGHT)))
             .px(px(theme.spacing.md))
             .rounded(px(theme.radius.xs))
             .bg(background)
@@ -205,7 +206,7 @@ impl Select {
             .items_center()
             .justify_between()
             .gap(px(theme.spacing.sm))
-            .min_h(px(32.0_f32.max(MIN_HIT_SIZE)))
+            .min_h(px(theme.grow(BUTTON_HEIGHT)))
             .px(px(theme.spacing.md))
             .rounded(px(theme.radius.sm))
             .border_1()

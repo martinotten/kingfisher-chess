@@ -293,7 +293,7 @@ impl TextInputView {
             .id(format!("{}-box", self.prefix))
             .flex()
             .items_center()
-            .min_h(px(32.0))
+            .min_h(px(theme.grow(32.0)))
             .min_w_0()
             .overflow_hidden()
             .px(px(theme.spacing.sm))
