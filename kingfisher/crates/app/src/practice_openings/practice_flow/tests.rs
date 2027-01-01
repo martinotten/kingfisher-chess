@@ -1153,6 +1153,10 @@ fn found(report: &CoverageReport) -> (String, CoverageReport) {
     ("Masters".to_owned(), report.clone())
 }
 
+const fn running(done: usize) -> GameComparison {
+    GameComparison::Running { done, total: 2 }
+}
+
 fn done() -> GameComparison {
     GameComparison::Done {
         database: "Masters".to_owned(),
@@ -1166,7 +1170,10 @@ fn a_comparison_with_games_stays_until_the_repertoire_changes() {
     assert_eq!(snapshot(&mut flow).comparison, GameComparison::None);
     let before = snapshot(&mut flow).gaps;
     let request = flow.compare_games();
-    assert_eq!(snapshot(&mut flow).comparison, GameComparison::Running);
+    assert_eq!(request.positions(), 2, "after 1. e4 and after 2. Nf3");
+    assert_eq!(snapshot(&mut flow).comparison, running(0));
+    flow.comparison_goes_on(request.order(), 1);
+    assert_eq!(snapshot(&mut flow).comparison, running(1));
     let report = compared(&request);
     assert_ne!(report, *before);
     assert!(flow.finish_comparison(request.order(), Some(found(&report))));
@@ -1226,7 +1233,8 @@ fn a_stopped_or_failed_comparison_leaves_the_gaps_alone() {
     let old = flow.compare_games();
     let failed = flow.compare_games();
     assert!(!flow.finish_comparison(old.order(), Some(found(&compared(&old)))));
-    assert_eq!(snapshot(&mut flow).comparison, GameComparison::Running);
+    flow.comparison_goes_on(old.order(), 2);
+    assert_eq!(snapshot(&mut flow).comparison, running(0));
     assert!(flow.finish_comparison(failed.order(), None));
     let view = snapshot(&mut flow);
     assert_eq!((view.gaps, view.comparison), (gaps, GameComparison::None));

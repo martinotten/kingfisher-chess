@@ -93,6 +93,12 @@ impl Repertoire {
             .and_then(|index| self.cards.get(*index))
     }
 
+    /// How many positions have the opponent to move.
+    pub(super) fn count_opponent_positions(&self) -> usize {
+        let opponent = |node: &&GraphNode| node.position.turn() != self.color;
+        self.nodes.values().filter(opponent).count()
+    }
+
     /// The position of a known graph node.
     pub fn position(&self, key: &PositionKey) -> Option<&Chess> {
         self.nodes.get(key).map(|node| &node.position)

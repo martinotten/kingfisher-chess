@@ -902,7 +902,7 @@
   "practice.gap.compare": "Compare with games",
   "practice.gap.compare_tip": "Finds common replies your repertoire does not know, in the database of the explorer.",
   "practice.gap.stop": "Stop",
-  "practice.gap.comparing": "Counting games…",
+  "practice.gap.comparing": "Counting games: {done} of {total} positions",
   "practice.gap.compared": "Including common replies in {name}",
   "practice.gap.no_database": "There is no database to compare with.",
   "practice.gap.no_database_action": "Create one under Databases and import games.",

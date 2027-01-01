@@ -15,7 +15,12 @@ pub enum GameComparison {
     #[default]
     None,
     /// The games are being counted.
-    Running,
+    Running {
+        /// Positions whose games are counted.
+        done: usize,
+        /// Positions to count in all.
+        total: usize,
+    },
     /// The gaps include common replies in the games of this database.
     Done {
         /// Name of the database.
@@ -35,6 +40,11 @@ impl ComparisonRequest {
         self.order
     }
 
+    /// How many positions [`ComparisonRequest::run`] asks for.
+    pub fn positions(&self) -> usize {
+        self.repertoire.count_opponent_positions()
+    }
+
     /// Finds the gaps with what `replies` says was played from a position.
     ///
     /// # Errors
@@ -52,10 +62,24 @@ impl PracticeFlow {
     /// Starts to compare the repertoire with games.
     pub fn compare_games(&mut self) -> ComparisonRequest {
         self.last_comparison += 1;
-        self.view.comparison = GameComparison::Running;
-        ComparisonRequest {
+        let request = ComparisonRequest {
             order: self.last_comparison,
             repertoire: self.opened.repertoire.clone(),
+        };
+        self.view.comparison = GameComparison::Running {
+            done: 0,
+            total: request.positions(),
+        };
+        request
+    }
+
+    /// Notes that the games of `counted` positions are counted.
+    pub fn comparison_goes_on(&mut self, order: u64, counted: usize) {
+        if order != self.last_comparison {
+            return;
+        }
+        if let GameComparison::Running { done, .. } = &mut self.view.comparison {
+            *done = counted;
         }
     }
 
@@ -68,8 +92,7 @@ impl PracticeFlow {
         order: u64,
         found: Option<(String, CoverageReport)>,
     ) -> bool {
-        let wanted =
-            order == self.last_comparison && self.view.comparison == GameComparison::Running;
+        let wanted = order == self.last_comparison && self.is_comparing();
         if wanted {
             self.view.comparison = GameComparison::None;
             if let Some((database, report)) = found {
@@ -82,8 +105,12 @@ impl PracticeFlow {
 
     /// Gives up the running comparison.
     pub fn stop_comparison(&mut self) {
-        if self.view.comparison == GameComparison::Running {
+        if self.is_comparing() {
             self.view.comparison = GameComparison::None;
         }
+    }
+
+    const fn is_comparing(&self) -> bool {
+        matches!(self.view.comparison, GameComparison::Running { .. })
     }
 }

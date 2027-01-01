@@ -902,7 +902,7 @@
   "practice.gap.compare": "Mit Partien vergleichen",
   "practice.gap.compare_tip": "Findet häufige Antworten, die dein Repertoire nicht kennt, in der Datenbank des Explorers.",
   "practice.gap.stop": "Abbrechen",
-  "practice.gap.comparing": "Partien werden gezählt…",
+  "practice.gap.comparing": "Partien zählen: {done} von {total} Stellungen",
   "practice.gap.compared": "Mit häufigen Antworten aus {name}",
   "practice.gap.no_database": "Es gibt keine Datenbank zum Vergleichen.",
   "practice.gap.no_database_action": "Lege unter Datenbanken eine an und importiere Partien.",

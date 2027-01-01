@@ -5,7 +5,7 @@ use kingfisher_app::practice_openings::{CoverageGap, DifficultLine, GameComparis
 
 use super::render_feedback::line_text;
 use super::{DIFFICULT_ROW_HEIGHT, GAP_ROW_HEIGHT, PracticeOpeningsEvent, PracticeOpeningsView};
-use crate::apply_theme::{Button, ButtonKind, ListRow, Theme};
+use crate::apply_theme::{Button, ButtonKind, ListRow, Theme, progress_bar};
 use crate::translate_text::{Language, format_integer, format_number, tr, tr_args};
 use crate::write_moves::PieceNames;
 
@@ -53,11 +53,11 @@ impl PracticeOpeningsView {
             .min_h_0()
             .min_w_0()
             .gap(px(theme.spacing.xs))
-            .child(section_heading(
+            .child(heading_row(theme).child(section_heading(
                 theme,
                 "practice-difficult-title",
                 tr!(language, "practice.difficult.title"),
-            ));
+            )));
         if count == 0 {
             return section.child(empty_text(
                 "practice-difficult-empty",
@@ -71,10 +71,11 @@ impl PracticeOpeningsView {
                 .id("practice-difficult-list-box")
                 .debug_selector(|| "practice-difficult-list-box".to_owned())
                 .relative()
-                .flex_none()
+                .flex_1()
                 .min_w_0()
                 .w_full()
-                .h(px(count.min(max_rows) as f32 * DIFFICULT_ROW_HEIGHT))
+                .min_h(px(count.min(max_rows) as f32 * DIFFICULT_ROW_HEIGHT))
+                .max_h(px(count as f32 * DIFFICULT_ROW_HEIGHT))
                 .child(list(self.difficult_list.clone(), rows).size_full()),
         )
     }
@@ -103,7 +104,7 @@ impl PracticeOpeningsView {
     fn render_gap_heading(&self, cx: &mut Context<Self>) -> Div {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let (id, label, event) = if self.comparison() == Some(&GameComparison::Running) {
+        let (id, label, event) = if self.is_comparing() {
             let label = tr!(language, "practice.gap.stop");
             (
                 "practice-gap-stop",
@@ -121,12 +122,7 @@ impl PracticeOpeningsView {
         let button = Button::new(id, label, ButtonKind::Secondary)
             .tip(tr!(language, "practice.gap.compare_tip"))
             .on_click(cx.listener(move |view, _, _, cx| view.emit_event(event.clone(), cx)));
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(theme.spacing.sm))
+        heading_row(theme)
             .child(section_heading(
                 theme,
                 "practice-gap-title",
@@ -139,15 +135,34 @@ impl PracticeOpeningsView {
         self.state.as_ref().map(|state| &state.comparison)
     }
 
-    fn gap_source(&self, language: Language) -> Option<String> {
+    fn is_comparing(&self) -> bool {
+        matches!(self.comparison(), Some(GameComparison::Running { .. }))
+    }
+
+    /// Which games the gaps come from, or how far counting them is.
+    fn render_gap_source(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let language = Language::current(cx);
+        let count = |number: usize| format_integer(language, number as i64);
         match self.comparison()? {
             GameComparison::None => None,
-            GameComparison::Running => Some(tr!(language, "practice.gap.comparing").to_owned()),
-            GameComparison::Done { database } => Some(tr_args!(
-                language,
-                "practice.gap.compared",
-                "name" => database
-            )),
+            GameComparison::Running { done, total } => {
+                let label = tr_args!(
+                    language,
+                    "practice.gap.comparing",
+                    "done" => count(*done),
+                    "total" => count(*total)
+                );
+                let fraction = *done as f32 / *total as f32;
+                Some(progress_bar(cx, "practice-gap-progress", label, fraction))
+            }
+            GameComparison::Done { database } => {
+                let text = tr_args!(language, "practice.gap.compared", "name" => database);
+                Some(muted_status(
+                    "practice-gap-source",
+                    Theme::current(cx),
+                    text,
+                ))
+            }
         }
     }
 
@@ -165,10 +180,10 @@ impl PracticeOpeningsView {
             .min_w_0()
             .gap(px(theme.spacing.xs))
             .child(self.render_gap_heading(cx))
-            .children(
-                self.gap_source(language)
-                    .map(|text| muted_status("practice-gap-source", theme, text)),
-            );
+            .children(self.render_gap_source(cx));
+        if count == 0 && self.is_comparing() {
+            return section;
+        }
         if count == 0 {
             return section.child(empty_text(
                 "practice-gap-empty",
@@ -182,10 +197,11 @@ impl PracticeOpeningsView {
                 .id("practice-gap-list-box")
                 .debug_selector(|| "practice-gap-list-box".to_owned())
                 .relative()
-                .flex_none()
+                .flex_1()
                 .min_w_0()
                 .w_full()
-                .h(px(count.min(max_rows) as f32 * GAP_ROW_HEIGHT))
+                .min_h(px(count.min(max_rows) as f32 * GAP_ROW_HEIGHT))
+                .max_h(px(count as f32 * GAP_ROW_HEIGHT))
                 .child(list(self.gap_list.clone(), rows).size_full()),
         )
     }
@@ -236,6 +252,17 @@ fn difficult_label(language: Language, names: PieceNames, item: &DifficultLine) 
         "lapses" => format_integer(language, i64::from(item.lapses)),
         "difficulty" => difficulty
     )
+}
+
+/// Both lists begin at the same height, with or without a button beside the title.
+fn heading_row(theme: Theme) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .min_h(px(32.0))
+        .gap(px(theme.spacing.sm))
 }
 
 fn section_heading(theme: Theme, id: &'static str, text: &'static str) -> Stateful<Div> {

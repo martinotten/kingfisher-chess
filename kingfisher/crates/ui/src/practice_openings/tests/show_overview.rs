@@ -138,6 +138,13 @@ async fn overview_lists_are_virtualised_and_p_key_emits_start(cx: &mut TestAppCo
     assert!(visual.debug_bounds("practice-difficult-50").is_none());
     assert!(visual.debug_bounds("practice-gap-0").is_some());
     assert!(visual.debug_bounds("practice-gap-50").is_none());
+    // Long lists end where the window ends.
+    let view = visual.debug_bounds("practice-overview").expect("overview");
+    for id in ["practice-difficult-list-box", "practice-gap-list-box"] {
+        let list_box = visual.debug_bounds(id).expect("list box");
+        let below = f32::from(view.bottom() - list_box.bottom());
+        assert!((0.0..=24.0).contains(&below), "{id}: {below}");
+    }
     let tree = a11y(visual);
     assert!(!tree.contains("line-50"), "{tree}");
     assert!(!tree.contains("gap-50"), "{tree}");
@@ -221,11 +228,12 @@ async fn overview_layouts_follow_exact_width_and_show_selected_controls(cx: &mut
     let list_box = visual
         .debug_bounds("practice-difficult-list-box")
         .expect("list box");
-    assert!((f32::from(list_box.size.height) - 4.0 * 48.0).abs() < 0.1);
+    // All five rows fit into the window.
+    assert!((f32::from(list_box.size.height) - 5.0 * 48.0).abs() < 0.1);
     let gap_box = visual
         .debug_bounds("practice-gap-list-box")
         .expect("gap list box");
-    assert!((f32::from(gap_box.size.height) - 4.0 * 48.0).abs() < 0.1);
+    assert_eq!(gap_box.bottom(), list_box.bottom());
     let primary = background_of(visual, "practice-button-Practice");
     assert_eq!(background_of(visual, "practice-color-white"), primary);
     assert_ne!(background_of(visual, "practice-color-black"), primary);
@@ -248,11 +256,13 @@ async fn overview_layouts_follow_exact_width_and_show_selected_controls(cx: &mut
     let list_box = visual
         .debug_bounds("practice-difficult-list-box")
         .expect("list box");
-    assert!((f32::from(list_box.size.height) - 3.0 * 48.0).abs() < 0.1);
+    assert!(f32::from(list_box.size.height) >= 3.0 * 48.0);
     let gap_box = visual
         .debug_bounds("practice-gap-list-box")
         .expect("gap list box");
-    assert!((f32::from(gap_box.size.height) - 3.0 * 48.0).abs() < 0.1);
+    assert!(f32::from(gap_box.size.height) >= 3.0 * 48.0);
+    let view = visual.debug_bounds("practice-overview").expect("overview");
+    assert!(gap_box.bottom() <= view.bottom());
 }
 
 #[gpui::test]

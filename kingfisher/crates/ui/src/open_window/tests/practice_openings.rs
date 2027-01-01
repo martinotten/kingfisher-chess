@@ -648,7 +648,7 @@ async fn a_running_comparison_can_be_stopped(cx: &mut TestAppContext) {
     draw(visual);
     click_debug(visual, "practice-gap-compare");
     draw(visual);
-    assert!(a11y(visual).contains("Counting games…"));
+    assert!(a11y(visual).contains("Counting games: 0 of 2 positions"));
     click_debug(visual, "practice-gap-stop");
     settle(visual, &harness);
     assert!(harness.databases.explore_requests().is_empty());

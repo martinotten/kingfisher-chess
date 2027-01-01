@@ -16,6 +16,7 @@ use kingfisher_app::run_jobs::Cancel;
 use shakmaty::Chess;
 
 use super::super::report_problems::job_failure_problem;
+use super::super::show_databases::forward_updates;
 use super::super::{JobFailure, Workspace};
 use super::PracticeLink;
 use crate::explore_position::error_problem;
@@ -40,10 +41,20 @@ struct GameCounter {
 
 impl GameCounter {
     /// The name of the database and the gaps its games reveal.
-    fn compare(&self, request: &ComparisonRequest) -> Result<Compared, CompareError> {
+    fn compare(
+        &self,
+        request: &ComparisonRequest,
+        mut counted: impl FnMut(usize),
+    ) -> Result<Compared, CompareError> {
         let database = self.database().ok_or(CompareError::NoDatabase)?;
+        let mut done = 0;
         let report = request
-            .run(|position| self.replies(&database, position))
+            .run(|position| {
+                let replies = self.replies(&database, position);
+                done += 1;
+                counted(done);
+                replies
+            })
             .map_err(CompareError::Search)?;
         let name = database.file_stem().unwrap_or_default().to_string_lossy();
         Ok((name.into_owned(), report))
@@ -108,9 +119,17 @@ impl Workspace {
         let order = request.order();
         let link = link.clone();
         self.reload_practice_later(&link, cx);
+        let (sender, receiver) = futures_channel::mpsc::unbounded();
+        let shown = link.clone();
+        forward_updates(cx, receiver, move |workspace, counted, cx| {
+            if let Some(flow) = shown.lock().tab.flow_mut() {
+                flow.comparison_goes_on(order, counted);
+            }
+            workspace.reload_practice_later(&shown, cx);
+        });
         self.spawn_job(
             cx,
-            move || counter.compare(&request),
+            move || counter.compare(&request, |counted| drop(sender.unbounded_send(counted))),
             move |workspace, result, cx| {
                 let problem = finish_comparison(&link, order, result, Language::current(cx));
                 if let Some(problem) = problem {
