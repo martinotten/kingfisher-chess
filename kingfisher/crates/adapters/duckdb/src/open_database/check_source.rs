@@ -84,29 +84,32 @@ fn check_magic(path: &Path) -> Result<(), OpenError> {
 /// Maps an input/output failure to the user-visible database error.
 pub(crate) fn map_io(path: &Path, error: &io::Error) -> OpenError {
     let kind = error.kind();
-    let raw = error.raw_os_error();
     if kind == io::ErrorKind::NotFound {
         return OpenError::NotFound(path.to_path_buf());
     }
-    if is_disk_full(kind, raw) {
+    if is_disk_full(kind) {
         return OpenError::DiskFull(path.to_path_buf());
     }
-    if is_permission(kind, raw) {
+    if is_permission(kind) {
         return OpenError::ReadOnlyFolder(path.to_path_buf());
     }
     OpenError::Failed(path.to_path_buf(), error.to_string())
 }
 
 /// Whether an I/O error reports a full disk or quota.
-pub(crate) fn is_disk_full(kind: io::ErrorKind, raw: Option<i32>) -> bool {
-    kind == io::ErrorKind::StorageFull || matches!(raw, Some(28 | 122))
+pub(crate) fn is_disk_full(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+    )
 }
 
 /// Whether an I/O error reports missing write permission or a read-only mount.
-pub(crate) fn is_permission(kind: io::ErrorKind, raw: Option<i32>) -> bool {
-    kind == io::ErrorKind::PermissionDenied
-        || kind == io::ErrorKind::ReadOnlyFilesystem
-        || matches!(raw, Some(13 | 30))
+pub(crate) fn is_permission(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+    )
 }
 
 /// Classifies an error message returned by the DuckDB engine.

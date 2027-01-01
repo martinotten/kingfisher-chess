@@ -5,8 +5,7 @@ use shakmaty::{Chess, Move, MoveList, Position};
 use crate::game_tree::{Outcome, StartPosition, Tag};
 
 use super::parse_move_token::{
-    is_ep_marker, parse_dollar_glyph, parse_glyph, parse_move_with_legal, strip_glyphs,
-    strip_move_number,
+    is_ep_marker, parse_glyph, parse_move_with_legal, strip_glyphs, strip_move_number,
 };
 use super::read_tags::read_header;
 
@@ -98,10 +97,7 @@ impl<E, F: FnMut(&MoveList, Move) -> Result<u8, E>> PlainState<F> {
         if is_ep_marker(word) {
             return Ok(true);
         }
-        if parse_dollar_glyph(word).is_some()
-            || word.starts_with('$')
-            || parse_glyph(word).is_some()
-        {
+        if parse_glyph(word).is_some() {
             return Ok(false);
         }
         let without_number = strip_move_number(word);

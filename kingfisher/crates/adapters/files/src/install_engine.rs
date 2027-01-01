@@ -84,9 +84,5 @@ pub fn trash_installed(folder: &Path) -> Result<(), EngineError> {
     if std::fs::symlink_metadata(folder).is_err() {
         return Ok(());
     }
-    match trash::delete_all([folder]) {
-        Ok(()) => Ok(()),
-        Err(_) if std::fs::symlink_metadata(folder).is_err() => Ok(()),
-        Err(_) => Err(EngineError::Trash),
-    }
+    trash::delete_all([folder]).map_err(|_| EngineError::Trash)
 }

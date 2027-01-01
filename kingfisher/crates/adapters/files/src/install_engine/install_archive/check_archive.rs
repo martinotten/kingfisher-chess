@@ -113,7 +113,7 @@ impl Budget {
     }
 }
 
-pub(super) fn ensure_fresh_target(target: &Path) -> Result<(), EngineError> {
+pub(crate) fn ensure_fresh_target(target: &Path) -> Result<(), EngineError> {
     if fs::symlink_metadata(target).is_ok() {
         return Err(EngineError::AlreadyInstalled(target.to_path_buf()));
     }
@@ -129,7 +129,7 @@ pub(crate) fn copy_limited<R: Read>(
     if let Some(size) = declared {
         budget.check_declared(size)?;
     }
-    let mut buffer = [0u8; 16 * 1024];
+    let mut buffer = [0u8; 16_384];
     let mut written = 0u64;
     loop {
         budget.check_cancel()?;

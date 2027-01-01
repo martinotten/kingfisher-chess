@@ -84,3 +84,17 @@ fn format_comment_honours_all_four_switches() {
     );
     truth(format_comment("", all).is_some());
 }
+
+#[test]
+fn headers_are_written_like_the_top_of_a_game() {
+    let game = "[White \"Anna \\\"A\\\"\"]\n[FEN \"8/4P1k1/8/8/8/8/8/K7 w - - 0 1\"]\n\n*";
+    let tree = crate::parse_pgn::parse_game(game).tree;
+    let header = format_tree_header(&tree);
+    assert!(header.contains("[White \"Anna \\\"A\\\"\"]\n"), "{header}");
+    assert!(header.contains("[SetUp \"1\"]\n"), "{header}");
+    assert!(write_pgn(&tree, PgnOptions::default()).starts_with(&header));
+    assert_eq!(
+        format_tag_header(&[Tag::new("White", "Anna")]),
+        "[White \"Anna\"]\n\n"
+    );
+}

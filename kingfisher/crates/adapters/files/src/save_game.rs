@@ -34,20 +34,11 @@ impl FileSavePort {
 
 impl SaveFilePort for FileSavePort {
     fn read_file(&self, path: &Path) -> Result<Option<ReadFile>, SaveGameError> {
-        match fs::metadata(path) {
-            Ok(metadata) if metadata.is_dir() => {
-                return Err(SaveGameError::Io {
-                    path: path.to_path_buf(),
-                    source: io::Error::new(io::ErrorKind::InvalidInput, "path is a directory"),
-                });
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(io_failure(path, error)),
+        match read_with_stamp(path) {
+            Ok((bytes, stamp)) => Ok(Some(ReadFile { bytes, stamp })),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(io_failure(path, error)),
         }
-        read_with_stamp(path)
-            .map(|(bytes, stamp)| Some(ReadFile { bytes, stamp }))
-            .map_err(|error| io_failure(path, error))
     }
 
     fn write_file(&self, plan: &SavePlan) -> Result<WrittenFile, SaveGameError> {

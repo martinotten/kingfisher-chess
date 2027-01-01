@@ -80,14 +80,11 @@ impl ArchiveSource {
 }
 
 fn valid_components(raw: &str) -> Option<Vec<&str>> {
-    if raw.is_empty()
-        || raw.starts_with('/')
-        || raw.starts_with('\\')
-        || raw.contains('\\')
-        || raw.contains(':')
-    {
+    // A backslash or a drive letter would lead elsewhere on Windows.
+    if raw.contains(['\\', ':']) {
         return None;
     }
+    // The part before a leading slash is empty.
     let trimmed = raw.trim_end_matches('/');
     let parts: Vec<&str> = trimmed.split('/').collect();
     if parts
@@ -99,7 +96,7 @@ fn valid_components(raw: &str) -> Option<Vec<&str>> {
     Some(parts)
 }
 
-pub(super) fn validate_entry_path(raw: &str) -> Result<Vec<String>, EngineError> {
+pub(crate) fn validate_entry_path(raw: &str) -> Result<Vec<String>, EngineError> {
     valid_components(raw)
         .map(|parts| parts.into_iter().map(str::to_owned).collect())
         .ok_or_else(|| EngineError::InvalidInstallPath(raw.to_owned()))
@@ -147,7 +144,7 @@ pub(super) fn unpack_zip(
         let Some(relative) = map_archive_path(&raw, strip_top)? else {
             continue;
         };
-        if entry.is_dir() || raw.ends_with('/') {
+        if entry.is_dir() {
             fs::create_dir_all(staging.join(relative)).map_err(|_| EngineError::Storage)?;
             continue;
         }

@@ -77,6 +77,11 @@ mod tests {
         assert!(text.contains("first") && text.contains("second"));
         assert!(text.contains("1700000000 s after 1970"));
 
+        // Several long failures fit into one report.
+        fs::write(&file, "x".repeat(900_000)).unwrap();
+        record(&file, "1", &"kept", now).unwrap();
+        assert!(fs::read_to_string(&file).unwrap().starts_with('x'));
+
         let full = usize::try_from(MAX_BYTES).unwrap();
         fs::write(&file, "x".repeat(full)).unwrap();
         record(&file, "1", &"third", now).unwrap();

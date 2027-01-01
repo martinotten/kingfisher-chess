@@ -153,7 +153,6 @@ impl StreamingAtomicFile {
             .take()
             .ok_or_else(|| WriteError::Io(io::Error::other("temporary file is missing")))?;
         fs::rename(&temp.0, &self.target)?;
-        temp.keep();
         let parent = parent_directory(&self.target);
         let _synced = sync_directory(parent);
         let digest: [u8; 32] = self.hasher.finalize().into();
@@ -319,17 +318,9 @@ fn sync_directory(_directory: &Path) -> io::Result<()> {
 /// A temporary file. After the rename nothing is left at its unique name to remove.
 struct RemovedOnDrop(PathBuf);
 
-impl RemovedOnDrop {
-    fn keep(mut self) {
-        self.0 = PathBuf::new();
-    }
-}
-
 impl Drop for RemovedOnDrop {
     fn drop(&mut self) {
-        if !self.0.as_os_str().is_empty() {
-            let _removed = fs::remove_file(&self.0);
-        }
+        let _removed = fs::remove_file(&self.0);
     }
 }
 
@@ -340,6 +331,19 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+
+    #[test]
+    fn leftovers_of_a_crash_do_not_block_saving() {
+        let folder = tempdir().unwrap();
+        // The next names are taken, as after a crash of a program with the same number.
+        let next = NEXT_TEMP.load(Ordering::Relaxed);
+        for count in next..next + 200 {
+            let name = format!(".saving.{}.{count}.tmp", std::process::id());
+            fs::write(folder.path().join(name), "left").unwrap();
+        }
+        let (path, _file) = create_temp(folder.path()).unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"");
+    }
 
     const STEPS: [Step; 7] = [
         Step::Resolved,

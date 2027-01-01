@@ -9,6 +9,23 @@ fn new_editor_starts_at_root() {
     assert_eq!(editor.revision(), Revision(0));
 }
 
+#[test]
+fn undo_and_redo_are_offered_only_when_they_change_something() {
+    let mut editor = Editor::new(GameTree::new(StartPosition::standard()));
+    let offered = |editor: &Editor| (editor.can_undo(), editor.can_redo());
+    assert_eq!(offered(&editor), (false, false));
+    let comment = Edit::SetComments {
+        node: NodeId::root(),
+        comments: vec!["a plan".to_owned()],
+    };
+    editor.apply(comment).expect("edit");
+    assert_eq!(offered(&editor), (true, false));
+    editor.undo();
+    assert_eq!(offered(&editor), (false, true));
+    editor.redo();
+    assert_eq!(offered(&editor), (true, false));
+}
+
 mod edit_details {
     use crate::game_tree::{
         GameTree, Glyph, NodeId, Outcome, RemovedBranch, StartPosition, Step, Tag,

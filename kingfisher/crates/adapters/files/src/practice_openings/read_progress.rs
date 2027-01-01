@@ -132,7 +132,7 @@ pub(super) fn scan_candidates(
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if path != query.target && is_progress_file_name(&name) {
+        if is_progress_file_name(&name) {
             paths.push(path);
         }
     }

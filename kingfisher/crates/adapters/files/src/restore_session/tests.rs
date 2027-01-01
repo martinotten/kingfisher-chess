@@ -116,7 +116,12 @@ fn game_file_metadata_is_cheap_and_errors_are_typed() {
     );
     let meta = port.file_meta(&path).unwrap().unwrap();
     assert_eq!(meta.len, 7);
-    assert!(meta.modified_nanos.is_some());
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let since_1970 = modified.duration_since(UNIX_EPOCH).unwrap();
+    assert_eq!(
+        meta.modified_nanos.map(u128::from),
+        Some(since_1970.as_nanos())
+    );
     assert!(matches!(
         port.file_meta(dir.path()),
         Err(RestoreSessionError::Io { .. })

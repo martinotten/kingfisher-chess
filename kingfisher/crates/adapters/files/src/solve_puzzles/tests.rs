@@ -171,3 +171,12 @@ fn read_only_target_and_root_like_paths_are_handled() {
     let root_path = files.session_path(Path::new("/"));
     assert!(root_path.starts_with(files.directory()));
 }
+
+#[test]
+fn databases_of_the_same_name_in_different_folders_have_their_own_sessions() {
+    let files = PuzzleSessionFiles::new(Path::new("/profile"));
+    let session = |database: &str| files.session_path(Path::new(database));
+    // Neither folder exists, like a drive that is not connected.
+    assert_ne!(session("/gone/a/db.duckdb"), session("/gone/b/db.duckdb"));
+    assert_ne!(session("gone/a/db.duckdb"), session("gone/b/db.duckdb"));
+}

@@ -18,7 +18,9 @@ use kingfisher_app::allow_network::RequestError;
 use kingfisher_app::install_engine::{DownloadedEngine, EngineEntry, EngineError};
 use kingfisher_app::run_jobs::Cancel;
 
-use super::install_archive::check_archive::{Budget, MAX_UNPACKED_BYTES, copy_limited};
+use super::install_archive::check_archive::{
+    Budget, MAX_UNPACKED_BYTES, copy_limited, ensure_fresh_target,
+};
 use super::install_archive::{install_archive, installed_cleanup};
 
 fn entry(path: &str, url: &str) -> EngineEntry {
@@ -790,4 +792,40 @@ fn zip_directories_skip_the_top_folder_and_create_nested_folders() {
     )
     .expect("archive with directories");
     assert_eq!(fs::read(&binary).expect("binary"), b"dirs");
+}
+
+#[test]
+fn an_archive_may_have_4096_files_and_512_mebibytes() {
+    let mut budget = Budget::new(Cancel::new());
+    for _ in 0..4096 {
+        assert_eq!(budget.add_entry(), Ok(()));
+    }
+    assert_eq!(budget.add_entry(), Err(EngineError::ArchiveTooLarge));
+    assert_eq!(MAX_UNPACKED_BYTES, 536_870_912);
+}
+
+#[test]
+fn an_installed_engine_is_never_overwritten() {
+    let work = tempfile::tempdir().expect("tempdir");
+    let target = work.path().join("engine");
+    assert_eq!(ensure_fresh_target(&target), Ok(()));
+    fs::create_dir(&target).expect("folder");
+    assert_eq!(
+        ensure_fresh_target(&target),
+        Err(EngineError::AlreadyInstalled(target))
+    );
+}
+
+#[test]
+fn paths_that_leave_the_folder_are_refused() {
+    use super::install_archive::read_archive::validate_entry_path;
+    for path in [
+        "", "/", "/engine", "a//b", "./a", "a/..", "..", "\\engine", "a\\..\\b", "C:engine",
+    ] {
+        assert!(validate_entry_path(path).is_err(), "{path:?}");
+    }
+    assert_eq!(
+        validate_entry_path("top/engine/"),
+        Ok(vec!["top".to_owned(), "engine".to_owned()])
+    );
 }

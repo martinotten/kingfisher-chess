@@ -14,13 +14,12 @@ pub(super) fn prepare_root(root: &Path) -> Result<PathBuf, BrowseError> {
     match fs::metadata(root) {
         Ok(metadata) if metadata.is_dir() => {}
         Ok(_) => return Err(BrowseError::NotRegularFile),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        Err(_) => {
             if fs::symlink_metadata(root).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
                 return Err(BrowseError::NotRegularFile);
             }
             fs::create_dir_all(root).map_err(map_io_error)?;
         }
-        Err(error) => return Err(map_io_error(error)),
     }
     fs::canonicalize(root).map_err(map_io_error)
 }

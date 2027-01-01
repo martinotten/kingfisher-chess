@@ -64,9 +64,8 @@ impl PgnWriter for FilePgnWriter {
             .map_err(|error| map_write_error(&self.target, error))
     }
 
-    fn abort(mut self: Box<Self>) {
-        self.atomic = None;
-    }
+    /// Dropping the writer removes what was written so far.
+    fn abort(self: Box<Self>) {}
 }
 
 fn map_write_error(path: &Path, error: WriteError) -> ExportGamesError {
@@ -78,18 +77,16 @@ fn map_write_error(path: &Path, error: WriteError) -> ExportGamesError {
 }
 
 fn map_io_error(path: &Path, error: &io::Error) -> ExportGamesError {
-    let kind = error.kind();
-    let raw = error.raw_os_error();
-    if kind == io::ErrorKind::StorageFull || matches!(raw, Some(28 | 122)) {
-        return ExportGamesError::DiskFull(path.to_path_buf());
+    let path = path.to_path_buf();
+    match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+            ExportGamesError::DiskFull(path)
+        }
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+            ExportGamesError::ReadOnlyFolder(path)
+        }
+        _ => ExportGamesError::Failed(error.to_string()),
     }
-    if kind == io::ErrorKind::PermissionDenied
-        || kind == io::ErrorKind::ReadOnlyFilesystem
-        || matches!(raw, Some(13 | 30))
-    {
-        return ExportGamesError::ReadOnlyFolder(path.to_path_buf());
-    }
-    ExportGamesError::Failed(error.to_string())
 }
 
 #[cfg(test)]
@@ -119,6 +116,7 @@ mod tests {
         writer.write_all(b"partial").unwrap();
         writer.abort();
         assert_eq!(fs::read(&target).unwrap(), b"new content");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
         let mut dropped = FileExportTarget::new().open_writer(&target).unwrap();
         dropped.write_all(b"partial").unwrap();
         drop(dropped);
@@ -148,6 +146,25 @@ mod tests {
             fs::metadata(&real).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn a_full_disk_and_a_locked_folder_are_told_apart() {
+        let path = Path::new("/games/out.pgn");
+        let mapped = |kind: io::ErrorKind| map_io_error(path, &kind.into());
+        for kind in [io::ErrorKind::StorageFull, io::ErrorKind::QuotaExceeded] {
+            assert_eq!(mapped(kind), ExportGamesError::DiskFull(path.into()));
+        }
+        for kind in [
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::ReadOnlyFilesystem,
+        ] {
+            assert_eq!(mapped(kind), ExportGamesError::ReadOnlyFolder(path.into()));
+        }
+        assert!(matches!(
+            mapped(io::ErrorKind::TimedOut),
+            ExportGamesError::Failed(_)
+        ));
     }
 
     #[test]

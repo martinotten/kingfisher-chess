@@ -103,20 +103,11 @@ impl SessionFilePort for FileSessionPort {
     }
 
     fn file_stamp(&self, path: &Path) -> Result<Option<FileStamp>, RestoreSessionError> {
-        match fs::metadata(path) {
-            Ok(metadata) if metadata.is_dir() => {
-                return Err(session_io(
-                    path,
-                    io::Error::new(io::ErrorKind::InvalidInput, "path is a directory"),
-                ));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(source) => return Err(session_io(path, source)),
+        match read_with_stamp(path) {
+            Ok((_, stamp)) => Ok(Some(stamp)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(source) => Err(session_io(path, source)),
         }
-        read_with_stamp(path)
-            .map(|(_, stamp)| Some(stamp))
-            .map_err(|source| session_io(path, source))
     }
 }
 

@@ -101,14 +101,9 @@ fn identity_path(path: &Path) -> PathBuf {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let absolute_parent = if parent.is_absolute() {
-        parent.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map(|current| current.join(parent))
-            .unwrap_or_else(|_| parent.to_path_buf())
-    };
-    let stable_parent = fs::canonicalize(&absolute_parent).unwrap_or(absolute_parent);
+    let stable_parent = fs::canonicalize(parent)
+        .or_else(|_| std::path::absolute(parent))
+        .unwrap_or_else(|_| parent.to_path_buf());
     match path.file_name() {
         Some(name) => stable_parent.join(name),
         None => stable_parent,

@@ -658,3 +658,55 @@ fn only_missing_source_paths_count_as_gone() {
     ));
     assert!(!super::read_progress::old_source_is_gone(""));
 }
+
+#[test]
+fn only_progress_files_are_searched_for_a_moved_repertoire() {
+    use super::encode_file::is_progress_file_name;
+    assert!(is_progress_file_name("practice-openings-1f.json"));
+    assert!(!is_progress_file_name(
+        "practice-openings-1f.json.unreadable-1"
+    ));
+    assert!(!is_progress_file_name("choices.json"));
+}
+
+#[test]
+fn a_file_with_the_progress_of_the_other_side_is_moved_aside() {
+    let dir = tempdir().unwrap();
+    let store = FilePracticeStore::new(dir.path().join("profile"));
+    let pgn = write_pgn(dir.path(), "rep.pgn", "1. e4 e5 2. Nf3 *");
+    save_reviewed(&store, &pgn);
+    let black = store.progress_path(&pgn, Color::Black);
+    fs::copy(store.progress_path(&pgn, Color::White), &black).unwrap();
+    let opened = open(&pgn, Color::Black, &store);
+    assert_eq!(reviewed_cards(&opened), 0);
+    assert!(matches!(
+        opened.notice,
+        Some(PracticeNotice::UnreadableFile { .. })
+    ));
+}
+
+#[test]
+fn progress_is_taken_over_only_for_the_same_side_and_from_a_file_that_is_gone() {
+    let dir = tempdir().unwrap();
+    let store = FilePracticeStore::new(dir.path().join("profile"));
+    let text = "1. e4 e5 2. Nf3 *";
+    let old = write_pgn(dir.path(), "old.pgn", text);
+    save_reviewed(&store, &old);
+    let copy = write_pgn(dir.path(), "copy.pgn", text);
+    let reviewed = |color| reviewed_cards(&open(&copy, color, &store));
+    assert_eq!(reviewed(Color::White), 0, "the old file still exists");
+    fs::remove_file(&old).unwrap();
+    assert_eq!(reviewed(Color::Black), 0, "the other side");
+    assert_eq!(reviewed(Color::White), 1);
+}
+
+#[test]
+fn a_repertoire_without_cards_takes_over_nothing() {
+    let dir = tempdir().unwrap();
+    let store = FilePracticeStore::new(dir.path().join("profile"));
+    let old = write_pgn(dir.path(), "old.pgn", "1. e4 e5 2. Nf3 *");
+    save_reviewed(&store, &old);
+    fs::remove_file(&old).unwrap();
+    let empty = write_pgn(dir.path(), "empty.pgn", "*");
+    assert!(open(&empty, Color::White, &store).progress.cards.is_empty());
+}

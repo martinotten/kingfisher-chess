@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use kingfisher_app::browse_files::{
-    BrowseError, EntryPath, EntryStatus, FileBrowser, FileKind, FileName, FileShelf, MoveEntry,
-    NewFile, NewFolder, RenameEntry,
+    BrowseError, EntryPath, EntryStatus, FileBrowser, FileKind, FileName, FileShelf, ModifiedTime,
+    MoveEntry, NewFile, NewFolder, RenameEntry,
 };
 use kingfisher_app::name_file::MAX_NAME_BYTES;
 use serde_json::Value;
@@ -1631,4 +1631,20 @@ fn list_skips_non_regular_pgn_entries() {
     let entries = shelf(root).list().unwrap();
     assert!(entries.is_empty());
     drop(socket);
+}
+
+#[test]
+fn a_linked_file_shows_the_date_of_its_games_and_needs_the_ending_of_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let games = temp.path().join("games.pgn");
+    fs::write(&games, "GAME").unwrap();
+    let root = temp.path().join("root");
+    let shelf = shelf(&root);
+    std::os::unix::fs::symlink(&games, root.join("linked.pgn")).unwrap();
+    std::os::unix::fs::symlink(&games, root.join("linked.txt")).unwrap();
+    let entries = shelf.list().unwrap();
+    let changed = fs::metadata(&games).unwrap().modified().unwrap();
+    let dates: Vec<_> = entries.iter().map(|entry| entry.modified).collect();
+    assert_eq!(dates, [ModifiedTime::from_system_time(changed)]);
+    assert!(dates[0].is_some());
 }
