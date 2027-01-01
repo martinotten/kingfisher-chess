@@ -36,8 +36,8 @@ async fn setup_shows_fields_explains_errors_and_keeps_start_pressable(cx: &mut T
         assert!(visual.debug_bounds(leak(id)).is_some(), "missing {id}");
     }
     let button = bounds(visual, "play-start-game");
-    let area = bounds(visual, "play-start-area");
-    assert!(button.size.width < area.size.width);
+    let page = bounds(visual, "play-setup-scroll");
+    assert!(button.bottom() <= page.top(), "it does not scroll away");
     assert!(f32::from(button.size.width) < 220.0);
     type_into(visual, "play-first-name-wrap", "");
     assert!(setup_view(&fixture).problems.is_empty());
