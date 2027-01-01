@@ -22,12 +22,16 @@ pub(super) fn render_ratings(summary: &PlayerSummary, cx: &App) -> Stateful<Div>
         let day = date_text(language, last).unwrap_or_default();
         tr_args!(language, "player.ratings.last", "rating" => rating, "day" => day)
     });
-    let texts: Vec<_> = last
-        .into_iter()
-        .chain([best_text(language, best)])
-        .collect();
-    let text = texts.join(" · ");
-    let part = part.child(note("player-rating-summary", text.clone(), theme));
+    let best = best_text(language, best);
+    let text = last
+        .iter()
+        .chain([&best])
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let part = part
+        .children(last.map(|last| note("player-rating-last", last, theme)))
+        .child(note("player-rating-best", best, theme));
     match RatingCurve::new(&summary.ratings) {
         Some(curve) => part.child(render_curve(curve, text, theme)),
         None => part,

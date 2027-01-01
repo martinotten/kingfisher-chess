@@ -142,10 +142,9 @@ async fn what_is_unknown_is_left_out(cx: &mut TestAppContext) {
     view.update(profile.visual, |view, cx| view.set_state(Some(one), cx));
     profile.draw();
     let tree = profile.tree();
-    assert!(
-        tree.contains("Zuletzt 2000 (2023) · Höchste 2000 (2023)"),
-        "{tree}"
-    );
+    for text in ["\"Zuletzt 2000 (2023)\"", "\"Höchste 2000 (2023)\""] {
+        assert!(tree.contains(text), "{text} is missing in {tree}");
+    }
     assert!(profile.visual.debug_bounds("player-rating-curve").is_none());
 
     let undated = state(vec![rated(0, 2000)]);

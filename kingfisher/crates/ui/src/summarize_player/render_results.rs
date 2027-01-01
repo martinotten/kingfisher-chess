@@ -56,7 +56,7 @@ fn render_side(id: &'static str, side: &'static str, tally: Tally, cx: &App) -> 
                     div()
                         .text_size(px(theme.text.xs))
                         .text_color(theme.palette.muted_text)
-                        .child(results),
+                        .child(short_results(language, tally)),
                 ),
         )
         .child(
@@ -96,6 +96,17 @@ fn results_text(language: Language, tally: Tally) -> String {
         "wins" => count(tally.wins),
         "draws" => count(tally.draws),
         "losses" => count(tally.losses)
+    )
+}
+
+/// Wins, draws and losses the way chess tables write them: `+5 =2 −1`.
+fn short_results(language: Language, tally: Tally) -> String {
+    let count = |count: u32| format_integer(language, i64::from(count));
+    format!(
+        "+{} ={} \u{2212}{}",
+        count(tally.wins),
+        count(tally.draws),
+        count(tally.losses)
     )
 }
 
