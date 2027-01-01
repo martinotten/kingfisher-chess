@@ -330,3 +330,15 @@ async fn sync_lists_resets_only_for_count_changes_and_keeps_scroll_otherwise(
         assert_eq!(view.gap_list.logical_scroll_top().item_ix, 0);
     });
 }
+
+#[gpui::test]
+async fn the_bar_shows_how_many_positions_are_counted(cx: &mut TestAppContext) {
+    let mut state = overview_without_lists();
+    state.comparison = GameComparison::Running { done: 1, total: 4 };
+    let (_fixture, visual) = open(cx, state);
+    draw(visual);
+    let tree = a11y(visual);
+    assert!(tree.contains("Counting games: 1 of 4 positions"), "{tree}");
+    assert!(tree.contains("\"numeric_value\": 25"), "{tree}");
+    assert!(!tree.contains("No gaps found."), "nobody knows yet");
+}

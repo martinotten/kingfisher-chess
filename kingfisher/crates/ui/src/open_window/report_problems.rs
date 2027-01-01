@@ -77,7 +77,8 @@ fn path_problem(message: String, action: &'static str) -> Problem {
 }
 
 pub(super) fn prompt_problem(language: Language, error: &PromptError) -> Problem {
-    let message = error.to_string();
+    let reason = error.to_string();
+    let message = tr_args!(language, "open.error.dialog", "reason" => reason);
     Problem::new(message, tr!(language, "open.action.try_dialog"))
 }
 

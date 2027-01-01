@@ -1,8 +1,8 @@
 //! The form for title, file name and description of a database.
 
 use gpui::{
-    App, AppContext as _, ClickEvent, Context, Entity, Role, Stateful, WeakEntity, Window, div,
-    prelude::*, px,
+    App, AppContext as _, ClickEvent, Context, Entity, KeyDownEvent, Role, Stateful, WeakEntity,
+    Window, div, prelude::*, px,
 };
 use kingfisher_app::browse_databases::{
     DatabaseLabels, ManageDatabasesError, ManageDatabasesState,
@@ -133,18 +133,23 @@ impl ManageDatabasesView {
     ) -> Option<Stateful<gpui::Div>> {
         let question = state.rename_question()?;
         let theme = Theme::current(cx);
-        let name = question
-            .from
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy();
-        let heading = tr_args!(language, "manage.rename.heading", "name" => name);
+        let heading = tr_args!(
+            language,
+            "manage.rename.heading",
+            "name" => state.title_of(&question.from)
+        );
         Some(
             div()
                 .id("manage-rename-form")
                 .debug_selector(|| "manage-rename-form".to_owned())
                 .role(Role::Group)
                 .aria_label(heading.clone())
+                .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        view.end_rename(ManageDatabasesEvent::CancelRename, window, cx);
+                    }
+                }))
                 .flex()
                 .flex_col()
                 .gap(px(theme.spacing.sm))

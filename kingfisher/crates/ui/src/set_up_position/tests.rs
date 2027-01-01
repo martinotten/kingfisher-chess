@@ -743,18 +743,18 @@ async fn german_texts_and_validation_messages_are_translated(cx: &mut TestAppCon
     assert_contains(
         &tree,
         &[
-            "Position einrichten",
+            "Stellung aufbauen",
             "Figuren",
             "Am Zug",
-            "Rochade-Rechte",
+            "Rochaderechte",
             "Halbzugzähler",
             "Zugnummer",
             "Grundstellung",
             "Leeren",
             "Drehen",
-            "Position übernehmen",
+            "Stellung übernehmen",
             "Abbrechen",
-            "Gültige Position",
+            "Gültige Stellung",
         ],
     );
     click(visual, "setup-clear");

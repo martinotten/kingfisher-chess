@@ -287,6 +287,26 @@ async fn new_database_dialog_opens_and_closes_with_escape(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+async fn escape_gives_up_editing_the_labels(cx: &mut TestAppContext) {
+    let (fixture, visual) = open(cx, ready_state());
+    let path = std::path::Path::new("/tmp/db/a.duckdb");
+    fixture.state.borrow_mut().catalog.select(path);
+    fixture.state.borrow_mut().catalog.ask_rename(path);
+    refresh(&fixture, visual);
+    let save = visual.debug_bounds("manage-rename-save").expect("save");
+    let title = gpui::point(
+        save.center().x + gpui::px(200.0),
+        save.origin.y - gpui::px(100.0),
+    );
+    visual.simulate_click(title, Modifiers::none());
+    visual.simulate_keystrokes("escape");
+    assert_eq!(
+        fixture.events.borrow().last(),
+        Some(&ManageDatabasesEvent::CancelRename)
+    );
+}
+
+#[gpui::test]
 async fn remove_question_and_rename_form_require_confirmation(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, ready_state());
     fixture

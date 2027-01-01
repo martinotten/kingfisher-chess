@@ -1,8 +1,7 @@
 //! Palette, side to move, castling rights and en passant controls.
 
 use gpui::{
-    Context, FontWeight, IntoElement, MouseButton, MouseDownEvent, Role, Stateful, div, prelude::*,
-    px,
+    Context, IntoElement, MouseButton, MouseDownEvent, Role, Stateful, div, prelude::*, px,
 };
 use kingfisher_app::set_up_position::{SetupAction, SetupSnapshot};
 use shakmaty::{CastlingSide, Color, Piece};
@@ -24,8 +23,7 @@ fn section_title(theme: Theme, slug: &'static str, title: &'static str) -> State
         .aria_level(3)
         .aria_label(title)
         .text_size(px(theme.text.sm))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme.palette.text)
+        .text_color(theme.palette.muted_text)
         .child(title)
 }
 
@@ -106,13 +104,20 @@ impl SetupPositionView {
             } else {
                 theme.palette.border
             })
-            .bg(if active {
-                theme.palette.selection
+            // Black pieces need the ground of the board to be seen in the dark theme.
+            .bg(if option.is_some() {
+                theme.palette.board_light
             } else {
                 theme.palette.panel
             })
             .cursor_pointer()
-            .hover(crate::apply_theme::hover_choice(theme, active))
+            .hover(move |style| {
+                if active {
+                    style
+                } else {
+                    style.border_color(theme.palette.muted_text)
+                }
+            })
             .child(palette_symbol(
                 option,
                 BoardDisplay::current(cx).pieces,
@@ -173,7 +178,8 @@ impl SetupPositionView {
     ) -> Stateful<gpui::Div> {
         let theme = Theme::current(cx);
         let language = Language::current(cx);
-        let mut row = div().flex().flex_wrap().gap(px(theme.spacing.xs)).w_full();
+        // One row for each colour.
+        let mut row = div().grid().grid_cols(2).gap(px(theme.spacing.xs)).w_full();
         for slot in snapshot.castling {
             let id = castling_id(slot.color, slot.side);
             let kind = if slot.enabled {
@@ -192,6 +198,7 @@ impl SetupPositionView {
                     view.dispatch(&action, cx);
                 }))
                 .render(cx)
+                .w_full()
                 .aria_selected(slot.enabled);
             row = row.child(button);
         }

@@ -29,6 +29,7 @@ impl SetupPositionView {
             .gap(px(theme.spacing.sm))
             .px(px(layout.padding))
             .pt(px(layout.padding))
+            .pb(px(theme.spacing.sm))
             .w_full()
             .child(
                 div()

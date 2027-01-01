@@ -99,6 +99,18 @@ impl ManageDatabasesState {
         &self.entries
     }
 
+    /// The title of the database at `path`, or its file name while it is not listed.
+    pub fn title_of(&self, path: &Path) -> String {
+        let listed = self.entries.iter().find(|entry| entry.path == path);
+        listed.map_or_else(
+            || {
+                let name = path.file_stem().unwrap_or_default();
+                name.to_string_lossy().into_owned()
+            },
+            DatabaseEntry::title,
+        )
+    }
+
     /// Selected database path.
     pub fn selected(&self) -> Option<&Path> {
         self.selected.as_deref()
@@ -177,21 +189,6 @@ impl ManageDatabasesState {
     pub fn dismiss_error(&mut self) {
         self.error = None;
     }
-}
-
-fn title_of(entry: &DatabaseEntry) -> String {
-    entry
-        .info
-        .as_ref()
-        .map(|info| info.title.trim().to_owned())
-        .filter(|title| !title.is_empty())
-        .unwrap_or_else(|| title_from_path(&entry.path))
-}
-
-fn title_from_path(path: &Path) -> String {
-    path.file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 fn path_from_name(question: &RenameQuestion, name: &str) -> Result<PathBuf, ManageDatabasesError> {

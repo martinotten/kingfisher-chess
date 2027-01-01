@@ -207,15 +207,17 @@ fn header_row(language: Language, theme: Theme) -> gpui::Stateful<gpui::Div> {
 
 fn entry_cells(language: Language, entry: &DatabaseEntry) -> EntryCells {
     let title = entry.title();
-    let path = entry.path.to_string_lossy();
+    // The folder is shown once above the list.
+    let file = entry.path.file_name().unwrap_or_default();
+    let file = file.to_string_lossy();
     let description = entry
         .info
         .as_ref()
         .map_or("", |info| info.description.trim());
     let detail = if description.is_empty() {
-        path.into_owned()
+        file.into_owned()
     } else {
-        format!("{description} · {path}")
+        format!("{description} · {file}")
     };
     let size = format_bytes(language, entry.bytes);
     match &entry.info {

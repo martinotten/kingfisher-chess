@@ -6,7 +6,7 @@ use super::super::describe_databases::{DatabaseEntry, DatabaseLabels, DatabaseRe
 use super::super::error::ManageDatabasesError;
 use super::{
     DatabaseRemoveJob, DatabaseRenameJob, ManageDatabasesState, RemoveQuestion, RenameQuestion,
-    path_from_name, title_of,
+    path_from_name,
 };
 
 impl ManageDatabasesState {
@@ -17,7 +17,7 @@ impl ManageDatabasesState {
         };
         self.remove_question = Some(RemoveQuestion {
             path: entry.path.clone(),
-            title: title_of(entry),
+            title: entry.title(),
         });
         true
     }

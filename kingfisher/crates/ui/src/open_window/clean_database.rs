@@ -15,7 +15,7 @@ use crate::translate_text::Language;
 
 impl Workspace {
     pub(super) fn ask_clean_database(&mut self, database: PathBuf, cx: &mut Context<Self>) {
-        let title = database.file_stem().unwrap_or_default().to_string_lossy();
+        let title = self.databases.browse.state.catalog.title_of(&database);
         let spec = clean_database_spec(Language::current(cx), &title);
         self.ask_about_database(spec, DialogState::CleanDatabase(database), cx);
     }
@@ -75,9 +75,10 @@ impl Workspace {
         if chosen.games.is_empty() || self.dialogs.dialog.is_some() {
             return;
         }
-        let title = chosen.database.file_stem().unwrap_or_default();
+        let catalog = &self.databases.browse.state.catalog;
+        let title = catalog.title_of(&chosen.database);
         let count = chosen.games.len() as u64;
-        let spec = delete_games_spec(Language::current(cx), count, &title.to_string_lossy());
+        let spec = delete_games_spec(Language::current(cx), count, &title);
         self.ask_about_database(spec, DialogState::DeleteGames(chosen), cx);
     }
 

@@ -46,7 +46,7 @@ impl ManageDatabasesView {
             .w_full()
             .min_w_0();
         bar = bar
-            .child(self.new_database_button(language, cx))
+            .child(self.new_database_button(language, usable, cx))
             .child(self.refresh_button(&spec, cx));
         for action in action_specs(language, !usable, busy) {
             bar = bar.child(self.action_button(&spec, action, cx));
@@ -57,12 +57,19 @@ impl ManageDatabasesView {
     fn new_database_button(
         &self,
         language: Language,
+        has_chosen: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
+        // With a chosen database its games are the main action.
+        let kind = if has_chosen {
+            ButtonKind::Secondary
+        } else {
+            ButtonKind::Primary
+        };
         Button::new(
             "manage-new-database",
             tr!(language, "manage.create.open"),
-            ButtonKind::Primary,
+            kind,
         )
         .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
             view.open_create(window, cx);

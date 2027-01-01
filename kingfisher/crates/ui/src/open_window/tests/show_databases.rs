@@ -726,7 +726,7 @@ async fn the_found_games_are_deleted_after_a_question_that_counts_them(cx: &mut 
     draw(&mut visual);
     let tree = a11y(&mut visual);
     assert!(tree.contains("Delete 1 found game?"), "{tree}");
-    assert!(tree.contains("from “games” for good"), "{tree}");
+    assert!(tree.contains("from “Games” for good"), "{tree}");
     click_debug(&mut visual, "dialog-choice-cancel");
     settle(&mut visual, &harness);
     draw(&mut visual);
