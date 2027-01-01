@@ -6,6 +6,7 @@ use kingfisher_app::check_update::{
     Repository, UpdateChecker, UpdateError, UpdateHttp, UpdateRequest,
 };
 use kingfisher_app::explore_online::{Explorer, ExplorerError, ExplorerHttp, ExplorerRequest};
+use kingfisher_app::find_fide_player::{FideError, FideHttp, FideList, FideRequest};
 use kingfisher_app::paste_game::{GameFetcher, LinkHttp, LinkRequest, PasteError};
 use kingfisher_app::probe_tablebase::{Tablebase, TablebaseError, TablebaseHttp, TablebaseRequest};
 use kingfisher_app::run_jobs::Cancel;
@@ -22,6 +23,10 @@ const POSITION: &str = r#"{"white": 5, "draws": 3, "black": 2,
 const GAME: &str = "[White \"Carlsen\"]\n[Black \"Nakamura\"]\n\n1. e4 e5 2. Nf3 1-0\n";
 const ENDGAME: &str = r#"{"category": "win", "dtm": 1, "moves": [
     {"uci": "h7h8q", "category": "loss", "dtm": 0, "dtz": 0}]}"#;
+
+/// The rating list knows one of the players in the seeded database.
+const FIDE: &str = r#"[{"id": 8603677, "name": "Ding, Liren", "federation": "CHN", "year": 1992,
+    "title": "GM", "standard": 2734, "rapid": 2776}]"#;
 
 /// The page of the release in [`RELEASES`].
 pub(super) const RELEASE_PAGE: &str =
@@ -42,6 +47,7 @@ impl FakeOnline {
         OnlinePorts {
             explorer: Arc::new(Explorer::new(Arc::clone(self) as Arc<dyn ExplorerHttp>)),
             tablebase: Arc::new(Tablebase::new(Arc::clone(self) as Arc<dyn TablebaseHttp>)),
+            fide: Arc::new(FideList::new(Arc::clone(self) as Arc<dyn FideHttp>)),
             games: Arc::new(GameFetcher::new(Arc::clone(self) as Arc<dyn LinkHttp>)),
         }
     }
@@ -73,6 +79,7 @@ impl FakeOnline {
         let body = match address {
             game if game.contains("/pgn/") || game.contains("/export/") => GAME,
             endgame if endgame.contains("tablebase") => ENDGAME,
+            fide if fide.contains("/fide/") => FIDE,
             releases if releases.ends_with("/releases") => RELEASES,
             _ => POSITION,
         };
@@ -101,6 +108,16 @@ impl ExplorerHttp for FakeOnline {
         Box::pin(ready(
             self.answer(&request.url).map_err(ExplorerError::from),
         ))
+    }
+}
+
+impl FideHttp for FakeOnline {
+    fn fetch(
+        &self,
+        request: FideRequest,
+        _: Cancel,
+    ) -> BoxFuture<'static, Result<Vec<u8>, FideError>> {
+        Box::pin(ready(self.answer(&request.url).map_err(FideError::from)))
     }
 }
 

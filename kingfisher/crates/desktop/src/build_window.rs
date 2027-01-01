@@ -12,6 +12,7 @@ use kingfisher_app::browse_files::{self, FileShelf};
 use kingfisher_app::check_update::{Repository, UpdateChecker, UpdateHttp};
 use kingfisher_app::connect_account::AccountFlow;
 use kingfisher_app::explore_online::{Explorer, ExplorerHttp};
+use kingfisher_app::find_fide_player::{FideHttp, FideList};
 use kingfisher_app::import_puzzles::PuzzleListPort;
 use kingfisher_app::install_engine::{EngineCatalogue, EngineTarget};
 use kingfisher_app::open_game::Launch;
@@ -103,12 +104,7 @@ pub fn build_services_with(
         analysis: AnalysisPorts {
             start: Arc::new(LocalAnalysis::new(runtime.clone(), launcher.clone())),
         },
-        engines: EnginePorts {
-            probe: Arc::new(LocalEngineProbe::new(runtime.clone(), launcher.clone())),
-            downloads: Arc::new(downloads),
-            permission,
-            target: EngineTarget::current(),
-        },
+        engines: engine_ports(&runtime, &launcher, downloads, permission),
         reviews: review_ports(&runtime, &launcher),
         play: play_ports(&runtime, launcher),
         files: FilePorts {
@@ -118,7 +114,12 @@ pub fn build_services_with(
         },
         databases,
         updates: update_ports(servers.releases),
-        online: online_ports(servers.explorer, servers.tablebase, servers.games),
+        online: online_ports(
+            servers.explorer,
+            servers.tablebase,
+            servers.fide,
+            servers.games,
+        ),
         workspace: WorkspacePorts {
             choices,
             jobs: Arc::new(BlockingJobs::new(runtime)),
@@ -137,6 +138,20 @@ fn account_ports(flow: AccountFlow, data_dir: &Path) -> AccountPorts {
     }
 }
 
+fn engine_ports(
+    runtime: &Handle,
+    launcher: &Arc<dyn EngineLauncher>,
+    downloads: LocalDownloads,
+    permission: Arc<NetworkPermission>,
+) -> EnginePorts {
+    EnginePorts {
+        probe: Arc::new(LocalEngineProbe::new(runtime.clone(), Arc::clone(launcher))),
+        downloads: Arc::new(downloads),
+        permission,
+        target: EngineTarget::current(),
+    }
+}
+
 fn update_ports(releases: Arc<dyn UpdateHttp>) -> UpdatePorts {
     UpdatePorts {
         checker: Arc::new(UpdateChecker::new(releases, Repository::kingfisher())),
@@ -147,11 +162,13 @@ fn update_ports(releases: Arc<dyn UpdateHttp>) -> UpdatePorts {
 fn online_ports(
     explorer: Arc<dyn ExplorerHttp>,
     tablebase: Arc<dyn TablebaseHttp>,
+    fide: Arc<dyn FideHttp>,
     games: Arc<dyn LinkHttp>,
 ) -> OnlinePorts {
     OnlinePorts {
         explorer: Arc::new(Explorer::new(explorer)),
         tablebase: Arc::new(Tablebase::new(tablebase)),
+        fide: Arc::new(FideList::new(fide)),
         games: Arc::new(GameFetcher::new(games)),
     }
 }

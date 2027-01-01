@@ -1,5 +1,6 @@
 //! The profile next to the list of players.
 
+use kingfisher_app::allow_network::RequestError;
 use kingfisher_app::summarize_player::SummarizePlayerError;
 
 use super::*;
@@ -90,4 +91,49 @@ async fn a_profile_that_failed_is_closed_and_chosen_again(cx: &mut TestAppContex
     assert!(visual.debug_bounds("player-view").is_none());
     click(&harness, &mut visual, "find-player-row-0");
     assert!(visual.debug_bounds("player-results").is_some());
+}
+
+/// Shows a profile and asks the rating list about them.
+fn ask_fide(harness: &Harness, handle: &WindowHandle<Workspace>, visual: &mut VisualTestContext) {
+    workspace_click(handle, visual, |ws, cx| ws.describe_find_player("Ding", cx));
+    settle(visual, harness);
+    draw(visual);
+    assert!(harness.online.take_asked().is_empty(), "asked unbidden");
+    click(harness, visual, "player-fide-find");
+}
+
+#[gpui::test]
+async fn the_rating_list_is_asked_on_request_only(cx: &mut TestAppContext) {
+    let (harness, _database) = show_databases::seeded_harness();
+    let (handle, mut visual) = open_workspace(cx, harness.services()).await;
+    settle(&mut visual, &harness);
+    for id in ["sidebar-databases", "manage-row-0", "manage-open"] {
+        click(&harness, &mut visual, id);
+    }
+    ask_fide(&harness, &handle, &mut visual);
+    let asked = harness.online.take_asked();
+    assert_eq!(asked, ["lichess.org/api/fide/player"]);
+    assert!(a11y(&mut visual).contains("Open the FIDE page of GM Ding, Liren"));
+    click(&harness, &mut visual, "player-fide-open-0");
+    let page = visual.opened_url();
+    assert_eq!(
+        page.as_deref(),
+        Some("https://ratings.fide.com/profile/8603677")
+    );
+
+    // The answer belongs to one player; the next profile starts without one.
+    workspace_click(&handle, &mut visual, |ws, cx| {
+        ws.describe_find_player("Carlsen", cx);
+    });
+    settle(&mut visual, &harness);
+    draw(&mut visual);
+    assert!(visual.debug_bounds("player-fide-entry-0").is_none());
+    assert!(visual.debug_bounds("player-fide-find").is_some());
+
+    *lock(&harness.online.failure) = Some(RequestError::Offline);
+    ask_fide(&harness, &handle, &mut visual);
+    assert!(visual.debug_bounds("player-fide-problem").is_some());
+    *lock(&harness.online.failure) = None;
+    click(&harness, &mut visual, "player-fide-find");
+    assert!(visual.debug_bounds("player-fide-entry-0").is_some());
 }

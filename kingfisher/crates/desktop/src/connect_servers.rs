@@ -13,6 +13,7 @@ use kingfisher_app::connect_account::{
     TokenStorage, TokenVault,
 };
 use kingfisher_app::explore_online::{ExplorerError, ExplorerHttp, ExplorerRequest};
+use kingfisher_app::find_fide_player::{FideError, FideHttp, FideRequest};
 use kingfisher_app::import_puzzles::{ImportPuzzlesError, ListJob, PuzzleListPort};
 use kingfisher_app::install_engine::{
     ArchiveRequest, ArchiveSink, CatalogueRequest, EngineError, EngineHttp,
@@ -24,6 +25,7 @@ use kingfisher_network::allow_network::HttpClient;
 use kingfisher_network::check_update::UpdateClient;
 use kingfisher_network::connect_account::{ConnectAccountClient, KeyringVault, LoopbackServer};
 use kingfisher_network::explore_online::ExplorerClient;
+use kingfisher_network::find_fide_player::FideClient;
 use kingfisher_network::import_puzzles::PuzzleListClient;
 use kingfisher_network::install_engine::EngineClient;
 use kingfisher_network::paste_game::LinkClient;
@@ -40,6 +42,8 @@ pub struct Servers {
     pub engines: Arc<dyn EngineHttp>,
     /// Tells what was played in a position.
     pub explorer: Arc<dyn ExplorerHttp>,
+    /// Searches the rating list of FIDE.
+    pub fide: Arc<dyn FideHttp>,
     /// Knows single games by their link.
     pub games: Arc<dyn LinkHttp>,
     /// Publishes the puzzles of Lichess.
@@ -64,6 +68,7 @@ impl Servers {
             releases: Arc::new(UpdateClient::new(client.clone())),
             engines: Arc::new(EngineClient::new(client.clone())),
             explorer: Arc::new(ExplorerClient::new(client.clone())),
+            fide: Arc::new(FideClient::new(client.clone())),
             games: Arc::new(LinkClient::new(client.clone())),
             puzzles: Arc::new(PuzzleListClient::new(client.clone())),
             tablebase: Arc::new(TablebaseClient::new(client)),
@@ -81,6 +86,7 @@ impl Servers {
             releases: Arc::new(Unreachable),
             engines: Arc::new(Unreachable),
             explorer: Arc::new(Unreachable),
+            fide: Arc::new(Unreachable),
             games: Arc::new(Unreachable),
             puzzles: Arc::new(Unreachable),
             tablebase: Arc::new(Unreachable),
@@ -130,6 +136,12 @@ impl ExplorerHttp for Unreachable {
         _: ExplorerRequest,
         _: Cancel,
     ) -> BoxFuture<'static, Result<Vec<u8>, ExplorerError>> {
+        offline()
+    }
+}
+
+impl FideHttp for Unreachable {
+    fn fetch(&self, _: FideRequest, _: Cancel) -> BoxFuture<'static, Result<Vec<u8>, FideError>> {
         offline()
     }
 }

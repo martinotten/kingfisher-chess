@@ -11,8 +11,8 @@ mod tests;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, IntoElement, Render, Role, SharedString, Stateful,
-    Window, div, prelude::*, px,
+    AnyElement, AnyView, App, ClickEvent, Context, Div, IntoElement, Render, Role, SharedString,
+    Stateful, Window, div, prelude::*, px,
 };
 use kingfisher_app::summarize_player::{PlayerState, Speed};
 
@@ -36,6 +36,7 @@ type EventHandler = Rc<dyn Fn(SummarizePlayerEvent, &mut App)>;
 /// Shows the profile of the chosen player.
 pub struct SummarizePlayerView {
     state: Option<PlayerState>,
+    rating_list: Option<AnyView>,
     handler: EventHandler,
 }
 
@@ -44,6 +45,7 @@ impl SummarizePlayerView {
     pub fn new(handler: impl Fn(SummarizePlayerEvent, &mut App) + 'static) -> Self {
         Self {
             state: None,
+            rating_list: None,
             handler: Rc::new(handler),
         }
     }
@@ -51,6 +53,12 @@ impl SummarizePlayerView {
     /// Shows this player, or nothing.
     pub fn set_state(&mut self, state: Option<PlayerState>, cx: &mut Context<Self>) {
         self.state = state;
+        cx.notify();
+    }
+
+    /// Shows `view` as the part about the rating list of FIDE.
+    pub fn set_rating_list(&mut self, view: AnyView, cx: &mut Context<Self>) {
+        self.rating_list = Some(view);
         cx.notify();
     }
 
@@ -146,6 +154,11 @@ impl SummarizePlayerView {
         parts.push(note("player-games", count, theme).into_any_element());
         parts.push(render_results::render_results(summary, cx).into_any_element());
         parts.push(render_ratings::render_ratings(summary, cx).into_any_element());
+        parts.extend(self.rating_list.clone().map(|view| {
+            let title = tr!(language, "player.fide");
+            let part = section("player-fide", title, theme);
+            part.child(view).into_any_element()
+        }));
         parts.push(render_openings::render_openings(summary, cx).into_any_element());
         parts
     }

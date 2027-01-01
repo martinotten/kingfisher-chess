@@ -20,6 +20,7 @@ use kingfisher_app::connect_account::{
     AccountError, DownloadCursor, DownloadOptions, GameFilter, PgnSink, Provider,
 };
 use kingfisher_app::explore_online::{Explorer, OnlineFilter, OnlineQuery, OnlineSource};
+use kingfisher_app::find_fide_player::FideList;
 use kingfisher_app::import_puzzles::{
     ImportAction, ImportPuzzlesFlow, ImportRequest, ImportSummary, ImportUpdate, PuzzleSource,
 };
@@ -150,6 +151,22 @@ fn the_explorer_and_the_tablebase_answer() {
         .unwrap();
     assert_eq!(probe.outcome(), Outcome::Win);
     assert!(probe.moves.len() > 20);
+}
+
+#[test]
+#[ignore = "asks real servers"]
+fn the_rating_list_knows_the_best() {
+    let (runtime, servers) = connect();
+    let list = FideList::new(servers.fide);
+    let cancel = Cancel::new();
+    for (name, id) in [("Carlsen,M", 1_503_014), ("Kasparov, Gary", 4_100_018)] {
+        let found = runtime.block_on(list.find(name, &cancel)).unwrap();
+        let player = found.iter().find(|player| player.id == id);
+        assert!(
+            player.is_some_and(|it| it.standard > Some(2500)),
+            "{found:?}"
+        );
+    }
 }
 
 /// Opens the game behind the first link to `server` in `pgn`.

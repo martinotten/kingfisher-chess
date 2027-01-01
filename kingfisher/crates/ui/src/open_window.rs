@@ -23,6 +23,7 @@ mod describe_tab;
 mod explore_online;
 mod explore_position;
 mod export_games;
+mod find_fide_player;
 mod find_games;
 mod find_help;
 mod import_games;

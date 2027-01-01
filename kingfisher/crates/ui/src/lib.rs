@@ -19,6 +19,7 @@ pub mod enter_text;
 pub mod explore_online;
 pub mod explore_position;
 pub mod export_games;
+pub mod find_fide_player;
 pub mod find_games;
 pub mod find_help;
 pub mod import_games;

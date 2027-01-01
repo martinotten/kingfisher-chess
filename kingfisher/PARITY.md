@@ -3,8 +3,7 @@
 Compared with `docs/gpui/parity-checklist.md`, in the order of use. A line leaves this list when a
 journey or a window test uses the feature.
 
-## Occasional use
-- FIDE profile of a player.
+Nothing is missing at the moment.
 
 ## Decided against
 - Reading databases of En Croissant: games come in as PGN.

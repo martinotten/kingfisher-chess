@@ -8,6 +8,7 @@ use kingfisher_app::run_jobs::Cancel;
 use kingfisher_app::summarize_player::{PlayerState, SummarizePlayerError, SummarizePlayerPort};
 
 use super::Workspace;
+use super::find_fide_player::FideLookup;
 use super::start_workspace::defer_update;
 use crate::summarize_player::{SummarizePlayerEvent, SummarizePlayerView};
 
@@ -17,25 +18,38 @@ pub(super) struct PlayerProfile {
     port: Arc<dyn SummarizePlayerPort>,
     state: Option<PlayerState>,
     reading: Cancel,
+    /// What FIDE knows about the same player.
+    pub(super) fide: FideLookup,
 }
 
 impl PlayerProfile {
+    /// Name of the shown player.
+    pub(super) fn name(&self) -> Option<&str> {
+        self.state.as_ref().map(PlayerState::name)
+    }
+
     pub(super) fn new(
         port: Arc<dyn SummarizePlayerPort>,
         weak: WeakEntity<Workspace>,
         cx: &mut Context<Workspace>,
     ) -> Self {
+        let fide = FideLookup::new(weak.clone(), cx);
         let decide = move |event, cx: &mut App| {
             defer_update(cx, weak.clone(), move |workspace, cx| {
                 workspace.on_player_event(event, cx);
             });
         };
-        let view = cx.new(|_| SummarizePlayerView::new(decide));
+        let view = cx.new(|cx| {
+            let mut view = SummarizePlayerView::new(decide);
+            view.set_rating_list(fide.view(), cx);
+            view
+        });
         Self {
             view,
             port,
             state: None,
             reading: Cancel::new(),
+            fide,
         }
     }
 
@@ -75,6 +89,7 @@ impl Workspace {
     /// Shows the profile of `name`, unless it is already there.
     pub(super) fn show_player(&mut self, database: &Path, name: &str, cx: &mut Context<Self>) {
         if self.databases.player.name_in(database) != Some(name) {
+            self.databases.player.fide.forget(cx);
             self.read_player(
                 PlayerState::new(database.to_path_buf(), name.to_owned()),
                 cx,
@@ -93,6 +108,7 @@ impl Workspace {
     pub(super) fn hide_player(&mut self, cx: &mut Context<Self>) {
         self.databases.player.reading.cancel();
         self.databases.player.state = None;
+        self.databases.player.fide.forget(cx);
         self.publish_player(cx);
     }
 
