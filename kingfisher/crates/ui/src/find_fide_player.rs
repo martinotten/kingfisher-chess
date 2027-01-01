@@ -76,26 +76,43 @@ fn entry_name(player: &FidePlayer) -> String {
     parts.join(" ")
 }
 
-/// What tells players of the same name apart, and their ratings.
-fn entry_details(language: Language, player: &FidePlayer) -> String {
-    let number = |number: u16| format_plain_integer(i64::from(number));
-    let rating =
-        |label: &str, rating: Option<u16>| rating.map(|it| format!("{label} {}", number(it)));
+/// What tells players of the same name apart.
+fn entry_person(language: Language, player: &FidePlayer) -> String {
     let born = player.year.map(|year| {
-        let year = number(year);
+        let year = format_plain_integer(i64::from(year));
         tr_args!(language, "player.fide.born", "year" => year)
     });
     let inactive = tr!(language, "player.fide.inactive").to_owned();
     let parts = [
         player.federation.clone(),
         born,
-        rating(tr!(language, "online.speed.classical"), player.standard),
-        rating(tr!(language, "online.speed.rapid"), player.rapid),
-        rating(tr!(language, "online.speed.blitz"), player.blitz),
         player.inactive.then_some(inactive),
     ];
     let parts: Vec<String> = parts.into_iter().flatten().collect();
     parts.join(" · ")
+}
+
+/// The ratings the player has.
+fn entry_ratings(language: Language, player: &FidePlayer) -> Vec<String> {
+    let ratings = [
+        (tr!(language, "online.speed.classical"), player.standard),
+        (tr!(language, "online.speed.rapid"), player.rapid),
+        (tr!(language, "online.speed.blitz"), player.blitz),
+    ];
+    let rated = |(speed, rating): (&str, Option<u16>)| {
+        rating.map(|rating| format!("{speed} {}", format_plain_integer(i64::from(rating))))
+    };
+    ratings.into_iter().filter_map(rated).collect()
+}
+
+/// A muted line whose parts wrap as a whole.
+fn details(parts: Vec<String>, theme: Theme) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_x(px(theme.spacing.md))
+        .text_color(theme.palette.muted_text)
+        .children(parts)
 }
 
 impl Render for FindFidePlayerView {
@@ -114,7 +131,9 @@ impl Render for FindFidePlayerView {
                 let text = tr!(language, "player.fide.none");
                 part.child(note("player-fide-none", text, theme))
             }
-            FideState::Found(players) => part.children(self.render_entries(players, cx)),
+            FideState::Found(players) => part
+                .gap(px(theme.spacing.md))
+                .children(self.render_entries(players, cx)),
             FideState::Failed(error) => {
                 let problem = error_problem(language, error);
                 part.child(problem_box(cx, "player-fide-problem", &problem))
@@ -135,41 +154,63 @@ impl FindFidePlayerView {
     }
 
     fn render_entries(&self, players: &[FidePlayer], cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let (theme, language) = (Theme::current(cx), Language::current(cx));
-        let entry = |(index, player): (usize, &FidePlayer)| {
-            let (name, page) = (entry_name(player), player.page());
-            let open = tr_args!(language, "player.fide.open", "name" => name.as_str());
-            let id = format!("player-fide-open-{index}");
-            let label = tr!(language, "help.project.open");
-            let open = Button::new(id, label, ButtonKind::Secondary)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    (view.handler)(FindFidePlayerEvent::OpenPage(page.clone()), cx);
-                }))
-                .render(cx)
-                .aria_label(open)
-                .flex_none();
-            let details = entry_details(language, player);
-            let id = format!("player-fide-entry-{index}");
-            div()
-                .id(SharedString::from(id.clone()))
-                .debug_selector(move || id)
-                .role(Role::Group)
-                .aria_label(format!("{name}, {details}"))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(theme.spacing.sm))
-                .child(
-                    div().min_w_0().child(name).child(
-                        div()
-                            .text_size(px(theme.text.sm))
-                            .text_color(theme.palette.muted_text)
-                            .child(details),
-                    ),
-                )
-                .child(open)
-                .into_any_element()
-        };
+        let entry = |(index, player)| self.render_entry(index, player, cx).into_any_element();
         players.iter().enumerate().map(entry).collect()
+    }
+
+    fn render_entry(
+        &self,
+        index: usize,
+        player: &FidePlayer,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (theme, language) = (Theme::current(cx), Language::current(cx));
+        let name = entry_name(player);
+        let person = entry_person(language, player);
+        let ratings = entry_ratings(language, player);
+        let spoken = [name.clone(), person.clone(), ratings.join(", ")];
+        let spoken: Vec<String> = spoken.into_iter().filter(|it| !it.is_empty()).collect();
+        let id = format!("player-fide-entry-{index}");
+        div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id)
+            .role(Role::Group)
+            .aria_label(spoken.join(", "))
+            .text_size(px(theme.text.sm))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(theme.spacing.sm))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(name)
+                            .child(details(vec![person], theme)),
+                    )
+                    .child(self.render_open(index, player, cx)),
+            )
+            .child(details(ratings, theme))
+    }
+
+    fn render_open(
+        &self,
+        index: usize,
+        player: &FidePlayer,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let language = Language::current(cx);
+        let (name, page) = (entry_name(player), player.page());
+        let spoken = tr_args!(language, "player.fide.open", "name" => name);
+        let id = format!("player-fide-open-{index}");
+        let label = tr!(language, "help.project.open");
+        Button::new(id, label, ButtonKind::Secondary)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                (view.handler)(FindFidePlayerEvent::OpenPage(page.clone()), cx);
+            }))
+            .render(cx)
+            .aria_label(spoken)
+            .flex_none()
     }
 }

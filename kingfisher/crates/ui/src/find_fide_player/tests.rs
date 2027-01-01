@@ -52,7 +52,7 @@ fn every_answer_is_shown_and_read_out(cx: &mut TestAppContext) {
     ];
     let tree = show(FideState::Found(players));
     for text in [
-        "\"GM Carlsen, Magnus, NOR · Jahrgang 1990 · Klassisch 2804 · Blitz 2867\"",
+        "\"GM Carlsen, Magnus, NOR · Jahrgang 1990, Klassisch 2804, Blitz 2867\"",
         "\"Carlsen, Magnus, inaktiv\"",
         "FIDE-Seite von GM Carlsen, Magnus öffnen",
     ] {
