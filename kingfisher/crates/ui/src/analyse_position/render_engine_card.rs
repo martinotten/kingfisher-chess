@@ -6,16 +6,19 @@ use gpui::{
 };
 use kingfisher_app::analyse_position::{EngineAnalysis, EngineStatus, ShownLines};
 
+use kingfisher_domain::position_score::Wdl;
+
 use super::format_score::{format_score, format_speed, score_for_position};
 
 use super::{AnalysisEvent, AnalysisView};
 use crate::apply_theme::{Button, ButtonKind, Theme};
-use crate::translate_text::{Language, tr, tr_args};
+use crate::translate_text::{Language, format_number, tr, tr_args};
 
 const STATE_WIDTH: f32 = 88.0;
 const SCORE_WIDTH: f32 = 76.0;
 const DEPTH_WIDTH: f32 = 58.0;
-const SPEED_WIDTH: f32 = 112.0;
+const SPEED_WIDTH: f32 = 84.0;
+const CHANCES_WIDTH: f32 = 72.0;
 
 /// The five visible states of an engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,7 +96,7 @@ fn stat_block(block: StatBlock, theme: Theme) -> Stateful<Div> {
         .flex()
         .flex_col()
         .flex_none()
-        .min_w(px(block.width))
+        .min_w(px(theme.grow(block.width)))
         .child(
             div()
                 .text_size(px(theme.text.xs))
@@ -123,6 +126,28 @@ fn make_stat(language: Language, caption: &'static str, value: String, width: f3
         value,
         aria,
         width,
+    }
+}
+
+/// How the engine expects the game to end, from White's side like the score.
+fn chances_stat(language: Language, wdl: Wdl) -> StatBlock {
+    let total = f64::from(wdl.win) + f64::from(wdl.draw) + f64::from(wdl.loss);
+    let percent = |part: u16| {
+        let share = f64::from(part) * 100.0 / total.max(1.0);
+        format_number(language, share, 0)
+    };
+    let [win, draw, loss] = [wdl.win, wdl.draw, wdl.loss].map(percent);
+    StatBlock {
+        caption: tr!(language, "analysis.stat.chances"),
+        value: format!("{win}/{draw}/{loss} %"),
+        aria: tr_args!(
+            language,
+            "analysis.chances.aria",
+            "win" => win,
+            "draw" => draw,
+            "loss" => loss
+        ),
+        width: CHANCES_WIDTH,
     }
 }
 
@@ -302,6 +327,10 @@ impl AnalysisView {
                 make_stat(language, speed_caption, speed, SPEED_WIDTH),
                 theme,
             ))
+            .children(
+                best.and_then(|line| line.wdl)
+                    .map(|wdl| stat_block(chances_stat(language, wdl), theme)),
+            )
             .child(div().flex_1())
             .child(self.render_copy_log(engine, cx))
     }

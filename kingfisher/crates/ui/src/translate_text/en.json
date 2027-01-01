@@ -125,6 +125,8 @@
   "analysis.rejection.wrong_type": "the value has the wrong type",
   "analysis.score.value": "Evaluation {score}",
   "analysis.speed.value": "{speed}/s",
+  "analysis.stat.chances": "W/D/L",
+  "analysis.chances.aria": "White wins {win}%, draw {draw}%, White loses {loss}%",
   "analysis.stat.aria": "{label}: {value}",
   "analysis.stat.depth": "Depth",
   "analysis.stat.score": "Score",

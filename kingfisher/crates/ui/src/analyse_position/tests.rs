@@ -1088,7 +1088,7 @@ fn stat_widths(visual: &mut VisualTestContext) -> [Option<gpui::Pixels>; 3] {
             .debug_bounds("analysis-stat-58")
             .map(|b| b.size.width),
         visual
-            .debug_bounds("analysis-stat-112")
+            .debug_bounds("analysis-stat-84")
             .map(|b| b.size.width),
     ]
 }
@@ -1362,7 +1362,7 @@ async fn long_captions_stay_on_one_line(cx: &mut TestAppContext) {
             window.refresh();
         });
         visual.run_until_parked();
-        let speed = visual.debug_bounds("analysis-stat-112").expect("speed");
+        let speed = visual.debug_bounds("analysis-stat-84").expect("speed");
         speed.size.height
     });
     heights.sort_by(|a, b| a.partial_cmp(b).expect("heights"));
@@ -1412,4 +1412,46 @@ impl AnalysisView {
             .values()
             .any(|handle| handle.contains_focused(window, cx))
     }
+}
+
+#[gpui::test]
+async fn expected_results_are_shown_when_the_engine_tells_them(cx: &mut TestAppContext) {
+    let start = start();
+    let (fixture, visual) = open(
+        cx,
+        AnalysisSnapshot {
+            position: start.clone(),
+            engines: vec![ready_engine(&start)],
+        },
+    );
+    assert!(visual.debug_bounds("analysis-stat-72").is_none());
+    let mut lines = ready_engine(&start).lines.lines().to_vec();
+    lines[0].wdl = Some(kingfisher_domain::position_score::Wdl {
+        win: 404,
+        draw: 350,
+        loss: 246,
+    });
+    let engine = EngineAnalysis {
+        lines: ShownLines::Ready {
+            position: start.clone(),
+            lines,
+        },
+        ..ready_engine(&start)
+    };
+    visual.executor().advance_clock(UPDATE_INTERVAL);
+    fixture.view.update(visual, |view, cx| {
+        let next = AnalysisSnapshot {
+            position: start,
+            engines: vec![engine],
+        };
+        view.receive_snapshot(next, cx);
+    });
+    visual.executor().advance_clock(UPDATE_INTERVAL);
+    visual.run_until_parked();
+    let tree = a11y(visual);
+    assert_tree_contains(
+        &tree,
+        &["\"label\": \"White wins 40%, draw 35%, White loses 25%\""],
+    );
+    assert!(visual.debug_bounds("analysis-stat-72").is_some());
 }
