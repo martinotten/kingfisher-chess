@@ -15,6 +15,7 @@ mod render_game;
 mod render_moves;
 mod render_panel;
 mod render_resign;
+mod render_result;
 mod render_setup;
 mod render_setup_sections;
 mod render_setup_sections_book;
