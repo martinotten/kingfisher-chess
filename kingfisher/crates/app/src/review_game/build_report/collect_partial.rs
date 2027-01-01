@@ -24,16 +24,11 @@ impl PartialTracker {
         data: &MainlineData,
         analyses: &BTreeMap<usize, PositionEvaluation>,
     ) {
-        let count = self.moves.len();
-        if count == 0 {
-            return;
-        }
-        let start = index.saturating_sub(1);
-        let end = (index + 1).min(count - 1);
-        for move_index in start..=end {
-            let report = super::evaluate_move::describe_move(data, analyses, move_index);
+        // The position counts for the move before it, the move from it, and as the
+        // evaluation two moves ago for the one after that.
+        for move_index in index.saturating_sub(1)..=index + 1 {
             if let Some(slot) = self.moves.get_mut(move_index) {
-                *slot = report;
+                *slot = super::evaluate_move::describe_move(data, analyses, move_index);
             }
         }
     }

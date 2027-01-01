@@ -754,6 +754,32 @@ async fn partial_results_hold_only_the_moves_already_judged() {
 }
 
 #[tokio::test]
+async fn a_position_found_later_still_changes_the_mark_of_the_move_after_next() {
+    let tree = parsed_tree("1. e4 e5 2. Nf3 *");
+    let engine = FakeEngine::new();
+    engine.push(Behavior::Reply(vec![line(0, &["b8c6"])]));
+    engine.push(Behavior::Reply(vec![
+        line(0, &["g1f3"]),
+        line(-500, &["d2d4"]),
+    ]));
+    engine.push(Behavior::Reply(vec![line(-300, &["e7e5"])]));
+    engine.push(Behavior::Fail(EngineError::Crashed {
+        stderr: Vec::new(),
+        stdout: Vec::new(),
+    }));
+    let mut review = GameReview::new(engine.launcher(), &Handle::current());
+    review.start(review_request(&tree)).unwrap();
+    wait_finished(&review).await;
+    let partial = review.snapshot().partial;
+    assert_eq!(partial.moves.len(), 2);
+    assert_eq!(
+        partial.moves[1].quality,
+        Some(MoveQuality::Good),
+        "the only move that holds after an inaccuracy of the opponent"
+    );
+}
+
+#[tokio::test]
 async fn engine_cancel_at_once_closes_the_process() {
     let tree = parsed_tree("1. e4 *");
     let engine = FakeEngine::new();
