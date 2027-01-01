@@ -21,15 +21,21 @@ pub enum LanguageSetting {
     English,
     /// German.
     German,
+    /// French.
+    French,
+    /// Spanish.
+    Spanish,
 }
 
 impl LanguageSetting {
-    /// Resolves the choice for a POSIX locale.
+    /// Resolves the choice for the locale of the system.
     pub fn language(self, locale: &str) -> Language {
         match self {
             Self::System => Language::detect_from_locale(locale),
             Self::English => Language::English,
             Self::German => Language::German,
+            Self::French => Language::French,
+            Self::Spanish => Language::Spanish,
         }
     }
 
@@ -72,6 +78,16 @@ impl LanguageSetting {
                 tr!(language, "settings.language.german"),
                 Self::German,
             ),
+            (
+                "fr",
+                tr!(language, "settings.language.french"),
+                Self::French,
+            ),
+            (
+                "es",
+                tr!(language, "settings.language.spanish"),
+                Self::Spanish,
+            ),
         ];
         vec![Row::new(
             "language",
@@ -111,6 +127,8 @@ mod tests {
             LanguageSetting::German.language("en_US.UTF-8"),
             Language::German
         );
+        assert_eq!(LanguageSetting::French.language("de"), Language::French);
+        assert_eq!(LanguageSetting::Spanish.language("de"), Language::Spanish);
     }
 
     #[test]
@@ -123,7 +141,7 @@ mod tests {
         let (loaded, replaced) = LanguageSetting::load(&store);
         assert!(!replaced);
         assert_eq!(loaded, LanguageSetting::German);
-        store.write(LANGUAGE_KEY, "\"fr\"").unwrap();
+        store.write(LANGUAGE_KEY, "\"klingon\"").unwrap();
         let (loaded, replaced) = LanguageSetting::load(&store);
         assert!(replaced);
         assert_eq!(loaded, LanguageSetting::System);

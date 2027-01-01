@@ -13,6 +13,16 @@ pub fn shortcut_modifier(language: Language, is_mac: bool) -> &'static str {
     }
 }
 
+/// The name of the shift key as it stands on keyboards of the language.
+pub fn shift_name(language: Language) -> &'static str {
+    match language {
+        Language::English => "Shift",
+        Language::German => "Umschalt",
+        Language::French => "Maj",
+        Language::Spanish => "Mayús",
+    }
+}
+
 /// Formats a shortcut for the platform and language.
 pub fn shortcut_text(language: Language, is_mac: bool, key: &str) -> String {
     format!("{}+{key}", shortcut_modifier(language, is_mac))

@@ -139,7 +139,13 @@ fn chances_stat(language: Language, wdl: Wdl) -> StatBlock {
     let [win, draw, loss] = [wdl.win, wdl.draw, wdl.loss].map(percent);
     StatBlock {
         caption: tr!(language, "analysis.stat.chances"),
-        value: format!("{win}/{draw}/{loss} %"),
+        value: tr_args!(
+            language,
+            "analysis.chances.value",
+            "win" => win,
+            "draw" => draw,
+            "loss" => loss
+        ),
         aria: tr_args!(
             language,
             "analysis.chances.aria",

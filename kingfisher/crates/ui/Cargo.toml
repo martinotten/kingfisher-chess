@@ -19,6 +19,7 @@ shakmaty.workspace = true
 kingfisher-app.workspace = true
 kingfisher-domain.workspace = true
 gpui.workspace = true
+sys-locale.workspace = true
 thiserror.workspace = true
 unicode-segmentation.workspace = true
 

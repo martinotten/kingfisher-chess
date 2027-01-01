@@ -1,11 +1,13 @@
-//! Number formatting for English and German.
+//! Number formatting with the separators of each language.
 
 use super::{Language, tr_args};
 
 fn separators(language: Language) -> (char, char) {
     match language {
         Language::English => (',', '.'),
-        Language::German => ('.', ','),
+        Language::German | Language::Spanish => ('.', ','),
+        // A narrow space that never breaks the line.
+        Language::French => ('\u{202f}', ','),
     }
 }
 
@@ -63,6 +65,16 @@ pub fn format_number(language: Language, value: f64, decimals: usize) -> String 
     } else {
         format!("{sign}{grouped}{decimal}{fraction}")
     }
+}
+
+/// Formats a whole percentage. The sign never moves to a line of its own.
+pub fn format_percent(language: Language, percent: u32) -> String {
+    let gap = if language == Language::English {
+        ""
+    } else {
+        "\u{202f}"
+    };
+    format!("{percent}{gap}%")
 }
 
 /// Formats a file size in mebibytes, or kibibytes for small files.

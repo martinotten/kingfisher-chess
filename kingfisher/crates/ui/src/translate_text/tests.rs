@@ -124,23 +124,31 @@ fn broad_scan(source: &str) -> Vec<(String, String)> {
     keys
 }
 
+const ALL: [Language; 4] = [
+    Language::English,
+    Language::German,
+    Language::French,
+    Language::Spanish,
+];
+
 #[test]
 fn catalogues_contain_the_same_keys_and_placeholders() {
-    let english = read_catalog::keys(Language::English).expect("English catalogue parses");
-    let german = read_catalog::keys(Language::German).expect("German catalogue parses");
-    let english: BTreeSet<&str> = english.into_iter().collect();
-    let german: BTreeSet<&str> = german.into_iter().collect();
-    assert_eq!(english, german, "both catalogues must list the same keys");
-    for key in &english {
-        let en = translate(Language::English, key);
-        let de = translate(Language::German, key);
-        assert!(!en.is_empty(), "empty English text for {key}");
-        assert!(!de.is_empty(), "empty German text for {key}");
-        assert_eq!(
-            placeholders(en),
-            placeholders(de),
-            "placeholders differ for {key}"
-        );
+    let keys_of = |language| -> BTreeSet<&str> {
+        let keys = read_catalog::keys(language).expect("catalogue parses");
+        keys.into_iter().collect()
+    };
+    let english = keys_of(Language::English);
+    for language in ALL {
+        assert_eq!(english, keys_of(language), "keys of {language:?}");
+        for key in &english {
+            let text = translate(language, key);
+            assert!(!text.is_empty(), "empty {language:?} text for {key}");
+            assert_eq!(
+                placeholders(translate(Language::English, key)),
+                placeholders(text),
+                "{language:?} placeholders differ for {key}"
+            );
+        }
     }
 }
 
@@ -159,7 +167,7 @@ fn placeholders(text: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn source_scan_finds_every_used_key_in_both_catalogues() {
+fn source_scan_finds_every_used_key_in_all_catalogues() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     collect_rust_files(&root, &mut files);
@@ -178,7 +186,7 @@ fn source_scan_finds_every_used_key_in_both_catalogues() {
             used.insert(key);
         }
     }
-    for language in [Language::English, Language::German] {
+    for language in ALL {
         let entries: BTreeSet<String> = read_catalog::keys(language)
             .expect("catalogue parses")
             .into_iter()
@@ -349,29 +357,66 @@ fn dates_are_validated() {
 }
 
 #[test]
-fn language_codes_and_locale_detection_work() {
-    assert_eq!(
-        Language::detect_from_locale("de_DE.UTF-8"),
-        Language::German
-    );
-    assert_eq!(Language::detect_from_locale("de-AT"), Language::German);
-    assert_eq!(
-        Language::detect_from_locale("en_US.UTF-8"),
-        Language::English
-    );
-    assert_eq!(Language::detect_from_locale("fr_FR"), Language::English);
-    assert_eq!(Language::detect_from_locale(""), Language::English);
-    assert_eq!(Language::English.code(), "en");
-    assert_eq!(Language::German.code(), "de");
+fn the_language_of_the_system_is_recognised() {
+    for (locale, language) in [
+        ("de_DE.UTF-8", Language::German),
+        ("de-AT", Language::German),
+        ("en_US.UTF-8", Language::English),
+        ("fr_FR", Language::French),
+        ("es-419", Language::Spanish),
+        ("ES@euro", Language::Spanish),
+        ("est_EE", Language::English),
+        ("it_IT", Language::English),
+        ("", Language::English),
+    ] {
+        assert_eq!(Language::detect_from_locale(locale), language, "{locale}");
+    }
+    assert_eq!(ALL.map(Language::code), ["en", "de", "fr", "es"]);
 }
 
 #[test]
-fn locale_preference_skips_empty_values_and_falls_back() {
-    assert_eq!(
-        super::preferred_locale(["".to_owned(), "de_DE.UTF-8".to_owned(), "en".to_owned()]),
-        "de_DE.UTF-8"
-    );
-    assert_eq!(super::preferred_locale(["".to_owned(), String::new()]), "");
+fn french_and_spanish_write_numbers_their_own_way() {
+    for (language, integer, half) in [
+        (Language::French, "1\u{202f}234\u{202f}567", "0,5"),
+        (Language::Spanish, "1.234.567", "0,5"),
+    ] {
+        assert_eq!(format_integer(language, 1_234_567), integer);
+        assert_eq!(format_number(language, 0.5, 1), half);
+    }
+}
+
+#[test]
+fn french_and_spanish_write_dates_their_own_way() {
+    for (language, day, shown) in [
+        (Language::French, 1, "1er "),
+        (Language::French, 2, "2 "),
+        (Language::Spanish, 1, "1 de "),
+    ] {
+        let date = DateParts::new(2026, 8, day).expect("valid date");
+        let month = translate(language, "date.month.8");
+        let year = if language == Language::Spanish {
+            "de 2026"
+        } else {
+            "2026"
+        };
+        assert_eq!(
+            format_date(language, date),
+            format!("{shown}{month} {year}")
+        );
+    }
+}
+
+#[test]
+fn nothing_is_singular_in_french_only() {
+    for (language, count, form) in [
+        (Language::French, 0, "one"),
+        (Language::French, 1, "one"),
+        (Language::French, 2, "other"),
+        (Language::Spanish, 0, "other"),
+        (Language::Spanish, 1, "one"),
+    ] {
+        assert_eq!(translate_plural(language, "one", "other", count), form);
+    }
 }
 
 #[test]

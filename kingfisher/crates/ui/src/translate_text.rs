@@ -1,8 +1,8 @@
 //! Translations for every visible text.
 //!
-//! Keys are stable ids. The English and German catalogues live in JSON files embedded
-//! at compile time. Views call the [`tr!`], [`tr_args!`] and [`tr_plural!`] macros so
-//! the key scanner test can prove that every used key exists in both languages and
+//! Keys are stable ids. The catalogues of all languages live in JSON files embedded at
+//! compile time. Views call the [`tr!`], [`tr_args!`] and [`tr_plural!`] macros so
+//! the key scanner test can prove that every used key exists in every language and
 //! that no catalogue entry is unused.
 
 mod choose_language;
@@ -15,10 +15,11 @@ mod render_shortcut;
 pub use choose_language::{LANGUAGE_KEY, LanguageSetting};
 pub use render_date::{DateError, DateParts, format_date};
 pub use render_number::{
-    format_bytes, format_integer, format_number, format_plain_integer, format_plain_rating,
+    format_bytes, format_integer, format_number, format_percent, format_plain_integer,
+    format_plain_rating,
 };
 pub use render_plural::translate_plural;
-pub use render_shortcut::{shortcut_modifier, shortcut_text};
+pub use render_shortcut::{shift_name, shortcut_modifier, shortcut_text};
 
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,10 @@ pub enum Language {
     English,
     /// German.
     German,
+    /// French.
+    French,
+    /// Spanish.
+    Spanish,
 }
 
 impl Global for Language {}
@@ -43,26 +48,23 @@ impl Default for Language {
     }
 }
 
-fn preferred_locale(values: impl IntoIterator<Item = String>) -> String {
-    values
-        .into_iter()
-        .find(|value| !value.is_empty())
-        .unwrap_or_default()
-}
-
+/// The language the operating system speaks, empty when it does not tell.
+///
+/// The variables of a shell are not enough: programs started from the Finder or
+/// the start menu do not get them.
 fn system_locale() -> String {
-    preferred_locale(
-        ["LC_ALL", "LC_MESSAGES", "LANG"].map(|key| std::env::var(key).unwrap_or_default()),
-    )
+    sys_locale::get_locale().unwrap_or_default()
 }
 
 impl Language {
-    /// Detects the language from a POSIX locale such as `de_DE.UTF-8`.
+    /// Detects the language from a locale such as `de_DE.UTF-8` or `de-DE`.
     pub fn detect_from_locale(locale: &str) -> Self {
-        if locale.to_ascii_lowercase().starts_with("de") {
-            Self::German
-        } else {
-            Self::English
+        let code = locale.split(['-', '_', '.', '@']).next();
+        match code.unwrap_or_default().to_ascii_lowercase().as_str() {
+            "de" => Self::German,
+            "fr" => Self::French,
+            "es" => Self::Spanish,
+            _ => Self::English,
         }
     }
 
@@ -81,6 +83,8 @@ impl Language {
         match self {
             Self::English => "en",
             Self::German => "de",
+            Self::French => "fr",
+            Self::Spanish => "es",
         }
     }
 }

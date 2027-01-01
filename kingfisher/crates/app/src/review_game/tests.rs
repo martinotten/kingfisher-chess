@@ -892,6 +892,26 @@ fn invalid_stored_settings_are_replaced_and_reported_once() {
     assert!(!broken.settings.options.only_mark_mistakes);
 }
 
+#[test]
+fn a_stored_engine_needs_a_usable_id() {
+    let longest = "x".repeat(256);
+    for (id, usable) in [
+        ("stockfish", true),
+        (longest.as_str(), true),
+        ("", false),
+        ("  ", false),
+        ("x\u{7}", false),
+        (&format!("{longest}x"), false),
+    ] {
+        let store = MemoryStore::new();
+        let stored = serde_json::to_string(id).unwrap();
+        store.write(super::ENGINE_KEY, &stored).unwrap();
+        let load = ReviewSettings::load(&store);
+        assert_eq!(load.settings.engine.is_some(), usable, "{id:?}");
+        assert_eq!(load.replaced.is_empty(), usable, "{id:?}");
+    }
+}
+
 #[tokio::test]
 async fn request_validation_reports_typed_errors() {
     let tree = parsed_tree("1. e4 *");

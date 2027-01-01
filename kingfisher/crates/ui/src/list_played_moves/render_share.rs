@@ -4,7 +4,7 @@ use gpui::{Div, Rgba, Stateful, div, prelude::*, px, relative};
 
 use super::PlayedMove;
 use crate::apply_theme::Theme;
-use crate::translate_text::{Language, format_integer, tr_args};
+use crate::translate_text::{Language, format_integer, format_percent, tr_args};
 
 pub(super) const BAR_HEIGHT: f32 = 20.0;
 
@@ -42,8 +42,8 @@ impl Shares {
         count as f32 / self.total.max(1) as f32
     }
 
-    fn percent(&self, count: u64) -> String {
-        format!("{}%", (self.share(count) * 100.0).round() as u32)
+    fn percent(&self, language: Language, count: u64) -> String {
+        format_percent(language, (self.share(count) * 100.0).round() as u32)
     }
 }
 
@@ -77,23 +77,23 @@ fn segment(spec: SegmentSpec, theme: Theme) -> Div {
         .child(spec.text)
 }
 
-fn segments(shares: &Shares, theme: Theme) -> [SegmentSpec; 3] {
+fn segments(language: Language, shares: &Shares, theme: Theme) -> [SegmentSpec; 3] {
     [
         SegmentSpec {
             share: shares.share(shares.white),
-            text: shares.percent(shares.white),
+            text: shares.percent(language, shares.white),
             fill: theme.palette.result_white,
             text_color: theme.palette.result_light_text,
         },
         SegmentSpec {
             share: shares.share(shares.draws),
-            text: shares.percent(shares.draws),
+            text: shares.percent(language, shares.draws),
             fill: theme.palette.result_draw,
             text_color: theme.palette.result_light_text,
         },
         SegmentSpec {
             share: shares.share(shares.black),
-            text: shares.percent(shares.black),
+            text: shares.percent(language, shares.black),
             fill: theme.palette.result_black,
             text_color: theme.palette.result_dark_text,
         },
@@ -121,7 +121,7 @@ pub(super) fn share_bar(language: Language, shares: &Shares, look: BarLook) -> S
         "draws" => format_integer(language, shares.draws.min(i64::MAX as u64) as i64),
         "black" => format_integer(language, shares.black.min(i64::MAX as u64) as i64)
     );
-    let bars = segments(shares, theme);
+    let bars = segments(language, shares, theme);
     div()
         .id(("explore-share", bar_id(shares, look.slot)))
         .aria_label(label)
@@ -149,9 +149,10 @@ mod tests {
     #[test]
     fn shares_show_percentages_in_the_bar() {
         let shares = Shares::new(6, 4, 2);
-        assert_eq!(shares.percent(6), "50%");
-        assert_eq!(shares.percent(4), "33%");
-        assert_eq!(shares.percent(2), "17%");
-        assert_eq!(Shares::new(0, 0, 0).percent(0), "0%");
+        assert_eq!(shares.percent(Language::English, 6), "50%");
+        assert_eq!(shares.percent(Language::English, 4), "33%");
+        assert_eq!(shares.percent(Language::English, 2), "17%");
+        assert_eq!(Shares::new(0, 0, 0).percent(Language::English, 0), "0%");
+        assert_eq!(shares.percent(Language::German, 6), "50\u{202f}%");
     }
 }

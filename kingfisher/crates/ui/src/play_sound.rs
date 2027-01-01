@@ -3,7 +3,7 @@
 use kingfisher_app::play_sound::{SoundCollection, SoundSettings, Volume};
 
 use crate::describe_settings::{Choice, Control, Row};
-use crate::translate_text::{Language, tr};
+use crate::translate_text::{Language, format_percent, tr};
 
 /// One change of the sound settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,7 +37,7 @@ pub fn rows(settings: &SoundSettings, language: Language) -> Vec<Row<SoundChange
             tr!(language, "settings.sound_volume"),
             tr!(language, "settings.sound_volume.description"),
             Control::Stepper {
-                value: format!("{} %", settings.volume().percent()),
+                value: format_percent(language, settings.volume().percent().into()),
                 decrease: settings.volume().quieter().map(SoundChange::Volume),
                 increase: settings.volume().louder().map(SoundChange::Volume),
             },

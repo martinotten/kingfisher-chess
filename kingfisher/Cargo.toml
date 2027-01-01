@@ -55,6 +55,7 @@ process-wrap = { version = "11.1", default-features = false, features = ["tokio1
 rand = "0.8"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sys-locale = "0.3"
 syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
 thiserror = "2"

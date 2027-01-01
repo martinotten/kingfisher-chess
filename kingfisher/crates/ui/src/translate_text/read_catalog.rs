@@ -11,6 +11,8 @@ struct Catalog {
 
 static ENGLISH: OnceLock<Option<Catalog>> = OnceLock::new();
 static GERMAN: OnceLock<Option<Catalog>> = OnceLock::new();
+static FRENCH: OnceLock<Option<Catalog>> = OnceLock::new();
+static SPANISH: OnceLock<Option<Catalog>> = OnceLock::new();
 
 fn parse(json: &str) -> Option<Catalog> {
     serde_json::from_str::<BTreeMap<String, String>>(json)
@@ -19,13 +21,11 @@ fn parse(json: &str) -> Option<Catalog> {
 }
 
 fn catalog(language: Language) -> Option<&'static Catalog> {
-    let slot = match language {
-        Language::English => &ENGLISH,
-        Language::German => &GERMAN,
-    };
-    let raw = match language {
-        Language::English => include_str!("en.json"),
-        Language::German => include_str!("de.json"),
+    let (slot, raw) = match language {
+        Language::English => (&ENGLISH, include_str!("en.json")),
+        Language::German => (&GERMAN, include_str!("de.json")),
+        Language::French => (&FRENCH, include_str!("fr.json")),
+        Language::Spanish => (&SPANISH, include_str!("es.json")),
     };
     slot.get_or_init(|| parse(raw)).as_ref()
 }

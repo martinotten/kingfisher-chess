@@ -3,7 +3,7 @@
 use gpui::Keystroke;
 use serde::{Deserialize, Serialize};
 
-use crate::translate_text::{Language, shortcut_modifier};
+use crate::translate_text::{Language, shift_name, shortcut_modifier};
 
 /// Names of the keys that are longer than their GPUI names in capitals.
 const KEY_NAMES: [(&str, &str); 15] = [
@@ -51,7 +51,7 @@ impl TryFrom<String> for KeyChord {
 
 impl From<KeyChord> for String {
     fn from(chord: KeyChord) -> Self {
-        chord.name("Main")
+        chord.name("Main", "Shift")
     }
 }
 
@@ -114,7 +114,7 @@ impl KeyChord {
 
     /// The chord as a person reads it.
     pub fn label(&self, language: Language, is_mac: bool) -> String {
-        self.name(shortcut_modifier(language, is_mac))
+        self.name(shortcut_modifier(language, is_mac), shift_name(language))
     }
 
     /// The chord in the notation of GPUI key bindings.
@@ -134,10 +134,10 @@ impl KeyChord {
         function_key(&self.key)
     }
 
-    fn name(&self, main: &str) -> String {
+    fn name(&self, main: &str, shift: &str) -> String {
         let known = KEY_NAMES.iter().find(|(key, _)| *key == self.key);
         let key = known.map_or_else(|| self.key.to_uppercase(), |(_, name)| (*name).to_owned());
-        let held = [(self.main, main), (self.alt, "Alt"), (self.shift, "Shift")];
+        let held = [(self.main, main), (self.alt, "Alt"), (self.shift, shift)];
         let held = held.iter().filter(|(held, _)| *held);
         let mut parts: Vec<&str> = held.map(|(_, name)| *name).collect();
         parts.push(&key);
@@ -186,7 +186,9 @@ mod tests {
         let chord = KeyChord::parse("Main+Alt+Shift+PageUp").expect("chord");
         let label = |language, mac| chord.label(language, mac);
         assert_eq!(label(Language::English, false), "Ctrl+Alt+Shift+PageUp");
-        assert_eq!(label(Language::German, false), "Strg+Alt+Shift+PageUp");
+        assert_eq!(label(Language::German, false), "Strg+Alt+Umschalt+PageUp");
+        assert_eq!(label(Language::French, false), "Ctrl+Alt+Maj+PageUp");
+        assert_eq!(label(Language::Spanish, true), "Cmd+Alt+Mayús+PageUp");
         assert_eq!(label(Language::English, true), "Cmd+Alt+Shift+PageUp");
         assert_eq!(chord.binding(false), "ctrl-alt-shift-pageup");
         assert_eq!(chord.binding(true), "cmd-alt-shift-pageup");

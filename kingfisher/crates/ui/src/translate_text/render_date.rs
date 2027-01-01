@@ -1,4 +1,4 @@
-//! Date formatting for English and German.
+//! Date formatting in the order each language writes them.
 
 use super::Language;
 
@@ -59,11 +59,14 @@ fn month_name(language: Language, month: u8) -> &'static str {
     }
 }
 
-/// Formats a date as English `December 29, 2026` or German `29. Dezember 2026`.
+/// Formats a date the way each language writes it out, such as `December 29, 2026`.
 pub fn format_date(language: Language, date: DateParts) -> String {
     let month = month_name(language, date.month);
     match language {
         Language::English => format!("{} {}, {}", month, date.day, date.year),
         Language::German => format!("{}. {} {}", date.day, month, date.year),
+        Language::French if date.day == 1 => format!("1er {} {}", month, date.year),
+        Language::French => format!("{} {} {}", date.day, month, date.year),
+        Language::Spanish => format!("{} de {} de {}", date.day, month, date.year),
     }
 }
