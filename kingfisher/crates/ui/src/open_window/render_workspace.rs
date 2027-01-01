@@ -158,7 +158,7 @@ impl Workspace {
         &self,
         language: Language,
         cx: &mut Context<Self>,
-    ) -> [Stateful<Div>; 3] {
+    ) -> [Stateful<Div>; 4] {
         let disabled = !self.active_game_present();
         let save = Button::new(
             "toolbar-save",
@@ -172,13 +172,19 @@ impl Workspace {
             ButtonKind::Quiet,
         )
         .on_click(cx.listener(|view, _, _, cx| view.save_active(true, cx)));
+        let into_file = Button::new(
+            "toolbar-save-into-file",
+            tr!(language, "toolbar.save_into_file"),
+            ButtonKind::Quiet,
+        )
+        .on_click(cx.listener(|view, _, _, cx| view.ask_for_collection(cx)));
         let into_database = Button::new(
             "toolbar-save-into-database",
             tr!(language, "toolbar.save_into_database"),
             ButtonKind::Quiet,
         )
         .on_click(cx.listener(|view, _, _, cx| view.ask_for_database(cx)));
-        [save, save_as, into_database].map(|button| button.disabled(disabled).render(cx))
+        [save, save_as, into_file, into_database].map(|button| button.disabled(disabled).render(cx))
     }
 
     fn render_problem(&mut self, theme: Theme, cx: &mut Context<Self>) -> Option<Stateful<Div>> {

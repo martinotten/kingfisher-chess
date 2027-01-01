@@ -155,7 +155,7 @@ impl Workspace {
         true
     }
 
-    fn game_of(&self, tab_id: TabId) -> Option<&EditedGame> {
+    pub(super) fn game_of(&self, tab_id: TabId) -> Option<&EditedGame> {
         self.tabs.tab(tab_id)?.content().as_game()
     }
 

@@ -1,7 +1,7 @@
 //! Save decision dialogs and the choices that resolve them.
 
 use gpui::Context;
-use kingfisher_app::save_game::ExistingTarget;
+use kingfisher_app::save_game::{ExistingTarget, SaveRequest};
 
 use super::save_tab::SaveStart;
 use super::{DialogState, SaveQuestion, SaveTask, Workspace};
@@ -51,42 +51,40 @@ impl Workspace {
             continuation,
             ..
         } = question;
-        match choice {
-            "cancel" => self.abort_continuation(continuation, cx),
-            "overwrite" => self.submit_request_save(
-                SaveTask {
-                    tab_id,
-                    request: request.overwrite_changed(),
-                    continuation,
-                },
-                cx,
-            ),
-            "convert_utf8" => self.submit_request_save(
-                SaveTask {
-                    tab_id,
-                    request: request.convert_to_utf8(),
-                    continuation,
-                },
-                cx,
-            ),
-            "replace" => self.submit_request_save(
-                SaveTask {
-                    tab_id,
-                    request: request.with_existing(ExistingTarget::Replace),
-                    continuation,
-                },
-                cx,
-            ),
-            "save_as" => self.begin_save(
-                SaveStart {
+        let request = match choice {
+            "overwrite" => request.overwrite_changed(),
+            "convert_utf8" => request.convert_to_utf8(),
+            "replace" => request.with_existing(ExistingTarget::Replace),
+            "append" => {
+                let path = request.path().to_path_buf();
+                SaveRequest::append(path, request.pgn, request.revision)
+            }
+            other => {
+                let start = SaveStart {
                     tab_id,
                     force_save_as: true,
                     continuation,
-                },
-                cx,
-            ),
-            "reload" => self.reload_from_disk(tab_id, continuation, cx),
-            _ => self.abort_continuation(continuation, cx),
+                };
+                self.leave_save_question(start, other, cx);
+                return;
+            }
+        };
+        let task = SaveTask {
+            tab_id,
+            request,
+            continuation,
+        };
+        self.submit_request_save(task, cx);
+        self.focus_active(cx);
+    }
+
+    /// The choices that give up the save that was asked about; `start` is the
+    /// save under another name.
+    fn leave_save_question(&mut self, start: SaveStart, choice: &str, cx: &mut Context<Self>) {
+        match choice {
+            "save_as" => self.begin_save(start, cx),
+            "reload" => self.reload_from_disk(start.tab_id, start.continuation, cx),
+            _ => self.abort_continuation(start.continuation, cx),
         }
         self.focus_active(cx);
     }

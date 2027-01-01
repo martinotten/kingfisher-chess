@@ -22,6 +22,7 @@ mod play_games;
 mod practice_openings;
 mod review_games;
 mod save_image;
+mod save_into_file;
 mod set_up_position;
 mod show_databases;
 mod show_explorer;

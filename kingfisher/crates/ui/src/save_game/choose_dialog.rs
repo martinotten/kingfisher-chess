@@ -157,6 +157,11 @@ fn read_only_spec(language: Language, title: String, path: &std::path::Path) -> 
 
 fn exists_spec(language: Language, title: String, path: &std::path::Path) -> DialogSpec {
     let message = tr_args!(language, "save.error.exists", "path" => path.to_string_lossy());
+    let append = choice(
+        "append",
+        tr!(language, "save.append").to_owned(),
+        ButtonKind::Primary,
+    );
     let replace = choice(
         "replace",
         tr!(language, "save.replace").to_owned(),
@@ -170,7 +175,7 @@ fn exists_spec(language: Language, title: String, path: &std::path::Path) -> Dia
     DialogSpec::new(
         title,
         message,
-        vec![replace, save_as, cancel_choice(language)],
+        vec![append, replace, save_as, cancel_choice(language)],
     )
 }
 

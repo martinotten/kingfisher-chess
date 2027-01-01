@@ -48,6 +48,7 @@ mod restore_session;
 mod review_game;
 mod save_auto;
 mod save_image;
+mod save_into_file;
 mod save_ordered;
 mod save_tab;
 mod set_up_position;

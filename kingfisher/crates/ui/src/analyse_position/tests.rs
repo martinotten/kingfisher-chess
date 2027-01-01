@@ -861,7 +861,7 @@ async fn updates_are_throttled_and_unchanged_state_does_nothing(cx: &mut TestApp
     assert_eq!(draws(&fixture, visual), 1);
     fixture.view.update(visual, |view, cx| {
         let mut next = view.snapshot().cloned().expect("snapshot");
-        next.allowed = false;
+        next.engines = vec![ready_engine(&start)];
         view.receive_snapshot(next, cx);
     });
     assert_eq!(draws(&fixture, visual), 1);
@@ -893,7 +893,9 @@ fn snapshot_variants() -> (AnalysisSnapshot, AnalysisSnapshot, AnalysisSnapshot)
         engines: vec![ready_engine(&start)],
     };
     let mut b = a.clone();
-    b.allowed = false;
+    for engine in &mut b.engines {
+        engine.enabled = !engine.enabled;
+    }
     let c = AnalysisSnapshot {
         position: start,
         engines: Vec::new(),
