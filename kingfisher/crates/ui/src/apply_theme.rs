@@ -237,6 +237,11 @@ impl Default for Theme {
 }
 
 impl Theme {
+    /// A height or width that holds text, grown with a larger text size.
+    pub fn grow(&self, size: f32) -> f32 {
+        size * (self.base_font_size / DEFAULT_FONT_SIZE).max(1.0)
+    }
+
     /// Resolves settings against the system preference.
     pub fn from_settings(settings: ThemeSettings, system_dark: bool) -> Self {
         let resolved = match (settings.mode, system_dark) {

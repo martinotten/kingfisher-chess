@@ -120,7 +120,7 @@ impl EditGameView {
                 view.key_toggle_variation(node, event, cx);
             }))
             .child(if collapsed { "▸" } else { "▾" });
-        base.h(px(ROW_HEIGHT))
+        base.h(px(theme.grow(ROW_HEIGHT)))
             .items_center()
             .flex_none()
             .child(toggle)
@@ -140,7 +140,7 @@ impl EditGameView {
     ) -> Stateful<Div> {
         let theme = Theme::current(cx);
         let mut row = base
-            .h(px(ROW_HEIGHT))
+            .h(px(theme.grow(ROW_HEIGHT)))
             .flex_none()
             .items_center()
             .gap(px(theme.spacing.sm))
@@ -180,7 +180,7 @@ impl EditGameView {
             cx,
         );
         let button = match cell.side {
-            Color::White => button.flex_none().w(px(80.0)),
+            Color::White => button.flex_none().w(px(theme.grow(80.0))),
             Color::Black => button.flex_1().min_w(px(0.0)),
         };
         cell_content(
@@ -206,7 +206,7 @@ impl EditGameView {
             .id(SharedString::from(debug.clone()))
             .debug_selector(move || debug)
             .flex_none()
-            .w(px(34.0))
+            .w(px(theme.grow(34.0)))
             .text_size(px(theme.text.xs))
             .text_color(theme.palette.muted_text)
             .cursor_pointer()
@@ -315,7 +315,7 @@ fn comment_row(base: Stateful<Div>, text: &str, language: Language, theme: Theme
     base.role(Role::ListItem)
         .debug_selector(|| "edit-notation-comment".to_owned())
         .aria_label(aria)
-        .min_h(px(ROW_HEIGHT))
+        .min_h(px(theme.grow(ROW_HEIGHT)))
         .flex_none()
         .items_start()
         .py(px(2.0))
@@ -344,7 +344,7 @@ fn result_row(
     base.debug_selector(|| "edit-notation-result".to_owned())
         .role(Role::Status)
         .aria_label(label.clone())
-        .h(px(ROW_HEIGHT))
+        .h(px(theme.grow(ROW_HEIGHT)))
         .flex_none()
         .items_center()
         .text_size(px(theme.text.sm))
@@ -363,7 +363,7 @@ fn unread_row(base: Stateful<Div>, text: &str, language: Language, theme: Theme)
     base.debug_selector(|| "edit-notation-unread".to_owned())
         .role(Role::Alert)
         .aria_label(label.clone())
-        .min_h(px(ROW_HEIGHT))
+        .min_h(px(theme.grow(ROW_HEIGHT)))
         .flex_none()
         .items_start()
         .py(px(2.0))

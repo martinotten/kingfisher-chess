@@ -85,7 +85,7 @@ impl FindGamesView {
             PlayerSort::Name => (0.0, Align::Text),
             _ => (80.0, Align::Numeric),
         };
-        header_cell_box(width, align).child(self.sort_head(
+        header_cell_box(Theme::current(cx).grow(width), align).child(self.sort_head(
             SortHeadSpec {
                 id: format!("find-sort-player-{field:?}"),
                 label: label.to_owned(),
@@ -134,12 +134,12 @@ impl FindGamesView {
                     .child(row.name),
             )
             .child(
-                cell_box(80.0, Align::Numeric)
+                cell_box(theme.grow(80.0), Align::Numeric)
                     .debug_selector(move || format!("find-player-cell-{index}-rating"))
                     .child(rating),
             )
             .child(
-                cell_box(80.0, Align::Numeric)
+                cell_box(theme.grow(80.0), Align::Numeric)
                     .debug_selector(move || format!("find-player-cell-{index}-games"))
                     .child(games),
             )
@@ -226,7 +226,7 @@ impl FindGamesView {
             TournamentSort::Games => Align::Numeric,
         };
         let width = if align == Align::Text { 0.0 } else { 80.0 };
-        header_cell_box(width, align).child(self.sort_head(
+        header_cell_box(Theme::current(cx).grow(width), align).child(self.sort_head(
             SortHeadSpec {
                 id: format!("find-sort-tournament-{field:?}"),
                 label: label.to_owned(),
@@ -269,7 +269,7 @@ impl FindGamesView {
                     .child(row.name),
             )
             .child(
-                cell_box(80.0, Align::Numeric)
+                cell_box(theme.grow(80.0), Align::Numeric)
                     .debug_selector(move || format!("find-tournament-cell-{index}-games"))
                     .child(games),
             )
@@ -328,7 +328,7 @@ fn list_row_box(
         .items_center()
         .gap(px(theme.spacing.xs))
         .w_full()
-        .h(px(ROW_HEIGHT))
+        .h(px(theme.grow(ROW_HEIGHT)))
         .px(px(theme.spacing.xs))
         .rounded(px(theme.radius.xs))
         .border_1()

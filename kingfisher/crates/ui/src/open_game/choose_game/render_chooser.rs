@@ -120,7 +120,7 @@ impl GameChooserView {
             .justify_between()
             .gap(px(theme.spacing.md))
             .w_full()
-            .h(px(ROW_HEIGHT))
+            .h(px(theme.grow(ROW_HEIGHT)))
             .px(px(theme.spacing.sm))
             .rounded(px(theme.radius.xs))
             .border_1()

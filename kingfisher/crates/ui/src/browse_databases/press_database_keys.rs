@@ -1,6 +1,7 @@
 use gpui::{Context, KeyDownEvent, Window, px};
 
 use super::{ManageDatabasesEvent, ManageDatabasesView, ROW_HEIGHT};
+use crate::apply_theme::Theme;
 use crate::navigate_rows::{reveal_row, target_row};
 
 impl ManageDatabasesView {
@@ -34,7 +35,11 @@ impl ManageDatabasesView {
         if let Some(entry) = state.entries().get(next) {
             let path = entry.path.clone();
             self.selected_index = Some(next);
-            reveal_row(&self.list_state, next, px(ROW_HEIGHT));
+            reveal_row(
+                &self.list_state,
+                next,
+                px(Theme::current(cx).grow(ROW_HEIGHT)),
+            );
             self.emit(ManageDatabasesEvent::Select(path), cx);
         }
     }

@@ -81,14 +81,17 @@ impl FindGamesView {
                     view.emit(FindGamesEvent::OpenGame(id), cx);
                 }
             }))
-            .children(game_cells(GameCellText {
-                row,
-                white,
-                black,
-                result: result.to_owned(),
-                date,
-                plies,
-            }))
+            .children(game_cells(
+                GameCellText {
+                    row,
+                    white,
+                    black,
+                    result: result.to_owned(),
+                    date,
+                    plies,
+                },
+                Theme::current(cx),
+            ))
             .into_any_element()
     }
 
@@ -189,7 +192,7 @@ fn game_row_box(spec: GameRowBox) -> Stateful<gpui::Div> {
         .items_center()
         .gap(px(theme.spacing.xs))
         .w_full()
-        .h(px(ROW_HEIGHT))
+        .h(px(theme.grow(ROW_HEIGHT)))
         .px(px(theme.spacing.xs))
         .rounded(px(theme.radius.xs))
         .border_1()

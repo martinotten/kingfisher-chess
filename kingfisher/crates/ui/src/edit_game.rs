@@ -161,7 +161,7 @@ impl EditGameView {
             moves_hidden: false,
             panel: GamePanel::Moves,
         };
-        view.rebuild_rows(None);
+        view.rebuild_rows(None, cx);
         view.scroll_selected_to_top();
         view.sync_board(cx);
         view
@@ -240,14 +240,14 @@ impl EditGameView {
         }
         let revision = self.snapshot.as_ref().map_or(0, |item| item.revision.get());
         let rebuilt = if self.rows_version != Some((revision, self.collapsed_version)) {
-            self.rebuild_rows(keep)
+            self.rebuild_rows(keep, cx)
         } else {
             false
         };
         if rebuilt {
             // Rebuilding rows already schedules reveal or keeps the old offset.
         } else if selected_changed {
-            self.scroll_selected_if_needed();
+            self.scroll_selected_if_needed(cx);
             // Rows with comments are taller than expected; look again once drawn.
             self.scroll_fix.set(PendingScroll::Reveal);
         }
@@ -329,7 +329,7 @@ impl EditGameView {
             self.collapsed.insert(node);
         }
         self.collapsed_version = self.collapsed_version.wrapping_add(1);
-        self.rebuild_rows(keep);
+        self.rebuild_rows(keep, cx);
         cx.notify();
     }
 

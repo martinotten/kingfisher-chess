@@ -2,6 +2,7 @@ use gpui::{Context, KeyDownEvent, Window, px};
 use kingfisher_app::find_games::GameId;
 
 use super::{FindGamesEvent, FindGamesView, ROW_HEIGHT};
+use crate::apply_theme::Theme;
 use crate::navigate_rows::{reveal_row, target_row};
 
 impl FindGamesView {
@@ -14,7 +15,11 @@ impl FindGamesView {
         else {
             return;
         };
-        reveal_row(&self.list_state, index, px(ROW_HEIGHT));
+        reveal_row(
+            &self.list_state,
+            index,
+            px(Theme::current(cx).grow(ROW_HEIGHT)),
+        );
         self.emit(FindGamesEvent::Select(id), cx);
     }
 
@@ -75,7 +80,11 @@ impl FindGamesView {
         if let Some(row) = rows.get(target) {
             let name = row.name.clone();
             self.selected_player = Some(name.clone());
-            reveal_row(&self.players_list, target, px(ROW_HEIGHT));
+            reveal_row(
+                &self.players_list,
+                target,
+                px(Theme::current(cx).grow(ROW_HEIGHT)),
+            );
             self.emit(FindGamesEvent::SelectPlayer(name), cx);
         }
     }
@@ -110,7 +119,11 @@ impl FindGamesView {
         if let Some(row) = rows.get(target) {
             let name = row.name.clone();
             self.selected_tournament = Some(name.clone());
-            reveal_row(&self.tournaments_list, target, px(ROW_HEIGHT));
+            reveal_row(
+                &self.tournaments_list,
+                target,
+                px(Theme::current(cx).grow(ROW_HEIGHT)),
+            );
             self.emit(FindGamesEvent::SelectTournament(name), cx);
         }
     }

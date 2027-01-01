@@ -1295,6 +1295,33 @@ fn theme_settings_serialise_with_defaults() {
     assert_eq!(accent, Accent::Violet);
 }
 
+#[gpui::test]
+async fn buttons_grow_with_large_text_and_never_shrink(cx: &mut TestAppContext) {
+    struct OneButton;
+    impl Render for OneButton {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().child(button("sized", "Size", ButtonKind::Primary, |_, _, _| {}).render(cx))
+        }
+    }
+    install_theme(cx);
+    let (view, visual) = cx.add_window_view(|_, _| OneButton);
+    for (font, height) in [
+        (DEFAULT_FONT_SIZE, 32.0),
+        (21.0, 48.0),
+        (MIN_FONT_SIZE, 32.0),
+    ] {
+        let settings = ThemeSettings {
+            base_font_size: font,
+            ..ThemeSettings::default()
+        };
+        visual.update(|_, cx| cx.set_global(Theme::from_settings(settings, false)));
+        view.update(visual, |_, cx| cx.notify());
+        visual.run_until_parked();
+        let bounds = visual.debug_bounds("sized").expect("button");
+        assert_eq!(bounds.size.height, px(height), "font {font}");
+    }
+}
+
 #[test]
 fn danger_button_has_a_distinct_hover_token_with_contrast() {
     for resolved in [ResolvedTheme::Light, ResolvedTheme::Dark] {

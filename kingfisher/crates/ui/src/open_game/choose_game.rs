@@ -10,7 +10,7 @@ use gpui::{
     ListAlignment, ListState, Window, px,
 };
 
-use crate::apply_theme::move_focus_inside;
+use crate::apply_theme::{Theme, move_focus_inside};
 use crate::enter_text::TextInputView;
 use crate::translate_text::{Language, tr};
 
@@ -210,7 +210,11 @@ impl GameChooserView {
     fn set_cursor(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.visible.len() {
             self.cursor = index;
-            crate::navigate_rows::reveal_row(&self.list_state, index, px(ROW_HEIGHT));
+            crate::navigate_rows::reveal_row(
+                &self.list_state,
+                index,
+                px(Theme::current(cx).grow(ROW_HEIGHT)),
+            );
             cx.notify();
         }
     }

@@ -95,7 +95,7 @@ impl FindGamesView {
     fn header_cell(&self, state: &FindGamesState, spec: ColumnSpec, cx: &mut Context<Self>) -> Div {
         let language = Language::current(cx);
         let theme = Theme::current(cx);
-        let cell = header_cell_box(spec.width, spec.align);
+        let cell = header_cell_box(theme.grow(spec.width), spec.align);
         if let Some(sort) = spec.sort {
             let active = state.order().sort == sort;
             let direction = state.order().direction;
@@ -128,7 +128,7 @@ pub(super) struct GameCellText<'a> {
     pub(super) plies: String,
 }
 
-pub(super) fn game_cells(parts: GameCellText<'_>) -> Vec<Div> {
+pub(super) fn game_cells(parts: GameCellText<'_>, theme: Theme) -> Vec<Div> {
     let id = format_plain_integer(parts.row.id.0.min(i64::MAX as u64) as i64);
     let event = parts.row.event.clone().unwrap_or_default();
     let values = [
@@ -146,7 +146,7 @@ pub(super) fn game_cells(parts: GameCellText<'_>) -> Vec<Div> {
         .zip(values)
         .map(|(spec, value)| {
             let debug_id = format!("find-cell-{row_id}-{}", spec.id);
-            cell_box(spec.width, spec.align)
+            cell_box(theme.grow(spec.width), spec.align)
                 .debug_selector(move || debug_id)
                 .child(value)
         })

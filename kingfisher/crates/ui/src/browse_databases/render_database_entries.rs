@@ -197,7 +197,7 @@ fn header_row(language: Language, theme: Theme) -> gpui::Stateful<gpui::Div> {
     for (column, label, width, align) in header_columns(language) {
         let debug_id = format!("manage-head-{column}");
         row = row.child(
-            cell_box(width, align)
+            cell_box(theme.grow(width), align)
                 .debug_selector(move || debug_id)
                 .child(label),
         );
@@ -278,7 +278,7 @@ fn entry_row_box(spec: EntryRowSpec) -> gpui::Stateful<gpui::Div> {
         .items_center()
         .gap(px(theme.spacing.sm))
         .w_full()
-        .h(px(ROW_HEIGHT))
+        .h(px(theme.grow(ROW_HEIGHT)))
         .px(px(theme.spacing.sm))
         .rounded(px(theme.radius.xs))
         .border_1()
@@ -334,9 +334,9 @@ fn row_cells(
                     .text_color(detail_color)
                     .child(detail),
             ),
-        cell_box(88.0, Align::Numeric).child(cells.size),
-        cell_box(88.0, Align::Numeric).child(cells.games),
-        cell_box(88.0, Align::Numeric).child(cells.players),
-        cell_box(96.0, Align::Numeric).child(cells.dates),
+        cell_box(theme.grow(88.0), Align::Numeric).child(cells.size),
+        cell_box(theme.grow(88.0), Align::Numeric).child(cells.games),
+        cell_box(theme.grow(88.0), Align::Numeric).child(cells.players),
+        cell_box(theme.grow(96.0), Align::Numeric).child(cells.dates),
     ]
 }

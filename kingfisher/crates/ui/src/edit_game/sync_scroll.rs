@@ -1,15 +1,16 @@
 //! Keeps the virtualised move list anchored while rows are edited.
 
-use gpui::{Context, ListOffset, Pixels, px};
+use gpui::{App, Context, ListOffset, Pixels, px};
 use kingfisher_domain::game_tree::NodeId;
 
 use super::build_notation_rows::{NotationRow, build_row_index, build_rows};
 use super::render_notation_row::ROW_HEIGHT;
 use super::{EditGameView, PendingScroll};
+use crate::apply_theme::Theme;
 use crate::navigate_rows::reveal_row;
 
 impl EditGameView {
-    pub(super) fn rebuild_rows(&mut self, keep: Option<Pixels>) -> bool {
+    pub(super) fn rebuild_rows(&mut self, keep: Option<Pixels>, cx: &App) -> bool {
         let Some(snapshot) = self.snapshot.as_ref() else {
             self.rows.clear();
             self.row_index.clear();
@@ -27,7 +28,7 @@ impl EditGameView {
             self.row_index = index;
             self.rows_version = Some((revision, self.collapsed_version));
             self.list_state
-                .reset_with_uniform_height(len, px(ROW_HEIGHT));
+                .reset_with_uniform_height(len, px(Theme::current(cx).grow(ROW_HEIGHT)));
             return false;
         }
         let changed = self.splice_changed_rows(&rows);
@@ -109,7 +110,7 @@ impl EditGameView {
         match pending {
             PendingScroll::None => return,
             PendingScroll::Reveal => {
-                self.scroll_selected_if_needed();
+                self.scroll_selected_if_needed(cx);
             }
             PendingScroll::Keep(offset) => {
                 self.keep_selected_offset(offset);
@@ -129,12 +130,16 @@ impl EditGameView {
         });
     }
 
-    pub(super) fn scroll_selected_if_needed(&mut self) {
+    pub(super) fn scroll_selected_if_needed(&mut self, cx: &App) {
         let Some(row) = self.selected_row() else {
             return;
         };
         if !self.selected_row_visible(row) {
-            reveal_row(&self.list_state, row, px(ROW_HEIGHT));
+            reveal_row(
+                &self.list_state,
+                row,
+                px(Theme::current(cx).grow(ROW_HEIGHT)),
+            );
         }
     }
 }

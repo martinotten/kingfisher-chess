@@ -112,11 +112,13 @@ fn colours(theme: &Theme, kind: ButtonKind) -> ButtonColors {
     }
 }
 
+const BUTTON_HEIGHT: f32 = 32.0;
+
 fn button_frame(shape: ButtonShape) -> Stateful<Div> {
     let theme = shape.theme;
     let debug_id = shape.id.to_string();
     let (width, padding) = if shape.is_icon {
-        (32.0_f32.max(MIN_HIT_SIZE), theme.spacing.sm)
+        (theme.grow(BUTTON_HEIGHT), theme.spacing.sm)
     } else {
         (MIN_HIT_SIZE, theme.spacing.md)
     };
@@ -129,7 +131,7 @@ fn button_frame(shape: ButtonShape) -> Stateful<Div> {
         .items_center()
         .justify_center()
         .gap(px(theme.spacing.sm))
-        .h(px(32.0_f32.max(MIN_HIT_SIZE)))
+        .h(px(theme.grow(BUTTON_HEIGHT)))
         .min_w(px(width))
         .flex_none()
         .max_w_full()

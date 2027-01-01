@@ -2120,16 +2120,16 @@ async fn content_and_position_changes_emit_only_their_events(cx: &mut TestAppCon
 async fn sync_scroll_reports_row_splices(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, GAME);
     let c5 = node_named(&fixture.game.borrow(), "c5");
-    fixture.view.update(visual, |view, _| {
-        assert!(!view.rebuild_rows(None));
+    fixture.view.update(visual, |view, cx| {
+        assert!(!view.rebuild_rows(None, cx));
         view.collapsed.insert(c5);
         view.collapsed_version = view.collapsed_version.wrapping_add(1);
-        assert!(view.rebuild_rows(None));
+        assert!(view.rebuild_rows(None, cx));
         assert_eq!(view.list_state.item_count(), view.rows.len());
-        assert!(!view.rebuild_rows(None));
+        assert!(!view.rebuild_rows(None, cx));
         view.collapsed.remove(&c5);
         view.collapsed_version = view.collapsed_version.wrapping_add(1);
-        assert!(view.rebuild_rows(None));
+        assert!(view.rebuild_rows(None, cx));
         assert_eq!(view.list_state.item_count(), view.rows.len());
     });
 }

@@ -175,7 +175,7 @@ fn move_row_box(debug_id: String, aria: String, active: bool, theme: Theme) -> S
         .gap(px(theme.spacing.xs))
         .w_full()
         .min_w_0()
-        .h(px(ROW_HEIGHT))
+        .h(px(theme.grow(ROW_HEIGHT)))
         .px(px(theme.spacing.xs))
         .rounded(px(theme.radius.xs))
         .bg(if active {

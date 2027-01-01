@@ -142,7 +142,7 @@ fn move_number_cell(debug_id: String, text: String, theme: Theme) -> Stateful<Di
         .role(Role::Label)
         .aria_label(text.clone())
         .flex_none()
-        .w(px(34.0))
+        .w(px(theme.grow(34.0)))
         .text_size(px(theme.text.xs))
         .text_color(theme.palette.muted_text)
         .child(text)
@@ -165,7 +165,7 @@ fn move_text_cell(
         .text_color(theme.palette.text)
         .child(text.to_owned());
     match fixed_width {
-        Some(width) => cell.flex_none().w(px(width)),
+        Some(width) => cell.flex_none().w(px(theme.grow(width))),
         None => cell.flex_1(),
     }
 }
@@ -192,7 +192,7 @@ fn move_row_shell(debug_id: &str, aria: String, current: bool, theme: Theme) -> 
         .items_center()
         .gap(px(theme.spacing.sm))
         .w_full()
-        .h(px(MOVE_ROW_HEIGHT))
+        .h(px(theme.grow(MOVE_ROW_HEIGHT)))
         .px(px(theme.spacing.sm))
         .rounded(px(theme.radius.xs))
         .border_1()
