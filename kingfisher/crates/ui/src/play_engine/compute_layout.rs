@@ -86,7 +86,7 @@ pub(super) fn board_side_for(layout: &BoardLayout, theme: &Theme) -> f32 {
     let by_height = if layout.stacked {
         f32::INFINITY
     } else {
-        let overhead = PLAYER_ROW_HEIGHT * 2.0 + theme.spacing.xs * 2.0;
+        let overhead = theme.grow(PLAYER_ROW_HEIGHT) * 2.0 + theme.spacing.xs * 2.0;
         (layout.height - outer - overhead).max(160.0)
     };
     by_width.min(by_height).max(board_floor(layout))

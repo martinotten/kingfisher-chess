@@ -16,7 +16,8 @@ const STACK_BREAKPOINT: f32 = 840.0;
 const PANEL_MIN_WIDTH: f32 = 320.0;
 /// Room for a few moves above their buttons. In a lower window the column scrolls.
 const MOVES_MIN_HEIGHT: f32 = 240.0;
-const PLAYER_ROW_HEIGHT: f32 = 72.0;
+/// Name, rating and captured pieces above and below the board.
+pub(super) const PLAYER_ROW_HEIGHT: f32 = 36.0;
 
 struct BoardLayout {
     width: f32,
@@ -56,7 +57,7 @@ fn board_side_for(layout: &BoardLayout, theme: &Theme) -> f32 {
         let by_width =
             (layout.width - PANEL_MIN_WIDTH - outer - theme.spacing.lg - layout.eval_space)
                 .max(200.0);
-        let overhead = outer + PLAYER_ROW_HEIGHT + theme.spacing.xs * 2.0;
+        let overhead = outer + theme.grow(PLAYER_ROW_HEIGHT) * 2.0 + theme.spacing.xs * 2.0;
         let by_height = (layout.height - overhead).max(200.0);
         by_width.min(by_height)
     }
@@ -164,7 +165,13 @@ impl EditGameView {
             .w_full()
             .gap(px(theme.spacing.lg))
             .child(self.render_panel_tabs(cx))
-            .child(div().h(px(320.0)).flex().flex_none().child(parts.notation))
+            .child(
+                div()
+                    .h(px(theme.grow(320.0)))
+                    .flex()
+                    .flex_none()
+                    .child(parts.notation),
+            )
             .children(analysis);
         div()
             .id("edit-game-content")

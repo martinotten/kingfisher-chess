@@ -476,6 +476,15 @@ async fn chooser_opens_single_files_directly_groups_others_filters_and_multisele
     let header = visual
         .debug_bounds("chooser-group-0")
         .expect("group heading");
+    // Each file has one heading above its first game.
+    let headings = [
+        "chooser-group-0",
+        "chooser-group-1",
+        "chooser-group-2",
+        "chooser-group-3",
+    ];
+    let shown = headings.map(|id| visual.debug_bounds(id).is_some());
+    assert_eq!(shown, [true, false, true, false]);
     visual.update(|window, cx| {
         window.simulate_mouse_move(gpui::point(gpui::px(1000.0), gpui::px(1000.0)), cx)
     });

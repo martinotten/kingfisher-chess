@@ -125,7 +125,7 @@ impl PlayEngineView {
             .gap(px(theme.spacing.sm))
             .w_full()
             .min_w(px(0.0))
-            .h(px(PLAYER_ROW_HEIGHT))
+            .h(px(theme.grow(PLAYER_ROW_HEIGHT)))
             .child(identity)
             .child(right)
     }

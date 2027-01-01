@@ -215,7 +215,7 @@ fn header_line(
         .items_center()
         .justify_between()
         .gap(px(theme.spacing.md))
-        .h(px(32.0))
+        .min_h(px(theme.grow(32.0)))
         .w_full()
         .min_w_0()
         .child(title_with_back(language, state, theme, cx))

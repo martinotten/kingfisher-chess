@@ -142,7 +142,7 @@ impl ActionMenu {
             .items_center()
             .justify_between()
             .gap(px(theme.spacing.lg))
-            .h(px(30.0))
+            .h(px(theme.grow(30.0)))
             .px(px(theme.spacing.sm))
             .rounded(px(theme.radius.xs))
             .bg(colours.background)

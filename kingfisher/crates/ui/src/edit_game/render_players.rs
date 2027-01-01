@@ -8,6 +8,7 @@ use kingfisher_domain::count_material::{
 use kingfisher_domain::game_tree::GameTree;
 use shakmaty::{Chess, Color, Role as ChessRole};
 
+use super::render_board_panel::PLAYER_ROW_HEIGHT;
 use super::{EditGameView, GameSnapshot};
 use crate::apply_theme::Theme;
 use crate::draw_board::{BoardDisplay, PieceSet, piece_picture};
@@ -168,7 +169,7 @@ fn player_row(
         .items_center()
         .justify_between()
         .gap(px(theme.spacing.sm))
-        .h(px(36.0))
+        .h(px(theme.grow(PLAYER_ROW_HEIGHT)))
         .w_full()
         .min_w_0()
         .child(identity)

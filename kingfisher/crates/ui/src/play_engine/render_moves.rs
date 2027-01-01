@@ -64,9 +64,9 @@ impl PlayEngineView {
             .w_full()
             .min_w(px(0.0));
         let list_box = if stacked {
-            list_box.h(px(112.0)).flex_none()
+            list_box.h(px(theme.grow(112.0))).flex_none()
         } else {
-            list_box.flex_1().min_h(px(120.0))
+            list_box.flex_1().min_h(px(theme.grow(120.0)))
         };
         area.child(list_box.child(list(self.list_state.clone(), rows).size_full()))
     }

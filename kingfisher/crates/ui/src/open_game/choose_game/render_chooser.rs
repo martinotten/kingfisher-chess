@@ -168,7 +168,7 @@ impl GameChooserView {
             }))
             .flex()
             .items_center()
-            .h(px(24.0))
+            .h(px(theme.grow(24.0)))
             .text_size(px(theme.text.xs))
             .text_color(theme.palette.muted_text)
             .child(row.file_name.clone())
