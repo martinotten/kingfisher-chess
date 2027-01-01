@@ -41,11 +41,6 @@ impl EditedGame {
         &self.origin
     }
 
-    /// Order of the newest save applied to this game, if any.
-    pub const fn saved_order(&self) -> Option<WriteOrder> {
-        self.saved_order
-    }
-
     /// File problem found while restoring or checking this game's file.
     pub const fn file_issue(&self) -> Option<&TabIssue> {
         self.file_issue.as_ref()

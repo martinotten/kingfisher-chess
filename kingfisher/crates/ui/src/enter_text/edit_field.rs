@@ -91,11 +91,6 @@ impl TextEditor {
         self.redo_stack.clear();
     }
 
-    /// The current maximum grapheme count.
-    pub fn max_length(&self) -> Option<usize> {
-        self.max_length
-    }
-
     /// Enables or disables editing.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.disabled = disabled;

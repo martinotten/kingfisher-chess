@@ -422,8 +422,8 @@ fn start_tag_path_is_used_when_valid_and_ignored_when_damaged() {
 fn promote_make_main_comment_glyph_and_shapes_edit_the_tree() {
     let mut game = game_of("1. e4 e5 (1... c5 2. Nf3) 2. Nf3 *");
     let c5 = node_named(&game, "c5");
-    assert!(game.promote(c5).unwrap().changed);
-    game.make_main(c5).unwrap();
+    assert!(game.apply(Edit::Promote(c5)).unwrap().changed);
+    game.apply(Edit::MakeMain(c5)).unwrap();
     let e4 = node_named(&game, "e4");
     assert_eq!(game.tree().children(e4).unwrap()[0], c5);
     let e5 = node_named(&game, "e5");
@@ -473,7 +473,7 @@ fn failed_edit_and_invalid_tag_are_typed_errors() {
     let mut game = game_of("1. e4 *");
     let revision = game.revision();
     let detached = detached_id();
-    assert!(game.promote(detached).is_err());
+    assert!(game.apply(Edit::Promote(detached)).is_err());
     assert!(game.set_tag("Bad Name", "x").is_err());
     assert_eq!(game.revision(), revision);
     game.apply(Edit::SetOutcome(Outcome::Draw)).unwrap();
@@ -793,7 +793,7 @@ fn applying_a_newer_saved_place_records_order_revision_and_clears_issue() {
         place.clone(),
         order
     ));
-    assert_eq!(game.saved_order(), Some(order));
+    assert_eq!(game.saved_order, Some(order));
     assert_eq!(
         game.saved_revision(),
         Some(kingfisher_domain::edit_tree::Revision::from(1))

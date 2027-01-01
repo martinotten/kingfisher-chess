@@ -34,7 +34,7 @@ fn scripted(script: &str) -> EngineBinary {
 }
 
 fn launcher_full(handshake: u64, ready: u64, stop: u64, close: u64) -> UciEngineLauncher {
-    UciEngineLauncher::with_timeouts(EngineTimeouts {
+    UciEngineLauncher::new(EngineTimeouts {
         handshake: Duration::from_millis(handshake),
         ready: Duration::from_millis(ready),
         stop: Duration::from_millis(stop),
@@ -184,7 +184,7 @@ async fn await_dead(pid: u32) {
 #[tokio::test]
 async fn launch_handshake_collects_description_and_options() {
     let script = "uci=>send:id name Scripted Engine|send:id author Tester|send:option name Threads type spin default 1 min 1 max 8|send:option name OwnBook type check default true|send:option name Style type combo default Solid var Solid var Fast|send:option name Path type string default /a b|send:option name Clear Hash type button|send:uciok\nisready=>send:readyok\nquit=>exit:0";
-    let session = UciEngineLauncher::new()
+    let session = UciEngineLauncher::default()
         .launch(scripted(script), Cancel::new())
         .await
         .expect("launch");

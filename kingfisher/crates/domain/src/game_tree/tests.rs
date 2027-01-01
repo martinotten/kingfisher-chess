@@ -195,8 +195,7 @@ fn navigation_helpers_follow_tree_links() {
     let c5 = play(&mut tree, e4, "c7c5");
     play(&mut tree, root, "d2d4");
     same(tree.main_line().collect::<Vec<_>>(), vec![root, e4, e5]);
-    same(tree.variations(e4), Some(&[c5][..]));
-    same(tree.variations(e5), Some(&[] as &[NodeId]));
+    same(tree.children(e4), Some(&[e5, c5][..]));
     same(tree.children(e5), Some(&[][..]));
     same(tree.children(NodeId(99)), None);
     let descendants: Vec<_> = tree.descendants(e4).unwrap().collect();

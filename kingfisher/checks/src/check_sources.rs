@@ -7,6 +7,7 @@ mod check_suppressions;
 mod count_lines;
 mod find_files;
 mod find_test_only;
+mod find_unused;
 mod read_attributes;
 mod read_comments;
 mod read_sources;
@@ -15,7 +16,7 @@ use std::path::Path;
 
 use crate::report_finding::{CheckError, Finding};
 
-/// Checks file length, error types, suppressions and hidden state.
+/// Checks file length, error types, suppressions, hidden state and unused items.
 ///
 /// # Errors
 ///
@@ -39,6 +40,7 @@ pub fn check_sources(root: &Path) -> Result<Vec<Finding>, CheckError> {
         findings.extend(check_suppressions::check_suppressions(file));
         findings.extend(read_comments::check_old_app(file));
     }
+    findings.extend(find_unused::find_unused(&files, &test_only));
     Ok(findings)
 }
 

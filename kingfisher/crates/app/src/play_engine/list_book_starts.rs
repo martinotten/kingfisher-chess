@@ -1,10 +1,9 @@
-//! Choosing a starting position or line from a PGN or EPD opening book.
+//! Lists the starting positions and lines of a PGN or EPD opening book.
 
 use kingfisher_domain::game_tree::{StartPosition, Step};
 use kingfisher_domain::parse_pgn::{ParseNoteKind, parse_pgn};
 use shakmaty::Move;
 
-use super::choose_random::RandomSource;
 use super::describe_setup::{BookFormat, BookSetup};
 use super::error::{BookEntryProblem, BookError};
 use super::port::OpeningBookFiles;
@@ -16,23 +15,6 @@ pub struct BookStart {
     pub start: StartPosition,
     /// Moves already played before the clocks start.
     pub moves: Vec<Move>,
-}
-
-/// Chooses one line or position from a PGN or EPD book.
-///
-/// # Errors
-///
-/// Returns a [`BookError`] when the book cannot be read, is empty, has a
-/// broken entry, or is not a PGN or EPD book.
-pub fn choose_book_start(
-    book: &BookSetup,
-    files: &dyn OpeningBookFiles,
-    random: &mut RandomSource,
-) -> Result<BookStart, BookError> {
-    let mut starts = list_book_starts(book, files)?;
-    let len = starts.len();
-    let index = usize::try_from(random.below(len as u64) % len as u64).unwrap_or(0);
-    Ok(starts.swap_remove(index))
 }
 
 /// Reads and validates every line or position of a PGN or EPD book.

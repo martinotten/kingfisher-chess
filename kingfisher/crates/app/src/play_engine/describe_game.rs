@@ -135,9 +135,9 @@ impl From<BookError> for BookFault {
             BookError::Empty(path) => Self::Empty(path),
             BookError::BrokenEntry { path, entry, .. } => Self::Broken { path, entry },
             BookError::IllegalMove { path, entry } => Self::IllegalMove { path, entry },
-            BookError::PolyglotSize { path, .. }
-            | BookError::NotPolyglot(path)
-            | BookError::NoStartPosition(path) => Self::Broken { path, entry: 0 },
+            BookError::PolyglotSize { path, .. } | BookError::NoStartPosition(path) => {
+                Self::Broken { path, entry: 0 }
+            }
             BookError::Io { path, .. }
             | BookError::IsDirectory(path)
             | BookError::NotAFile(path)

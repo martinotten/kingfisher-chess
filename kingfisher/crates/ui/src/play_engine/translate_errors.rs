@@ -210,7 +210,6 @@ fn book_error_text(language: Language, error: &BookError) -> String {
         | BookError::NotUtf8(path)
         | BookError::UnsupportedFormat(path)
         | BookError::PolyglotSize { path, .. }
-        | BookError::NotPolyglot(path)
         | BookError::NoStartPosition(path) => tr_args!(
             language,
             "play.engine_failure.book.unreadable",

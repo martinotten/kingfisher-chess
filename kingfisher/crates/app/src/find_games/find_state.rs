@@ -77,11 +77,6 @@ impl FindGamesState {
         self.games.request()
     }
 
-    /// Mutable access to the filter before starting a new query.
-    pub fn filter_mut(&mut self) -> &mut GameFilter {
-        &mut self.games.request_mut().filter
-    }
-
     /// Current filter.
     pub fn filter(&self) -> &GameFilter {
         &self.request().filter
@@ -204,11 +199,6 @@ impl FindGamesState {
     /// Returns the pending filter once its deadline has passed.
     pub fn take_due_filter(&mut self, now: Instant) -> Option<FindGamesRequest> {
         self.games.take_due(now)
-    }
-
-    /// Drops a pending typed filter without starting a search.
-    pub fn cancel_pending_filter(&mut self) {
-        self.games.cancel_pending();
     }
 
     /// Starts a fresh first-page query, keeping old rows visible as stale until
@@ -466,7 +456,7 @@ mod tests {
         let mut state = FindGamesState::new(PathBuf::from("/tmp/a.duckdb"));
         let (old, first) = state.begin_players(ListPlayersRequest::new(PathBuf::new()));
         assert_eq!(first.database, Path::new("/tmp/a.duckdb"));
-        assert!(state.players_loading());
+        assert!(state.players.loading());
         assert!(state.begin_next_players_page().is_none());
         let (new, _) = state.begin_players(ListPlayersRequest::new(PathBuf::new()));
         assert_ne!(old, new);
@@ -511,7 +501,7 @@ mod tests {
                 .map(|request| request.database.as_path()),
             Some(Path::new("/tmp/a.duckdb"))
         );
-        assert!(!state.players_loading());
+        assert!(!state.players.loading());
         assert!(state.selected_player().is_none());
         assert_eq!(
             state.select_player("New").map(|row| row.name.as_str()),
@@ -522,7 +512,7 @@ mod tests {
         assert_eq!(next.after.map(|cursor| cursor.name), Some("New".into()));
 
         let (tour_gen, _) = state.begin_tournaments(ListTournamentsRequest::new(PathBuf::new()));
-        assert!(state.tournaments_loading());
+        assert!(state.tournaments.loading());
         assert!(state.begin_next_tournaments_page().is_none());
         assert!(state.apply_tournaments_page(
             tour_gen,
@@ -553,7 +543,7 @@ mod tests {
                 .map(|request| request.database.as_path()),
             Some(Path::new("/tmp/a.duckdb"))
         );
-        assert!(!state.tournaments_loading());
+        assert!(!state.tournaments.loading());
         assert!(state.selected_tournament().is_none());
         assert!(state.select_tournament("Tata").is_some());
         let (tour_page_gen, next) = state.begin_next_tournaments_page().unwrap();
@@ -595,8 +585,6 @@ mod tests {
             FindGamesUpdate::Progress(FindGamesProgress::default())
         ));
         assert!(state.progress().is_some());
-        state.filter_mut().event = Some("Event".into());
-        assert_eq!(state.filter().event.as_deref(), Some("Event"));
         state.set_tab(FindGamesTab::Tournaments);
         assert_eq!(state.tab(), FindGamesTab::Tournaments);
         assert!(state.apply_games_update(
@@ -638,8 +626,6 @@ mod tests {
         assert_eq!(state.next_filter_deadline(), None);
 
         state.schedule_filter(typed.clone(), start);
-        state.cancel_pending_filter();
-        assert_eq!(state.next_filter_deadline(), None);
         let mut submitted = typed;
         submitted.filter.event = Some("Magnus Carlsen".into());
         let request = state.submit_filter(submitted);
@@ -757,12 +743,9 @@ mod tests {
             .take_due_players_search(started + FILTER_DELAY)
             .expect("due search");
         assert_eq!(due.text.as_deref(), Some("bo"));
-        state.schedule_players_search(due.clone(), started);
-        let submitted = state.submit_players_search(due.clone());
-        assert_eq!(submitted.text.as_deref(), Some("bo"));
         assert_eq!(state.next_players_search_deadline(), None);
         let (next_generation, _) = state.begin_players(due);
-        assert!(state.players_loading());
+        assert!(state.players.loading());
         assert_eq!(state.players().len(), 2, "old rows stay until the new page");
         assert!(!state.has_more_players());
         assert!(state.apply_players_page(
@@ -812,20 +795,15 @@ mod tests {
         let started = Instant::now();
         let mut typed = ListTournamentsRequest::new(PathBuf::new());
         typed.text = Some("tata".into());
-        state.schedule_tournaments_search(typed.clone(), started);
+        state.schedule_tournaments_search(typed, started);
         assert_eq!(
             state.next_tournaments_search_deadline(),
             Some(started + FILTER_DELAY)
         );
-        state.cancel_pending_tournaments_search();
-        assert_eq!(state.next_tournaments_search_deadline(), None);
-        state.schedule_tournaments_search(typed, started);
         let due = state
             .take_due_tournaments_search(started + FILTER_DELAY)
             .expect("due tournament");
-        state.schedule_tournaments_search(due.clone(), started);
-        let submitted = state.submit_tournaments_search(due.clone());
-        assert_eq!(submitted.text.as_deref(), Some("tata"));
+        assert_eq!(due.text.as_deref(), Some("tata"));
         assert_eq!(state.next_tournaments_search_deadline(), None);
         let (generation, _) = state.begin_tournaments(due);
         assert!(state.apply_tournaments_page(
@@ -897,11 +875,6 @@ mod tests {
         ));
         assert!(state.select_player("missing").is_none());
         assert!(state.select_tournament("missing").is_none());
-        let scheduled =
-            state.schedule_players_search(ListPlayersRequest::new(PathBuf::new()), Instant::now());
-        state.cancel_pending_players_search();
-        assert_eq!(state.next_players_search_deadline(), None);
-        let _ = scheduled;
         let (next_generation, _) = state.begin_players(ListPlayersRequest::new(PathBuf::new()));
         assert!(state.apply_players_page(next_generation, Err(FindGamesError::Cancelled)));
         assert!(state.players_error().is_some());

@@ -83,7 +83,6 @@ fn error_translation_covers_play_errors_failures_and_results() {
             path: path.clone(),
             size: 17,
         },
-        BookError::NotPolyglot(path.clone()),
         BookError::NoStartPosition(path),
     ];
     let setup_error = SetupError {
@@ -281,7 +280,6 @@ fn book_failure_messages_are_exact() {
             },
             unreadable,
         ),
-        (BookError::NotPolyglot(path.clone()), unreadable),
         (BookError::NoStartPosition(path), unreadable),
     ];
     for (book, expected) in book_errors {

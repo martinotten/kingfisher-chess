@@ -291,43 +291,6 @@ impl Tabs {
         Ok(())
     }
 
-    /// Closes every tab except `keep` if all others are clean.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ArrangeTabsError::UnknownTab`] when `keep` is not open.
-    pub fn close_others(&mut self, keep: TabId) -> Result<CloseOutcome, ArrangeTabsError> {
-        if self.position(keep).is_none() {
-            return Err(ArrangeTabsError::UnknownTab(keep));
-        }
-        let changed: Vec<TabId> = self
-            .tabs
-            .iter()
-            .filter(|tab| tab.id != keep && tab.content.needs_decision())
-            .map(|tab| tab.id)
-            .collect();
-        if !changed.is_empty() {
-            return Ok(CloseOutcome::NeedsDecision(changed));
-        }
-        let closed = self.close_other_tabs(keep)?;
-        Ok(CloseOutcome::Closed(closed))
-    }
-
-    fn close_other_tabs(&mut self, keep: TabId) -> Result<Vec<TabId>, ArrangeTabsError> {
-        let others: Vec<TabId> = self
-            .tabs
-            .iter()
-            .filter(|tab| tab.id != keep)
-            .map(|tab| tab.id)
-            .collect();
-        for id in &others {
-            let removed = self.remove(*id)?;
-            self.remember_closed(removed);
-        }
-        self.active = Some(keep);
-        Ok(others)
-    }
-
     /// Whether closing the window needs a save or discard decision for any
     /// open tab. Unsaved edits and unresolved file issues both ask.
     pub fn needs_decision(&self) -> bool {

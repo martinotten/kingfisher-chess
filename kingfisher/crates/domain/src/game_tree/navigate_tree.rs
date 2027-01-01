@@ -133,15 +133,6 @@ impl GameTree {
         self.node(id).map(|node| node.children.as_slice())
     }
 
-    /// The non-main-line alternatives below a node.
-    pub fn variations(&self, id: NodeId) -> Option<&[NodeId]> {
-        self.node(id).map(|node| {
-            node.children
-                .split_first()
-                .map_or(&[] as &[NodeId], |(_, rest)| rest)
-        })
-    }
-
     pub(crate) fn set_movetext_unread(&mut self, unread: bool) {
         self.movetext_unread = unread;
     }

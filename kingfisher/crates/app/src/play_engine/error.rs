@@ -213,9 +213,6 @@ pub enum BookError {
         /// One-based entry number.
         entry: usize,
     },
-    /// A PGN or EPD book was asked for a mid-game Polyglot move.
-    #[error("opening book {} is not a Polyglot book", .0.display())]
-    NotPolyglot(PathBuf),
     /// A Polyglot book was asked to choose a start position.
     #[error("opening book {} cannot choose a start position", .0.display())]
     NoStartPosition(PathBuf),

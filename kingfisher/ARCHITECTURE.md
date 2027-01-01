@@ -75,6 +75,8 @@ sections supplied by the modules that own each setting; it owns none of the valu
 
 ## Code
 
+- Nothing is public that only tests use: remove it, or move it to the tests that need it.
+  **[check]**
 - No `unwrap`, `expect`, `panic!`, `todo!`, `dbg!` or unchecked indexing outside tests. **[check]**
 - At most 50 lines and 4 arguments per function, cognitive complexity 10, nesting 4. The UI has no
   exception, and only tests may switch a limit off. **[check]**

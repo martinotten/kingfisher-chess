@@ -188,7 +188,7 @@ fn real_probe_reports_the_uci_name_and_rejects_a_text_file() {
     };
     let probe = LocalEngineProbe::new(
         runtime.handle().clone(),
-        Arc::new(UciEngineLauncher::with_timeouts(timeouts)),
+        Arc::new(UciEngineLauncher::new(timeouts)),
     );
     let directory = tempdir().expect("engine dir");
     let script = directory.path().join("probe-engine.sh");
@@ -228,7 +228,7 @@ fn real_engine_launcher_reports_bad_engines_without_hanging() {
     };
     let factory = LocalAnalysis::new(
         runtime.handle().clone(),
-        Arc::new(UciEngineLauncher::with_timeouts(timeouts)),
+        Arc::new(UciEngineLauncher::new(timeouts)),
     );
     let position = PositionPath::new(Chess::new(), Vec::new()).expect("position");
     let directory = tempdir().expect("engine dir");
@@ -282,7 +282,7 @@ fn closing_during_engine_start_stops_the_spawned_process() {
     };
     let factory = LocalAnalysis::new(
         runtime.handle().clone(),
-        Arc::new(UciEngineLauncher::with_timeouts(timeouts)),
+        Arc::new(UciEngineLauncher::new(timeouts)),
     );
     let directory = tempdir().expect("engine dir");
     let (script, pid_file) = write_pid_engine(directory.path());

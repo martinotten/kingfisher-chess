@@ -13,8 +13,8 @@
 //! operations that touch a clock take the reading of the clock as a
 //! [`Timestamp`] parameter, so the same sequence of inputs always produces the
 //! same clock values and results. A finished game keeps the clock values it
-//! ended with. See [`PlaySettings`] for remembered setup values and
-//! [`choose_book_move`] / [`choose_book_start`] for opening books.
+//! ended with. See [`PlaySettings`] for remembered setup values,
+//! [`list_book_starts`] and [`polyglot_book_moves`] for opening books.
 //!
 //! Settings are plain structs with [`PlaySettings::load`] and
 //! [`PlaySettings::save`], stored one value per choice through
@@ -25,7 +25,6 @@ mod apply_pgn_tags;
 mod build_search;
 mod check_game_end;
 mod choose_book_move;
-mod choose_book_start;
 mod choose_random;
 mod close_play_game;
 mod collect_events;
@@ -42,6 +41,7 @@ mod edit_move_tree;
 mod edit_setup;
 mod error;
 mod format_date;
+mod list_book_starts;
 mod locate_failure_field;
 mod play_draw;
 mod play_game;
@@ -57,8 +57,7 @@ mod undo_moves;
 mod validate_form;
 mod validate_setup;
 
-pub use choose_book_move::{choose_book_move, polyglot_book_moves};
-pub use choose_book_start::{BookStart, choose_book_start, list_book_starts};
+pub use choose_book_move::polyglot_book_moves;
 pub use choose_random::RandomSource;
 pub use collect_events::GameEvents;
 pub use compute_book_hash::polyglot_hash;
@@ -85,6 +84,7 @@ pub use describe_tab_actions::{
 };
 pub use error::{BookEntryProblem, BookError, PlayError, SetupError, SetupField, SetupProblem};
 pub use format_date::format_date;
+pub use list_book_starts::{BookStart, list_book_starts};
 pub use play_game::{PlayDeps, PlayGame};
 pub use port::OpeningBookFiles;
 pub use remember_settings::{

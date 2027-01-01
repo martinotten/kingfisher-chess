@@ -166,11 +166,6 @@ impl PracticeTab {
         }
     }
 
-    /// When the next card follows by itself.
-    pub const fn next_at(&self) -> Option<Duration> {
-        self.next_at
-    }
-
     /// When the tab changes by itself: the next card follows or one becomes due.
     pub fn next_change(&self, clock: Duration, time: PracticeTime) -> Option<Duration> {
         let due = self.flow().and_then(|flow| flow.next_due_in(time));

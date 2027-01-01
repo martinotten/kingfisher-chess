@@ -6,7 +6,16 @@ use crate::report_finding::{CheckError, Severity};
 const LINE_MARK: &str = concat!("/", "/");
 const BLOCK_MARK: &str = concat!("/", "*");
 
+mod find_unused;
+
+/// The examples of the other rules are programs nobody uses.
 fn check(files: &[(&str, &str)]) -> Vec<Finding> {
+    let mut findings = check_all(files);
+    findings.retain(|finding| finding.rule != "unused-public");
+    findings
+}
+
+fn check_all(files: &[(&str, &str)]) -> Vec<Finding> {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("crates")).unwrap();
     fs::create_dir_all(dir.path().join("checks/src")).unwrap();

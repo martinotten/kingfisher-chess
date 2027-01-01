@@ -338,7 +338,8 @@ pub(super) fn synthetic_cards(count: usize) -> Repertoire {
         },
     );
     for index in 0..count {
-        let key = PositionKey::from_text(format!("synthetic-{index}"));
+        let key = serde_json::from_value(format!("synthetic-{index}").into());
+        let key: PositionKey = key.expect("a key is a text");
         let chess_move = synthetic_move();
         let edge = Edge {
             chess_move,

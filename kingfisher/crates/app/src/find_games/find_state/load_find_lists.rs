@@ -25,11 +25,6 @@ impl FindGamesState {
         self.players.has_request().then_some(self.players.request())
     }
 
-    /// Whether the player list is loading.
-    pub fn players_loading(&self) -> bool {
-        self.players.loading()
-    }
-
     /// Whether another player page may be requested now.
     pub fn has_more_players(&self) -> bool {
         self.players.has_more()
@@ -63,11 +58,6 @@ impl FindGamesState {
         self.players.schedule(request, &self.database, now)
     }
 
-    /// Applies a player search immediately.
-    pub fn submit_players_search(&mut self, request: ListPlayersRequest) -> ListPlayersRequest {
-        self.players.submit(request, &self.database)
-    }
-
     /// When the pending player search becomes due.
     pub fn next_players_search_deadline(&self) -> Option<Instant> {
         self.players.next_deadline()
@@ -76,11 +66,6 @@ impl FindGamesState {
     /// Returns the pending player search once its deadline has passed.
     pub fn take_due_players_search(&mut self, now: Instant) -> Option<ListPlayersRequest> {
         self.players.take_due(now)
-    }
-
-    /// Drops a pending player search without starting a job.
-    pub fn cancel_pending_players_search(&mut self) {
-        self.players.cancel_pending();
     }
 
     /// Starts a fresh player list request.
@@ -127,11 +112,6 @@ impl FindGamesState {
             .then(|| self.tournaments.request())
     }
 
-    /// Whether the tournament list is loading.
-    pub fn tournaments_loading(&self) -> bool {
-        self.tournaments.loading()
-    }
-
     /// Whether another tournament page may be requested now.
     pub fn has_more_tournaments(&self) -> bool {
         self.tournaments.has_more()
@@ -165,14 +145,6 @@ impl FindGamesState {
         self.tournaments.schedule(request, &self.database, now)
     }
 
-    /// Applies a tournament search immediately.
-    pub fn submit_tournaments_search(
-        &mut self,
-        request: ListTournamentsRequest,
-    ) -> ListTournamentsRequest {
-        self.tournaments.submit(request, &self.database)
-    }
-
     /// When the pending tournament search becomes due.
     pub fn next_tournaments_search_deadline(&self) -> Option<Instant> {
         self.tournaments.next_deadline()
@@ -181,11 +153,6 @@ impl FindGamesState {
     /// Returns the pending tournament search once its deadline has passed.
     pub fn take_due_tournaments_search(&mut self, now: Instant) -> Option<ListTournamentsRequest> {
         self.tournaments.take_due(now)
-    }
-
-    /// Drops a pending tournament search without starting a job.
-    pub fn cancel_pending_tournaments_search(&mut self) {
-        self.tournaments.cancel_pending();
     }
 
     /// Starts a fresh tournament list request.

@@ -12,14 +12,8 @@ fn pgn_book_selects_a_valid_line_and_honours_fen_tags() {
     assert_eq!(starts.len(), 2);
     assert_eq!(starts[0].moves.len(), 3);
     assert_eq!(starts[1].moves.len(), 1);
-    let mut random = RandomSource::from_rng(FixedRandom::new([0]));
-    let chosen = choose_book_start(&book, &books, &mut random).unwrap();
-    assert_eq!(chosen.moves.len(), 3);
-    let mut random = RandomSource::from_rng(FixedRandom::new([1]));
-    let chosen = choose_book_start(&book, &books, &mut random).unwrap();
-    assert_eq!(chosen.moves.len(), 1);
     assert_eq!(
-        chosen.start.fen(),
+        starts[1].start.fen(),
         "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
     );
 }
@@ -96,12 +90,6 @@ fn books_of_wrong_format_cannot_be_used_in_the_wrong_role() {
         list_book_starts(&book_setup("book.txt", 40), &books),
         Err(BookError::UnsupportedFormat(_))
     ));
-    let mut random = RandomSource::from_rng(FixedRandom::new([0]));
-    let position = Chess::new();
-    assert!(matches!(
-        choose_book_move(&book_setup("book.pgn", 40), &position, &books, &mut random),
-        Err(BookError::NotPolyglot(_))
-    ));
 }
 
 #[test]
@@ -140,14 +128,7 @@ fn polyglot_book_returns_weighted_legal_moves_by_binary_search() {
     assert_eq!(moves.len(), 2);
     assert_eq!(moves[0].weight, 3);
     let mut random = RandomSource::from_rng(FixedRandom::new([0]));
-    let chosen = choose_book_move(
-        &book_setup("book.bin", 40),
-        &Chess::new(),
-        &books,
-        &mut random,
-    )
-    .unwrap()
-    .unwrap();
+    let chosen = select_weighted(&moves, &mut random).unwrap();
     assert_eq!(
         chosen,
         "e2e4"
@@ -157,14 +138,7 @@ fn polyglot_book_returns_weighted_legal_moves_by_binary_search() {
             .unwrap()
     );
     let mut random = RandomSource::from_rng(FixedRandom::new([3]));
-    let other = choose_book_move(
-        &book_setup("book.bin", 40),
-        &Chess::new(),
-        &books,
-        &mut random,
-    )
-    .unwrap()
-    .unwrap();
+    let other = select_weighted(&moves, &mut random).unwrap();
     assert_ne!(chosen, other);
 }
 
@@ -248,14 +222,7 @@ fn polyglot_record_decodes_rook_square_castling_and_zero_weights() {
             .unwrap()
     );
     let mut random = RandomSource::from_rng(FixedRandom::new([1]));
-    let chosen = choose_book_move(
-        &book_setup("castle.bin", 40),
-        &position,
-        &books,
-        &mut random,
-    )
-    .unwrap()
-    .unwrap();
+    let chosen = select_weighted(&moves, &mut random).unwrap();
     assert_eq!(
         chosen,
         "e8h8"
@@ -371,11 +338,11 @@ fn polyglot_promotions_decode_to_all_four_pieces() {
         polyglot_book_moves(std::path::Path::new("promo.bin"), &pawn_position, &books).unwrap();
     assert_eq!(moves.len(), 4);
     let mut random = RandomSource::from_rng(FixedRandom::new([0]));
-    assert!(super::super::choose_book_move::select_weighted(&[], &mut random).is_none());
+    assert!(select_weighted(&[], &mut random).is_none());
     let chosen: Vec<Move> = (0..4)
         .map(|index| {
             let mut random = RandomSource::from_rng(FixedRandom::new([index]));
-            super::super::choose_book_move::select_weighted(&moves, &mut random).unwrap()
+            select_weighted(&moves, &mut random).unwrap()
         })
         .collect();
     assert_eq!(chosen.len(), 4);

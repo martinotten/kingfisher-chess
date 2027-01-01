@@ -45,13 +45,8 @@ pub struct UciEngineLauncher {
 }
 
 impl UciEngineLauncher {
-    /// Creates a launcher with the default timeouts.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Creates a launcher with the given timeouts.
-    pub fn with_timeouts(timeouts: EngineTimeouts) -> Self {
+    pub fn new(timeouts: EngineTimeouts) -> Self {
         Self { timeouts }
     }
 }

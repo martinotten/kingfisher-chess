@@ -72,11 +72,6 @@ impl<Q: PagedRequest, R: RowKey> PageList<Q, R> {
         &self.request
     }
 
-    /// Mutable access to the pending request.
-    pub(super) fn request_mut(&mut self) -> &mut Q {
-        &mut self.request
-    }
-
     /// Whether a request was set after the list was created.
     pub(super) fn has_request(&self) -> bool {
         self.has_request
@@ -213,11 +208,6 @@ impl<Q: PagedRequest, R: RowKey> PageList<Q, R> {
         }
         self.pending_due = None;
         Some(self.request.clone())
-    }
-
-    /// Drops a pending typed request without starting a job.
-    pub(super) fn cancel_pending(&mut self) {
-        self.pending_due = None;
     }
 
     /// Starts a fresh first page while keeping old rows until new ones arrive.

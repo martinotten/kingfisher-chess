@@ -199,9 +199,7 @@ async fn the_wheel_is_reported_only_when_it_is_wanted_and_switched_on(cx: &mut T
     let steps = Rc::new(RefCell::new(Vec::new()));
     let log = Rc::clone(&steps);
     let (_, visual) = cx.add_window_view(move |_, cx| {
-        EnterMoveView::new(cx, &start())
-            .side(320.0)
-            .on_wheel(move |step, _, _| log.borrow_mut().push(step))
+        sized_view(cx, &start(), 320.0).on_wheel(move |step, _, _| log.borrow_mut().push(step))
     });
     draw(visual);
     let position = visual

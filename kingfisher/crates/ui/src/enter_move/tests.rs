@@ -820,6 +820,14 @@ struct ViewFixture {
     visual: gpui::VisualTestContext,
 }
 
+fn sized_view(cx: &mut gpui::Context<EnterMoveView>, position: &Chess, side: f32) -> EnterMoveView {
+    let mut state = BoardState::new(position);
+    state.side = side;
+    let mut view = EnterMoveView::new(cx, position);
+    view.set_state(state, cx);
+    view
+}
+
 fn view_fixture(cx: &mut TestAppContext, position: Chess) -> ViewFixture {
     cx.update(|cx| {
         apply_theme(cx, ThemeSettings::default(), false);
@@ -828,8 +836,7 @@ fn view_fixture(cx: &mut TestAppContext, position: Chess) -> ViewFixture {
     let intents = Rc::new(RefCell::new(Vec::new()));
     let log = Rc::clone(&intents);
     let (view, visual) = cx.add_window_view(move |_, cx| {
-        EnterMoveView::new(cx, &position)
-            .side(400.0)
+        sized_view(cx, &position, 400.0)
             .on_intent(move |intent, _, _| log.borrow_mut().push(*intent))
     });
     ViewFixture {
@@ -1039,9 +1046,15 @@ async fn gpui_board_promotion_panel_chooses_by_keyboard_and_click(cx: &mut TestA
     );
     fixture.intents.borrow_mut().clear();
     fixture.visual.update(|_, cx| {
-        fixture
-            .view
-            .update(cx, |view, cx| view.set_position(&position, cx));
+        fixture.view.update(cx, |view, cx| {
+            view.set_state(
+                BoardState {
+                    side: 400.0,
+                    ..BoardState::new(&position)
+                },
+                cx,
+            )
+        });
     });
     click_gpui(&mut fixture, "e7");
     click_gpui(&mut fixture, "e8");
@@ -1107,7 +1120,7 @@ fn center_for(
 }
 
 #[gpui::test]
-async fn gpui_board_builder_options_queue_premove(cx: &mut TestAppContext) {
+async fn gpui_board_queues_a_premove_when_it_may(cx: &mut TestAppContext) {
     cx.update(|cx| {
         apply_theme(cx, ThemeSettings::default(), false);
         Language::English.apply(cx);
@@ -1116,12 +1129,15 @@ async fn gpui_board_builder_options_queue_premove(cx: &mut TestAppContext) {
     let intents = Rc::new(RefCell::new(Vec::new()));
     let log = Rc::clone(&intents);
     let (view, visual) = cx.add_window_view(move |_, cx| {
-        EnterMoveView::new(cx, &position)
-            .side(320.0)
-            .orientation(Orientation::BlackBottom)
-            .allow_premove(true)
-            .last_move(Some((sq("e2"), sq("e4"))))
-            .on_intent(move |intent, _, _| log.borrow_mut().push(*intent))
+        let mut state = BoardState::new(&position);
+        state.side = 320.0;
+        state.orientation = Orientation::BlackBottom;
+        state.premove_allowed = true;
+        state.last_move = Some((sq("e2"), sq("e4")));
+        let mut view = EnterMoveView::new(cx, &position)
+            .on_intent(move |intent, _, _| log.borrow_mut().push(*intent));
+        view.set_state(state, cx);
+        view
     });
     let mut fixture = ViewFixture {
         view,
@@ -1513,7 +1529,7 @@ async fn gpui_board_propagates_navigation_keys_outside_cursor_mode(cx: &mut Test
     let (view, visual) = cx.add_window_view({
         let log = Rc::clone(&log);
         move |_, cx| ParentKeyView {
-            board: cx.new(|cx| EnterMoveView::new(cx, &position).side(400.0)),
+            board: cx.new(|cx| sized_view(cx, &position, 400.0)),
             log: Rc::clone(&log),
         }
     });
@@ -1620,8 +1636,7 @@ async fn gpui_board_without_intent_handler_consumes_moves(cx: &mut TestAppContex
         Language::English.apply(cx);
     });
     let position = start();
-    let (view, visual) =
-        cx.add_window_view(move |_, cx| EnterMoveView::new(cx, &position).side(400.0));
+    let (view, visual) = cx.add_window_view(move |_, cx| sized_view(cx, &position, 400.0));
     visual.update(|window, cx| {
         view.update(cx, |view, cx| view.focus(window, cx));
     });

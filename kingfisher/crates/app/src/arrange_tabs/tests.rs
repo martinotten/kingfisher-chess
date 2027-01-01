@@ -196,34 +196,6 @@ fn clean_pending_tabs_close_without_a_decision() {
 }
 
 #[test]
-fn close_others_checks_all_changed_tabs_first_then_closes_in_one_step() {
-    let mut fixture = fixture();
-    let clean = fixture.tabs.open_new(TabContent::Start);
-    let changed_game = EditedGame::from_restored(parse_game("1. e4 *").tree, GameOrigin::New, true);
-    let changed = fixture.tabs.open_new(TabContent::game(changed_game));
-    assert_eq!(
-        fixture.tabs.close_others(clean).unwrap(),
-        CloseOutcome::NeedsDecision(vec![changed])
-    );
-    assert!(fixture.tabs.tab(changed).is_some());
-}
-
-#[test]
-fn close_others_on_clean_tabs_keeps_target_active_and_remembers_closed() {
-    let mut fixture = fixture();
-    let second = fixture.tabs.open_new(TabContent::Start);
-    let third = fixture.tabs.open_new(TabContent::Start);
-    fixture.tabs.activate(second).unwrap();
-    assert_eq!(
-        fixture.tabs.close_others(second).unwrap(),
-        CloseOutcome::Closed(vec![fixture.first, third])
-    );
-    assert_eq!(fixture.tabs.len(), 1);
-    assert_eq!(fixture.tabs.active(), Some(second));
-    assert_eq!(fixture.tabs.closed_count(), 2);
-}
-
-#[test]
 fn closed_history_is_bounded_and_keeps_the_most_recent_tabs() {
     let mut fixture = fixture();
     for _ in 0..CLOSED_LIMIT + 5 {
@@ -273,10 +245,6 @@ fn unknown_tab_ids_are_rejected_by_close_operations() {
     ));
     assert!(matches!(
         fixture.tabs.close_discard(ghost),
-        Err(ArrangeTabsError::UnknownTab(_))
-    ));
-    assert!(matches!(
-        fixture.tabs.close_others(ghost),
         Err(ArrangeTabsError::UnknownTab(_))
     ));
 }
@@ -568,7 +536,7 @@ fn saving_an_undone_older_revision_still_marks_it_saved() {
 }
 
 #[test]
-fn file_issues_ask_for_a_decision_in_close_others_and_quit() {
+fn file_issues_ask_for_a_decision_when_closing_and_quitting() {
     let mut fixture = fixture();
     let mut game = EditedGame::from_tree(kingfisher_domain::parse_pgn::parse_game("1. e4 *").tree);
     game.set_file_issue(Some(crate::locate_game::TabIssue::FileMissing {
@@ -585,10 +553,6 @@ fn file_issues_ask_for_a_decision_in_close_others_and_quit() {
             .unwrap()
             .content()
             .has_file_issue()
-    );
-    assert_eq!(
-        fixture.tabs.close_others(fixture.first).unwrap(),
-        CloseOutcome::NeedsDecision(vec![id])
     );
     assert_eq!(
         fixture.tabs.close(id).unwrap(),
@@ -835,17 +799,6 @@ fn renamed_and_removed_paths_do_not_pass_their_write_order_to_a_new_file() {
             .file_orders
             .get(std::path::Path::new("books/a.pgn")),
         Some(&WriteOrder::new(2))
-    );
-    assert!(
-        fixture
-            .tabs
-            .tab(fresh)
-            .unwrap()
-            .content()
-            .as_game()
-            .unwrap()
-            .saved_order()
-            == Some(WriteOrder::new(2))
     );
     fixture
         .tabs

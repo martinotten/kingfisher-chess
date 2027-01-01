@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use kingfisher_domain::compare_position::PositionKey;
 use shakmaty::san::San;
-use shakmaty::{Chess, Position};
+use shakmaty::{Chess, Move, Position, Role, Square};
 
 use super::*;
 use crate::locate_game::{FileStamp, FileText, OpenedFile};
@@ -181,24 +181,20 @@ fn the_next_card_follows_a_correct_answer_only_while_it_can_be_seen() {
     let start = Duration::from_secs(5);
     act(&mut tab, PracticeAction::StartSession);
     tab.plan_next(start, true);
-    assert_eq!(tab.next_at(), None, "nothing was answered yet");
+    assert_eq!(tab.next_at, None, "nothing was answered yet");
     answer(&mut tab, "e4");
     tab.plan_next(start, false);
-    assert_eq!(tab.next_at(), None, "hidden");
+    assert_eq!(tab.next_at, None, "hidden");
     tab.plan_next(start, true);
     let due = start + AUTO_NEXT_DELAY;
     tab.plan_next(start + Duration::from_millis(500), true);
-    assert_eq!(
-        tab.next_at(),
-        Some(due),
-        "looking again does not start over"
-    );
+    assert_eq!(tab.next_at, Some(due), "looking again does not start over");
     assert!(!tab.take_next(due - Duration::from_millis(1)));
     assert!(tab.take_next(due));
     assert!(!tab.take_next(due), "announced once");
     act(&mut tab, PracticeAction::Next);
     tab.plan_next(due, true);
-    assert_eq!(tab.next_at(), None);
+    assert_eq!(tab.next_at, None);
 }
 
 #[test]
@@ -215,7 +211,7 @@ fn a_mistake_waits_for_the_user() {
         Some(PracticeFeedback::Wrong { .. })
     ));
     tab.plan_next(Duration::ZERO, true);
-    assert_eq!(tab.next_at(), None);
+    assert_eq!(tab.next_at, None);
 }
 
 #[test]
@@ -229,7 +225,7 @@ fn going_on_alone_can_be_switched_off_and_is_remembered_with_the_mode() {
     act(&mut tab, PracticeAction::StartSession);
     answer(&mut tab, "e4");
     tab.plan_next(Duration::ZERO, true);
-    assert_eq!(tab.next_at(), None);
+    assert_eq!(tab.next_at, None);
     settings.adopt(tab.flow().unwrap());
     settings.save(&store).unwrap();
 
@@ -374,7 +370,15 @@ fn a_position_is_found_in_the_game_and_at_the_move_that_reaches_it() {
         node_with_position(&game.tree, &start),
         Some(game.tree.root())
     );
-    assert!(game_with_position(&file, &PositionKey::from_text("nowhere")).is_none());
+    let unplayed = Chess::default().play(Move::Normal {
+        role: Role::Pawn,
+        from: Square::A2,
+        capture: None,
+        to: Square::A3,
+        promotion: None,
+    });
+    let nowhere = PositionKey::of(&unplayed.unwrap());
+    assert!(game_with_position(&file, &nowhere).is_none());
 }
 
 #[test]

@@ -34,7 +34,7 @@ use kingfisher_duckdb::import_puzzles::DuckDbPuzzleImporter;
 use kingfisher_duckdb::insert_game::DuckDbInserter;
 use kingfisher_duckdb::solve_puzzles::DuckDbPuzzleDatabase;
 use kingfisher_duckdb::summarize_player::DuckDbPlayers;
-use kingfisher_engine::run_engine::UciEngineLauncher;
+use kingfisher_engine::run_engine::{EngineTimeouts, UciEngineLauncher};
 use kingfisher_files::browse_files::DiskShelf;
 use kingfisher_files::connect_account::InboxFolder;
 use kingfisher_files::create_profile_dir::create_profile_dir;
@@ -87,7 +87,8 @@ pub fn build_services_with(
     let choices = open_choices(&data_dir, &mut problems);
     let (permission, _) = NetworkPermission::load(choices.as_ref());
     let permission = Arc::new(permission);
-    let launcher: Arc<dyn EngineLauncher> = Arc::new(UciEngineLauncher::new());
+    let launcher: Arc<dyn EngineLauncher> =
+        Arc::new(UciEngineLauncher::new(EngineTimeouts::default()));
     let start = Instant::now();
     let default_root = data_dir.join("games");
     let (file_root, shelf) = open_files_root(&default_root, choices.as_ref(), &mut problems);

@@ -1,4 +1,4 @@
-//! Node edits: promote, make main, delete, comments, glyphs, shapes and tags.
+//! Node edits: delete, comments, glyphs, shapes and tags.
 
 use kingfisher_domain::edit_tree::{Applied, Edit, EditError, Shape};
 use kingfisher_domain::game_tree::{NodeId, Outcome};
@@ -6,24 +6,6 @@ use kingfisher_domain::game_tree::{NodeId, Outcome};
 use super::EditedGame;
 
 impl EditedGame {
-    /// Promotes `node` to be the main line among its siblings.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for unknown nodes or the root.
-    pub fn promote(&mut self, node: NodeId) -> Result<Applied, EditError> {
-        self.apply(Edit::Promote(node))
-    }
-
-    /// Makes the path to `node` the main line.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for unknown nodes.
-    pub fn make_main(&mut self, node: NodeId) -> Result<Applied, EditError> {
-        self.apply(Edit::MakeMain(node))
-    }
-
     /// Deletes `node` and its descendants.
     ///
     /// # Errors

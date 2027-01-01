@@ -19,11 +19,6 @@ impl PositionKey {
         Self(key)
     }
 
-    /// Builds a key from its canonical text, as stored in progress files.
-    pub fn from_text(text: impl Into<String>) -> Self {
-        Self(text.into())
-    }
-
     /// The canonical text of the key.
     pub fn as_str(&self) -> &str {
         &self.0

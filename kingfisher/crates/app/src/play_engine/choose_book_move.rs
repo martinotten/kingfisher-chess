@@ -8,31 +8,11 @@ use shakmaty::{Chess, File, Move, Rank, Role, Square};
 use super::choose_random::RandomSource;
 use super::compute_book_hash::polyglot_hash;
 use super::describe_game::BookMove;
-use super::describe_setup::{BookFormat, BookSetup};
 use super::error::{BookEntryProblem, BookError};
 use super::port::OpeningBookFiles;
 
 const RECORD_BYTES: u64 = 16;
 const RECORD_LEN: usize = 16;
-
-/// Chooses one legal weighted move from a Polyglot book for `position`.
-///
-/// # Errors
-///
-/// Returns a [`BookError`] for a missing, empty, truncated or broken book and
-/// for a book entry whose move is illegal in `position`.
-pub fn choose_book_move(
-    book: &BookSetup,
-    position: &Chess,
-    files: &dyn OpeningBookFiles,
-    random: &mut RandomSource,
-) -> Result<Option<Move>, BookError> {
-    if book.format() != Some(BookFormat::Polyglot) {
-        return Err(BookError::NotPolyglot(book.path.clone()));
-    }
-    let moves = polyglot_book_moves(&book.path, position, files)?;
-    Ok(select_weighted(&moves, random))
-}
 
 /// Returns every legal weighted move for `position` in a Polyglot book.
 ///

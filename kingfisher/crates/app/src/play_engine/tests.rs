@@ -24,8 +24,7 @@ use crate::run_engine::{
 };
 use crate::run_jobs::Cancel;
 
-use super::choose_book_move::{choose_book_move, polyglot_book_moves};
-use super::choose_book_start::{choose_book_start, list_book_starts};
+use super::choose_book_move::{polyglot_book_moves, select_weighted};
 use super::choose_random::RandomSource;
 use super::compute_book_hash::polyglot_hash;
 use super::create_start;
@@ -34,6 +33,7 @@ use super::describe_setup::{
     BookSetup, ColourChoice, EnginePlayer, GameSetup, SidePlayer, SideSetup, StartChoice, Strength,
 };
 use super::error::{BookEntryProblem, BookError, SetupProblem};
+use super::list_book_starts::list_book_starts;
 use super::port::OpeningBookFiles;
 use super::remember_settings::{
     BookSettings, ClockSetting, PlaySettings, PlayerSetting, SettingName, SideSettings,

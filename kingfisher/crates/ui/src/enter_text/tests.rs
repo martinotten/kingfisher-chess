@@ -294,7 +294,6 @@ fn disabled_rejects_utf16_replacements_then_recovers() {
 #[test]
 fn max_length_truncates_insertions_by_grapheme() {
     let mut editor = TextEditor::new(false).with_max_length(4);
-    assert_eq!(editor.max_length(), Some(4));
     assert!(editor.insert("a😀e\u{301}bc"));
     assert_eq!(editor.text(), "a😀e\u{301}b");
     assert!(!editor.insert("z"));

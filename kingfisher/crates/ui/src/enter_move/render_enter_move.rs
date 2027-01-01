@@ -16,7 +16,7 @@ use super::resolve_intent::{Intent, KeyResult, MoveInput, MoveMachine, PointerBu
 use super::slide_pieces::Sliding;
 use super::store_entry::MoveEntry;
 use super::turn_wheel::{WheelStep, WheelTravel};
-use crate::draw_board::{Arrow, BoardDisplay, Circle, Coordinates, Orientation};
+use crate::draw_board::{Arrow, BoardDisplay, Circle, Coordinates};
 use crate::translate_text::{Language, tr};
 
 type IntentHandler = Rc<dyn Fn(&Intent, &mut Window, &mut App)>;
@@ -77,30 +77,6 @@ impl EnterMoveView {
         self
     }
 
-    /// Sets the board side length in pixels.
-    pub fn side(mut self, side: f32) -> Self {
-        self.side = side;
-        self
-    }
-
-    /// Sets the orientation and keyboard cursor direction.
-    pub fn orientation(mut self, orientation: Orientation) -> Self {
-        self.machine.set_orientation(orientation);
-        self
-    }
-
-    /// Enables premove queueing.
-    pub fn allow_premove(mut self, allow: bool) -> Self {
-        self.machine.set_allow_premove(allow);
-        self
-    }
-
-    /// Highlights the last move squares.
-    pub fn last_move(mut self, last_move: Option<(shakmaty::Square, shakmaty::Square)>) -> Self {
-        self.last_move = last_move;
-        self
-    }
-
     /// Sets all board state in one call. A half-entered move survives as long as it can be finished.
     pub fn set_state(&mut self, state: BoardState, cx: &mut Context<Self>) {
         self.slide_to(&state.position, cx);
@@ -119,13 +95,6 @@ impl EnterMoveView {
         self.last_move = state.last_move;
         self.circles = state.circles;
         self.arrows = state.arrows;
-        cx.notify();
-    }
-
-    /// Replaces the position.
-    pub fn set_position(&mut self, position: &Chess, cx: &mut Context<Self>) {
-        self.machine.set_position(position);
-        self.pointer = None;
         cx.notify();
     }
 

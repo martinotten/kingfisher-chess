@@ -342,7 +342,9 @@ fn collecting_checks_the_search_first() {
 fn a_search_is_filtered_by_its_words_or_a_position() {
     let mut state = FindGamesState::new(PathBuf::from("/tmp/games.duckdb"));
     assert!(!state.is_filtered());
-    state.filter_mut().event = Some("Club".into());
+    let mut by_event = request();
+    by_event.filter.event = Some("Club".into());
+    state.submit_filter(by_event);
     assert!(state.is_filtered());
     let by_position = FindGamesRequest {
         condition: Some(PositionMatch::Exact.condition(&shakmaty::Chess::default())),
