@@ -197,7 +197,7 @@ impl EditGameView {
                 div()
                     .flex()
                     .flex_1()
-                    .min_h(px(MOVES_MIN_HEIGHT))
+                    .min_h(px(theme.grow(MOVES_MIN_HEIGHT)))
                     .min_w_0()
                     .child(parts.notation),
             );

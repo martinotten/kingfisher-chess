@@ -125,7 +125,8 @@ impl SolvePuzzlesView {
             .gap(px(theme.spacing.xs))
             .w_full()
             .min_w_0()
-            .min_h(px(STATUS_HEIGHT))
+            .flex_none()
+            .min_h(px(theme.grow(STATUS_HEIGHT)))
             .children(children)
     }
 

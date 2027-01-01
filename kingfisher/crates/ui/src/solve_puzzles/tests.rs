@@ -1185,6 +1185,21 @@ fn german_solution_controls_stay_inside_the_side_panel(cx: &mut TestAppContext) 
     assert!(!tree.contains("Schwarz am Zug"), "{tree}");
     assert!(tree.contains("Gelöst!"), "{tree}");
     assert!(tree.contains("Lösung: 1. e4 e5"), "{tree}");
+
+    // In a low window the panel scrolls instead of pushing its parts into each other.
+    visual.update(|_, cx| {
+        let large = ThemeSettings {
+            base_font_size: 20.0,
+            ..ThemeSettings::default()
+        };
+        apply_theme(cx, large, false);
+    });
+    resize(&view, visual, 740.0, 580.0);
+    let controls = visual
+        .debug_bounds("solve-solution-controls")
+        .expect("controls");
+    let next = visual.debug_bounds("solve-next").expect("a button");
+    assert!(controls.bottom() <= next.top(), "{controls:?} {next:?}");
 }
 
 #[test]

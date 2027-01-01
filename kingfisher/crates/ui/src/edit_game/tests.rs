@@ -2595,6 +2595,29 @@ async fn opening_appears_at_the_head_of_the_move_list_and_follows_the_selection(
 }
 
 #[gpui::test]
+async fn large_text_leaves_every_panel_tab_and_some_moves_in_sight(cx: &mut TestAppContext) {
+    let (_fixture, visual) = open(cx, "1. e4 e5 2. Nf3 Nc6 *");
+    visual.update(|_, cx| {
+        let settings = ThemeSettings {
+            base_font_size: 20.0,
+            ..ThemeSettings::default()
+        };
+        apply_theme(cx, settings, false);
+        Language::French.apply(cx);
+    });
+    visual.simulate_resize(size(px(744.0), px(480.0)));
+    draw(visual);
+    draw(visual);
+    let tabs = visual.debug_bounds("game-panel-tabs").expect("tabs");
+    let info = visual.debug_bounds("game-panel-tab-info").expect("a tab");
+    assert!(info.right() <= tabs.right(), "{info:?} {tabs:?}");
+    let list = visual
+        .debug_bounds("edit-notation-list-box")
+        .expect("moves");
+    assert!(list.size.height >= px(100.0), "{list:?}");
+}
+
+#[gpui::test]
 async fn opening_truncates_in_a_narrow_panel_with_a_tooltip(cx: &mut TestAppContext) {
     let (fixture, visual) = open(cx, "1. b4 Nf6 2. Bb2 g6 3. e4 *");
     reload_path(&fixture, visual, &[0; 6]);

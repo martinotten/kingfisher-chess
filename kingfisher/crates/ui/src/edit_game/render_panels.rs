@@ -94,7 +94,7 @@ impl EditGameView {
             .flex()
             .items_center()
             .px(px(theme.spacing.sm))
-            .min_h(px(28.0))
+            .min_h(px(theme.grow(28.0)))
             .rounded(px(theme.radius.xs))
             .bg(if active {
                 theme.palette.selection
@@ -127,6 +127,7 @@ impl EditGameView {
             .role(Role::TabList)
             .aria_label(tr!(language, "edit.panel.label"))
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(theme.spacing.xs))
             .w_full()
