@@ -920,7 +920,9 @@ fn root_save_retries_only_a_newer_failed_value() {
     let next = files.save_finished(false);
     assert!(matches!(next, Next::Write(write) if write.value() == &PathBuf::from("/new")));
     assert!(matches!(files.save_finished(false), Next::Failed(root) if root == Path::new("/new")));
-    let again = files.retry_save().expect("kept failed value retried again");
+    let again = files
+        .retry_save_for_close()
+        .expect("kept failed value retried again");
     assert_eq!(again.value(), &PathBuf::from("/new"));
     assert!(matches!(files.save_finished(true), Next::Done));
     assert!(files.save_settled());
@@ -937,7 +939,7 @@ fn root_save_retries_only_a_newer_failed_value() {
     assert!(
         matches!(files.save_finished(false), Next::Failed(root) if root == Path::new("/third"))
     );
-    let retry = files.retry_save().expect("kept third root");
+    let retry = files.retry_save_for_close().expect("kept third root");
     assert_eq!(retry.value(), &PathBuf::from("/third"));
     assert!(matches!(files.save_finished(true), Next::Done));
 }

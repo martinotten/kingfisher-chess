@@ -62,6 +62,7 @@ fn the_fast_parser_leaves_everything_else_to_the_full_one() {
     for text in [
         "1. e4 {good} e5 *",
         "1. e4{good} e5 *",
+        "1. e4 d5 2. ed5{good} *",
         "1. e4 } e5 *",
         "1. e4 ; rest\n e5 *",
         "1. e4 (1. d4) e5 *",

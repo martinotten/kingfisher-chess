@@ -59,6 +59,7 @@ fn edits_move_remove_clear_and_reset_update_the_board_and_fen() {
     setup.set_turn(Color::Black);
     setup.set_halfmoves(7);
     setup.set_fullmoves(23);
+    assert!(setup.fen().ends_with(" b - - 7 23"), "{}", setup.fen());
     setup.reset_to_start();
     assert_eq!(setup, SetupPosition::new());
 }
@@ -270,13 +271,18 @@ fn all_shakmaty_problem_flags_map_to_reasons() {
 
 #[test]
 fn builds_from_a_shown_position_and_from_an_opening() {
-    let position = Chess::new();
+    let fen = "4k3/8/8/8/8/8/4P3/4K3 b - - 3 40";
+    let parsed: shakmaty::fen::Fen = fen.parse().expect("fen");
+    let position: Chess = parsed
+        .clone()
+        .into_position(CastlingMode::Standard)
+        .expect("legal");
     let setup = SetupPosition::from_position(&position);
-    assert_eq!(setup.fen(), SetupPosition::new().fen());
+    assert_eq!(setup.fen(), fen);
     assert_eq!(setup.castling_mode(), CastlingMode::Standard);
 
-    let opening = SetupPosition::from_opening(Setup::initial());
-    assert_eq!(opening.fen(), SetupPosition::new().fen());
+    let opening = SetupPosition::from_opening(parsed.into_setup());
+    assert_eq!(opening.fen(), fen);
 }
 
 proptest! {

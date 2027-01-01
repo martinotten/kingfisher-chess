@@ -1470,27 +1470,6 @@ fn review_engine_validation_accepts_only_safe_binaries_and_options() {
     assert!(good_options.is_valid());
 }
 
-#[test]
-fn settings_build_a_request_with_the_chosen_engine() {
-    let engine_id = EngineId::new("stockfish-16");
-    assert_eq!(engine_id.as_str(), "stockfish-16");
-    let settings = ReviewSettings {
-        engine: Some(engine_id),
-        limit: ReviewLimit::Depth { plies: 5 },
-        options: ReviewOptions::default(),
-    };
-    let engine = ReviewEngine {
-        binary: EngineBinary::new("/fake/engine"),
-        options: Vec::new(),
-    };
-    let tree = parsed_tree("1. e4 *");
-    let request = settings.request(tree.clone(), Revision::from(3), engine.clone());
-    assert_eq!(request.revision, Revision::from(3));
-    assert_eq!(request.limit, ReviewLimit::Depth { plies: 5 });
-    assert_eq!(request.tree, tree);
-    assert_eq!(request.engine, engine);
-}
-
 #[tokio::test]
 async fn invalid_remembered_engine_and_not_started_review_are_handled() {
     let store = MemoryStore::new();

@@ -22,11 +22,11 @@ pub(super) const ROW_HEIGHT: f32 = 32.0;
 pub struct ChooserRow {
     /// Main label, usually the game's players.
     pub label: String,
-    /// Tournament or event name.
+    /// Tournament or event name, empty when unknown.
     pub event: String,
-    /// Date text from the game headers.
+    /// The known part of the date, empty when unknown.
     pub date: String,
-    /// Result token from the game headers.
+    /// Result token, empty while the game has none.
     pub result: String,
     /// File name shown as the group heading.
     pub file_name: String,

@@ -39,7 +39,7 @@ async fn start_failures_return_to_the_form_at_the_right_field() {
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    let error = PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
+    let error = PlayGame::start(start.setup, deps, Timestamp(0), &start.cancel)
         .await
         .err()
         .unwrap();

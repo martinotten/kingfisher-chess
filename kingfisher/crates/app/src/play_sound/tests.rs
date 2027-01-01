@@ -269,7 +269,7 @@ fn controller_loads_and_saves_settings() {
     controller.set_volume(Volume::new(0.4));
     assert!(controller.settings().enabled());
     assert_eq!(controller.settings().volume().value(), 0.4);
-    controller.save(&store).unwrap();
+    controller.settings().save(&store).unwrap();
     assert_eq!(store.read(ENABLED_KEY).as_deref(), Some("true"));
     assert_eq!(store.read(VOLUME_KEY).as_deref(), Some("0.4"));
 }
@@ -280,7 +280,7 @@ fn controller_plays_enabled_moves_with_settings() {
     let mut settings = SoundSettings::default();
     settings.set_volume(Volume::new(0.35));
     let controller = PlaySound::new(settings);
-    assert!(controller.play_move(&player, "exd5"));
+    assert!(controller.play(&player, SoundChoice::for_move("exd5")));
     let requests = player.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].collection, SoundCollection::Standard);
@@ -294,7 +294,7 @@ fn controller_is_silent_when_disabled() {
     let player = RecordingPlayer::new();
     let mut controller = PlaySound::new(SoundSettings::default());
     controller.set_enabled(false);
-    assert!(!controller.play_move(&player, "e4"));
+    assert!(!controller.play(&player, SoundChoice::for_move("e4")));
     assert!(player.requests().is_empty());
 }
 

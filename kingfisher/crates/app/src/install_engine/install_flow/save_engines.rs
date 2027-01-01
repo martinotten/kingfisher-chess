@@ -16,11 +16,6 @@ impl InstallEngineFlow {
         self.save.finished(succeeded)
     }
 
-    /// Retries a failed engine list write.
-    pub fn retry_save(&mut self) -> Option<Write<InstalledEngines>> {
-        self.save.retry()
-    }
-
     /// Retries a failed engine list write once during closing.
     pub fn retry_save_for_close(&mut self) -> Option<Write<InstalledEngines>> {
         self.save.retry_for_close()

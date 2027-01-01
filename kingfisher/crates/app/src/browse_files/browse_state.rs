@@ -183,11 +183,6 @@ impl FilesSession {
         self.save.finished(succeeded)
     }
 
-    /// Retries a failed root write.
-    pub fn retry_save(&mut self) -> Option<Write<PathBuf>> {
-        self.save.retry()
-    }
-
     /// Retries a failed root write once during closing.
     pub fn retry_save_for_close(&mut self) -> Option<Write<PathBuf>> {
         self.save.retry_for_close()

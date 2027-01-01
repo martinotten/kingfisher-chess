@@ -53,11 +53,6 @@ impl WinChance {
         Self(raw.clamp(0.0, 100.0))
     }
 
-    /// Clamps a finite percentage into `0..=100`.
-    pub fn from_percent(value: f64) -> Option<Self> {
-        value.is_finite().then(|| Self(value.clamp(0.0, 100.0)))
-    }
-
     /// Numeric percentage.
     pub fn value(self) -> f64 {
         self.0

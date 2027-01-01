@@ -247,8 +247,9 @@ fn filled_recent() -> (MemoryStore, RecentFiles, FakeReader) {
     let reader = FakeReader::new();
     for index in 0..14_u32 {
         let path = PathBuf::from(format!("/games/{index}.pgn"));
-        recent.record(path, &store).unwrap();
+        recent.remember(path);
     }
+    recent.save(&store).unwrap();
     (store, recent, reader)
 }
 
@@ -269,12 +270,11 @@ fn recent_remember_updates_memory_without_writing_the_store() {
 #[test]
 fn recent_files_keep_the_ten_newest_in_deduplicated_order() {
     let (store, mut recent, _) = filled_recent();
+    assert_eq!(RecentFiles::load(&store).0, recent);
     assert_eq!(recent.paths().len(), RECENT_LIMIT);
     assert_eq!(recent.paths()[0], PathBuf::from("/games/13.pgn"));
     assert_eq!(recent.paths()[9], PathBuf::from("/games/4.pgn"));
-    recent
-        .record(PathBuf::from("/games/7.pgn"), &store)
-        .unwrap();
+    recent.remember(PathBuf::from("/games/7.pgn"));
     assert_eq!(recent.paths()[0], PathBuf::from("/games/7.pgn"));
     assert_eq!(recent.paths().len(), RECENT_LIMIT);
 }
@@ -294,16 +294,6 @@ fn recent_files_mark_missing_files_without_dropping_them() {
         entries.iter().filter(|entry| !entry.available).count(),
         RECENT_LIMIT - 1
     );
-}
-
-#[test]
-fn recent_files_remove_persists_the_shorter_list() {
-    let (store, mut recent, _) = filled_recent();
-    recent.remove(Path::new("/games/13.pgn"), &store).unwrap();
-    assert!(!recent.paths().contains(&PathBuf::from("/games/13.pgn")));
-    let (reloaded, replaced) = RecentFiles::load(&store);
-    assert!(!replaced);
-    assert_eq!(reloaded.paths().len(), RECENT_LIMIT - 1);
 }
 
 #[test]

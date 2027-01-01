@@ -54,16 +54,13 @@ pub fn parse_plain_game<E>(
         }
         let start = pos;
         while let Some(&byte) = bytes.get(pos) {
-            if byte.is_ascii_whitespace() || is_special(byte) {
+            if byte.is_ascii_whitespace() {
                 break;
             }
             if byte >= 0x80 {
                 return Ok(None);
             }
             pos += 1;
-        }
-        if is_special(*byte) {
-            return Ok(None);
         }
         let Some(word) = body.get(start..pos) else {
             return Ok(None);
@@ -89,6 +86,8 @@ struct PlainState<F> {
 }
 
 impl<E, F: FnMut(&MoveList, Move) -> Result<u8, E>> PlainState<F> {
+    /// Plays one word; `false` when it is no result, number or plain move.
+    /// Comments, variations and glyphs never read as a move, so they end here.
     fn visit(&mut self, word: &str) -> Result<bool, E> {
         if let Some(result) = Outcome::from_token(word) {
             self.outcome = result;
@@ -119,8 +118,4 @@ impl<E, F: FnMut(&MoveList, Move) -> Result<u8, E>> PlainState<F> {
         self.position.play_unchecked(chess_move);
         Ok(true)
     }
-}
-
-fn is_special(byte: u8) -> bool {
-    matches!(byte, b'%' | b'{' | b'}' | b';' | b'(' | b')' | b'$')
 }

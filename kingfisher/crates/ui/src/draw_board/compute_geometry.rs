@@ -12,15 +12,7 @@ pub enum Orientation {
     BlackBottom,
 }
 
-impl Orientation {
-    /// Flips between the two orientations.
-    pub fn flipped(self) -> Self {
-        match self {
-            Self::WhiteBottom => Self::BlackBottom,
-            Self::BlackBottom => Self::WhiteBottom,
-        }
-    }
-}
+impl Orientation {}
 
 /// Where file and rank labels are drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

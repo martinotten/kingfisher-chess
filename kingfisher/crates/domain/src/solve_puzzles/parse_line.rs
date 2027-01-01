@@ -67,15 +67,6 @@ impl PuzzleLine {
         })
     }
 
-    /// Validates a puzzle line without keeping it.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first problem found by [`Self::parse`].
-    pub fn validate(fen: &str, moves: &str) -> Result<(), PuzzleLineError> {
-        Self::parse(fen, moves).map(|_| ())
-    }
-
     /// The position before the opponent's first move.
     pub fn start_position(&self) -> &Chess {
         &self.start

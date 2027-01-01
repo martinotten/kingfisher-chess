@@ -79,15 +79,6 @@ impl ExportGamesState {
         }
         true
     }
-
-    /// Marks cancellation without setting an error.
-    pub fn cancelled(&mut self, generation: u64) -> bool {
-        if generation != self.generation {
-            return false;
-        }
-        self.running = false;
-        true
-    }
 }
 
 #[cfg(test)]
@@ -126,30 +117,24 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_stops_running_without_error() {
+    fn a_cancelled_export_stops_running() {
         let mut state = ExportGamesState::new();
-        let (generation, _) = state.begin(request());
-        assert!(state.cancelled(generation));
-        assert!(!state.is_running());
-        assert!(state.error().is_none());
         let (generation, _) = state.begin(request());
         assert!(state.apply_update(
             generation,
             ExportUpdate::Finished(Err(ExportGamesError::Cancelled))
         ));
+        assert!(!state.is_running());
         assert_eq!(state.error(), Some(&ExportGamesError::Cancelled));
     }
 
     #[test]
-    fn idle_request_progress_generation_and_stale_cancel_are_readable() {
+    fn idle_request_and_progress_are_readable() {
         let mut state = ExportGamesState::new();
         assert!(state.request().is_none());
         assert_eq!(state.progress(), ExportProgress::default());
-        assert!(!state.cancelled(3));
-        let (generation, _) = state.begin(request());
+        state.begin(request());
         assert_eq!(state.request(), Some(&request()));
-        assert!(state.is_running());
-        assert!(!state.cancelled(generation + 1));
         assert!(state.is_running());
     }
 }

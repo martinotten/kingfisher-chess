@@ -386,7 +386,6 @@ fn settings_round_trip_validate_and_use_the_choice_store() {
     let loaded = flow.load_settings(&store);
     assert!(loaded.replaced);
     assert_eq!(flow.settings(), &PuzzleSettings::default());
-    flow.save_settings(&store).unwrap();
 }
 
 #[test]
@@ -2047,21 +2046,6 @@ fn a_clean_next_result_does_not_report_damaged_puzzles() {
     open_flow(&mut flow, "/tmp/clean-next.duckdb", 1).unwrap();
     let _ = fetch_next(&mut flow, Duration::ZERO).unwrap();
     assert!(flow.notice().is_none());
-}
-
-#[test]
-fn save_settings_round_trips_through_the_store() {
-    let mut flow = SolvePuzzles::new(
-        FakeDatabase::new(Vec::new()),
-        Arc::new(FakeSessions::default()),
-    );
-    let mut settings = PuzzleSettings::default();
-    settings.progressive = true;
-    settings.themes = vec!["mate".into()];
-    flow.set_settings(settings.clone(), Duration::ZERO).unwrap();
-    let store = MemoryStore::default();
-    flow.save_settings(&store).unwrap();
-    assert_eq!(PuzzleSettings::load(&store).settings, settings);
 }
 
 #[test]

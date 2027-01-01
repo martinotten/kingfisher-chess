@@ -130,8 +130,6 @@ fn list_and_selection_clear_and_errors_are_kept() {
     assert!(state.finish_list(generation, Ok(vec![file("/tmp/db/new.duckdb")])));
     assert!(state.selected().is_none(), "the selected file is gone");
     assert!(state.select(Path::new("/tmp/db/new.duckdb")));
-    state.clear_selection();
-    assert!(state.selected().is_none());
     let generation = state.begin_list();
     assert!(state.finish_list(
         generation,

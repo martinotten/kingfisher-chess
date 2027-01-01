@@ -36,7 +36,6 @@ fn parses_standard_lines_and_rejects_invalid_ones() {
     assert_eq!(line.position_after(0), Some(line.start_position()));
     assert_eq!(line.position_after(2).unwrap().turn(), Color::White);
     assert_eq!(line.position_after(3), None);
-    assert_eq!(PuzzleLine::validate(START_FEN, "e2e4 e7e5"), Ok(()));
     assert_eq!(
         PuzzleLine::parse("not a fen", "e2e4 e7e5"),
         Err(PuzzleLineError::InvalidFen)

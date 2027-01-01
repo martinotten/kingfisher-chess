@@ -85,12 +85,14 @@ struct TestGame {
 
 impl TestGame {
     async fn start(setup: GameSetup, deps: PlayDeps, now: Timestamp) -> Result<Self, PlayError> {
-        let (game, events) = crate::play_engine::PlayGame::start(setup, deps, now).await?;
+        let (game, events) =
+            crate::play_engine::PlayGame::start(setup, deps, now, &Cancel::new()).await?;
         Ok(Self { game, events })
     }
 
     async fn prepare(setup: GameSetup, deps: PlayDeps) -> Result<Self, PlayError> {
-        let (game, events) = crate::play_engine::PlayGame::prepare(setup, deps).await?;
+        let (game, events) =
+            crate::play_engine::PlayGame::prepare(setup, deps, &Cancel::new()).await?;
         Ok(Self { game, events })
     }
 

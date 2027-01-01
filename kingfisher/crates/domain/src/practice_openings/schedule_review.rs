@@ -113,17 +113,6 @@ impl ReviewGrade {
     fn number(self) -> f64 {
         self as u8 as f64
     }
-
-    /// Parses names and numeric strings from fixtures.
-    pub fn parse(name: &str) -> Option<Self> {
-        match name {
-            "Again" | "again" | "1" => Some(Self::Again),
-            "Hard" | "hard" | "2" => Some(Self::Hard),
-            "Good" | "good" | "3" => Some(Self::Good),
-            "Easy" | "easy" | "4" => Some(Self::Easy),
-            _ => None,
-        }
-    }
 }
 
 impl Serialize for ReviewGrade {

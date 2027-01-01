@@ -227,20 +227,3 @@ fn descriptions_requests_and_lines_hold_typed_values() {
     assert_eq!(line.bound, ScoreBound::Lower);
     assert_eq!(ScoreBound::default(), ScoreBound::Exact);
 }
-
-#[test]
-fn best_move_legal_returns_only_a_legal_move() {
-    let mv = shakmaty::uci::UciMove::from_ascii(b"e2e4")
-        .unwrap()
-        .to_move(&Chess::default())
-        .unwrap();
-    assert_eq!(BestMove::Move(mv).legal(), Some(mv));
-    let end = SearchEnd {
-        best_move: BestMove::Illegal {
-            text: "e2e5".into(),
-        },
-        ponder: None,
-    };
-    assert_eq!(end.best_move.legal(), None);
-    assert_eq!(BestMove::None.legal(), None);
-}

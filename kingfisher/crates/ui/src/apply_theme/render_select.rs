@@ -40,7 +40,6 @@ pub struct Select {
     selected: Option<usize>,
     active: usize,
     open: bool,
-    placeholder: Option<SharedString>,
     focus_handle: FocusHandle,
     on_select: Option<SelectHandler>,
 }
@@ -60,16 +59,9 @@ impl Select {
             selected: None,
             active: 0,
             open: false,
-            placeholder: None,
             focus_handle: cx.focus_handle().tab_stop(true),
             on_select: None,
         }
-    }
-
-    /// Sets the placeholder shown while no option is selected.
-    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
-        self.placeholder = Some(placeholder.into());
-        self
     }
 
     /// Sets the selected option index.
@@ -159,11 +151,7 @@ impl Select {
         self.selected
             .and_then(|index| self.options.get(index))
             .map(|option| option.label.clone())
-            .unwrap_or_else(|| {
-                self.placeholder
-                    .clone()
-                    .unwrap_or_else(|| SharedString::from(tr!(language, "select.placeholder")))
-            })
+            .unwrap_or_else(|| SharedString::from(tr!(language, "select.placeholder")))
     }
 
     fn render_option(&self, index: usize, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {

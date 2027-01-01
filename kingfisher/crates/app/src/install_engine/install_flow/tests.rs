@@ -261,7 +261,7 @@ fn engine_saves_are_ordered_and_keep_the_newest_failed_value() {
     let failed = flow.save_finished(false);
     assert!(matches!(failed, Next::Failed(value) if value.entries().len() == 1));
     assert!(flow.save_settled());
-    assert!(flow.retry_save().is_some());
+    assert!(flow.retry_save_for_close().is_some());
 }
 
 #[test]
@@ -320,7 +320,7 @@ fn finished_engine_saves_retry_only_when_a_newer_value_was_waiting() {
     assert!(
         matches!(flow.save_finished(false), Next::Failed(engines) if engines.entries().len() == 1)
     );
-    let kept = flow.retry_save().expect("kept value retried");
+    let kept = flow.retry_save_for_close().expect("kept value retried");
     assert_eq!(kept.value().entries().len(), 1);
     assert!(matches!(flow.save_finished(true), Next::Done));
     assert!(flow.save_settled());

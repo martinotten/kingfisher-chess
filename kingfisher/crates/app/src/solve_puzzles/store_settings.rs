@@ -96,13 +96,4 @@ impl SolvePuzzles {
         self.settings = loaded.settings.clone();
         loaded
     }
-
-    /// Stores the current settings.
-    ///
-    /// # Errors
-    ///
-    /// Returns the store error when the choice cannot be written.
-    pub fn save_settings(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        self.settings.save(store)
-    }
 }

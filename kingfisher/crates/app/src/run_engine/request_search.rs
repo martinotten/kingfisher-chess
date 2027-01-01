@@ -137,15 +137,7 @@ pub enum BestMove {
     },
 }
 
-impl BestMove {
-    /// Returns the legal move, if the engine named one.
-    pub fn legal(&self) -> Option<Move> {
-        match self {
-            Self::Move(mv) => Some(*mv),
-            Self::None | Self::Illegal { .. } => None,
-        }
-    }
-}
+impl BestMove {}
 
 /// The result of one search.
 #[derive(Clone, Debug, PartialEq, Eq)]

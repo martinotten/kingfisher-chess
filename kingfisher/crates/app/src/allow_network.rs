@@ -85,11 +85,6 @@ impl NetworkPermission {
         let enabled = !replaced && stored.0;
         (Self::new(enabled), replaced)
     }
-
-    /// Stores the current state through the remembered-choice store.
-    pub fn save(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        save_enabled(store, self.enabled())
-    }
 }
 
 /// Stores one permission snapshot so queued writes keep their own value.
@@ -171,13 +166,13 @@ mod tests {
     fn stored_values_round_trip() {
         let store = MemoryStore::new();
         let permission = NetworkPermission::new(false);
-        permission.save(&store).unwrap();
+        save_enabled(&store, permission.enabled()).unwrap();
         assert_eq!(store.read(PERMISSION_KEY).as_deref(), Some("false"));
         let (loaded, replaced) = NetworkPermission::load(&store);
         assert!(!loaded.enabled());
         assert!(!replaced);
         loaded.set(true);
-        loaded.save(&store).unwrap();
+        save_enabled(&store, loaded.enabled()).unwrap();
         assert_eq!(store.read(PERMISSION_KEY).as_deref(), Some("true"));
         assert!(NetworkPermission::load(&store).0.enabled());
     }
@@ -234,7 +229,7 @@ mod tests {
             }
         }
         assert!(matches!(
-            NetworkPermission::default().save(&ReadOnly),
+            save_enabled(&ReadOnly, true),
             Err(StoreError::ReadOnly)
         ));
     }

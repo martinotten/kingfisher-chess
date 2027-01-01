@@ -53,12 +53,6 @@ fn square_rects_include_padding() {
 }
 
 #[test]
-fn orientation_flips() {
-    assert_eq!(Orientation::WhiteBottom.flipped(), Orientation::BlackBottom);
-    assert_eq!(Orientation::BlackBottom.flipped(), Orientation::WhiteBottom);
-}
-
-#[test]
 fn point_and_square_round_trip_for_every_square() {
     for orientation in [Orientation::WhiteBottom, Orientation::BlackBottom] {
         for padding in [0.0, 16.0] {

@@ -119,30 +119,13 @@ async fn launch_start(
 }
 
 impl PlayGame {
-    /// Validates the setup, reads the book if needed and launches engines.
-    ///
-    /// The returned game is still in [`GameState::SettingUp`] until
-    /// [`PlayGame::begin`] starts its clock.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed error naming the setup field, book failure or engine
-    /// side that prevented the game from being prepared.
-    pub async fn prepare(
-        setup: GameSetup,
-        deps: PlayDeps,
-    ) -> Result<(Self, GameEvents), PlayError> {
-        let cancel = Cancel::new();
-        Self::prepare_with_cancel(setup, deps, &cancel).await
-    }
-
     /// Prepares a game that can be cancelled while books or engines start.
     ///
     /// # Errors
     ///
     /// Returns the same errors as [`PlayGame::prepare`], or
     /// [`PlayError::StartCancelled`].
-    pub async fn prepare_with_cancel(
+    pub async fn prepare(
         setup: GameSetup,
         deps: PlayDeps,
         cancel: &Cancel,
@@ -187,33 +170,19 @@ impl PlayGame {
         ))
     }
 
-    /// Prepares and begins a game with its clock running at `now`.
-    ///
-    /// # Errors
-    ///
-    /// Returns the same errors as [`PlayGame::prepare`] or [`PlayGame::begin`].
-    pub async fn start(
-        setup: GameSetup,
-        deps: PlayDeps,
-        now: Timestamp,
-    ) -> Result<(Self, GameEvents), PlayError> {
-        let cancel = Cancel::new();
-        Self::start_with_cancel(setup, deps, now, &cancel).await
-    }
-
     /// Prepares and begins a game that can be cancelled while starting.
     ///
     /// # Errors
     ///
     /// Returns the same errors as [`PlayGame::start`], or
     /// [`PlayError::StartCancelled`].
-    pub async fn start_with_cancel(
+    pub async fn start(
         setup: GameSetup,
         deps: PlayDeps,
         now: Timestamp,
         cancel: &Cancel,
     ) -> Result<(Self, GameEvents), PlayError> {
-        let (mut game, events) = Self::prepare_with_cancel(setup, deps, cancel).await?;
+        let (mut game, events) = Self::prepare(setup, deps, cancel).await?;
         game.begin(now)?;
         Ok((game, events))
     }

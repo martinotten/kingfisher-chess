@@ -221,6 +221,7 @@ async fn the_event_stream_runs_beside_inputs_and_ends_on_close() {
         setup,
         engine_deps(&engine, Arc::new(FakeBooks::default()), 7),
         Timestamp(0),
+        &Cancel::new(),
     )
     .await
     .unwrap();
@@ -269,7 +270,7 @@ async fn cancelled_prepare_and_cancel_during_configure_close_sessions() {
         RandomSource::seeded(7),
     );
     assert!(matches!(
-        PlayGame::prepare_with_cancel(setup.clone(), deps, &cancel).await,
+        PlayGame::prepare(setup.clone(), deps, &cancel).await,
         Err(PlayError::StartCancelled)
     ));
     let closed = Arc::new(AtomicUsize::new(0));
@@ -288,7 +289,7 @@ async fn cancelled_prepare_and_cancel_during_configure_close_sessions() {
     );
     let cancel = Cancel::new();
     assert!(matches!(
-        PlayGame::prepare_with_cancel(setup, deps, &cancel).await,
+        PlayGame::prepare(setup, deps, &cancel).await,
         Err(PlayError::StartCancelled)
     ));
     assert_eq!(closed.load(Ordering::SeqCst), 1);

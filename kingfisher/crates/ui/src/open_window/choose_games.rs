@@ -3,7 +3,7 @@
 use gpui::{AppContext as _, Context, Entity};
 use kingfisher_app::edit_game::EditedGame;
 use kingfisher_app::locate_game::{GameSummary, OpenedFile};
-use kingfisher_domain::game_tree::GameTree;
+use kingfisher_domain::game_tree::{GameTree, Outcome};
 
 use super::Workspace;
 use super::show_overlay::Overlay;
@@ -94,12 +94,55 @@ impl Workspace {
 }
 
 fn chooser_row(summary: &GameSummary, source: &str, path: &str) -> ChooserRow {
+    let event = match summary.event.as_str() {
+        "?" => String::new(),
+        event => event.to_owned(),
+    };
+    let result = match summary.result {
+        Outcome::Unknown => String::new(),
+        result => result.as_str().to_owned(),
+    };
     ChooserRow {
         label: summary.label(),
-        event: summary.event.clone(),
-        date: summary.date.clone(),
-        result: summary.result.as_str().to_owned(),
+        event,
+        date: known_date(&summary.date).to_owned(),
+        result,
         file_name: source.to_owned(),
         file_path: path.to_owned(),
+    }
+}
+
+/// The date up to its first unknown part, such as `1990.05`.
+fn known_date(date: &str) -> &str {
+    let known = date.split('?').next().unwrap_or(date);
+    known.trim_end_matches('.')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(event: &str, date: &str, result: Outcome) -> [String; 3] {
+        let summary = GameSummary {
+            index: 0,
+            white: "Ada".to_owned(),
+            black: "Bo".to_owned(),
+            event: event.to_owned(),
+            date: date.to_owned(),
+            round: "?".to_owned(),
+            result,
+        };
+        let row = chooser_row(&summary, "a.pgn", "/a.pgn");
+        [row.event, row.date, row.result]
+    }
+
+    #[test]
+    fn a_row_leaves_out_what_the_file_does_not_know() {
+        let full = shown("Who wins? Cup", "1990.05.03", Outcome::Draw);
+        assert_eq!(full, ["Who wins? Cup", "1990.05.03", "1/2-1/2"]);
+        assert_eq!(shown("?", "????.??.??", Outcome::Unknown), ["", "", ""]);
+        let month = shown("?", "1990.05.??", Outcome::WhiteWins);
+        assert_eq!(month, ["", "1990.05", "1-0"]);
+        assert_eq!(shown("", "1990.??.??", Outcome::Unknown), ["", "1990", ""]);
     }
 }

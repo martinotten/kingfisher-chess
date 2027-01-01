@@ -156,23 +156,7 @@ pub struct ReviewSettings {
     pub options: ReviewOptions,
 }
 
-impl ReviewSettings {
-    /// Builds a request from stored settings, a game snapshot and the chosen engine.
-    pub fn request(
-        &self,
-        tree: GameTree,
-        revision: Revision,
-        engine: ReviewEngine,
-    ) -> ReviewRequest {
-        ReviewRequest {
-            tree,
-            revision,
-            engine,
-            limit: self.limit,
-            options: self.options,
-        }
-    }
-}
+impl ReviewSettings {}
 
 /// The name of a remembered setting whose value was replaced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

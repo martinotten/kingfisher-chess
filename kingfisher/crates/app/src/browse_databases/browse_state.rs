@@ -167,11 +167,6 @@ impl ManageDatabasesState {
         self.selected = Some(path);
     }
 
-    /// Clears the current selection.
-    pub fn clear_selection(&mut self) {
-        self.selected = None;
-    }
-
     /// Begins refreshing the list, dropping old results from newer updates.
     pub fn begin_list(&mut self) -> u64 {
         self.generation = self.generation.wrapping_add(1);

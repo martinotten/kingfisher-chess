@@ -76,7 +76,6 @@ fn new_game_has_standard_start_origin_clean_and_white_orientation() {
     assert!(!game.is_unsaved());
     assert_eq!(game.revision().get(), 0);
     assert_eq!(game.orientation(), Orientation::White);
-    assert_eq!(game.last_move(), None);
     assert_eq!(game.position().turn(), Color::White);
     assert_eq!(game.selected_path(), Vec::<usize>::new());
 }
@@ -146,7 +145,6 @@ fn playing_moves_selects_last_move_and_formats_pgn() {
     let e4 = mv(&game, "e4");
     let applied = game.play_move(e4, PlayChoice::NewVariation).unwrap();
     assert!(applied.changed);
-    assert_eq!(game.last_move(), Some(Step::Move(e4)));
     assert_eq!(game.position().turn(), Color::Black);
     let e5 = mv(&game, "e5");
     game.play_move(e5, PlayChoice::NewVariation).unwrap();
@@ -461,7 +459,7 @@ fn tags_result_and_delete_edit_the_rest_of_the_game() {
     );
     game.remove_tag("White").unwrap();
     assert!(!game.tree().tags().iter().any(|t| t.name == "White"));
-    game.set_outcome(Outcome::BlackWins).unwrap();
+    game.apply(Edit::SetOutcome(Outcome::BlackWins)).unwrap();
     assert_eq!(game.tree().outcome(), Outcome::BlackWins);
     let deleted = node_named(&game, "Nf3");
     game.delete(deleted).unwrap();

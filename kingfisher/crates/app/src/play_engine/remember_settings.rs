@@ -10,10 +10,7 @@ use crate::remember_choice::{Choice, ChoiceStore, StoreError};
 use crate::run_engine::{EngineBinary, OptionValue};
 
 use super::create_start;
-use super::describe_setup::{
-    BookFormat, BookSetup, ColourChoice, EnginePlayer, GameSetup, SidePlayer, SideSetup,
-    StartChoice, Strength,
-};
+use super::describe_setup::{BookFormat, ColourChoice, StartChoice};
 use super::validate_setup::{option_value_safe, validate_control};
 
 /// Key of the colour choice in the choice store.
@@ -248,54 +245,11 @@ impl PlaySettings {
         book_choice().write(store, &self.book)?;
         Ok(())
     }
-
-    /// Builds the game setup with the passed-in date.
-    pub fn to_setup(&self, date: String) -> GameSetup {
-        GameSetup {
-            first: side_setup(&self.first),
-            second: side_setup(&self.second),
-            colours: self.colours,
-            start: self.start.clone(),
-            book: match &self.book {
-                BookSettings::Disabled => None,
-                BookSettings::Enabled { path, max_plies } => Some(BookSetup {
-                    path: path.clone(),
-                    max_plies: *max_plies,
-                }),
-            },
-            date,
-        }
-    }
 }
 
 fn record(replaced: &mut Vec<SettingName>, name: SettingName, was_replaced: bool) {
     if was_replaced {
         replaced.push(name);
-    }
-}
-
-fn side_setup(settings: &SideSettings) -> SideSetup {
-    let player = match &settings.player {
-        PlayerSetting::Human => SidePlayer::Person,
-        PlayerSetting::Engine {
-            binary,
-            options,
-            strength,
-        } => SidePlayer::Engine(EnginePlayer {
-            binary: binary.clone(),
-            options: options.clone(),
-            strength: match *strength {
-                StrengthSetting::TimeControl => Strength::TimeControl,
-                StrengthSetting::Depth(depth) => Strength::Depth(depth),
-                StrengthSetting::Nodes(nodes) => Strength::Nodes(nodes),
-                StrengthSetting::MoveTimeMillis(millis) => Strength::MoveTime(Millis(millis)),
-            },
-        }),
-    };
-    SideSetup {
-        name: settings.name.clone(),
-        player,
-        clock: settings.clock.to_time_control(),
     }
 }
 

@@ -1305,11 +1305,10 @@ fn danger_button_has_a_distinct_hover_token_with_contrast() {
 }
 
 #[gpui::test]
-async fn select_shows_default_and_custom_placeholders(cx: &mut TestAppContext) {
+async fn an_empty_select_asks_for_a_choice(cx: &mut TestAppContext) {
     install_theme(cx);
     struct PlaceholderSelectView {
         select: Entity<Select>,
-        custom: Entity<Select>,
     }
     impl Render for PlaceholderSelectView {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -1319,15 +1318,10 @@ async fn select_shows_default_and_custom_placeholders(cx: &mut TestAppContext) {
                 .flex_col()
                 .size_full()
                 .child(self.select.clone())
-                .child(self.custom.clone())
         }
     }
     let (_view, visual) = cx.add_window_view(|_, cx| PlaceholderSelectView {
         select: cx.new(|cx| Select::new(cx, "placeholder-select", "Engine", Vec::new())),
-        custom: cx.new(|cx| {
-            Select::new(cx, "placeholder-select-2", "Engine two", Vec::new())
-                .placeholder("Choose engine")
-        }),
     });
     visual.simulate_accessibility_activation();
     visual.update(|window, _| window.refresh());
@@ -1335,7 +1329,6 @@ async fn select_shows_default_and_custom_placeholders(cx: &mut TestAppContext) {
         .update(|window, _| window.debug_a11y_tree_json())
         .expect("tree");
     assert!(tree.contains("Select…"), "{tree}");
-    assert!(tree.contains("Choose engine"), "{tree}");
 }
 
 struct OpenerDialogView {

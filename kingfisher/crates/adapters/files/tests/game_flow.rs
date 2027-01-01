@@ -722,7 +722,8 @@ fn recent_files_round_trip_a_non_unicode_path_through_the_choice_file() {
     let path = dir.path().join(non_utf8_name("pgn"));
     let (store, _) = open(&profile).unwrap();
     let mut recent = RecentFiles::default();
-    recent.record(path.clone(), &store).unwrap();
+    recent.remember(path.clone());
+    recent.save(&store).unwrap();
     let (reloaded_store, _) = open(&profile).unwrap();
     let (loaded, replaced) = RecentFiles::load(&reloaded_store);
     assert!(!replaced);

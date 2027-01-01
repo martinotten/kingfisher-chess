@@ -20,6 +20,12 @@ struct GroupItem<'a> {
     row: &'a super::ChooserRow,
 }
 
+/// The facts the file states, without gaps for the ones it leaves out.
+fn known_facts<const N: usize>(facts: [&str; N]) -> String {
+    let known: Vec<&str> = facts.into_iter().filter(|fact| !fact.is_empty()).collect();
+    known.join(" · ")
+}
+
 fn row_contents(row: &super::ChooserRow, theme: Theme) -> Div {
     div()
         .flex()
@@ -40,7 +46,7 @@ fn row_contents(row: &super::ChooserRow, theme: Theme) -> Div {
         .child(
             div()
                 .flex_none()
-                .child(format!("{} · {}", row.date, row.result)),
+                .child(known_facts([&row.date, &row.result])),
         )
 }
 
@@ -102,10 +108,7 @@ impl GameChooserView {
             selected,
         } = *item;
         let debug_id = format!("chooser-row-{original}");
-        let aria = format!(
-            "{} · {} · {} · {}",
-            row.label, row.event, row.date, row.result
-        );
+        let aria = known_facts([&row.label, &row.event, &row.date, &row.result]);
         div()
             .id(gpui::SharedString::from(debug_id.clone()))
             .debug_selector(move || debug_id)

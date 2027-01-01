@@ -46,7 +46,7 @@ impl PlayRuntime for LocalPlay {
                 runtime,
                 RandomSource::seeded(entropy_seed()),
             );
-            let (game, events) = PlayGame::prepare_with_cancel(setup, deps, &cancel).await?;
+            let (game, events) = PlayGame::prepare(setup, deps, &cancel).await?;
             Ok(StartedGame { game, events })
         });
         Box::pin(async move { task.await.unwrap_or(Err(PlayError::StartFailed)) })
@@ -229,7 +229,9 @@ mod tests {
             start: kingfisher_app::play_engine::StartChoice::Standard,
             book: kingfisher_app::play_engine::BookSettings::Disabled,
         };
-        settings.to_setup("2026.12.30".into())
+        kingfisher_app::play_engine::SetupForm::from_settings(&settings)
+            .setup("2026.12.30".into())
+            .expect("a complete form")
     }
 
     #[tokio::test(start_paused = true)]

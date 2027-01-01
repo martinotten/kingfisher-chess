@@ -67,26 +67,6 @@ impl RecentFiles {
         self.paths.truncate(RECENT_LIMIT);
     }
 
-    /// Moves `path` to the front, deduplicating it and trimming to the limit.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`StoreError`] when the store refuses the write.
-    pub fn record(&mut self, path: PathBuf, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        self.remember(path);
-        self.save(store)
-    }
-
-    /// Removes `path` from the list.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`StoreError`] when the store refuses the write.
-    pub fn remove(&mut self, path: &Path, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        self.paths.retain(|candidate| candidate != path);
-        self.save(store)
-    }
-
     /// Stored paths in display order.
     pub fn paths(&self) -> &[PathBuf] {
         &self.paths

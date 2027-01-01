@@ -18,8 +18,8 @@ use shakmaty::{Chess, Color, Move, Position, Square};
 
 use super::format_score::{format_score, format_speed, score_aria, score_for_position};
 use super::{
-    AnalysisAccess, AnalysisAction, AnalysisEvent, AnalysisView, CommandId, EvalBar, LineKey,
-    UPDATE_INTERVAL, arrow_width, build_board_arrows, top_score,
+    AnalysisAccess, AnalysisAction, AnalysisEvent, AnalysisView, EvalBar, LineKey, UPDATE_INTERVAL,
+    arrow_width, build_board_arrows, top_score,
 };
 use crate::apply_theme::{ThemeSettings, apply_theme};
 use crate::draw_board::{Orientation, ShapeColor};
@@ -361,14 +361,6 @@ async fn renders_engine_values_lines_states_and_errors(cx: &mut TestAppContext) 
             "\"label\": \"Depth: 24\"",
             "\"label\": \"Score: +0.38\"",
         ],
-    );
-    let commands = fixture
-        .view
-        .read_with(visual, |view, _| view.commands(Language::English));
-    assert!(
-        commands
-            .iter()
-            .any(|command| command.id == CommandId::InstallEngine)
     );
     let score = fixture
         .view

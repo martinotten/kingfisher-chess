@@ -228,9 +228,9 @@ async fn list_keys_mouse_select_open_and_toolbar_actions_work(cx: &mut TestAppCo
     let events = fixture.events.borrow().len();
     visual.update(|_, cx| {
         fixture.view.update(cx, |view, _| {
-            Arc::make_mut(view.state.as_mut().expect("catalog"))
-                .catalog
-                .clear_selection();
+            let state = Arc::make_mut(view.state.as_mut().expect("catalog"));
+            let listing = state.catalog.begin_list();
+            assert!(state.catalog.finish_list(listing, Ok(Vec::new())));
         });
     });
     for id in [

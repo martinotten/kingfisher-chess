@@ -1,7 +1,7 @@
 //! Win chance, accuracy, move quality, game phases and chart series.
 
 use kingfisher_domain::game_tree::Glyph;
-use kingfisher_domain::position_score::{Score, Wdl, WinChance};
+use kingfisher_domain::position_score::{Score, Wdl};
 use kingfisher_domain::rate_moves::{
     Accuracy, Centipawns, ChartSeries, GamePhase, GamePhases, MoveContext, MoveQuality, RankedMove,
     RatedMove, build_chart_series, calculate_accuracy, calculate_centipawn_loss,
@@ -60,9 +60,6 @@ fn win_chance_matches_the_logistic_curve() {
     assert_eq!(calculate_win_chance(cp(0.0)).value(), 50.0);
     assert!((calculate_win_chance(cp(100.0)).value() - 59.1).abs() < 0.01);
     assert!((calculate_win_chance(cp(-500.0)).value() - 13.69).abs() < 0.01);
-    assert_eq!(WinChance::from_percent(150.0).unwrap().value(), 100.0);
-    assert_eq!(WinChance::from_percent(-10.0).unwrap().value(), 0.0);
-    assert_eq!(WinChance::from_percent(f64::NAN), None);
     assert_eq!(Centipawns::new(f64::NAN), None);
     assert_eq!(Centipawns::new(f64::INFINITY), None);
     assert_eq!(Centipawns::new(5.0).unwrap().value(), 5.0);

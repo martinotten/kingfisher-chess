@@ -126,10 +126,9 @@ async fn play_tab_owns_start_snapshot_background_tick_rematch_and_close() {
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    let (game, events) =
-        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
-            .await
-            .unwrap();
+    let (game, events) = PlayGame::start(start.setup, deps, Timestamp(0), &start.cancel)
+        .await
+        .unwrap();
     let finished = tab.finish_start(
         start.session,
         Ok(StartedGame { game, events }),
@@ -213,7 +212,7 @@ async fn cancelling_start_returns_to_form_and_stops_slow_launcher() {
         RandomSource::seeded(7),
     );
     let job = tokio::spawn(async move {
-        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel).await
+        PlayGame::start(start.setup, deps, Timestamp(0), &start.cancel).await
     });
     wait_active(&active, 1).await;
     let effects = tab
@@ -253,7 +252,7 @@ async fn closing_tab_while_starting_stops_slow_launcher() {
         RandomSource::seeded(7),
     );
     let job = tokio::spawn(async move {
-        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel).await
+        PlayGame::start(start.setup, deps, Timestamp(0), &start.cancel).await
     });
     wait_active(&active, 1).await;
     tab.close().await;
@@ -329,10 +328,9 @@ async fn play_tab_loads_settings_updates_engines_and_finishes_cancelled_or_stale
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    let (game, events) =
-        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
-            .await
-            .unwrap();
+    let (game, events) = PlayGame::start(start.setup, deps, Timestamp(0), &start.cancel)
+        .await
+        .unwrap();
     let stale = tab.finish_start(
         PlaySessionId::new(99),
         Ok(StartedGame { game, events }),
@@ -403,10 +401,9 @@ async fn play_tab_applies_game_actions_background_events_and_errors() {
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    let (game, events) =
-        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
-            .await
-            .unwrap();
+    let (game, events) = PlayGame::start(start.setup, deps, Timestamp(0), &start.cancel)
+        .await
+        .unwrap();
     let finished = tab.finish_start(
         start.session,
         Ok(StartedGame { game, events }),
@@ -515,10 +512,9 @@ async fn play_tab_applies_game_actions_background_events_and_errors() {
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    let (game, events) =
-        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
-            .await
-            .unwrap();
+    let (game, events) = PlayGame::start(start.setup, deps, Timestamp(0), &start.cancel)
+        .await
+        .unwrap();
     tab.finish_start(
         start.session,
         Ok(StartedGame { game, events }),
@@ -566,10 +562,9 @@ async fn play_tab_applies_game_actions_background_events_and_errors() {
         .unwrap();
     let start = effects.start.unwrap();
     let deps = engine_deps(&engine, Arc::new(FakeBooks::default()), 7);
-    let (game, events) =
-        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
-            .await
-            .unwrap();
+    let (game, events) = PlayGame::start(start.setup, deps, Timestamp(0), &start.cancel)
+        .await
+        .unwrap();
     tab.finish_start(
         start.session,
         Ok(StartedGame { game, events }),
@@ -628,10 +623,9 @@ async fn play_tab_applies_game_actions_background_events_and_errors() {
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    let (game, events) =
-        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
-            .await
-            .unwrap();
+    let (game, events) = PlayGame::start(start.setup, deps, Timestamp(0), &start.cancel)
+        .await
+        .unwrap();
     tab.finish_start(
         start.session,
         Ok(StartedGame { game, events }),
@@ -674,10 +668,9 @@ async fn finished_game_is_handed_over_before_rematch_and_running_close_asks() {
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    let (game, events) =
-        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
-            .await
-            .unwrap();
+    let (game, events) = PlayGame::start(start.setup, deps, Timestamp(0), &start.cancel)
+        .await
+        .unwrap();
     let finished = tab.finish_start(
         start.session,
         Ok(StartedGame { game, events }),
@@ -793,10 +786,9 @@ async fn play_tab_reports_changed_settings_and_applies_tick_and_takeback() {
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    let (game, events) =
-        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
-            .await
-            .unwrap();
+    let (game, events) = PlayGame::start(start.setup, deps, Timestamp(0), &start.cancel)
+        .await
+        .unwrap();
     tab.finish_start(
         start.session,
         Ok(StartedGame { game, events }),
@@ -856,10 +848,9 @@ async fn play_tab_tick_ends_the_game_when_the_flag_falls() {
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    let (game, events) =
-        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
-            .await
-            .unwrap();
+    let (game, events) = PlayGame::start(start.setup, deps, Timestamp(0), &start.cancel)
+        .await
+        .unwrap();
     tab.finish_start(
         start.session,
         Ok(StartedGame { game, events }),
@@ -917,7 +908,7 @@ async fn finishing_a_prepared_start_begins_the_clock_when_the_game_is_shown() {
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    let (game, events) = PlayGame::prepare_with_cancel(start.setup, deps, &start.cancel)
+    let (game, events) = PlayGame::prepare(start.setup, deps, &start.cancel)
         .await
         .unwrap();
     assert_eq!(game.state(), &GameState::SettingUp);
@@ -967,10 +958,9 @@ async fn play_tab_analyse_hands_over_finished_game_and_returns_to_setup() {
         tokio::runtime::Handle::current(),
         RandomSource::seeded(7),
     );
-    let (game, events) =
-        PlayGame::start_with_cancel(start.setup, deps, Timestamp(0), &start.cancel)
-            .await
-            .unwrap();
+    let (game, events) = PlayGame::start(start.setup, deps, Timestamp(0), &start.cancel)
+        .await
+        .unwrap();
     tab.finish_start(
         start.session,
         Ok(StartedGame { game, events }),

@@ -3,7 +3,7 @@
 use super::SoundChoice;
 use super::port::{PlayRequest, SoundPlayer};
 use super::store_settings::{SoundCollection, SoundSettings, Volume};
-use crate::remember_choice::{ChoiceStore, StoreError};
+use crate::remember_choice::ChoiceStore;
 
 /// Owns sound settings and plays decided sounds when sound is enabled.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,11 +26,6 @@ impl PlaySound {
     /// Current sound settings.
     pub fn settings(&self) -> &SoundSettings {
         &self.settings
-    }
-
-    /// Persists the current settings.
-    pub fn save(&self, store: &dyn ChoiceStore) -> Result<(), StoreError> {
-        self.settings.save(store)
     }
 
     /// Turns sound on or off.
@@ -60,11 +55,6 @@ impl PlaySound {
             volume: self.settings.volume,
         });
         true
-    }
-
-    /// Plays the sound for a move in SAN notation.
-    pub fn play_move(&self, player: &dyn SoundPlayer, san: &str) -> bool {
-        self.play(player, SoundChoice::for_move(san))
     }
 
     /// Plays one preview move for the test button, even while sound is off.

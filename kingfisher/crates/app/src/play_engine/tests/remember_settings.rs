@@ -8,7 +8,9 @@ fn default_settings_convert_to_a_valid_3_plus_2_setup() {
     assert_eq!(settings.colours, ColourChoice::FirstWhite);
     assert_eq!(settings.start, StartChoice::Standard);
     assert_eq!(settings.book, BookSettings::Disabled);
-    let setup = settings.to_setup("2026.12.30".into());
+    let setup = SetupForm::from_settings(&settings)
+        .setup("2026.12.30".into())
+        .expect("a complete form");
     assert!(setup.validate().is_ok());
     assert!(setup.first.name.is_empty());
     assert_eq!(setup.first.clock, timed(180_000, 2_000));
@@ -63,7 +65,9 @@ fn settings_round_trip_uses_one_key_per_meaning() {
     let loaded = PlaySettings::load(&store);
     assert_eq!(loaded.settings, settings);
     assert!(loaded.replaced.is_empty());
-    let setup = settings.to_setup("2026.12.30".into());
+    let setup = SetupForm::from_settings(&settings)
+        .setup("2026.12.30".into())
+        .expect("a complete form");
     assert!(setup.validate().is_ok());
     assert_eq!(setup.first.clock, timed(300_000, 3_000));
 }
@@ -263,7 +267,9 @@ fn stored_engine_strengths_and_unlimited_clocks_convert() {
             },
             ..PlaySettings::default()
         };
-        let setup = settings.to_setup("2026.12.30".into());
+        let setup = SetupForm::from_settings(&settings)
+            .setup("2026.12.30".into())
+            .expect("a complete form");
         assert_eq!(setup.first.clock, TimeControl::Unlimited);
         let SidePlayer::Engine(engine) = setup.first.player else {
             panic!("engine expected");

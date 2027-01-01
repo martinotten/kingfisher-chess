@@ -23,7 +23,6 @@ use kingfisher_app::analyse_position::{AnalyseError, AnalysisSnapshot};
 use shakmaty::Move;
 
 use crate::draw_board::Orientation;
-use crate::translate_text::{Language, tr};
 
 pub use self::build_arrows::{arrow_width, build_board_arrows};
 pub use self::connect_analysis::{AnalysisAccess, AnalysisAction};
@@ -46,28 +45,6 @@ pub enum AnalysisEvent {
     InstallEngine,
     /// The user wants the lines exchanged with this engine in the clipboard.
     CopyLog(EngineId),
-}
-
-/// Identity of a command of the analysis view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CommandId {
-    /// Install an engine from the empty state.
-    InstallEngine,
-    /// Dismiss the action error notice.
-    DismissError,
-}
-
-/// One command with its translated name, key and enabled state.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Command {
-    /// Stable identity.
-    pub id: CommandId,
-    /// Translated visible name.
-    pub name: &'static str,
-    /// Default key, empty when unbound.
-    pub key: &'static str,
-    /// Whether the command currently applies.
-    pub enabled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -144,28 +121,6 @@ impl AnalysisView {
             .get(key)
             .is_some_and(|handle| handle.contains_focused(window, cx));
         focused.then(|| self.line_cursors.get(key).copied().unwrap_or(0))
-    }
-
-    /// The command table with names, keys and enabled states.
-    pub fn commands(&self, language: Language) -> Vec<Command> {
-        let empty = self
-            .displayed
-            .as_ref()
-            .is_none_or(|snapshot| snapshot.engines.is_empty());
-        vec![
-            Command {
-                id: CommandId::InstallEngine,
-                name: tr!(language, "analysis.empty.install"),
-                key: "",
-                enabled: empty,
-            },
-            Command {
-                id: CommandId::DismissError,
-                name: tr!(language, "common.dismiss"),
-                key: "",
-                enabled: self.action_error.is_some(),
-            },
-        ]
     }
 
     pub(crate) fn emit_event(&self, event: AnalysisEvent, cx: &mut App) {

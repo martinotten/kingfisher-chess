@@ -117,13 +117,20 @@ fn assert_log(actual: &ReviewLog, expected: &ReviewLog, context: &str) {
     );
 }
 
+fn grade_named(name: &str) -> ReviewGrade {
+    ReviewGrade::ALL
+        .into_iter()
+        .find(|grade| format!("{grade:?}") == name)
+        .unwrap_or(ReviewGrade::Good)
+}
+
 fn apply_step(
     card: &ReviewCard,
     step: &FixtureStep,
     context: &str,
     scheduler: &Scheduler,
 ) -> ReviewCard {
-    let grade = ReviewGrade::parse(&step.grade).unwrap_or(ReviewGrade::Good);
+    let grade = grade_named(&step.grade);
     let choices = scheduler.schedule(card, Timestamp(step.at));
     for candidate in ReviewGrade::ALL {
         assert_card_formula(
@@ -326,7 +333,6 @@ fn fuzzing_is_deterministic_and_within_range() {
 fn grade_serialization_round_trip() {
     for grade in ReviewGrade::ALL {
         assert_eq!(ReviewGrade::from_u8(grade as u8), Some(grade));
-        assert_eq!(ReviewGrade::parse(&format!("{grade:?}")), Some(grade));
         let json = serde_json::to_string(&grade).unwrap();
         assert_eq!(json, (grade as u8).to_string());
         assert_eq!(serde_json::from_str::<ReviewGrade>(&json).unwrap(), grade);
@@ -334,12 +340,7 @@ fn grade_serialization_round_trip() {
 }
 
 #[test]
-fn grade_parser_accepts_lowercase_and_numeric_names() {
-    assert_eq!(ReviewGrade::parse("again"), Some(ReviewGrade::Again));
-    assert_eq!(ReviewGrade::parse("hard"), Some(ReviewGrade::Hard));
-    assert_eq!(ReviewGrade::parse("good"), Some(ReviewGrade::Good));
-    assert_eq!(ReviewGrade::parse("easy"), Some(ReviewGrade::Easy));
-    assert_eq!(ReviewGrade::parse("5"), None);
+fn unknown_grade_and_state_numbers_are_refused() {
     assert_eq!(ReviewGrade::from_u8(9), None);
     assert_eq!(CardState::from_u8(9), None);
     assert!(serde_json::from_str::<ReviewGrade>("9").is_err());

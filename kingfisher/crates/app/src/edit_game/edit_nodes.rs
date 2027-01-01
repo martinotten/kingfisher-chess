@@ -1,7 +1,7 @@
 //! Node edits: delete, comments, glyphs, shapes and tags.
 
 use kingfisher_domain::edit_tree::{Applied, Edit, EditError, Shape};
-use kingfisher_domain::game_tree::{NodeId, Outcome};
+use kingfisher_domain::game_tree::NodeId;
 
 use super::EditedGame;
 
@@ -33,14 +33,5 @@ impl EditedGame {
         self.apply(Edit::RemoveTag {
             name: name.to_owned(),
         })
-    }
-
-    /// Sets the game result and its Result tag.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the edit cannot be applied.
-    pub fn set_outcome(&mut self, outcome: Outcome) -> Result<Applied, EditError> {
-        self.apply(Edit::SetOutcome(outcome))
     }
 }

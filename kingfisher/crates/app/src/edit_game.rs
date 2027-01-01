@@ -195,13 +195,6 @@ impl EditedGame {
             .unwrap_or_else(|| self.tree().start().position())
     }
 
-    /// The step leading to the selected node, or `None` at the root.
-    pub fn last_move(&self) -> Option<Step> {
-        self.tree()
-            .node(self.selected())
-            .and_then(|node| node.step())
-    }
-
     /// The current PGN text with all annotations, cached per revision.
     pub fn pgn(&self) -> String {
         self.cached_pgn().as_str().to_owned()
