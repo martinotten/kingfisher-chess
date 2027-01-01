@@ -666,8 +666,8 @@ async fn activation_and_check_job_failures_are_reported_and_stale_results_are_ig
 fn startup_prompt_analysis_and_storage_problems_are_readable() {
     use crate::open_window::StartupProblem;
     use crate::open_window::report_problems::{
-        analyse_problem, choice_problem, job_failure_problem, prompt_problem, save_io_problem,
-        store_reset_problem, store_write_problem,
+        choice_problem, job_failure_problem, prompt_problem, save_io_problem, store_reset_problem,
+        store_write_problem,
     };
     use kingfisher_app::save_game::SaveGameError;
     let language = Language::English;
@@ -690,7 +690,6 @@ fn startup_prompt_analysis_and_storage_problems_are_readable() {
         source: std::io::Error::other("x"),
     };
     assert_problem(&save_io_problem(language, &io_save));
-    assert_problem(&analyse_problem(language, &AnalyseError::IllegalMove));
     assert_problem(&store_write_problem(language, &StoreError::ReadOnly));
     assert_problem(&store_reset_problem(language, "name"));
     assert_problem(&job_failure_problem(
@@ -835,4 +834,29 @@ async fn ordered_setting_saves_keep_the_newest_waiting_value(cx: &mut TestAppCon
             .len(),
         2
     );
+}
+
+#[test]
+fn a_full_disk_is_named_with_what_helps() {
+    use std::io::ErrorKind;
+
+    use kingfisher_app::save_game::SaveGameError;
+    let saved = |kind: ErrorKind| {
+        let error = SaveGameError::Io {
+            path: PathBuf::from("/x.pgn"),
+            source: kind.into(),
+        };
+        crate::open_window::report_problems::save_io_problem(Language::English, &error)
+    };
+    for kind in [ErrorKind::StorageFull, ErrorKind::QuotaExceeded] {
+        let problem = saved(kind);
+        assert!(problem.message.contains("disk is full. /x.pgn keeps"));
+        assert!(problem.action.contains("Free some space"));
+    }
+    let other = saved(ErrorKind::PermissionDenied);
+    assert!(other.message.contains("Could not write /x.pgn"));
+    // A conflict found while saving unasked is told in the same words as in its dialog.
+    let conflict = SaveGameError::ReadOnly(PathBuf::from("/x.pgn"));
+    let told = crate::open_window::report_problems::save_io_problem(Language::German, &conflict);
+    assert!(told.message.contains("schreibgeschützt"), "{told:?}");
 }

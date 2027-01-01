@@ -3,10 +3,12 @@
 //! Flows translate their own errors into a [`Problem`] and share the notice
 //! box and its dismiss control here.
 
+mod translate_causes;
 mod translate_requests;
 
 use gpui::{App, ClickEvent, Div, Role, SharedString, Stateful, Window, div, prelude::*, px};
 
+pub(crate) use self::translate_causes::{is_disk_full, storage_cause};
 pub(crate) use self::translate_requests::request_problem;
 use crate::apply_theme::{Button, ButtonKind, Theme};
 use crate::translate_text::{Language, tr, tr_args};

@@ -1527,6 +1527,13 @@ fn cache_recovers_from_poisoned_lock() {
 }
 
 #[test]
+fn a_full_disk_and_a_used_up_quota_mean_no_space() {
+    for full in [io::ErrorKind::StorageFull, io::ErrorKind::QuotaExceeded] {
+        assert_eq!(map_io_error(full.into()), BrowseError::NoSpace);
+    }
+}
+
+#[test]
 fn error_mapping_covers_each_kind() {
     assert_eq!(
         map_io_error(io::Error::from(io::ErrorKind::AlreadyExists)),
@@ -1539,10 +1546,6 @@ fn error_mapping_covers_each_kind() {
     assert_eq!(
         map_io_error(io::Error::from(io::ErrorKind::PermissionDenied)),
         BrowseError::PermissionDenied
-    );
-    assert_eq!(
-        map_io_error(io::Error::from(io::ErrorKind::StorageFull)),
-        BrowseError::NoSpace
     );
     assert_eq!(
         map_io_error(io::Error::from(io::ErrorKind::InvalidInput)),

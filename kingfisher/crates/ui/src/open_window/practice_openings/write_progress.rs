@@ -32,7 +32,7 @@ impl PracticeLink {
         let link = self.clone();
         async move {
             let written = link.write_progress(Attempt::Last).await;
-            written.map_err(|error| ActivityFlushError::new(error.to_string()))
+            written.map_err(explain_lost_answers)
         }
         .boxed()
     }
@@ -93,4 +93,8 @@ impl PracticeLink {
         }
         flow.save_error().cloned().map_or(Ok(()), Err)
     }
+}
+
+fn explain_lost_answers(error: Arc<PracticeError>) -> ActivityFlushError {
+    ActivityFlushError::new(move |language| practice_error_problem(language, &error).message)
 }

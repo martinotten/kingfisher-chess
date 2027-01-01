@@ -8,7 +8,9 @@ use kingfisher_app::solve_puzzles::{
     PuzzleAction, SessionWriteRequest, SessionWriteResult, SolvePuzzlesError,
 };
 
+use super::super::JobFailure;
 use super::super::describe_activity::ActivityFlushError;
+use super::super::report_problems::job_failure_problem;
 use super::PuzzleLink;
 use crate::solve_puzzles::solve_problem;
 use crate::translate_text::Language;
@@ -22,8 +24,12 @@ enum FlushFailure {
 impl From<FlushFailure> for ActivityFlushError {
     fn from(failure: FlushFailure) -> Self {
         match failure {
-            FlushFailure::Rejected(error) => Self::new(error.to_string()),
-            FlushFailure::Stopped => Self::new("the puzzle session write stopped"),
+            FlushFailure::Rejected(error) => {
+                Self::new(move |language| solve_problem(language, &error).message)
+            }
+            FlushFailure::Stopped => {
+                Self::new(|language| job_failure_problem(language, JobFailure::Cancelled).message)
+            }
         }
     }
 }

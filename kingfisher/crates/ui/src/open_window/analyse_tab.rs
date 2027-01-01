@@ -13,8 +13,8 @@ use shakmaty::Move;
 
 use super::Workspace;
 use super::navigate_window::position_path_of;
-use super::report_problems::analyse_problem;
 use super::start_environment::AnalysisControl;
+use crate::analyse_position::analyse_error_problem;
 use crate::analyse_position::{
     AnalysisAccess, AnalysisAction, AnalysisEvent, AnalysisView, EvalBar, build_board_arrows,
     top_score,
@@ -91,7 +91,7 @@ impl Workspace {
 
     fn report_analysis_error(&mut self, error: &AnalyseError, cx: &mut Context<Self>) {
         let language = Language::current(cx);
-        self.emit_problem(analyse_problem(language, error), cx);
+        self.emit_problem(analyse_error_problem(language, error), cx);
     }
 
     fn tab_orientation(&self, tab_id: TabId) -> crate::draw_board::Orientation {

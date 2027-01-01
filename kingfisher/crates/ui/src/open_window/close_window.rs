@@ -10,6 +10,7 @@ use super::save_tab::SaveStart;
 use super::{
     ActivityFlushError, DialogState, JobFailure, PendingClose, SaveContinuation, Workspace,
 };
+use crate::report_problem::storage_cause;
 use crate::save_game::{close_tab_spec, quit_spec, session_write_failed_spec};
 use crate::translate_text::Language;
 
@@ -274,7 +275,8 @@ impl Workspace {
         let request = match self.session.take_flush_request(&self.tabs, &games) {
             Ok(request) => request,
             Err(error) => {
-                self.show_session_write_failed(&error.to_string(), cx);
+                let cause = storage_cause(Language::current(cx), &error);
+                self.show_session_write_failed(cause, cx);
                 return;
             }
         };
@@ -300,16 +302,19 @@ impl Workspace {
     ) {
         self.activity_flushing = false;
         match failure {
-            Some(error) => self.show_session_write_failed(&error.to_string(), cx),
+            Some(error) => {
+                let cause = error.cause(Language::current(cx));
+                self.show_session_write_failed(&cause, cx);
+            }
             None => self.begin_quit_flush(cx),
         }
     }
 
-    fn show_session_write_failed(&mut self, detail: &str, cx: &mut Context<Self>) {
+    fn show_session_write_failed(&mut self, cause: &str, cx: &mut Context<Self>) {
         self.dialogs.flush_after_quit = false;
         self.session.abandon_in_flight();
         let language = Language::current(cx);
-        let spec = session_write_failed_spec(language, detail);
+        let spec = session_write_failed_spec(language, cause);
         self.decision_dialog
             .update(cx, |view, cx| view.show(spec, cx));
         self.dialogs.dialog = Some(DialogState::SessionWriteFailed);
@@ -323,11 +328,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let now = self.services.now();
-        let failure = result.error().map(ToString::to_string);
+        let language = Language::current(cx);
+        let failure = result.error().map(|error| storage_cause(language, error));
         drop(self.session.take_write_result(result, now));
         self.dialogs.flush_after_quit = false;
-        if let Some(detail) = failure {
-            self.show_session_write_failed(&detail, cx);
+        if let Some(cause) = failure {
+            self.show_session_write_failed(cause, cx);
             return;
         }
         self.finish_window_close(cx);

@@ -1,6 +1,5 @@
 //! The generic contract of a tab that hosts a running activity.
 
-use std::fmt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -10,6 +9,8 @@ use kingfisher_app::edit_game::EditedGame;
 use kingfisher_app::restore_session::ActivityGame;
 use kingfisher_app::run_engine::EngineBinary;
 
+use crate::translate_text::Language;
+
 /// Why closing an activity tab needs a question first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClosingQuestion {
@@ -18,27 +19,23 @@ pub enum ClosingQuestion {
 }
 
 /// A session write failed while an activity flushed before quitting.
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActivityFlushError {
-    detail: String,
+    cause: Box<dyn Fn(Language) -> String + Send>,
 }
 
 impl ActivityFlushError {
-    /// Creates a flush failure from the flow's message.
-    pub fn new(detail: impl Into<String>) -> Self {
+    /// Creates a flush failure that the flow explains in the language of the window.
+    pub fn new(cause: impl Fn(Language) -> String + Send + 'static) -> Self {
         Self {
-            detail: detail.into(),
+            cause: Box::new(cause),
         }
     }
-}
 
-impl fmt::Display for ActivityFlushError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.detail)
+    /// What kept the work from being written.
+    pub fn cause(&self, language: Language) -> String {
+        (self.cause)(language)
     }
 }
-
-impl std::error::Error for ActivityFlushError {}
 
 /// What closing an activity tab needs before the tab can close.
 pub enum Closing {

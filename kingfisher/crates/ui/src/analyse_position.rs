@@ -28,7 +28,7 @@ pub use self::build_arrows::{arrow_width, build_board_arrows};
 pub use self::connect_analysis::{AnalysisAccess, AnalysisAction};
 pub use self::format_score::top_score;
 pub use self::render_eval_bar::EvalBar;
-pub(crate) use self::translate_errors::engine_error_problem;
+pub(crate) use self::translate_errors::{analyse_error_problem, engine_error_problem};
 
 /// The delay between two drawn analysis updates.
 pub const UPDATE_INTERVAL: Duration = Duration::from_millis(50);

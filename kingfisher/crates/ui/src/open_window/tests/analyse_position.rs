@@ -107,7 +107,7 @@ async fn switching_tabs_or_closing_stops_the_analysis_and_start_failure_is_repor
     assert!(
         problems
             .iter()
-            .any(|p| p.message.contains("Analysis could not start"))
+            .any(|p| p.message.contains("is listed more than once"))
     );
 }
 

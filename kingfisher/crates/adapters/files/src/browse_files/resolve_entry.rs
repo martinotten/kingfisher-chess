@@ -174,7 +174,7 @@ pub(super) fn map_io_error(error: io::Error) -> BrowseError {
         io::ErrorKind::AlreadyExists => BrowseError::AlreadyExists,
         io::ErrorKind::NotFound => BrowseError::NotFound,
         io::ErrorKind::PermissionDenied => BrowseError::PermissionDenied,
-        io::ErrorKind::StorageFull => BrowseError::NoSpace,
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => BrowseError::NoSpace,
         other => BrowseError::Io(other),
     }
 }

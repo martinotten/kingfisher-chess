@@ -3,7 +3,6 @@
 use std::path::Path;
 
 use kingfisher_app::allow_network::RequestError;
-use kingfisher_app::analyse_position::AnalyseError;
 use kingfisher_app::browse_files::BrowseError;
 use kingfisher_app::install_engine::EngineError as CatalogueError;
 use kingfisher_app::locate_game::TabIssue;
@@ -13,7 +12,8 @@ use kingfisher_app::restore_session::{RestoreNotice, RestoreSessionError, TabRep
 use kingfisher_app::save_game::SaveGameError;
 
 use super::start_environment::{PromptError, StartupProblem};
-use crate::report_problem::Problem;
+use crate::report_problem::{Problem, is_disk_full, storage_cause};
+use crate::save_game::save_error_spec;
 use crate::translate_text::{Language, tr, tr_args};
 
 pub(super) fn path_text(path: &Path) -> String {
@@ -84,12 +84,19 @@ pub(super) fn prompt_problem(language: Language, error: &PromptError) -> Problem
 
 pub(super) fn save_io_problem(language: Language, error: &SaveGameError) -> Problem {
     let message = match error {
+        SaveGameError::Io { path, source } if is_disk_full(source) => {
+            let path = path_text(path);
+            return Problem::new(
+                tr_args!(language, "save.error.disk_full", "path" => path),
+                tr!(language, "save.action.free_space"),
+            );
+        }
         SaveGameError::Io { path, .. } => tr_args!(
             language,
             "save.error.io",
             "path" => path_text(path)
         ),
-        other => other.to_string(),
+        conflict => save_error_spec(language, conflict).message,
     };
     Problem::new(message, tr!(language, "save.action.check_file"))
 }
@@ -125,7 +132,7 @@ pub(super) fn restore_problem(language: Language, error: &RestoreSessionError) -
     let message = tr_args!(
         language,
         "session.error.restore",
-        "detail" => error.to_string()
+        "cause" => storage_cause(language, error)
     );
     Problem::new(message, tr!(language, "session.action.retry"))
 }
@@ -158,7 +165,7 @@ pub(super) fn session_write_problem(language: Language, error: &RestoreSessionEr
     let message = tr_args!(
         language,
         "session.error.write",
-        "detail" => error.to_string()
+        "cause" => storage_cause(language, error)
     );
     Problem::new(message, tr!(language, "session.action.check_folder"))
 }
@@ -208,18 +215,9 @@ pub(super) fn store_write_problem(language: Language, error: &StoreError) -> Pro
     let message = tr_args!(
         language,
         "store.error.write",
-        "detail" => error.to_string()
+        "cause" => storage_cause(language, error)
     );
     Problem::new(message, tr!(language, "store.action.check_folder"))
-}
-
-pub(super) fn analyse_problem(language: Language, error: &AnalyseError) -> Problem {
-    let message = tr_args!(
-        language,
-        "analysis.error.start",
-        "detail" => error.to_string()
-    );
-    Problem::new(message, tr!(language, "analysis.action.start_engine"))
 }
 
 pub(super) fn store_reset_problem(language: Language, name: &str) -> Problem {

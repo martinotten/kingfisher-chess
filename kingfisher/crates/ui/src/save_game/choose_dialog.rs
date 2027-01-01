@@ -368,9 +368,9 @@ pub fn quit_spec(language: Language, count: usize, has_issue: bool) -> DialogSpe
 }
 
 /// Builds the dialog when the session could not be written while quitting.
-pub fn session_write_failed_spec(language: Language, detail: &str) -> DialogSpec {
+pub fn session_write_failed_spec(language: Language, cause: &str) -> DialogSpec {
     let title = tr!(language, "close.quit.title").to_owned();
-    let message = tr_args!(language, "session.error.write_quit", "detail" => detail.to_owned());
+    let message = tr_args!(language, "session.error.write_quit", "cause" => cause.to_owned());
     let quit = choice(
         "quit_anyway",
         tr!(language, "close.quit_anyway").to_owned(),

@@ -278,6 +278,9 @@ async fn session_write_failure_can_be_cancelled_or_quit_anyway(cx: &mut TestAppC
     pump_ui(&mut visual);
     draw(&mut visual);
     assert!(visual.debug_bounds("decision-dialog").is_some());
+    let told = a11y(&mut visual);
+    let text = "The session could not be saved. The system refused it. Your open tabs";
+    assert!(told.contains(text), "{told}");
     click_debug(&mut visual, "dialog-choice-cancel");
     settle(&mut visual, &harness);
     assert_eq!(cx.windows().len(), 1);
